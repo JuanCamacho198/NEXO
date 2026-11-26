@@ -11,6 +11,7 @@ import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.presentation.viewmodel.CfiMigrator
 import com.nexo.presentation.viewmodel.reader.BookChapter
 import com.nexo.presentation.viewmodel.reader.ChapterTextLengthCache
+import com.nexo.presentation.viewmodel.reader.PdfChapters
 import com.nexo.presentation.viewmodel.reader.ReaderLifecycleState
 import com.nexo.presentation.viewmodel.reader.ReadingProgressCalculator
 import com.nexo.presentation.viewmodel.reader.chapterPagesRemaining
@@ -654,8 +655,13 @@ internal class ReadingProgressTracker(
         totalPages: Int,
     ) {
         if (totalPages <= 0 || pageIndex !in 0 until totalPages) return
-        if (state.value.currentPdfPage == pageIndex && state.value.totalPdfPages == totalPages) return
-        state.update { it.copy(currentPdfPage = pageIndex, totalPdfPages = totalPages) }
+        val current = state.value
+        if (current.currentPdfPage == pageIndex && current.totalPdfPages == totalPages) return
+        // A PDF's TOC is page-based, so the row the sheet marks as current and opens
+        // at follows the page. An EPUB's chapters are resource-based and this is
+        // only ever reached on the PDF path.
+        val chapterIndex = PdfChapters.indexForPage(current.chapters, pageIndex) ?: current.currentChapterIndex
+        state.update { it.copy(currentPdfPage = pageIndex, totalPdfPages = totalPages, currentChapterIndex = chapterIndex) }
         updateProgressDisplay()
         updatePdfProgress(pageIndex, totalPages, pdfLocatorJson(pageIndex, totalPages))
     }

@@ -4,6 +4,8 @@ import android.app.Application
 import android.util.Log
 import com.nexo.domain.event.NoticeTone
 import com.nexo.domain.event.UiEvent
+import com.nexo.presentation.viewmodel.reader.PdfChapters
+import com.nexo.presentation.viewmodel.reader.PdfOutlineEntry
 import com.nexo.presentation.viewmodel.reader.ReaderLifecycleState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -180,6 +182,28 @@ internal class PdfBookLoader(
         if (currentPages != pages) {
             state.update { it.copy(totalPdfPages = pages) }
             onProgressDisplay()
+        }
+    }
+
+    /**
+     * Replaces the PDF's chapter list with the document's own outline, or with one
+     * "Page N" row per page when the file carries no usable outline. Called once per
+     * document from the pdf.js bridge, after `loaded`, so the page count is known.
+     *
+     * The TOC sheet reads `chapters` for both formats; a PDF row is a page href,
+     * which `ReadingNavigator.goToChapter` sends to `goToPdfPage`.
+     */
+    fun onPdfOutline(entries: List<PdfOutlineEntry>) {
+        val chapters =
+            PdfChapters
+                .fromOutline(entries)
+                .ifEmpty { PdfChapters.pageFallback(state.value.totalPdfPages) }
+        if (chapters.isEmpty()) return
+        state.update {
+            it.copy(
+                chapters = chapters,
+                currentChapterIndex = PdfChapters.indexForPage(chapters, it.currentPdfPage) ?: it.currentChapterIndex,
+            )
         }
     }
 

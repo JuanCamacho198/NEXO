@@ -1,5 +1,6 @@
 package com.nexo.presentation.screen.pdfjs
 
+import com.nexo.presentation.viewmodel.reader.PdfOutlineEntry
 import com.nexo.presentation.viewmodel.reader.PdfPageSize
 import com.nexo.presentation.viewmodel.reader.PdfRect
 import org.json.JSONArray
@@ -86,6 +87,16 @@ sealed class PdfJsMessage {
     data class Error(
         val message: String,
     ) : PdfJsMessage()
+
+    /**
+     * The document's outline, flattened depth-first in the order the sheet shows it.
+     * Entries the viewer could not resolve to a page are already gone; [items] is
+     * empty for a PDF with no outline (or one whose destinations are all unusable),
+     * which the reader answers with a page list.
+     */
+    data class Outline(
+        val items: List<PdfOutlineEntry>,
+    ) : PdfJsMessage()
 }
 
 fun parsePdfJsMessage(raw: String?): PdfJsMessage? {
@@ -96,6 +107,7 @@ fun parsePdfJsMessage(raw: String?): PdfJsMessage? {
         "page" -> PdfJsMessage.Page(json.optInt("page"), json.optInt("total"))
         "selection" -> parsePdfJsSelection(json)
         "viewport" -> parsePdfJsViewport(json)
+        "outline" -> parsePdfJsOutline(json)
         "error" -> PdfJsMessage.Error(json.optString("message"))
         else -> null
     }
@@ -135,6 +147,27 @@ private fun parsePdfJsViewport(json: JSONObject): PdfJsMessage.Viewport? {
     if (width <= 0f || height <= 0f) return null
     val scale = json.optDouble("scale", Double.NaN).takeIf { it.isFinite() && it > 0.0 }?.toFloat() ?: return null
     return PdfJsMessage.Viewport(page, PdfJsPageRect(left, top, width, height), scale)
+}
+
+/**
+ * One entry per outline item, in the order the viewer sent them. A malformed entry
+ * drops only itself: [PdfOutlineEntry.page] is 1-based, so a missing or non-positive
+ * page means the destination never resolved and there is nothing to jump to. A
+ * negative depth would indent the row out of the sheet, so it is clamped.
+ */
+private fun parsePdfJsOutline(json: JSONObject): PdfJsMessage.Outline {
+    val array = json.optJSONArray("items") ?: return PdfJsMessage.Outline(emptyList())
+    val items =
+        (0 until array.length()).mapNotNull { index ->
+            val raw = array.optJSONObject(index) ?: return@mapNotNull null
+            val page = raw.optInt("page", 0).takeIf { it >= 1 } ?: return@mapNotNull null
+            PdfOutlineEntry(
+                title = (raw.opt("title") as? String).orEmpty(),
+                depth = raw.optInt("depth", 0).coerceAtLeast(0),
+                page = page,
+            )
+        }
+    return PdfJsMessage.Outline(items)
 }
 
 /** Reads a numeric member, or null when it is missing, non-numeric, null or not finite. */

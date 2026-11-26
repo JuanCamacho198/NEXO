@@ -90,11 +90,62 @@ const scheduleViewport = () => {
   }, VIEWPORT_THROTTLE_MS);
 };
 
+let loadedDoc = null;
+let outlinePosted = false;
+
+// One outline entry's destination as a 1-based page number, or null when there is
+// nothing to jump to: a named destination the file does not define, an entry that
+// points at a URL instead of a page, or a page reference that will not resolve.
+const outlinePageOf = async (doc, dest) => {
+  try {
+    const explicit = typeof dest === 'string' ? await doc.getDestination(dest) : dest;
+    if (!Array.isArray(explicit) || explicit.length === 0) return null;
+    const ref = explicit[0];
+    let pageIndex;
+    if (Number.isInteger(ref)) pageIndex = ref;
+    else if (ref && typeof ref === 'object') pageIndex = await doc.getPageIndex(ref);
+    else return null;
+    return Number.isInteger(pageIndex) && pageIndex >= 0 ? pageIndex + 1 : null;
+  } catch (e) {
+    return null;
+  }
+};
+
+// Depth is the entry's own nesting level in the outline, not how many ancestors
+// survived: a parent whose destination cannot be resolved is skipped alone and its
+// children stay one level deeper than it was.
+const collectOutline = async (doc, items, depth, out) => {
+  for (const item of items) {
+    const page = await outlinePageOf(doc, item.dest);
+    if (page !== null) out.push({ title: typeof item.title === 'string' ? item.title : '', depth, page });
+    if (Array.isArray(item.items) && item.items.length) {
+      await collectOutline(doc, item.items, depth + 1, out);
+    }
+  }
+};
+
+// Once per document. An empty list is a real answer — Kotlin turns it into the
+// "Page N" list — and a failed outline must still produce it instead of leaving the
+// TOC on whatever the loader guessed.
+const postOutline = async (doc) => {
+  if (!doc || outlinePosted) return;
+  outlinePosted = true;
+  const items = [];
+  try {
+    const outline = await doc.getOutline();
+    if (Array.isArray(outline)) await collectOutline(doc, outline, 0, items);
+  } catch (e) {}
+  post({ type: 'outline', items });
+};
+
 eventBus.on('pagesinit', () => {
   viewer.currentScaleValue = 'page-width';
   const target = Math.min(Math.max(startPage, 1), viewer.pagesCount);
   viewer.currentPageNumber = target;
   post({ type: 'loaded', numPages: viewer.pagesCount });
+  // After `loaded`, never before: the page count in that message is what Kotlin
+  // falls back to when the outline is missing or unusable.
+  postOutline(loadedDoc);
   // The page divs exist but have no box yet at `pagesinit`; the first
   // `pagerendered` schedules the viewport that can actually be painted with.
   scheduleViewport();
@@ -138,6 +189,7 @@ pdfjsLib
     wasmUrl: base + 'wasm/',
   })
   .promise.then((doc) => {
+    loadedDoc = doc;
     viewer.setDocument(doc);
     linkService.setDocument(doc, null);
   })

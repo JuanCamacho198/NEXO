@@ -9,6 +9,7 @@ import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.presentation.viewmodel.CfiMigrator
+import com.nexo.presentation.viewmodel.reader.PdfOutlineEntry
 import com.nexo.presentation.viewmodel.reader.lifecycle.EpubBookLoader
 import com.nexo.presentation.viewmodel.reader.lifecycle.PdfBookLoader
 import com.nexo.presentation.viewmodel.reader.lifecycle.ReadingNavigator
@@ -292,6 +293,12 @@ class ReaderLifecycleStateHolder(
     fun onPdfDocumentLoaded(pages: Int) {
         pdfLoader.onPdfDocumentLoaded(pages)
     }
+
+    /**
+     * The document's outline, resolved by the pdf.js bridge, becomes the PDF's
+     * chapter list — the same [chapters] the shared TOC sheet renders for EPUB.
+     */
+    fun onPdfOutline(entries: List<PdfOutlineEntry>) = pdfLoader.onPdfOutline(entries)
 
     /**
      * Surfaces an explicit load error (e.g. guard-skipped loadBook with a

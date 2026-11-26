@@ -1,5 +1,6 @@
 package com.nexo.presentation.screen.pdfjs
 
+import com.nexo.presentation.viewmodel.reader.PdfOutlineEntry
 import com.nexo.presentation.viewmodel.reader.PdfPageSize
 import com.nexo.presentation.viewmodel.reader.PdfRect
 import org.json.JSONObject
@@ -178,6 +179,64 @@ class PdfJsMessageTest {
     @Test
     fun parsePdfJsMessage_error_returnsMessage() {
         assertEquals(PdfJsMessage.Error("boom"), parsePdfJsMessage("""{"type":"error","message":"boom"}"""))
+    }
+
+    @Test
+    fun parsePdfJsMessage_outline_keepsOutlineOrderAndDepth() {
+        val message =
+            parsePdfJsMessage(
+                """
+                {"type":"outline","items":[
+                  {"title":"Part I","depth":0,"page":2},
+                  {"title":"Chapter 1","depth":1,"page":3},
+                  {"title":"1.1 Detail","depth":2,"page":4},
+                  {"title":"Chapter 2","depth":1,"page":9}
+                ]}
+                """.trimIndent(),
+            ) as PdfJsMessage.Outline
+        assertEquals(
+            listOf(
+                PdfOutlineEntry("Part I", depth = 0, page = 2),
+                PdfOutlineEntry("Chapter 1", depth = 1, page = 3),
+                PdfOutlineEntry("1.1 Detail", depth = 2, page = 4),
+                PdfOutlineEntry("Chapter 2", depth = 1, page = 9),
+            ),
+            message.items,
+        )
+    }
+
+    @Test
+    fun parsePdfJsMessage_outlineWithUnusableEntries_dropsOnlyThose() {
+        val message =
+            parsePdfJsMessage(
+                """
+                {"type":"outline","items":[
+                  {"title":"No destination","depth":0},
+                  {"title":"Page zero","depth":0,"page":0},
+                  {"title":"Negative","depth":0,"page":-4},
+                  {"title":"","depth":-2,"page":5},
+                  "not an object",
+                  {"title":"Kept","depth":1,"page":7}
+                ]}
+                """.trimIndent(),
+            ) as PdfJsMessage.Outline
+        assertEquals(
+            "an unresolvable destination drops only its own row; a negative depth cannot indent past the sheet edge",
+            listOf(
+                PdfOutlineEntry("", depth = 0, page = 5),
+                PdfOutlineEntry("Kept", depth = 1, page = 7),
+            ),
+            message.items,
+        )
+    }
+
+    @Test
+    fun parsePdfJsMessage_outlineWithoutItems_isAnEmptyList() {
+        // A PDF with no outline is a real answer: Kotlin replaces the chapters with
+        // the page list instead of leaving the TOC empty.
+        assertEquals(PdfJsMessage.Outline(emptyList()), parsePdfJsMessage("""{"type":"outline","items":[]}"""))
+        assertEquals(PdfJsMessage.Outline(emptyList()), parsePdfJsMessage("""{"type":"outline"}"""))
+        assertEquals(PdfJsMessage.Outline(emptyList()), parsePdfJsMessage("""{"type":"outline","items":"oops"}"""))
     }
 
     @Test

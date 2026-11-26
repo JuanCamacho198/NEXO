@@ -368,6 +368,10 @@ private fun handleMessage(
                 currentReader().lifecycleHolder.onPdfPageReported(message.page - 1, message.total)
                 "page ${message.page}/${message.total}"
             }
+            is PdfJsMessage.Outline -> {
+                currentReader().lifecycleHolder.onPdfOutline(message.items)
+                "outline entries=${message.items.size} depth=${message.items.maxOfOrNull { it.depth } ?: 0}"
+            }
             is PdfJsMessage.Selection -> applyPdfSelection(message, currentReader)
             is PdfJsMessage.Viewport -> {
                 onViewport(message)

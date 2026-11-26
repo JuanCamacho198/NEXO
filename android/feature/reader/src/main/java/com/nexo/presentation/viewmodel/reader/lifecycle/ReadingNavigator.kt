@@ -5,6 +5,7 @@ import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.presentation.viewmodel.reader.BookChapter
+import com.nexo.presentation.viewmodel.reader.PdfChapters
 import com.nexo.presentation.viewmodel.reader.ReaderLifecycleState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +70,7 @@ internal class ReadingNavigator(
 
     fun goToChapter(listPosition: Int) {
         if (listPosition in state.value.chapters.indices) {
+            if (navigateToPdfChapter(listPosition)) return
             if (listPosition == state.value.currentChapterIndex) return
             onReaderMoved()
             state.update { it.copy(currentChapterIndex = listPosition) }
@@ -76,6 +78,27 @@ internal class ReadingNavigator(
             onChapterChanged()
             navigateToChapter(listPosition)
         }
+    }
+
+    /**
+     * A PDF TOC row (outline entry or the "Page N" fallback) carries a `pdfpage:N`
+     * href whose N is **0-based** — the bookmark convention — while PDF.js and the
+     * bridge's `page` message are 1-based. [goToPdfPage] takes the 0-based index and
+     * the only `+ 1` the viewer sees happens in `PdfJsReaderContent`.
+     *
+     * Returns true when the row was handled here, so the EPUB href resolution below
+     * never runs for a PDF page row.
+     */
+    private fun navigateToPdfChapter(listPosition: Int): Boolean {
+        if (state.value.bookFormat != "pdf") return false
+        val pageIndex = PdfChapters.pageIndexFrom(state.value.chapters[listPosition].href) ?: return false
+        val totalPages = state.value.totalPdfPages
+        if (totalPages > 0 && pageIndex >= totalPages) return true
+        onReaderMoved()
+        state.update { it.copy(currentChapterIndex = listPosition) }
+        onChapterChanged()
+        goToPdfPage(pageIndex)
+        return true
     }
 
     fun spineIndexToListPosition(
