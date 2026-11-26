@@ -136,6 +136,53 @@ describe('useHighlights', () => {
     h.cleanup();
   });
 
+  it('persists the PDF rect list as rect_json, rounded to 2 decimals', async () => {
+    const saveMock = vi.mocked(saveHighlight);
+    const spine = createSpineResolver({ parseEpub: vi.fn().mockResolvedValue({ spineHrefs: [] }) });
+    const outbox = new SyncOutboxDao();
+    const book = { id: 'book-pdf', filePath: 'C:/book.pdf', format: 'pdf' } as unknown as never;
+    const h = createHighlights({ getBook: () => book as any, spine, outbox });
+
+    await h.handleColorSelect('#facc15', {
+      text: 'selected text',
+      bounds: { left: 10, top: 20, right: 160, bottom: 56 },
+      rects: [
+        { left: 10.1234, top: 20.005, width: 150.999, height: 12 },
+        { left: 10.1234, top: 36, width: 90.5, height: 12 },
+      ],
+      pageNumber: 4,
+      cfi: null,
+    } as never);
+
+    expect(saveMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pageNumber: 4,
+        rectJson:
+          '{"v":1,"rects":[{"left":10.12,"top":20.01,"width":151,"height":12},{"left":10.12,"top":36,"width":90.5,"height":12}]}',
+      }),
+    );
+    h.cleanup();
+  });
+
+  it('never writes rect_json for an EPUB highlight', async () => {
+    const saveMock = vi.mocked(saveHighlight);
+    const spine = createSpineResolver({ parseEpub: vi.fn().mockResolvedValue({ spineHrefs: [] }) });
+    const outbox = new SyncOutboxDao();
+    const book = { id: 'book-epub', filePath: 'C:/book.epub', format: 'epub' } as unknown as never;
+    const h = createHighlights({ getBook: () => book as any, spine, outbox });
+
+    await h.handleColorSelect('#facc15', {
+      text: 'selected text',
+      bounds: { left: 0, top: 0, right: 100, bottom: 20 },
+      rects: [{ left: 0, top: 0, width: 100, height: 20 }],
+      pageNumber: 2,
+      cfi: 'epubcfi(/6/4!/4/2/2:0)',
+    } as never);
+
+    expect(saveMock).toHaveBeenCalledWith(expect.objectContaining({ rectJson: null }));
+    h.cleanup();
+  });
+
   it('ensureSpineHrefs called before reload maps readium href -> spine idx', async () => {
     const listMock = vi.mocked(listHighlights);
     listMock.mockResolvedValue([

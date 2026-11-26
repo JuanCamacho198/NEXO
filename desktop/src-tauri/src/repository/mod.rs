@@ -818,6 +818,9 @@ pub(crate) mod tests {
         connection
             .execute_batch(include_str!("../../migrations/0028_backfill_book_language.sql"))
             .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0029_highlight_rect_json.sql"))
+            .unwrap();
     }
 
     pub(crate) fn new_repository() -> LibraryRepository {

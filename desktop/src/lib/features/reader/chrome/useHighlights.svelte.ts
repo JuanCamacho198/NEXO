@@ -3,6 +3,7 @@ import { debugState } from '$lib/shared/debug/debugState.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
+import { encodeRectJson } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
 import type { HighlightDto } from '$lib/shared/types/book';
 import type { LibraryBookDto } from '$lib/shared/types/library';
 import type { SpineResolver } from './useSpineResolver.svelte';
@@ -272,6 +273,10 @@ export function createHighlights(deps: HighlightsDeps): {
       try {
         const dbg2 = getDbg();
         if (dbg2) dbg2.epub.saveHighlightCallCount++;
+        // PDF geometry is captured at scale 1 by the viewer, which is exactly
+        // what `rect_json` stores. EPUB highlights carry no rect list, so the
+        // column stays NULL for them.
+        const rectJson = book.format?.toLowerCase() === 'pdf' ? encodeRectJson(data.rects) : null;
         await viewerPort.saveHighlight({
           id: highlightId,
           bookId: book.id,
@@ -283,6 +288,7 @@ export function createHighlights(deps: HighlightsDeps): {
           rectTop: bounds.top,
           rectBottom: bounds.bottom,
           cfi,
+          rectJson,
         });
         const uid = getUserId();
         if (uid) {

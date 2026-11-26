@@ -22,6 +22,12 @@ pub struct HighlightDto {
     pub rect_bottom: f64,
     pub cfi: Option<String>,
     pub note: Option<String>,
+    /// PDF only. The authoritative geometry of the highlight:
+    /// `{"v":1,"rects":[{"left","top","width","height"},…]}` — page-relative
+    /// CSS px at scale 1, 2 decimals. `None` for EPUB highlights and for
+    /// legacy PDF rows created before the column existed; the renderer paints
+    /// nothing for those, which is what it always did.
+    pub rect_json: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -44,6 +50,11 @@ pub struct SaveHighlightInput {
     pub rect_bottom: f64,
     pub cfi: Option<String>,
     pub note: Option<String>,
+    /// PDF only. Serialized rect list (`{"v":1,"rects":[…]}`) built by the
+    /// frontend from the scale-1 selection rects. `None` for EPUB highlights —
+    /// nothing describing "no geometry" is ever written.
+    #[serde(default)]
+    pub rect_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -832,6 +843,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         assert_eq!(input.resolve_page_number().unwrap(), 42);
     }
@@ -851,6 +863,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         assert_eq!(input.resolve_page_number().unwrap(), 99);
     }
@@ -870,6 +883,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         assert_eq!(input.resolve_page_number().unwrap(), 7);
     }
@@ -889,6 +903,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         let err = input.resolve_page_number().unwrap_err();
         match err {
@@ -915,6 +930,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         let err = input.resolve_page_number().unwrap_err();
         match err {
