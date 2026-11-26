@@ -183,6 +183,49 @@ describe('useHighlights', () => {
     h.cleanup();
   });
 
+  it('round-trips a created PDF highlight back into the same rects', async () => {
+    const saveMock = vi.mocked(saveHighlight);
+    const spine = createSpineResolver({ parseEpub: vi.fn().mockResolvedValue({ spineHrefs: [] }) });
+    const outbox = new SyncOutboxDao();
+    const book = { id: 'book-pdf', filePath: 'C:/book.pdf', format: 'pdf' } as unknown as never;
+    const h = createHighlights({ getBook: () => book as any, spine, outbox });
+    const rects = [
+      { left: 10, top: 20, width: 100, height: 12 },
+      { left: 10, top: 36, width: 60.5, height: 12 },
+    ];
+
+    await h.handleColorSelect('#facc15', {
+      text: 'selected text',
+      bounds: { left: 10, top: 20, right: 110, bottom: 48 },
+      rects,
+      pageNumber: 7,
+      cfi: null,
+    } as never);
+
+    const saved = saveMock.mock.calls[0][0];
+    // Stand-in for the Rust row: only rectJson may carry the per-line geometry.
+    vi.mocked(listHighlights).mockResolvedValue([
+      pdfRow({
+        id: saved.id,
+        bookId: 'book-pdf',
+        color: saved.color,
+        text: saved.text,
+        pageNumber: saved.pageNumber,
+        rectJson: saved.rectJson,
+      }),
+    ]);
+
+    h.reloadHighlights();
+    vi.advanceTimersByTime(32);
+    await Promise.resolve();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(h.persistedHighlights).toHaveLength(1);
+    expect(h.persistedHighlights[0].rects).toEqual(rects);
+    h.cleanup();
+  });
+
   it('ensureSpineHrefs called before reload maps readium href -> spine idx', async () => {
     const listMock = vi.mocked(listHighlights);
     listMock.mockResolvedValue([
@@ -260,5 +303,78 @@ describe('useHighlights', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(h.persistedHighlights.map((x) => x.id).sort()).toEqual(['h-db', 'h-opt'].sort());
     h.cleanup();
+  });
+
+  const pdfRow = (overrides: Record<string, unknown> = {}): never =>
+    ({
+      id: 'h-pdf',
+      bookId: 'b-pdf',
+      text: 'db',
+      color: '#facc15',
+      pageNumber: 4,
+      note: null,
+      createdAt: '',
+      updatedAt: '',
+      cfi: null,
+      rectJson: null,
+      ...overrides,
+    }) as never;
+
+  async function loadForBook(
+    book: Record<string, unknown>,
+  ): Promise<ReturnType<typeof createHighlights>['persistedHighlights']> {
+    const spine = createSpineResolver({ parseEpub: vi.fn().mockResolvedValue({ spineHrefs: [] }) });
+    const outbox = new SyncOutboxDao();
+    const h = createHighlights({ getBook: () => book as any, spine, outbox });
+    h.reloadHighlights();
+    vi.advanceTimersByTime(32);
+    await Promise.resolve();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(10);
+    const loaded = h.persistedHighlights;
+    h.cleanup();
+    return loaded;
+  }
+
+  it('restores the persisted rect list on a PDF reload (D3B-T2)', async () => {
+    vi.mocked(listHighlights).mockResolvedValue([
+      pdfRow({
+        rectJson:
+          '{"v":1,"rects":[{"left":12.5,"top":40,"width":210.75,"height":14},{"left":12.5,"top":56,"width":80,"height":14}]}',
+      }),
+    ]);
+
+    const loaded = await loadForBook({ id: 'b-pdf', filePath: 'C:/book.pdf', format: 'pdf' });
+
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].pageNumber).toBe(4);
+    expect(loaded[0].rects).toEqual([
+      { left: 12.5, top: 40, width: 210.75, height: 14 },
+      { left: 12.5, top: 56, width: 80, height: 14 },
+    ]);
+  });
+
+  it('loads a legacy PDF row with no rect_json as empty geometry, without throwing', async () => {
+    vi.mocked(listHighlights).mockResolvedValue([pdfRow()]);
+
+    const loaded = await loadForBook({ id: 'b-pdf', filePath: 'C:/book.pdf', format: 'pdf' });
+
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].rects).toEqual([]);
+  });
+
+  it('keeps EPUB highlights on the empty rect list', async () => {
+    vi.mocked(listHighlights).mockResolvedValue([
+      pdfRow({
+        bookId: 'b-epub',
+        cfi: 'epubcfi(/6/4!/4/2/2:0)',
+        rectJson: '{"v":1,"rects":[{"left":1,"top":2,"width":3,"height":4}]}',
+      }),
+    ]);
+
+    const loaded = await loadForBook({ id: 'b-epub', filePath: 'C:/book.epub', format: 'epub' });
+
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].rects).toEqual([]);
   });
 });

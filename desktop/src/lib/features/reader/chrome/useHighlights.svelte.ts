@@ -3,7 +3,7 @@ import { debugState } from '$lib/shared/debug/debugState.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
-import { encodeRectJson } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
+import { encodeRectJson, decodeRectJson } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
 import type { HighlightDto } from '$lib/shared/types/book';
 import type { LibraryBookDto } from '$lib/shared/types/library';
 import type { SpineResolver } from './useSpineResolver.svelte';
@@ -131,6 +131,9 @@ export function createHighlights(deps: HighlightsDeps): {
           if (book.format?.toLowerCase() === 'epub' && book.filePath) {
             await spine.ensureSpineHrefs(bookId, book.filePath);
           }
+          // PDF geometry comes back from `rect_json`; every other format keeps
+          // the empty rect list it always had (EPUB paints from its own layer).
+          const isPdf = book.format?.toLowerCase() === 'pdf';
           let merged: PersistedHighlight[] = rows.map((r) => {
             let pageNumber = r.pageNumber;
             if (r.cfi) {
@@ -179,7 +182,9 @@ export function createHighlights(deps: HighlightsDeps): {
               id: r.id,
               color: r.color,
               pageNumber,
-              rects: [],
+              // Legacy PDF rows have rect_json NULL and cannot invent geometry:
+              // they load with an empty list and paint nothing, as before.
+              rects: isPdf ? (decodeRectJson(r.rectJson) ?? []) : [],
               cfi: r.cfi ?? null,
               text: r.text,
               note: r.note ?? null,

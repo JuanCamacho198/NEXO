@@ -45,3 +45,65 @@ export function encodeRectJson(rects: readonly HighlightRect[] | null | undefine
     })),
   });
 }
+
+const readNumber = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+const readRect = (entry: unknown): HighlightRect | null => {
+  if (typeof entry !== 'object' || entry === null) {
+    return null;
+  }
+  const candidate = entry as Record<string, unknown>;
+  const left = readNumber(candidate.left);
+  const top = readNumber(candidate.top);
+  const width = readNumber(candidate.width);
+  const height = readNumber(candidate.height);
+  if (left === null || top === null || width === null || height === null) {
+    return null;
+  }
+  return { left, top, width, height };
+};
+
+/**
+ * Parses a stored `rect_json`. Tolerant on purpose, like the Android reader: a
+ * missing/blank value, a non-object, an unknown `v`, unknown extra keys and
+ * malformed entries resolve to whatever can be understood instead of throwing —
+ * a row written by a newer client must never break an older one.
+ *
+ * Returns null when there is no usable geometry; callers render nothing then.
+ */
+export function decodeRectJson(json: string | null | undefined): HighlightRect[] | null {
+  if (typeof json !== 'string') {
+    return null;
+  }
+  const raw = json.trim();
+  if (raw.length === 0) {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const list = (parsed as { rects?: unknown }).rects;
+  if (!Array.isArray(list)) {
+    return null;
+  }
+
+  const rects = list.map(readRect).filter((rect): rect is HighlightRect => rect !== null);
+  return rects.length > 0 ? rects : null;
+}
