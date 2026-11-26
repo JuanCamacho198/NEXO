@@ -1,0 +1,35 @@
+// Dev-only type check for `app/src/main/assets/pdfjs`. Never wired into Gradle:
+// the assets ship as plain ES modules and nothing here emits (noEmit).
+//
+// `noResolve` is deliberate. The viewer imports two pdf.js bundles by relative
+// path (`./build/pdf.min.mjs`, `./web/pdf_viewer.mjs`); letting `tsc` load them
+// type-checks 970 KB of vendored code and reports 439 errors that are not ours.
+// With `noResolve` the program is exactly "types/ + the three modules", and the
+// bundles are declared in `types/vendored-pdfjs.d.ts`.
+//
+// `strict` is off: the DOM wiring is 400 lines of implicit-`any` callbacks, and
+// turning the whole flag on is noise, not signal. `strictNullChecks` is on,
+// because nullability IS the contract with Kotlin (a selection's `empty`, a
+// search answer's absent `items`), and it is the one place the check earns its keep.
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "noResolve": true,
+    "strict": false,
+    "strictNullChecks": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "skipLibCheck": true
+  },
+  "include": [
+    "types/**/*.d.ts",
+    "../../app/src/main/assets/pdfjs/messages.mjs",
+    "../../app/src/main/assets/pdfjs/outline.mjs",
+    "../../app/src/main/assets/pdfjs/viewer.js"
+  ]
+}

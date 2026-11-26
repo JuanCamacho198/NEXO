@@ -1,3 +1,13 @@
+// @ts-check
+//
+// DOM wiring only: the event bus, the bridge, and the calls into pdf.js. Every
+// payload is built in `./messages.mjs` and every outline in `./outline.mjs`, so
+// this file is the one that cannot be tested in Node.
+//
+// Type-checked by `android/tools/viewer` (`bun run check`). The imports below are
+// browser paths; `tsconfig.json` sets `noResolve` and declares them in
+// `types/vendored-pdfjs.d.ts`.
+
 import * as pdfjsLib from './build/pdf.min.mjs';
 import { EventBus, FindState, PDFFindController, PDFLinkService, PDFViewer } from './web/pdf_viewer.mjs';
 import {
@@ -31,13 +41,16 @@ window.addEventListener('unhandledrejection', (e) =>
 const base = new URL('.', location.href).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'build/pdf.worker.min.mjs';
 
-const container = document.getElementById('container');
+// Both ids are in `viewer.html` — this document is ours to define, so the lookup
+// is asserted once here instead of guarded at every use.
+const container = /** @type {HTMLElement} */ (document.getElementById('container'));
+const viewerEl = /** @type {HTMLElement} */ (document.getElementById('viewer'));
 const eventBus = new EventBus();
 const linkService = new PDFLinkService({ eventBus });
 const findController = new PDFFindController({ eventBus, linkService });
 const viewer = new PDFViewer({
   container,
-  viewer: document.getElementById('viewer'),
+  viewer: viewerEl,
   eventBus,
   linkService,
   findController,
@@ -53,17 +66,21 @@ const unwrapRound = (el) => {
 };
 new MutationObserver((records) => {
   for (const r of records) {
-    if (r.type === 'attributes') unwrapRound(r.target);
-    else r.addedNodes.forEach((n) => n.nodeType === 1 && (unwrapRound(n), n.querySelectorAll('[style*="round("]').forEach(unwrapRound)));
+    if (r.type === 'attributes' && r.target instanceof Element) unwrapRound(r.target);
+    else
+      r.addedNodes.forEach(
+        (n) =>
+          n instanceof Element && (unwrapRound(n), n.querySelectorAll('[style*="round("]').forEach(unwrapRound)),
+      );
   }
-}).observe(document.getElementById('viewer'), {
+}).observe(viewerEl, {
   subtree: true,
   childList: true,
   attributes: true,
   attributeFilter: ['style'],
 });
 
-const startPage = parseInt(new URLSearchParams(location.search).get('page'), 10) || 1;
+const startPage = parseInt(new URLSearchParams(location.search).get('page') ?? '', 10) || 1;
 let reporting = false;
 
 const postPage = () => post(pageMessage(viewer.currentPageNumber, viewer.pagesCount));
@@ -371,13 +388,13 @@ function reportSelection() {
     post(emptySelectionMessage());
     return;
   }
-  const startNode = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+  const startNode = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
   const pageEl = startNode && startNode.closest('.page');
-  if (!pageEl) {
+  if (!(pageEl instanceof HTMLElement)) {
     post(emptySelectionMessage());
     return;
   }
-  const pageNumber = parseInt(pageEl.dataset.pageNumber, 10);
+  const pageNumber = parseInt(pageEl.dataset.pageNumber ?? '', 10);
   const scale = viewer.currentScale || 1;
   const pageRect = pageEl.getBoundingClientRect();
   const rects = pageRects(range.getClientRects(), pageRect, scale);

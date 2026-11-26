@@ -1,0 +1,15 @@
+{
+  "name": "nexo-pdfjs-viewer-tools",
+  "private": true,
+  "type": "module",
+  "description": "Dev-only type check and tests for android/app/src/main/assets/pdfjs. Never wired into Gradle.",
+  "scripts": {
+    "check": "tsc -p . --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "pdfjs-dist": "6.2.108",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  }
+}
