@@ -709,12 +709,17 @@ class ReaderViewModel(
     fun onDismissSearch() = searchStateHolder.onDismissSearch()
 
     /**
-     * Receives search results from the native PDF layer (JSON-encoded) and
-     * surfaces them as [SearchResult]s in [SearchUiState.searchResults].
+     * Receives the pdf.js viewer's search answer and surfaces its rows as
+     * [SearchResult]s in [SearchUiState.searchResults].
      *
-     * @param json JSON payload produced by the PDF reader's search API.
+     * @param json JSON array of hits produced by the viewer, or null on a
+     *             count-only answer (the viewer is still matching)
+     * @param pending True while the viewer is still matching the query
      */
-    fun onPdfSearchResults(json: String) = searchStateHolder.onPdfSearchResults(json)
+    fun onPdfSearchResults(
+        json: String?,
+        pending: Boolean = false,
+    ) = searchStateHolder.onPdfSearchResults(json, pending)
 
     /**
      * Jumps the reader to the location of [result].

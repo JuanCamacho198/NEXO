@@ -3,8 +3,10 @@ package com.nexo.presentation.screen.pdfjs
 import com.nexo.presentation.viewmodel.reader.PdfOutlineEntry
 import com.nexo.presentation.viewmodel.reader.PdfPageSize
 import com.nexo.presentation.viewmodel.reader.PdfRect
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -237,6 +239,71 @@ class PdfJsMessageTest {
         assertEquals(PdfJsMessage.Outline(emptyList()), parsePdfJsMessage("""{"type":"outline","items":[]}"""))
         assertEquals(PdfJsMessage.Outline(emptyList()), parsePdfJsMessage("""{"type":"outline"}"""))
         assertEquals(PdfJsMessage.Outline(emptyList()), parsePdfJsMessage("""{"type":"outline","items":"oops"}"""))
+    }
+
+    // ── Search results ────────────────────────────────────────────────────
+
+    @Test
+    fun parsePdfJsMessage_searchResults_readsThePayloadTheViewerEmits() {
+        // Exactly what viewer.js posts on the final answer: one row per hit, in
+        // page order, with a 0-based pageIndex and the label left to the sheet.
+        val raw =
+            """
+            {"type":"searchResults","query":"libertad","total":2,"current":1,"page":37,
+             "pending":false,"items":[
+               {"pageIndex":36,"pageLabel":"","snippet":"…la libertad de elegir…"},
+               {"pageIndex":41,"pageLabel":"","snippet":"…una libertad que no…"}
+             ]}
+            """.trimIndent()
+        val message = parsePdfJsMessage(raw) as PdfJsMessage.SearchResults
+
+        assertFalse(message.pending)
+        assertEquals(2, message.total)
+        assertEquals("current is 1-based among total", 1, message.current)
+        assertEquals("page is 1-based and is the selected hit's", 37, message.page)
+
+        val items = JSONArray(message.itemsJson!!)
+        assertEquals(2, items.length())
+        assertEquals(36, items.getJSONObject(0).optInt("pageIndex"))
+        assertEquals("", items.getJSONObject(0).optString("pageLabel"))
+        assertEquals("…la libertad de elegir…", items.getJSONObject(0).optString("snippet"))
+        assertEquals(41, items.getJSONObject(1).optInt("pageIndex"))
+    }
+
+    @Test
+    fun parsePdfJsMessage_searchCountWithoutRows_hasNoItemsJson() {
+        // "count only" means the viewer is still matching: no rows key at all, so
+        // the reader keeps the rows it already has instead of blanking the list.
+        val raw = """{"type":"searchResults","query":"x","total":0,"current":0,"page":0,"pending":true}"""
+
+        assertEquals(
+            PdfJsMessage.SearchResults(pending = true, total = 0, current = 0, page = 0, itemsJson = null),
+            parsePdfJsMessage(raw),
+        )
+    }
+
+    @Test
+    fun parsePdfJsMessage_searchWithNoMatches_hasAnEmptyRowArray() {
+        // An empty array is the "search is over, nothing found" answer: the sheet's
+        // empty state, not the still-searching one.
+        val raw = """{"type":"searchResults","query":"zzz","total":0,"current":0,"page":0,"pending":false,"items":[]}"""
+        val message = parsePdfJsMessage(raw) as PdfJsMessage.SearchResults
+
+        assertEquals("[]", message.itemsJson)
+        assertEquals(0, message.total)
+        assertEquals("no hit selected: never a guessed page", 0, message.page)
+    }
+
+    @Test
+    fun parsePdfJsMessage_searchWithGarbageCounts_clampsToZero() {
+        val raw = """{"type":"searchResults","total":-4,"current":"nope","page":null,"items":"oops"}"""
+        val message = parsePdfJsMessage(raw) as PdfJsMessage.SearchResults
+
+        assertEquals(0, message.total)
+        assertEquals(0, message.current)
+        assertEquals(0, message.page)
+        assertFalse(message.pending)
+        assertNull("a non-array items member is not a row answer", message.itemsJson)
     }
 
     @Test

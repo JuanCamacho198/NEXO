@@ -57,6 +57,7 @@ class SearchStateHolderTest {
         assertEquals("", state.searchQuery)
         assertTrue(state.searchResults.isEmpty())
         assertFalse(state.isSearching)
+        assertFalse("No format has been declared unsupported yet", state.isSearchUnavailable)
     }
 
     // ── Toggle ─────────────────────────────────────────────────────────
@@ -181,20 +182,76 @@ class SearchStateHolderTest {
         }
 
     @Test
-    fun `onSearchQuery with PDF format returns empty`() =
+    fun `onSearchQuery with PDF format waits for the viewer instead of searching`() =
         runTest {
             val holder = createHolder(testScheduler)
 
             val mockPublication = mockk<Publication>(relaxed = true)
 
             holder.onSearchQuery("test", mockPublication, "pdf")
+            runCurrent()
 
-            testScheduler.advanceTimeBy(300)
+            val waiting = holder.state.value
+            assertTrue("The viewer answers asynchronously, so the sheet keeps its spinner", waiting.isSearching)
+            assertTrue("No rows until the viewer posts them", waiting.searchResults.isEmpty())
+            assertFalse("The format has not stayed silent yet", waiting.isSearchUnavailable)
+
+            // The viewer answers within a frame or two on a live search, so a
+            // silent one is a format with no search at all.
+            testScheduler.advanceTimeBy(4_000)
+            runCurrent()
+
+            val silent = holder.state.value
+            assertFalse("The spinner cannot outlive the watchdog", silent.isSearching)
+            assertTrue("A silent PDF viewer is 'not available', not 'no results'", silent.isSearchUnavailable)
+        }
+
+    @Test
+    fun `onSearchQuery with EPUB format does not raise the PDF watchdog`() =
+        runTest {
+            val holder = createHolder(testScheduler)
+
+            holder.onSearchQuery("test", mockk<Publication>(relaxed = true), "epub")
+            testScheduler.advanceTimeBy(5_000)
+            runCurrent()
+
+            assertFalse("EPUB search is local: it never becomes 'unavailable'", holder.state.value.isSearchUnavailable)
+        }
+
+    @Test
+    fun `onPdfSearchResults count only cancels the watchdog and keeps the rows`() =
+        runTest {
+            val holder = createHolder(testScheduler)
+
+            holder.onSearchQuery("test", mockk<Publication>(relaxed = true), "pdf")
+            runCurrent()
+            holder.onPdfSearchResults("""[{"pageIndex":3,"pageLabel":"","snippet":"a hit"}]""")
+            assertEquals("The first answer already has a row", 1, holder.state.value.searchResults.size)
+
+            // A count-only answer mid-search: the viewer is alive, so nothing may
+            // flip to "unavailable" and the rows must not be blanked.
+            holder.onPdfSearchResults(json = null, pending = false)
+            testScheduler.advanceTimeBy(5_000)
             runCurrent()
 
             val state = holder.state.value
-            assertFalse("Should not be searching", state.isSearching)
-            assertTrue("Results should be empty for PDF format (handled natively)", state.searchResults.isEmpty())
+            assertFalse("An answer proves the format can search", state.isSearchUnavailable)
+            assertEquals("A count-only answer keeps the rows", 1, state.searchResults.size)
+            assertFalse(state.isSearching)
+        }
+
+    @Test
+    fun `onPdfSearchResults pending answer does not replace the rows`() =
+        runTest {
+            val holder = createHolder(testScheduler)
+
+            holder.onSearchQuery("test", mockk<Publication>(relaxed = true), "pdf")
+            runCurrent()
+            holder.onPdfSearchResults("""[{"pageIndex":3,"pageLabel":"","snippet":"a hit"}]""")
+
+            holder.onPdfSearchResults("[]", pending = true)
+
+            assertEquals("A pending answer is not a result", 1, holder.state.value.searchResults.size)
         }
 
     @Test
@@ -235,11 +292,14 @@ class SearchStateHolderTest {
         assertEquals(0f, state.searchResults[0].page, 0f)
         assertEquals("Page 1", state.searchResults[0].chapterTitle)
         assertEquals("pdfpage:0", state.searchResults[0].cfi)
+        assertEquals("The page is the group key, so the sheet groups hits by page", 0, state.searchResults[0].chapterIndex)
 
         assertEquals("second result", state.searchResults[1].text)
         assertEquals(5f, state.searchResults[1].page, 0f)
         assertEquals("Page 6", state.searchResults[1].chapterTitle)
         assertEquals("pdfpage:5", state.searchResults[1].cfi)
+        assertEquals(5, state.searchResults[1].chapterIndex)
+        assertEquals("Row order is the hit's order in the document", 1, state.searchResults[1].offset)
     }
 
     @Test

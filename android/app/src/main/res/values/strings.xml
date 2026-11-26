@@ -614,6 +614,9 @@
     <string name="search_min_chars">Type at least 2 letters</string>
     <string name="search_no_results_for">No results for “%1$s”</string>
     <string name="search_no_results_tip">Check the spelling or try a shorter word.</string>
+    <string name="search_unavailable">Search isn\'t available here</string>
+    <string name="search_unavailable_tip">This reading mode can\'t search inside the document.</string>
+    <string name="search_result_page">Page %1$d</string>
     <plurals name="search_results_found">
         <item quantity="one">%d result</item>
         <item quantity="other">%d results</item>
@@ -621,6 +624,10 @@
     <plurals name="search_results_in_chapters">
         <item quantity="one">in %d chapter</item>
         <item quantity="other">in %d chapters</item>
+    </plurals>
+    <plurals name="search_results_in_pages">
+        <item quantity="one">in %d page</item>
+        <item quantity="other">in %d pages</item>
     </plurals>
     <string name="search_results_capped">Showing the first %1$d</string>
     <!-- Reader: tapping a note marker or an internal link -->

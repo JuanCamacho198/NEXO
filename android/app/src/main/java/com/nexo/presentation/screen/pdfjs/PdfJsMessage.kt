@@ -97,6 +97,28 @@ sealed class PdfJsMessage {
     data class Outline(
         val items: List<PdfOutlineEntry>,
     ) : PdfJsMessage()
+
+    /**
+     * What the viewer's find controller answers with: how many hits the query has,
+     * where the selected one sits, and — on the final answer — one row per hit.
+     *
+     * [total] and [current] are the controller's own count, [current] being 1-based
+     * among [total]; both are 0 while [pending], because the controller has not
+     * matched the new query yet and its counts still belong to the previous one.
+     * [page] is the **1-based** page of the selected hit, or 0 when nothing is
+     * selected — never the current page standing in for a hit that was not found.
+     *
+     * [itemsJson] is the array [com.nexo.presentation.viewmodel.reader.SearchStateHolder.onPdfSearchResults]
+     * parses, or null on a count-only answer: replacing the rows there would blank
+     * the list every time the controller reports progress mid-search.
+     */
+    data class SearchResults(
+        val pending: Boolean,
+        val total: Int,
+        val current: Int,
+        val page: Int,
+        val itemsJson: String?,
+    ) : PdfJsMessage()
 }
 
 fun parsePdfJsMessage(raw: String?): PdfJsMessage? {
@@ -108,6 +130,7 @@ fun parsePdfJsMessage(raw: String?): PdfJsMessage? {
         "selection" -> parsePdfJsSelection(json)
         "viewport" -> parsePdfJsViewport(json)
         "outline" -> parsePdfJsOutline(json)
+        "searchResults" -> parsePdfJsSearchResults(json)
         "error" -> PdfJsMessage.Error(json.optString("message"))
         else -> null
     }
@@ -168,6 +191,24 @@ private fun parsePdfJsOutline(json: JSONObject): PdfJsMessage.Outline {
             )
         }
     return PdfJsMessage.Outline(items)
+}
+
+/**
+ * How many hits, where the selected one sits, and the rows — or, on a count-only
+ * answer, only the first two.
+ *
+ * A missing `items` key and an empty `items` array are deliberately different
+ * answers: absent means "still matching, keep the rows you have", present-but-empty
+ * means "the search is over and found nothing", which is the empty state.
+ */
+private fun parsePdfJsSearchResults(json: JSONObject): PdfJsMessage.SearchResults {
+    return PdfJsMessage.SearchResults(
+        pending = json.optBoolean("pending", false),
+        total = json.optInt("total", 0).coerceAtLeast(0),
+        current = json.optInt("current", 0).coerceAtLeast(0),
+        page = json.optInt("page", 0).coerceAtLeast(0),
+        itemsJson = json.optJSONArray("items")?.toString(),
+    )
 }
 
 /** Reads a numeric member, or null when it is missing, non-numeric, null or not finite. */

@@ -41,6 +41,12 @@ import androidx.webkit.WebViewFeature
 import com.nexo.debug.DebugLog
 import com.nexo.presentation.screen.ChromeEdgeTapZones
 import com.nexo.presentation.viewmodel.ReaderViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -54,6 +60,8 @@ object PdfJsSpike {
 
 private const val TAG = "PdfJs"
 private const val ORIGIN = "https://appassets.androidplatform.net"
+/** Long enough to merge a typing burst, short enough that the paint follows the word. */
+private const val SEARCH_QUERY_DEBOUNCE_MS = 300L
 private const val WORKER_URL_PARSE_POLYFILL =
     "if(typeof URL.parse!==\"function\"){URL.parse=(u,b)=>{try{return new URL(u,b)}catch{return null}}};\n"
 
@@ -227,6 +235,29 @@ fun PdfJsReaderContent(
             target.evaluateJavascript("(function(){var s=window.getSelection();if(s)s.removeAllRanges();})()", null)
         }
     }
+    // PDF matching lives in the viewer (`window.nexoFind` in viewer.js): the
+    // sheet types, this forwards the debounced query, and the viewer posts the
+    // hits back as `searchResults`. Only an open sheet with an emptied field
+    // clears the paint — closing the sheet right after tapping a hit must leave
+    // the match highlighted on the page it jumped to.
+    LaunchedEffect(webView) {
+        val target = webView ?: return@LaunchedEffect
+        var applied = ""
+        viewModel.searchUiState
+            .filter { it.isSearchActive }
+            .map { it.searchQuery.trim() }
+            .distinctUntilChanged()
+            .collectLatest { query ->
+                if (query.isNotEmpty()) delay(SEARCH_QUERY_DEBOUNCE_MS)
+                if (query == applied) return@collectLatest
+                applied = query
+                if (query.isEmpty()) {
+                    target.evaluateJavascript("window.nexoFindClear()", null)
+                } else {
+                    target.evaluateJavascript("window.nexoFind(${JSONObject.quote(query)})", null)
+                }
+            }
+    }
     Box(modifier = modifier) {
         AndroidView(
             modifier =
@@ -371,6 +402,11 @@ private fun handleMessage(
             is PdfJsMessage.Outline -> {
                 currentReader().lifecycleHolder.onPdfOutline(message.items)
                 "outline entries=${message.items.size} depth=${message.items.maxOfOrNull { it.depth } ?: 0}"
+            }
+            is PdfJsMessage.SearchResults -> {
+                currentReader().onPdfSearchResults(message.itemsJson, message.pending)
+                "searchResults total=${message.total} current=${message.current} " +
+                    "page=${message.page} pending=${message.pending} rows=${message.itemsJson != null}"
             }
             is PdfJsMessage.Selection -> applyPdfSelection(message, currentReader)
             is PdfJsMessage.Viewport -> {

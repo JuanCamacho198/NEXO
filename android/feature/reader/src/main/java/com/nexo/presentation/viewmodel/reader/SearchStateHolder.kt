@@ -38,13 +38,19 @@ data class SearchState(
     val searchQuery: String = "",
     val searchResults: List<SearchResult> = emptyList(),
     val isSearching: Boolean = false,
+    /**
+     * True when the open book's format never answered the query at all — a PDF read
+     * by the release viewer, which has no in-document search. It is what keeps
+     * "this build cannot search a PDF" apart from "this query has no matches".
+     */
+    val isSearchUnavailable: Boolean = false,
 )
 
 /**
  * Manages all search-related state for [ReaderViewModel].
  *
  * Handles debounced EPUB search (via Readium [Publication] resources),
- * PDF search results (from native PDF renderer callback), and locator
+ * PDF search results (from the pdf.js viewer's find controller), and locator
  * resolution for search-result navigation.
  *
  * @param scope           CoroutineScope for async search jobs (e.g. viewModelScope)
@@ -65,8 +71,17 @@ class SearchStateHolder(
 
     private var searchJob: Job? = null
 
+    /**
+     * Watches for a PDF search that never answers. The viewer answers a live
+     * search within a frame or two, so a silent format here is one with no search
+     * at all, not a slow book.
+     */
+    private var pdfSearchWatchdog: Job? = null
+
     companion object {
         private const val SEARCH_DEBOUNCE_MS = 300L
+        private const val PDF_SEARCH_TIMEOUT_MS = 4_000L
+        private const val PDF_FORMAT = "pdf"
         private const val TAG = "SearchStateHolder"
         private const val LOCATOR_HIGHLIGHT_LIMIT = 50
     }
@@ -81,7 +96,8 @@ class SearchStateHolder(
     /**
      * Update the search query with debounce.
      * For EPUB publications, triggers a full-text search through reading-order resources.
-     * For PDF, the query is forwarded to the native renderer via the UI layer.
+     * For PDF, the query stays here and the UI forwards it to the pdf.js viewer,
+     * which answers through [onPdfSearchResults].
      *
      * @param query       The raw search text from the UI
      * @param publication The current Readium [Publication] (nullable — may not be loaded yet)
@@ -94,19 +110,24 @@ class SearchStateHolder(
         chapters: List<BookChapter> = emptyList(),
     ) {
         if (query.isBlank()) {
-            searchJob?.cancel()
-            _state.update { it.copy(searchQuery = "", searchResults = emptyList(), isSearching = false) }
+            cancelSearches()
+            _state.update { it.copy(searchQuery = "", searchResults = emptyList(), isSearching = false, isSearchUnavailable = false) }
             return
         }
         // One letter matches most of a book: keep the query but do not search
         // until it can narrow anything down.
         if (query.trim().length < MIN_SEARCH_QUERY_LENGTH) {
-            searchJob?.cancel()
-            _state.update { it.copy(searchQuery = query, searchResults = emptyList(), isSearching = false) }
+            cancelSearches()
+            _state.update { it.copy(searchQuery = query, searchResults = emptyList(), isSearching = false, isSearchUnavailable = false) }
             return
         }
 
-        _state.update { it.copy(searchQuery = query, isSearching = true) }
+        _state.update { it.copy(searchQuery = query, isSearching = true, isSearchUnavailable = false) }
+
+        if (bookFormat == PDF_FORMAT) {
+            startPdfSearchWatchdog()
+            return
+        }
 
         searchJob?.cancel()
         searchJob =
@@ -121,45 +142,42 @@ class SearchStateHolder(
      * Clear the current search query and results without closing the search bar.
      */
     fun onClearSearch() {
-        searchJob?.cancel()
-        _state.update { it.copy(searchQuery = "", searchResults = emptyList(), isSearching = false) }
+        cancelSearches()
+        _state.update { it.copy(searchQuery = "", searchResults = emptyList(), isSearching = false, isSearchUnavailable = false) }
     }
 
     /**
      * Dismiss search entirely — reset state to defaults.
      */
     fun onDismissSearch() {
-        searchJob?.cancel()
+        cancelSearches()
         _state.update { SearchState() }
     }
 
     /**
-     * Process PDF search results received from the native PDF renderer.
-     * The JSON is expected to be an array of objects with:
-     *   pageIndex, pageLabel, snippet
+     * Process PDF search results received from the pdf.js viewer.
      *
-     * @param json Raw JSON string from the PDF renderer callback
+     * When [json] is present it is expected to be an array of objects with:
+     *   pageIndex, pageLabel, snippet
+     * — one per hit, in page order. `pageIndex` is 0-based, which is what the
+     * `pdfpage:N` cfi below stores and [onSearchResultSelected] turns back into a
+     * page. A null [json] is a count-only answer (see [pending]).
+     *
+     * @param json    Raw JSON array from the viewer, or null when the viewer only
+     *                reported that it answered (count-only) or is still matching
+     * @param pending True while the viewer is still matching the query; it proves
+     *                the format can search but says nothing about the hits yet
      */
-    fun onPdfSearchResults(json: String) {
-        val results =
-            try {
-                val arr = JSONArray(json)
-                (0 until arr.length()).map { i ->
-                    val obj = arr.getJSONObject(i)
-                    SearchResult(
-                        text = obj.optString("snippet", ""),
-                        offset = 0,
-                        page = obj.optInt("pageIndex", 0).toFloat(),
-                        chapterIndex = 0,
-                        chapterTitle = obj.optString("pageLabel", ""),
-                        cfi = "pdfpage:${obj.optInt("pageIndex", 0)}",
-                    )
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to parse PDF search results", e)
-                emptyList()
-            }
-        _state.update { it.copy(searchResults = results, isSearching = false) }
+    fun onPdfSearchResults(
+        json: String?,
+        pending: Boolean = false,
+    ) {
+        // Any answer proves this book's format can search, even a count-only one.
+        pdfSearchWatchdog?.cancel()
+        pdfSearchWatchdog = null
+        if (pending || json == null) return
+        val results = parsePdfSearchResults(json)
+        _state.update { it.copy(searchResults = results, isSearching = false, isSearchUnavailable = false) }
     }
 
     /**
@@ -192,6 +210,57 @@ class SearchStateHolder(
     }
 
     // ── Private helpers ─────────────────────────────────────────────
+
+    /** Drops every in-flight search, including the PDF answer watchdog. */
+    private fun cancelSearches() {
+        searchJob?.cancel()
+        pdfSearchWatchdog?.cancel()
+        pdfSearchWatchdog = null
+    }
+
+    /**
+     * Declares the format unsupported when the viewer never answers.
+     *
+     * A live search answers within a frame or two, so silence here means this book
+     * is read by a viewer without in-document search (the release PDF path), and
+     * the sheet must say so instead of "no results".
+     */
+    private fun startPdfSearchWatchdog() {
+        searchJob?.cancel()
+        pdfSearchWatchdog?.cancel()
+        pdfSearchWatchdog =
+            scope.launch(mainDispatcher) {
+                delay(PDF_SEARCH_TIMEOUT_MS)
+                _state.update { if (it.isSearching) it.copy(isSearching = false, isSearchUnavailable = true) else it }
+            }
+    }
+
+    /**
+     * The viewer's rows as the reader's [SearchResult]s.
+     *
+     * `pageIndex` is both the stored page (`pdfpage:N`) and the group key, so the
+     * sheet groups hits by page and a tap lands on the page the hit is on.
+     */
+    private fun parsePdfSearchResults(json: String): List<SearchResult> {
+        return try {
+            val arr = JSONArray(json)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                val pageIndex = obj.optInt("pageIndex", 0)
+                SearchResult(
+                    text = obj.optString("snippet", ""),
+                    offset = i,
+                    page = pageIndex.toFloat(),
+                    chapterIndex = pageIndex,
+                    chapterTitle = obj.optString("pageLabel", ""),
+                    cfi = "pdfpage:$pageIndex",
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse PDF search results", e)
+            emptyList()
+        }
+    }
 
     /**
      * Full-text search through Readium's search service.

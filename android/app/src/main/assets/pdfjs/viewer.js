@@ -1,5 +1,5 @@
 import * as pdfjsLib from './build/pdf.min.mjs';
-import { EventBus, PDFLinkService, PDFViewer } from './web/pdf_viewer.mjs';
+import { EventBus, FindState, PDFFindController, PDFLinkService, PDFViewer } from './web/pdf_viewer.mjs';
 
 const bridge = window.nexoPdf;
 const post = (obj) => {
@@ -19,11 +19,13 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'build/pdf.worker.min.mjs';
 const container = document.getElementById('container');
 const eventBus = new EventBus();
 const linkService = new PDFLinkService({ eventBus });
+const findController = new PDFFindController({ eventBus, linkService });
 const viewer = new PDFViewer({
   container,
   viewer: document.getElementById('viewer'),
   eventBus,
   linkService,
+  findController,
   textLayerMode: 1,
   removePageBorders: true,
 });
@@ -137,6 +139,202 @@ const postOutline = async (doc) => {
   } catch (e) {}
   post({ type: 'outline', items });
 };
+
+// ── Search ───────────────────────────────────────────────────────────────
+// PDFFindController is pdf.js's own matcher: it normalizes case and diacritics,
+// paints every hit through the text layer (`TextHighlighter` is not exported, so
+// this is the only way a match is ever painted) and scrolls the selected hit into
+// view. Kotlin drives it the same way it drives navigation — an
+// `evaluateJavascript` call into a window global — and reads the answer off the
+// bridge.
+
+const FIND_STATE = {
+  caseSensitive: false,
+  entireWord: false,
+  highlightAll: true,
+  findPrevious: false,
+  matchDiacritics: false,
+};
+
+// One row per hit, so a row's position in the list is the hit's position in the
+// document; a tap jumps to that hit's page. Same number the reader caps EPUB
+// results at, and the sheet switches to its "showing the first N" notice there.
+const SEARCH_RESULT_LIMIT = 300;
+// The controller reports a count as each page finishes matching, so the last
+// event is not "every page matched". Rebuilding a moment after the noise stops is
+// what makes the rows cover the whole document instead of its first pages.
+const SEARCH_SETTLE_MS = 500;
+// Characters of prose kept either side of a hit: enough for the row to place the
+// match in its sentence, short enough that 300 rows stay a list.
+const SNIPPET_CONTEXT_CHARS = 48;
+
+let searchQuery = '';
+let searchCounts = { current: 0, total: 0 };
+let observedTotal = -1;
+let postedTotal = -1;
+let settleTimer = null;
+let buildToken = 0;
+const pageTextCache = new Map();
+
+// `type` is the find controller's own vocabulary: '' is passed explicitly because
+// a missing type would be a request to resume the previous search, while ''
+// restarts the walk from the page the reader is on.
+const dispatchFind = (type) => {
+  eventBus.dispatch('find', { source: null, ...FIND_STATE, type, query: searchQuery });
+};
+
+// The page the viewer has selected, 1-based, or 0 when no hit is selected yet —
+// never the current page standing in for a match that was not found.
+const selectedPage = () => {
+  const selected = findController.selected;
+  return selected && Number.isInteger(selected.pageIdx) && selected.pageIdx >= 0 ? selected.pageIdx + 1 : 0;
+};
+
+const matchedPageTotal = () => {
+  let total = 0;
+  for (const offsets of findController.pageMatches || []) if (offsets) total += offsets.length;
+  return total;
+};
+
+// The same string PDFFindController matched against — text items concatenated
+// with a newline after every `hasEOL` item (`#extractText` in pdf_viewer.mjs) —
+// so its recorded offsets index straight into this and an excerpt needs no second
+// matcher, which would disagree with it on accents and ligatures.
+const pageText = async (pageIndex) => {
+  const cached = pageTextCache.get(pageIndex);
+  if (cached !== undefined) return cached;
+  let text = '';
+  try {
+    const page = await loadedDoc.getPage(pageIndex + 1);
+    const content = await page.getTextContent({ disableNormalization: true });
+    for (const item of content.items) {
+      text += item.str;
+      if (item.hasEOL) text += '\n';
+    }
+  } catch (e) {}
+  pageTextCache.set(pageIndex, text);
+  return text;
+};
+
+const excerpt = (text, start, length) => {
+  if (!text) return '';
+  const from = Math.max(0, start - SNIPPET_CONTEXT_CHARS);
+  const to = Math.min(text.length, start + length + SNIPPET_CONTEXT_CHARS);
+  const body = text.slice(from, to).replace(/\s+/g, ' ').trim();
+  if (!body) return '';
+  return (from > 0 ? '…' : '') + body + (to < text.length ? '…' : '');
+};
+
+// The rows, in page order then text order, capped. `pageIndex` is 0-based — the
+// same index Kotlin stores as `pdfpage:N` — and `pageLabel` is left empty because
+// the page label is the sheet's to translate, not the viewer's to write in
+// English.
+const collectRows = async () => {
+  const matches = findController.pageMatches || [];
+  const lengths = findController.pageMatchesLength || [];
+  const items = [];
+  for (let pageIndex = 0; pageIndex < matches.length && items.length < SEARCH_RESULT_LIMIT; pageIndex++) {
+    const offsets = matches[pageIndex];
+    if (!offsets || offsets.length === 0) continue;
+    const text = await pageText(pageIndex);
+    const pageLengths = lengths[pageIndex] || [];
+    for (let i = 0; i < offsets.length && items.length < SEARCH_RESULT_LIMIT; i++) {
+      items.push({ pageIndex, pageLabel: '', snippet: excerpt(text, offsets[i], pageLengths[i] || 0) });
+    }
+  }
+  return items;
+};
+
+// Built once matching has gone quiet, and only from an answer the controller has
+// finished: `pageMatches` fills page by page, so building it mid-search posts a
+// list shorter than the count printed beside it. Two waits are needed — one to see
+// the count stop moving, one to be sure no further page is still matching.
+const buildSearchRows = async () => {
+  settleTimer = null;
+  if (!searchQuery) return;
+  const total = matchedPageTotal();
+  if (total !== searchCounts.total) {
+    settleSearchRows();
+    return;
+  }
+  if (total !== observedTotal) {
+    observedTotal = total;
+    settleSearchRows();
+    return;
+  }
+  if (total === postedTotal) return;
+  const token = ++buildToken;
+  const query = searchQuery;
+  const items = await collectRows();
+  // A newer query (or a clear) started while the excerpts were being read.
+  if (token !== buildToken || query !== searchQuery) return;
+  // The document moved under the excerpts: post nothing rather than a list that
+  // contradicts the count.
+  if (matchedPageTotal() !== total) {
+    settleSearchRows();
+    return;
+  }
+  postedTotal = total;
+  post({ type: 'searchResults', query, total, current: searchCounts.current, page: selectedPage(), pending: false, items });
+};
+
+const settleSearchRows = () => {
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(buildSearchRows, SEARCH_SETTLE_MS);
+};
+
+const postFindCounts = (event, pending) => {
+  if (!searchQuery) return;
+  if (event && event.matchesCount) searchCounts = event.matchesCount;
+  // A PENDING answer is not a result: it carries the previous query's counts, so
+  // it is posted with zeros and no rows. Its only job is to tell the reader the
+  // viewer is answering at all, which is what keeps "no matches" apart from a
+  // format that cannot be searched.
+  post({
+    type: 'searchResults',
+    query: searchQuery,
+    total: pending ? 0 : searchCounts.total,
+    current: pending ? 0 : searchCounts.current,
+    page: pending ? 0 : selectedPage(),
+    pending,
+  });
+  if (!pending) settleSearchRows();
+};
+
+eventBus.on('updatefindcontrolstate', (event) => postFindCounts(event, event.state === FindState.PENDING));
+eventBus.on('updatefindmatchescount', (event) => postFindCounts(event, false));
+
+window.nexoFind = (query) => {
+  const text = query == null ? '' : String(query);
+  if (!text.trim()) {
+    window.nexoFindClear();
+    return;
+  }
+  searchQuery = text;
+  searchCounts = { current: 0, total: 0 };
+  observedTotal = -1;
+  postedTotal = -1;
+  // A query can arrive before the document does; `pagesinit` replays it, because
+  // the controller drops a find request that has no document behind it.
+  if (loadedDoc) dispatchFind('');
+};
+
+window.nexoFindClear = () => {
+  searchQuery = '';
+  searchCounts = { current: 0, total: 0 };
+  observedTotal = -1;
+  postedTotal = -1;
+  clearTimeout(settleTimer);
+  settleTimer = null;
+  buildToken++;
+  // `findbarclose` is what drops the paint: it clears `highlightMatches` and
+  // repaints every text layer without it.
+  eventBus.dispatch('findbarclose', { source: null });
+};
+
+eventBus.on('pagesinit', () => {
+  if (searchQuery) dispatchFind('');
+});
 
 eventBus.on('pagesinit', () => {
   viewer.currentScaleValue = 'page-width';
