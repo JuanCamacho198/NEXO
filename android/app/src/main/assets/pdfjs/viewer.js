@@ -313,6 +313,43 @@ eventBus.on('pagesinit', () => {
   if (searchQuery) dispatchFind('');
 });
 
+// ── Initial page ─────────────────────────────────────────────────────────
+// `pagesinit` fires while pages 2..N are still being fetched, and a page view
+// has no box until its `pdfPage` arrives: the jump made there can only scroll to
+// offset 0, which leaves the reader reporting the saved page while showing the
+// cover. A page's box comes from its `pdfPage`, and `pagesPromise` is pdf.js's
+// own signal that every page view holds one, so the jump is replayed on it. No
+// timeout stands in for that signal — the wait is the cost of fetching the
+// pages, not a fixed delay.
+const START_PAGE_ATTEMPTS = 3;
+
+const startPageInView = (target) => {
+  const el = viewer.getPageView(target - 1)?.div;
+  if (!el) return false;
+  const page = el.getBoundingClientRect();
+  const box = container.getBoundingClientRect();
+  return page.bottom > box.top && page.top < box.bottom;
+};
+
+const landStartPage = (target, attempt = 1) => {
+  // A document already scrolled away from the top holds the reader's position,
+  // not the one this run was asked to restore.
+  if (container.scrollTop > 0) return;
+  // Re-assigning replays `scrollIntoView`, which can now compute a real offset.
+  viewer.currentPageNumber = target;
+  if (startPageInView(target)) {
+    scheduleViewport();
+    return;
+  }
+  if (attempt >= START_PAGE_ATTEMPTS) {
+    // Failing silently here is the defect this guards: the chrome would claim
+    // the saved page while the cover is on screen. Kotlin logs `error` payloads.
+    post(errorMessage(`initial page ${target} did not come into view`));
+    return;
+  }
+  requestAnimationFrame(() => landStartPage(target, attempt + 1));
+};
+
 eventBus.on('pagesinit', () => {
   viewer.currentScaleValue = 'page-width';
   const target = Math.min(Math.max(startPage, 1), viewer.pagesCount);
@@ -329,6 +366,9 @@ eventBus.on('pagesinit', () => {
     post(pageMessage(target, viewer.pagesCount));
     postViewport();
   }, 250);
+  // `?page=1` and no `?page` are already where the document opens.
+  const pagesPromise = viewer.pagesPromise;
+  if (target > 1 && pagesPromise) pagesPromise.then(() => landStartPage(target));
 });
 
 let pageTimer = null;

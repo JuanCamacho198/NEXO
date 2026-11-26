@@ -110,6 +110,12 @@ declare module '*web/pdf_viewer.mjs' {
     });
     /** 1-based. */
     currentPageNumber: number;
+    /**
+     * Resolves once every page view holds its `pdfPage` — and therefore its box.
+     * Null before `setDocument`. This, not a timer, is the signal that the
+     * document's scroll offsets are real.
+     */
+    pagesPromise: Promise<void> | null;
     /** Resolved scale, or the raw request while the page box is still unmeasured. */
     currentScale: number;
     /** A `page-width`-style request that `currentScale` resolves from. */
