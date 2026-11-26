@@ -179,6 +179,7 @@ pub fn save_highlight(
             note: payload.note.clone(),
             color: payload.color.clone(),
             page: Some(i64::from(page)),
+            rect_json: payload.rect_json.clone(),
             updated_at_epoch_millis: rfc3339_to_epoch_millis(&now_deferred),
             deleted_at_epoch_millis: None,
         });
@@ -287,7 +288,10 @@ fn rfc3339_to_epoch_millis(value: &str) -> i64 {
 /// epub+empty-CFI → skipped_invalid) → (2) FK guard (books.id) →
 /// skipped_unknown_book → (3) LWW + tombstone branches → (4) INSERT..ON CONFLICT
 /// with remote clocks preserved (RFC3339 from epoch), created_at preserved on
-/// conflict, rects zero-filled. Row-by-row, no transaction (sessions precedent).
+/// conflict, bounding box zero-filled. `rect_json` is the authoritative PDF
+/// geometry, so it is stored when the remote row carries one and the local
+/// value is kept when it does not — NULL there means "unknown", not "no
+/// geometry". Row-by-row, no transaction (sessions precedent).
 pub fn upsert_remote_highlights(
     repo: &LibraryRepository,
     rows: &[RemoteHighlightRow],
@@ -466,10 +470,11 @@ pub fn upsert_remote_highlights(
             }
         }
         let cfi_value: Option<String> = cfi_for_insert.clone();
-        // Rects zero-filled per design (no locator columns on desktop).
+        // The legacy bounding box is zero-filled (it is not authoritative for a
+        // PDF highlight); `rect_json` is, and travels with the row.
         repo.connection.execute(
-            "INSERT INTO highlights (id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, deleted_at, version)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, 0, ?6, ?7, ?8, ?9, ?10, 1)
+            "INSERT INTO highlights (id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, deleted_at, version, rect_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, 0, ?6, ?7, ?8, ?9, ?10, 1, ?11)
              ON CONFLICT(id) DO UPDATE SET
                book_id = excluded.book_id,
                color = excluded.color,
@@ -481,6 +486,7 @@ pub fn upsert_remote_highlights(
                rect_bottom = 0,
                cfi = excluded.cfi,
                note = excluded.note,
+               rect_json = COALESCE(excluded.rect_json, highlights.rect_json),
                updated_at = excluded.updated_at,
                deleted_at = excluded.deleted_at,
                version = highlights.version + 1",
@@ -495,6 +501,7 @@ pub fn upsert_remote_highlights(
                 created_at_rfc3339,
                 updated_at_rfc3339,
                 final_deleted_at,
+                row.rect_json,
             ],
         )?;
         applied += 1;
@@ -879,6 +886,7 @@ mod tests {
             note: None,
             color: "#FACC15".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: updated_epoch,
             deleted_at_epoch_millis: deleted_epoch,
         }
@@ -1083,6 +1091,51 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM highlights WHERE book_id='book-pdf'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn upsert_remote_highlights_carries_rect_json_and_keeps_it_when_absent() {
+        let repo = new_repository();
+        insert_book_with_format(&repo, "book-rect", "pdf");
+        let envelope = r#"{"v":1,"rects":[{"left":31.79,"top":31.53,"width":271.37,"height":9}]}"#;
+
+        let mut from_android = remote_highlight("hl-rect", "book-rect", None, 1000, None);
+        from_android.rect_json = Some(envelope.to_string());
+        upsert_remote_highlights(&repo, &[from_android]).unwrap();
+
+        let stored: Option<String> = repo
+            .connection
+            .query_row("SELECT rect_json FROM highlights WHERE id='hl-rect'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some(envelope), "geometry must survive the pull");
+
+        // A legacy/newer row with no rect_json must not erase the geometry we
+        // already hold: NULL means "unknown", not "no geometry".
+        let mut without_geometry = remote_highlight("hl-rect", "book-rect", None, 2000, None);
+        without_geometry.rect_json = None;
+        let summary = upsert_remote_highlights(&repo, &[without_geometry]).unwrap();
+        assert_eq!(summary.applied, 1, "newer clock applies, geometry is preserved");
+
+        let stored_after: Option<String> = repo
+            .connection
+            .query_row("SELECT rect_json FROM highlights WHERE id='hl-rect'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored_after.as_deref(), Some(envelope));
+    }
+
+    #[test]
+    fn upsert_remote_highlights_legacy_row_has_no_geometry() {
+        let repo = new_repository();
+        insert_book_with_format(&repo, "book-legacy", "pdf");
+        let mut legacy = remote_highlight("hl-legacy", "book-legacy", None, 1000, None);
+        legacy.rect_json = None;
+        upsert_remote_highlights(&repo, &[legacy]).unwrap();
+
+        let stored: Option<String> = repo
+            .connection
+            .query_row("SELECT rect_json FROM highlights WHERE id='hl-legacy'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, None, "a row with no rect_json stores NULL, never zeros");
     }
 
     #[test]
@@ -1291,6 +1344,7 @@ mod tests {
             note: None,
             color: "#EF4444".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: 1000,
             deleted_at_epoch_millis: None,
         };
@@ -1303,6 +1357,7 @@ mod tests {
             note: None,
             color: "#3B82F6".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: 1001,
             deleted_at_epoch_millis: None,
         };
@@ -1316,6 +1371,7 @@ mod tests {
             note: None,
             color: "#EF4444".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: 1002,
             deleted_at_epoch_millis: None,
         };
@@ -1329,6 +1385,7 @@ mod tests {
             note: None,
             color: "#EF4444".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: 1003,
             deleted_at_epoch_millis: None,
         };

@@ -503,6 +503,11 @@ pub struct RemoteHighlightRow {
     pub note: Option<String>,
     pub color: String,
     pub page: Option<i64>,
+    /// The `rect_json` column as TEXT (`{"v":1,"rects":[…]}`), already mapped
+    /// from the remote jsonb value by the frontend. `None` for EPUB rows and
+    /// for legacy PDF rows, whose geometry cannot be reconstructed.
+    #[serde(default)]
+    pub rect_json: Option<String>,
     pub updated_at_epoch_millis: i64,
     pub deleted_at_epoch_millis: Option<i64>,
 }

@@ -40,6 +40,11 @@ let mockCatalogUpsertBook = vi.fn();
 let mockCatalogTombstone = vi.fn();
 let mockCatalogFetchCatalog = vi.fn();
 let mockUpsertReadingSession = vi.fn();
+let mockListTagsForHighlight = vi.fn();
+let mockImportFromDrive = vi.fn();
+let mockImportBookmarksFromDrive = vi.fn();
+let mockImportHighlightsFromDrive = vi.fn();
+let mockUpsertHighlight = vi.fn();
 let mockDictUpsert = vi.fn();
 let mockDictDelete = vi.fn();
 const capturedOutboxHandler = vi.hoisted(() => ({
@@ -120,6 +125,7 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   saveBookFile: (id: string, data: number[]) => mockSaveBookFile(id, data),
   getFileBytes: (path: string) => mockGetFileBytes(path),
   listLibraryBooks: () => mockListLibraryBooks(),
+  listTagsForHighlight: (id: string) => mockListTagsForHighlight(id),
   // NOTIF-02: the notificationCenter persists through these. No-op here; this
   // suite only asserts sync behaviour, not tray history.
   listNotifications: async () => [],
@@ -153,6 +159,10 @@ vi.mock('$lib/shared/sync/SupabaseProgressSync', () => ({
     return {
       upsertProgress: mockUpsertProgress,
       upsertReadingSession: mockUpsertReadingSession,
+      upsertHighlight: mockUpsertHighlight,
+      importFromDrive: mockImportFromDrive,
+      importBookmarksFromDrive: mockImportBookmarksFromDrive,
+      importHighlightsFromDrive: mockImportHighlightsFromDrive,
     };
   }),
 }));
@@ -223,6 +233,11 @@ beforeEach(() => {
   mockCatalogTombstone.mockResolvedValue(undefined);
   mockCatalogFetchCatalog.mockResolvedValue([]);
   mockUpsertReadingSession.mockResolvedValue(undefined);
+  mockUpsertHighlight.mockResolvedValue(undefined);
+  mockListTagsForHighlight.mockResolvedValue([]);
+  mockImportFromDrive.mockResolvedValue(undefined);
+  mockImportBookmarksFromDrive.mockResolvedValue(undefined);
+  mockImportHighlightsFromDrive.mockResolvedValue(undefined);
   mockDictUpsert.mockResolvedValue(undefined);
   mockDictDelete.mockResolvedValue(undefined);
 });
@@ -830,5 +845,119 @@ describe('SyncService — background catalog sync failure status (aggregate, no 
     mockCatalogUpsertBook.mockResolvedValue(undefined);
     await SyncService.syncBookCatalog();
     expect(catalogSyncStatus.report).toBeNull();
+  });
+});
+
+/**
+ * D3B-T3 — highlight geometry must survive both Supabase paths.
+ *
+ * The outbox payload is what the push has to work with, so a payload without
+ * `rectJson` reaches the server as NULL no matter what the row stores; and the
+ * one-time import must forward the stored envelope instead of a zeroed box,
+ * which a restore would paint at the page origin.
+ */
+describe('SyncService — highlight geometry (D3B-T3)', () => {
+  const envelope = {
+    v: 1,
+    rects: [
+      { left: 31.79, top: 31.53, width: 271.37, height: 9 },
+      { left: 25.31, top: 57.77, width: 513.65, height: 9 },
+    ],
+  };
+
+  function highlightDto(overrides: Record<string, unknown>) {
+    return {
+      id: 'hl-1',
+      bookId: 'book-pdf',
+      text: 'sample text',
+      color: '#FACC15',
+      pageNumber: 12,
+      rectLeft: 0,
+      rectRight: 0,
+      rectTop: 0,
+      rectBottom: 0,
+      cfi: null,
+      createdAt: '2025-06-01T00:00:00Z',
+      rectJson: null,
+      ...overrides,
+    };
+  }
+
+  it('outbox HIGHLIGHT push sends the stored envelope as rect_json', async () => {
+    mockUserId.mockReturnValue('user-1');
+    SyncService.setupOutboxProcessor();
+
+    await capturedOutboxHandler.value!(
+      'HIGHLIGHT',
+      'hl-1',
+      'UPSERT',
+      JSON.stringify({
+        userId: 'user-1',
+        bookId: 'book-pdf',
+        cfiRange: 'pdfpage:11',
+        textContent: 'sample text',
+        color: '#FACC15',
+        page: 12,
+        rectJson: JSON.stringify(envelope),
+        updatedAt: '2025-06-01T00:00:00Z',
+      }),
+    );
+
+    expect(mockUpsertHighlight).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'hl-1', page: 12, rectJson: envelope }),
+    );
+  });
+
+  it('outbox HIGHLIGHT push with no geometry sends NULL, not zeros', async () => {
+    mockUserId.mockReturnValue('user-1');
+    SyncService.setupOutboxProcessor();
+
+    await capturedOutboxHandler.value!(
+      'HIGHLIGHT',
+      'hl-epub',
+      'UPSERT',
+      JSON.stringify({
+        userId: 'user-1',
+        bookId: 'book-epub',
+        cfiRange: 'epubcfi(/6/2)',
+        textContent: 'sample text',
+        color: '#FACC15',
+        page: 1,
+        updatedAt: '2025-06-01T00:00:00Z',
+      }),
+    );
+
+    expect(mockUpsertHighlight).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'hl-epub', rectJson: null }),
+    );
+  });
+
+  it('the one-time import forwards stored geometry and never a zeroed box', async () => {
+    // `ensureSupabaseImport` is one-shot per module instance. Re-import a fresh
+    // SyncService so an earlier syncMetadata() in this file cannot consume the
+    // flag and turn this assertion into a no-op.
+    vi.resetModules();
+    const { SyncService: FreshSyncService } = await import('$lib/shared/services/SyncService');
+
+    mockIsSignedIn.mockReturnValue(true);
+    mockHasLiveSession.mockReturnValue(true);
+    mockListBooks.mockResolvedValue([makeLocalBook('book-pdf', 'PDF', '/tmp/book.pdf')]);
+    mockListHighlights.mockResolvedValue([
+      highlightDto({ id: 'hl-with-rects', rectJson: JSON.stringify(envelope) }),
+      highlightDto({ id: 'hl-legacy', pageNumber: 3, rectJson: null }),
+    ]);
+    mockListTagsForHighlight.mockResolvedValue([]);
+
+    await FreshSyncService.syncMetadata();
+
+    const rows = mockImportHighlightsFromDrive.mock.calls[0]?.[0] as Array<{
+      id: string;
+      rectJson: unknown;
+    }>;
+    expect(rows.map((r) => r.id).sort()).toEqual(['hl-legacy', 'hl-with-rects']);
+    expect(rows.find((r) => r.id === 'hl-with-rects')?.rectJson).toEqual(envelope);
+    // Legacy PDF row: no geometry available → NULL. Never `{left:0,right:0,…}`.
+    expect(rows.find((r) => r.id === 'hl-legacy')?.rectJson).toBeNull();
+    expect(JSON.stringify(rows)).not.toContain('"right"');
   });
 });

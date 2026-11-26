@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import type { SupabaseProgressRow } from '$lib/shared/sync/SupabaseProgressSync';
+import { decodeRectJson } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
 
 // ---- Mock control variables (set before each test) ----
 let mockHasLiveSession = vi.fn<() => boolean>();
@@ -428,6 +429,8 @@ describe('SupabaseProgressSync — highlights pull (DHR-1..2)', () => {
       note: 'a note',
       color: '#FACC15',
       page: 5,
+      // A row with no rect_json maps to NULL geometry (legacy EPUB/PDF).
+      rectJson: null,
       updatedAtEpochMillis: Date.parse('2026-08-13T10:30:00.000Z'),
       deletedAtEpochMillis: Date.parse('2026-08-13T11:00:00.000Z'),
     });
@@ -507,5 +510,163 @@ describe('SupabaseProgressSync — highlights pull (DHR-1..2)', () => {
     await expect(makeSync().fetchAllHighlightsForPull()).rejects.toMatchObject({
       message: 'db down',
     });
+  });
+});
+
+/**
+ * D3B-T3 — a PDF highlight's geometry must cross the wire.
+ *
+ * `rect_json` is a jsonb column: PostgREST exchanges it as a parsed object,
+ * desktop's SQLite stores it as TEXT. The push must send the Android-approved
+ * envelope (`{"v":1,"rects":[…]}`) and the pull must hand the reader a string
+ * its codec can decode; `null` means "no geometry", never zeros.
+ */
+describe('SupabaseProgressSync — PDF highlight geometry (D3B-T3)', () => {
+  const envelope = {
+    v: 1,
+    rects: [
+      { left: 31.79, top: 31.53, width: 271.37, height: 9 },
+      { left: 25.31, top: 57.77, width: 513.65, height: 9 },
+    ],
+  };
+  const envelopeText = JSON.stringify(envelope);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockHasLiveSession.mockReturnValue(true);
+    mockAuthUserId.mockReturnValue('u1');
+    currentClient = makeClient();
+  });
+
+  it('push sends the envelope in rect_json, not a placeholder', async () => {
+    await makeSync().upsertHighlight({
+      id: 'hl_rect',
+      userId: 'u1',
+      bookId: 'b1',
+      cfiRange: 'pdfpage:11',
+      textContent: 'text',
+      color: '#FACC15',
+      page: 12,
+      rectJson: envelope,
+      updatedAt: '2026-08-13T10:30:00.000Z',
+    });
+
+    expect(currentClient.client.from).toHaveBeenCalledWith('highlights');
+    const payload = currentClient.chain.upsert.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.rect_json).toEqual(envelope);
+  });
+
+  it('push keeps rect_json NULL when there is no geometry to send', async () => {
+    await makeSync().upsertHighlight({
+      id: 'hl_epub',
+      userId: 'u1',
+      bookId: 'b1',
+      cfiRange: 'epubcfi(/6/2)',
+      textContent: 'text',
+      color: '#FACC15',
+      page: null,
+      rectJson: null,
+      updatedAt: '2026-08-13T10:30:00.000Z',
+    });
+
+    const payload = currentClient.chain.upsert.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.rect_json).toBeNull();
+  });
+
+  it('pull maps the jsonb envelope to the TEXT the local column stores', () => {
+    const row = makeSync().mapHighlightPullRow({
+      id: 'hl_rect',
+      user_id: 'u1',
+      book_id: 'b1',
+      cfi_range: 'pdfpage:11',
+      text_content: 'text',
+      note: null,
+      color: '#FACC15',
+      page: 12,
+      rect_json: envelope,
+      updated_at: '2026-08-13T10:30:00.000Z',
+      deleted_at: null,
+    });
+
+    expect(row.rectJson).toBe(envelopeText);
+    expect(decodeRectJson(row.rectJson)).toEqual(envelope.rects);
+  });
+
+  it('pull maps a legacy NULL rect_json to no geometry', () => {
+    const row = makeSync().mapHighlightPullRow({
+      id: 'hl_legacy',
+      user_id: 'u1',
+      book_id: 'b1',
+      cfi_range: 'pdfpage:3',
+      text_content: 'text',
+      note: null,
+      color: '#FACC15',
+      page: 4,
+      rect_json: null,
+      updated_at: '2026-08-13T10:30:00.000Z',
+      deleted_at: null,
+    });
+
+    expect(row.rectJson).toBeNull();
+    expect(decodeRectJson(row.rectJson)).toBeNull();
+  });
+
+  it('pull tolerates a newer version and unknown keys: the rects survive', () => {
+    const row = makeSync().mapHighlightPullRow({
+      id: 'hl_future',
+      user_id: 'u1',
+      book_id: 'b1',
+      cfi_range: 'pdfpage:11',
+      text_content: 'text',
+      note: null,
+      color: '#FACC15',
+      page: 12,
+      rect_json: { ...envelope, v: 2, device: 'android', somethingNew: true },
+      updated_at: '2026-08-13T10:30:00.000Z',
+      deleted_at: null,
+    });
+
+    expect(decodeRectJson(row.rectJson)).toEqual(envelope.rects);
+    expect(row.rectJson).not.toContain('somethingNew');
+  });
+
+  it('pull tolerates a rect_json that a client double-encoded as a JSON string', () => {
+    const row = makeSync().mapHighlightPullRow({
+      id: 'hl_string',
+      user_id: 'u1',
+      book_id: 'b1',
+      cfi_range: 'pdfpage:11',
+      text_content: 'text',
+      note: null,
+      color: '#FACC15',
+      page: 12,
+      rect_json: envelopeText,
+      updated_at: '2026-08-13T10:30:00.000Z',
+      deleted_at: null,
+    });
+
+    expect(row.rectJson).toBe(envelopeText);
+  });
+
+  it('pull resolves unusable rect_json to null instead of throwing', () => {
+    const sync = makeSync();
+    const base = {
+      id: 'hl_junk',
+      user_id: 'u1',
+      book_id: 'b1',
+      cfi_range: 'pdfpage:11',
+      text_content: 'text',
+      note: null,
+      color: '#FACC15',
+      page: 12,
+      updated_at: '2026-08-13T10:30:00.000Z',
+      deleted_at: null,
+    };
+
+    expect(sync.mapHighlightPullRow({ ...base, rect_json: 'not json' }).rectJson).toBeNull();
+    expect(
+      sync.mapHighlightPullRow({ ...base, rect_json: { v: 1, rects: [] } }).rectJson,
+    ).toBeNull();
+    expect(sync.mapHighlightPullRow({ ...base, rect_json: 42 }).rectJson).toBeNull();
   });
 });

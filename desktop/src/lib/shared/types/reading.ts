@@ -77,7 +77,8 @@ export type RemoteReadingSessionRow = {
  * Row sent to the Rust `upsertRemoteHighlights` command (serde camelCase).
  * Produced on the pull path by mapping a Supabase `highlights` row via
  * SupabaseProgressSync.mapHighlightPullRow: `updated_at`/`deleted_at` ISO
- * strings → epoch millis, cfiRange nullable, PDF empty-CFI allowed.
+ * strings → epoch millis, cfiRange nullable, PDF empty-CFI allowed,
+ * `rect_json` jsonb → the TEXT the local column stores (null for EPUB/legacy).
  */
 export type RemoteHighlightRow = {
   id: string;
@@ -88,6 +89,7 @@ export type RemoteHighlightRow = {
   note?: string | null;
   color: string;
   page?: number | null;
+  rectJson?: string | null;
   updatedAtEpochMillis: number;
   deletedAtEpochMillis?: number | null;
 };

@@ -308,6 +308,9 @@ export function createHighlights(deps: HighlightsDeps): {
               textContent: data.text,
               color,
               page: pageNumber,
+              // The same envelope the row stores, so the push carries the
+              // geometry instead of a payload with no rect_json at all.
+              rectJson,
               locatorJson: readerState.locatorJson,
               updatedAt: new Date().toISOString(),
             }),
@@ -441,6 +444,9 @@ export function createHighlights(deps: HighlightsDeps): {
         color: changes.color ?? highlight.color,
         note: changes.note ?? highlight.note ?? null,
         page: highlight.pageNumber,
+        // A colour/note edit must not drop the geometry: re-emit the envelope
+        // the row already holds (null for EPUB and legacy PDF rows).
+        rectJson: encodeRectJson(highlight.rects),
         locatorJson: readerState.locatorJson,
         updatedAt: new Date().toISOString(),
       }),
