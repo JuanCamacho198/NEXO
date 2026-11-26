@@ -5,6 +5,8 @@
   "description": "Dev-only type check and tests for android/app/src/main/assets/pdfjs. Never wired into Gradle.",
   "scripts": {
     "check": "tsc -p . --noEmit",
+    "check:pdfjs-lockstep": "bun run scripts/check-pdfjs-lockstep.mjs",
+    "check:all": "bun run check && bun run test && bun run check:pdfjs-lockstep",
     "test": "vitest run"
   },
   "devDependencies": {
