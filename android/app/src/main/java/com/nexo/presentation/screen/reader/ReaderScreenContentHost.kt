@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.nexo.BuildConfig
 import com.nexo.R
 import com.nexo.presentation.screen.ReadiumPdfReaderContent
 import com.nexo.presentation.screen.ReadiumReaderContent
@@ -114,8 +113,7 @@ fun ReaderScreenContentHost(
         error != null -> {
             ErrorContent(error = error, onRetry = onRetry, modifier = modifier)
         }
-        BuildConfig.DEBUG &&
-            PdfJsSpike.ENABLED &&
+        PdfJsSpike.ACTIVE &&
             sessionUiState.bookFormat == "pdf" &&
             readiumPublication != null &&
             !sessionUiState.bookFilePath.isNullOrBlank() -> {

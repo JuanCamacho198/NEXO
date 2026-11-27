@@ -57,7 +57,21 @@ import java.io.SequenceInputStream
 import kotlin.math.hypot
 
 object PdfJsSpike {
+    /** Master switch for the PDF.js reader. Release builds honour it too. */
     const val ENABLED = true
+
+    /**
+     * Field rollback, not a second feature flag.
+     *
+     * Set this to `true` and ship: `ReaderScreenContentHost` stops entering the PDF.js
+     * branch and every PDF opens through `ReadiumPdfReaderContent` again, which is kept
+     * compiled for exactly this purpose. Nothing else has to change and no commit has to
+     * be reverted, so a rollback is one boolean plus a release build.
+     */
+    const val ROLLBACK_TO_READIUM = false
+
+    /** What the reader branch actually asks: PDF.js owns PDFs unless rolled back. */
+    const val ACTIVE = ENABLED && !ROLLBACK_TO_READIUM
 }
 
 private const val TAG = "PdfJs"
