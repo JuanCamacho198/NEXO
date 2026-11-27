@@ -71,7 +71,7 @@ Rama: `feat/android-pdfjs-reader`. Estado: Fases 0, 1, 2 y 3a cerradas (2026-11-
 | 5 — Endurecimiento y rendimiento | Producción | CSP, `maxCanvasPixels`, PDFs grandes, liberar páginas fuera de pantalla, decisión legacy/modern, retirar el adaptador pdfium si ya no se usa | PDFs grandes fluidos sin OOM; adaptador pdfium retirado o justificado |
 | Futuro (opcional) | Modo "texto" (reflow) | Convierte PDFs de texto corrido a EPUB para el lector EPUB | — |
 
-Estado: 0, 1, 2, 3a y 4 cerradas (2026-11-26). 3b (paridad con desktop) abierta: la puerta de salida de la fase 3 no se cumple. Fase 5 (endurecer y apagar el flag) es lo siguiente después del harness de tests/tipos del visor. Los ajustes de lectura (tema, tamaño, márgenes) no están asignados a ninguna fase: PDF no los aplica hoy.
+Estado: 0, 1, 2, 3a, 4 y 5 cerradas (2026-11-27), salvo la mitad en teléfono de la verificación de release. 3b (paridad con desktop) abierta: la puerta de salida de la fase 3 no se cumple. Los ajustes de lectura (tema, tamaño, márgenes) no están asignados a ninguna fase: PDF no los aplica hoy.
 
 ## Resultados Fase 0
 
@@ -163,6 +163,16 @@ Límites del entorno, no del producto:
 - Solo se ejercitó `frankl.pdf`. `spike-test.pdf` y el PDF de prueba de outline no se buscaron.
 
 - **Reanudación en frío, arreglada.** Abrir con `?page=120` ponía el encabezado en 120/129 pero el visor mostraba la portada (`scrollTop 0`, `viewport page=1`), y el progreso seguía guardando 120. Causa: el salto se aplicaba en `pagesinit`, antes de que las páginas 2..N tuvieran altura. Ahora se re-aplica cuando `viewer.pagesPromise` resuelve (señal real, no un timeout, con 3 `requestAnimationFrame` de respaldo y un mensaje de error acotado). Medido: `viewport page=120`, `scrollTop 64638`, visibles `[120,121]`; `?page=4` → `scrollTop 1629.7`, visibles `[4,5]`; sin `?page` → página 1 sin replay. `currentScaleValue = 'page-width'` intacto y el rect del viewport coincide con el DOM a 4 decimales.
+
+## Resultados Fase 5
+- **Endurecimiento.** CSP entregada por cabecera en cada respuesta del `WebViewAssetLoader`: `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`. Única concesión: `style-src 'unsafe-inline'`, porque `viewer.html` trae un `<style>` y pdf.js escribe atributos de estilo al posicionar páginas. Violación probada inyectando un script inline y citando la negativa de consola.
+- **Scripting de PDF apagado y probado**, no deducido: un PDF con `/OpenAction /S /JavaScript` reporta el action en `getJSActions()`, no crea iframe de scripting y no ejecuta nada. De paso se movió `enableScripting: false` de `getDocument` —donde era un no-op— a las opciones del `PDFViewer`, que es donde apaga.
+- **`onRenderProcessGone` estaba roto:** devolvía `true` (diciendo "recuperado") y solo logueaba. Ahora reconstruye el WebView; probado matando el proceso sandbox con `kill -9`, la página vuelve con su resaltado y su marcador.
+- **Defecto de seguridad corregido:** `shouldOverrideUrlLoading` comparaba con `startsWith(ORIGIN)`, así que `https://appassets.androidplatform.net.evil.example` pasaba. Ahora compara esquema y host.
+- **El flag.** `PdfJsSpike.ACTIVE` = `ENABLED && !ROLLBACK_TO_READIUM`; el visor ya no depende de `BuildConfig.DEBUG`. Rollback de campo = un booleano, sin revertir código. `ReadiumPdfReaderContent` sigue compilado (retirarlo es una tarea aparte).
+- **Verificado en release, no en debug:** `app-release.apk` con minify y R8, sin flag `DEBUGGABLE`, y la matriz completa pasó con los mismos números que en debug — reanudación en frío, selección con sus cuatro menús, resaltado crear/pintar/tocar/recolorear/etiquetar/borrar, índice de 14 entradas, enlace interno, búsqueda con 214 aciertos y marcador. Sin regresiones exclusivas de release.
+- **Trampa del entorno:** `:app:assembleRelease` en local **falla al final** en `:app:uploadSentryProguardMappingsRelease` porque no hay token. El APK se produce igual y va firmado con la clave de debug. Usar `-x uploadSentryProguardMappingsRelease` para obtener una línea verde.
+- Pendiente: la mitad en teléfono real de esa verificación (el dispositivo se desconectó y no se buscó por red).
 
 ## Hallazgos fuera de alcance (no corregidos)
 
