@@ -88,7 +88,11 @@ La app apunta primero a libros normales. Medido en el celular con un PDF escanea
 - Memoria de la app: ~600 MB en reposo → ~800 MB tras 15 desplazamientos rápidos → ~1–1,5 GB tras 30, y sigue subiendo ~20 s sin tocar. Lo que crece es "EGL mtrack" (memoria gráfica del compositor), no los canvas de pdf.js (solo ~8 MB vivos) ni el proceso sandbox (290–410 MB, estable).
 - `maxCanvasPixels` y quitar `LAYER_TYPE_HARDWARE`: sin efecto.
 - Páginas finales quedan en estado "running" (1) indefinidamente → frames grises. Causa no identificada.
-- Causa probable (inferido): caché de tiles GPU del compositor o imágenes escaneadas decodificadas retenidas en GPU.
+- **Medición 2026-11-27 en el teléfono real (Redmi, `pond`), con un sustituto sintético:** el escaneado original de 19,65 MB ya no existe, así que se generó uno de 372 páginas con una JPEG por página (60 MB, mismo mecanismo: cada página es una imagen a tamaño completo).
+  - **La memoria es un pico, no una fuga.** Durante flings rápidos llega a **EGL mtrack ~1.2 GB / PSS ~1.5 GB**, y **se drena sola**: a los 90 s de soltar, 89 MB (build sin parche). Eso corrige la lectura anterior de "sigue subiendo ~20 s sin tocar".
+  - **La caché de páginas no es la palanca.** `DEFAULT_CACHE_SIZE` 10 → 3 cambió el pico un **−0.7 %** y los gráficos totales un −11 % (24 MB de 1.2 GB). Revertido, sin commit.
+  - **Los huecos en blanco al retroceder no son coste de la caché.** Con caché 10, volver a páginas renderizadas 2,5 s antes también queda en blanco; un salto en frío de 5 páginas pinta en 1.9 s. El blanco sigue al trabajo de render pendiente, no a la ocupación de la caché.
+  - Siguiente sospecha, ahora con base: **el trabajo de render pendiente** (cancelar renders en scroll, liberar canvas al salir de pantalla), no el tamaño de la caché.
 - Siguiente a probar: `pdfDocument.cleanup()` periódico, `enableHWA:false`, limitar la velocidad de flings.
 - Primera página ~5 s.
 
