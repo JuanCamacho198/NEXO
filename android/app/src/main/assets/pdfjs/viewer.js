@@ -56,6 +56,11 @@ const viewer = new PDFViewer({
   findController,
   textLayerMode: 1,
   removePageBorders: true,
+  // A PDF's own JavaScript is only ever executed by a `PDFScriptingManager`, and there is
+  // none: no handler is wired, no sandbox iframe is requested, and this flag is the switch
+  // inside `PDFViewer` that would create one. Passing it here — and nowhere else — is what
+  // makes `/OpenAction /S /JavaScript` inert.
+  enableScripting: false,
 });
 linkService.setViewer(viewer);
 
@@ -397,7 +402,6 @@ pdfjsLib
   .getDocument({
     url: bookUrl,
     isEvalSupported: false,
-    enableScripting: false,
     cMapUrl: base + 'cmaps/',
     cMapPacked: true,
     standardFontDataUrl: base + 'standard_fonts/',

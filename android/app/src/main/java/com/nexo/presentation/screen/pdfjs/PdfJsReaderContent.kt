@@ -26,6 +26,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,11 +61,65 @@ object PdfJsSpike {
 }
 
 private const val TAG = "PdfJs"
-private const val ORIGIN = "https://appassets.androidplatform.net"
+private const val ASSET_HOST = "appassets.androidplatform.net"
+private const val ORIGIN = "https://" + ASSET_HOST
 /** Long enough to merge a typing burst, short enough that the paint follows the word. */
 private const val SEARCH_QUERY_DEBOUNCE_MS = 300L
 private const val WORKER_URL_PARSE_POLYFILL =
     "if(typeof URL.parse!==\"function\"){URL.parse=(u,b)=>{try{return new URL(u,b)}catch{return null}}};\n"
+
+/**
+ * Delivered as a response header, because `WebViewAssetLoader` sets none and a `<meta>`
+ * tag cannot be scoped per response: the same policy rides every asset the loader serves,
+ * so the document, the module graph, the worker and the WASM all inherit it.
+ *
+ * - `script-src 'self'` — `viewer.html` only ever names external scripts; no inline handler
+ *   exists, so nothing was relaxed here. `'wasm-unsafe-eval'` is what Chrome requires for
+ *   `WebAssembly.instantiate`, which is how the JBIG2/JPEG2000/QCMS/QuickJS decoders load.
+ * - `style-src 'self' 'unsafe-inline'` — the one relaxation, and it is styles only: the
+ *   viewer's layout CSS is inline in `viewer.html` and PDF.js writes `element.style.*` /
+ *   `style="…"` while positioning pages. No script can be injected through it.
+ * - `worker-src 'self' blob:` — the PDF worker is a same-origin module; the `blob:` entry is
+ *   kept because PDF.js falls back to a blob wrapper when the module worker fails to start.
+ * - `connect-src 'self'` — CMaps, standard fonts and WASM are fetched from the asset origin.
+ * - `default-src 'none'` with explicit `object-src`/`base-uri`/`form-action`/`frame-ancestors`
+ *   means anything the viewer does not need (frames, plugins, form posts, remote origins) is
+ *   refused by default rather than by omission.
+ */
+internal const val CONTENT_SECURITY_POLICY =
+    "default-src 'none'; " +
+        "script-src 'self' 'wasm-unsafe-eval'; " +
+        "worker-src 'self' blob:; " +
+        "style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' data: blob:; " +
+        "font-src 'self' data: blob:; " +
+        "connect-src 'self'; " +
+        "object-src 'none'; " +
+        "base-uri 'none'; " +
+        "form-action 'none'; " +
+        "frame-ancestors 'none'"
+
+/**
+ * Re-issues [this] with [CONTENT_SECURITY_POLICY] attached. The response is immutable, so
+ * the header set, status and stream are carried over explicitly; the stream is passed
+ * through untouched, which is what keeps the PDF from being buffered in memory.
+ *
+ * The asset loader builds most responses with the short constructor, which leaves
+ * `statusCode` at 0 — not a status the long constructor accepts, so it is normalised.
+ */
+private fun WebResourceResponse.withContentSecurityPolicy(): WebResourceResponse {
+    val headers = HashMap(responseHeaders ?: emptyMap())
+    headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+    val knownStatus = statusCode >= 100
+    return WebResourceResponse(
+        mimeType,
+        encoding,
+        if (knownStatus) statusCode else 200,
+        if (knownStatus) reasonPhrase else "OK",
+        headers,
+        data,
+    )
+}
 
 private class EmptyToolbarCallback(
     private val original: ActionMode.Callback,
@@ -206,6 +262,12 @@ fun PdfJsReaderContent(
     val currentDensity by rememberUpdatedState(LocalDensity.current.density)
     val startPage = remember { viewModel.sessionUiState.value.currentPdfPage + 1 }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    // The WebView dies with its renderer: after `onRenderProcessGone` the instance can never
+    // paint again. Bumping this disposes it (through `onRelease`) and mounts a replacement,
+    // and `restorePage` is the page that replacement opens at, so a killed sandbox costs the
+    // scroll offset inside the page and nothing else.
+    var webViewGeneration by remember { mutableIntStateOf(0) }
+    var restorePage by remember { mutableStateOf<Int?>(null) }
     // The page's offset and scale inside the WebView, as the last `viewport`
     // message reported them. A plain snapshot of bridge traffic, so it lives in
     // composition state next to `webView` rather than in the ViewModel.
@@ -259,98 +321,125 @@ fun PdfJsReaderContent(
             }
     }
     Box(modifier = modifier) {
-        AndroidView(
-            modifier =
-                Modifier.fillMaxSize().onGloballyPositioned { coordinates ->
-                    viewModel.lifecycleHolder.onReadiumViewportChanged(coordinates.size.height)
-                },
-            factory = { context ->
-                val loader =
-                    WebViewAssetLoader
-                        .Builder()
-                        .setDomain("appassets.androidplatform.net")
-                        .addPathHandler("/assets/", MjsAwareHandler(WebViewAssetLoader.AssetsPathHandler(context)))
-                        .addPathHandler("/book/", BookPathHandler(context, bookPath))
-                        .build()
-                NoToolbarWebView(context).apply {
-                    settings.javaScriptEnabled = true
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    settings.blockNetworkLoads = true
-                    settings.domStorageEnabled = false
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                    WebView.setWebContentsDebuggingEnabled(true)
-                    webChromeClient =
-                        object : WebChromeClient() {
-                            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                                Log.d(TAG, "console ${message.messageLevel()}: ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
-                                return true
+        key(webViewGeneration) {
+            AndroidView(
+                modifier =
+                    Modifier.fillMaxSize().onGloballyPositioned { coordinates ->
+                        viewModel.lifecycleHolder.onReadiumViewportChanged(coordinates.size.height)
+                    },
+                factory = { context ->
+                    val loader =
+                        WebViewAssetLoader
+                            .Builder()
+                            .setDomain(ASSET_HOST)
+                            .addPathHandler("/assets/", MjsAwareHandler(WebViewAssetLoader.AssetsPathHandler(context)))
+                            .addPathHandler("/book/", BookPathHandler(context, bookPath))
+                            .build()
+                    NoToolbarWebView(context).apply {
+                        settings.javaScriptEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.blockNetworkLoads = true
+                        settings.domStorageEnabled = false
+                        // Redundant while `allowFileAccess` is false, and kept deliberately: they
+                        // are the switches that survive if that one is ever turned back on, and
+                        // they are what stops a `file://` document from reading local files or
+                        // reaching any origin.
+                        @Suppress("DEPRECATION")
+                        settings.allowFileAccessFromFileURLs = false
+                        @Suppress("DEPRECATION")
+                        settings.allowUniversalAccessFromFileURLs = false
+                        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                        WebView.setWebContentsDebuggingEnabled(true)
+                        webChromeClient =
+                            object : WebChromeClient() {
+                                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                                    Log.d(TAG, "console ${message.messageLevel()}: ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
+                                    return true
+                                }
                             }
-                        }
-                    webViewClient =
-                        object : WebViewClient() {
-                            override fun shouldInterceptRequest(
-                                view: WebView,
-                                request: WebResourceRequest,
-                            ): WebResourceResponse? = loader.shouldInterceptRequest(request.url)
+                        webViewClient =
+                            object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                ): WebResourceResponse? =
+                                    loader.shouldInterceptRequest(request.url)?.withContentSecurityPolicy()
 
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView,
-                                request: WebResourceRequest,
-                            ): Boolean = !request.url.toString().startsWith(ORIGIN)
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                ): Boolean {
+                                    // Compares origin, not prefix: `startsWith(ORIGIN)` also accepts
+                                    // `https://appassets.androidplatform.net.<anything>/`.
+                                    val target = request.url
+                                    val sameOrigin = target.scheme == "https" && target.host == ASSET_HOST
+                                    if (!sameOrigin) {
+                                        DebugLog.warn(TAG, "navigation blocked url=${target.scheme}://${target.host}")
+                                    }
+                                    return !sameOrigin
+                                }
 
-                            override fun onRenderProcessGone(
-                                view: WebView,
-                                detail: RenderProcessGoneDetail,
-                            ): Boolean {
-                                Log.e(TAG, "Render process gone, crashed=${detail.didCrash()}")
-                                DebugLog.error(TAG, "Render process gone, crashed=${detail.didCrash()}")
-                                return true
+                                override fun onRenderProcessGone(
+                                    view: WebView,
+                                    detail: RenderProcessGoneDetail,
+                                ): Boolean {
+                                    val line = "render process gone crashed=${detail.didCrash()}, rebuilding"
+                                    Log.e(TAG, line)
+                                    DebugLog.error(TAG, line)
+                                    // `true` claims the recovery, so the recovery has to happen here:
+                                    // this instance is dead and paints nothing from now on. Park the
+                                    // page it was on, then let Compose dispose and rebuild it.
+                                    restorePage = currentViewModel.sessionUiState.value.currentPdfPage + 1
+                                    webViewGeneration++
+                                    return true
+                                }
                             }
-                        }
-                    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-                        WebViewCompat.addWebMessageListener(
-                            this,
-                            "nexoPdf",
-                            setOf(ORIGIN),
-                        ) { _, message: WebMessageCompat, _, _, _ ->
-                            handleMessage(
-                                raw = message.data,
-                                currentReader = { currentViewModel },
-                                onViewport = { viewportState.value = it },
-                            )
-                        }
-                    } else {
-                        DebugLog.error(TAG, "WEB_MESSAGE_LISTENER not supported")
-                    }
-                    onTap = { x, y ->
-                        val opened =
-                            handlePdfTap(
-                                x = x,
-                                y = y,
-                                viewport = viewportState.value,
-                                highlights = currentViewModel.annotationUiState.value.highlights,
-                                density = currentDensity,
-                            ) { highlight, rect ->
-                                currentViewModel.interactionHolder.onHighlightTapped(
-                                    highlight = highlight,
-                                    rect = rect,
-                                    pdfViewportRect = true,
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                            WebViewCompat.addWebMessageListener(
+                                this,
+                                "nexoPdf",
+                                setOf(ORIGIN),
+                            ) { _, message: WebMessageCompat, _, _, _ ->
+                                handleMessage(
+                                    raw = message.data,
+                                    currentReader = { currentViewModel },
+                                    onViewport = { viewportState.value = it },
                                 )
                             }
-                        if (opened != null) DebugLog.info(TAG, "highlight tapped id=$opened")
+                        } else {
+                            DebugLog.error(TAG, "WEB_MESSAGE_LISTENER not supported")
+                        }
+                        onTap = { x, y ->
+                            val opened =
+                                handlePdfTap(
+                                    x = x,
+                                    y = y,
+                                    viewport = viewportState.value,
+                                    highlights = currentViewModel.annotationUiState.value.highlights,
+                                    density = currentDensity,
+                                ) { highlight, rect ->
+                                    currentViewModel.interactionHolder.onHighlightTapped(
+                                        highlight = highlight,
+                                        rect = rect,
+                                        pdfViewportRect = true,
+                                    )
+                                }
+                            if (opened != null) DebugLog.info(TAG, "highlight tapped id=$opened")
+                        }
+                        val openAt = restorePage ?: startPage
+                        DebugLog.info(TAG, "open at page $openAt generation=$webViewGeneration")
+                        loadUrl("$ORIGIN/assets/pdfjs/viewer.html?page=$openAt")
+                        webView = this
                     }
-                    DebugLog.info(TAG, "open at page $startPage")
-                    loadUrl("$ORIGIN/assets/pdfjs/viewer.html?page=$startPage")
-                    webView = this
-                }
-            },
-            onRelease = {
-                webView = null
-                viewportState.value = null
-                it.destroy()
-            },
-        )
+                },
+                onRelease = {
+                    webView = null
+                    viewportState.value = null
+                    it.destroy()
+                },
+            )
+        }
         PdfHighlightLayer(
             viewportState = viewportState,
             viewModel = currentViewModel,
