@@ -19,6 +19,8 @@ dist/
 build/
 target/
 .scripts
+# svelte-check --tsgo overlay (transpiled Svelte output, regenerated on every run)
+.svelte-check/
 
 # Dependencies
 node_modules/
