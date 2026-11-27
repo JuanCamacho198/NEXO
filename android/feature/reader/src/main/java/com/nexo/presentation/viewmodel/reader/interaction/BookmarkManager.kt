@@ -75,7 +75,11 @@ internal class BookmarkManager(
         currentChapterIndex: Int,
         readiumLocator: Locator? = null,
     ) {
-        val bookId = selectedBookId ?: return
+        val bookId =
+            selectedBookId ?: run {
+                Log.w(TAG, "Bookmark skipped: no book selected (format=$bookFormat page=$currentPdfPage)")
+                return
+            }
         val format = bookFormat
         when (format) {
             "pdf" -> {
@@ -84,7 +88,11 @@ internal class BookmarkManager(
                 createBookmark(bookId, cfiLocation, titleOrSnippet)
             }
             else -> {
-                val chapter = chapters.getOrNull(currentChapterIndex) ?: return
+                val chapter =
+                    chapters.getOrNull(currentChapterIndex) ?: run {
+                        Log.w(TAG, "Bookmark skipped: no chapter at $currentChapterIndex (${chapters.size} chapters) for book $bookId")
+                        return
+                    }
                 if (readiumLocator != null) {
                     val locatorJson = CfiMigrator.locatorToJson(readiumLocator)
                     val preciseCfi = "readium:${readiumLocator.href}"

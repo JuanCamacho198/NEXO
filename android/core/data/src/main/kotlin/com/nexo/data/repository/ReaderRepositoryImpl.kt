@@ -1,5 +1,6 @@
 package com.nexo.data.repository
 
+import android.util.Log
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.BookmarkDao
 import com.nexo.data.local.dao.HighlightDao
@@ -37,6 +38,10 @@ class ReaderRepositoryImpl(
      */
     private val drainScheduler: OutboxDrainScheduler? = null,
 ) : ReaderRepository {
+    private companion object {
+        private const val TAG = "ReaderRepository"
+    }
+
     override fun observeProgress(
         bookId: String,
         userId: String,
@@ -53,7 +58,10 @@ class ReaderRepositoryImpl(
         // download (or a stale sync), progress may reference a book that is not
         // present locally — upserting would throw SQLiteConstraintException and
         // crash the app (seen when opening a freshly downloaded book).
-        if (bookDao.getBookById(progress.bookId, userId) == null) return
+        if (bookDao.getBookById(progress.bookId, userId) == null) {
+            Log.w(TAG, "Progress dropped, not saved: book ${progress.bookId} is not in local books for user $userId")
+            return
+        }
         readingProgressDao.upsert(progress.toEntity(userId))
         val payload = buildProgressPayload(progress)
         ensureValidJson(payload)
@@ -217,7 +225,10 @@ class ReaderRepositoryImpl(
         userId: String,
     ) {
         // Guard: bookmarks.book_id has a FK to books.id (see upsertProgress).
-        if (bookDao.getBookById(bookmark.bookId, userId) == null) return
+        if (bookDao.getBookById(bookmark.bookId, userId) == null) {
+            Log.w(TAG, "Bookmark dropped, not saved: book ${bookmark.bookId} is not in local books for user $userId (bookmark ${bookmark.id})")
+            return
+        }
         bookmarkDao.upsert(bookmark.toEntity(userId))
         val payload = buildBookmarkPayload(bookmark)
         ensureValidJson(payload)
