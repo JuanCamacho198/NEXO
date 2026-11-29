@@ -7,6 +7,7 @@ import android.util.Log
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightColor
+import com.nexo.domain.model.HighlightRect
 import com.nexo.domain.repository.DictionaryRepository
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.testutil.MainDispatcherRule
@@ -104,6 +105,64 @@ class ReaderInteractionStateHolderTest {
             assertEquals("selectionRect.top", expectedRect.top, state.selectionRect?.top)
             assertEquals("selectionRect.right", expectedRect.right, state.selectionRect?.right)
             assertEquals("selectionRect.bottom", expectedRect.bottom, state.selectionRect?.bottom)
+        }
+
+    @Test
+    fun `onPdfSelection sets New state with null locator, normalized text and anchor`() =
+        runTest {
+            holder = createHolder(scope = this)
+            val pageRects = listOf(PdfRect(10f, 20f, 30f, 12f))
+
+            holder.onPdfSelection(
+                text = "  hello \n  pdf   world ",
+                rect = sampleRectF,
+                pageNumber = 3,
+                pageRects = pageRects,
+            )
+
+            val state = holder.state.value
+            val selection = state.selectionState as ReaderSelectionState.New
+            assertNull(selection.locator)
+            assertEquals("hello pdf world", selection.text)
+            assertEquals(PdfSelectionAnchor(3, pageRects), selection.pdfAnchor)
+            assertEquals("hello pdf world", state.selectedText)
+            assertEquals(Rect(100, 200, 400, 280).left, state.selectionRect?.left)
+            assertEquals(Rect(100, 200, 400, 280).bottom, state.selectionRect?.bottom)
+        }
+
+    @Test
+    fun `onPdfSelection keeps the page number 1-based`() =
+        runTest {
+            holder = createHolder(scope = this)
+            val pageRects = listOf(PdfRect(0f, 0f, 10f, 10f))
+
+            holder.onPdfSelection("first page text", sampleRectF, pageNumber = 1, pageRects = pageRects)
+
+            val selection = holder.state.value.selectionState as ReaderSelectionState.New
+            // Page 1 stays 1: the anchor keeps PDF.js's 1-based numbering, never a 0-based index.
+            assertEquals(PdfSelectionAnchor(1, pageRects), selection.pdfAnchor)
+        }
+
+    @Test
+    fun `onSelectionCleared drops the PDF anchor`() =
+        runTest {
+            holder = createHolder(scope = this)
+            holder.onPdfSelection("text", sampleRectF, 1, listOf(PdfRect(0f, 0f, 1f, 1f)))
+
+            holder.onSelectionCleared(null, 0L)
+
+            assertEquals(ReaderSelectionState.None, holder.state.value.selectionState)
+            assertNull(holder.state.value.selectedText)
+        }
+
+    @Test
+    fun `onReadiumSelection leaves the PDF anchor null`() =
+        runTest {
+            holder = createHolder(scope = this)
+
+            holder.onReadiumSelection(mockk<Locator>(relaxed = true), sampleRectF, "epub text", emptyList())
+
+            assertNull((holder.state.value.selectionState as ReaderSelectionState.New).pdfAnchor)
         }
 
     @Test
@@ -301,8 +360,204 @@ class ReaderInteractionStateHolderTest {
             assertEquals(ReaderSelectionState.None, holder.state.value.selectionState)
         }
 
-    // ── Tag Input ─────────────────────────────────────────────────
+    // ── PDF highlight creation ────────────────────────────────────
 
+    @Test
+    fun `a PDF selection creates a highlight with the anchor page, rects and a 0-based pdfpage cfi`() =
+        runTest {
+            holder = createHolder(scope = this)
+            val rects = listOf(PdfRect(10f, 20f, 30f, 12f), PdfRect(10f, 34f, 18f, 12f))
+            holder.onPdfSelection(
+                text = "selected in a pdf",
+                rect = sampleRectF,
+                pageNumber = 4,
+                pageRects = rects,
+                pageSize = PdfPageSize(width = 595f, height = 842f),
+            )
+
+            holder.onReadiumHighlightColorSelected(
+                color = "#3B82F6",
+                selectedBookId = "book-1",
+                readiumSelectionLocator = null,
+                selectedText = null,
+                bookFormat = "pdf",
+                currentPdfPage = 3,
+                currentChapterIndex = 0,
+            )
+            advanceUntilIdle()
+
+            val slot = slot<Highlight>()
+            coVerify { readerRepository.upsertHighlight(capture(slot), any()) }
+            val captured = slot.captured
+            assertEquals("page stays 1-based", 4, captured.page)
+            // cfiRange stays 0-based to match the restore path (goToPdfPage) and legacy rows.
+            assertEquals("pdfpage:3", captured.cfiRange)
+            assertNull("a PDF selection has no Readium locator", captured.locatorJson)
+            assertEquals(
+                listOf(
+                    HighlightRect(left = 10f, top = 20f, width = 30f, height = 12f),
+                    HighlightRect(left = 10f, top = 34f, width = 18f, height = 12f),
+                ),
+                captured.rects,
+            )
+            assertEquals("selected in a pdf", captured.textContent)
+            assertEquals("#3B82F6", captured.color)
+            assertEquals(ReaderSelectionState.None, holder.state.value.selectionState)
+        }
+
+    @Test
+    fun `a PDF selection keeps only the rects inside the start page box`() =
+        runTest {
+            holder = createHolder(scope = this)
+            holder.onPdfSelection(
+                text = "spills onto the next page",
+                rect = sampleRectF,
+                pageNumber = 2,
+                pageRects =
+                    listOf(
+                        PdfRect(10f, 20f, 30f, 12f),
+                        // Continues on the page below: its origin is past the start page's box.
+                        PdfRect(10f, 845f, 30f, 12f),
+                        // Last line that still fits.
+                        PdfRect(10f, 828f, 30f, 12f),
+                    ),
+                pageSize = PdfPageSize(width = 595f, height = 842f),
+            )
+
+            holder.onReadiumHighlightColorSelected(
+                color = HighlightColor.YELLOW.hex,
+                selectedBookId = "book-1",
+                readiumSelectionLocator = null,
+                selectedText = null,
+                bookFormat = "pdf",
+                currentPdfPage = 1,
+                currentChapterIndex = 0,
+            )
+            advanceUntilIdle()
+
+            val slot = slot<Highlight>()
+            coVerify { readerRepository.upsertHighlight(capture(slot), any()) }
+            assertEquals(
+                listOf(
+                    HighlightRect(left = 10f, top = 20f, width = 30f, height = 12f),
+                    HighlightRect(left = 10f, top = 828f, width = 30f, height = 12f),
+                ),
+                slot.captured.rects,
+            )
+        }
+
+    @Test
+    fun `a selection without a pdf anchor still creates an EPUB highlight`() =
+        runTest {
+            holder = createHolder(scope = this)
+            val locator = mockk<Locator>(relaxed = true)
+            holder.onReadiumSelection(
+                locator = locator,
+                rect = sampleRectF,
+                text = "epub text",
+                existingHighlights = emptyList(),
+            )
+
+            holder.onReadiumHighlightColorSelected(
+                color = HighlightColor.YELLOW.hex,
+                selectedBookId = "book-1",
+                readiumSelectionLocator = null,
+                selectedText = null,
+                bookFormat = "epub",
+                currentPdfPage = 0,
+                currentChapterIndex = 0,
+            )
+            advanceUntilIdle()
+
+            val slot = slot<Highlight>()
+            coVerify { readerRepository.upsertHighlight(capture(slot), any()) }
+            val captured = slot.captured
+            assertTrue(
+                "EPUB keeps the readium: cfi, got ${captured.cfiRange}",
+                captured.cfiRange.startsWith("readium:"),
+            )
+            assertNull("EPUB keeps no page", captured.page)
+            assertNull("EPUB keeps no rects", captured.rects)
+            assertEquals("epub text", captured.textContent)
+        }
+
+    @Test
+    fun `annotating a PDF selection keeps the anchor page, rects and a 0-based pdfpage cfi`() =
+        runTest {
+            holder = createHolder(scope = this)
+            holder.onPdfSelection(
+                text = "noted in a pdf",
+                rect = sampleRectF,
+                pageNumber = 4,
+                pageRects = listOf(PdfRect(10f, 20f, 30f, 12f), PdfRect(10f, 34f, 18f, 12f)),
+                pageSize = PdfPageSize(width = 595f, height = 842f),
+            )
+
+            holder.onAnnotate(
+                selectedBookId = "book-1",
+                bookFormat = "pdf",
+                currentChapterIndex = 0,
+                currentPdfPage = 3,
+                chapters = emptyList(),
+            )
+            advanceUntilIdle()
+
+            val slot = slot<Highlight>()
+            coVerify { readerRepository.upsertHighlight(capture(slot), any()) }
+            val captured = slot.captured
+            // Without the geometry the note row could never paint.
+            assertEquals("page stays 1-based", 4, captured.page)
+            assertEquals("pdfpage:3", captured.cfiRange)
+            assertNull("a PDF selection has no Readium locator", captured.locatorJson)
+            assertEquals(
+                listOf(
+                    HighlightRect(left = 10f, top = 20f, width = 30f, height = 12f),
+                    HighlightRect(left = 10f, top = 34f, width = 18f, height = 12f),
+                ),
+                captured.rects,
+            )
+            assertEquals("noted in a pdf", captured.textContent)
+            assertEquals(HighlightColor.YELLOW.hex, captured.color)
+            // The note modal still opens over the promoted Existing highlight.
+            assertTrue("note modal should be open", holder.state.value.showNoteModal)
+            assertTrue(
+                "the new highlight becomes the active one",
+                holder.state.value.selectionState is ReaderSelectionState.Existing,
+            )
+        }
+
+    @Test
+    fun `annotating an EPUB selection still writes the readium row without geometry`() =
+        runTest {
+            holder = createHolder(scope = this)
+            val locator = mockk<Locator>(relaxed = true)
+            holder.onReadiumSelection(
+                locator = locator,
+                rect = sampleRectF,
+                text = "epub note",
+                existingHighlights = emptyList(),
+            )
+
+            holder.onAnnotate(
+                selectedBookId = "book-1",
+                bookFormat = "epub",
+                currentChapterIndex = 0,
+                currentPdfPage = 0,
+                chapters = emptyList(),
+            )
+            advanceUntilIdle()
+
+            val slot = slot<Highlight>()
+            coVerify { readerRepository.upsertHighlight(capture(slot), any()) }
+            val captured = slot.captured
+            assertEquals("readium:${locator.href}", captured.cfiRange)
+            assertNull("EPUB keeps no page", captured.page)
+            assertNull("EPUB keeps no rects", captured.rects)
+            assertTrue("EPUB keeps its locator", captured.locatorJson != null)
+            assertEquals("epub note", captured.textContent)
+        }
+
+    // ── Tag Input ─────────────────────────────────────────────────
     @Test
     fun `onSaveTag persists via repository`() =
         runTest {

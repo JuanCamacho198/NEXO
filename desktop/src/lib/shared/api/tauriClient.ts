@@ -91,6 +91,12 @@ type RawHighlightDto = {
    * highlights saved before the CFI-persistence change.
    */
   cfi?: string | null;
+  /**
+   * PDF geometry from the Rust `highlights.rect_json` column.
+   * `{"v":1,"rects":[…]}` at scale 1, 2 decimals. Absent for EPUB
+   * highlights and for legacy PDF rows.
+   */
+  rectJson?: string | null;
 };
 
 const normalizeMessage = (error: unknown): string => {
@@ -230,6 +236,7 @@ const normalizeHighlightDto = (payload: RawHighlightDto): HighlightDto => {
     createdAt: payload.createdAt,
     updatedAt: payload.updatedAt,
     cfi: payload.cfi ?? null,
+    rectJson: payload.rectJson ?? null,
   };
 };
 

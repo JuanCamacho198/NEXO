@@ -65,6 +65,22 @@ function settleBitsUi(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 20));
 }
 
+/**
+ * Waits for bits-ui's dialog to take its own initial focus.
+ *
+ * `focusScope` defers that focus to a `requestAnimationFrame`. In jsdom's
+ * layout-less tree no element is tabbable, so the frame focuses the content
+ * container. A row focused before the frame lands loses focus to the dialog
+ * right before the keypress is dispatched, and the Enter then activates the
+ * dialog instead of the row. Two frames: the scope's callback was queued
+ * first, so the first frame runs it and the second guarantees it finished.
+ */
+function settleDialogInitialFocus(): Promise<void> {
+  return new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
+}
+
 function emitSyncFailure(detail: string, withTarget: boolean = true): void {
   notify(
     {
@@ -300,14 +316,16 @@ describe('NotificationCenter keyboard and empty state (NOTIF-06)', () => {
     emitSyncFailure('kb-err', false);
 
     await renderCenter(dictT('en'));
+    // Take focus only once the dialog's deferred initial focus has landed,
+    // or it can override the row between focus() and the keypress.
+    await settleDialogInitialFocus();
     const row = itemButton('kb-err');
     row.focus();
     expect(document.activeElement).toBe(row);
 
     await user.keyboard('{Enter}');
-    await tick();
 
-    expect(notificationCenter.unreadCount).toBe(0);
+    await waitFor(() => expect(notificationCenter.unreadCount).toBe(0));
   });
 
   it('closes on Escape and returns focus to the opener', async () => {

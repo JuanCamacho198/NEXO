@@ -1,0 +1,456 @@
+// @ts-check
+//
+// DOM wiring only: the event bus, the bridge, and the calls into pdf.js. Every
+// payload is built in `./messages.mjs` and every outline in `./outline.mjs`, so
+// this file is the one that cannot be tested in Node.
+//
+// Type-checked by `android/tools/viewer` (`bun run check`). The imports below are
+// browser paths; `tsconfig.json` sets `noResolve` and declares them in
+// `types/vendored-pdfjs.d.ts`.
+
+import * as pdfjsLib from './build/pdf.min.mjs';
+import { EventBus, FindState, PDFFindController, PDFLinkService, PDFViewer } from './web/pdf_viewer.mjs';
+import {
+  collectRows,
+  emptySelectionMessage,
+  errorMessage,
+  loadedMessage,
+  outlineMessage,
+  pageMessage,
+  pageRects,
+  pageSizeOf,
+  searchCountsMessage,
+  searchResultsMessage,
+  selectionMessage,
+  viewportMessage,
+} from './messages.mjs';
+import { resolveOutline } from './outline.mjs';
+
+const bridge = window.nexoPdf;
+const post = (obj) => {
+  try {
+    bridge.postMessage(JSON.stringify(obj));
+  } catch (e) {}
+};
+
+window.addEventListener('error', (e) => post(errorMessage(e.message)));
+window.addEventListener('unhandledrejection', (e) =>
+  post(errorMessage(e.reason && e.reason.message ? e.reason.message : e.reason)),
+);
+
+const base = new URL('.', location.href).href;
+pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'build/pdf.worker.min.mjs';
+
+// Both ids are in `viewer.html` — this document is ours to define, so the lookup
+// is asserted once here instead of guarded at every use.
+const container = /** @type {HTMLElement} */ (document.getElementById('container'));
+const viewerEl = /** @type {HTMLElement} */ (document.getElementById('viewer'));
+const eventBus = new EventBus();
+const linkService = new PDFLinkService({ eventBus });
+const findController = new PDFFindController({ eventBus, linkService });
+const viewer = new PDFViewer({
+  container,
+  viewer: viewerEl,
+  eventBus,
+  linkService,
+  findController,
+  textLayerMode: 1,
+  removePageBorders: true,
+  // No scripting switch is passed on purpose: `enableScripting` is not a `PDFViewer`
+  // option (it belongs to `AnnotationLayerBuilder`, and the viewer's own layer default
+  // is already false). A PDF's JavaScript runs only if a `PDFScriptingManager` is
+  // constructed and handed to the viewer — there is none here, so `/OpenAction
+  // /S /JavaScript` is inert. Proven with a probe PDF, not by this comment.
+});
+linkService.setViewer(viewer);
+
+const ROUND_FN = /round\(down,\s*(.+?),\s*var\(--scale-round-[xy]\)\)/g;
+const unwrapRound = (el) => {
+  const s = el.getAttribute('style');
+  if (s && s.includes('round(')) el.setAttribute('style', s.replace(ROUND_FN, 'calc($1)'));
+};
+new MutationObserver((records) => {
+  for (const r of records) {
+    if (r.type === 'attributes' && r.target instanceof Element) unwrapRound(r.target);
+    else
+      r.addedNodes.forEach(
+        (n) =>
+          n instanceof Element && (unwrapRound(n), n.querySelectorAll('[style*="round("]').forEach(unwrapRound)),
+      );
+  }
+}).observe(viewerEl, {
+  subtree: true,
+  childList: true,
+  attributes: true,
+  attributeFilter: ['style'],
+});
+
+const startPage = parseInt(new URLSearchParams(location.search).get('page') ?? '', 10) || 1;
+let reporting = false;
+
+const postPage = () => post(pageMessage(viewer.currentPageNumber, viewer.pagesCount));
+
+// How often at most a `viewport` message is posted. Scroll and zoom fire far
+// more often than the page's box can change meaningfully, and every message
+// crosses the bridge into a Compose state write.
+const VIEWPORT_THROTTLE_MS = 100;
+
+const currentPageDiv = () => {
+  const pageView = viewer.getPageView(viewer.currentPageNumber - 1);
+  if (pageView && pageView.div) return pageView.div;
+  return document.querySelector('.page[data-page-number="' + viewer.currentPageNumber + '"]');
+};
+
+// Where the current page sits inside the WebView's viewport, in CSS px, plus
+// the scale its page-relative rects are drawn at. Kotlin cannot derive either
+// from a highlight: `rects` are page-relative and `currentScale` is whatever
+// `page-width` resolved to, so painting needs both numbers.
+const postViewport = () => {
+  if (!viewer.pagesCount || !viewer.currentScale) return;
+  const el = currentPageDiv();
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0)) return;
+  post(
+    viewportMessage(
+      viewer.currentPageNumber,
+      { left: r.left, top: r.top, width: r.width, height: r.height },
+      viewer.currentScale,
+    ),
+  );
+};
+
+let viewportTimer = null;
+const scheduleViewport = () => {
+  if (viewportTimer !== null) return;
+  viewportTimer = setTimeout(() => {
+    viewportTimer = null;
+    postViewport();
+  }, VIEWPORT_THROTTLE_MS);
+};
+
+let loadedDoc = null;
+let outlinePosted = false;
+
+// Once per document, after `loaded` and never before: the page count in that
+// message is what Kotlin falls back to when the outline is missing or unusable.
+const postOutline = async (doc) => {
+  if (!doc || outlinePosted) return;
+  outlinePosted = true;
+  post(outlineMessage(await resolveOutline(doc)));
+};
+
+// ── Search ───────────────────────────────────────────────────────────────
+// PDFFindController is pdf.js's own matcher: it normalizes case and diacritics,
+// paints every hit through the text layer (`TextHighlighter` is not exported, so
+// this is the only way a match is ever painted) and scrolls the selected hit into
+// view. Kotlin drives it the same way it drives navigation — an
+// `evaluateJavascript` call into a window global — and reads the answer off the
+// bridge.
+
+const FIND_STATE = {
+  caseSensitive: false,
+  entireWord: false,
+  highlightAll: true,
+  findPrevious: false,
+  matchDiacritics: false,
+};
+
+// One row per hit, so a row's position in the list is the hit's position in the
+// document; a tap jumps to that hit's page. Same number the reader caps EPUB
+// results at, and the sheet switches to its "showing the first N" notice there.
+const SEARCH_RESULT_LIMIT = 300;
+// The controller reports a count as each page finishes matching, so the last
+// event is not "every page matched". Rebuilding a moment after the noise stops is
+// what makes the rows cover the whole document instead of its first pages.
+const SEARCH_SETTLE_MS = 500;
+
+let searchQuery = '';
+let searchCounts = { current: 0, total: 0 };
+let observedTotal = -1;
+let postedTotal = -1;
+let settleTimer = null;
+let buildToken = 0;
+const pageTextCache = new Map();
+
+// `type` is the find controller's own vocabulary: '' is passed explicitly because
+// a missing type would be a request to resume the previous search, while ''
+// restarts the walk from the page the reader is on.
+const dispatchFind = (type) => {
+  eventBus.dispatch('find', { source: null, ...FIND_STATE, type, query: searchQuery });
+};
+
+// The page the viewer has selected, 1-based, or 0 when no hit is selected yet —
+// never the current page standing in for a match that was not found.
+const selectedPage = () => {
+  const selected = findController.selected;
+  return selected && Number.isInteger(selected.pageIdx) && selected.pageIdx >= 0 ? selected.pageIdx + 1 : 0;
+};
+
+const matchedPageTotal = () => {
+  let total = 0;
+  for (const offsets of findController.pageMatches || []) if (offsets) total += offsets.length;
+  return total;
+};
+
+// The same string PDFFindController matched against — text items concatenated
+// with a newline after every `hasEOL` item (`#extractText` in pdf_viewer.mjs) —
+// so its recorded offsets index straight into this and an excerpt needs no second
+// matcher, which would disagree with it on accents and ligatures.
+const pageText = async (pageIndex) => {
+  const cached = pageTextCache.get(pageIndex);
+  if (cached !== undefined) return cached;
+  let text = '';
+  try {
+    const page = await loadedDoc.getPage(pageIndex + 1);
+    const content = await page.getTextContent({ disableNormalization: true });
+    for (const item of content.items) {
+      text += item.str;
+      if (item.hasEOL) text += '\n';
+    }
+  } catch (e) {}
+  pageTextCache.set(pageIndex, text);
+  return text;
+};
+
+// Built once matching has gone quiet, and only from an answer the controller has
+// finished: `pageMatches` fills page by page, so building it mid-search posts a
+// list shorter than the count printed beside it. Two waits are needed — one to see
+// the count stop moving, one to be sure no further page is still matching.
+const buildSearchRows = async () => {
+  settleTimer = null;
+  if (!searchQuery) return;
+  const total = matchedPageTotal();
+  if (total !== searchCounts.total) {
+    settleSearchRows();
+    return;
+  }
+  if (total !== observedTotal) {
+    observedTotal = total;
+    settleSearchRows();
+    return;
+  }
+  if (total === postedTotal) return;
+  const token = ++buildToken;
+  const query = searchQuery;
+  const items = await collectRows({
+    matches: findController.pageMatches || [],
+    pageLengths: findController.pageMatchesLength || [],
+    textOf: pageText,
+    limit: SEARCH_RESULT_LIMIT,
+  });
+  // A newer query (or a clear) started while the excerpts were being read.
+  if (token !== buildToken || query !== searchQuery) return;
+  // The document moved under the excerpts: post nothing rather than a list that
+  // contradicts the count.
+  if (matchedPageTotal() !== total) {
+    settleSearchRows();
+    return;
+  }
+  postedTotal = total;
+  post(
+    searchResultsMessage({
+      query,
+      total,
+      current: searchCounts.current,
+      page: selectedPage(),
+      items,
+    }),
+  );
+};
+
+const settleSearchRows = () => {
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(buildSearchRows, SEARCH_SETTLE_MS);
+};
+
+const postFindCounts = (event, pending) => {
+  if (!searchQuery) return;
+  if (event && event.matchesCount) searchCounts = event.matchesCount;
+  // A PENDING answer is not a result: it carries the previous query's counts, so
+  // it is posted with zeros and no rows. Its only job is to tell the reader the
+  // viewer is answering at all, which is what keeps "no matches" apart from a
+  // format that cannot be searched.
+  post(
+    searchCountsMessage({
+      query: searchQuery,
+      total: pending ? 0 : searchCounts.total,
+      current: pending ? 0 : searchCounts.current,
+      page: pending ? 0 : selectedPage(),
+      pending,
+    }),
+  );
+  if (!pending) settleSearchRows();
+};
+
+eventBus.on('updatefindcontrolstate', (event) => postFindCounts(event, event.state === FindState.PENDING));
+eventBus.on('updatefindmatchescount', (event) => postFindCounts(event, false));
+
+window.nexoFind = (query) => {
+  const text = query == null ? '' : String(query);
+  if (!text.trim()) {
+    window.nexoFindClear();
+    return;
+  }
+  searchQuery = text;
+  searchCounts = { current: 0, total: 0 };
+  observedTotal = -1;
+  postedTotal = -1;
+  // A query can arrive before the document does; `pagesinit` replays it, because
+  // the controller drops a find request that has no document behind it.
+  if (loadedDoc) dispatchFind('');
+};
+
+window.nexoFindClear = () => {
+  searchQuery = '';
+  searchCounts = { current: 0, total: 0 };
+  observedTotal = -1;
+  postedTotal = -1;
+  clearTimeout(settleTimer);
+  settleTimer = null;
+  buildToken++;
+  // `findbarclose` is what drops the paint: it clears `highlightMatches` and
+  // repaints every text layer without it.
+  eventBus.dispatch('findbarclose', { source: null });
+};
+
+eventBus.on('pagesinit', () => {
+  if (searchQuery) dispatchFind('');
+});
+
+// ── Initial page ─────────────────────────────────────────────────────────
+// `pagesinit` fires while pages 2..N are still being fetched, and a page view
+// has no box until its `pdfPage` arrives: the jump made there can only scroll to
+// offset 0, which leaves the reader reporting the saved page while showing the
+// cover. A page's box comes from its `pdfPage`, and `pagesPromise` is pdf.js's
+// own signal that every page view holds one, so the jump is replayed on it. No
+// timeout stands in for that signal — the wait is the cost of fetching the
+// pages, not a fixed delay.
+const START_PAGE_ATTEMPTS = 3;
+
+const startPageInView = (target) => {
+  const el = viewer.getPageView(target - 1)?.div;
+  if (!el) return false;
+  const page = el.getBoundingClientRect();
+  const box = container.getBoundingClientRect();
+  return page.bottom > box.top && page.top < box.bottom;
+};
+
+const landStartPage = (target, attempt = 1) => {
+  // A document already scrolled away from the top holds the reader's position,
+  // not the one this run was asked to restore.
+  if (container.scrollTop > 0) return;
+  // Re-assigning replays `scrollIntoView`, which can now compute a real offset.
+  viewer.currentPageNumber = target;
+  if (startPageInView(target)) {
+    scheduleViewport();
+    return;
+  }
+  if (attempt >= START_PAGE_ATTEMPTS) {
+    // Failing silently here is the defect this guards: the chrome would claim
+    // the saved page while the cover is on screen. Kotlin logs `error` payloads.
+    post(errorMessage(`initial page ${target} did not come into view`));
+    return;
+  }
+  requestAnimationFrame(() => landStartPage(target, attempt + 1));
+};
+
+eventBus.on('pagesinit', () => {
+  viewer.currentScaleValue = 'page-width';
+  const target = Math.min(Math.max(startPage, 1), viewer.pagesCount);
+  viewer.currentPageNumber = target;
+  post(loadedMessage(viewer.pagesCount));
+  // After `loaded`, never before: the page count in that message is what Kotlin
+  // falls back to when the outline is missing or unusable.
+  postOutline(loadedDoc);
+  // The page divs exist but have no box yet at `pagesinit`; the first
+  // `pagerendered` schedules the viewport that can actually be painted with.
+  scheduleViewport();
+  setTimeout(() => {
+    reporting = true;
+    post(pageMessage(target, viewer.pagesCount));
+    postViewport();
+  }, 250);
+  // `?page=1` and no `?page` are already where the document opens.
+  const pagesPromise = viewer.pagesPromise;
+  if (target > 1 && pagesPromise) pagesPromise.then(() => landStartPage(target));
+});
+
+let pageTimer = null;
+eventBus.on('pagechanging', () => {
+  if (!reporting) return;
+  clearTimeout(pageTimer);
+  pageTimer = setTimeout(postPage, 200);
+  scheduleViewport();
+});
+
+// Zoom and rotation move and resize the page inside the viewport, and a scroll
+// changes its offset; both invalidate the painted overlay's origin.
+eventBus.on('scalechanging', scheduleViewport);
+eventBus.on('pagerendered', scheduleViewport);
+container.addEventListener('scroll', scheduleViewport, { passive: true });
+window.addEventListener('resize', scheduleViewport);
+
+window.nexoGoToPage = (n) => {
+  const page = Math.trunc(Number(n));
+  if (!viewer.pagesCount || !(page >= 1 && page <= viewer.pagesCount)) return;
+  viewer.currentPageNumber = page;
+};
+
+const bookUrl = new URL('/book/current.pdf', location.origin).href;
+pdfjsLib
+  .getDocument({
+    url: bookUrl,
+    isEvalSupported: false,
+    cMapUrl: base + 'cmaps/',
+    cMapPacked: true,
+    standardFontDataUrl: base + 'standard_fonts/',
+    wasmUrl: base + 'wasm/',
+  })
+  .promise.then((doc) => {
+    loadedDoc = doc;
+    viewer.setDocument(doc);
+    linkService.setDocument(doc, null);
+  })
+  .catch((e) => post(errorMessage(e && e.message ? e.message : e)));
+
+let timer = null;
+document.addEventListener('selectionchange', () => {
+  clearTimeout(timer);
+  timer = setTimeout(reportSelection, 150);
+});
+
+function reportSelection() {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+    post(emptySelectionMessage());
+    return;
+  }
+  const range = sel.getRangeAt(0);
+  const text = sel.toString();
+  if (!text.trim()) {
+    post(emptySelectionMessage());
+    return;
+  }
+  const startNode = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+  const pageEl = startNode && startNode.closest('.page');
+  if (!(pageEl instanceof HTMLElement)) {
+    post(emptySelectionMessage());
+    return;
+  }
+  const pageNumber = parseInt(pageEl.dataset.pageNumber ?? '', 10);
+  const scale = viewer.currentScale || 1;
+  const pageRect = pageEl.getBoundingClientRect();
+  const rects = pageRects(range.getClientRects(), pageRect, scale);
+  const b = range.getBoundingClientRect();
+  post(
+    selectionMessage({
+      pageNumber,
+      text,
+      rects,
+      bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+      pageSize: pageSizeOf(pageRect, scale),
+      scale,
+    }),
+  );
+}

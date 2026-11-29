@@ -13,6 +13,7 @@ import { GDriveProvider } from './storage/GDriveProvider';
 import { GoogleDriveStateSync } from './GoogleDriveStateSync';
 import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
+import { toHighlightRectJson, type HighlightRectJson } from '../sync/highlightRectPayload';
 import {
   SupabaseBookCatalogSync,
   buildRemoteRefs,
@@ -220,7 +221,7 @@ export class SyncService {
           note: payload.note != null ? String(payload.note) : null,
           color: String(payload.color ?? 'yellow'),
           page: payload.page != null ? Number(payload.page) : null,
-          rectJson: (payload.rectJson as Record<string, number> | null | undefined) ?? null,
+          rectJson: toHighlightRectJson(payload.rectJson),
           locatorJson: payload.locatorJson != null ? String(payload.locatorJson) : null,
           deletedAt:
             operation === 'DELETE' ? String(payload.deletedAt ?? new Date().toISOString()) : null,
@@ -838,7 +839,7 @@ export class SyncService {
           textContent: string;
           note: string | null;
           color: string;
-          rectJson: Record<string, number> | null;
+          rectJson: HighlightRectJson | null;
           updatedAt: string;
         }> = [];
 
@@ -853,7 +854,9 @@ export class SyncService {
               textContent: h.text,
               note: h.note ?? null,
               color: h.color,
-              rectJson: h.pageNumber ? { left: 0, right: 0, top: 0, bottom: 0 } : null,
+              // The stored envelope, or nothing. A zeroed box would claim
+              // geometry at the page origin, which a restore would then paint.
+              rectJson: toHighlightRectJson(h.rectJson),
               updatedAt: h.createdAt,
             });
           }

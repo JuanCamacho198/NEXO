@@ -101,6 +101,14 @@ class ReaderInteractionStateHolder(
         existingHighlights: List<Highlight>,
     ) = selectionManager.onReadiumSelection(locator, rect, text, existingHighlights)
 
+    fun onPdfSelection(
+        text: String,
+        rect: RectF,
+        pageNumber: Int,
+        pageRects: List<PdfRect>,
+        pageSize: PdfPageSize? = null,
+    ) = selectionManager.onPdfSelection(text, rect, pageNumber, pageRects, pageSize)
+
     fun onSelectionCleared() = selectionManager.onSelectionCleared()
 
     fun onSelectionCleared(
@@ -124,7 +132,8 @@ class ReaderInteractionStateHolder(
     fun onHighlightTapped(
         highlight: Highlight,
         rect: RectF,
-    ) = selectionManager.onHighlightTapped(highlight, rect)
+        pdfViewportRect: Boolean = false,
+    ) = selectionManager.onHighlightTapped(highlight, rect, pdfViewportRect)
 
     // ── Highlights CRUD ───────────────────────────────────────────
     fun createHighlight(

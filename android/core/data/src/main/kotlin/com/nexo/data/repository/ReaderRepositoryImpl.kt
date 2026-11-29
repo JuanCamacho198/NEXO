@@ -1,5 +1,6 @@
 package com.nexo.data.repository
 
+import android.util.Log
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.BookmarkDao
 import com.nexo.data.local.dao.HighlightDao
@@ -11,6 +12,7 @@ import com.nexo.data.local.entity.ReadingProgressEntity
 import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOperation
 import com.nexo.data.local.entity.SyncOutboxEntity
+import com.nexo.data.sync.HighlightRectCodec
 import com.nexo.data.sync.LocatorCodec
 import com.nexo.domain.model.Bookmark
 import com.nexo.domain.model.Highlight
@@ -36,6 +38,10 @@ class ReaderRepositoryImpl(
      */
     private val drainScheduler: OutboxDrainScheduler? = null,
 ) : ReaderRepository {
+    private companion object {
+        private const val TAG = "ReaderRepository"
+    }
+
     override fun observeProgress(
         bookId: String,
         userId: String,
@@ -52,7 +58,10 @@ class ReaderRepositoryImpl(
         // download (or a stale sync), progress may reference a book that is not
         // present locally — upserting would throw SQLiteConstraintException and
         // crash the app (seen when opening a freshly downloaded book).
-        if (bookDao.getBookById(progress.bookId, userId) == null) return
+        if (bookDao.getBookById(progress.bookId, userId) == null) {
+            Log.w(TAG, "Progress dropped, not saved: book ${progress.bookId} is not in local books for user $userId")
+            return
+        }
         readingProgressDao.upsert(progress.toEntity(userId))
         val payload = buildProgressPayload(progress)
         ensureValidJson(payload)
@@ -186,6 +195,10 @@ class ReaderRepositoryImpl(
         }
         if (highlight.type != null) obj.put("type", highlight.type) else obj.put("type", org.json.JSONObject.NULL)
         if (highlight.tag != null) obj.put("tag", highlight.tag) else obj.put("tag", org.json.JSONObject.NULL)
+        if (highlight.page != null) obj.put("page", highlight.page) else obj.put("page", org.json.JSONObject.NULL)
+        // Serialised (a string) for the same reason locatorJson is: room for a future shape.
+        val rectJson = HighlightRectCodec.encode(highlight.rects)
+        if (rectJson != null) obj.put("rectJson", rectJson) else obj.put("rectJson", org.json.JSONObject.NULL)
         return obj.toString()
     }
 
@@ -212,7 +225,10 @@ class ReaderRepositoryImpl(
         userId: String,
     ) {
         // Guard: bookmarks.book_id has a FK to books.id (see upsertProgress).
-        if (bookDao.getBookById(bookmark.bookId, userId) == null) return
+        if (bookDao.getBookById(bookmark.bookId, userId) == null) {
+            Log.w(TAG, "Bookmark dropped, not saved: book ${bookmark.bookId} is not in local books for user $userId (bookmark ${bookmark.id})")
+            return
+        }
         bookmarkDao.upsert(bookmark.toEntity(userId))
         val payload = buildBookmarkPayload(bookmark)
         ensureValidJson(payload)
@@ -300,6 +316,8 @@ class ReaderRepositoryImpl(
             locatorJson = normalizedJson,
             type = type,
             tag = tag,
+            page = page,
+            rects = HighlightRectCodec.decode(rectJson),
         )
     }
 
@@ -317,6 +335,8 @@ class ReaderRepositoryImpl(
             type = type,
             tag = tag,
             userId = userId,
+            page = page,
+            rectJson = HighlightRectCodec.encode(rects),
         )
 
     private fun BookmarkEntity.toDomain(): Bookmark {

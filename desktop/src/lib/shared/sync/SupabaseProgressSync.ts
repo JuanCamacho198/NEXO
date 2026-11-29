@@ -12,6 +12,11 @@ import { authState } from '$lib/shared/stores/AuthState.svelte';
 import type { SupabaseClient, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import type { RemoteHighlightRow, RemoteReadingSessionRow } from '$lib/shared/types';
 import { logger } from '$lib/shared/logger/Logger';
+import {
+  rectJsonToText,
+  toHighlightRectJson,
+  type HighlightRectJson,
+} from '$lib/shared/sync/highlightRectPayload';
 
 export interface SupabaseProgressRow {
   id?: string;
@@ -53,7 +58,12 @@ export interface SupabaseHighlightRow {
   color: string;
   page?: number | null;
   type?: string | null;
-  rectJson?: Record<string, number> | null;
+  /**
+   * The `rect_json` jsonb column: the PDF envelope `{"v":1,"rects":[…]}` in the
+   * shape PostgREST exchanges, or null for EPUB and for legacy PDF rows whose
+   * geometry cannot be reconstructed.
+   */
+  rectJson?: HighlightRectJson | null;
   locatorJson?: string | null;
   deletedAt?: string | null;
   updatedAt: string;
@@ -506,6 +516,9 @@ export class SupabaseProgressSync {
    * RemoteHighlightRow the Rust upsertRemoteHighlights command expects
    * (serde camelCase). `updated_at`/`deleted_at` ISO strings → epoch millis
    * (mirrors mapReadingSessionRow); cfi nullable, PDF empty-CFI allowed.
+   * `rect_json` arrives as a parsed jsonb value and leaves as the TEXT the
+   * `highlights.rect_json` column stores locally, so a highlight pulled from
+   * another device keeps its geometry; null stays null.
    */
   mapHighlightPullRow(raw: Record<string, unknown>): RemoteHighlightRow {
     return {
@@ -517,6 +530,7 @@ export class SupabaseProgressSync {
       note: raw.note != null ? String(raw.note) : null,
       color: String(raw.color ?? '#FACC15'),
       page: raw.page != null ? Number(raw.page) : null,
+      rectJson: rectJsonToText(raw.rect_json),
       updatedAtEpochMillis: Date.parse(String(raw.updated_at ?? '')),
       deletedAtEpochMillis: raw.deleted_at != null ? Date.parse(String(raw.deleted_at)) : null,
     };
@@ -959,7 +973,7 @@ export class SupabaseProgressSync {
       color: String(row.color ?? 'yellow'),
       page: row.page != null ? Number(row.page) : null,
       type: row.type != null ? String(row.type) : null,
-      rectJson: row.rect_json != null ? (row.rect_json as Record<string, number>) : null,
+      rectJson: toHighlightRectJson(row.rect_json),
       locatorJson: row.locator_json != null ? String(row.locator_json) : null,
       deletedAt: row.deleted_at != null ? String(row.deleted_at) : null,
       updatedAt: String(row.updated_at ?? new Date().toISOString()),

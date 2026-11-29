@@ -1,0 +1,83 @@
+name: Viewer checks
+
+on:
+  # Positive `paths` allow-list instead of `paths-ignore` (same rule as
+  # desktop-ci.yml): the three paths below are exactly what
+  # `android/tools/viewer` validates — the vendored pdf.js it types against, the
+  # tooling itself, and the desktop pin the lockstep script reads.
+  #
+  # `desktop/package.json` is in the list on purpose: a pdf.js bump there that
+  # skips the vendored assets is the drift `check:pdfjs-lockstep` exists to
+  # catch, so that PR has to run this workflow to be told about it.
+  #
+  # This check is NOT required by branch protection — `Android checks` is the
+  # only required check (verified via API). Keeping it non-required means a
+  # flaky bun install, a registry hiccup or a runner image change can never
+  # block a merge; a failure here is a signal to re-run, not a gate. Do not add
+  # it to the required list without removing this note and the reasoning above.
+  #
+  # No `branches` filter (same rationale as android-ci.yml, desktop-ci.yml and
+  # web-ci): feature-branch-chain slices target intermediate branches, not
+  # `main`, and `branches: [main]` silently skipped every slice before.
+  pull_request:
+    paths:
+      - 'android/app/src/main/assets/pdfjs/**'
+      - 'android/tools/viewer/**'
+      - 'desktop/package.json'
+      - '.github/workflows/viewer-checks.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android/app/src/main/assets/pdfjs/**'
+      - 'android/tools/viewer/**'
+      - 'desktop/package.json'
+      - '.github/workflows/viewer-checks.yml'
+
+permissions:
+  contents: read
+
+# Concurrency: cancel superseded runs on the same PR/branch.
+concurrency:
+  group: viewer-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  viewer-checks:
+    name: Viewer checks
+    runs-on: ubuntu-latest
+    # Three tsc/vitest/bun runs over a 14 KB module tree and 40 tests. 10 min is
+    # generous headroom for a cold bun install; measure the first run.
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          # Pinned to the root `package.json:packageManager` (`bun@1.4.2`), which
+          # is the toolchain the lockfiles were generated with. Bump together.
+          bun-version: '1.4.2'
+
+      - name: Cache Bun install
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-viewer-bun-${{ hashFiles('android/tools/viewer/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-viewer-bun-
+
+      # `android/tools/viewer` is deliberately NOT a workspace of the root
+      # package.json (root workspaces are `desktop`, `web`, `packages/*`), so it
+      # carries its own bun.lock and installs on its own. Nothing here touches
+      # Gradle: the assets ship as plain ES modules.
+      - name: Install dependencies (frozen lockfile)
+        working-directory: android/tools/viewer
+        run: bun install --frozen-lockfile
+
+      - name: Type check, tests, pdf.js lockstep
+        working-directory: android/tools/viewer
+        run: |
+          bun run check
+          bun run test
+          bun run check:pdfjs-lockstep

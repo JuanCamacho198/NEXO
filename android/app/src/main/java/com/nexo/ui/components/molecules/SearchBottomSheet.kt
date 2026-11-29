@@ -98,6 +98,8 @@ fun SearchBottomSheet(
     onResultSelected: (SearchResult) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    isPagedFormat: Boolean = false,
+    isSearchUnavailable: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -116,6 +118,8 @@ fun SearchBottomSheet(
             onClearQuery = onClearQuery,
             onResultSelected = onResultSelected,
             modifier = modifier,
+            isPagedFormat = isPagedFormat,
+            isSearchUnavailable = isSearchUnavailable,
         )
     }
 }
@@ -130,6 +134,8 @@ internal fun SearchSheetContent(
     onResultSelected: (SearchResult) -> Unit,
     modifier: Modifier = Modifier,
     requestFocus: Boolean = true,
+    isPagedFormat: Boolean = false,
+    isSearchUnavailable: Boolean = false,
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -195,6 +201,7 @@ internal fun SearchSheetContent(
                 trimmed.isEmpty() -> SearchView.IDLE
                 trimmed.length < MIN_QUERY_LENGTH -> SearchView.TOO_SHORT
                 isSearching && results.isEmpty() -> SearchView.LOADING
+                isSearchUnavailable && results.isEmpty() -> SearchView.UNAVAILABLE
                 results.isEmpty() -> SearchView.EMPTY
                 else -> SearchView.RESULTS
             }
@@ -217,12 +224,22 @@ internal fun SearchSheetContent(
                         title = stringResource(R.string.search_no_results_for, trimmed),
                         body = stringResource(R.string.search_no_results_tip),
                     )
+                SearchView.UNAVAILABLE ->
+                    SearchMessage(
+                        icon = NexoIcons.Search,
+                        title = stringResource(R.string.search_unavailable),
+                        body = stringResource(R.string.search_unavailable_tip),
+                    )
                 SearchView.RESULTS ->
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item(key = "summary") {
                             val summary =
                                 pluralStringResource(R.plurals.search_results_found, results.size, results.size) + " " +
-                                    pluralStringResource(R.plurals.search_results_in_chapters, groups.size, groups.size)
+                                    if (isPagedFormat) {
+                                        pluralStringResource(R.plurals.search_results_in_pages, groups.size, groups.size)
+                                    } else {
+                                        pluralStringResource(R.plurals.search_results_in_chapters, groups.size, groups.size)
+                                    }
                             Text(
                                 text = summary,
                                 style = MaterialTheme.typography.labelLarge,
@@ -242,7 +259,16 @@ internal fun SearchSheetContent(
                         groups.forEach { (chapterIndex, chapterResults) ->
                             item(key = "chapter-$chapterIndex") {
                                 ChapterHeader(
-                                    title = chapterResults.first().chapterTitle.ifBlank { stringResource(R.string.search_result_chapter, chapterIndex + 1) },
+                                    title =
+                                        chapterResults.first().chapterTitle.ifBlank {
+                                            // A PDF groups by page, and its rows carry no label:
+                                            // the label is the sheet's to translate.
+                                            if (isPagedFormat) {
+                                                stringResource(R.string.search_result_page, chapterIndex + 1)
+                                            } else {
+                                                stringResource(R.string.search_result_chapter, chapterIndex + 1)
+                                            }
+                                        },
                                     count = chapterResults.size,
                                 )
                             }
@@ -257,7 +283,7 @@ internal fun SearchSheetContent(
     }
 }
 
-private enum class SearchView { IDLE, TOO_SHORT, LOADING, EMPTY, RESULTS }
+private enum class SearchView { IDLE, TOO_SHORT, LOADING, UNAVAILABLE, EMPTY, RESULTS }
 
 @Composable
 private fun SearchMessage(

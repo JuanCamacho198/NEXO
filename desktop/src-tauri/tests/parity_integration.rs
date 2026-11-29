@@ -549,6 +549,7 @@ fn upsert_remote_highlights_merges_through_facade_and_summary_round_trips() {
         note: Some("a note".to_string()),
         color: "#FACC15".to_string(),
         page: Some(1),
+        rect_json: None,
         updated_at_epoch_millis: 1_700_000_000_000,
         deleted_at_epoch_millis: None,
     };
@@ -561,6 +562,7 @@ fn upsert_remote_highlights_merges_through_facade_and_summary_round_trips() {
         note: None,
         color: "#FACC15".to_string(),
         page: Some(1),
+        rect_json: None,
         updated_at_epoch_millis: 1_700_000_000_001,
         deleted_at_epoch_millis: None,
     };
@@ -639,12 +641,20 @@ fn upsert_remote_highlights_summary_serde_contract() {
         note: None,
         color: "#FACC15".to_string(),
         page: Some(1),
+        rect_json: Some(
+            "{\"v\":1,\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4}]}".to_string(),
+        ),
         updated_at_epoch_millis: 1000,
         deleted_at_epoch_millis: Some(2000),
     };
     let row_json = serde_json::to_value(&row).unwrap();
     assert!(row_json.get("cfiRange").is_some());
     assert!(row_json.get("textContent").is_some());
+    // The jsonb payload reaches Rust as TEXT; the camelCase contract must carry it.
+    assert_eq!(
+        row_json.get("rectJson").and_then(|v| v.as_str()),
+        Some("{\"v\":1,\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4}]}")
+    );
     assert!(row_json.get("updatedAtEpochMillis").is_some());
     assert!(row_json.get("deletedAtEpochMillis").is_some());
 }

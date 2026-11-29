@@ -16,11 +16,13 @@ import {
   getReadingStatsForRange,
   getReadingStreak,
   listDictionaryWords,
+  listHighlights,
   listTags,
   listTagsForHighlight,
   removeDictionaryWord,
   resetReaderSettingsToDefaults,
   sanitizeReaderSettings,
+  saveHighlight,
   saveHighlightTags,
   updateDictionaryEvidence,
   updateHighlight,
@@ -279,6 +281,86 @@ describe('tauriClient reader settings', () => {
     expect(
       sanitizeReaderSettings({ progressIndicator: 'bookPages' as never }).progressIndicator,
     ).toBe('percentage');
+  });
+});
+
+describe('tauriClient highlight geometry boundary', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  const rectJson = '{"v":1,"rects":[{"left":12.5,"top":40,"width":210.75,"height":14}]}';
+
+  it('keeps rectJson on the rows listHighlights returns', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        id: 'hl-pdf',
+        bookId: 'book-1',
+        text: 'sample',
+        color: '#FACC15',
+        page: 3,
+        rectLeft: 10,
+        rectRight: 221,
+        rectTop: 40,
+        rectBottom: 54,
+        cfi: null,
+        note: null,
+        rectJson,
+        createdAt: '2024-01-01T00:00:00Z',
+        updatedAt: '2024-01-01T00:00:00Z',
+      },
+    ]);
+
+    const [row] = await listHighlights('book-1');
+
+    expect(row.pageNumber).toBe(3);
+    expect(row.rectJson).toBe(rectJson);
+  });
+
+  it('normalises a missing rectJson to null so legacy rows load', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        id: 'hl-legacy',
+        bookId: 'book-1',
+        text: 'sample',
+        color: '#FACC15',
+        page: 3,
+        rectLeft: 10,
+        rectRight: 221,
+        rectTop: 40,
+        rectBottom: 54,
+        cfi: null,
+        note: null,
+        createdAt: '2024-01-01T00:00:00Z',
+        updatedAt: '2024-01-01T00:00:00Z',
+      },
+    ]);
+
+    const [row] = await listHighlights('book-1');
+
+    expect(row.rectJson).toBeNull();
+  });
+
+  it('forwards rectJson to the saveHighlight command', async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+
+    await saveHighlight({
+      id: 'hl-pdf',
+      bookId: 'book-1',
+      text: 'sample',
+      color: '#FACC15',
+      pageNumber: 3,
+      rectLeft: 10,
+      rectRight: 221,
+      rectTop: 40,
+      rectBottom: 54,
+      cfi: null,
+      rectJson,
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith('saveHighlight', {
+      payload: expect.objectContaining({ pageNumber: 3, page: 3, rectJson }),
+    });
   });
 });
 

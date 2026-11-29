@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.presentation.screen.ReadiumPdfReaderContent
 import com.nexo.presentation.screen.ReadiumReaderContent
+import com.nexo.presentation.screen.pdfjs.PdfJsReaderContent
+import com.nexo.presentation.screen.pdfjs.PdfJsSpike
 import com.nexo.presentation.screen.readium.buildNavigatorConfig
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import com.nexo.presentation.viewmodel.reader.AnnotationUiState
@@ -110,6 +112,23 @@ fun ReaderScreenContentHost(
         }
         error != null -> {
             ErrorContent(error = error, onRetry = onRetry, modifier = modifier)
+        }
+        PdfJsSpike.ACTIVE &&
+            sessionUiState.bookFormat == "pdf" &&
+            readiumPublication != null &&
+            !sessionUiState.bookFilePath.isNullOrBlank() -> {
+            // The overlay is a sibling of the reader content, not a child: both
+            // fill this one Box, so the PDF.js viewport and the overlay share
+            // their origin and no view translation is needed (see SelectionOverlay).
+            Box(modifier = modifier.fillMaxSize()) {
+                PdfJsReaderContent(
+                    bookPath = sessionUiState.bookFilePath.orEmpty(),
+                    viewModel = viewModel,
+                    onShowChrome = { currentOnShowChrome() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                SharedSelectionOverlay()
+            }
         }
         sessionUiState.bookFormat == "pdf" && readiumPublication != null -> {
             Box(modifier = modifier.fillMaxSize()) {

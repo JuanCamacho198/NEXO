@@ -42,6 +42,13 @@ export type HighlightDto = {
    * CFI-persistence change.
    */
   cfi?: string | null;
+  /**
+   * PDF only. `{"v":1,"rects":[…]}` — page-relative CSS px at scale 1,
+   * top-left origin, 2 decimals. Authoritative geometry for rendering.
+   * Null for EPUB highlights and for legacy PDF rows created before the
+   * column existed (those paint nothing, which is what they always did).
+   */
+  rectJson?: string | null;
 };
 
 export type BookmarkDto = {
@@ -68,6 +75,8 @@ export type SaveHighlightInput = {
   rectBottom: number;
   cfi: string | null;
   note?: string | null;
+  /** PDF only: `{"v":1,"rects":[…]}` at scale 1, 2 decimals. */
+  rectJson?: string | null;
 };
 
 export type SaveBookmarkInput = {

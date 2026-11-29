@@ -57,7 +57,7 @@ pub fn list_highlights(
     book_id: Option<&str>,
 ) -> AppResult<Vec<HighlightDto>> {
     let mut statement = repo.connection.prepare(
-            "SELECT id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at
+            "SELECT id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, rect_json
              FROM highlights
              WHERE (?1 IS NULL OR book_id = ?1) AND deleted_at IS NULL
              ORDER BY page ASC, rect_top ASC",
@@ -78,6 +78,7 @@ pub fn list_highlights(
             note: row.get(10)?,
             created_at: row.get(11)?,
             updated_at: row.get(12)?,
+            rect_json: row.get(13)?,
         })
     })?;
 
@@ -178,6 +179,7 @@ pub fn save_highlight(
             note: payload.note.clone(),
             color: payload.color.clone(),
             page: Some(i64::from(page)),
+            rect_json: payload.rect_json.clone(),
             updated_at_epoch_millis: rfc3339_to_epoch_millis(&now_deferred),
             deleted_at_epoch_millis: None,
         });
@@ -193,6 +195,7 @@ pub fn save_highlight(
             rect_bottom: payload.rect_bottom,
             cfi: normalized_cfi,
             note: payload.note,
+            rect_json: payload.rect_json,
             created_at: now_deferred.clone(),
             updated_at: now_deferred,
         });
@@ -211,8 +214,8 @@ pub fn save_highlight(
     // UPSERT on the primary key: an existing row with the same id is
     // updated in place (fields + version bump), preserving created_at.
     repo.connection.execute(
-            "INSERT INTO highlights (id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, version)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)
+            "INSERT INTO highlights (id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, version, rect_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14)
              ON CONFLICT(id) DO UPDATE SET
                book_id = excluded.book_id,
                color = excluded.color,
@@ -224,6 +227,7 @@ pub fn save_highlight(
                rect_bottom = excluded.rect_bottom,
                cfi = excluded.cfi,
                note = excluded.note,
+               rect_json = excluded.rect_json,
                updated_at = excluded.updated_at,
                version = highlights.version + 1",
             params![
@@ -239,7 +243,8 @@ pub fn save_highlight(
                 normalized_cfi.clone(),
                 payload.note,
                 now,
-                now
+                now,
+                payload.rect_json
             ],
         )?;
 
@@ -255,6 +260,7 @@ pub fn save_highlight(
         rect_bottom: payload.rect_bottom,
         cfi: normalized_cfi,
         note: payload.note,
+        rect_json: payload.rect_json,
         created_at: now.clone(),
         updated_at: now,
     })
@@ -282,7 +288,10 @@ fn rfc3339_to_epoch_millis(value: &str) -> i64 {
 /// epub+empty-CFI → skipped_invalid) → (2) FK guard (books.id) →
 /// skipped_unknown_book → (3) LWW + tombstone branches → (4) INSERT..ON CONFLICT
 /// with remote clocks preserved (RFC3339 from epoch), created_at preserved on
-/// conflict, rects zero-filled. Row-by-row, no transaction (sessions precedent).
+/// conflict, bounding box zero-filled. `rect_json` is the authoritative PDF
+/// geometry, so it is stored when the remote row carries one and the local
+/// value is kept when it does not — NULL there means "unknown", not "no
+/// geometry". Row-by-row, no transaction (sessions precedent).
 pub fn upsert_remote_highlights(
     repo: &LibraryRepository,
     rows: &[RemoteHighlightRow],
@@ -461,10 +470,11 @@ pub fn upsert_remote_highlights(
             }
         }
         let cfi_value: Option<String> = cfi_for_insert.clone();
-        // Rects zero-filled per design (no locator columns on desktop).
+        // The legacy bounding box is zero-filled (it is not authoritative for a
+        // PDF highlight); `rect_json` is, and travels with the row.
         repo.connection.execute(
-            "INSERT INTO highlights (id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, deleted_at, version)
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, 0, ?6, ?7, ?8, ?9, ?10, 1)
+            "INSERT INTO highlights (id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, deleted_at, version, rect_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0, 0, ?6, ?7, ?8, ?9, ?10, 1, ?11)
              ON CONFLICT(id) DO UPDATE SET
                book_id = excluded.book_id,
                color = excluded.color,
@@ -476,6 +486,7 @@ pub fn upsert_remote_highlights(
                rect_bottom = 0,
                cfi = excluded.cfi,
                note = excluded.note,
+               rect_json = COALESCE(excluded.rect_json, highlights.rect_json),
                updated_at = excluded.updated_at,
                deleted_at = excluded.deleted_at,
                version = highlights.version + 1",
@@ -490,6 +501,7 @@ pub fn upsert_remote_highlights(
                 created_at_rfc3339,
                 updated_at_rfc3339,
                 final_deleted_at,
+                row.rect_json,
             ],
         )?;
         applied += 1;
@@ -639,6 +651,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: Some("epubcfi(/6/1!)".to_string()),
             note: None,
+            rect_json: None,
         };
 
         // First save inserts exactly one row.
@@ -691,10 +704,124 @@ mod tests {
                 rect_bottom: 10.0,
                 cfi: Some("epubcfi(/6/2!)".to_string()),
                 note: None,
+                rect_json: None,
             },
         )
         .unwrap();
         assert!(!saved.id.is_empty());
+    }
+
+    // ─── rect_json (D3B-T1): the PDF geometry the columns could not hold ──
+
+    const PDF_RECT_JSON: &str =
+        r#"{"v":1,"rects":[{"left":12.5,"top":40,"width":210.75,"height":14}]}"#;
+
+    fn save_pdf_highlight(
+        repo: &LibraryRepository,
+        id: &str,
+        rect_json: Option<String>,
+    ) -> HighlightDto {
+        save_highlight(
+            repo,
+            SaveHighlightInput {
+                id: Some(id.to_string()),
+                book_id: "book-pdf".to_string(),
+                color: "#FACC15".to_string(),
+                text: "sample".to_string(),
+                page_number: Some(3),
+                page: None,
+                rect_left: 10.0,
+                rect_right: 221.25,
+                rect_top: 40.0,
+                rect_bottom: 54.0,
+                cfi: None,
+                note: None,
+                rect_json,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn save_highlight_persists_rect_json_through_row_list_and_dto() {
+        let repo = new_repository();
+        insert_book_with_format(&repo, "book-pdf", "pdf");
+
+        let saved = save_pdf_highlight(&repo, "hl-rect", Some(PDF_RECT_JSON.to_string()));
+        assert_eq!(saved.rect_json.as_deref(), Some(PDF_RECT_JSON));
+        assert_eq!(saved.page, 3, "page stays the 1-based PDF page, untouched by rect_json");
+
+        // The column itself, not only the DTO the command returns.
+        let stored: Option<String> = repo
+            .connection
+            .query_row("SELECT rect_json FROM highlights WHERE id = 'hl-rect'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some(PDF_RECT_JSON));
+
+        // ... and back out through the list path the renderer reads.
+        let listed = list_highlights(&repo, Some("book-pdf")).unwrap();
+        let row = listed.iter().find(|h| h.id == "hl-rect").expect("highlight listed");
+        assert_eq!(row.rect_json.as_deref(), Some(PDF_RECT_JSON));
+    }
+
+    #[test]
+    fn save_highlight_upsert_replaces_rect_json() {
+        let repo = new_repository();
+        insert_book_with_format(&repo, "book-pdf", "pdf");
+        save_pdf_highlight(&repo, "hl-rect", Some(PDF_RECT_JSON.to_string()));
+
+        let replaced = r#"{"v":1,"rects":[{"left":1,"top":2,"width":3,"height":4}]}"#;
+        let saved = save_pdf_highlight(&repo, "hl-rect", Some(replaced.to_string()));
+        assert_eq!(saved.rect_json.as_deref(), Some(replaced));
+
+        let listed = list_highlights(&repo, Some("book-pdf")).unwrap();
+        assert_eq!(listed.len(), 1, "upsert must not duplicate the row");
+        assert_eq!(listed[0].rect_json.as_deref(), Some(replaced));
+    }
+
+    #[test]
+    fn list_highlights_legacy_row_has_null_rect_json_and_does_not_throw() {
+        let repo = new_repository();
+        // `insert_book_and_highlight` writes the pre-0029 column set, so rect_json stays NULL —
+        // exactly the shape of a highlight saved before this migration.
+        let id = insert_book_and_highlight(&repo);
+
+        let stored: Option<String> = repo
+            .connection
+            .query_row("SELECT rect_json FROM highlights WHERE id = ?1", params![id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, None, "legacy row must stay NULL — no invented geometry");
+
+        let listed = list_highlights(&repo, Some("book-1")).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].rect_json, None);
+        assert_eq!(listed[0].page, 1, "legacy page is preserved untouched");
+    }
+
+    #[test]
+    fn save_highlight_leaves_rect_json_null_for_epub() {
+        let repo = new_repository();
+        insert_book_with_format(&repo, "book-epub", "epub");
+        let saved = save_highlight(
+            &repo,
+            SaveHighlightInput {
+                id: Some("hl-epub".to_string()),
+                book_id: "book-epub".to_string(),
+                color: "#FACC15".to_string(),
+                text: "sample".to_string(),
+                page_number: Some(0),
+                page: None,
+                rect_left: 0.0,
+                rect_right: 10.0,
+                rect_top: 0.0,
+                rect_bottom: 10.0,
+                cfi: Some("epubcfi(/6/2!)".to_string()),
+                note: None,
+                rect_json: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.rect_json, None);
     }
 
     #[test]
@@ -723,6 +850,7 @@ mod tests {
                 rect_bottom: 10.0,
                 cfi: None,
                 note: None,
+                rect_json: None,
             },
         )
         .unwrap_err();
@@ -758,6 +886,7 @@ mod tests {
             note: None,
             color: "#FACC15".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: updated_epoch,
             deleted_at_epoch_millis: deleted_epoch,
         }
@@ -962,6 +1091,51 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM highlights WHERE book_id='book-pdf'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn upsert_remote_highlights_carries_rect_json_and_keeps_it_when_absent() {
+        let repo = new_repository();
+        insert_book_with_format(&repo, "book-rect", "pdf");
+        let envelope = r#"{"v":1,"rects":[{"left":31.79,"top":31.53,"width":271.37,"height":9}]}"#;
+
+        let mut from_android = remote_highlight("hl-rect", "book-rect", None, 1000, None);
+        from_android.rect_json = Some(envelope.to_string());
+        upsert_remote_highlights(&repo, &[from_android]).unwrap();
+
+        let stored: Option<String> = repo
+            .connection
+            .query_row("SELECT rect_json FROM highlights WHERE id='hl-rect'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some(envelope), "geometry must survive the pull");
+
+        // A legacy/newer row with no rect_json must not erase the geometry we
+        // already hold: NULL means "unknown", not "no geometry".
+        let mut without_geometry = remote_highlight("hl-rect", "book-rect", None, 2000, None);
+        without_geometry.rect_json = None;
+        let summary = upsert_remote_highlights(&repo, &[without_geometry]).unwrap();
+        assert_eq!(summary.applied, 1, "newer clock applies, geometry is preserved");
+
+        let stored_after: Option<String> = repo
+            .connection
+            .query_row("SELECT rect_json FROM highlights WHERE id='hl-rect'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored_after.as_deref(), Some(envelope));
+    }
+
+    #[test]
+    fn upsert_remote_highlights_legacy_row_has_no_geometry() {
+        let repo = new_repository();
+        insert_book_with_format(&repo, "book-legacy", "pdf");
+        let mut legacy = remote_highlight("hl-legacy", "book-legacy", None, 1000, None);
+        legacy.rect_json = None;
+        upsert_remote_highlights(&repo, &[legacy]).unwrap();
+
+        let stored: Option<String> = repo
+            .connection
+            .query_row("SELECT rect_json FROM highlights WHERE id='hl-legacy'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, None, "a row with no rect_json stores NULL, never zeros");
     }
 
     #[test]
@@ -1170,6 +1344,7 @@ mod tests {
             note: None,
             color: "#EF4444".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: 1000,
             deleted_at_epoch_millis: None,
         };
@@ -1182,6 +1357,7 @@ mod tests {
             note: None,
             color: "#3B82F6".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: 1001,
             deleted_at_epoch_millis: None,
         };
@@ -1195,6 +1371,7 @@ mod tests {
             note: None,
             color: "#EF4444".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: 1002,
             deleted_at_epoch_millis: None,
         };
@@ -1208,6 +1385,7 @@ mod tests {
             note: None,
             color: "#EF4444".to_string(),
             page: Some(1),
+            rect_json: None,
             updated_at_epoch_millis: 1003,
             deleted_at_epoch_millis: None,
         };
@@ -1254,6 +1432,7 @@ mod tests {
                 rect_bottom: 0.0,
                 cfi: Some("readium:OEBPS//Text//cap1.xhtml".to_string()),
                 note: None,
+                rect_json: None,
             },
         )
         .unwrap();
@@ -1302,7 +1481,7 @@ pub fn update_highlight(
     let existing: Option<HighlightDto> = repo
         .connection
         .query_row(
-            "SELECT id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at
+            "SELECT id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, rect_json
              FROM highlights
              WHERE id = ?1 AND deleted_at IS NULL",
             params![input.id],
@@ -1321,6 +1500,7 @@ pub fn update_highlight(
                     note: row.get(10)?,
                     created_at: row.get(11)?,
                     updated_at: row.get(12)?,
+                    rect_json: row.get(13)?,
                 })
             },
         )

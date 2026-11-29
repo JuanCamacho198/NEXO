@@ -11,6 +11,7 @@ import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.presentation.viewmodel.CfiMigrator
 import com.nexo.presentation.viewmodel.reader.BookChapter
 import com.nexo.presentation.viewmodel.reader.ChapterTextLengthCache
+import com.nexo.presentation.viewmodel.reader.PdfChapters
 import com.nexo.presentation.viewmodel.reader.ReaderLifecycleState
 import com.nexo.presentation.viewmodel.reader.ReadingProgressCalculator
 import com.nexo.presentation.viewmodel.reader.chapterPagesRemaining
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.positionsByReadingOrder
@@ -81,6 +83,7 @@ internal class ReadingProgressTracker(
         private const val READIUM_PREFIX = "readium:"
 
         private const val PDF_PAGE_PREFIX = "pdfpage:"
+        private const val PDF_FALLBACK_HREF = "document.pdf"
         private const val EPUB_CFI_PREFIX = "epubcfi("
     }
 
@@ -625,15 +628,64 @@ internal class ReadingProgressTracker(
     private fun updatePdfProgress(
         currentPage: Int,
         totalPages: Int,
+        locatorJson: String? = null,
     ) {
         val bookId = state.value.selectedBookId ?: return
         if (totalPages > 0) {
             val percentage = (((currentPage + 1).toFloat() / totalPages) * 100f).coerceIn(0f, 100f)
             val cfiLocation = "pdfpage:$currentPage"
             scope.launch(mainDispatcher) {
-                updateReadingProgressUseCase(bookId = bookId, userId = activeUser.requireUserId(), cfiLocation = cfiLocation, percentage = percentage)
+                updateReadingProgressUseCase(
+                    bookId = bookId,
+                    userId = activeUser.requireUserId(),
+                    cfiLocation = cfiLocation,
+                    percentage = percentage,
+                    locatorJson = locatorJson,
+                )
             }
         }
+    }
+
+    /**
+     * The PDF.js viewer reports where it already is. Unlike the page setters this
+     * neither arms the persistence gate nor navigates, or scrolling would fight itself.
+     */
+    fun onPdfPageReported(
+        pageIndex: Int,
+        totalPages: Int,
+    ) {
+        if (totalPages <= 0 || pageIndex !in 0 until totalPages) return
+        val current = state.value
+        if (current.currentPdfPage == pageIndex && current.totalPdfPages == totalPages) return
+        // A PDF's TOC is page-based, so the row the sheet marks as current and opens
+        // at follows the page. An EPUB's chapters are resource-based and this is
+        // only ever reached on the PDF path.
+        val chapterIndex = PdfChapters.indexForPage(current.chapters, pageIndex) ?: current.currentChapterIndex
+        state.update { it.copy(currentPdfPage = pageIndex, totalPdfPages = totalPages, currentChapterIndex = chapterIndex) }
+        updateProgressDisplay()
+        updatePdfProgress(pageIndex, totalPages, pdfLocatorJson(pageIndex, totalPages))
+    }
+
+    private fun pdfLocatorJson(
+        pageIndex: Int,
+        totalPages: Int,
+    ): String {
+        val href =
+            state.value.readiumPublication
+                ?.readingOrder
+                ?.firstOrNull()
+                ?.href
+                ?.toString()
+                ?: PDF_FALLBACK_HREF
+        return JSONObject()
+            .put("href", href)
+            .put("type", "application/pdf")
+            .put(
+                "locations",
+                JSONObject()
+                    .put("position", pageIndex + 1)
+                    .put("totalProgression", pageIndex.toDouble() / totalPages),
+            ).toString()
     }
 
     private fun updateProgressForChapter(chapterIndex: Int) {
@@ -655,3 +707,11 @@ internal class ReadingProgressTracker(
         positionsJob?.cancel()
     }
 }
+
+fun pdfStartPageIndex(cfiLocation: String?): Int =
+    cfiLocation
+        ?.takeIf { it.startsWith("pdfpage:") }
+        ?.removePrefix("pdfpage:")
+        ?.toIntOrNull()
+        ?.coerceAtLeast(0)
+        ?: 0

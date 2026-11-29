@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 28] = [
+const MIGRATIONS: [(&str, &str); 29] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -52,6 +52,7 @@ const MIGRATIONS: [(&str, &str); 28] = [
         include_str!("../migrations/0027_book_translation_source.sql"),
     ),
     ("0028_backfill_book_language", include_str!("../migrations/0028_backfill_book_language.sql")),
+    ("0029_highlight_rect_json", include_str!("../migrations/0029_highlight_rect_json.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -99,6 +100,8 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
                         && has_column(&tx, "bookmarks", "cfi_location")?)
                     || (name == "0023_outbox_owner"
                         && has_column(&tx, "sync_outbox", "user_id")?)
+                    || (name == "0029_highlight_rect_json"
+                        && has_column(&tx, "highlights", "rect_json")?)
                     // 0014/0019 are all-or-nothing batches of ADD COLUMN statements, so the
                     // last column is the completion marker: SQLite applies a batch with
                     // execute_batch atomically, so either every column landed or none did.
@@ -977,6 +980,46 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The 0029 replay window: the batch landed but the ledger row never did. The
+    /// next launch replays `ADD COLUMN`, hits "duplicate column name", and must
+    /// tolerate it instead of refusing to open the database.
+    #[test]
+    fn test_open_and_migrate_tolerates_a_replayed_0029() {
+        let dir = std::env::temp_dir().join(format!("nexo-replay-0029-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let db_path = dir.join("nexo.db");
+
+        open_and_migrate(&db_path).expect("first launch migrates cleanly");
+        {
+            let connection = Connection::open(&db_path).expect("reopen");
+            connection
+                .execute(
+                    "DELETE FROM schema_migrations WHERE name = '0029_highlight_rect_json'",
+                    [],
+                )
+                .expect("ledger row dropped");
+        }
+
+        let connection =
+            open_and_migrate(&db_path).expect("replaying an applied 0029 must succeed");
+        assert!(
+            has_column(&connection, "highlights", "rect_json").unwrap(),
+            "the replay must leave the column in place"
+        );
+        let repaired: Option<i32> = connection
+            .query_row(
+                "SELECT 1 FROM schema_migrations WHERE name = '0029_highlight_rect_json' LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .expect("query");
+        assert!(repaired.is_some(), "the ledger must be repaired after a tolerated replay");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// The 0028 backfill: a `synced` row whose OPF declares a language must be
     /// repaired from the file, and a re-run must change nothing (the predicate is
     /// `language IS NULL`).
@@ -1105,6 +1148,67 @@ mod tests {
             .query_row("SELECT language FROM books WHERE id = 'already-set'", [], |row| row.get(0))
             .expect("row");
         assert_eq!(language.as_deref(), Some("de"), "the stored value must survive");
+    }
+
+    /// D3B-T1: 0029 is additive, not a table rebuild. A database that already
+    /// holds PDF highlights written by the previous version must open, keep every
+    /// row and every value, and gain a column that older writes simply omit.
+    #[test]
+    fn test_highlight_rect_json_migration_is_additive_over_existing_rows() {
+        assert!(
+            MIGRATIONS.iter().any(|(name, _)| *name == "0029_highlight_rect_json"),
+            "0029 must be registered in MIGRATIONS"
+        );
+
+        let (name, sql) = MIGRATIONS[MIGRATIONS.len() - 1];
+        assert_eq!(name, "0029_highlight_rect_json", "0029 must be the last migration");
+
+        let connection = migrate_prefix_in_memory(MIGRATIONS.len() - 1);
+        assert!(
+            !has_column(&connection, "highlights", "rect_json").unwrap(),
+            "the prefix must predate 0029"
+        );
+        connection
+            .execute(
+                "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version)
+                 VALUES ('book-1', 'Book', 'Author', 'C:/book.pdf', 'pdf', 'local', 0, 100, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1)",
+                [],
+            )
+            .expect("seed the owning book");
+        connection
+            .execute(
+                "INSERT INTO highlights (id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, version)
+                 VALUES ('legacy', 'book-1', '#FACC15', 'sample', 4, 10, 20, 30, 40, NULL, NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1)",
+                [],
+            )
+            .expect("seed a highlight with the pre-0029 column set");
+
+        connection.execute_batch(sql).expect("the additive migration applies");
+
+        let column_type: String = table_columns(&connection, "highlights")
+            .into_iter()
+            .find(|(column, _)| column == "rect_json")
+            .map(|(_, column_type)| column_type)
+            .expect("rect_json column added");
+        assert_eq!(column_type, "TEXT");
+
+        let (page, rect_json): (i32, Option<String>) = connection
+            .query_row("SELECT page, rect_json FROM highlights WHERE id = 'legacy'", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .expect("the legacy row survives the migration");
+        assert_eq!(page, 4, "existing data is untouched");
+        assert_eq!(rect_json, None, "existing rows have no geometry to invent");
+
+        // Nullable in practice: the legacy columns are still NOT NULL, so a write
+        // that knows nothing about geometry must still be accepted.
+        connection
+            .execute(
+                "INSERT INTO highlights (id, book_id, color, text, page, rect_left, rect_right, rect_top, rect_bottom, cfi, note, created_at, updated_at, version)
+                 VALUES ('after', 'book-1', '#FACC15', 'sample', 5, 0, 1, 0, 1, NULL, NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1)",
+                [],
+            )
+            .expect("rect_json must be nullable");
     }
 
     /// The migration must be registered and its body must apply cleanly, so the

@@ -83,6 +83,10 @@ fun ReaderScreenOverlaysHost(
             onClearQuery = { viewModel.onClearSearch() },
             onResultSelected = { viewModel.onSearchResultSelected(it) },
             onDismiss = { viewModel.onDismissSearch() },
+            // A PDF's search hits are grouped by page and a quiet PDF viewer means
+            // the format has no search at all, not that the query found nothing.
+            isPagedFormat = sessionUiState.bookFormat == "pdf",
+            isSearchUnavailable = searchUiState.isSearchUnavailable,
         )
     }
 
