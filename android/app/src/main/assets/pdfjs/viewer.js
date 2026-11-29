@@ -56,6 +56,11 @@ const viewer = new PDFViewer({
   findController,
   textLayerMode: 1,
   removePageBorders: true,
+  // PDF.js 6 paints its own selection layer over the canvas. In WebView 124 that
+  // layer draws a second, offset copy of the selected glyphs (measured on the
+  // emulator: hiding `.canvasWrapper .selection` alone removes it), so the
+  // native `::selection` styled in viewer.html is used instead.
+  enableSelectionRendering: false,
   // No scripting switch is passed on purpose: `enableScripting` is not a `PDFViewer`
   // option (it belongs to `AnnotationLayerBuilder`, and the viewer's own layer default
   // is already false). A PDF's JavaScript runs only if a `PDFScriptingManager` is

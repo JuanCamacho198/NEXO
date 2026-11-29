@@ -107,6 +107,7 @@ declare module '*web/pdf_viewer.mjs' {
       findController?: PDFFindController;
       textLayerMode?: number;
       removePageBorders?: boolean;
+      enableSelectionRendering?: boolean;
     });
     /** 1-based. */
     currentPageNumber: number;
