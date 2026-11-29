@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  clampZoom,
   collectRows,
   emptySelectionMessage,
   errorMessage,
@@ -18,12 +19,18 @@ import {
   pageMessage,
   pageRects,
   pageSizeOf,
+  parseViewParams,
+  sanitizeView,
   searchCountsMessage,
   searchResultsMessage,
   searchRow,
   selectionMessage,
   SNIPPET_CONTEXT_CHARS,
+  textExtent,
+  textFitScale,
+  unionExtent,
   viewportMessage,
+  zoomMessage,
 } from '../../app/src/main/assets/pdfjs/messages.mjs';
 
 // A page element at rest: 400x600 CSS px, sitting at (20, 100) in the viewport.
@@ -270,5 +277,78 @@ describe('collectRows', () => {
 
   it('returns no rows for a document with no matches', async () => {
     expect(await collectRows({ matches: [], pageLengths: [], textOf: textOf([]), limit: 5 })).toEqual([]);
+  });
+});
+
+describe('zoom payload', () => {
+  it('is the percent relative to the fit, under the `zoom` type', () => {
+    expect(zoomMessage(135)).toEqual({ type: 'zoom', zoom: 135 });
+  });
+
+  it('serialises to exactly two keys', () => {
+    expect(Object.keys(JSON.parse(JSON.stringify(zoomMessage(100)))).sort()).toEqual(['type', 'zoom']);
+  });
+});
+
+describe('view settings', () => {
+  it('defaults to text fit, 100%, vertical, light', () => {
+    expect(parseViewParams('?page=4')).toEqual({ fit: 'text', zoom: 100, scroll: 'vertical', theme: 'light' });
+  });
+
+  it('reads every parameter and clamps the zoom to 50..400', () => {
+    expect(parseViewParams('?fit=width&zoom=900&scroll=page&theme=oled')).toEqual({
+      fit: 'width',
+      zoom: 400,
+      scroll: 'page',
+      theme: 'oled',
+    });
+    expect(clampZoom(10)).toBe(50);
+  });
+
+  it('falls back to the default for an unknown value', () => {
+    expect(parseViewParams('?fit=fancy&zoom=abc&theme=neon')).toEqual({
+      fit: 'text',
+      zoom: 100,
+      scroll: 'vertical',
+      theme: 'light',
+    });
+  });
+
+  it('keeps only the members of a partial update that are valid', () => {
+    expect(sanitizeView({ zoom: 150.4, theme: 'x', fit: 'width' })).toEqual({ zoom: 150, fit: 'width' });
+    expect(sanitizeView(null)).toEqual({});
+  });
+});
+
+describe('text fit', () => {
+  const identity = (x, y) => [x, y];
+  const line = (x, width, str = 'x'.repeat(210)) => ({ str, transform: [10, 0, 0, 10, x, 700], width });
+
+  it('measures the extent of a page with enough text', () => {
+    expect(textExtent([line(60, 480)], identity)).toEqual({ min: 60, max: 540 });
+  });
+
+  it('ignores a page with fewer than 200 characters', () => {
+    expect(textExtent([line(60, 480, 'x'.repeat(199))], identity)).toBeNull();
+  });
+
+  it('unions mirrored odd and even margins', () => {
+    const odd = { min: 80, max: 540 };
+    const even = { min: 40, max: 500 };
+    expect(unionExtent([odd, null, even])).toEqual({ min: 40, max: 540 });
+    expect(unionExtent([null])).toBeNull();
+  });
+
+  it('fills the container minus a 12px gutter each side', () => {
+    expect(textFitScale(412, 0.5, { min: 40, max: 540 })).toBeCloseTo((412 - 24) / 500);
+  });
+
+  it('never goes below the width fit or above twice it', () => {
+    expect(textFitScale(412, 0.9, { min: 0, max: 600 })).toBe(0.9);
+    expect(textFitScale(412, 0.5, { min: 100, max: 160 })).toBe(1);
+  });
+
+  it('is the width fit for a book with no text', () => {
+    expect(textFitScale(412, 0.67, null)).toBe(0.67);
   });
 });

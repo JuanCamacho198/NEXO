@@ -21,9 +21,21 @@
 interface NexoPdfTextItem {
   str: string;
   hasEOL?: boolean;
+  /** PDF user-space matrix `[a, b, c, d, e, f]`; `e, f` is the item's origin. */
+  transform?: number[];
+  /** Advance width in PDF user-space units. */
+  width?: number;
+}
+
+/** A page at one scale and rotation. `convertToViewportPoint` maps user space to viewport space. */
+interface NexoPdfViewport {
+  width: number;
+  height: number;
+  convertToViewportPoint(x: number, y: number): number[];
 }
 
 interface NexoPdfPageProxy {
+  getViewport(options: { scale: number }): NexoPdfViewport;
   getTextContent(options?: { disableNormalization?: boolean }): Promise<{ items: NexoPdfTextItem[] }>;
 }
 
@@ -98,6 +110,8 @@ declare module '*web/pdf_viewer.mjs' {
     div: HTMLElement | null;
   }
 
+  export const ScrollMode: { UNKNOWN: number; VERTICAL: number; HORIZONTAL: number; WRAPPED: number; PAGE: number };
+
   export class PDFViewer {
     constructor(options: {
       container: HTMLElement;
@@ -122,7 +136,13 @@ declare module '*web/pdf_viewer.mjs' {
     /** A `page-width`-style request that `currentScale` resolves from. */
     currentScaleValue: string;
     pagesCount: number;
+    /** One of `ScrollMode`. */
+    scrollMode: number;
     setDocument(pdfDocument: NexoPdfDocumentProxy): void;
+    /** Multiplies the scale by `scaleFactor`; `origin` is a client point kept fixed on screen. */
+    updateScale(options: { scaleFactor: number; origin?: number[]; drawingDelay?: number }): void;
+    nextPage(): boolean;
+    previousPage(): boolean;
     getPageView(index: number): PDFPageView | null;
   }
 }

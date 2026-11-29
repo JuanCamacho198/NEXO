@@ -146,6 +146,24 @@ interface NexoPdfSearchRowsMessage {
 
 type NexoPdfSearchResultsMessage = NexoPdfSearchCountsMessage | NexoPdfSearchRowsMessage;
 
+/**
+ * The reader's zoom after a pinch settles: whole percent relative to the current
+ * fit scale (100 = the fit itself), within 50..400.
+ */
+interface NexoPdfZoomMessage {
+  type: 'zoom';
+  zoom: number;
+}
+
+/** The viewer's reading settings. Any subset may be passed to `nexoApplyView`. */
+interface NexoViewSettings {
+  fit?: 'text' | 'width';
+  /** Whole percent relative to the fit scale, clamped to 50..400. */
+  zoom?: number;
+  scroll?: 'vertical' | 'page';
+  theme?: 'light' | 'sepia' | 'dark' | 'oled';
+}
+
 interface NexoPdfErrorMessage {
   type: 'error';
   message: string;
@@ -159,6 +177,7 @@ type NexoPdfMessage =
   | NexoPdfSelectionMessage
   | NexoPdfOutlineMessage
   | NexoPdfSearchResultsMessage
+  | NexoPdfZoomMessage
   | NexoPdfErrorMessage;
 
 /** The Kotlin-side bridge, injected by `PdfJsBridge` before the module loads. */
@@ -175,4 +194,10 @@ interface Window {
   nexoFindClear(): void;
   /** Kotlin → viewer: scroll to a 1-based page. Out-of-range values are ignored. */
   nexoGoToPage(page: unknown): void;
+  /** Kotlin → viewer: change any subset of the reading settings. Idempotent. */
+  nexoApplyView(view: NexoViewSettings): void;
+  /** Kotlin → viewer: next (`delta > 0`) or previous page; steps `|delta|` times. */
+  nexoPageStep(delta: unknown): void;
+  /** Kotlin → viewer: what is under this viewport point, a PDF link or plain page. */
+  nexoTapKind(x: unknown, y: unknown): 'link' | 'page';
 }

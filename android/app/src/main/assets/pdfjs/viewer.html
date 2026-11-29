@@ -7,8 +7,25 @@
 <link rel="stylesheet" href="web/pdf_viewer.css">
 <style>
   html, body { margin: 0; height: 100%; background: #444; }
-  #container { position: fixed; top: 0; left: 0; right: 0; bottom: 0; overflow: auto; }
+  #container { position: fixed; top: 0; left: 0; right: 0; bottom: 0; overflow: auto; touch-action: pan-x pan-y; }
   .textLayer ::selection { background: rgba(51, 136, 255, 0.3); color: transparent; }
+
+  /* Themes are body classes set by viewer.js. Only the canvas and the page
+     backdrop change: the text layer stays transparent and untouched, so selection
+     and search highlights keep lining up with the glyphs. The page background
+     matches what the filtered canvas paints, so a page that has not rendered yet
+     is not a white flash. */
+  body.theme-sepia, body.theme-sepia #container { background: #d8cdb0; }
+  body.theme-sepia .pdfViewer .page { background-color: #f4ecd8; }
+  body.theme-sepia .pdfViewer .canvasWrapper canvas { mix-blend-mode: multiply; }
+
+  body.theme-dark, body.theme-dark #container { background: #121212; }
+  body.theme-dark .pdfViewer .page { background-color: #1f1f1f; }
+  body.theme-dark .pdfViewer .canvasWrapper canvas { filter: invert(0.88) hue-rotate(180deg); }
+
+  body.theme-oled, body.theme-oled #container { background: #000; }
+  body.theme-oled .pdfViewer .page { background-color: #000; }
+  body.theme-oled .pdfViewer .canvasWrapper canvas { filter: invert(1) hue-rotate(180deg); }
 </style>
 </head>
 <body>
