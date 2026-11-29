@@ -56,11 +56,11 @@ const viewer = new PDFViewer({
   findController,
   textLayerMode: 1,
   removePageBorders: true,
-  // A PDF's own JavaScript is only ever executed by a `PDFScriptingManager`, and there is
-  // none: no handler is wired, no sandbox iframe is requested, and this flag is the switch
-  // inside `PDFViewer` that would create one. Passing it here — and nowhere else — is what
-  // makes `/OpenAction /S /JavaScript` inert.
-  enableScripting: false,
+  // No scripting switch is passed on purpose: `enableScripting` is not a `PDFViewer`
+  // option (it belongs to `AnnotationLayerBuilder`, and the viewer's own layer default
+  // is already false). A PDF's JavaScript runs only if a `PDFScriptingManager` is
+  // constructed and handed to the viewer — there is none here, so `/OpenAction
+  // /S /JavaScript` is inert. Proven with a probe PDF, not by this comment.
 });
 linkService.setViewer(viewer);
 
