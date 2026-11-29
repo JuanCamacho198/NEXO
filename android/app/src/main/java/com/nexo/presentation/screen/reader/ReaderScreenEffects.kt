@@ -32,6 +32,7 @@ fun ReaderScreenEffects(
     bookFormat: String,
     bookIdentitySource: String = "snapshot",
     lastInteractionAt: Long,
+    onLoadRequested: () -> Unit,
     currentChapterIndex: Int,
     currentPdfPage: Int,
     viewModel: ReaderViewModel,
@@ -80,6 +81,7 @@ fun ReaderScreenEffects(
             DebugLog.info(TAG, "loadBook trigger bookId=$selectedBookId format=$bookFormat source=$bookIdentitySource")
             viewModel.loadBookWithFallback(selectedBookId, bookFilePath, bookFormat)
         }
+        onLoadRequested()
     }
 
     LaunchedEffect(isFullscreen, lastInteractionAt) {

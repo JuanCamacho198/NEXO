@@ -661,6 +661,7 @@ class ReaderViewModel(
             reportBookNotFound()
             return
         }
+        lifecycleHolder.markLoading(bookId, format)
         viewModelScope.launch(mainDispatcher) {
             val resolved =
                 try {

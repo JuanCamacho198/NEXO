@@ -281,6 +281,22 @@ class ReaderLifecycleStateHolder(
         }
     }
 
+    fun markLoading(
+        bookId: String,
+        format: String,
+    ) {
+        _state.update {
+            it.copy(
+                selectedBookId = bookId,
+                bookFormat = format,
+                isLoading = true,
+                error = null,
+                readiumPublication = null,
+                readiumLocator = null,
+            )
+        }
+    }
+
     @Deprecated("Delegate to EpubBookLoader — to be removed in PR #2")
     fun loadEpubBook(
         bookId: String,

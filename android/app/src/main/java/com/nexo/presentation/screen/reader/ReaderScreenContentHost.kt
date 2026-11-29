@@ -40,6 +40,7 @@ fun ReaderScreenContentHost(
     annotationUiState: AnnotationUiState,
     settingsUiState: SettingsUiState,
     sessionUiState: SessionUiState,
+    loadRequested: Boolean,
     viewModel: ReaderViewModel,
     selectionCallbacks: ReaderSelectionCallbacks,
     onShowChrome: () -> Unit,
@@ -107,7 +108,7 @@ fun ReaderScreenContentHost(
     }
 
     when {
-        sessionUiState.isLoading -> {
+        !loadRequested || sessionUiState.isLoading -> {
             LoadingContent(loadTimeMs = sessionUiState.loadTimeMs, modifier = modifier)
         }
         error != null -> {
