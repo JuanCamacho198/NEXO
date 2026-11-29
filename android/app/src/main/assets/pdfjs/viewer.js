@@ -470,7 +470,10 @@ window.nexoApplyView = (input) => {
     view.theme = next.theme;
     applyTheme();
   }
-  if (next.scroll && next.scroll !== view.scroll) {
+  // A scroll-mode switch rebuilds the page layout and drops the horizontal offset
+  // the text fit set (measured: text clipped ~29 px on the right in page mode).
+  const scrollChanged = next.scroll !== undefined && next.scroll !== view.scroll;
+  if (scrollChanged && next.scroll) {
     view.scroll = next.scroll;
     if (viewReady) applyScrollMode();
   }
@@ -480,7 +483,7 @@ window.nexoApplyView = (input) => {
   const zoomChanged = next.zoom !== undefined && Math.abs(next.zoom - Math.round(currentZoom())) > ZOOM_ECHO_TOLERANCE;
   if (fitChanged && next.fit) view.fit = next.fit;
   if (zoomChanged && next.zoom !== undefined) view.zoom = next.zoom;
-  if ((fitChanged || zoomChanged) && viewReady) queueDrawScale(true);
+  if ((fitChanged || zoomChanged || scrollChanged) && viewReady) queueDrawScale(true);
 };
 
 window.nexoPageStep = (delta) => {
@@ -590,6 +593,8 @@ eventBus.on('pagesinit', async () => {
 
 let pageTimer = null;
 eventBus.on('pagechanging', () => {
+  // Page mode swaps the one visible page; each new page starts at its text edge.
+  if (viewReady && view.scroll === 'page') requestAnimationFrame(alignHorizontal);
   if (!reporting) return;
   clearTimeout(pageTimer);
   pageTimer = setTimeout(postPage, 200);
