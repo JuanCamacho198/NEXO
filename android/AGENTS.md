@@ -42,6 +42,30 @@
 .\gradlew.bat assembleDebug --info --max-workers=2
 ```
 
+**`assembleDebug` plus green unit tests is NOT the gate.** `Android checks` also runs
+the tasks below, and both have failed a PR after a local build looked fine:
+
+```powershell
+# Formatting, per module — a single unformatted file fails the whole check
+.\gradlew.bat spotlessCheck
+# Fix it in place, then commit the reformat
+.\gradlew.bat spotlessApply
+
+# Static analysis, weighted: two MagicNumber findings are enough to fail
+.\gradlew.bat :app:detekt
+```
+
+Before pushing, run `spotlessCheck` and `detekt`, not just the tests. Two PR runs were
+lost to these (a `MagicNumber` in `PdfJsReaderContent.kt`, an unformatted
+`GoogleDriveSyncService.kt`).
+
+**Assets under `assets/pdfjs/` are runtime, not build output.** `android/.gitignore`
+ignores `build/` for Gradle, and that rule once swallowed `assets/pdfjs/build/`
+(`pdf.min.mjs` + the worker), so the viewer only existed on the machine that vendored
+it. `android/tools/viewer` now has `check:pdfjs-lockstep`, which fails when the
+vendored bundle is missing — run `bun run check:pdfjs-lockstep` there after touching
+those assets.
+
 ### Android / Emulador
 Entorno sin Android Studio: SDK `command-line-tools` + emulador oficial + Android CLI (`android.exe`).
 Usar la skill **`nexo-android-emulator`** (`.agents/skills/nexo-android-emulator/SKILL.md`) para el flujo completo, paths exactos y failure modes. Resumen:
