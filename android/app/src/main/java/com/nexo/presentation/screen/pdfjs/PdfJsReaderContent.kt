@@ -77,6 +77,12 @@ object PdfJsSpike {
 private const val TAG = "PdfJs"
 private const val ASSET_HOST = "appassets.androidplatform.net"
 private const val ORIGIN = "https://" + ASSET_HOST
+
+/** Status the loader reports when the wrapped response carries none. */
+private const val HTTP_OK = 200
+
+/** Status returned for a book file that cannot be opened. */
+private const val HTTP_NOT_FOUND = 404
 /** Long enough to merge a typing burst, short enough that the paint follows the word. */
 private const val SEARCH_QUERY_DEBOUNCE_MS = 300L
 private const val WORKER_URL_PARSE_POLYFILL =
@@ -128,7 +134,7 @@ private fun WebResourceResponse.withContentSecurityPolicy(): WebResourceResponse
     return WebResourceResponse(
         mimeType,
         encoding,
-        if (knownStatus) statusCode else 200,
+        if (knownStatus) statusCode else HTTP_OK,
         if (knownStatus) reasonPhrase else "OK",
         headers,
         data,
@@ -238,7 +244,7 @@ private class BookPathHandler(
                 Log.w(TAG, "Cannot open book: ${e::class.java.simpleName}")
                 DebugLog.warn(TAG, "Cannot open book: ${e::class.java.simpleName}")
                 null
-            } ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            } ?: return WebResourceResponse("text/plain", "utf-8", HTTP_NOT_FOUND, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         return WebResourceResponse("application/pdf", null, stream)
     }
 }
