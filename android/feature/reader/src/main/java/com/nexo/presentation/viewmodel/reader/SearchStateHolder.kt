@@ -241,8 +241,8 @@ class SearchStateHolder(
      * `pageIndex` is both the stored page (`pdfpage:N`) and the group key, so the
      * sheet groups hits by page and a tap lands on the page the hit is on.
      */
-    private fun parsePdfSearchResults(json: String): List<SearchResult> {
-        return try {
+    private fun parsePdfSearchResults(json: String): List<SearchResult> =
+        try {
             val arr = JSONArray(json)
             (0 until arr.length()).map { i ->
                 val obj = arr.getJSONObject(i)
@@ -260,7 +260,6 @@ class SearchStateHolder(
             Log.w(TAG, "Failed to parse PDF search results", e)
             emptyList()
         }
-    }
 
     /**
      * Full-text search through Readium's search service.

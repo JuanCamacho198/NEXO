@@ -1,7 +1,6 @@
 package com.nexo.presentation.screen.pdfjs
 
 import android.graphics.Rect
-import androidx.compose.ui.geometry.Rect as ComposeRect
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightRect
 import com.nexo.ui.components.molecules.pdfSelectionRectInOverlayPx
@@ -12,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import androidx.compose.ui.geometry.Rect as ComposeRect
 
 /**
  * Pins the arithmetic that places a painted PDF highlight.

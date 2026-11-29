@@ -105,7 +105,11 @@ class PdfOutlineChaptersTest {
             assertEquals("one page request, 0-based index for the viewer", listOf(8), navigations)
             assertEquals(8, holder.state.value.currentPdfPage)
             assertEquals(2, holder.state.value.currentChapterIndex)
-            assertEquals("pdfpage:8", holder.state.value.chapters[2].href)
+            assertEquals(
+                "pdfpage:8",
+                holder.state.value.chapters[2]
+                    .href,
+            )
         }
 
     @Test
@@ -120,11 +124,16 @@ class PdfOutlineChaptersTest {
                 ),
             )
 
-            assertEquals(listOf(0, 1, 0), holder.state.value.chapters.map { it.depth })
+            assertEquals(
+                listOf(0, 1, 0),
+                holder.state.value.chapters
+                    .map { it.depth },
+            )
             assertEquals(
                 "outline order is the sheet order",
                 listOf("Part I", "Chapter 1", "Part II"),
-                holder.state.value.chapters.map { it.title },
+                holder.state.value.chapters
+                    .map { it.title },
             )
         }
 

@@ -83,6 +83,7 @@ private const val HTTP_OK = 200
 
 /** Status returned for a book file that cannot be opened. */
 private const val HTTP_NOT_FOUND = 404
+
 /** Long enough to merge a typing burst, short enough that the paint follows the word. */
 private const val SEARCH_QUERY_DEBOUNCE_MS = 300L
 private const val WORKER_URL_PARSE_POLYFILL =
@@ -383,8 +384,7 @@ fun PdfJsReaderContent(
                                 override fun shouldInterceptRequest(
                                     view: WebView,
                                     request: WebResourceRequest,
-                                ): WebResourceResponse? =
-                                    loader.shouldInterceptRequest(request.url)?.withContentSecurityPolicy()
+                                ): WebResourceResponse? = loader.shouldInterceptRequest(request.url)?.withContentSecurityPolicy()
 
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,

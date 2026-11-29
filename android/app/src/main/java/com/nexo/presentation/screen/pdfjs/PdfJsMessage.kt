@@ -201,15 +201,14 @@ private fun parsePdfJsOutline(json: JSONObject): PdfJsMessage.Outline {
  * answers: absent means "still matching, keep the rows you have", present-but-empty
  * means "the search is over and found nothing", which is the empty state.
  */
-private fun parsePdfJsSearchResults(json: JSONObject): PdfJsMessage.SearchResults {
-    return PdfJsMessage.SearchResults(
+private fun parsePdfJsSearchResults(json: JSONObject): PdfJsMessage.SearchResults =
+    PdfJsMessage.SearchResults(
         pending = json.optBoolean("pending", false),
         total = json.optInt("total", 0).coerceAtLeast(0),
         current = json.optInt("current", 0).coerceAtLeast(0),
         page = json.optInt("page", 0).coerceAtLeast(0),
         itemsJson = json.optJSONArray("items")?.toString(),
     )
-}
 
 /** Reads a numeric member, or null when it is missing, non-numeric, null or not finite. */
 private fun JSONObject.finiteFloat(key: String): Float? = optDouble(key, Double.NaN).takeIf { it.isFinite() }?.toFloat()
