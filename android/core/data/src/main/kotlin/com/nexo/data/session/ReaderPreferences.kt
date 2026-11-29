@@ -4,6 +4,8 @@ import android.content.Context
 import com.nexo.domain.model.FontSizePreset
 import com.nexo.domain.model.LayoutPreferences
 import com.nexo.domain.model.LineHeightPreset
+import com.nexo.domain.model.PdfFit
+import com.nexo.domain.model.PdfViewSettings
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.domain.model.ReaderTheme
 import com.nexo.domain.model.ScrollMode
@@ -94,6 +96,27 @@ class ReaderPreferences(
                 null
             }
 
+        val pdfDefaults = defaults.pdf
+        val pdf =
+            PdfViewSettings(
+                fit = safeValueOf(PdfFit.entries, prefs.getString(KEY_PDF_FIT, null) ?: "", pdfDefaults.fit),
+                zoomPercent =
+                    prefs
+                        .getInt(KEY_PDF_ZOOM, pdfDefaults.zoomPercent)
+                        .coerceIn(PdfViewSettings.ZOOM_MIN, PdfViewSettings.ZOOM_MAX),
+                theme = safeValueOf(ReaderTheme.entries, prefs.getString(KEY_PDF_THEME, null) ?: "", pdfDefaults.theme),
+                scrollMode =
+                    safeValueOf(
+                        ScrollMode.entries,
+                        prefs.getString(KEY_PDF_SCROLL_MODE, null) ?: "",
+                        pdfDefaults.scrollMode,
+                    ),
+                brightnessPercent =
+                    prefs
+                        .getInt(KEY_PDF_BRIGHTNESS, pdfDefaults.brightnessPercent)
+                        .coerceIn(PdfViewSettings.BRIGHTNESS_MIN, PdfViewSettings.BRIGHTNESS_MAX),
+            )
+
         return ReaderSettings(
             fontSize = safeValueOf(FontSizePreset.entries, fontSizeName, FontSizePreset.M),
             theme = safeValueOf(ReaderTheme.entries, themeName, ReaderTheme.DARK),
@@ -115,6 +138,7 @@ class ReaderPreferences(
                         ),
                 ),
             customHighlightColors = customColors,
+            pdf = pdf,
         )
     }
 
@@ -137,6 +161,11 @@ class ReaderPreferences(
                 .putString(KEY_FONT_NAME, settings.fontName)
                 .putString(KEY_SCROLL_MODE, settings.scrollMode.name)
                 .putBoolean(KEY_PUBLISHER_STYLES, settings.editorValues)
+                .putString(KEY_PDF_FIT, settings.pdf.fit.name)
+                .putInt(KEY_PDF_ZOOM, settings.pdf.zoomPercent)
+                .putString(KEY_PDF_THEME, settings.pdf.theme.name)
+                .putString(KEY_PDF_SCROLL_MODE, settings.pdf.scrollMode.name)
+                .putInt(KEY_PDF_BRIGHTNESS, settings.pdf.brightnessPercent)
 
         if (settings.customHighlightColors != null) {
             val arr = JSONArray()
@@ -172,5 +201,10 @@ class ReaderPreferences(
         private const val KEY_FONT_NAME = "font_name"
         private const val KEY_SCROLL_MODE = "scroll_mode"
         private const val KEY_PUBLISHER_STYLES = "publisher_styles"
+        private const val KEY_PDF_FIT = "pdf_fit"
+        private const val KEY_PDF_ZOOM = "pdf_zoom"
+        private const val KEY_PDF_THEME = "pdf_theme"
+        private const val KEY_PDF_SCROLL_MODE = "pdf_scroll_mode"
+        private const val KEY_PDF_BRIGHTNESS = "pdf_brightness"
     }
 }
