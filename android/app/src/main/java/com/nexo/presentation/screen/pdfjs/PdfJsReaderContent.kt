@@ -600,10 +600,10 @@ private fun handleMessage(
             }
             is PdfJsMessage.Selection -> applyPdfSelection(message, currentReader)
             is PdfJsMessage.Viewport -> {
+                // Up to ten a second while scrolling: logging each one cost a
+                // redaction pass and a disk append per message, for a line nobody reads.
                 onViewport(message)
-                "viewport page=${message.page} scale=${message.scale} " +
-                    "rect=[${message.pageRect.left},${message.pageRect.top}," +
-                    "${message.pageRect.width},${message.pageRect.height}]"
+                null
             }
             is PdfJsMessage.Zoom -> {
                 onZoom(message.percent)
@@ -612,8 +612,8 @@ private fun handleMessage(
             is PdfJsMessage.Error -> "error ${message.message}"
             null -> "unparseable len=${raw?.length ?: 0}"
         }
-    Log.d(TAG, summary)
-    DebugLog.info(TAG, summary)
+    // DebugLog already prints to Logcat; a second Log.d only doubled every line.
+    if (summary != null) DebugLog.info(TAG, summary)
 }
 
 /**
