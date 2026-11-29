@@ -62,7 +62,7 @@ interface NexoPdfRawOutlineItem {
 type NexoPdfDestinationRef = number | { num: number; gen: number } | null;
 
 declare module '*build/pdf.min.mjs' {
-  export const GlobalWorkerOptions: { workerSrc: string };
+  export const GlobalWorkerOptions: { workerSrc: string; workerPort: Worker | null };
 
   export function getDocument(src: {
     url: string;
@@ -72,6 +72,7 @@ declare module '*build/pdf.min.mjs' {
     cMapPacked?: boolean;
     standardFontDataUrl?: string;
     wasmUrl?: string;
+    enableHWA?: boolean;
   }): { promise: Promise<NexoPdfDocumentProxy> };
 }
 

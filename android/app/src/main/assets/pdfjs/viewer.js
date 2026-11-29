@@ -8,6 +8,8 @@
 // browser paths; `tsconfig.json` sets `noResolve` and declares them in
 // `types/vendored-pdfjs.d.ts`.
 
+performance.mark('nexo:viewer-start');
+
 import * as pdfjsLib from './build/pdf.min.mjs';
 import { EventBus, FindState, PDFFindController, PDFLinkService, PDFViewer, ScrollMode } from './web/pdf_viewer.mjs';
 import {
@@ -48,6 +50,12 @@ window.addEventListener('unhandledrejection', (e) =>
 
 const base = new URL('.', location.href).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'build/pdf.worker.min.mjs';
+// `viewer.html` starts the worker before this module graph is fetched, so its
+// 1.3 MB download overlaps the module loading instead of following it.
+if (window.nexoEarlyWorker) pdfjsLib.GlobalWorkerOptions.workerPort = window.nexoEarlyWorker;
+
+// `?hwa=0` turns hardware-accelerated canvas off so one build can be measured both ways.
+const enableHWA = new URLSearchParams(location.search).get('hwa') !== '0';
 
 // Both ids are in `viewer.html` — this document is ours to define, so the lookup
 // is asserted once here instead of guarded at every use.
@@ -447,7 +455,11 @@ const computeFit = async () => {
   const page = viewer.currentPageNumber || 1;
   const widthFit = await widthFitOf(page);
   if (view.fit === 'width') return widthFit;
-  if (textUnion === undefined) textUnion = await sampleTextUnion(page);
+  if (textUnion === undefined) {
+    performance.mark('nexo:text-fit-start');
+    textUnion = await sampleTextUnion(page);
+    performance.mark('nexo:text-fit-end');
+  }
   return textFitScale(container.clientWidth, widthFit, textUnion);
 };
 
@@ -582,12 +594,16 @@ window.addEventListener('resize', () => {
 });
 
 eventBus.on('pagesinit', async () => {
+  performance.mark('nexo:pagesinit');
   const target = Math.min(Math.max(startPage, 1), viewer.pagesCount);
   applyScrollMode();
   viewer.currentPageNumber = target;
+  startPageTarget = target;
   await queueDrawScale(true);
+  performance.mark('nexo:fit-applied');
   viewReady = true;
   lastContainerWidth = container.clientWidth;
+  performance.mark('nexo:loaded-post');
   post(loadedMessage(viewer.pagesCount));
   // After `loaded`, never before: the page count in that message is what Kotlin
   // falls back to when the outline is missing or unusable.
@@ -607,6 +623,14 @@ eventBus.on('pagesinit', async () => {
       if (target > 1) landStartPage(target);
       alignHorizontal();
     });
+});
+
+let startPageTarget = 0;
+let startPageMarked = false;
+eventBus.on('pagerendered', (event) => {
+  if (startPageMarked || event.pageNumber !== startPageTarget) return;
+  startPageMarked = true;
+  performance.mark('nexo:start-page-rendered');
 });
 
 let pageTimer = null;
@@ -637,12 +661,14 @@ pdfjsLib
   .getDocument({
     url: bookUrl,
     isEvalSupported: false,
+    enableHWA,
     cMapUrl: base + 'cmaps/',
     cMapPacked: true,
     standardFontDataUrl: base + 'standard_fonts/',
     wasmUrl: base + 'wasm/',
   })
   .promise.then((doc) => {
+    performance.mark('nexo:document-loaded');
     loadedDoc = doc;
     viewer.setDocument(doc);
     linkService.setDocument(doc, null);

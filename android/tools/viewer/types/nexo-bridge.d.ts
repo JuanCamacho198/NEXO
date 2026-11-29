@@ -195,6 +195,8 @@ interface NexoPdfBridge {
 }
 
 interface Window {
+  /** Set by `viewer.html` before the module graph loads; absent if `Worker` threw. */
+  nexoEarlyWorker?: Worker;
   /** Injected by Kotlin. Absent fixtures and tests never call through it. */
   nexoPdf: NexoPdfBridge;
   /** Kotlin → viewer: start a search. A blank query clears, like `nexoFindClear`. */
