@@ -4,9 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <script src="polyfills.js"></script>
-<script>
-try { window.nexoEarlyWorker = new Worker('build/pdf.worker.min.mjs', { type: 'module' }); } catch (e) {}
-</script>
+<script src="early-worker.js"></script>
 <link rel="stylesheet" href="web/pdf_viewer.css">
 <style>
   html, body { margin: 0; height: 100%; background: #444; }
