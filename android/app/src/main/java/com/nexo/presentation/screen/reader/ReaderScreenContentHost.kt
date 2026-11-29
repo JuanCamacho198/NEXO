@@ -116,7 +116,6 @@ fun ReaderScreenContentHost(
         }
         PdfJsSpike.ACTIVE &&
             sessionUiState.bookFormat == "pdf" &&
-            readiumPublication != null &&
             !sessionUiState.bookFilePath.isNullOrBlank() -> {
             // The overlay is a sibling of the reader content, not a child: both
             // fill this one Box, so the PDF.js viewport and the overlay share
