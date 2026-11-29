@@ -24,6 +24,16 @@ class PdfJsMessageTest {
     }
 
     @Test
+    fun parsePdfJsMessage_zoom_returnsZoomPercent() {
+        assertEquals(PdfJsMessage.Zoom(150), parsePdfJsMessage("""{"type":"zoom","zoom":150}"""))
+    }
+
+    @Test
+    fun parsePdfJsMessage_zoomWithoutValue_isDropped() {
+        assertNull(parsePdfJsMessage("""{"type":"zoom"}"""))
+    }
+
+    @Test
     fun parsePdfJsMessage_page_returnsPageAndTotal() {
         assertEquals(PdfJsMessage.Page(3, 8), parsePdfJsMessage("""{"type":"page","page":3,"total":8}"""))
     }

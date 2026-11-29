@@ -88,6 +88,10 @@ sealed class PdfJsMessage {
         val message: String,
     ) : PdfJsMessage()
 
+    data class Zoom(
+        val percent: Int,
+    ) : PdfJsMessage()
+
     /**
      * The document's outline, flattened depth-first in the order the sheet shows it.
      * Entries the viewer could not resolve to a page are already gone; [items] is
@@ -131,6 +135,7 @@ fun parsePdfJsMessage(raw: String?): PdfJsMessage? {
         "viewport" -> parsePdfJsViewport(json)
         "outline" -> parsePdfJsOutline(json)
         "searchResults" -> parsePdfJsSearchResults(json)
+        "zoom" -> json.optInt("zoom", 0).takeIf { it > 0 }?.let { PdfJsMessage.Zoom(it) }
         "error" -> PdfJsMessage.Error(json.optString("message"))
         else -> null
     }

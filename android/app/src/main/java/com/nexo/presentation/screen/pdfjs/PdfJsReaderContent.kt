@@ -19,6 +19,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
@@ -41,8 +43,12 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.nexo.debug.DebugLog
-import com.nexo.presentation.screen.ChromeEdgeTapZones
+import com.nexo.domain.model.PdfFit
+import com.nexo.domain.model.PdfViewSettings
+import com.nexo.domain.model.ReaderTheme
+import com.nexo.domain.model.ScrollMode
 import com.nexo.presentation.viewmodel.ReaderViewModel
+import com.nexo.presentation.viewmodel.reader.ReaderSelectionState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -276,11 +282,12 @@ private class MjsAwareHandler(
 fun PdfJsReaderContent(
     bookPath: String,
     viewModel: ReaderViewModel,
-    onShowChrome: (() -> Unit)?,
+    onToggleChrome: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val currentViewModel by rememberUpdatedState(viewModel)
     val currentDensity by rememberUpdatedState(LocalDensity.current.density)
+    val currentOnToggleChrome by rememberUpdatedState(onToggleChrome)
     val startPage = remember { viewModel.sessionUiState.value.currentPdfPage + 1 }
     var webView by remember { mutableStateOf<WebView?>(null) }
     // The WebView dies with its renderer: after `onRenderProcessGone` the instance can never
@@ -341,6 +348,18 @@ fun PdfJsReaderContent(
                 }
             }
     }
+    LaunchedEffect(webView) {
+        val target = webView ?: return@LaunchedEffect
+        viewModel.settingsUiState
+            .map { it.readerSettings.pdf }
+            .distinctUntilChanged()
+            // The first value races the page load; the URL already carries it, so a
+            // viewer that is not up yet can skip it.
+            .collect { pdf -> target.evaluateJavascript("window.nexoApplyView && window.nexoApplyView(${pdfViewJson(pdf)})", null) }
+    }
+    val brightnessPercent by remember(viewModel) {
+        viewModel.settingsUiState.map { it.readerSettings.pdf.brightnessPercent }.distinctUntilChanged()
+    }.collectAsState(initial = viewModel.settingsUiState.value.readerSettings.pdf.brightnessPercent)
     Box(modifier = modifier) {
         key(webViewGeneration) {
             AndroidView(
@@ -425,6 +444,15 @@ fun PdfJsReaderContent(
                                     raw = message.data,
                                     currentReader = { currentViewModel },
                                     onViewport = { viewportState.value = it },
+                                    onZoom = { percent ->
+                                        val settings = currentViewModel.settingsUiState.value.readerSettings
+                                        val zoom = percent.coerceIn(PdfViewSettings.ZOOM_MIN, PdfViewSettings.ZOOM_MAX)
+                                        if (zoom != settings.pdf.zoomPercent) {
+                                            currentViewModel.settingsManager.updateReaderSettings(
+                                                settings.copy(pdf = settings.pdf.copy(zoomPercent = zoom)),
+                                            )
+                                        }
+                                    },
                                 )
                             }
                         } else {
@@ -445,11 +473,41 @@ fun PdfJsReaderContent(
                                         pdfViewportRect = true,
                                     )
                                 }
-                            if (opened != null) DebugLog.info(TAG, "highlight tapped id=$opened")
+                            if (opened != null) {
+                                DebugLog.info(TAG, "highlight tapped id=$opened")
+                            } else {
+                                val annotation = currentViewModel.annotationUiState.value
+                                val selectionActive =
+                                    annotation.selectionState != ReaderSelectionState.None ||
+                                        annotation.showTagInput ||
+                                        annotation.showDefinitionInput ||
+                                        annotation.showTranslationPanel ||
+                                        annotation.showColorPickerPopover
+                                val paginated =
+                                    currentViewModel.settingsUiState.value.readerSettings.pdf.scrollMode == ScrollMode.PAGINATED
+                                val density = currentDensity
+                                evaluateJavascript("window.nexoTapKind(${x / density}, ${y / density})") { result ->
+                                    val action =
+                                        pdfTapAction(
+                                            x = x,
+                                            viewWidth = width.toFloat(),
+                                            paginated = paginated,
+                                            isLink = result?.trim('"') == "link",
+                                            selectionActive = selectionActive,
+                                        )
+                                    when (action) {
+                                        PdfTapAction.PREVIOUS_PAGE -> evaluateJavascript("window.nexoPageStep(-1)", null)
+                                        PdfTapAction.NEXT_PAGE -> evaluateJavascript("window.nexoPageStep(1)", null)
+                                        PdfTapAction.TOGGLE_CHROME -> currentOnToggleChrome?.invoke()
+                                        PdfTapAction.NONE -> Unit
+                                    }
+                                }
+                            }
                         }
                         val openAt = restorePage ?: startPage
                         DebugLog.info(TAG, "open at page $openAt generation=$webViewGeneration")
-                        loadUrl("$ORIGIN/assets/pdfjs/viewer.html?page=$openAt")
+                        val pdf = currentViewModel.settingsUiState.value.readerSettings.pdf
+                        loadUrl("$ORIGIN/assets/pdfjs/viewer.html?page=$openAt&${pdfViewQuery(pdf)}")
                         webView = this
                     }
                 },
@@ -465,11 +523,33 @@ fun PdfJsReaderContent(
             viewModel = currentViewModel,
             density = LocalDensity.current.density,
         )
-        if (onShowChrome != null) {
-            ChromeEdgeTapZones(onShowChrome = { onShowChrome() })
+        if (brightnessPercent < PdfViewSettings.BRIGHTNESS_MAX) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = (PdfViewSettings.BRIGHTNESS_MAX - brightnessPercent) / PERCENT)),
+            )
         }
     }
 }
+
+private const val PERCENT = 100f
+
+private fun PdfFit.param() = if (this == PdfFit.WIDTH) "width" else "text"
+
+private fun ScrollMode.param() = if (this == ScrollMode.PAGINATED) "page" else "vertical"
+
+private fun ReaderTheme.param() = name.lowercase()
+
+internal fun pdfViewQuery(pdf: PdfViewSettings): String = "fit=${pdf.fit.param()}&zoom=${pdf.zoomPercent}&scroll=${pdf.scrollMode.param()}&theme=${pdf.theme.param()}"
+
+internal fun pdfViewJson(pdf: PdfViewSettings): String =
+    JSONObject()
+        .put("fit", pdf.fit.param())
+        .put("zoom", pdf.zoomPercent)
+        .put("scroll", pdf.scrollMode.param())
+        .put("theme", pdf.theme.param())
+        .toString()
 
 /**
  * The highlight paint layer, isolated behind its own composition scope.
@@ -496,6 +576,7 @@ private fun handleMessage(
     raw: String?,
     currentReader: () -> ReaderViewModel,
     onViewport: (PdfJsMessage.Viewport) -> Unit,
+    onZoom: (Int) -> Unit,
 ) {
     val message = parsePdfJsMessage(raw)
     val summary =
@@ -523,6 +604,10 @@ private fun handleMessage(
                 "viewport page=${message.page} scale=${message.scale} " +
                     "rect=[${message.pageRect.left},${message.pageRect.top}," +
                     "${message.pageRect.width},${message.pageRect.height}]"
+            }
+            is PdfJsMessage.Zoom -> {
+                onZoom(message.percent)
+                "zoom ${message.percent}"
             }
             is PdfJsMessage.Error -> "error ${message.message}"
             null -> "unparseable len=${raw?.length ?: 0}"

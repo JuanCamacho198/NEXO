@@ -124,7 +124,7 @@ fun ReaderScreenContentHost(
                 PdfJsReaderContent(
                     bookPath = sessionUiState.bookFilePath.orEmpty(),
                     viewModel = viewModel,
-                    onShowChrome = { currentOnShowChrome() },
+                    onToggleChrome = { currentOnToggleChrome() },
                     modifier = Modifier.fillMaxSize(),
                 )
                 SharedSelectionOverlay()
