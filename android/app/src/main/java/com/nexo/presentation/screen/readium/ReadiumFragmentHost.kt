@@ -3,6 +3,7 @@ package com.nexo.presentation.screen.readium
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -13,6 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.fragment.app.FragmentContainerView
@@ -20,6 +23,7 @@ import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commit
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.readium.r2.navigator.HyperlinkNavigator
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
@@ -38,6 +42,8 @@ data class FragmentHostState(
     val containerReady: MutableState<Boolean>,
     val readingOrder: List<Link>,
     val containerId: Int,
+    /** Uptime of the last pointer event on the reading view (see [FragmentHostView]). */
+    val lastTouchAt: MutableStateFlow<Long>,
 )
 
 /**
@@ -67,6 +73,7 @@ fun rememberFragmentHost(
 ): FragmentHostState {
     val containerReady = remember { mutableStateOf(false) }
     val navigatorFragment = remember { mutableStateOf<EpubNavigatorFragment?>(null) }
+    val lastTouchAt = remember { MutableStateFlow(0L) }
     val readingOrder = remember(publication) { publication.readingOrder }
     val navigatorFactory =
         remember(publication, navigatorConfig) {
@@ -176,6 +183,7 @@ fun rememberFragmentHost(
         containerReady = containerReady,
         readingOrder = readingOrder,
         containerId = containerId,
+        lastTouchAt = lastTouchAt,
     )
 }
 
@@ -197,9 +205,20 @@ fun FragmentHostState.FragmentHostView(
             }
         },
         modifier =
-            modifier.onGloballyPositioned { coordinates ->
-                if (!containerReady.value) containerReady.value = true
-                viewModel.lifecycleHolder.onReadiumViewportChanged(coordinates.size.height, coordinates.size.width)
-            },
+            modifier
+                .onGloballyPositioned { coordinates ->
+                    if (!containerReady.value) containerReady.value = true
+                    viewModel.lifecycleHolder.onReadiumViewportChanged(coordinates.size.height, coordinates.size.width)
+                }
+                // Observes, never consumes: the Initial pass sees every event before
+                // the WebView does, and leaving it unconsumed hands it on untouched.
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                            lastTouchAt.value = SystemClock.uptimeMillis()
+                        }
+                    }
+                },
     )
 }
