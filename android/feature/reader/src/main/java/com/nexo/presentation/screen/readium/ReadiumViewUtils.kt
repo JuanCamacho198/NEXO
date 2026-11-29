@@ -54,10 +54,11 @@ fun View.findWebView(): WebView? {
  * prevents the native Copy/Share/Select All floating bar from appearing,
  * so only our custom [com.nexo.presentation.screen.SelectionOverlay] is shown.
  *
- * Also registers attach/layout listeners to re-install the callback if
- * Readium swaps the WebView instance under us (it has been observed to do
- * so on configuration changes / chapter changes). The native menu is hidden
- * solely via [SuppressSelectionActionMode]; long-press itself is NOT
+ * Installed once. It used to re-install itself from an attach listener and
+ * a global-layout listener on every layout pass, but `android.webkit.WebView`
+ * has no `setCustomSelectionActionModeCallback`: every attempt threw
+ * `NoSuchMethodException` and logged two warnings plus a stack trace, once per
+ * layout while scrolling (measured on the emulator). Long-press itself is NOT
  * consumed so the WebView can still create a text selection for
  * [org.readium.r2.navigator.SelectableNavigator.currentSelection()].
  */
@@ -69,38 +70,6 @@ fun installActionModeCallback(root: View) {
             return
         }
     installEpubCallbackOnWebView(webView)
-
-    // Re-install the callback whenever the view is attached or the layout
-    // changes — defensive against Readium recreating or swapping the WebView.
-    val attachListener =
-        object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) {
-                DebugLog.info("Readium", "WebView attached — re-installing callback")
-                installEpubCallbackOnWebView(v as? WebView ?: return)
-            }
-
-            override fun onViewDetachedFromWindow(v: View) {
-                // no-op
-            }
-        }
-    val layoutListener =
-        android.view.ViewTreeObserver.OnGlobalLayoutListener {
-            if (webView.parent == null) return@OnGlobalLayoutListener
-            val current =
-                try {
-                    webView::class.java
-                        .getMethod("getCustomSelectionActionModeCallback")
-                        .invoke(webView)
-                } catch (_: Throwable) {
-                    null
-                }
-            if (current !== SuppressSelectionActionMode) {
-                DebugLog.warn("Readium", "WebView callback lost — re-installing")
-                installEpubCallbackOnWebView(webView)
-            }
-        }
-    webView.addOnAttachStateChangeListener(attachListener)
-    webView.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
 }
 
 /**
