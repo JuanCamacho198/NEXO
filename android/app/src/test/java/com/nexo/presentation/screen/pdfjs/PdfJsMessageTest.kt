@@ -174,6 +174,34 @@ class PdfJsMessageTest {
     }
 
     @Test
+    fun parsePdfJsMessage_viewportWithPages_returnsEveryVisiblePage() {
+        val viewport =
+            parsePdfJsMessage(
+                """{"type":"viewport","page":4,"pageRect":{"left":40,"top":-120,"width":1000,"height":1414},"scale":1.6,"pages":[{"page":4,"pageRect":{"left":40,"top":-120,"width":1000,"height":1414}},{"page":5,"pageRect":{"left":40,"top":1300,"width":1000,"height":1414}}]}""",
+            ) as PdfJsMessage.Viewport
+        assertEquals(listOf(4, 5), viewport.pages.map { it.page })
+        assertEquals(1300f, viewport.pages[1].pageRect.top)
+    }
+
+    @Test
+    fun parsePdfJsMessage_viewportWithoutPages_fallsBackToCurrentPage() {
+        val viewport =
+            parsePdfJsMessage(
+                """{"type":"viewport","page":4,"pageRect":{"left":40,"top":-120,"width":1000,"height":1414},"scale":1.6}""",
+            ) as PdfJsMessage.Viewport
+        assertEquals(listOf(PdfJsMessage.VisiblePage(4, PdfJsPageRect(40f, -120f, 1000f, 1414f))), viewport.pages)
+    }
+
+    @Test
+    fun parsePdfJsMessage_viewportWithMalformedPages_fallsBackToCurrentPage() {
+        val viewport =
+            parsePdfJsMessage(
+                """{"type":"viewport","page":4,"pageRect":{"left":40,"top":-120,"width":1000,"height":1414},"scale":1.6,"pages":[{"page":5}]}""",
+            ) as PdfJsMessage.Viewport
+        assertEquals(listOf(4), viewport.pages.map { it.page })
+    }
+
+    @Test
     fun parsePdfJsMessage_viewportWithoutUsableScale_isDropped() {
         // Guessing 1 would paint every highlight off by the page-width factor; the
         // last good viewport is a better answer than a wrong one.

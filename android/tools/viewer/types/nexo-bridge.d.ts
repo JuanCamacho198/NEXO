@@ -80,12 +80,21 @@ interface NexoPdfPageMessage {
   total: number;
 }
 
-/** Where the current page sits and at what scale its page-relative rects are drawn. */
+interface NexoPdfVisiblePage {
+  page: number;
+  pageRect: NexoPdfPageRect;
+}
+
+/**
+ * Where the current page sits and at what scale its page-relative rects are drawn;
+ * `pages` lists every page intersecting the container, current one included.
+ */
 interface NexoPdfViewportMessage {
   type: 'viewport';
   page: number;
   pageRect: NexoPdfPageRect;
   scale: number;
+  pages: NexoPdfVisiblePage[];
 }
 
 /**

@@ -54,7 +54,18 @@ fun pdfHighlightBoxes(
 fun pdfHighlightsOnPage(
     highlights: List<Highlight>,
     viewport: PdfJsMessage.Viewport,
-): List<Highlight> = highlights.filter { it.page == viewport.page && !it.rects.isNullOrEmpty() }
+): List<Highlight> =
+    highlights.filter { highlight ->
+        !highlight.rects.isNullOrEmpty() && viewport.pages.any { it.page == highlight.page }
+    }
+
+fun pdfViewportForPage(
+    viewport: PdfJsMessage.Viewport,
+    page: Int?,
+): PdfJsMessage.Viewport? {
+    val visible = viewport.pages.firstOrNull { it.page == page } ?: return null
+    return viewport.copy(page = visible.page, pageRect = visible.pageRect, pages = listOf(visible))
+}
 
 /**
  * The highlight under a tap at ([x], [y]) in Compose px, or null when the tap
@@ -71,7 +82,8 @@ fun pdfHighlightAt(
     density: Float,
 ): Highlight? =
     pdfHighlightsOnPage(highlights, viewport).lastOrNull { highlight ->
-        pdfHighlightBoxes(highlight.rects.orEmpty(), viewport, density).any { box ->
+        val pageViewport = pdfViewportForPage(viewport, highlight.page) ?: return@lastOrNull false
+        pdfHighlightBoxes(highlight.rects.orEmpty(), pageViewport, density).any { box ->
             x >= box.left && x < box.right && y >= box.top && y < box.bottom
         }
     }
@@ -98,7 +110,8 @@ fun handlePdfTap(
 ): String? {
     val viewport = viewport ?: return null
     val highlight = pdfHighlightAt(x, y, highlights, viewport, density) ?: return null
-    val bounds = pdfHighlightBoundsCss(highlight.rects.orEmpty(), viewport) ?: return null
+    val pageViewport = pdfViewportForPage(viewport, highlight.page) ?: return null
+    val bounds = pdfHighlightBoundsCss(highlight.rects.orEmpty(), pageViewport) ?: return null
     onHighlightTapped(highlight, RectF(bounds.left, bounds.top, bounds.right, bounds.bottom))
     return highlight.id
 }

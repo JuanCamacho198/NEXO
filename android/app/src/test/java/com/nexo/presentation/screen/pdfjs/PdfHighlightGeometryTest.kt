@@ -212,6 +212,35 @@ class PdfHighlightGeometryTest {
         assertFalse(called)
     }
 
+    private val twoPageViewport =
+        viewport.copy(
+            pages =
+                listOf(
+                    PdfJsMessage.VisiblePage(4, viewport.pageRect),
+                    PdfJsMessage.VisiblePage(5, PdfJsPageRect(left = 40f, top = 1300f, width = 1000f, height = 1414f)),
+                ),
+        )
+
+    @Test
+    fun highlightsOnPage_includesEveryVisiblePage() {
+        val highlights = listOf(highlight(id = "on4", page = 4), highlight(id = "on5", page = 5), highlight(id = "on6", page = 6))
+        assertEquals(listOf("on4", "on5"), pdfHighlightsOnPage(highlights, twoPageViewport).map { it.id })
+    }
+
+    @Test
+    fun viewportForPage_usesThatPagesOwnOffset() {
+        val box = pdfHighlightBoxes(listOf(rect), pdfViewportForPage(twoPageViewport, 5)!!, density).single()
+        // (1300 + 20 * 1.6) * 2.625 = 3496.5
+        assertEquals(3496.5f, box.top, 0.01f)
+    }
+
+    @Test
+    fun highlightAt_findsAHighlightOnTheNonCurrentVisiblePage() {
+        val highlights = listOf(highlight(id = "on5", page = 5))
+        assertEquals("on5", pdfHighlightAt(200f, 3520f, highlights, twoPageViewport, density)?.id)
+        assertNull(pdfHighlightAt(200f, -200f, highlights, twoPageViewport, density))
+    }
+
     @Test
     fun highlightTint_appliesTheSharedAlpha() {
         assertEquals(0x66 / 255f, highlightTint("#FACC15").alpha, 0.0001f)

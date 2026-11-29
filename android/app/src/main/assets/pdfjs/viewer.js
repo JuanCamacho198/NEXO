@@ -118,6 +118,23 @@ const currentPageDiv = () => {
 // the scale its page-relative rects are drawn at. Kotlin cannot derive either
 // from a highlight: `rects` are page-relative and `currentScale` is whatever
 // `page-width` resolved to, so painting needs both numbers.
+const VISIBLE_PAGE_WINDOW = 3;
+const visiblePages = () => {
+  const box = container.getBoundingClientRect();
+  const pages = [];
+  const from = Math.max(1, viewer.currentPageNumber - VISIBLE_PAGE_WINDOW);
+  const to = Math.min(viewer.pagesCount, viewer.currentPageNumber + VISIBLE_PAGE_WINDOW);
+  for (let n = from; n <= to; n++) {
+    const div = viewer.getPageView(n - 1)?.div;
+    if (!div) continue;
+    const r = div.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) continue;
+    if (r.bottom <= box.top || r.top >= box.bottom || r.right <= box.left || r.left >= box.right) continue;
+    pages.push({ page: n, pageRect: { left: r.left, top: r.top, width: r.width, height: r.height } });
+  }
+  return pages;
+};
+
 const postViewport = () => {
   if (!viewer.pagesCount || !viewer.currentScale) return;
   const el = currentPageDiv();
@@ -129,6 +146,7 @@ const postViewport = () => {
       viewer.currentPageNumber,
       { left: r.left, top: r.top, width: r.width, height: r.height },
       viewer.currentScale,
+      visiblePages(),
     ),
   );
 };

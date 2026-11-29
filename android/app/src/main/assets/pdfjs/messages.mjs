@@ -23,9 +23,16 @@ export const pageMessage = (page, total) => ({ type: 'page', page, total });
  * @param {number} page 1-based, as PDF.js reports it
  * @param {NexoPdfPageRect} pageRect
  * @param {number} scale
+ * @param {NexoPdfVisiblePage[]} [pages] every page intersecting the container
  * @returns {NexoPdfViewportMessage}
  */
-export const viewportMessage = (page, pageRect, scale) => ({ type: 'viewport', page, pageRect, scale });
+export const viewportMessage = (page, pageRect, scale, pages = [{ page, pageRect }]) => ({
+  type: 'viewport',
+  page,
+  pageRect,
+  scale,
+  pages,
+});
 
 /** @param {number} zoom whole percent relative to the current fit scale @returns {NexoPdfZoomMessage} */
 export const zoomMessage = (zoom) => ({ type: 'zoom', zoom });

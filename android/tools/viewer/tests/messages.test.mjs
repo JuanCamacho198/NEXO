@@ -134,7 +134,17 @@ describe('other envelopes', () => {
       page: 2,
       pageRect: PAGE_RECT,
       scale: 1.25,
+      pages: [{ page: 2, pageRect: PAGE_RECT }],
     });
+  });
+
+  it('posts every visible page alongside the current one', () => {
+    const next = { ...PAGE_RECT, top: PAGE_RECT.top + 900 };
+    const pages = [
+      { page: 2, pageRect: PAGE_RECT },
+      { page: 3, pageRect: next },
+    ];
+    expect(viewportMessage(2, PAGE_RECT, 1.25, pages).pages).toEqual(pages);
   });
 
   it('stringifies an error without touching the payload', () => {

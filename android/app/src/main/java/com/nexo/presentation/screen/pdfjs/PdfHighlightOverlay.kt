@@ -37,7 +37,8 @@ fun PdfHighlightOverlay(
     Canvas(modifier = modifier.fillMaxSize().clipToBounds()) {
         for (highlight in pdfHighlightsOnPage(highlights, viewport)) {
             val tint = highlightTint(highlight.color)
-            for (box in pdfHighlightBoxes(highlight.rects.orEmpty(), viewport, density)) {
+            val pageViewport = pdfViewportForPage(viewport, highlight.page) ?: continue
+            for (box in pdfHighlightBoxes(highlight.rects.orEmpty(), pageViewport, density)) {
                 drawRect(
                     color = tint,
                     topLeft = Offset(box.left, box.top),
