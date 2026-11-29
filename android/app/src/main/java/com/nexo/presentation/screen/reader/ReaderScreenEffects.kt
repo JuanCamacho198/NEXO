@@ -32,6 +32,7 @@ fun ReaderScreenEffects(
     bookFormat: String,
     bookIdentitySource: String = "snapshot",
     lastInteractionAt: Long,
+    autoHideArmed: Boolean,
     onLoadRequested: () -> Unit,
     currentChapterIndex: Int,
     currentPdfPage: Int,
@@ -84,8 +85,8 @@ fun ReaderScreenEffects(
         onLoadRequested()
     }
 
-    LaunchedEffect(isFullscreen, lastInteractionAt) {
-        if (!isFullscreen) return@LaunchedEffect
+    LaunchedEffect(isFullscreen, lastInteractionAt, autoHideArmed) {
+        if (!isFullscreen || !autoHideArmed) return@LaunchedEffect
         val snapshot = lastInteractionAt
         delay(FULLSCREEN_AUTOHIDE_MS)
         if (lastInteractionAt == snapshot) {
