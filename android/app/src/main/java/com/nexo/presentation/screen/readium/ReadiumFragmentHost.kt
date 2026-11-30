@@ -5,6 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -140,6 +143,10 @@ fun rememberFragmentHost(
                 // Readium's defaults until the next settings change.
                 initialPreferences = initialPreferences,
                 listener = linkListener,
+                configuration =
+                    EpubNavigatorFragment.Configuration().apply {
+                        selectionActionModeCallback = NoNativeSelectionToolbar
+                    },
             )
         fragmentManager.fragmentFactory = factory
         fragmentManager.commit {
@@ -221,4 +228,31 @@ fun FragmentHostState.FragmentHostView(
                     }
                 },
     )
+}
+
+// Replaces Chromium's native Copy/Share bar, which would cover the app's own selection menu.
+// onCreateActionMode must return true: false aborts the mode and Chromium clears the selection.
+private object NoNativeSelectionToolbar : ActionMode.Callback {
+    override fun onCreateActionMode(
+        mode: ActionMode,
+        menu: Menu,
+    ): Boolean {
+        menu.clear()
+        return true
+    }
+
+    override fun onPrepareActionMode(
+        mode: ActionMode,
+        menu: Menu,
+    ): Boolean {
+        menu.clear()
+        return false
+    }
+
+    override fun onActionItemClicked(
+        mode: ActionMode,
+        item: MenuItem,
+    ): Boolean = false
+
+    override fun onDestroyActionMode(mode: ActionMode) = Unit
 }
