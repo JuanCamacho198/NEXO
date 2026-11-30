@@ -47,6 +47,7 @@ vi.mock('pdfjs-dist', () => {
       GlobalWorkerOptions: { workerSrc: '' },
       getDocument,
     },
+    GlobalWorkerOptions: { workerSrc: '' },
     getDocument,
     PDFDocumentProxy: class {},
     PDFDocumentLoadingTask: class {},

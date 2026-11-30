@@ -4,7 +4,8 @@
  * loading state and stale-load guard. Outline deferred is handled by
  * `usePdfOutline`, but this composable owns the document cache.
  */
-import * as pdfjsLib from 'pdfjs-dist';
+import type * as pdfjsLib from 'pdfjs-dist';
+import { openPdfDocument } from '$lib/shared/services/pdfjsConfig';
 import {
   createPdfDocument,
   clearDocumentCache,
@@ -103,7 +104,7 @@ export function createPdfDocumentState(deps: PdfDocumentDeps): {
         preloadedBytes.length > 0 &&
         preloadedBytes.length <= USE_PRELOAD_THRESHOLD
       ) {
-        const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(preloadedBytes) });
+        const loadingTask = openPdfDocument(new Uint8Array(preloadedBytes));
         loadingTask.onProgress = (progress: { loaded: number; total: number }) => {
           loadProgress = progress.loaded;
           loadProgressMax = progress.total;

@@ -1,4 +1,3 @@
-import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFDocumentLoadingTask } from 'pdfjs-dist';
 import type { PdfOutlineItem } from '$lib/shared/types';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
@@ -6,6 +5,7 @@ import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibra
 import { metricsStore } from '$lib/shared/logger/MetricsStore';
 import { METRIC_NAMES } from '$lib/shared/logger/metricTypes';
 import { bucketDurationMs } from '$lib/shared/logger/metricBuckets';
+import { openPdfDocument } from '$lib/shared/services/pdfjsConfig';
 
 let libraryPort: LibraryPort = new TauriLibraryAdapter();
 
@@ -71,7 +71,7 @@ async function loadPdfFromFile(
 ): Promise<{ loadingTask: PDFDocumentLoadingTask; document: PDFDocumentProxy }> {
   const fileData = await libraryPort.getFileBytes(filePath);
 
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(fileData) });
+  const loadingTask = openPdfDocument(new Uint8Array(fileData));
 
   if (onProgress) {
     loadingTask.onProgress = (progress: { loaded: number; total: number }) => {

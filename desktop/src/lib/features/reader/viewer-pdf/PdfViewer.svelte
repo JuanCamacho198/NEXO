@@ -1,5 +1,5 @@
 <script lang="ts">
-  import * as pdfjsLib from 'pdfjs-dist';
+  import { configurePdfWorker } from '$lib/shared/services/pdfjsConfig';
   import 'pdfjs-dist/web/pdf_viewer.css';
   import { onMount } from 'svelte';
   import type { MessageKey } from '$lib/shared/i18n';
@@ -412,10 +412,7 @@
   }
 
   onMount(() => {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-      'pdfjs-dist/build/pdf.worker.min.mjs',
-      import.meta.url,
-    ).toString();
+    configurePdfWorker();
     const handleSelectionChange = (): void => {
       const sel = window.getSelection();
       if (!sel || !sel.toString().trim()) selectionState.clearSelectionUi();

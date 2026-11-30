@@ -2,6 +2,8 @@ import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { extractPdfMetadata } from '$lib/shared/services/pdfThumbnail';
 import { logger } from '$lib/shared/logger/Logger';
 import type { ReaderBook } from '$lib/shared/types';
+import { readFile } from '@tauri-apps/plugin-fs';
+import { repairBlankPdfCovers } from './pdfCoverRepair';
 export const THUMBNAIL_CONCURRENCY = 3;
 export async function ensureEpubCover(
   book: ReaderBook,
@@ -92,4 +94,5 @@ export async function runCoverBatches(
     const batch = pendingEpub.slice(i, i + THUMBNAIL_CONCURRENCY);
     await Promise.all(batch.map((b) => ctx.ensureEpubCover(b)));
   }
+  void repairBlankPdfCovers(books, { readCover: readFile, regenerate: ctx.ensurePdfCover });
 }
