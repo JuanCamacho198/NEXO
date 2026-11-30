@@ -301,6 +301,15 @@ describe('pdfStreaming — createPdfDocument', () => {
     expect(mockGetFileBytes).not.toHaveBeenCalled();
   });
 
+  it('shares one file read between two concurrent opens of the same path', async () => {
+    const [a, b] = await Promise.all([
+      createPdfDocument('/concurrent.pdf'),
+      createPdfDocument('/concurrent.pdf'),
+    ]);
+    expect(a.document).toBe(b.document);
+    expect(mockGetFileBytes).toHaveBeenCalledTimes(1);
+  });
+
   it('passes onProgress callback to loadingTask', async () => {
     const onProgress = vi.fn();
     const result = await createPdfDocument('/book.pdf', { onProgress });

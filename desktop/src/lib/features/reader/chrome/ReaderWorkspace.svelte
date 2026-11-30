@@ -96,7 +96,6 @@
     onReaderLocationContext?: (ctx: unknown) => void;
     onSearch?: (query: string, page: number) => void;
     onSearchJump?: (target: unknown) => void;
-    preloadedBytes?: { filePath: string; data: Uint8Array } | null;
     debugState?: typeof defaultDebugState;
     /**
      * Opt-in live diagnostic readout. Off by default and read-only; see
@@ -122,7 +121,6 @@
     searchTargetLocator = null,
     isSearching = false,
     searchUnavailableReason = null,
-    preloadedBytes = null,
     t,
     onBackToHome,
     onPdfPageChange,
@@ -1025,9 +1023,6 @@
             initialPage={Math.max(1, activeReadingBook.currentPage || 1)}
             {searchTargetLocator}
             readerSettings={localReaderSettings}
-            preloadedBytes={preloadedBytes?.filePath === activeReadingBook.filePath
-              ? preloadedBytes.data
-              : null}
             onPageChange={nav.handlePdfPageChange}
             onSessionProgress={onPdfSessionProgress}
             onselection={handleViewerSelection}

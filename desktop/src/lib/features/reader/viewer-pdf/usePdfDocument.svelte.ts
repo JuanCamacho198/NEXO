@@ -5,17 +5,14 @@
  * `usePdfOutline`, but this composable owns the document cache.
  */
 import type * as pdfjsLib from 'pdfjs-dist';
-import { openPdfDocument } from '$lib/shared/services/pdfjsConfig';
 import {
   createPdfDocument,
   clearDocumentCache,
   removeCachedDocument,
-  setCachedDocument,
 } from '$lib/features/reader/viewer-pdf/pdfStreaming';
 
 export type PdfDocumentDeps = {
   getFilePath: () => string;
-  getPreloadedBytes: () => Uint8Array | null;
   onProgress?: (loaded: number, total: number) => void;
 };
 
@@ -51,7 +48,6 @@ export function createPdfDocumentState(deps: PdfDocumentDeps): {
 
   let activeLoadRequestId = 0;
   let activeLoadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
-  const USE_PRELOAD_THRESHOLD = 5 * 1024 * 1024;
 
   const isStaleLoad = (requestId: number): boolean => requestId !== activeLoadRequestId;
 
@@ -94,33 +90,15 @@ export function createPdfDocumentState(deps: PdfDocumentDeps): {
       return { pdfDoc: null, loadRequestId: activeLoadRequestId, totalPages, error };
     }
     const loadRequestId = resetForNewLoad();
-    const preloadedBytes = deps.getPreloadedBytes();
 
     try {
-      let loadedDoc: pdfjsLib.PDFDocumentProxy;
-
-      if (
-        preloadedBytes &&
-        preloadedBytes.length > 0 &&
-        preloadedBytes.length <= USE_PRELOAD_THRESHOLD
-      ) {
-        const loadingTask = openPdfDocument(new Uint8Array(preloadedBytes));
-        loadingTask.onProgress = (progress: { loaded: number; total: number }) => {
-          loadProgress = progress.loaded;
-          loadProgressMax = progress.total;
-        };
-        loadedDoc = await loadingTask.promise;
-        setCachedDocument(filePath, { document: loadedDoc, outline: [], outlineLoaded: false });
-      } else {
-        const result = await createPdfDocument(filePath, {
-          onProgress: (loaded, total) => {
-            loadProgress = loaded;
-            loadProgressMax = total;
-            deps.onProgress?.(loaded, total);
-          },
-        });
-        loadedDoc = result.document;
-      }
+      const { document: loadedDoc } = await createPdfDocument(filePath, {
+        onProgress: (loaded, total) => {
+          loadProgress = loaded;
+          loadProgressMax = total;
+          deps.onProgress?.(loaded, total);
+        },
+      });
 
       if (isStaleLoad(loadRequestId)) {
         try {

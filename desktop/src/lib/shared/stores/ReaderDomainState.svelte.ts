@@ -29,7 +29,6 @@ class ReaderDomainState {
   cfiLocation = $state('');
   percentage = $state(0);
   locatorJson = $state<string | null>(null);
-  preloadedBytes = $state<{ filePath: string; data: Uint8Array } | null>(null);
   readerError = $state<string | null>(null);
   isFullscreen = $state(false);
 
@@ -78,7 +77,6 @@ class ReaderDomainState {
   async startReading(book: ReaderBook): Promise<void> {
     const epoch = ++this.openEpoch;
     this.activeReadingBookId = book.id;
-    this.preloadedBytes = null;
     try {
       await this.libraryPort.setReadingStatus(book.id, 'reading');
     } catch {
@@ -89,14 +87,6 @@ class ReaderDomainState {
       pushToast('error', message);
     }
     const format = book.format.toLowerCase();
-    if (format === 'epub' || format === 'pdf') {
-      this.libraryPort
-        .getFileBytes(book.filePath)
-        .then((bytes) => {
-          this.preloadedBytes = { filePath: book.filePath, data: new Uint8Array(bytes) };
-        })
-        .catch(() => {});
-    }
     if (format === 'pdf') {
       void createPdfDocument(book.filePath).catch(() => {});
     }
@@ -316,7 +306,6 @@ class ReaderDomainState {
     this.activeReadingBookId = null;
     this.cfiLocation = '';
     this.percentage = 0;
-    this.preloadedBytes = null;
     this.readerError = null;
   }
 }

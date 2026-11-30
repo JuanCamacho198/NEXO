@@ -75,7 +75,6 @@
     onTocReady?: (entries: TocEntry[]) => void;
     externalTocNavigate?: TocEntry | null;
     persistedHighlights?: PersistedHighlight[];
-    preloadedBytes?: Uint8Array | null;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
   };
   const DEFAULT_READER_SETTINGS: ReaderSettings = {
@@ -113,7 +112,6 @@
     onTocReady,
     externalTocNavigate = null,
     persistedHighlights = [],
-    preloadedBytes = null,
     t,
   }: Props = $props();
 
@@ -131,7 +129,6 @@
 
   const docState = createPdfDocumentState({
     getFilePath: () => filePath,
-    getPreloadedBytes: () => preloadedBytes,
   });
   // svelte-ignore state_referenced_locally
   const outlineState = createPdfOutlineState({

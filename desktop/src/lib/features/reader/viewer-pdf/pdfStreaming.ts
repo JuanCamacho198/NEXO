@@ -24,6 +24,12 @@ export interface PdfCacheEntry {
 }
 
 const documentCache = new Map<string, PdfCacheEntry>();
+// Opening a book warms the cache while the viewer mounts and asks for the
+// same file; both share one read instead of racing two.
+const pendingLoads = new Map<
+  string,
+  Promise<{ document: PDFDocumentProxy; loadingTask: PDFDocumentLoadingTask }>
+>();
 const MAX_CACHED_DOCUMENTS = 8;
 
 export function getCachedDocument(filePath: string): PdfCacheEntry | undefined {
@@ -127,9 +133,23 @@ export async function createPdfDocument(
     return { document: cached.document, loadingTask: null as unknown as PDFDocumentLoadingTask };
   }
 
-  // Load the full file via Tauri IPC
+  const pending = pendingLoads.get(filePath);
+  if (pending) return pending;
+  const load = loadAndCache(filePath, options?.onProgress);
+  pendingLoads.set(filePath, load);
+  try {
+    return await load;
+  } finally {
+    pendingLoads.delete(filePath);
+  }
+}
+
+async function loadAndCache(
+  filePath: string,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<{ document: PDFDocumentProxy; loadingTask: PDFDocumentLoadingTask }> {
   const openStart = performance.now();
-  const result = await loadPdfFromFile(filePath, options?.onProgress);
+  const result = await loadPdfFromFile(filePath, onProgress);
   const openElapsed = performance.now() - openStart;
   metricsStore.record({
     name: METRIC_NAMES.READER_OPEN,
