@@ -55,7 +55,14 @@ sealed class PdfJsMessage {
         val page: Int,
         val pageRect: PdfJsPageRect,
         val scale: Float,
+        /** Every page whose box intersects the viewport, each with its own [PdfJsPageRect]. */
+        val pages: List<VisiblePage> = listOf(VisiblePage(page, pageRect)),
     ) : PdfJsMessage()
+
+    data class VisiblePage(
+        val page: Int,
+        val pageRect: PdfJsPageRect,
+    )
 
     data class Selection(
         val empty: Boolean,
@@ -86,6 +93,10 @@ sealed class PdfJsMessage {
 
     data class Error(
         val message: String,
+    ) : PdfJsMessage()
+
+    data class Zoom(
+        val percent: Int,
     ) : PdfJsMessage()
 
     /**
@@ -131,6 +142,7 @@ fun parsePdfJsMessage(raw: String?): PdfJsMessage? {
         "viewport" -> parsePdfJsViewport(json)
         "outline" -> parsePdfJsOutline(json)
         "searchResults" -> parsePdfJsSearchResults(json)
+        "zoom" -> json.optInt("zoom", 0).takeIf { it > 0 }?.let { PdfJsMessage.Zoom(it) }
         "error" -> PdfJsMessage.Error(json.optString("message"))
         else -> null
     }
@@ -169,7 +181,26 @@ private fun parsePdfJsViewport(json: JSONObject): PdfJsMessage.Viewport? {
     val height = raw.finiteFloat("height") ?: return null
     if (width <= 0f || height <= 0f) return null
     val scale = json.optDouble("scale", Double.NaN).takeIf { it.isFinite() && it > 0.0 }?.toFloat() ?: return null
-    return PdfJsMessage.Viewport(page, PdfJsPageRect(left, top, width, height), scale)
+    val pageRect = PdfJsPageRect(left, top, width, height)
+    val pages = parseVisiblePages(json.optJSONArray("pages")) ?: listOf(PdfJsMessage.VisiblePage(page, pageRect))
+    return PdfJsMessage.Viewport(page, pageRect, scale, pages)
+}
+
+private fun parseVisiblePages(array: JSONArray?): List<PdfJsMessage.VisiblePage>? {
+    if (array == null) return null
+    val pages =
+        (0 until array.length()).map { index ->
+            val entry = array.optJSONObject(index) ?: return null
+            val page = entry.optInt("page", 0).takeIf { it >= 1 } ?: return null
+            val raw = entry.optJSONObject("pageRect") ?: return null
+            val left = raw.finiteFloat("left") ?: return null
+            val top = raw.finiteFloat("top") ?: return null
+            val width = raw.finiteFloat("width") ?: return null
+            val height = raw.finiteFloat("height") ?: return null
+            if (width <= 0f || height <= 0f) return null
+            PdfJsMessage.VisiblePage(page, PdfJsPageRect(left, top, width, height))
+        }
+    return pages.takeIf { it.isNotEmpty() }
 }
 
 /**

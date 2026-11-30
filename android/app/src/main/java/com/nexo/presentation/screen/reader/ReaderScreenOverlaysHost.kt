@@ -119,6 +119,7 @@ fun ReaderScreenOverlaysHost(
             settings = settingsUiState.readerSettings,
             onSettingsChanged = { viewModel.settingsManager.updateReaderSettings(it) },
             onDismiss = { viewModel.settingsManager.onDismissSplitSettings() },
+            isPdf = sessionUiState.bookFormat == "pdf",
         )
     }
 

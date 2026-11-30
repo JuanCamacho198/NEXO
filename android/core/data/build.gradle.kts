@@ -87,6 +87,13 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.hilt.work)
     ksp(libs.androidx.hilt.compiler)
+    // Dagger's Hilt processor is what publishes the generated
+    // `*Worker_HiltModule` (@InstallIn) to the app's component through
+    // `hilt_aggregated_deps`. Without it the modules were compiled but never
+    // installed, so HiltWorkerFactory had no factory for the workers and
+    // WorkManager fell back to reflection: every drain failed with
+    // "Could not instantiate OutboxDrainWorker".
+    ksp(libs.hilt.compiler)
     implementation(libs.hilt.android)
 
     // Paging 3 sources (PagingSource in the DAOs).

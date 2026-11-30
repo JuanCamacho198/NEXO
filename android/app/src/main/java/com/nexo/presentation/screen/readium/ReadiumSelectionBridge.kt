@@ -1,6 +1,7 @@
 package com.nexo.presentation.screen.readium
 
 import android.graphics.RectF
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -14,6 +15,8 @@ import com.nexo.debug.DebugStateHolder
 import com.nexo.domain.model.Highlight
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.readium.r2.navigator.DecorableNavigator
@@ -25,6 +28,15 @@ import org.readium.r2.shared.publication.Publication
 internal const val DECORATION_GROUP = "com.nexo.highlights"
 
 private const val POLL_MS = 300L
+
+/**
+ * How long after the last touch on the page the bridge keeps asking for a
+ * selection. A long-press selects about half a second after the finger lands,
+ * so two seconds covers it with room; once a selection exists polling continues
+ * until it clears, which also covers handle drags (the handles are separate
+ * windows whose touches never reach the page).
+ */
+private const val SELECTION_WATCH_MS = 2_000L
 private const val TAP_PROBE_MS = 80L
 private const val ACTION_MODE_RETRIES = 20
 private const val ACTION_MODE_DELAY_MS = 50L
@@ -41,6 +53,8 @@ private const val DECOR_RETRY_DELAY_MS = 200L
  * @param publication current publication for readingOrder fallback
  * @param readingOrder reading order from host (single source; do not recompute)
  * @param viewModel ViewModel to forward selection/highlight events
+ * @param lastTouchAt uptime of the last pointer event on the reading view; polling
+ *   only runs around touches, so an idle book does not wake the WebView
  */
 @Composable
 fun rememberSelectionBridge(
@@ -49,6 +63,7 @@ fun rememberSelectionBridge(
     publication: Publication,
     readingOrder: List<Link>,
     viewModel: ReaderViewModel,
+    lastTouchAt: StateFlow<Long>,
 ) {
     val tapProbeScope = rememberCoroutineScope()
     val latestHighlights by rememberUpdatedState(highlights)
@@ -66,11 +81,14 @@ fun rememberSelectionBridge(
         Log.d("SelectionDebug", "CAST OK: SelectableNavigator=${selectable.hashCode()}")
         DebugLog.info("Readium", "SelectableNavigator acquired (hash=${selectable.hashCode()})")
         var lastSelection: Boolean = false
-        var pollCount = 0
         while (isActive) {
+            if (!lastSelection) {
+                // A selection only starts from a touch on the page. Polling an idle
+                // book every 300 ms cost a renderer round-trip and ~7 log lines a
+                // second (measured on the emulator) to learn nothing.
+                lastTouchAt.first { SystemClock.uptimeMillis() - it < SELECTION_WATCH_MS }
+            }
             delay(POLL_MS)
-            pollCount++
-            Log.d("SelectionDebug", "Poll #$pollCount — calling currentSelection()...")
             val sel: org.readium.r2.navigator.Selection? =
                 try {
                     selectable.currentSelection()
@@ -79,16 +97,6 @@ fun rememberSelectionBridge(
                     DebugLog.error("Readium", "currentSelection() threw: ${e::class.simpleName}: ${e.message}")
                     null
                 }
-            if (pollCount % 10 == 0) {
-                DebugLog.info(
-                    "Readium",
-                    "Poll #$pollCount: ${if (sel != null) "selection present" else "no selection"}",
-                )
-            }
-            Log.d(
-                "SelectionDebug",
-                "Poll #$pollCount — currentSelection() returned: ${if (sel != null) "non-null (locator=${sel.locator.href})" else "null"}",
-            )
             if (sel != null) {
                 Log.d(
                     "SelectionDebug",

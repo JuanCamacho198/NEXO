@@ -75,6 +75,29 @@ enum class ScrollMode {
     PAGINATED,
 }
 
+enum class PdfFit { TEXT, WIDTH }
+
+/**
+ * PDF reading settings, kept apart from the EPUB ones: EPUB defaults to DARK
+ * and a PDF opening inverted would surprise.
+ */
+@Immutable
+data class PdfViewSettings(
+    val fit: PdfFit = PdfFit.TEXT,
+    val zoomPercent: Int = 100,
+    val theme: ReaderTheme = ReaderTheme.LIGHT,
+    val scrollMode: ScrollMode = ScrollMode.VERTICAL,
+    val brightnessPercent: Int = BRIGHTNESS_MAX,
+) {
+    companion object {
+        const val ZOOM_MIN = 50
+        const val ZOOM_MAX = 400
+        val ZOOM_STEPS = listOf(50, 75, 100, 125, 150, 175, 200, 250, 300, 400)
+        const val BRIGHTNESS_MIN = 30
+        const val BRIGHTNESS_MAX = 100
+    }
+}
+
 /**
  * Layout preferences for margins and alignment.
  *
@@ -120,6 +143,7 @@ data class ReaderSettings(
     val verticalScroll: Boolean = true,
     /** Custom highlight colour presets (5 hex values). `null` means use enum defaults. */
     val customHighlightColors: List<String>? = null,
+    val pdf: PdfViewSettings = PdfViewSettings(),
 ) {
     companion object {
         const val PREFS_KEY = "reader_settings"

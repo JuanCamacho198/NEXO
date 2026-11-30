@@ -32,6 +32,8 @@ fun ReaderScreenEffects(
     bookFormat: String,
     bookIdentitySource: String = "snapshot",
     lastInteractionAt: Long,
+    autoHideArmed: Boolean,
+    onLoadRequested: () -> Unit,
     currentChapterIndex: Int,
     currentPdfPage: Int,
     viewModel: ReaderViewModel,
@@ -80,10 +82,11 @@ fun ReaderScreenEffects(
             DebugLog.info(TAG, "loadBook trigger bookId=$selectedBookId format=$bookFormat source=$bookIdentitySource")
             viewModel.loadBookWithFallback(selectedBookId, bookFilePath, bookFormat)
         }
+        onLoadRequested()
     }
 
-    LaunchedEffect(isFullscreen, lastInteractionAt) {
-        if (!isFullscreen) return@LaunchedEffect
+    LaunchedEffect(isFullscreen, lastInteractionAt, autoHideArmed) {
+        if (!isFullscreen || !autoHideArmed) return@LaunchedEffect
         val snapshot = lastInteractionAt
         delay(FULLSCREEN_AUTOHIDE_MS)
         if (lastInteractionAt == snapshot) {

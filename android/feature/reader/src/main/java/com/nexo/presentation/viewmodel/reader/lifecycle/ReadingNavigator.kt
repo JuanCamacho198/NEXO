@@ -194,12 +194,12 @@ internal class ReadingNavigator(
 
     fun emitLocatorForCurrentState() {
         val currentState = state.value
-        val publication = currentState.readiumPublication ?: return
         when (currentState.bookFormat) {
             "pdf" -> {
                 emitPdfNavigateLocator(currentState.currentPdfPage)
             }
             else -> {
+                val publication = currentState.readiumPublication ?: return
                 val chapters = currentState.chapters
                 val link: Link =
                     when {
@@ -313,7 +313,7 @@ internal class ReadingNavigator(
         // If the book is already loaded (same-book highlight tap), apply
         // the pending CFI immediately instead of waiting for loadBook.
         val state = state.value
-        if (!state.isLoading && state.readiumPublication != null) {
+        if (!state.isLoading && (state.readiumPublication != null || state.bookFormat == "pdf")) {
             applyPendingCfi()
         }
     }

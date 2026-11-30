@@ -54,6 +54,7 @@ class ReaderLifecycleStateHolder(
     private val onBookLoaded: (bookId: String) -> Unit = {},
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val supabaseProgressSync: SupabaseProgressSync? = null,
+    pdfNeedsReadiumPublication: Boolean = true,
 ) {
     private val _state = MutableStateFlow(ReaderLifecycleState())
     val state: StateFlow<ReaderLifecycleState> = _state.asStateFlow()
@@ -116,6 +117,7 @@ class ReaderLifecycleStateHolder(
             savedPdfPage = { id ->
                 pdfStartPageIndex(readerRepository.getProgressForBook(id, activeUser.requireUserId())?.cfiLocation)
             },
+            needsReadiumPublication = pdfNeedsReadiumPublication,
         )
 
     private val navigator =
@@ -278,6 +280,22 @@ class ReaderLifecycleStateHolder(
         when (format.lowercase()) {
             "pdf" -> pdfLoader.loadPdfBook(bookId, filePath, startTime)
             else -> epubLoader.loadEpubBook(bookId, filePath)
+        }
+    }
+
+    fun markLoading(
+        bookId: String,
+        format: String,
+    ) {
+        _state.update {
+            it.copy(
+                selectedBookId = bookId,
+                bookFormat = format,
+                isLoading = true,
+                error = null,
+                readiumPublication = null,
+                readiumLocator = null,
+            )
         }
     }
 

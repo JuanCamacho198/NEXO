@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -42,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -50,11 +53,14 @@ import com.nexo.R
 import com.nexo.domain.model.FontSizePreset
 import com.nexo.domain.model.LayoutPreferences
 import com.nexo.domain.model.LineHeightPreset
+import com.nexo.domain.model.PdfFit
+import com.nexo.domain.model.PdfViewSettings
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.domain.model.ReaderTheme
 import com.nexo.domain.model.ScrollMode
 import com.nexo.ui.components.molecules.reader.ReaderSheetColors
 import com.nexo.ui.icons.NexoIcons
+import kotlin.math.roundToInt
 
 private val ControlShape = RoundedCornerShape(14.dp)
 private val ControlHeight = 48.dp
@@ -162,6 +168,19 @@ fun ThemeSwatches(
     onSettingsChanged: (ReaderSettings) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    ThemeSwatches(
+        selectedTheme = settings.theme,
+        onThemeSelected = { onSettingsChanged(settings.copy(theme = it)) },
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun ThemeSwatches(
+    selectedTheme: ReaderTheme,
+    onThemeSelected: (ReaderTheme) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val themes =
         listOf(
             ReaderTheme.LIGHT to stringResource(R.string.reader_theme_light),
@@ -174,7 +193,7 @@ fun ThemeSwatches(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         themes.forEach { (theme, label) ->
-            val selected = settings.theme == theme
+            val selected = selectedTheme == theme
             val border by animateColorAsState(
                 if (selected) ReaderSheetColors.Accent else ReaderSheetColors.Outline,
                 label = "themeBorder",
@@ -186,7 +205,7 @@ fun ThemeSwatches(
                         .selectable(
                             selected = selected,
                             role = Role.RadioButton,
-                            onClick = { onSettingsChanged(settings.copy(theme = theme)) },
+                            onClick = { onThemeSelected(theme) },
                         ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -217,6 +236,107 @@ fun ThemeSwatches(
                 )
             }
         }
+    }
+}
+
+// ── PDF ────────────────────────────────────────────────────────────
+
+@Composable
+fun PdfZoomControls(
+    pdf: PdfViewSettings,
+    onPdfChanged: (PdfViewSettings) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val steps = PdfViewSettings.ZOOM_STEPS
+    val lower = steps.lastOrNull { it < pdf.zoomPercent }
+    val higher = steps.firstOrNull { it > pdf.zoomPercent }
+    Column(modifier = modifier.fillMaxWidth()) {
+        SegmentedRow {
+            TextSegment(
+                selected = pdf.fit == PdfFit.TEXT,
+                label = stringResource(R.string.pdf_fit_text),
+                onClick = { onPdfChanged(pdf.copy(fit = PdfFit.TEXT, zoomPercent = 100)) },
+            )
+            TextSegment(
+                selected = pdf.fit == PdfFit.WIDTH,
+                label = stringResource(R.string.pdf_fit_width),
+                onClick = { onPdfChanged(pdf.copy(fit = PdfFit.WIDTH, zoomPercent = 100)) },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StepButton(
+                label = stringResource(R.string.pdf_zoom_glyph_minus),
+                fontSize = 22.sp,
+                contentDescription = stringResource(R.string.pdf_zoom_out),
+                enabled = lower != null,
+                onClick = { lower?.let { onPdfChanged(pdf.copy(zoomPercent = it)) } },
+            )
+            Text(
+                text = stringResource(R.string.pdf_zoom_value, pdf.zoomPercent),
+                style = MaterialTheme.typography.titleMedium,
+                color = ReaderSheetColors.TextPrimary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            StepButton(
+                label = stringResource(R.string.pdf_zoom_glyph_plus),
+                fontSize = 22.sp,
+                contentDescription = stringResource(R.string.pdf_zoom_in),
+                enabled = higher != null,
+                onClick = { higher?.let { onPdfChanged(pdf.copy(zoomPercent = it)) } },
+            )
+        }
+    }
+}
+
+@Composable
+fun PdfReadingModeChoices(
+    pdf: PdfViewSettings,
+    onPdfChanged: (PdfViewSettings) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SegmentedRow(modifier = modifier) {
+        TextSegment(
+            selected = pdf.scrollMode == ScrollMode.PAGINATED,
+            label = stringResource(R.string.reader_layout_pages),
+            onClick = { onPdfChanged(pdf.copy(scrollMode = ScrollMode.PAGINATED)) },
+        )
+        TextSegment(
+            selected = pdf.scrollMode == ScrollMode.VERTICAL,
+            label = stringResource(R.string.reader_layout_scroll),
+            onClick = { onPdfChanged(pdf.copy(scrollMode = ScrollMode.VERTICAL)) },
+        )
+    }
+}
+
+@Composable
+fun PdfBrightnessSlider(
+    pdf: PdfViewSettings,
+    onPdfChanged: (PdfViewSettings) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val valueText = stringResource(R.string.pdf_brightness_value, pdf.brightnessPercent)
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Slider(
+            value = pdf.brightnessPercent.toFloat(),
+            onValueChange = { onPdfChanged(pdf.copy(brightnessPercent = it.roundToInt())) },
+            valueRange = PdfViewSettings.BRIGHTNESS_MIN.toFloat()..PdfViewSettings.BRIGHTNESS_MAX.toFloat(),
+            colors =
+                SliderDefaults.colors(
+                    thumbColor = ReaderSheetColors.Accent,
+                    activeTrackColor = ReaderSheetColors.Accent,
+                    inactiveTrackColor = ReaderSheetColors.Outline,
+                ),
+            modifier = Modifier.weight(1f).semantics { stateDescription = valueText },
+        )
+        Text(
+            text = valueText,
+            style = MaterialTheme.typography.labelLarge,
+            color = ReaderSheetColors.TextSecondary,
+            modifier = Modifier.padding(start = 12.dp).width(56.dp),
+            textAlign = TextAlign.End,
+        )
     }
 }
 

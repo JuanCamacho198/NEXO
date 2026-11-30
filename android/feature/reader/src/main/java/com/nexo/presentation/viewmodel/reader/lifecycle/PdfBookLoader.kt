@@ -39,6 +39,7 @@ internal class PdfBookLoader(
     private val onBookLoaded: (String) -> Unit,
     private val onProgressDisplay: () -> Unit,
     private val savedPdfPage: suspend (String) -> Int = { 0 },
+    private val needsReadiumPublication: Boolean = true,
 ) : BookLoader,
     Clearable {
     private val _isLoading = MutableStateFlow(false)
@@ -103,6 +104,10 @@ internal class PdfBookLoader(
                     state.update { it.copy(isLoading = false, error = message) }
                     _isLoading.value = false
                     onErrorEvent(UiEvent.ShowSnackbar(message, NoticeTone.ERROR))
+                    return@launch
+                }
+                if (!needsReadiumPublication) {
+                    finishLoadWithoutPublication(bookId, startTime)
                     return@launch
                 }
                 val fileUri =
@@ -175,6 +180,35 @@ internal class PdfBookLoader(
                 onErrorEvent(UiEvent.ShowSnackbar(userMessage, NoticeTone.ERROR))
             }
         }
+    }
+
+    private suspend fun finishLoadWithoutPublication(
+        bookId: String,
+        startTime: Long,
+    ) {
+        val loadTime = System.currentTimeMillis() - startTime
+        com.nexo.debug.SentryMetrics.distribution(
+            "reader_open",
+            com.nexo.debug.SentryMetrics
+                .bucketDurationMs(loadTime),
+            mapOf("source" to "reader", "engine" to "pdfjs", "format" to "pdf", "platform" to "android"),
+        )
+        Log.d(TAG, "PDF.js book ready in ${loadTime}ms (no Readium parse)")
+        val startPage = savedPdfPage(bookId)
+        state.update {
+            it.copy(
+                readiumPublication = null,
+                chapters = emptyList(),
+                currentChapterIndex = 0,
+                currentPdfPage = startPage,
+                isLoading = false,
+                loadTimeMs = loadTime,
+            )
+        }
+        _isLoading.value = false
+        _loadTimeMs.value = loadTime
+        onProgressDisplay()
+        onBookLoaded(bookId)
     }
 
     fun onPdfDocumentLoaded(pages: Int) {

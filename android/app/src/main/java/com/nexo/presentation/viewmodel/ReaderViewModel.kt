@@ -27,6 +27,7 @@ import com.nexo.domain.translation.TranslationLanguageSelection
 import com.nexo.domain.translation.TranslationPolicy
 import com.nexo.domain.translation.TranslationSettings
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
+import com.nexo.presentation.screen.pdfjs.PdfJsSpike
 import com.nexo.presentation.viewmodel.reader.AnnotationUiState
 import com.nexo.presentation.viewmodel.reader.ChromeUiState
 import com.nexo.presentation.viewmodel.reader.DeviceLocale
@@ -224,6 +225,7 @@ class ReaderViewModel(
             onBookLoaded = { bookId -> interactionHolder.observeBook(bookId) },
             mainDispatcher = mainDispatcher,
             supabaseProgressSync = supabaseProgressSync,
+            pdfNeedsReadiumPublication = !PdfJsSpike.ACTIVE,
         )
 
     // ── Cluster B state holder ────────────────────────────────────────
@@ -661,6 +663,7 @@ class ReaderViewModel(
             reportBookNotFound()
             return
         }
+        lifecycleHolder.markLoading(bookId, format)
         viewModelScope.launch(mainDispatcher) {
             val resolved =
                 try {

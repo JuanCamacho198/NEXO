@@ -86,6 +86,8 @@ fun ReaderScreen(
 
     var controlsVisible by remember(chromeUiState.isFullscreen) { mutableStateOf(true) }
     var lastInteractionAt by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var autoHideArmed by remember(chromeUiState.isFullscreen) { mutableStateOf(true) }
+    var loadRequested by remember(selectedBookId, bookFilePath, bookFormat) { mutableStateOf(false) }
 
     val isSelectionActive =
         annotationUiState.selectionState != ReaderSelectionState.None ||
@@ -103,6 +105,7 @@ fun ReaderScreen(
             viewModel.settingsManager.onDismissSplitSettings()
         } else if (!sessionUiState.isLoading && !isSelectionActive) {
             controlsVisible = true
+            autoHideArmed = false
             lastInteractionAt = SystemClock.elapsedRealtime()
         }
     }
@@ -112,6 +115,7 @@ fun ReaderScreen(
             viewModel.settingsManager.onDismissSplitSettings()
         } else if (!sessionUiState.isLoading && !isSelectionActive) {
             controlsVisible = !controlsVisible
+            autoHideArmed = false
             lastInteractionAt = SystemClock.elapsedRealtime()
         }
     }
@@ -184,6 +188,8 @@ fun ReaderScreen(
         bookFormat = bookFormat,
         bookIdentitySource = bookIdentitySource,
         lastInteractionAt = lastInteractionAt,
+        autoHideArmed = autoHideArmed,
+        onLoadRequested = { loadRequested = true },
         currentChapterIndex = sessionUiState.currentChapterIndex,
         currentPdfPage = sessionUiState.currentPdfPage,
         viewModel = viewModel,
@@ -243,6 +249,7 @@ fun ReaderScreen(
                     annotationUiState = annotationUiState,
                     settingsUiState = settingsUiState,
                     sessionUiState = sessionUiState,
+                    loadRequested = loadRequested,
                     viewModel = viewModel,
                     selectionCallbacks = selectionCallbacks,
                     onShowChrome = onShowChrome,

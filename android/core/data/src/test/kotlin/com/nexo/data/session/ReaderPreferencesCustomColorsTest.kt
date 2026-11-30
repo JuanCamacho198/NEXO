@@ -3,7 +3,10 @@ package com.nexo.data.session
 import android.content.Context
 import android.content.SharedPreferences
 import com.nexo.domain.model.LayoutPreferences
+import com.nexo.domain.model.PdfFit
+import com.nexo.domain.model.PdfViewSettings
 import com.nexo.domain.model.ReaderSettings
+import com.nexo.domain.model.ReaderTheme
 import com.nexo.domain.model.ScrollMode
 import com.nexo.testutil.activeUserProviderFor
 import io.mockk.every
@@ -194,5 +197,67 @@ class ReaderPreferencesCustomColorsTest {
         verify { editor.putInt("vertical_margin", 24) }
         verify { editor.putString("scroll_mode", ScrollMode.PAGINATED.name) }
         verify { editor.putBoolean("publisher_styles", false) }
+    }
+
+    @Test
+    fun `pdf settings round-trip through save and load`() {
+        val stored = mutableMapOf<String, String>()
+        val editor =
+            mockk<SharedPreferences.Editor>(relaxed = true) {
+                every { putString(any(), any()) } answers {
+                    stored[firstArg()] = secondArg<String>()
+                    this@mockk
+                }
+                every { putInt(any<String>(), any()) } answers {
+                    stored[firstArg()] = secondArg<Int>().toString()
+                    this@mockk
+                }
+                every { putBoolean(any<String>(), any()) } returns this
+            }
+        val prefs =
+            mockk<SharedPreferences> {
+                every { edit() } returns editor
+                every { getString(any(), any()) } answers { stored[firstArg()] ?: secondArg() }
+                every { getInt(any<String>(), any()) } answers { stored[firstArg()]?.toIntOrNull() ?: secondArg() }
+                every { getBoolean(any<String>(), any()) } answers { secondArg() }
+            }
+        val context =
+            mockk<Context> {
+                every { applicationContext } returns this
+                every { getSharedPreferences(any(), any()) } returns prefs
+            }
+        val rp = ReaderPreferences(context, activeUserProviderFor())
+        val pdf =
+            PdfViewSettings(
+                fit = PdfFit.WIDTH,
+                zoomPercent = 175,
+                theme = ReaderTheme.SEPIA,
+                scrollMode = ScrollMode.PAGINATED,
+                brightnessPercent = 60,
+            )
+
+        rp.save(ReaderSettings(pdf = pdf))
+
+        assertEquals(pdf, rp.load().pdf)
+    }
+
+    @Test
+    fun `load with corrupt pdf values falls back and clamps`() {
+        val settings =
+            createMockPrefs(
+                mapOf(
+                    "pdf_fit" to "NOPE",
+                    "pdf_zoom" to "9000",
+                    "pdf_theme" to "NEON",
+                    "pdf_scroll_mode" to "SIDEWAYS",
+                    "pdf_brightness" to "-5",
+                ),
+            ).load()
+
+        assertEquals(PdfFit.TEXT, settings.pdf.fit)
+        assertEquals(PdfViewSettings.ZOOM_MAX, settings.pdf.zoomPercent)
+        assertEquals(ReaderTheme.LIGHT, settings.pdf.theme)
+        assertEquals(ScrollMode.VERTICAL, settings.pdf.scrollMode)
+        assertEquals(PdfViewSettings.BRIGHTNESS_MIN, settings.pdf.brightnessPercent)
     }
 }

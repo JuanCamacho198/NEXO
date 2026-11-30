@@ -1,6 +1,8 @@
 package com.nexo.presentation.viewmodel.reader.interaction
 
 import android.content.Context
+import android.os.Build
+import com.nexo.domain.event.ClipboardConfirmation
 import com.nexo.domain.event.NoticeTone
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.repository.DictionaryRepository
@@ -24,6 +26,7 @@ internal class ShareDictionaryManager(
     private val onEvent: (UiEvent) -> Unit,
     private val appContext: Context,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    private val sdkInt: Int = Build.VERSION.SDK_INT,
 ) : Clearable {
     fun onShareSelectedText(selectedText: String?) {
         val text = selectedText
@@ -37,7 +40,9 @@ internal class ShareDictionaryManager(
 
     fun onCopySelectedText() {
         if (store.value.selectedText == null) return
-        onEvent(UiEvent.ShowSnackbar(appContext.getString(R.string.highlights_snackbar_copied), NoticeTone.SUCCESS))
+        if (ClipboardConfirmation.appShouldConfirm(sdkInt)) {
+            onEvent(UiEvent.ShowSnackbar(appContext.getString(R.string.highlights_snackbar_copied), NoticeTone.SUCCESS))
+        }
         selectionManager.dismissMenuAndClearSelection()
     }
 

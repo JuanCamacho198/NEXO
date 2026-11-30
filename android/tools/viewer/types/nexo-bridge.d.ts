@@ -80,12 +80,21 @@ interface NexoPdfPageMessage {
   total: number;
 }
 
-/** Where the current page sits and at what scale its page-relative rects are drawn. */
+interface NexoPdfVisiblePage {
+  page: number;
+  pageRect: NexoPdfPageRect;
+}
+
+/**
+ * Where the current page sits and at what scale its page-relative rects are drawn;
+ * `pages` lists every page intersecting the container, current one included.
+ */
 interface NexoPdfViewportMessage {
   type: 'viewport';
   page: number;
   pageRect: NexoPdfPageRect;
   scale: number;
+  pages: NexoPdfVisiblePage[];
 }
 
 /**
@@ -146,6 +155,24 @@ interface NexoPdfSearchRowsMessage {
 
 type NexoPdfSearchResultsMessage = NexoPdfSearchCountsMessage | NexoPdfSearchRowsMessage;
 
+/**
+ * The reader's zoom after a pinch settles: whole percent relative to the current
+ * fit scale (100 = the fit itself), within 50..400.
+ */
+interface NexoPdfZoomMessage {
+  type: 'zoom';
+  zoom: number;
+}
+
+/** The viewer's reading settings. Any subset may be passed to `nexoApplyView`. */
+interface NexoViewSettings {
+  fit?: 'text' | 'width';
+  /** Whole percent relative to the fit scale, clamped to 50..400. */
+  zoom?: number;
+  scroll?: 'vertical' | 'page';
+  theme?: 'light' | 'sepia' | 'dark' | 'oled';
+}
+
 interface NexoPdfErrorMessage {
   type: 'error';
   message: string;
@@ -159,6 +186,7 @@ type NexoPdfMessage =
   | NexoPdfSelectionMessage
   | NexoPdfOutlineMessage
   | NexoPdfSearchResultsMessage
+  | NexoPdfZoomMessage
   | NexoPdfErrorMessage;
 
 /** The Kotlin-side bridge, injected by `PdfJsBridge` before the module loads. */
@@ -167,6 +195,8 @@ interface NexoPdfBridge {
 }
 
 interface Window {
+  /** Set by `viewer.html` before the module graph loads; absent if `Worker` threw. */
+  nexoEarlyWorker?: Worker;
   /** Injected by Kotlin. Absent fixtures and tests never call through it. */
   nexoPdf: NexoPdfBridge;
   /** Kotlin → viewer: start a search. A blank query clears, like `nexoFindClear`. */
@@ -175,4 +205,10 @@ interface Window {
   nexoFindClear(): void;
   /** Kotlin → viewer: scroll to a 1-based page. Out-of-range values are ignored. */
   nexoGoToPage(page: unknown): void;
+  /** Kotlin → viewer: change any subset of the reading settings. Idempotent. */
+  nexoApplyView(view: NexoViewSettings): void;
+  /** Kotlin → viewer: next (`delta > 0`) or previous page; steps `|delta|` times. */
+  nexoPageStep(delta: unknown): void;
+  /** Kotlin → viewer: what is under this viewport point, a PDF link or plain page. */
+  nexoTapKind(x: unknown, y: unknown): 'link' | 'page';
 }

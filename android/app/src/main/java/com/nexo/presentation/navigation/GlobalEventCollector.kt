@@ -4,11 +4,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.navigation.NavController
+import com.nexo.domain.event.ClipboardConfirmation
 import com.nexo.domain.event.UiEvent
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
@@ -51,6 +53,7 @@ fun GlobalEventCollector(
     flows.forEach { flow ->
         LaunchedEffect(flow) {
             flow.collect { event ->
+                if (flow === readerUiEvent && ReaderEventRouting.isHandledByReaderScreen(event)) return@collect
                 when (event) {
                     is UiEvent.ShowSnackbar -> snackbarHostState.showSnackbar(event.message)
                     is UiEvent.ShowToast ->
@@ -97,7 +100,9 @@ fun GlobalEventCollector(
                     is UiEvent.CopyToClipboard -> {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("highlight", event.text))
-                        snackbarHostState.showSnackbar(context.getString(com.nexo.R.string.highlights_snackbar_copied))
+                        if (ClipboardConfirmation.appShouldConfirm(Build.VERSION.SDK_INT)) {
+                            snackbarHostState.showSnackbar(context.getString(com.nexo.R.string.highlights_snackbar_copied))
+                        }
                     }
                     is UiEvent.OpenBookAtLocation -> {
                         scope.launch {

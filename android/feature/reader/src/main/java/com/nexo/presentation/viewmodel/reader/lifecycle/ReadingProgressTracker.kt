@@ -83,7 +83,7 @@ internal class ReadingProgressTracker(
         private const val READIUM_PREFIX = "readium:"
 
         private const val PDF_PAGE_PREFIX = "pdfpage:"
-        private const val PDF_FALLBACK_HREF = "document.pdf"
+        private const val PDF_FALLBACK_HREF = "publication.pdf"
         private const val EPUB_CFI_PREFIX = "epubcfi("
     }
 

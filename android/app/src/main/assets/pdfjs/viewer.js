@@ -8,9 +8,12 @@
 // browser paths; `tsconfig.json` sets `noResolve` and declares them in
 // `types/vendored-pdfjs.d.ts`.
 
+performance.mark('nexo:viewer-start');
+
 import * as pdfjsLib from './build/pdf.min.mjs';
-import { EventBus, FindState, PDFFindController, PDFLinkService, PDFViewer } from './web/pdf_viewer.mjs';
+import { EventBus, FindState, PDFFindController, PDFLinkService, PDFViewer, ScrollMode } from './web/pdf_viewer.mjs';
 import {
+  clampZoom,
   collectRows,
   emptySelectionMessage,
   errorMessage,
@@ -19,10 +22,17 @@ import {
   pageMessage,
   pageRects,
   pageSizeOf,
+  parseViewParams,
+  sanitizeView,
   searchCountsMessage,
   searchResultsMessage,
   selectionMessage,
+  TEXT_FIT_MARGIN_PX,
+  textExtent,
+  textFitScale,
+  unionExtent,
   viewportMessage,
+  zoomMessage,
 } from './messages.mjs';
 import { resolveOutline } from './outline.mjs';
 
@@ -40,6 +50,12 @@ window.addEventListener('unhandledrejection', (e) =>
 
 const base = new URL('.', location.href).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'build/pdf.worker.min.mjs';
+// `viewer.html` starts the worker before this module graph is fetched, so its
+// 1.3 MB download overlaps the module loading instead of following it.
+if (window.nexoEarlyWorker) pdfjsLib.GlobalWorkerOptions.workerPort = window.nexoEarlyWorker;
+
+// `?hwa=0` turns hardware-accelerated canvas off so one build can be measured both ways.
+const enableHWA = new URLSearchParams(location.search).get('hwa') !== '0';
 
 // Both ids are in `viewer.html` — this document is ours to define, so the lookup
 // is asserted once here instead of guarded at every use.
@@ -56,6 +72,11 @@ const viewer = new PDFViewer({
   findController,
   textLayerMode: 1,
   removePageBorders: true,
+  // PDF.js 6 paints its own selection layer over the canvas. In WebView 124 that
+  // layer draws a second, offset copy of the selected glyphs (measured on the
+  // emulator: hiding `.canvasWrapper .selection` alone removes it), so the
+  // native `::selection` styled in viewer.html is used instead.
+  enableSelectionRendering: false,
   // No scripting switch is passed on purpose: `enableScripting` is not a `PDFViewer`
   // option (it belongs to `AnnotationLayerBuilder`, and the viewer's own layer default
   // is already false). A PDF's JavaScript runs only if a `PDFScriptingManager` is
@@ -105,6 +126,23 @@ const currentPageDiv = () => {
 // the scale its page-relative rects are drawn at. Kotlin cannot derive either
 // from a highlight: `rects` are page-relative and `currentScale` is whatever
 // `page-width` resolved to, so painting needs both numbers.
+const VISIBLE_PAGE_WINDOW = 3;
+const visiblePages = () => {
+  const box = container.getBoundingClientRect();
+  const pages = [];
+  const from = Math.max(1, viewer.currentPageNumber - VISIBLE_PAGE_WINDOW);
+  const to = Math.min(viewer.pagesCount, viewer.currentPageNumber + VISIBLE_PAGE_WINDOW);
+  for (let n = from; n <= to; n++) {
+    const div = viewer.getPageView(n - 1)?.div;
+    if (!div) continue;
+    const r = div.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) continue;
+    if (r.bottom <= box.top || r.top >= box.bottom || r.right <= box.left || r.left >= box.right) continue;
+    pages.push({ page: n, pageRect: { left: r.left, top: r.top, width: r.width, height: r.height } });
+  }
+  return pages;
+};
+
 const postViewport = () => {
   if (!viewer.pagesCount || !viewer.currentScale) return;
   const el = currentPageDiv();
@@ -116,6 +154,7 @@ const postViewport = () => {
       viewer.currentPageNumber,
       { left: r.left, top: r.top, width: r.width, height: r.height },
       viewer.currentScale,
+      visiblePages(),
     ),
   );
 };
@@ -355,10 +394,216 @@ const landStartPage = (target, attempt = 1) => {
   requestAnimationFrame(() => landStartPage(target, attempt + 1));
 };
 
-eventBus.on('pagesinit', () => {
-  viewer.currentScaleValue = 'page-width';
+// ── Reading view: fit, zoom, scroll mode, theme ───────────────────────────
+// `view` is what the reader asked for; the scale actually drawn is
+// fit × zoom / 100, where the fit depends on the container and the text.
+
+const view = parseViewParams(location.search);
+const PDF_TO_CSS = 96 / 72;
+const FIT_SAMPLE_RADIUS = 2;
+const PINCH_END_MS = 400;
+const PINCH_DRAWING_DELAY_MS = 400;
+const ZOOM_ECHO_TOLERANCE = 1;
+const RESIZE_SETTLE_MS = 150;
+const PINCH_MIN_FACTOR = 0.5;
+const PINCH_MAX_FACTOR = 4;
+const SAME_SCALE_RATIO = 0.002;
+const PINCH_DEAD_ZONE = 0.005;
+
+let viewReady = false;
+let currentFit = 0;
+// undefined: not measured yet. null: measured, no text (a scanned book).
+/** @type {{ min: number, max: number } | null | undefined} */
+let textUnion;
+
+const applyTheme = () => {
+  for (const c of Array.from(document.body.classList)) if (c.startsWith('theme-')) document.body.classList.remove(c);
+  document.body.classList.add('theme-' + view.theme);
+};
+applyTheme();
+
+const applyScrollMode = () => {
+  viewer.scrollMode = view.scroll === 'page' ? ScrollMode.PAGE : ScrollMode.VERTICAL;
+};
+
+const widthFitOf = async (pageNumber) => {
+  const page = await loadedDoc.getPage(pageNumber);
+  return container.clientWidth / page.getViewport({ scale: PDF_TO_CSS }).width;
+};
+
+const sampleTextUnion = async (centerPage) => {
+  const first = Math.max(1, centerPage - FIT_SAMPLE_RADIUS);
+  const last = Math.min(loadedDoc.numPages, centerPage + FIT_SAMPLE_RADIUS);
+  const pages = [];
+  for (let n = first; n <= last; n++) pages.push(n);
+  const extents = await Promise.all(
+    pages.map(async (n) => {
+      try {
+        const page = await loadedDoc.getPage(n);
+        const vp = page.getViewport({ scale: PDF_TO_CSS });
+        const content = await page.getTextContent();
+        return textExtent(content.items, (x, y) => vp.convertToViewportPoint(x, y));
+      } catch (e) {
+        return null;
+      }
+    }),
+  );
+  return unionExtent(extents);
+};
+
+const computeFit = async () => {
+  const page = viewer.currentPageNumber || 1;
+  const widthFit = await widthFitOf(page);
+  if (view.fit === 'width') return widthFit;
+  if (textUnion === undefined) {
+    performance.mark('nexo:text-fit-start');
+    textUnion = await sampleTextUnion(page);
+    performance.mark('nexo:text-fit-end');
+  }
+  return textFitScale(container.clientWidth, widthFit, textUnion);
+};
+
+// Puts the text block's left edge a fixed gutter from the screen edge. Pages share
+// the horizontal scroll, and the union covers mirrored odd/even margins.
+const alignHorizontal = () => {
+  if (view.fit !== 'text' || !textUnion) {
+    container.scrollLeft = 0;
+    return;
+  }
+  const el = currentPageDiv();
+  if (!el) return;
+  const left = el.getBoundingClientRect().left + textUnion.min * viewer.currentScale;
+  container.scrollLeft += left - TEXT_FIT_MARGIN_PX;
+};
+
+const currentZoom = () => (viewReady && currentFit > 0 ? (viewer.currentScale / currentFit) * 100 : view.zoom);
+
+const drawScale = async (align) => {
+  if (!loadedDoc || !viewer.pagesCount) return;
+  const page = viewer.currentPageNumber;
+  currentFit = await computeFit();
+  const target = (currentFit * view.zoom) / 100;
+  if (Math.abs(viewer.currentScale / target - 1) > SAME_SCALE_RATIO) viewer.currentScale = target;
+  if (viewer.currentPageNumber !== page) viewer.currentPageNumber = page;
+  if (align) alignHorizontal();
+};
+
+let drawChain = Promise.resolve();
+const queueDrawScale = (align) => {
+  drawChain = drawChain.then(() => drawScale(align)).catch((e) => post(errorMessage(e && e.message ? e.message : e)));
+  return drawChain;
+};
+
+window.nexoApplyView = (input) => {
+  const next = sanitizeView(input);
+  if (next.theme && next.theme !== view.theme) {
+    view.theme = next.theme;
+    applyTheme();
+  }
+  // A scroll-mode switch rebuilds the page layout and drops the horizontal offset
+  // the text fit set (measured: text clipped ~29 px on the right in page mode).
+  const scrollChanged = next.scroll !== undefined && next.scroll !== view.scroll;
+  if (scrollChanged && next.scroll) {
+    view.scroll = next.scroll;
+    if (viewReady) applyScrollMode();
+  }
+  const fitChanged = next.fit !== undefined && next.fit !== view.fit;
+  // Kotlin echoes the persisted zoom back after every pinch; a value the viewer is
+  // already showing must not rescale.
+  const zoomChanged = next.zoom !== undefined && Math.abs(next.zoom - Math.round(currentZoom())) > ZOOM_ECHO_TOLERANCE;
+  if (fitChanged && next.fit) view.fit = next.fit;
+  if (zoomChanged && next.zoom !== undefined) view.zoom = next.zoom;
+  if ((fitChanged || zoomChanged || scrollChanged) && viewReady) queueDrawScale(true);
+};
+
+window.nexoPageStep = (delta) => {
+  const steps = Math.trunc(Number(delta));
+  if (!viewer.pagesCount || !Number.isFinite(steps)) return;
+  for (let i = 0; i < Math.abs(steps); i++) {
+    if (!(steps > 0 ? viewer.nextPage() : viewer.previousPage())) break;
+  }
+};
+
+window.nexoTapKind = (x, y) => {
+  const px = Number(x);
+  const py = Number(y);
+  if (!Number.isFinite(px) || !Number.isFinite(py)) return 'page';
+  for (const el of document.elementsFromPoint(px, py)) {
+    if (el.closest('.annotationLayer .linkAnnotation, .annotationLayer a')) return 'link';
+  }
+  return 'page';
+};
+
+// Pinch: two fingers scale around their midpoint through pdf.js's own origin
+// handling. Only a two-finger move is cancelled, so one-finger scroll and the
+// long-press selection never see this code.
+/** @type {{ distance: number, scale: number } | null} */
+let pinch = null;
+let pinchEndTimer = null;
+const touchDistance = (touches) =>
+  Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+
+container.addEventListener(
+  'touchmove',
+  (e) => {
+    if (e.touches.length !== 2 || !viewReady || !(currentFit > 0)) return;
+    if (e.cancelable) e.preventDefault();
+    clearTimeout(pinchEndTimer);
+    pinchEndTimer = null;
+    const distance = touchDistance(e.touches);
+    if (!pinch) {
+      pinch = { distance, scale: viewer.currentScale };
+      return;
+    }
+    const wanted = pinch.scale * (distance / pinch.distance);
+    const target = Math.min(currentFit * PINCH_MAX_FACTOR, Math.max(currentFit * PINCH_MIN_FACTOR, wanted));
+    const scaleFactor = target / viewer.currentScale;
+    if (Math.abs(scaleFactor - 1) < PINCH_DEAD_ZONE) return;
+    viewer.updateScale({
+      scaleFactor,
+      origin: [(e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2],
+      drawingDelay: PINCH_DRAWING_DELAY_MS,
+    });
+  },
+  { passive: false },
+);
+
+const endPinch = (e) => {
+  if (!pinch || e.touches.length >= 2) return;
+  pinch = null;
+  clearTimeout(pinchEndTimer);
+  pinchEndTimer = setTimeout(() => {
+    pinchEndTimer = null;
+    if (!(currentFit > 0)) return;
+    view.zoom = clampZoom(currentZoom());
+    post(zoomMessage(view.zoom));
+  }, PINCH_END_MS);
+};
+container.addEventListener('touchend', endPinch, { passive: true });
+container.addEventListener('touchcancel', endPinch, { passive: true });
+
+let lastContainerWidth = 0;
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (!viewReady || pinch || container.clientWidth === lastContainerWidth) return;
+    lastContainerWidth = container.clientWidth;
+    queueDrawScale(true);
+  }, RESIZE_SETTLE_MS);
+});
+
+eventBus.on('pagesinit', async () => {
+  performance.mark('nexo:pagesinit');
   const target = Math.min(Math.max(startPage, 1), viewer.pagesCount);
+  applyScrollMode();
   viewer.currentPageNumber = target;
+  startPageTarget = target;
+  await queueDrawScale(true);
+  performance.mark('nexo:fit-applied');
+  viewReady = true;
+  lastContainerWidth = container.clientWidth;
+  performance.mark('nexo:loaded-post');
   post(loadedMessage(viewer.pagesCount));
   // After `loaded`, never before: the page count in that message is what Kotlin
   // falls back to when the outline is missing or unusable.
@@ -373,11 +618,25 @@ eventBus.on('pagesinit', () => {
   }, 250);
   // `?page=1` and no `?page` are already where the document opens.
   const pagesPromise = viewer.pagesPromise;
-  if (target > 1 && pagesPromise) pagesPromise.then(() => landStartPage(target));
+  if (pagesPromise)
+    pagesPromise.then(() => {
+      if (target > 1) landStartPage(target);
+      alignHorizontal();
+    });
+});
+
+let startPageTarget = 0;
+let startPageMarked = false;
+eventBus.on('pagerendered', (event) => {
+  if (startPageMarked || event.pageNumber !== startPageTarget) return;
+  startPageMarked = true;
+  performance.mark('nexo:start-page-rendered');
 });
 
 let pageTimer = null;
 eventBus.on('pagechanging', () => {
+  // Page mode swaps the one visible page; each new page starts at its text edge.
+  if (viewReady && view.scroll === 'page') requestAnimationFrame(alignHorizontal);
   if (!reporting) return;
   clearTimeout(pageTimer);
   pageTimer = setTimeout(postPage, 200);
@@ -402,12 +661,14 @@ pdfjsLib
   .getDocument({
     url: bookUrl,
     isEvalSupported: false,
+    enableHWA,
     cMapUrl: base + 'cmaps/',
     cMapPacked: true,
     standardFontDataUrl: base + 'standard_fonts/',
     wasmUrl: base + 'wasm/',
   })
   .promise.then((doc) => {
+    performance.mark('nexo:document-loaded');
     loadedDoc = doc;
     viewer.setDocument(doc);
     linkService.setDocument(doc, null);

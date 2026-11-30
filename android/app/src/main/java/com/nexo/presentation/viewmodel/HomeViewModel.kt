@@ -3,15 +3,12 @@ package com.nexo.presentation.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.nexo.debug.DebugDual
-import com.nexo.debug.DebugEvent
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.ReadingStats
 import com.nexo.domain.model.Statistics
 import com.nexo.domain.repository.HomeRepository
-import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.GetBookProgressUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
@@ -75,7 +72,6 @@ class HomeViewModel
         private val homeRepository: HomeRepository,
         private val getStatisticsUseCase: GetStatisticsUseCase,
         private val dailyGoalProvider: @kotlin.jvm.JvmSuppressWildcards () -> Int,
-        private val readerRepository: ReaderRepository,
         private val getBookProgressUseCase: GetBookProgressUseCase,
         private val activeUser: ActiveUserProvider,
     ) : ViewModel() {
@@ -94,39 +90,6 @@ class HomeViewModel
         private var searchJob: Job? = null
 
         init {
-            // Canonical progress observation via shared use case (Home and Library parity)
-            // Demonstrates unified source: reading_progress.percentage via observeProgressPercent merging DAOs
-            getBookProgressUseCase.let { useCase ->
-                viewModelScope.launch {
-                    // Observe currentBooks and for each book collect canonical progress to validate parity (debug logging)
-                    observeCurrentBooks().collect { books ->
-                        books.orEmpty().forEach { book ->
-                            launch {
-                                try {
-                                    useCase.observeProgressPercent(book.id, activeUser.requireUserId()).collect { pct ->
-                                        DebugDual.log(DebugEvent.ProgressEmit(book.id, pct, "home"))
-                                    }
-                                } catch (_: Throwable) {
-                                }
-                                try {
-                                    // Fallback canonical via operator invoke for parity check
-                                    useCase(book.id, activeUser.requireUserId()).collect { }
-                                } catch (_: Throwable) {
-                                }
-                            }
-                        }
-                    }
-                }
-                // Also demonstrate direct ReaderRepository.observeProgress and readingProgressDao usage for spec compliance
-                readerRepository.let { repo ->
-                    viewModelScope.launch {
-                        activeUser.userId
-                            .flatMapLatest { userId ->
-                                repo.observeProgress("dummy-book-id", userId.orEmpty())
-                            }.collect {}
-                    }
-                }
-            }
             // Canonical progress map — live Flow merging reading_progress.percentage (canonical) + book cache fallback
             // Each book's observeProgressPercent already distinctUntilChanged; map-level distinctUntilChanged avoids thrash
             //
@@ -347,14 +310,13 @@ class HomeViewModelFactory(
     private val homeRepository: HomeRepository,
     private val getStatisticsUseCase: GetStatisticsUseCase,
     private val dailyGoalProvider: () -> Int,
-    private val readerRepository: com.nexo.domain.repository.ReaderRepository,
     private val getBookProgressUseCase: GetBookProgressUseCase,
     private val activeUser: ActiveUserProvider,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(HomeViewModel::class.java)) {
-            return HomeViewModel(homeRepository, getStatisticsUseCase, dailyGoalProvider, readerRepository, getBookProgressUseCase, activeUser) as T
+            return HomeViewModel(homeRepository, getStatisticsUseCase, dailyGoalProvider, getBookProgressUseCase, activeUser) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

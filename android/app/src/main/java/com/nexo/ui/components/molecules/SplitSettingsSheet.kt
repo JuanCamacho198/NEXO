@@ -38,6 +38,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.domain.model.PdfViewSettings
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.ui.components.molecules.reader.ReaderSheetColors
 import com.nexo.ui.components.molecules.reader.ReaderSheetHandle
@@ -45,6 +46,9 @@ import com.nexo.ui.components.molecules.reader.ReaderSheetShape
 import com.nexo.ui.components.molecules.reader.settings.sections.AppearanceSectionLabel
 import com.nexo.ui.components.molecules.reader.settings.sections.FontChoices
 import com.nexo.ui.components.molecules.reader.settings.sections.MarginControls
+import com.nexo.ui.components.molecules.reader.settings.sections.PdfBrightnessSlider
+import com.nexo.ui.components.molecules.reader.settings.sections.PdfReadingModeChoices
+import com.nexo.ui.components.molecules.reader.settings.sections.PdfZoomControls
 import com.nexo.ui.components.molecules.reader.settings.sections.ReadingModeChoices
 import com.nexo.ui.components.molecules.reader.settings.sections.TextLayoutGroup
 import com.nexo.ui.components.molecules.reader.settings.sections.TextSizeStepper
@@ -75,6 +79,7 @@ fun SplitSettingsSheet(
     onSettingsChanged: (ReaderSettings) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    isPdf: Boolean = false,
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -150,33 +155,59 @@ fun SplitSettingsSheet(
                         .padding(horizontal = 20.dp)
                         .padding(top = 8.dp, bottom = 24.dp),
             ) {
-                AppearanceSectionLabel(stringResource(R.string.reader_appearance_text_size))
-                TextSizeStepper(settings, onSettingsChanged)
+                if (isPdf) {
+                    AppearanceSectionLabel(stringResource(R.string.pdf_zoom_section))
+                    PdfZoomControls(settings.pdf, onPdfChanged = { onSettingsChanged(settings.copy(pdf = it)) })
 
-                SectionGap()
-                AppearanceSectionLabel(stringResource(R.string.reader_settings_theme_section))
-                ThemeSwatches(settings, onSettingsChanged)
+                    SectionGap()
+                    AppearanceSectionLabel(stringResource(R.string.reader_settings_theme_section))
+                    ThemeSwatches(
+                        selectedTheme = settings.pdf.theme,
+                        onThemeSelected = { onSettingsChanged(settings.copy(pdf = settings.pdf.copy(theme = it))) },
+                    )
 
-                SectionGap()
-                AppearanceSectionLabel(stringResource(R.string.reader_appearance_font))
-                FontChoices(settings, onSettingsChanged)
+                    SectionGap()
+                    AppearanceSectionLabel(stringResource(R.string.pdf_reading_mode_section))
+                    PdfReadingModeChoices(settings.pdf, onPdfChanged = { onSettingsChanged(settings.copy(pdf = it)) })
 
-                SectionGap()
-                AppearanceSectionLabel(stringResource(R.string.reader_appearance_layout))
-                ReadingModeChoices(settings, onSettingsChanged)
+                    SectionGap()
+                    AppearanceSectionLabel(stringResource(R.string.pdf_brightness_section))
+                    PdfBrightnessSlider(settings.pdf, onPdfChanged = { onSettingsChanged(settings.copy(pdf = it)) })
+                } else {
+                    AppearanceSectionLabel(stringResource(R.string.reader_appearance_text_size))
+                    TextSizeStepper(settings, onSettingsChanged)
 
-                SectionGap()
-                AppearanceSectionLabel(stringResource(R.string.aa_section_margins))
-                MarginControls(settings, onSettingsChanged)
+                    SectionGap()
+                    AppearanceSectionLabel(stringResource(R.string.reader_settings_theme_section))
+                    ThemeSwatches(settings, onSettingsChanged)
 
-                SectionGap()
-                TextLayoutGroup(settings, onSettingsChanged)
+                    SectionGap()
+                    AppearanceSectionLabel(stringResource(R.string.reader_appearance_font))
+                    FontChoices(settings, onSettingsChanged)
+
+                    SectionGap()
+                    AppearanceSectionLabel(stringResource(R.string.reader_appearance_layout))
+                    ReadingModeChoices(settings, onSettingsChanged)
+
+                    SectionGap()
+                    AppearanceSectionLabel(stringResource(R.string.aa_section_margins))
+                    MarginControls(settings, onSettingsChanged)
+
+                    SectionGap()
+                    TextLayoutGroup(settings, onSettingsChanged)
+                }
 
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TextButton(
                         onClick = {
-                            onSettingsChanged(ReaderSettings(customHighlightColors = settings.customHighlightColors))
+                            onSettingsChanged(
+                                if (isPdf) {
+                                    settings.copy(pdf = PdfViewSettings())
+                                } else {
+                                    ReaderSettings(customHighlightColors = settings.customHighlightColors, pdf = settings.pdf)
+                                },
+                            )
                         },
                     ) {
                         Text(
@@ -202,6 +233,19 @@ private fun SplitSettingsSheetDarkPreview() {
             settings = ReaderSettings(),
             onSettingsChanged = {},
             onDismiss = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, heightDp = 900)
+@Composable
+private fun SplitSettingsSheetPdfPreview() {
+    NexoTheme(darkTheme = true) {
+        SplitSettingsSheet(
+            settings = ReaderSettings(pdf = PdfViewSettings(zoomPercent = 125)),
+            onSettingsChanged = {},
+            onDismiss = {},
+            isPdf = true,
         )
     }
 }

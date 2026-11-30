@@ -112,6 +112,7 @@ fun ReadiumReaderContent(
         publication = publication,
         readingOrder = hostState.readingOrder,
         viewModel = viewModel,
+        lastTouchAt = hostState.lastTouchAt,
     )
 
     // ── Tap zones (lateral navigation + center chrome toggle) ─────

@@ -40,6 +40,7 @@ fun ReaderScreenContentHost(
     annotationUiState: AnnotationUiState,
     settingsUiState: SettingsUiState,
     sessionUiState: SessionUiState,
+    loadRequested: Boolean,
     viewModel: ReaderViewModel,
     selectionCallbacks: ReaderSelectionCallbacks,
     onShowChrome: () -> Unit,
@@ -107,7 +108,7 @@ fun ReaderScreenContentHost(
     }
 
     when {
-        sessionUiState.isLoading -> {
+        !loadRequested || sessionUiState.isLoading -> {
             LoadingContent(loadTimeMs = sessionUiState.loadTimeMs, modifier = modifier)
         }
         error != null -> {
@@ -115,7 +116,6 @@ fun ReaderScreenContentHost(
         }
         PdfJsSpike.ACTIVE &&
             sessionUiState.bookFormat == "pdf" &&
-            readiumPublication != null &&
             !sessionUiState.bookFilePath.isNullOrBlank() -> {
             // The overlay is a sibling of the reader content, not a child: both
             // fill this one Box, so the PDF.js viewport and the overlay share
@@ -124,7 +124,7 @@ fun ReaderScreenContentHost(
                 PdfJsReaderContent(
                     bookPath = sessionUiState.bookFilePath.orEmpty(),
                     viewModel = viewModel,
-                    onShowChrome = { currentOnShowChrome() },
+                    onToggleChrome = { currentOnToggleChrome() },
                     modifier = Modifier.fillMaxSize(),
                 )
                 SharedSelectionOverlay()

@@ -3,7 +3,6 @@ package com.nexo.presentation.viewmodel
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.ReadingStats
 import com.nexo.domain.repository.HomeRepository
-import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.usecase.GetBookProgressUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
 import com.nexo.testutil.MainDispatcherRule
@@ -46,7 +45,6 @@ class HomeViewModelTest {
             homeRepository = mockRepo,
             getStatisticsUseCase = useCase,
             dailyGoalProvider = { 30 },
-            readerRepository = mockk<ReaderRepository>(relaxed = true),
             getBookProgressUseCase = mockk<GetBookProgressUseCase>(relaxed = true),
             activeUser = activeUserProviderFor(),
         )
@@ -158,7 +156,6 @@ class HomeViewModelTest {
                     homeRepository = mockRepo,
                     getStatisticsUseCase = statsUseCase,
                     dailyGoalProvider = { 30 },
-                    readerRepository = mockk<ReaderRepository>(relaxed = true),
                     getBookProgressUseCase = mockk<GetBookProgressUseCase>(relaxed = true),
                     activeUser = activeUserProviderFor(),
                 )
@@ -200,7 +197,6 @@ class HomeViewModelTest {
                     homeRepository = mockRepo,
                     getStatisticsUseCase = statsUseCase,
                     dailyGoalProvider = { 30 },
-                    readerRepository = mockk<ReaderRepository>(relaxed = true),
                     getBookProgressUseCase = mockk<GetBookProgressUseCase>(relaxed = true),
                     activeUser = activeUserProviderFor(),
                 )
@@ -240,7 +236,6 @@ class HomeViewModelTest {
                     homeRepository = mockRepo,
                     getStatisticsUseCase = statsUseCase,
                     dailyGoalProvider = { 45 },
-                    readerRepository = mockk<ReaderRepository>(relaxed = true),
                     getBookProgressUseCase = mockk<GetBookProgressUseCase>(relaxed = true),
                     activeUser = provider,
                 )

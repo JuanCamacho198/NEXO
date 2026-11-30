@@ -665,6 +665,17 @@
     <string name="reader_align_left">Izquierda</string>
     <string name="reader_align_justify">Justificado</string>
     <string name="reader_appearance_reset">Restablecer valores</string>
+    <string name="pdf_zoom_section">Zoom</string>
+    <string name="pdf_fit_text">Ajustar al texto</string>
+    <string name="pdf_fit_width">Ajustar al ancho</string>
+    <string name="pdf_zoom_value">%1$d %%</string>
+    <string name="pdf_zoom_out">Alejar</string>
+    <string name="pdf_zoom_in">Acercar</string>
+    <string name="pdf_zoom_glyph_minus">−</string>
+    <string name="pdf_zoom_glyph_plus">+</string>
+    <string name="pdf_reading_mode_section">Modo de lectura</string>
+    <string name="pdf_brightness_section">Brillo</string>
+    <string name="pdf_brightness_value">%1$d %%</string>
     <!-- Reader table of contents -->
     <string name="reader_toc_book_progress">%1$d %% del libro leído</string>
     <string name="reader_toc_reading_now">Leyendo ahora</string>
