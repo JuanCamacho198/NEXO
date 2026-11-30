@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import PdfViewer from '../viewer-pdf/PdfViewer.svelte';
   import EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
   import SearchPanel from '../panels/SearchPanel.svelte';
@@ -53,6 +53,8 @@
   import { createBookmarksPanel } from './useBookmarksPanel.svelte';
   import { createReaderNavigation } from './useReaderNavigation.svelte';
   import BookmarkSidebar from './BookmarkSidebar.svelte';
+  import PageBookmarkRibbon from './PageBookmarkRibbon.svelte';
+  import { createBookmarkHere } from './useBookmarkHere.svelte';
   import { createViewerSelection, type ViewerSelection } from '../viewer-shared/Viewer';
   import type { SelectionData } from '../highlight/SelectionToolbar.svelte';
   import {
@@ -96,7 +98,6 @@
     onReaderLocationContext?: (ctx: unknown) => void;
     onSearch?: (query: string, page: number) => void;
     onSearchJump?: (target: unknown) => void;
-    preloadedBytes?: { filePath: string; data: Uint8Array } | null;
     debugState?: typeof defaultDebugState;
     /**
      * Opt-in live diagnostic readout. Off by default and read-only; see
@@ -122,7 +123,6 @@
     searchTargetLocator = null,
     isSearching = false,
     searchUnavailableReason = null,
-    preloadedBytes = null,
     t,
     onBackToHome,
     onPdfPageChange,
@@ -223,6 +223,42 @@
     getViewer: () => viewer,
     onPdfPageChange: (page, total) => onPdfPageChange?.(page, total),
     onEpubLocationChange: (cfi, pct) => onEpubLocationChange?.(cfi, pct),
+  });
+
+  // Search results and bookmarks both send the viewer to a locator; the latest
+  // request wins.
+  let jumpTarget = $state<string | null>(null);
+  $effect(() => {
+    jumpTarget = searchTargetLocator;
+  });
+  const bookmarkHere = createBookmarkHere({
+    panel: bookmarksPanel,
+    getBookId: () => activeReadingBook?.id ?? null,
+    getFormat: () => (activeReadingBook ? viewer.kind : null),
+    // A page turn inside an EPUB chapter does not always change the emitted
+    // CFI, but it always changes the page number.
+    getLocationKey: () =>
+      viewer.kind === 'pdf'
+        ? nav.currentPdfPage
+        : `${readerState.cfiLocation}|${nav.currentEpubChapter}|${nav.headerCurrentPage}`,
+    getPdfPage: () => nav.currentPdfPage,
+    getEpub: () => epubRef,
+    getEpubChapterNumber: () => nav.currentEpubChapter + 1,
+    getChapterTitle: () => nav.currentChapterTitle,
+    getBookPercent: () =>
+      viewer.kind === 'pdf'
+        ? nav.totalPdfPages > 0
+          ? (nav.currentPdfPage / nav.totalPdfPages) * 100
+          : 0
+        : readerState.percentage,
+    getEpubFallbackCfi: () => readerState.cfiLocation,
+    getReaderLocatorJson: () => readerState.locatorJson,
+    navigatePdf: (page) => void pdfRef?.navigateToPage(page),
+    navigateEpub: (cfi) => {
+      jumpTarget = null;
+      void tick().then(() => (jumpTarget = cfi));
+    },
+    navigateChapter: (index) => epubRef?.goToChapter(index),
   });
 
   let selectedText = $state('');
@@ -1023,11 +1059,8 @@
             filePath={activeReadingBook.filePath}
             bookId={activeReadingBook.id}
             initialPage={Math.max(1, activeReadingBook.currentPage || 1)}
-            {searchTargetLocator}
+            searchTargetLocator={jumpTarget}
             readerSettings={localReaderSettings}
-            preloadedBytes={preloadedBytes?.filePath === activeReadingBook.filePath
-              ? preloadedBytes.data
-              : null}
             onPageChange={nav.handlePdfPageChange}
             onSessionProgress={onPdfSessionProgress}
             onselection={handleViewerSelection}
@@ -1038,16 +1071,24 @@
             {isFullscreen}
             tocOpen={nav.showTocPanel}
             persistedHighlights={highlightsState.persistedHighlights}
+            pageBookmarked={bookmarkHere.pageBookmark !== null}
+            bookmarkLabel={t('reader.bookmarkOnPage')}
             {t}
           />
         </div>
       </div>
     {:else if viewer.kind === 'epub'}
       <div
-        class="flex min-h-0 min-w-0 flex-1"
+        class="relative flex min-h-0 min-w-0 flex-1"
         class:px-10={!isFullscreen}
         class:py-6={!isFullscreen}
       >
+        <!-- On the card's top edge, outside its rounded clip so the fold shows. -->
+        <PageBookmarkRibbon
+          visible={bookmarkHere.pageBookmark !== null}
+          label={t('reader.bookmarkOnPage')}
+          placement={isFullscreen ? 'top-0 right-8' : 'top-6 right-18'}
+        />
         <div
           class="relative overflow-hidden bg-white flex flex-col h-full min-h-0 w-full"
           class:rounded-xl={!isFullscreen}
@@ -1059,7 +1100,7 @@
             bookId={activeReadingBook.id}
             initialLocation={readerState.cfiLocation}
             initialPercentage={percentage}
-            {searchTargetLocator}
+            searchTargetLocator={jumpTarget}
             readerSettings={localReaderSettings}
             onLocationContext={onReaderLocationContext}
             onLocationChange={nav.handleEpubLocationChange}
@@ -1179,6 +1220,7 @@
     bookmarkCount={bookmarksPanel.bookmarksState.bookmarksList.length}
     bookmarksLoading={bookmarksPanel.bookmarksState.bookmarksLoading}
     showBookmarks={bookmarksPanel.showBookmarks}
+    pageBookmarked={bookmarkHere.pageBookmark !== null}
     {t}
     onPrev={goPrevPage}
     onNext={goNextPage}
@@ -1240,8 +1282,8 @@
 />
 <BookmarkSidebar
   {bookmarksPanel}
-  {activeReadingBook}
-  currentPage={nav.currentPdfPage}
-  currentChapter={nav.currentEpubChapter}
+  here={bookmarkHere}
+  format={activeReadingBook ? viewer.kind : null}
+  open={bookmarksPanel.showBookmarks && activeReadingBook !== null}
   {t}
 />

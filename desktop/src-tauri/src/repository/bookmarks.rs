@@ -53,11 +53,28 @@ pub fn save_bookmark(
     }
 
     let now = Utc::now().to_rfc3339();
-    let id = Uuid::new_v4().to_string();
+    let id = payload
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
 
+    // Upsert by id: the same bookmark pulled twice from sync, or saved again by
+    // the device that created it, updates one row instead of adding a copy.
     repo.connection.execute(
         "INSERT INTO bookmarks (id, book_id, page, position, title, created_at, updated_at, cfi_location, locator_json, version)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, 1)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, 1)
+         ON CONFLICT(id) DO UPDATE SET
+             page = excluded.page,
+             position = excluded.position,
+             title = excluded.title,
+             updated_at = excluded.updated_at,
+             cfi_location = excluded.cfi_location,
+             locator_json = excluded.locator_json,
+             deleted_at = NULL,
+             version = bookmarks.version + 1",
         params![
             id,
             payload.book_id,
@@ -70,13 +87,19 @@ pub fn save_bookmark(
         ],
     )?;
 
+    let created_at: String = repo.connection.query_row(
+        "SELECT created_at FROM bookmarks WHERE id = ?1",
+        params![id],
+        |row| row.get(0),
+    )?;
+
     Ok(BookmarkDto {
         id,
         book_id: payload.book_id,
         page,
         position: payload.position,
         title: payload.title,
-        created_at: now.clone(),
+        created_at,
         cfi_location: payload.cfi_location,
         locator_json: payload.locator_json,
         updated_at: now,
@@ -111,6 +134,7 @@ mod tests {
 
     fn input(cfi: Option<&str>) -> SaveBookmarkInput {
         SaveBookmarkInput {
+            id: None,
             book_id: "book-1".to_string(),
             page: 7,
             position: 0.42,
@@ -149,6 +173,42 @@ mod tests {
 
         assert!(!saved.updated_at.is_empty());
         assert_eq!(saved.updated_at, listed[0].updated_at);
+    }
+
+    /// The id the frontend queued for sync must be the id stored locally, or the
+    /// row pulled back from the server would land as a second bookmark.
+    #[test]
+    fn a_caller_supplied_id_is_kept() {
+        let repo = new_repository();
+        insert_book(&repo);
+
+        let saved = save_bookmark(
+            &repo,
+            SaveBookmarkInput { id: Some("bm-from-client".to_string()), ..input(None) },
+        )
+        .unwrap();
+        let listed = list_bookmarks(&repo, Some("book-1")).unwrap();
+
+        assert_eq!("bm-from-client", saved.id);
+        assert_eq!("bm-from-client", listed[0].id);
+    }
+
+    /// Applying the same remote bookmark twice updates it; it never duplicates.
+    /// A bookmark deleted and then saved again under its id comes back.
+    #[test]
+    fn saving_an_existing_id_updates_the_row_and_revives_it() {
+        let repo = new_repository();
+        insert_book(&repo);
+        let with_id =
+            |page: i32| SaveBookmarkInput { id: Some("bm-1".to_string()), page, ..input(None) };
+
+        save_bookmark(&repo, with_id(7)).unwrap();
+        delete_bookmark(&repo, "bm-1").unwrap();
+        save_bookmark(&repo, with_id(9)).unwrap();
+        let listed = list_bookmarks(&repo, Some("book-1")).unwrap();
+
+        assert_eq!(1, listed.len());
+        assert_eq!(9, listed[0].page);
     }
 
     /// A page-only bookmark (no CFI) must still work and must not invent a locator.

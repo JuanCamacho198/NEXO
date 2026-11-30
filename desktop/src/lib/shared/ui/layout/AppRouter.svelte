@@ -313,7 +313,6 @@
                 searchTargetLocator={searchState.searchTargetLocator}
                 isSearching={searchState.isSearching}
                 searchUnavailableReason={searchState.searchUnavailableReason}
-                preloadedBytes={readerState.preloadedBytes}
                 showDiagnostics={debugState.enabled}
                 t={appState.t}
                 onBackToHome={() => navigationState.backToHome()}
@@ -343,7 +342,6 @@
       searchTargetLocator={searchState.searchTargetLocator}
       isSearching={searchState.isSearching}
       searchUnavailableReason={searchState.searchUnavailableReason}
-      preloadedBytes={readerState.preloadedBytes}
       showDiagnostics={debugState.enabled}
       t={appState.t}
       onBackToHome={() => navigationState.backToHome()}

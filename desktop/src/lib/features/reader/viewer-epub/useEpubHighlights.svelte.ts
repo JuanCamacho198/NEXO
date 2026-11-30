@@ -128,10 +128,12 @@ export function createEpubHighlights(deps: EpubHighlightsDeps): {
     if (!msg?.id || typeof msg.pageNumber !== 'number') return;
     const arr = deps.getPersistedHighlights();
     const idx = arr.findIndex((h) => h.id === msg.id);
-    if (idx >= 0 && arr[idx].pageNumber !== msg.pageNumber) {
-      arr[idx] = { ...arr[idx], pageNumber: msg.pageNumber };
-      deps.setPersistedHighlights?.(arr);
-    }
+    // Only a real page change is written. Every paint reports "placed"; writing
+    // each report sent 580 synchronous updates for one open of a book with 168
+    // highlights and held the IPC queue for 11 s, so the reader waited on them.
+    if (idx < 0 || arr[idx].pageNumber === msg.pageNumber) return;
+    arr[idx] = { ...arr[idx], pageNumber: msg.pageNumber };
+    deps.setPersistedHighlights?.(arr);
     void viewerPort.updateHighlight({ id: msg.id, pageNumber: msg.pageNumber }).catch(() => {});
   }
 

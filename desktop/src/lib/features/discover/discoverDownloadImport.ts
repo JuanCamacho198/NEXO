@@ -49,7 +49,7 @@ function isFallbackTitle(title: string, id: string): boolean {
 
 /** Default local reader: the existing `getFileBytes` library command. */
 async function defaultReadFile(filePath: string): Promise<Uint8Array> {
-  return new Uint8Array(await discoverLibraryPort.getFileBytes(filePath));
+  return discoverLibraryPort.getFileBytes(filePath);
 }
 
 /** Synthetic entry so the verified import pipeline can be reused as-is. */

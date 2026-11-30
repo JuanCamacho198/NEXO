@@ -69,25 +69,33 @@ export function createPdfOutlineState(deps: PdfOutlineDeps): {
     }
   }
 
+  // Plain fields, not state: the caller runs this from an `$effect`, and reading
+  // reactive state here made that effect depend on what this function writes.
+  // A book with no outline came back empty, read as "not loaded yet", and asked
+  // again — an answer served from cache in a microtask, so the loop never
+  // yielded and froze the whole window.
+  let outlineLoadedFor: pdfjsLib.PDFDocumentProxy | null = null;
+  let outlineLoadingFor: pdfjsLib.PDFDocumentProxy | null = null;
+
   async function ensureOutlineLoaded(showToc: boolean): Promise<void> {
     const pdfDoc = deps.getPdfDoc();
     if (!showToc || !pdfDoc) return;
-    if (outlineDeferred) {
-      if (outline.length > 0 || tocLoading) return;
-    }
+    if (outlineLoadedFor === pdfDoc || outlineLoadingFor === pdfDoc) return;
+    outlineLoadingFor = pdfDoc;
     outlineDeferred = true;
     tocLoading = true;
     tocError = null;
     try {
       const items = await loadPdfOutline(pdfDoc, deps.getFilePath());
+      if (deps.getPdfDoc() !== pdfDoc) return;
       outline = items;
-      tocError = null;
-      outlineDeferred = true;
+      outlineLoadedFor = pdfDoc;
     } catch {
       outline = [];
       tocError = deps.t('pdf.tocLoadFailed');
       outlineDeferred = false;
     } finally {
+      if (outlineLoadingFor === pdfDoc) outlineLoadingFor = null;
       tocLoading = false;
     }
   }

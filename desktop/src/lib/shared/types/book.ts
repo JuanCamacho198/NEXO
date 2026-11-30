@@ -83,6 +83,8 @@ export type SaveBookmarkInput = {
   id: string;
   bookId: string;
   pageNumber: number;
+  /** Whole-book progression 0..1 when known; Rust stores it as `position`. */
+  position?: number;
   title?: string;
   createdAt: string;
   cfiLocation?: string | null;

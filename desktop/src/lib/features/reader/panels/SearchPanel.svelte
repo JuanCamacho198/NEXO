@@ -15,6 +15,7 @@
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import ReaderDrawerHeader from '../chrome/ReaderDrawerHeader.svelte';
   import { READER_DRAWER, READER_DRAWER_FLY_X, READER_DRAWER_SCRIM } from '../chrome/readerDrawer';
+  import { pdfPageOf } from '../viewer-pdf/pdfTextIndex';
 
   type Props = {
     open: boolean;
@@ -233,7 +234,11 @@
                       {/each}
                     </p>
                     <p class="mt-1 text-xs font-medium text-(--color-brand-text)">
-                      {t('search.locator')}: {item.locator}
+                      {#if pdfPageOf(item.locator)}
+                        {t('search.pdfPage', { page: pdfPageOf(item.locator) ?? 0 })}
+                      {:else}
+                        {t('search.locator')}: {item.locator}
+                      {/if}
                     </p>
                   </button>
                 </li>

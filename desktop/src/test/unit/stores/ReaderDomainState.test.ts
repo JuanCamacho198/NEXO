@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
+import { createPdfDocument } from '$lib/features/reader/viewer-pdf/pdfStreaming';
 import type { ReaderBook } from '$lib/shared/types';
 
 // ─── Hoisted mock factories ───
@@ -102,7 +103,6 @@ function resetReaderState(): void {
   readerState.activeReadingBookId = null;
   readerState.cfiLocation = '';
   readerState.percentage = 0;
-  readerState.preloadedBytes = null;
   readerState.readerError = null;
   readerState.onStatsRefreshNeeded = null;
   readerState.onPageChangeCallback = null;
@@ -128,7 +128,6 @@ describe('ReaderDomainState', () => {
     expect(readerState.activeReadingBookId).toBeNull();
     expect(readerState.cfiLocation).toBe('');
     expect(readerState.percentage).toBe(0);
-    expect(readerState.preloadedBytes).toBeNull();
     expect(readerState.readerError).toBeNull();
     expect(readerState.onStatsRefreshNeeded).toBeNull();
     expect(readerState.onPageChangeCallback).toBeNull();
@@ -206,36 +205,10 @@ describe('ReaderDomainState', () => {
     expect(readerState.activeReadingBookId).toBe('b1');
   });
 
-  it('startReading clears preloadedBytes for EPUB', async () => {
-    readerState.preloadedBytes = { filePath: '/old.epub', data: new Uint8Array([9, 9, 9]) };
+  it('startReading does not read an EPUB file the reader never uses', async () => {
     const book = makeBook({ id: 'b1', format: 'epub', filePath: '/test.epub' });
     await readerState.startReading(book);
-    expect(readerState.preloadedBytes).not.toBeNull();
-    expect(readerState.preloadedBytes!.filePath).toBe('/test.epub');
-  });
-
-  it('startReading fires readFile for EPUB preload', async () => {
-    const book = makeBook({ id: 'b1', format: 'epub', filePath: '/test.epub' });
-    await readerState.startReading(book);
-    expect(mockGetFileBytes).toHaveBeenCalledWith('/test.epub');
-  });
-
-  it('startReading preloadedBytes populated asynchronously for EPUB', async () => {
-    mockGetFileBytes.mockResolvedValueOnce([10, 20, 30]);
-    const book = makeBook({ id: 'b1', format: 'epub', filePath: '/test.epub' });
-    await readerState.startReading(book);
-    await vi.waitFor(() => {
-      expect(readerState.preloadedBytes).not.toBeNull();
-    });
-    expect(readerState.preloadedBytes!.filePath).toBe('/test.epub');
-    expect(readerState.preloadedBytes!.data).toEqual(new Uint8Array([10, 20, 30]));
-  });
-
-  it('startReading preload failure does not throw for EPUB', async () => {
-    mockGetFileBytes.mockRejectedValueOnce(new Error('EPUB load failed'));
-    const book = makeBook({ id: 'b1', format: 'epub', filePath: '/test.epub' });
-    await expect(readerState.startReading(book)).resolves.toBeUndefined();
-    expect(readerState.preloadedBytes).toBeNull();
+    expect(mockGetFileBytes).not.toHaveBeenCalled();
   });
 
   it('startReading with EPUB calls getProgress', async () => {
@@ -331,28 +304,17 @@ describe('ReaderDomainState', () => {
     expect(readerState.activeReadingBookId).toBe('b1');
   });
 
-  it('startReading fires readFile for PDF preload', async () => {
+  it('startReading warms the PDF document cache instead of reading the file itself', async () => {
     const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
     await readerState.startReading(book);
-    expect(mockGetFileBytes).toHaveBeenCalledWith('/test.pdf');
+    expect(vi.mocked(createPdfDocument)).toHaveBeenCalledWith('/test.pdf');
+    expect(mockGetFileBytes).not.toHaveBeenCalled();
   });
 
-  it('startReading preloadedBytes populated asynchronously for PDF', async () => {
-    mockGetFileBytes.mockResolvedValueOnce([99, 98, 97]);
-    const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
-    await readerState.startReading(book);
-    await vi.waitFor(() => {
-      expect(readerState.preloadedBytes).not.toBeNull();
-    });
-    expect(readerState.preloadedBytes!.filePath).toBe('/test.pdf');
-    expect(readerState.preloadedBytes!.data).toEqual(new Uint8Array([99, 98, 97]));
-  });
-
-  it('startReading preload failure does not throw for PDF', async () => {
-    mockGetFileBytes.mockRejectedValueOnce(new Error('PDF load failed'));
+  it('startReading does not throw when warming the PDF cache fails', async () => {
+    vi.mocked(createPdfDocument).mockRejectedValueOnce(new Error('PDF load failed'));
     const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
     await expect(readerState.startReading(book)).resolves.toBeUndefined();
-    expect(readerState.preloadedBytes).toBeNull();
   });
 
   it('startReading with PDF does not call getProgress', async () => {
@@ -625,7 +587,6 @@ describe('ReaderDomainState', () => {
     readerState.activeReadingBookId = 'b1';
     readerState.cfiLocation = 'epubcfi(/6/2)';
     readerState.percentage = 42;
-    readerState.preloadedBytes = { filePath: '/t.epub', data: new Uint8Array([1, 2, 3]) };
     readerState.readerError = 'Some error';
 
     readerState.resetReader();
@@ -633,7 +594,6 @@ describe('ReaderDomainState', () => {
     expect(readerState.activeReadingBookId).toBeNull();
     expect(readerState.cfiLocation).toBe('');
     expect(readerState.percentage).toBe(0);
-    expect(readerState.preloadedBytes).toBeNull();
     expect(readerState.readerError).toBeNull();
   });
 

@@ -1,4 +1,5 @@
 import { invoke } from '$lib/shared/api/invokeWrapper';
+import { toBytes } from '$lib/shared/utils/bytes';
 import { getSessionClient } from '$lib/services/supabase';
 import {
   renameDevice as renameDeviceSvc,
@@ -930,6 +931,14 @@ export const indexBookText = async (payload: {
   }
 };
 
+export const hasBookTextIndex = async (bookId: string): Promise<boolean> => {
+  try {
+    return await invoke<boolean>('hasBookTextIndex', { bookId });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
 export const searchBookText = async (
   payload: SearchBookTextInput,
 ): Promise<SearchBookTextResponse> => {
@@ -969,9 +978,9 @@ export const readFileRange = async (
   }
 };
 
-export const getFileBytes = async (filePath: string): Promise<number[]> => {
+export const getFileBytes = async (filePath: string): Promise<Uint8Array> => {
   try {
-    return await invoke<number[]>('getFileBytes', { filePath });
+    return toBytes(await invoke<ArrayBuffer | number[]>('getFileBytes', { filePath }));
   } catch (error) {
     return attachCommandError(error);
   }
@@ -1224,12 +1233,35 @@ export const importDictionary = async (
   }
 };
 
+/** The row as Rust serialises it: `page`, not the frontend's `pageNumber`. */
+type BookmarkRow = Omit<BookmarkDto, 'pageNumber' | 'title'> & {
+  page: number;
+  title?: string | null;
+};
+
+const fromBookmarkRow = ({ page, title, ...row }: BookmarkRow): BookmarkDto => ({
+  ...row,
+  pageNumber: page,
+  title: title ?? undefined,
+});
+
 export const listBookmarks = async (bookId?: string): Promise<BookmarkDto[]> => {
-  return invoke<BookmarkDto[]>('listBookmarks', { bookId: bookId ?? null });
+  const rows = await invoke<BookmarkRow[]>('listBookmarks', { bookId: bookId ?? null });
+  return rows.map(fromBookmarkRow);
 };
 
 export const saveBookmark = async (bookmark: SaveBookmarkInput): Promise<void> => {
-  await invoke('saveBookmark', { bookmark });
+  await invoke('saveBookmark', {
+    payload: {
+      id: bookmark.id,
+      bookId: bookmark.bookId,
+      page: bookmark.pageNumber,
+      position: bookmark.position ?? 0,
+      title: bookmark.title ?? null,
+      cfiLocation: bookmark.cfiLocation ?? null,
+      locatorJson: bookmark.locatorJson ?? null,
+    },
+  });
 };
 
 export const deleteBookmark = async (id: string): Promise<void> => {

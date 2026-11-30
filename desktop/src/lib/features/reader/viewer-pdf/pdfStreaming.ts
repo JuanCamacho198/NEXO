@@ -1,4 +1,3 @@
-import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFDocumentLoadingTask } from 'pdfjs-dist';
 import type { PdfOutlineItem } from '$lib/shared/types';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
@@ -6,6 +5,7 @@ import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibra
 import { metricsStore } from '$lib/shared/logger/MetricsStore';
 import { METRIC_NAMES } from '$lib/shared/logger/metricTypes';
 import { bucketDurationMs } from '$lib/shared/logger/metricBuckets';
+import { openPdfDocument } from '$lib/shared/services/pdfjsConfig';
 
 let libraryPort: LibraryPort = new TauriLibraryAdapter();
 
@@ -24,6 +24,12 @@ export interface PdfCacheEntry {
 }
 
 const documentCache = new Map<string, PdfCacheEntry>();
+// Opening a book warms the cache while the viewer mounts and asks for the
+// same file; both share one read instead of racing two.
+const pendingLoads = new Map<
+  string,
+  Promise<{ document: PDFDocumentProxy; loadingTask: PDFDocumentLoadingTask }>
+>();
 const MAX_CACHED_DOCUMENTS = 8;
 
 export function getCachedDocument(filePath: string): PdfCacheEntry | undefined {
@@ -71,7 +77,7 @@ async function loadPdfFromFile(
 ): Promise<{ loadingTask: PDFDocumentLoadingTask; document: PDFDocumentProxy }> {
   const fileData = await libraryPort.getFileBytes(filePath);
 
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(fileData) });
+  const loadingTask = openPdfDocument(fileData);
 
   if (onProgress) {
     loadingTask.onProgress = (progress: { loaded: number; total: number }) => {
@@ -127,9 +133,23 @@ export async function createPdfDocument(
     return { document: cached.document, loadingTask: null as unknown as PDFDocumentLoadingTask };
   }
 
-  // Load the full file via Tauri IPC
+  const pending = pendingLoads.get(filePath);
+  if (pending) return pending;
+  const load = loadAndCache(filePath, options?.onProgress);
+  pendingLoads.set(filePath, load);
+  try {
+    return await load;
+  } finally {
+    pendingLoads.delete(filePath);
+  }
+}
+
+async function loadAndCache(
+  filePath: string,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<{ document: PDFDocumentProxy; loadingTask: PDFDocumentLoadingTask }> {
   const openStart = performance.now();
-  const result = await loadPdfFromFile(filePath, options?.onProgress);
+  const result = await loadPdfFromFile(filePath, onProgress);
   const openElapsed = performance.now() - openStart;
   metricsStore.record({
     name: METRIC_NAMES.READER_OPEN,

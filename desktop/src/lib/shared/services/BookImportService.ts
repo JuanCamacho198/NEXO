@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { toBytes } from '$lib/shared/utils/bytes';
 import { i18n } from '$lib/shared/i18n';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
 import { ValidationError, validateBookImportInput } from '$lib/shared/validation/importSchemas';
@@ -184,6 +185,5 @@ export async function importBook(
 }
 
 export async function getFileBytes(filePath: string): Promise<Uint8Array> {
-  const bytes = await invoke<number[]>('getFileBytes', { filePath });
-  return new Uint8Array(bytes);
+  return toBytes(await invoke<ArrayBuffer | number[]>('getFileBytes', { filePath }));
 }

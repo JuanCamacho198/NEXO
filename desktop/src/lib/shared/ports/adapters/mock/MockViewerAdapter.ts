@@ -139,6 +139,10 @@ export class MockViewerAdapter implements ViewerPort {
   async searchBookText(p: SearchBookTextInput): Promise<SearchBookTextResponse> {
     return { items: [], total: 0, page: p.page, pageSize: p.pageSize };
   }
+  async hasBookTextIndex(): Promise<boolean> {
+    return false;
+  }
+  async indexBookText(): Promise<void> {}
   async upsertRemoteHighlights(rows: RemoteHighlightRow[]): Promise<UpsertRemoteSummary> {
     let a = 0;
     for (const r of rows) {

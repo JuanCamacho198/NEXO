@@ -119,8 +119,8 @@ export class MockLibraryAdapter implements LibraryPort {
   async getPerBookSizes(): Promise<PerBookSize[]> {
     return [...this.#books.values()].map((b) => ({ id: b.id, title: b.title, bytes: 0 }));
   }
-  async getFileBytes(): Promise<number[]> {
-    return [];
+  async getFileBytes(): Promise<Uint8Array> {
+    return new Uint8Array();
   }
   async saveBookFile(): Promise<void> {}
   async fileExists(): Promise<boolean> {

@@ -257,6 +257,7 @@ fn main() {
             commands::upsertRemoteHighlights,
             commands::indexBookText,
             commands::searchBookText,
+            commands::hasBookTextIndex,
             commands::importBook,
             commands::deleteBook,
             commands::hideBookFromLibrary,

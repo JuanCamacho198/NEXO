@@ -15,9 +15,11 @@ import type { EpubChapterMeta } from '$lib/features/reader/viewer-epub/epubViewe
 import { isInlineColumnLayout } from '$lib/features/reader/viewer-epub/readerPagination';
 import { createLocationEcho } from '$lib/features/reader/viewer-epub/epubLocationEcho';
 import {
-  collectVisibleTextNodes,
-  visibleTextIndex,
-} from '$lib/features/reader/viewer-epub/epubVisibleText';
+  firstVisibleChar,
+  measurableRange,
+  readingAxisOf,
+  visibleRegionOf,
+} from '$lib/features/reader/viewer-epub/epubVisiblePosition';
 import { handleError, ReaderError } from '$lib/shared/utils/errors';
 import { logger } from '$lib/shared/logger/Logger';
 
@@ -239,6 +241,9 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
     deps.setPendingFragment(null);
   }
 
+  /** The saved reading position this open is restoring; jumps to it align to the top. */
+  let resumeCfi: string | null = null;
+
   function scrollToCfi(cfi: string): void {
     const metadata = deps.getMetadata();
     const iframeEl = deps.getIframeEl();
@@ -275,13 +280,31 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
         range.startContainer.nodeType === Node.TEXT_NODE
           ? range.startContainer.parentElement
           : (range.startContainer as Element);
-      if (targetNode) {
-        const paginated = isInlineColumnLayout(doc);
-        (targetNode as Element).scrollIntoView({
-          block: 'center',
-          behavior: paginated ? 'auto' : 'smooth',
-        });
-        if (paginated) snapToPageGrid();
+      // Land on the CHARACTER, not on its paragraph: centring a paragraph that
+      // spans two pages put "continue reading" on the wrong one.
+      const rect = measurableRange(range).getBoundingClientRect();
+      const container = deps.getScrollContainerEl();
+      if (isInlineColumnLayout(doc)) {
+        const root = doc.documentElement;
+        const pageWidth = root.clientWidth;
+        if (pageWidth > 0) {
+          root.scrollLeft = Math.floor((rect.left + root.scrollLeft) / pageWidth) * pageWidth;
+        }
+      } else if (container) {
+        // Scrolling: the chapter frame is as tall as the chapter and the PARENT
+        // container scrolls; `scrollIntoView` from inside the frame never moved
+        // it (measured: scrollTop stayed 0). Move the container directly.
+        // Resuming puts the saved character back at the top edge it was read
+        // from; any other jump (search, highlight) centres its target.
+        const region = visibleRegionOf(iframeEl, container);
+        const box = iframeEl.getBoundingClientRect();
+        const scale = iframeEl.offsetWidth > 0 ? box.width / iframeEl.offsetWidth : 1;
+        if (region) {
+          const inset = cfi === resumeCfi ? 0 : (region.bottom - region.top - rect.height) / 2;
+          container.scrollTop += (rect.top - region.top - inset) * scale;
+        }
+      } else if (targetNode) {
+        (targetNode as Element).scrollIntoView({ block: 'center', behavior: 'auto' });
       }
       deps.setPendingCfiScroll(null);
     } catch (err) {
@@ -294,7 +317,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
     }
   }
 
-  /** Emit the precise CFI at the top visible text node in the chapter iframe. */
+  /** Emit the CFI of the first character on screen in the chapter iframe. */
   function emitPreciseLocation(): void {
     const metadata = deps.getMetadata();
     const iframeEl = deps.getIframeEl();
@@ -314,23 +337,24 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
     const chapterHref = normalizeHref(rawChapterHref);
     if (!bridge || !chapterHref) return;
 
-    const nodes = collectVisibleTextNodes(doc);
+    const region = visibleRegionOf(iframeEl, deps.getScrollContainerEl());
+    if (!region) return;
+    const hit = firstVisibleChar(doc, region, readingAxisOf(doc));
+    if (!hit) return;
+    const { nodes, index: visibleIdx, offset } = hit;
     const chapterChars = nodes.reduce((total, textNode) => total + (textNode.data?.length ?? 0), 0);
     if (chapterChars <= 0) return;
-
-    const visibleIdx = visibleTextIndex(doc, nodes, deps.getScrollContainerEl());
-    if (visibleIdx < 0) return;
     const visibleNode = nodes[visibleIdx]!;
 
     const range = doc.createRange();
-    range.setStart(visibleNode, 0);
-    range.setEnd(visibleNode, Math.min(1, visibleNode.data.length));
+    range.setStart(visibleNode, offset);
+    range.setEnd(visibleNode, Math.min(offset + 1, visibleNode.data.length));
     const preciseCfi = bridge.rangeToCFI(range, chapterHref, doc);
     if (!preciseCfi) return;
 
-    const charOffset = nodes
-      .slice(0, visibleIdx)
-      .reduce((total, textNode) => total + textNode.data.length, 0);
+    const charOffset =
+      nodes.slice(0, visibleIdx).reduce((total, textNode) => total + textNode.data.length, 0) +
+      offset;
     const locator = locatorFromCfi(deps.getSpineHrefs(), preciseCfi, {
       chapterChars,
       charOffset,
@@ -568,6 +592,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
             const position = deps.orderForSpine(spineIdx);
             if (position >= 0) {
               deps.setCurrentChapterIndex(position);
+              resumeCfi = initialCfi;
               deps.setPendingCfiScroll(initialCfi);
             } else {
               logger.debug(
@@ -596,15 +621,13 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
         onTocReady(entries);
       }
 
-      if (debugState.enabled) {
-        invoke('index_epub_text', { bookId: deps.getBookId() }).catch((err: unknown) => {
-          handleError(err, 'reader', {
-            format: 'epub',
-            bookId: deps.getBookId(),
-            action: 'index_text',
-          });
+      invoke('index_epub_text', { bookId: deps.getBookId() }).catch((err: unknown) => {
+        handleError(err, 'reader', {
+          format: 'epub',
+          bookId: deps.getBookId(),
+          action: 'index_text',
         });
-      }
+      });
       clearReaderError();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -684,6 +707,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
       );
       return;
     }
+    resumeCfi = loc;
     const result = deps.handleSearchTargetLocator(loc, {
       currentChapterIndex: untrack(() => deps.getCurrentChapterIndex()),
     });

@@ -10,10 +10,7 @@ export type BookmarksPanelDeps = {
 export function createBookmarksPanel(deps: BookmarksPanelDeps = {}): {
   readonly bookmarksState: ReturnType<typeof createBookmarksState>;
   showBookmarks: boolean;
-  showBookmarkRibbon: boolean;
   bookmarksPanelEl: HTMLElement | undefined;
-  readonly _ribbonTimer: ReturnType<typeof setTimeout> | null;
-  triggerBookmarkRibbon(): void;
   toggleBookmarks(): void;
   closeBookmarks(): void;
   openBookmarks(): void;
@@ -23,37 +20,7 @@ export function createBookmarksPanel(deps: BookmarksPanelDeps = {}): {
   const bookmarksState = createBookmarksState({ outboxDao, viewerPort: deps.viewerPort });
 
   let showBookmarks = $state(false);
-  let showBookmarkRibbon = $state(false);
-  let ribbonTimer: ReturnType<typeof setTimeout> | null = null;
   let bookmarksPanelEl = $state<HTMLElement | undefined>(undefined);
-
-  function triggerBookmarkRibbon(): void {
-    showBookmarkRibbon = true;
-    if (ribbonTimer) clearTimeout(ribbonTimer);
-    ribbonTimer = setTimeout(() => {
-      showBookmarkRibbon = false;
-      ribbonTimer = null;
-    }, 2200);
-  }
-
-  function toggleBookmarks(): void {
-    showBookmarks = !showBookmarks;
-  }
-
-  function closeBookmarks(): void {
-    showBookmarks = false;
-  }
-
-  function openBookmarks(): void {
-    showBookmarks = true;
-  }
-
-  function cleanup(): void {
-    if (ribbonTimer) {
-      clearTimeout(ribbonTimer);
-      ribbonTimer = null;
-    }
-  }
 
   return {
     get bookmarksState() {
@@ -65,26 +32,17 @@ export function createBookmarksPanel(deps: BookmarksPanelDeps = {}): {
     set showBookmarks(v: boolean) {
       showBookmarks = v;
     },
-    get showBookmarkRibbon() {
-      return showBookmarkRibbon;
-    },
-    set showBookmarkRibbon(v: boolean) {
-      showBookmarkRibbon = v;
-    },
     get bookmarksPanelEl() {
       return bookmarksPanelEl;
     },
     set bookmarksPanelEl(v: HTMLElement | undefined) {
       bookmarksPanelEl = v;
     },
-    get _ribbonTimer() {
-      return ribbonTimer;
-    },
-    triggerBookmarkRibbon,
-    toggleBookmarks,
-    closeBookmarks,
-    openBookmarks,
-    cleanup,
+    toggleBookmarks: () => (showBookmarks = !showBookmarks),
+    closeBookmarks: () => (showBookmarks = false),
+    openBookmarks: () => (showBookmarks = true),
+    // The page ribbon replaced the timed "added" toast; nothing is left to tear down.
+    cleanup: () => {},
   };
 }
 

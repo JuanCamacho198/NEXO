@@ -514,6 +514,27 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
       }
       return textIndex;
     }
+    // Only a highlight that does not already name its document may be found
+    // here by its words: an epubcfi names its chapter, and a readium: locator
+    // names its document. Placing those wherever the same words occur painted
+    // them in the wrong chapter and rewrote their page on every open.
+    function mayPlaceByText(hlObj) {
+      var loc = typeof hlObj.cfi === 'string' ? hlObj.cfi : '';
+      if (loc.indexOf('epubcfi(') === 0) return false;
+      if (loc.indexOf('readium:') === 0) {
+        var own = loc.slice(8).split('#')[0];
+        var here = String(chapterHref).split('#')[0];
+        try { own = decodeURIComponent(own); here = decodeURIComponent(here); } catch (eUri) {}
+        own = own.toLowerCase();
+        here = here.toLowerCase();
+        while (own.charAt(0) === '/') own = own.slice(1);
+        while (here.charAt(0) === '/') here = here.slice(1);
+        if (!own || !here) return false;
+        var tail = own.length > here.length ? own.slice(-here.length) : own;
+        return own === here || here.slice(-tail.length) === tail;
+      }
+      return true;
+    }
     function tryPlaceByText(hlObj) {
       if (typeof hlObj.text !== 'string' || !hlObj.text) return null;
       var textRange = findTextRange(chapterTextIndex(), hlObj.text);
@@ -531,7 +552,7 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
       if (!hl || hl.pageNumber !== currentChapterIndex) {
         // Page gate miss: before skipping, attempt text-anchor
         // placement when the highlight carries usable text.
-        range = hl ? tryPlaceByText(hl) : null;
+        range = hl && mayPlaceByText(hl) ? tryPlaceByText(hl) : null;
         if (!range) {
           if (hl) console.warn('epub-hl: skip page mismatch hl '+hl.pageNumber+' vs current '+currentChapterIndex+' id='+String(hl.id).slice(0,4));
           continue;

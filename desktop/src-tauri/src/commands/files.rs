@@ -23,9 +23,12 @@ fn read_failure(context: &str, err: std::io::Error) -> CommandError {
 pub async fn getFileBytes(
     app: tauri::AppHandle,
     file_path: String,
-) -> Result<Vec<u8>, CommandError> {
+) -> Result<tauri::ipc::Response, CommandError> {
     let path = confined(&app, &file_path)?;
-    fs::read(&path).map_err(|err| read_failure("Failed to read file", err))
+    // A raw body reaches the webview as an ArrayBuffer. Returning `Vec<u8>`
+    // serialises one JSON number per byte: a 20 MB PDF became 71 MB of text.
+    let bytes = fs::read(&path).map_err(|err| read_failure("Failed to read file", err))?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[allow(non_snake_case)]

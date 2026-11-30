@@ -10,6 +10,7 @@
  */
 import { untrack } from 'svelte';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { createChapterCache, createFontProbeMemo } from './epubChapterCache';
 import { IFRAME_CFI_BRIDGE_SCRIPT } from '$lib/features/reader/viewer-epub/cfiBridgeIframe';
 import { IFRAME_QUOTE_SCRIPT } from '$lib/features/reader/viewer-epub/epubQuoteIframe';
 import { IFRAME_HIGHLIGHT_OVERLAY_SCRIPT } from '$lib/features/reader/viewer-epub/epubHighlightOverlayIframe';
@@ -473,6 +474,10 @@ export function createEpubRender(deps: EpubRenderDeps): {
 
   // Epoch guard — plain vars NOT $state (prevents ping-pong BUILD v4)
   let renderEpoch = 0;
+  const chapterCache = createChapterCache((bookId, chapterIndex) =>
+    invoke<EpubChapterContent>('get_epub_chapter', { bookId, chapterIndex }),
+  );
+  const probeFonts = createFontProbeMemo(probeMissingFontUrls);
   let currentRenderIndex: number | null = null;
   // iframeContentHeight is owned externally (viewer $state) to keep template reactive
   let internalHeight = $state(deps.getIframeContentHeight());
@@ -661,14 +666,11 @@ export function createEpubRender(deps: EpubRenderDeps): {
       return null;
     }
     const tocEntry = deps.getToc().find((candidate) => candidate.index === spineIndex);
-    const chapterData = await invoke<EpubChapterContent>('get_epub_chapter', {
-      bookId: deps.getBookId(),
-      chapterIndex: spineIndex,
-    });
+    const chapterData = await chapterCache.get(deps.getBookId(), spineIndex);
     const chapterHref = normalizeHref(
       stripFragment(tocEntry?.href ?? '') || spineHrefs[spineIndex] || '',
     );
-    const missingFonts = await probeMissingFontUrls(
+    const missingFonts = await probeFonts(
       collectFontFaceAssetUrls(chapterData.html, chapterData.chapterPath, metadata.resourcesPath),
     );
     return buildChapterSrcdoc(
@@ -682,6 +684,16 @@ export function createEpubRender(deps: EpubRenderDeps): {
       tocEntry?.label ?? null,
       metadata.language ?? null,
     );
+  }
+
+  function prefetchChapter(spineIndex: number, resourcesPath: string): void {
+    if (spineIndex >= deps.getSpineHrefs().length) return;
+    chapterCache
+      .get(deps.getBookId(), spineIndex)
+      .then((next) =>
+        probeFonts(collectFontFaceAssetUrls(next.html, next.chapterPath, resourcesPath)),
+      )
+      .catch(() => {});
   }
 
   async function runChapterRender(index: number): Promise<void> {
@@ -734,10 +746,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
     }
 
     try {
-      const chapterData = await invoke<EpubChapterContent>('get_epub_chapter', {
-        bookId: deps.getBookId(),
-        chapterIndex: spineIndex,
-      });
+      const chapterData = await chapterCache.get(deps.getBookId(), spineIndex);
 
       if (myEpoch !== renderEpoch || currentRenderIndex !== index || requestedIndex !== index) {
         logger.debug(
@@ -766,7 +775,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
         chapterData.chapterPath,
         metadata.resourcesPath,
       );
-      const missingFonts = await probeMissingFontUrls(fontUrls);
+      const missingFonts = await probeFonts(fontUrls);
       const readerCssOpts = readerCssOptsNow();
       const srcdoc = buildChapterSrcdoc(
         chapterData,
@@ -824,11 +833,14 @@ export function createEpubRender(deps: EpubRenderDeps): {
               );
             }
             deps.setLastRenderedChapter(index);
-            requestAnimationFrame(deps.emitPreciseLocation);
+            // Restore BEFORE publishing the location. Publishing first saved the
+            // top of the freshly loaded document as the reading position, so a
+            // restore that then failed lost the reader's place for good.
             const pendingCfi = deps.getPendingCfiScroll();
-            if (pendingCfi) {
-              requestAnimationFrame(() => deps.scrollToCfi(pendingCfi));
-            }
+            requestAnimationFrame(() => {
+              if (pendingCfi) deps.scrollToCfi(pendingCfi);
+              requestAnimationFrame(deps.emitPreciseLocation);
+            });
             const pendingFrag = deps.getPendingFragment();
             if (pendingFrag) {
               requestAnimationFrame(() => deps.scrollToFragment(pendingFrag));
@@ -847,9 +859,11 @@ export function createEpubRender(deps: EpubRenderDeps): {
               if (bridgeReady) win!.__cfiBridge!.setSpine(spineHrefs);
             } catch {}
             deps.setLastRenderedChapter(index);
-            requestAnimationFrame(deps.emitPreciseLocation);
             const pendingCfi2 = deps.getPendingCfiScroll();
-            if (pendingCfi2) requestAnimationFrame(() => deps.scrollToCfi(pendingCfi2));
+            requestAnimationFrame(() => {
+              if (pendingCfi2) deps.scrollToCfi(pendingCfi2);
+              requestAnimationFrame(deps.emitPreciseLocation);
+            });
             const pendingFrag2 = deps.getPendingFragment();
             if (pendingFrag2) requestAnimationFrame(() => deps.scrollToFragment(pendingFrag2));
           }
@@ -857,6 +871,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
         markReady();
       };
       iframeEl.srcdoc = srcdoc;
+      prefetchChapter(spineIndex + 1, metadata.resourcesPath);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       deps.setError(msg);
