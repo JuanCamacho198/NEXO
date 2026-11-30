@@ -8,7 +8,10 @@ import {
   savedAgo,
   type BookmarkLike,
 } from '$lib/features/reader/chrome/bookmarkSpots';
-import { firstVisibleCharOffset } from '$lib/features/reader/viewer-epub/epubBookmarkProbe';
+import {
+  firstVisibleCharOffset,
+  visibleRegionOf,
+} from '$lib/features/reader/viewer-epub/epubVisiblePosition';
 import { fastOutLinearIn, springDrop } from '$lib/features/reader/chrome/ribbonMotion';
 
 const bm = (over: Partial<BookmarkLike>): BookmarkLike => ({
@@ -92,6 +95,45 @@ describe('first visible character', () => {
 
   it('is the first character when the whole node is on screen', () => {
     expect(firstVisibleCharOffset(10, rectOf, { ...page, left: 0 }, 'inline')).toBe(0);
+  });
+});
+
+describe('visible region of the chapter frame', () => {
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, right: left + width, bottom: top + height, width, height }) as DOMRect;
+
+  it('scrolling: the frame is as tall as the chapter, the container shows a band of it', () => {
+    // Container at y=124, 571 tall, scrolled 2600px: the frame starts 2600px above it.
+    const iframe = {
+      getBoundingClientRect: () => rect(40, 124 - 2600, 1120, 27000),
+      offsetWidth: 1120,
+      clientWidth: 1120,
+      clientHeight: 27000,
+    } as unknown as HTMLIFrameElement;
+    const container = { getBoundingClientRect: () => rect(40, 124, 1120, 571) } as HTMLElement;
+    expect(visibleRegionOf(iframe, container)).toEqual({
+      left: 0,
+      top: 2600,
+      right: 1120,
+      bottom: 3171,
+    });
+  });
+
+  it('maps the container through the reader zoom', () => {
+    // Zoomed to 200%: the frame box is twice its layout width.
+    const iframe = {
+      getBoundingClientRect: () => rect(0, -400, 2000, 4000),
+      offsetWidth: 1000,
+      clientWidth: 1000,
+      clientHeight: 2000,
+    } as unknown as HTMLIFrameElement;
+    const container = { getBoundingClientRect: () => rect(0, 0, 1000, 600) } as HTMLElement;
+    expect(visibleRegionOf(iframe, container)).toEqual({
+      left: 0,
+      top: 200,
+      right: 500,
+      bottom: 500,
+    });
   });
 });
 

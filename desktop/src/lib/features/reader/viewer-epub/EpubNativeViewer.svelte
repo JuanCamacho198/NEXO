@@ -17,7 +17,7 @@
   import { createEpubZoomTheme } from '$lib/features/reader/viewer-epub/useEpubZoomTheme.svelte';
   import { createEpubBridge } from '$lib/features/reader/viewer-epub/useEpubBridge.svelte';
   import { createEpubPagination } from '$lib/features/reader/viewer-epub/useEpubPagination.svelte';
-  import { createEpubBookmarkProbe } from '$lib/features/reader/viewer-epub/epubBookmarkProbe';
+  import { createEpubBookmarkProbe } from '$lib/features/reader/viewer-epub/epubVisiblePosition';
   import { stripFragment } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
   import { pageBoxKey, type PageBox } from '$lib/features/reader/viewer-epub/readerPagination';
   import {

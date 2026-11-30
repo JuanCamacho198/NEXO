@@ -1,13 +1,18 @@
 /**
- * Where a bookmark sits on an EPUB page.
+ * Where the reader is on an EPUB page, for the saved reading position and for
+ * bookmarks.
  *
- * Two questions, both about what is on screen right now:
- *   - the CFI to save for "this page": the FIRST VISIBLE CHARACTER, not the
- *     start of the first visible text node. A paragraph that began on the
- *     previous page starts there, so its node-start CFI would put the bookmark
- *     (and the jump back to it) one page early;
- *   - whether a saved bookmark is on the page being read, which shows the
- *     ribbon.
+ *   - The position is the FIRST VISIBLE CHARACTER, not the start of the first
+ *     visible text node. A paragraph that began on the previous page starts
+ *     there, so its node-start CFI put "continue reading" (and a bookmark) one
+ *     page early.
+ *   - Whether a saved CFI is on the page being read shows the bookmark ribbon.
+ *
+ * The previous measure compared viewport-relative rects with a band in
+ * document coordinates. Scrolling (the iframe never scrolls itself) the
+ * two agree; paginated, the chapter root scrolls and they do not, so on the
+ * k-th page of a document the "visible" node was the one on page 2k — measured:
+ * left on page 11, reopened on page 18.
  *
  * Everything is measured in the chapter frame's own viewport coordinates, with
  * the reader's visible area mapped into them. That holds whichever element
@@ -71,6 +76,65 @@ const asRect = (r: DOMRect): NodeRect => ({
   right: r.right,
 });
 
+/** The part of the chapter frame the reader can see, in the frame's viewport coordinates. */
+export function visibleRegionOf(
+  iframe: HTMLIFrameElement,
+  container: HTMLElement | null,
+): Region | null {
+  const box = iframe.getBoundingClientRect();
+  const scale = iframe.offsetWidth > 0 ? box.width / iframe.offsetWidth : 1;
+  let region: Region = { left: 0, top: 0, right: iframe.clientWidth, bottom: iframe.clientHeight };
+  if (container && scale > 0) {
+    const c = container.getBoundingClientRect();
+    region = {
+      left: Math.max(region.left, (c.left - box.left) / scale),
+      top: Math.max(region.top, (c.top - box.top) / scale),
+      right: Math.min(region.right, (c.right - box.left) / scale),
+      bottom: Math.min(region.bottom, (c.bottom - box.top) / scale),
+    };
+  }
+  return region.right > region.left && region.bottom > region.top ? region : null;
+}
+
+export const readingAxisOf = (doc: Document): ReadingAxis =>
+  isInlineColumnLayout(doc) ? 'inline' : 'vertical';
+
+/** The first character on screen: its text node, that node's index among `nodes`, and the offset. */
+export function firstVisibleChar(
+  doc: Document,
+  region: Region,
+  axis: ReadingAxis,
+): { nodes: Text[]; index: number; offset: number } | null {
+  const nodes = collectVisibleTextNodes(doc);
+  const range = doc.createRange();
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index]!;
+    range.selectNodeContents(node);
+    if (!intersects(asRect(range.getBoundingClientRect()), region)) continue;
+    const offset = firstVisibleCharOffset(
+      node.data.length,
+      (i) => {
+        range.setStart(node, i);
+        range.setEnd(node, Math.min(i + 1, node.data.length));
+        return asRect(range.getBoundingClientRect());
+      },
+      region,
+      axis,
+    );
+    return { nodes, index, offset };
+  }
+  return null;
+}
+
+/** A CFI's range widened to one character, so a caret position still has a box. */
+export function measurableRange(range: Range): Range {
+  if (range.collapsed && range.startContainer.nodeType === Node.TEXT_NODE) {
+    const text = range.startContainer as Text;
+    range.setEnd(text, Math.min(range.startOffset + 1, text.data.length));
+  }
+  return range;
+}
+
 export function createEpubBookmarkProbe(deps: {
   getIframeEl: () => HTMLIFrameElement | null;
   getScrollContainerEl: () => HTMLElement | null;
@@ -95,51 +159,20 @@ export function createEpubBookmarkProbe(deps: {
       ?.__cfiBridge;
     const href = normalizeHref(deps.getChapterHref());
     if (!iframe || !doc || !bridge || !href) return null;
-
-    const box = iframe.getBoundingClientRect();
-    const scale = iframe.offsetWidth > 0 ? box.width / iframe.offsetWidth : 1;
-    let region: Region = {
-      left: 0,
-      top: 0,
-      right: iframe.clientWidth,
-      bottom: iframe.clientHeight,
-    };
-    const container = deps.getScrollContainerEl();
-    if (container && scale > 0) {
-      const c = container.getBoundingClientRect();
-      region = {
-        left: Math.max(region.left, (c.left - box.left) / scale),
-        top: Math.max(region.top, (c.top - box.top) / scale),
-        right: Math.min(region.right, (c.right - box.left) / scale),
-        bottom: Math.min(region.bottom, (c.bottom - box.top) / scale),
-      };
-    }
-    if (region.right <= region.left || region.bottom <= region.top) return null;
-    return { doc, bridge, href, region, axis: isInlineColumnLayout(doc) ? 'inline' : 'vertical' };
+    const region = visibleRegionOf(iframe, deps.getScrollContainerEl());
+    return region ? { doc, bridge, href, region, axis: readingAxisOf(doc) } : null;
   }
 
   function cfiAtPageTop(): string | null {
     const f = frame();
     if (!f) return null;
+    const hit = firstVisibleChar(f.doc, f.region, f.axis);
+    if (!hit) return null;
+    const node = hit.nodes[hit.index]!;
     const range = f.doc.createRange();
-    for (const node of collectVisibleTextNodes(f.doc)) {
-      range.selectNodeContents(node);
-      if (!intersects(asRect(range.getBoundingClientRect()), f.region)) continue;
-      const offset = firstVisibleCharOffset(
-        node.data.length,
-        (i) => {
-          range.setStart(node, i);
-          range.setEnd(node, Math.min(i + 1, node.data.length));
-          return asRect(range.getBoundingClientRect());
-        },
-        f.region,
-        f.axis,
-      );
-      range.setStart(node, offset);
-      range.setEnd(node, Math.min(offset + 1, node.data.length));
-      return f.bridge.rangeToCFI(range, f.href, f.doc);
-    }
-    return null;
+    range.setStart(node, hit.offset);
+    range.setEnd(node, Math.min(hit.offset + 1, node.data.length));
+    return f.bridge.rangeToCFI(range, f.href, f.doc);
   }
 
   function isCfiOnScreen(cfi: string | null | undefined): boolean {
@@ -151,11 +184,7 @@ export function createEpubBookmarkProbe(deps: {
     if (!cfiHref || normalizeHref(cfiHref) !== f.href) return false;
     const range = f.bridge.cfiToRange(cfi, f.href, f.doc);
     if (!range) return false;
-    if (range.collapsed && range.startContainer.nodeType === Node.TEXT_NODE) {
-      const text = range.startContainer as Text;
-      range.setEnd(text, Math.min(range.startOffset + 1, text.data.length));
-    }
-    return intersects(asRect(range.getBoundingClientRect()), f.region);
+    return intersects(asRect(measurableRange(range).getBoundingClientRect()), f.region);
   }
 
   return { cfiAtPageTop, isCfiOnScreen };

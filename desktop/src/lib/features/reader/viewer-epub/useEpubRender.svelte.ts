@@ -833,11 +833,14 @@ export function createEpubRender(deps: EpubRenderDeps): {
               );
             }
             deps.setLastRenderedChapter(index);
-            requestAnimationFrame(deps.emitPreciseLocation);
+            // Restore BEFORE publishing the location. Publishing first saved the
+            // top of the freshly loaded document as the reading position, so a
+            // restore that then failed lost the reader's place for good.
             const pendingCfi = deps.getPendingCfiScroll();
-            if (pendingCfi) {
-              requestAnimationFrame(() => deps.scrollToCfi(pendingCfi));
-            }
+            requestAnimationFrame(() => {
+              if (pendingCfi) deps.scrollToCfi(pendingCfi);
+              requestAnimationFrame(deps.emitPreciseLocation);
+            });
             const pendingFrag = deps.getPendingFragment();
             if (pendingFrag) {
               requestAnimationFrame(() => deps.scrollToFragment(pendingFrag));
@@ -856,9 +859,11 @@ export function createEpubRender(deps: EpubRenderDeps): {
               if (bridgeReady) win!.__cfiBridge!.setSpine(spineHrefs);
             } catch {}
             deps.setLastRenderedChapter(index);
-            requestAnimationFrame(deps.emitPreciseLocation);
             const pendingCfi2 = deps.getPendingCfiScroll();
-            if (pendingCfi2) requestAnimationFrame(() => deps.scrollToCfi(pendingCfi2));
+            requestAnimationFrame(() => {
+              if (pendingCfi2) deps.scrollToCfi(pendingCfi2);
+              requestAnimationFrame(deps.emitPreciseLocation);
+            });
             const pendingFrag2 = deps.getPendingFragment();
             if (pendingFrag2) requestAnimationFrame(() => deps.scrollToFragment(pendingFrag2));
           }
