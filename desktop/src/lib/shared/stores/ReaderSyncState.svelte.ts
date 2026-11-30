@@ -15,6 +15,7 @@ import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { SupabaseProgressSync } from '$lib/shared/sync/SupabaseProgressSync';
 import type { SupabaseProgressRow } from '$lib/shared/sync/SupabaseProgressSync';
 import { logger } from '$lib/shared/logger/Logger';
+import { localBookmarkFromRemote } from '$lib/shared/sync/bookmarkLocation';
 
 function isScopeEnabled(scope: string): boolean {
   try {
@@ -136,13 +137,7 @@ export class ReaderSyncState {
         if (bookmark.deletedAt && bookmark.id) {
           void this.viewerPort.deleteBookmark(bookmark.id);
         } else {
-          void this.viewerPort.saveBookmark({
-            id: bookmark.id ?? crypto.randomUUID(),
-            bookId: bookmark.bookId,
-            pageNumber: 1,
-            title: bookmark.titleSnippet ?? undefined,
-            createdAt: bookmark.updatedAt,
-          });
+          void this.viewerPort.saveBookmark(localBookmarkFromRemote(bookmark));
         }
       }
       for (const highlight of remote.highlights) {
@@ -274,7 +269,7 @@ export class ReaderSyncState {
         this.supabaseSync = new SupabaseProgressSync(authState.userId);
       }
       this.unsubscribeRemoteBookmarks = this.supabaseSync.subscribeToBookmarks((payload) => {
-        const { id, bookId, titleSnippet, deletedAt, updatedAt } = payload;
+        const { id, deletedAt, updatedAt } = payload;
         const key = `bookmark:${id ?? payload.cfiLocation}`;
         const previous = this.appliedRemote.get(key);
         if (previous && Date.parse(updatedAt) <= Date.parse(previous)) return;
@@ -288,21 +283,13 @@ export class ReaderSyncState {
             );
           });
         } else {
-          this.viewerPort
-            .saveBookmark({
-              id: id ?? crypto.randomUUID(),
-              bookId: bookId,
-              pageNumber: 1,
-              title: titleSnippet ?? undefined,
-              createdAt: updatedAt,
-            })
-            .catch((e) => {
-              logger.error(
-                'Failed to apply remote bookmark locally:',
-                { error: e instanceof Error ? e.message : String(e) },
-                'sync',
-              );
-            });
+          this.viewerPort.saveBookmark(localBookmarkFromRemote(payload)).catch((e) => {
+            logger.error(
+              'Failed to apply remote bookmark locally:',
+              { error: e instanceof Error ? e.message : String(e) },
+              'sync',
+            );
+          });
         }
       });
     } catch (e) {

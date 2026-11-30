@@ -1233,12 +1233,35 @@ export const importDictionary = async (
   }
 };
 
+/** The row as Rust serialises it: `page`, not the frontend's `pageNumber`. */
+type BookmarkRow = Omit<BookmarkDto, 'pageNumber' | 'title'> & {
+  page: number;
+  title?: string | null;
+};
+
+const fromBookmarkRow = ({ page, title, ...row }: BookmarkRow): BookmarkDto => ({
+  ...row,
+  pageNumber: page,
+  title: title ?? undefined,
+});
+
 export const listBookmarks = async (bookId?: string): Promise<BookmarkDto[]> => {
-  return invoke<BookmarkDto[]>('listBookmarks', { bookId: bookId ?? null });
+  const rows = await invoke<BookmarkRow[]>('listBookmarks', { bookId: bookId ?? null });
+  return rows.map(fromBookmarkRow);
 };
 
 export const saveBookmark = async (bookmark: SaveBookmarkInput): Promise<void> => {
-  await invoke('saveBookmark', { bookmark });
+  await invoke('saveBookmark', {
+    payload: {
+      id: bookmark.id,
+      bookId: bookmark.bookId,
+      page: bookmark.pageNumber,
+      position: bookmark.position ?? 0,
+      title: bookmark.title ?? null,
+      cfiLocation: bookmark.cfiLocation ?? null,
+      locatorJson: bookmark.locatorJson ?? null,
+    },
+  });
 };
 
 export const deleteBookmark = async (id: string): Promise<void> => {

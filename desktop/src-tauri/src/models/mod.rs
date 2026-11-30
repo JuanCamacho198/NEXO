@@ -273,6 +273,10 @@ pub struct BookmarkDto {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveBookmarkInput {
+    /// The id the caller already queued for sync, or the remote row's id when a
+    /// pulled bookmark is applied. Absent: a new id is generated.
+    #[serde(default)]
+    pub id: Option<String>,
     pub book_id: String,
     pub page: i32,
     pub position: f64,
