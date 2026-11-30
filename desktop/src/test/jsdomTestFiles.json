@@ -111,6 +111,7 @@
     "src/test/unit/i18n/index.test.ts",
     "src/test/unit/outbox/SyncOutboxService.test.ts",
     "src/test/unit/reader/PdfSelectionOverlay.test.ts",
+    "src/test/unit/reader/bookmarkHere.test.svelte.ts",
     "src/test/unit/reader/epubPageText.test.ts",
     "src/test/unit/reader/epubPaginationEndAnchor.test.ts",
     "src/test/unit/reader/epubPaginationScheduler.test.ts",

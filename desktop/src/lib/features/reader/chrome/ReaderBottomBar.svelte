@@ -34,6 +34,8 @@
     bookmarkCount: number;
     bookmarksLoading: boolean;
     showBookmarks: boolean;
+    /** The page on screen has a bookmark: the icon fills, like the ribbon on the page. */
+    pageBookmarked?: boolean;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onPrev: () => void;
     onNext: () => void;
@@ -74,6 +76,7 @@
     bookmarkCount,
     bookmarksLoading,
     showBookmarks,
+    pageBookmarked = false,
     t,
     onPrev,
     onNext,
@@ -116,6 +119,22 @@
   const prevDisabled = $derived(canGoPrev === undefined ? currentPage <= 1 : !canGoPrev);
   const nextDisabled = $derived(canGoNext === undefined ? currentPage >= totalPages : !canGoNext);
   const BookmarksIcon = $derived(showBookmarks ? X : Bookmark);
+  const bookmarkIconClass = $derived(
+    pageBookmarked && !showBookmarks
+      ? 'h-4 w-4 fill-(--color-brand) text-(--color-brand)'
+      : 'h-4 w-4',
+  );
+  const bookmarkControlLabel = $derived(
+    showBookmarks
+      ? t('settings.close')
+      : [
+          t('reader.bookmark'),
+          hasBookmarkCount ? bookmarkCountLabel : null,
+          pageBookmarked ? t('reader.bookmarkOnPage') : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+  );
   const barTransform = $derived(visible ? 'translate-y-0' : 'translate-y-full');
 
   // Roving tabindex across the paging buttons: exactly one enabled button
@@ -297,18 +316,11 @@
         type="button"
         onclick={onToggleBookmarks}
         class={chromeIconButton('toggle', showBookmarks)}
-        aria-label={showBookmarks
-          ? t('settings.close')
-          : hasBookmarkCount
-            ? `${t('reader.bookmark')} · ${bookmarkCountLabel}`
-            : t('reader.bookmark')}
-        title={showBookmarks
-          ? t('settings.close')
-          : hasBookmarkCount
-            ? `${t('reader.bookmark')} · ${bookmarkCountLabel}`
-            : t('reader.bookmark')}
+        aria-label={bookmarkControlLabel}
+        title={bookmarkControlLabel}
+        aria-pressed={showBookmarks}
       >
-        <BookmarksIcon size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
+        <BookmarksIcon size={16} strokeWidth={2} class={bookmarkIconClass} aria-hidden="true" />
       </button>
       {#if hasBookmarkCount}
         <!-- The count is real information, not decoration: it renders as an

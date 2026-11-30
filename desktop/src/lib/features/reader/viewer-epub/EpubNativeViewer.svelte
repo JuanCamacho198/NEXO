@@ -17,6 +17,8 @@
   import { createEpubZoomTheme } from '$lib/features/reader/viewer-epub/useEpubZoomTheme.svelte';
   import { createEpubBridge } from '$lib/features/reader/viewer-epub/useEpubBridge.svelte';
   import { createEpubPagination } from '$lib/features/reader/viewer-epub/useEpubPagination.svelte';
+  import { createEpubBookmarkProbe } from '$lib/features/reader/viewer-epub/epubBookmarkProbe';
+  import { stripFragment } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
   import { pageBoxKey, type PageBox } from '$lib/features/reader/viewer-epub/readerPagination';
   import {
     chapterPagePosition,
@@ -726,6 +728,22 @@
    * or no chapter rendered yet. Kept in viewer `$state`, so it is written once
    * per committed chapter render and read back without recomputation.
    */
+  const bookmarkProbe = createEpubBookmarkProbe({
+    getIframeEl: () => iframeEl ?? null,
+    getScrollContainerEl: () => scrollContainerEl ?? null,
+    getSpineHrefs: () => spine.getSpineHrefs(),
+    getChapterHref: () =>
+      spine.getSpineHrefs()[currentSpineIndex] ??
+      stripFragment(spine.getToc()[navigation.currentChapterIndex]?.href ?? ''),
+  });
+  /** CFI of the first character on screen: what "bookmark this page" saves. */
+  export function getBookmarkCfi(): string | null {
+    return bookmarkProbe.cfiAtPageTop();
+  }
+  /** Whether a bookmark's CFI is on the page being read. */
+  export function isCfiOnScreen(cfi: string | null | undefined): boolean {
+    return bookmarkProbe.isCfiOnScreen(cfi);
+  }
   export function getPageText(): string {
     return pageText;
   }
