@@ -7,6 +7,14 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { SafeTextLayer } from '$lib/features/reader/viewer-pdf/safeTextLayer';
 import { debugState } from '$lib/shared/debug/debugState.svelte';
 import { handleError } from '$lib/shared/utils/errors';
+import {
+  createRasterCache,
+  isRenderCancelled,
+  presentRaster,
+  rasterKey,
+  startRasterRender,
+  type Raster,
+} from '$lib/features/reader/viewer-pdf/pdfPageRaster';
 
 export type PdfRenderDeps = {
   getPdfDoc: () => pdfjsLib.PDFDocumentProxy | null;
@@ -34,6 +42,7 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     pageNum: number,
     options?: { requestId?: number; renderScale?: number },
   ): Promise<boolean | void>;
+  redrawAtScale(scale: number, requestId: number): Promise<pdfjsLib.PageViewport | null>;
   renderTextLayer(
     textContent: {
       items: Array<{ str: string; transform: number[]; width: number; height: number }>;
@@ -47,6 +56,8 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
   let activeRenderTask: pdfjsLib.RenderTask | null = null;
   let textLayerInstance: SafeTextLayer | null = null;
   let activeNavigationRequestId = 0;
+  const rasters = createRasterCache();
+  let rasterDoc: pdfjsLib.PDFDocumentProxy | null = null;
 
   const isStaleNavigation = (requestId: number): boolean => requestId !== activeNavigationRequestId;
 
@@ -131,6 +142,41 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     }
   }
 
+  async function rasterize(
+    page: pdfjsLib.PDFPageProxy,
+    pageNum: number,
+    scale: number,
+    dpr: number,
+  ): Promise<Raster | null | false> {
+    const key = rasterKey(pageNum, scale, dpr);
+    const cached = rasters.take(key) ?? (await rasters.pendingPrefetch(key));
+    if (cached) return cached;
+    rasters.cancelPrefetch();
+    await cancelActiveRenderTask();
+    const started = startRasterRender(page, scale, dpr);
+    if (!started) return null;
+    activeRenderTask = started.task;
+    try {
+      const raster = await started.promise;
+      rasters.remember(key, raster);
+      return raster;
+    } catch (err) {
+      if (isRenderCancelled(err)) return false;
+      throw err;
+    } finally {
+      if (activeRenderTask === started.task) activeRenderTask = null;
+    }
+  }
+
+  function prefetchAfter(pageNum: number, scale: number, dpr: number): void {
+    const pdfDoc = deps.getPdfDoc();
+    if (!pdfDoc || pageNum + 1 > pdfDoc.numPages) return;
+    setTimeout(() => {
+      if (deps.getPdfDoc() !== pdfDoc) return;
+      void rasters.prefetch(pdfDoc, pageNum + 1, scale, dpr);
+    }, 0);
+  }
+
   async function renderPage(
     pageNum: number,
     options: { requestId?: number; renderScale?: number } = {},
@@ -139,6 +185,10 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     const canvas = deps.getCanvas();
     const textLayer = deps.getTextLayer();
     if (!pdfDoc || !canvas || !textLayer) return;
+    if (rasterDoc !== pdfDoc) {
+      rasters.clear();
+      rasterDoc = pdfDoc;
+    }
 
     if (typeof document !== 'undefined') await document.fonts.ready;
 
@@ -150,12 +200,7 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
 
     currentPageObj = page;
     const viewport = page.getViewport({ scale: renderScale });
-
     const outputScale = window.devicePixelRatio || 1;
-    canvas.width = Math.round(viewport.width * outputScale);
-    canvas.height = Math.round(viewport.height * outputScale);
-    canvas.style.width = `${viewport.width}px`;
-    canvas.style.height = `${viewport.height}px`;
 
     if (debugState.enabled) {
       debugState.readerInfo = {
@@ -168,32 +213,10 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
       };
     }
 
-    const context = canvas.getContext('2d');
-    if (!context) return;
-
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined;
-    const renderContext = { canvasContext: context, viewport, canvas, transform };
-
-    await cancelActiveRenderTask();
-    const renderTask = page.render(renderContext);
-    activeRenderTask = renderTask;
-
-    try {
-      await renderTask.promise;
-    } catch (err) {
-      if (activeRenderTask === renderTask) activeRenderTask = null;
-      const isCancelled =
-        typeof err === 'object' &&
-        err !== null &&
-        'name' in err &&
-        String((err as { name?: string }).name) === 'RenderingCancelledException';
-      if (isCancelled) return false;
-      throw err;
-    }
-
-    if (activeRenderTask === renderTask) activeRenderTask = null;
-    if (isStaleNavigation(requestId)) return false;
+    const raster = await rasterize(page, pageNum, renderScale, outputScale);
+    if (raster === false || isStaleNavigation(requestId)) return false;
+    if (!raster) return;
+    presentRaster(canvas, raster);
 
     const textContent = await page.getTextContent();
     if (isStaleNavigation(requestId)) return false;
@@ -205,11 +228,33 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
       viewport,
       requestId,
     );
+    prefetchAfter(pageNum, renderScale, outputScale);
     return true;
+  }
+
+  /** Re-draws the current page at a new zoom. The old bitmap stays on screen, stretched, until the new one is ready. */
+  async function redrawAtScale(
+    scale: number,
+    requestId: number,
+  ): Promise<pdfjsLib.PageViewport | null> {
+    const page = currentPageObj;
+    const canvas = deps.getCanvas();
+    if (!page || !canvas) return null;
+    const viewport = page.getViewport({ scale });
+    canvas.style.width = `${viewport.width}px`;
+    canvas.style.height = `${viewport.height}px`;
+    const outputScale = window.devicePixelRatio || 1;
+    const raster = await rasterize(page, deps.getCurrentPage(), scale, outputScale);
+    if (!raster || isStaleNavigation(requestId)) return null;
+    presentRaster(canvas, raster);
+    prefetchAfter(deps.getCurrentPage(), scale, outputScale);
+    return viewport;
   }
 
   function cleanup(): void {
     activeNavigationRequestId += 1;
+    rasters.clear();
+    rasterDoc = null;
     cancelTextLayer();
     void cancelActiveRenderTask();
     currentPageObj = null;
@@ -240,6 +285,7 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     cancelTextLayer,
     cancelActiveRenderTask,
     renderPage,
+    redrawAtScale,
     renderTextLayer,
     cleanup,
   };

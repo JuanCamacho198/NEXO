@@ -338,33 +338,8 @@
     const navRequestId = renderState.bumpNavigationId();
     try {
       if (renderState.textLayerInstance) {
-        const viewport = renderState.currentPageObj.getViewport({ scale: nextScale });
-        const outputScale = window.devicePixelRatio || 1;
-        canvas.width = Math.round(viewport.width * outputScale);
-        canvas.height = Math.round(viewport.height * outputScale);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined;
-        const rc = { canvasContext: ctx, viewport, canvas, transform };
-        await renderState.cancelActiveRenderTask();
-        const task = renderState.currentPageObj.render(rc);
-        renderState.activeRenderTask = task;
-        try {
-          await task.promise;
-        } catch (err) {
-          const c =
-            typeof err === 'object' &&
-            err !== null &&
-            'name' in err &&
-            String((err as { name?: string }).name) === 'RenderingCancelledException';
-          if (c) return;
-          throw err;
-        }
-        renderState.activeRenderTask = null;
-        if (renderState.isStaleNavigation(navRequestId)) return;
+        const viewport = await renderState.redrawAtScale(nextScale, navRequestId);
+        if (!viewport || renderState.isStaleNavigation(navRequestId)) return;
         renderState.textLayerInstance.update({ viewport });
         for (const span of textLayer.querySelectorAll('span')) span.style.pointerEvents = 'auto';
         if (!renderState.isStaleNavigation(navRequestId))
