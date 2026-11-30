@@ -186,7 +186,7 @@
   a bordered capsule) a little air, and still contains a taller control
   instead of clipping it. -->
 <footer
-  class="grid min-h-15 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-t border-(--color-edge) bg-(--color-reader-chrome) px-3 transition-transform duration-300 sm:px-5 {isFullscreen
+  class="grid min-h-15 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-t border-(--color-edge) bg-(--color-reader-chrome) px-3 transition-transform duration-300 sm:px-5 {isFullscreen
     ? 'fixed inset-x-0 bottom-0 z-50'
     : ''} {barTransform}"
   class:shadow-md={isFullscreen}
@@ -269,13 +269,21 @@
     {/if}
   </div>
 
-  <div class="justify-self-end flex items-center gap-3">
+  <!-- The side tracks may shrink below their content (`minmax(0, 1fr)`): with a
+    plain `1fr` a window narrower than the bar's natural width (~1200px, the
+    default un-maximized window) pushed the whole page wider than the window and
+    cut the bookmark badge off at the edge. This cluster sheds its least useful
+    parts instead: the pages-left label below 1150px, the track below 1024px,
+    and the track narrows in between. -->
+  <div class="justify-self-end flex min-w-0 items-center gap-3">
     {#if isPdf && totalPdfPages > 0}
       <!-- The pages-left label and the bar+% read as one reading-progress
         cluster; the bar is the unit and its numbers sit immediately with it.
         The label keeps its own shrink-0 so a narrow column never squeezes it
         out of the row, which is what used to flatten it against the track. -->
-      <span class="shrink-0 font-inter text-xs font-normal text-(--color-text-muted)">
+      <span
+        class="shrink-0 font-inter text-xs font-normal text-(--color-text-muted) max-[1150px]:hidden"
+      >
         {totalPdfPages - currentPdfPage}
         {t('pdf.pagesLeft')}
       </span>
@@ -283,7 +291,9 @@
         gap-1.5 with tabular figures, so the eye reads one quantity and the
         number does not jitter as the percentage changes. -->
       <div class="flex items-center gap-2.5">
-        <div class="h-1.5 w-40 overflow-hidden rounded-full bg-(--color-chrome-track)">
+        <div
+          class="h-1.5 w-24 overflow-hidden rounded-full bg-(--color-chrome-track) max-lg:hidden xl:w-32 2xl:w-40"
+        >
           <div
             class="h-full rounded-full bg-linear-to-r from-(--color-brand-start) to-(--color-brand) transition-all duration-300"
             style="width: {Math.round((currentPdfPage / totalPdfPages) * 100)}%"
@@ -297,7 +307,9 @@
       </div>
     {:else}
       <div class="flex items-center gap-2.5">
-        <div class="h-1.5 w-40 overflow-hidden rounded-full bg-(--color-chrome-track)">
+        <div
+          class="h-1.5 w-24 overflow-hidden rounded-full bg-(--color-chrome-track) max-lg:hidden xl:w-32 2xl:w-40"
+        >
           <div
             data-testid="footer-progress-bar"
             class="h-full rounded-full bg-linear-to-r from-(--color-brand-start) to-(--color-brand) transition-all duration-300"
