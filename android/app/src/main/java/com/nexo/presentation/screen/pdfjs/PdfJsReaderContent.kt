@@ -357,9 +357,10 @@ fun PdfJsReaderContent(
             // viewer that is not up yet can skip it.
             .collect { pdf -> target.evaluateJavascript("window.nexoApplyView && window.nexoApplyView(${pdfViewJson(pdf)})", null) }
     }
-    val brightnessPercent by remember(viewModel) {
-        viewModel.settingsUiState.map { it.readerSettings.pdf.brightnessPercent }.distinctUntilChanged()
-    }.collectAsState(initial = viewModel.settingsUiState.value.readerSettings.pdf.brightnessPercent)
+    // Observed, never read with `.value`: lint rejects a StateFlow read inside composition
+    // (StateFlowValueCalledInComposition). The dim overlay only needs this one field.
+    val settingsState by viewModel.settingsUiState.collectAsState()
+    val brightnessPercent = settingsState.readerSettings.pdf.brightnessPercent
     Box(modifier = modifier) {
         key(webViewGeneration) {
             AndroidView(
