@@ -84,6 +84,7 @@
     "src/test/unit/domain/reader/pdfOutlineLoop.test.svelte.ts",
     "src/test/unit/domain/reader/pdfPageRaster.test.ts",
     "src/test/unit/domain/reader/pdfStreaming.test.ts",
+    "src/test/unit/domain/reader/pdfViewMemory.test.ts",
     "src/test/unit/domain/reader/safeTextLayer.test.ts",
     "src/test/unit/domain/settings/profileSession.test.ts",
     "src/test/unit/epub/cfiBridge.test.ts",

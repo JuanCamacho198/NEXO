@@ -22,6 +22,7 @@
     canScrollElementInDirection,
   } from '$lib/features/reader/viewer-pdf/pdfSelection';
   import { schedulePdfTextIndex } from '$lib/features/reader/viewer-pdf/pdfTextIndex';
+  import { createPdfViewMemory } from '$lib/features/reader/viewer-pdf/pdfViewMemory';
   import { createPdfDocumentState } from '$lib/features/reader/viewer-pdf/usePdfDocument.svelte';
   import { createPdfRenderState } from '$lib/features/reader/viewer-pdf/usePdfRender.svelte';
   import { createPdfSelectionState } from '$lib/features/reader/viewer-pdf/usePdfSelection.svelte';
@@ -163,6 +164,13 @@
     getReaderSettings: () => readerSettings,
   });
 
+  const viewMemory = createPdfViewMemory({
+    getBookId: () => bookId,
+    getContainer: () => canvasContainer,
+    getPage: () => currentPage,
+    getScale: () => scale,
+  });
+
   const isStaleNavigation = (id: number): boolean => renderState.isStaleNavigation(id);
   const isStaleLoad = (id: number): boolean => docState.isStaleLoad(id);
   void isStaleLoad;
@@ -232,6 +240,8 @@
     }
     if (!result.pdfDoc || docState.isStaleLoad(result.loadRequestId)) return;
     const targetPage = Math.min(Math.max(1, initialPage || 1), result.totalPages);
+    const view = viewMemory.begin(targetPage);
+    if (view.scale !== null) scale = zoomState.clampPdfScale(view.scale);
     const rendered = await renderState.renderPage(targetPage, {
       requestId: navRequestId,
       renderScale: scale,
@@ -243,6 +253,7 @@
     )
       return;
     currentPage = targetPage;
+    requestAnimationFrame(view.restore);
     onPageChange?.(targetPage, result.totalPages);
     lastPercent = readProgressPercent(targetPage, result.totalPages);
     sessionStartAt = new Date().toISOString();
@@ -272,6 +283,7 @@
         return false;
       }
       currentPage = targetPage;
+      viewMemory.touch();
       onPageChange?.(currentPage, docState.totalPages);
       emitSessionProgress(currentPage, docState.totalPages);
       if (options?.flash) {
@@ -344,6 +356,7 @@
         for (const span of textLayer.querySelectorAll('span')) span.style.pointerEvents = 'auto';
         if (!renderState.isStaleNavigation(navRequestId))
           restoreScrollAnchor(anchor, canvasContainer ?? null);
+        viewMemory.touch();
       } else {
         const rendered = await renderState.renderPage(currentPage, {
           requestId: navRequestId,
@@ -351,6 +364,7 @@
         });
         if (rendered && !renderState.isStaleNavigation(navRequestId))
           restoreScrollAnchor(anchor, canvasContainer ?? null);
+        viewMemory.touch();
       }
     } catch (err) {
       logger.error(
@@ -481,6 +495,7 @@
     <div
       class="reader-scroll-surface flex-1 min-h-0 overflow-auto bg-(--pdf-reader-root-bg,var(--color-background))"
       bind:this={canvasContainer}
+      onscroll={viewMemory.touch}
       style="padding: 0; --reader-scrollbar-thumb: color-mix(in srgb, {readerThemePalette.textColor} 35%, transparent);"
     >
       <div class="flex min-h-full items-center justify-center">
