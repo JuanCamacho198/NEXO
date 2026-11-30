@@ -32,6 +32,7 @@
   import { logger } from '$lib/shared/logger/Logger';
   import PdfSelectionOverlay from './PdfSelectionOverlay.svelte';
   import PdfLoadingOverlay from './PdfLoadingOverlay.svelte';
+  import PageBookmarkRibbon from '../chrome/PageBookmarkRibbon.svelte';
   import type { TocEntry } from '../chrome/ReaderTocPanel.svelte';
   import { debugState } from '$lib/shared/debug/debugState.svelte';
   import { setReaderError, clearReaderError } from '$lib/stores/readerErrorState.svelte';
@@ -47,6 +48,9 @@
     filePath: string;
     bookId?: string;
     initialPage?: number;
+    /** The page on screen has a bookmark: its ribbon hangs from this page. */
+    pageBookmarked?: boolean;
+    bookmarkLabel?: string;
     onPageChange?: (page: number, total: number) => void;
     searchTargetLocator?: string | null;
     onSessionProgress?: (event: {
@@ -103,6 +107,8 @@
     filePath,
     bookId,
     initialPage = 1,
+    pageBookmarked = false,
+    bookmarkLabel = '',
     onPageChange,
     searchTargetLocator = null,
     onSessionProgress,
@@ -504,6 +510,11 @@
           class:search-hit={flashSearchResult}
           style="isolation: isolate;"
         >
+          <!-- The ribbon hangs from this page's top edge and stays in view while
+            a tall page is scrolled. -->
+          <div class="pointer-events-none sticky top-0 z-30 h-0">
+            <PageBookmarkRibbon visible={pageBookmarked} label={bookmarkLabel} />
+          </div>
           <canvas bind:this={canvas} style="filter: {visualFilterStyle};"></canvas>
           <PdfSelectionOverlay
             {persistedHighlights}

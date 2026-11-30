@@ -1038,13 +1038,7 @@
     onToggleTextSettings={toggleTextSettings}
     onToggleFullscreen={toggleFullscreen}
   />
-  <div class="relative flex flex-1 min-h-0 items-stretch justify-center" class:p-0={isFullscreen}>
-    {#if activeReadingBook}
-      <PageBookmarkRibbon
-        visible={bookmarkHere.pageBookmark !== null}
-        label={t('reader.bookmarkOnPage')}
-      />
-    {/if}
+  <div class="flex flex-1 min-h-0 items-stretch justify-center" class:p-0={isFullscreen}>
     {#if getReaderErrorFn()}
       <p class="font-inter text-sm text-(--color-text-inverse)">{getReaderErrorFn()}</p>
     {:else if !activeReadingBook}
@@ -1077,16 +1071,24 @@
             {isFullscreen}
             tocOpen={nav.showTocPanel}
             persistedHighlights={highlightsState.persistedHighlights}
+            pageBookmarked={bookmarkHere.pageBookmark !== null}
+            bookmarkLabel={t('reader.bookmarkOnPage')}
             {t}
           />
         </div>
       </div>
     {:else if viewer.kind === 'epub'}
       <div
-        class="flex min-h-0 min-w-0 flex-1"
+        class="relative flex min-h-0 min-w-0 flex-1"
         class:px-10={!isFullscreen}
         class:py-6={!isFullscreen}
       >
+        <!-- On the card's top edge, outside its rounded clip so the fold shows. -->
+        <PageBookmarkRibbon
+          visible={bookmarkHere.pageBookmark !== null}
+          label={t('reader.bookmarkOnPage')}
+          placement={isFullscreen ? 'top-0 right-8' : 'top-6 right-18'}
+        />
         <div
           class="relative overflow-hidden bg-white flex flex-col h-full min-h-0 w-full"
           class:rounded-xl={!isFullscreen}
