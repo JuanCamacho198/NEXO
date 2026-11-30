@@ -90,6 +90,7 @@
     "src/test/unit/epub/epubComprehensiveFix.verification.test.ts",
     "src/test/unit/epub/epubFootnote.test.ts",
     "src/test/unit/epub/epubHighlightOverlay.test.ts",
+    "src/test/unit/epub/epubHighlightPlaced.test.svelte.ts",
     "src/test/unit/epub/epubImageFit.test.ts",
     "src/test/unit/epub/epubPageWheel.test.ts",
     "src/test/unit/epub/epubQuoteIframe.lockstep.test.ts",

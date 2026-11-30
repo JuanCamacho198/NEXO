@@ -714,6 +714,62 @@ describe('epubHighlightOverlay — text-anchor placement fallback', () => {
     );
   });
 
+  // A CFI or a readium: locator names the highlight's own document. Placing it
+  // here because the same words occur here painted it in the wrong chapter and
+  // rewrote its page every open (measured: 6 -> 21 -> 6 -> 21, ~186 writes per
+  // open, a page turn 4 s after opening took 5.6 s).
+  it('does not place a highlight from another chapter just because its words occur here', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { win, registry, messages } = setupOverlay();
+      win.__epubHighlightOverlay!.render(
+        [
+          {
+            id: 'cfi-elsewhere',
+            color: '#FACC15',
+            pageNumber: 6,
+            cfi: 'epubcfi(/6/14!/4/2/2,/1:0,/1:10)',
+            text: 'Contiene algo de texto para resaltar.',
+          },
+          {
+            id: 'readium-elsewhere',
+            color: '#4ADE80',
+            pageNumber: 6,
+            cfi: 'readium:OEBPS/Text/ch7.xhtml',
+            text: 'Contiene algo de texto para resaltar.',
+          },
+        ],
+        CHAPTER_HREF,
+        0,
+      );
+      expect(registry.names().length).toBe(0);
+      expect(messages.some((m) => m.type === 'epub-hl-placed')).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('places a readium highlight that names this document by its text', () => {
+    const { win, registry, messages } = setupOverlay();
+    win.__epubHighlightOverlay!.render(
+      [
+        {
+          id: 'readium-here',
+          color: '#FACC15',
+          pageNumber: 9,
+          cfi: `readium:${CHAPTER_HREF}`,
+          text: 'Contiene algo de texto para resaltar.',
+        },
+      ],
+      CHAPTER_HREF,
+      0,
+    );
+    expect(registry.names()).toEqual(['epub-hl-yellow']);
+    expect(messages).toContainEqual(
+      expect.objectContaining({ type: 'epub-hl-placed', id: 'readium-here', pageNumber: 0 }),
+    );
+  });
+
   it('still skips page-mismatched highlights whose text anchor is too short', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -813,7 +869,7 @@ describe('epubHighlightOverlay — text-anchor index is built once per render', 
             id: 'android-hl',
             color: '#FACC15',
             pageNumber: 9,
-            cfi: 'readium:OEBPS/Text/cap1.xhtml',
+            cfi: `readium:${CHAPTER_HREF}`,
             text: 'Segundo parrafo',
           },
           ...foreignTextHighlights(4),
