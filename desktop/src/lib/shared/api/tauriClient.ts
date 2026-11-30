@@ -1,4 +1,5 @@
 import { invoke } from '$lib/shared/api/invokeWrapper';
+import { toBytes } from '$lib/shared/utils/bytes';
 import { getSessionClient } from '$lib/services/supabase';
 import {
   renameDevice as renameDeviceSvc,
@@ -969,9 +970,9 @@ export const readFileRange = async (
   }
 };
 
-export const getFileBytes = async (filePath: string): Promise<number[]> => {
+export const getFileBytes = async (filePath: string): Promise<Uint8Array> => {
   try {
-    return await invoke<number[]>('getFileBytes', { filePath });
+    return toBytes(await invoke<ArrayBuffer | number[]>('getFileBytes', { filePath }));
   } catch (error) {
     return attachCommandError(error);
   }

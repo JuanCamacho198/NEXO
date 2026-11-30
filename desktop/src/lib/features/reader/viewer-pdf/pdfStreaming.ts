@@ -71,7 +71,7 @@ async function loadPdfFromFile(
 ): Promise<{ loadingTask: PDFDocumentLoadingTask; document: PDFDocumentProxy }> {
   const fileData = await libraryPort.getFileBytes(filePath);
 
-  const loadingTask = openPdfDocument(new Uint8Array(fileData));
+  const loadingTask = openPdfDocument(fileData);
 
   if (onProgress) {
     loadingTask.onProgress = (progress: { loaded: number; total: number }) => {

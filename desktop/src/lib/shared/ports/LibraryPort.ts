@@ -47,7 +47,7 @@ export interface LibraryPort {
   deleteBookCover(bookId: string): Promise<void>;
   extractEpubCover(bookId: string, filePath: string): Promise<boolean>;
   getPerBookSizes(): Promise<PerBookSize[]>;
-  getFileBytes(filePath: string): Promise<number[]>;
+  getFileBytes(filePath: string): Promise<Uint8Array>;
   saveBookFile(
     id: string,
     data: number[],

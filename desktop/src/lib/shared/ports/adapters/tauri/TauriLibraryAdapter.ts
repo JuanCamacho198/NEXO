@@ -75,7 +75,7 @@ export class TauriLibraryAdapter implements LibraryPort {
     return tauriClient.getPerBookSizes();
   }
 
-  getFileBytes(filePath: string): Promise<number[]> {
+  getFileBytes(filePath: string): Promise<Uint8Array> {
     return tauriClient.getFileBytes(filePath);
   }
 

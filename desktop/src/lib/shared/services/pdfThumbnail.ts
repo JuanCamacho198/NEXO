@@ -45,7 +45,7 @@ export const extractPdfMetadata = async (
 ): Promise<PdfMetadata> => {
   logger.debug('[PdfMetadata] Analyzing file:', { filePath }, 'import');
   const fileData = await libraryPort.getFileBytes(filePath);
-  const loadingTask = openPdfDocument(new Uint8Array(fileData));
+  const loadingTask = openPdfDocument(fileData);
 
   const pdfDoc = await loadingTask.promise;
   const numPages = pdfDoc.numPages;
