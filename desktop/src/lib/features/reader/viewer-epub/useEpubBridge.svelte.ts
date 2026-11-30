@@ -596,15 +596,13 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
         onTocReady(entries);
       }
 
-      if (debugState.enabled) {
-        invoke('index_epub_text', { bookId: deps.getBookId() }).catch((err: unknown) => {
-          handleError(err, 'reader', {
-            format: 'epub',
-            bookId: deps.getBookId(),
-            action: 'index_text',
-          });
+      invoke('index_epub_text', { bookId: deps.getBookId() }).catch((err: unknown) => {
+        handleError(err, 'reader', {
+          format: 'epub',
+          bookId: deps.getBookId(),
+          action: 'index_text',
         });
-      }
+      });
       clearReaderError();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

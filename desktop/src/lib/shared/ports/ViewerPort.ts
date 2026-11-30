@@ -23,6 +23,11 @@ export type UpdateHighlightInput = {
   pageNumber?: number;
 };
 
+export type IndexBookTextInput = {
+  bookId: string;
+  chunks: Array<{ locator: string; chunkIndex: number; textContent: string }>;
+};
+
 export interface ViewerPort {
   listHighlights(bookId?: string): Promise<HighlightDto[]>;
   saveHighlight(input: SaveHighlightInput): Promise<void>;
@@ -42,6 +47,8 @@ export interface ViewerPort {
     payload: import('$lib/shared/types').ReadingSessionInput,
   ): Promise<import('$lib/shared/types').ReadingSessionSavedDto>;
   searchBookText(payload: SearchBookTextInput): Promise<SearchBookTextResponse>;
+  hasBookTextIndex(bookId: string): Promise<boolean>;
+  indexBookText(payload: IndexBookTextInput): Promise<void>;
   upsertRemoteHighlights(rows: RemoteHighlightRow[]): Promise<UpsertRemoteSummary>;
   upsertRemoteReadingSessions(rows: RemoteReadingSessionRow[]): Promise<number>;
   getReadingStats(bookId?: string, userId?: string): Promise<ReadingStatsSummaryDto>;

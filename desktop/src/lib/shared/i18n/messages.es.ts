@@ -49,6 +49,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'search.search': 'Buscar',
   'search.searching': 'Buscando...',
   'search.locator': 'Localizador',
+  'search.pdfPage': 'Página {{page}}',
   'search.page': 'Pagina',
   'search.matches': 'coincidencias',
   'search.prev': 'Anterior',

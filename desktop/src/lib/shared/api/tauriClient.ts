@@ -931,6 +931,14 @@ export const indexBookText = async (payload: {
   }
 };
 
+export const hasBookTextIndex = async (bookId: string): Promise<boolean> => {
+  try {
+    return await invoke<boolean>('hasBookTextIndex', { bookId });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
 export const searchBookText = async (
   payload: SearchBookTextInput,
 ): Promise<SearchBookTextResponse> => {

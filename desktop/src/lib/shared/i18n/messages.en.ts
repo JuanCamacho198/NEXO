@@ -46,6 +46,7 @@ export const messagesEn = {
   'search.search': 'Search',
   'search.searching': 'Searching...',
   'search.locator': 'Locator',
+  'search.pdfPage': 'Page {{page}}',
   'search.page': 'Page',
   'search.matches': 'matches',
   'search.prev': 'Prev',

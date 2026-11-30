@@ -15,6 +15,13 @@ pub fn indexBookText(
 
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
+pub fn hasBookTextIndex(state: State<'_, AppState>, book_id: String) -> Result<bool, CommandError> {
+    let repository = lock_repository(&state)?;
+    repository.has_book_text_index(&book_id).map_err(CommandError::from)
+}
+
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
 pub fn searchBookText(
     state: State<'_, AppState>,
     payload: SearchBookTextInput,

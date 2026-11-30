@@ -1,4 +1,8 @@
-import type { ViewerPort, UpdateHighlightInput } from '$lib/shared/ports/ViewerPort';
+import type {
+  ViewerPort,
+  UpdateHighlightInput,
+  IndexBookTextInput,
+} from '$lib/shared/ports/ViewerPort';
 import type {
   BookmarkDto,
   HighlightDto,
@@ -80,6 +84,14 @@ export class TauriViewerAdapter implements ViewerPort {
 
   searchBookText(payload: SearchBookTextInput): Promise<SearchBookTextResponse> {
     return tauriClient.searchBookText(payload);
+  }
+
+  hasBookTextIndex(bookId: string): Promise<boolean> {
+    return tauriClient.hasBookTextIndex(bookId);
+  }
+
+  indexBookText(payload: IndexBookTextInput): Promise<void> {
+    return tauriClient.indexBookText(payload);
   }
 
   upsertRemoteHighlights(rows: RemoteHighlightRow[]): Promise<UpsertRemoteSummary> {

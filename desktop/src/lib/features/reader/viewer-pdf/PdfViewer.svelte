@@ -21,6 +21,7 @@
     restoreScrollAnchor,
     canScrollElementInDirection,
   } from '$lib/features/reader/viewer-pdf/pdfSelection';
+  import { schedulePdfTextIndex } from '$lib/features/reader/viewer-pdf/pdfTextIndex';
   import { createPdfDocumentState } from '$lib/features/reader/viewer-pdf/usePdfDocument.svelte';
   import { createPdfRenderState } from '$lib/features/reader/viewer-pdf/usePdfRender.svelte';
   import { createPdfSelectionState } from '$lib/features/reader/viewer-pdf/usePdfSelection.svelte';
@@ -99,6 +100,7 @@
   };
   let {
     filePath,
+    bookId,
     initialPage = 1,
     onPageChange,
     searchTargetLocator = null,
@@ -245,6 +247,8 @@
     lastPercent = readProgressPercent(targetPage, result.totalPages);
     sessionStartAt = new Date().toISOString();
     clearReaderError();
+    if (bookId)
+      schedulePdfTextIndex(result.pdfDoc, bookId, () => docState.isStaleLoad(result.loadRequestId));
   }
 
   export const navigateToPage = async (

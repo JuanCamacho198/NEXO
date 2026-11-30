@@ -217,6 +217,12 @@ pub async fn index_epub_text(
         )));
     }
 
+    // Indexing rewrites every chunk of the book; the text of an EPUB never
+    // changes once it is cached, so a book that already has an index keeps it.
+    if lock_repository(&state)?.has_book_text_index(&book_id).map_err(CommandError::from)? {
+        return Ok(());
+    }
+
     let chunks = extract_plain_texts(&cache_dir).map_err(extractor_failure)?;
     if chunks.is_empty() {
         return Ok(()); // Nothing to index

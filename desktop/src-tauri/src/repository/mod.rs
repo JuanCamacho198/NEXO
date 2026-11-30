@@ -539,6 +539,10 @@ impl LibraryRepository {
         search::index_book_text(self, payload)
     }
 
+    pub fn has_book_text_index(&self, book_id: &str) -> AppResult<bool> {
+        search::has_book_text_index(self, book_id)
+    }
+
     pub fn search_book_text(
         &self,
         payload: SearchBookTextInput,
