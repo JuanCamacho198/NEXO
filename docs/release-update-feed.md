@@ -48,8 +48,17 @@ https://github.com/<owner>/<repo>/releases/download/<tag>/latest-<platform>.json
     GitHub API asset URLs. A plain GET on an API asset URL returns asset
     metadata (`application/json`), not the binary; a plain GET on a browser
     download URL returns the binary.
-- The per-platform `latest-<platform>.json` pattern above applies to Android
-  (`latest-android.json` under the `android-v<version>` tag).
+- Android follows the same rule: the URL baked into a build (`-PupdateFeedUrl`)
+  is the versionless
+  `https://github.com/<owner>/<repo>/releases/download/android-latest/latest-android.json`,
+  a dedicated **prerelease** refreshed by
+  `scripts/release/publish-android-updater-feed.sh` after every `android-v*`
+  release. Each `android-v<version>` tag still carries its own
+  `latest-android.json` as the historical record. Builds released before the
+  fixed endpoint baked their own tag's URL, so the same script overwrites the
+  `latest-android.json` of every OLDER `android-v*` release with the newest
+  feed — the only way those installs can ever learn about an update. It never
+  moves a feed backwards (a rerun of an old tag leaves newer feeds alone).
 - Mock feed override: a build configured with a staging/mock feed URL fetches the
   mock feed instead of the production feed. Production feed infrastructure is not
   required for the check to succeed.

@@ -705,7 +705,7 @@ jobs:
             --no-daemon \
             --build-cache \
             -Dorg.gradle.vfs.watch=false \
-            -PupdateFeedUrl="https://github.com/JuanCamacho198/NEXO/releases/download/${GITHUB_REF_NAME}/latest-android.json" \
+            -PupdateFeedUrl="https://github.com/JuanCamacho198/NEXO/releases/download/android-latest/latest-android.json" \
             :app:assembleRelease \
             :app:bundleRelease
 
@@ -771,6 +771,18 @@ jobs:
               assets: [{url: $url, abi: "universal", size: $size}]}' \
             > latest-android.json
           gh release upload "${TAG}" latest-android.json --clobber
+
+      - name: Publish the stable Android update feed (android-latest)
+        # The update-check URL is frozen into every build. It must be the
+        # versionless android-latest feed (baked above), never the tag's own
+        # latest-android.json: a per-tag URL can only ever report its own
+        # version, so the build would say "up to date" forever. Builds released
+        # before this change did bake their own tag's URL, so the script also
+        # overwrites the feed file of every OLDER android-v* release and those
+        # installs learn about this one. It verifies the stable URL afterwards.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/release/publish-android-updater-feed.sh "${GITHUB_REF_NAME}" latest-android.json
 
       - name: Build and publish SHA256SUMS.txt
         # Same contract as the desktop job's checksums step, without the fan-in
