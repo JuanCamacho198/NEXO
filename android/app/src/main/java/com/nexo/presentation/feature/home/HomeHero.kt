@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -280,8 +282,13 @@ private fun HeroFrame(
                 .clipToBounds()
                 .testTag(HomeTags.HERO),
     ) {
-        AsyncHeroImage()
-        HeroFade(visibleHeight = height)
+        // The backdrop takes the frame's size and never sets it: only the copy may
+        // grow the frame. Measured with the frame, the 420dp photo stretched the
+        // 248dp populated hero and showed below the fade.
+        Box(modifier = Modifier.matchParentSize()) {
+            AsyncHeroImage()
+            HeroFade()
+        }
         Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
@@ -313,8 +320,10 @@ private fun BoxScope.AsyncHeroImage() {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(HeroPhotoHeight)
                 .align(Alignment.TopStart)
+                // Taller than a short frame on purpose: anchored at the top and clipped.
+                .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                .height(HeroPhotoHeight)
                 .graphicsLayer {
                     scaleX = scale.value
                     scaleY = scale.value
@@ -343,13 +352,12 @@ private fun BoxScope.AsyncHeroImage() {
  * fade lands on the active page colour instead of the dark-mode `bg_main`.
  */
 @Composable
-private fun BoxScope.HeroFade(visibleHeight: Dp) {
+private fun BoxScope.HeroFade() {
     val colors = nexoColors
     Box(
         modifier =
             Modifier
-                .fillMaxWidth()
-                .height(visibleHeight)
+                .fillMaxSize()
                 .align(Alignment.TopStart)
                 .background(
                     Brush.verticalGradient(
