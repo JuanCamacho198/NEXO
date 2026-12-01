@@ -732,4 +732,6 @@
     <string name="streak_sheet_day_met">%1$s: goal met</string>
     <string name="streak_sheet_day_missed">%1$s: goal not met</string>
     <string name="streak_sheet_open_statistics">See statistics</string>
+    <string name="notifications_reminder_daily">Read %1$s min today to reach your reading goal.</string>
+    <string name="notifications_reminder_streak">Your %1$s-day streak ends at midnight. Read %2$s min to keep it.</string>
 </resources>

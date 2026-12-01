@@ -137,6 +137,7 @@
     <string name="settings_manage_addons">Manage addons (beta)</string>
     <string name="settings_notifications_nudge_description">Streaks and daily goal nudges</string>
     <string name="settings_notifications_nudge_label">Reading reminders</string>
+    <string name="settings_notifications_reminder_time">Reminder time</string>
     <string name="settings_notifications_quiet_hours_description">Silence alerts during a schedule</string>
     <string name="settings_notifications_quiet_hours_end">End</string>
     <string name="settings_notifications_quiet_hours_label">Quiet hours</string>

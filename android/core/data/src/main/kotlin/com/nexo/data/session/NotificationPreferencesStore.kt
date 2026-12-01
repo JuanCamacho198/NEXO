@@ -22,6 +22,8 @@ import org.json.JSONObject
 class NotificationPreferencesStore(
     context: Context,
     private val activeUser: ActiveUserProvider,
+    /** Told after every save, e.g. so the reading reminder follows a new time. */
+    private val onSaved: (NotificationPreferences) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
 
@@ -43,6 +45,7 @@ class NotificationPreferencesStore(
             JSONObject().apply {
                 put("system", preferences.system)
                 put("nudge", preferences.nudge)
+                put("reminderTime", preferences.reminderTime)
                 put(
                     "quietHours",
                     JSONObject().apply {
@@ -53,6 +56,7 @@ class NotificationPreferencesStore(
                 )
             }
         prefs.edit().putString(KEY_PREFERENCES, json.toString()).apply()
+        onSaved(preferences)
     }
 
     /** True when quiet hours are enabled and [nowMs] falls inside the schedule. */

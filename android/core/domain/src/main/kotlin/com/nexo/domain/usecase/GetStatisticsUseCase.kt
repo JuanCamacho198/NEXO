@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import java.time.Instant
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -100,17 +99,12 @@ class GetStatisticsUseCase(
      * when its minutes reach the daily goal, and a run that ends yesterday is still
      * alive today. [dailyActivity] is keyed by the canonical reading-day key.
      */
-    private fun accountStreak(dailyActivity: List<DailyReadingActivity>): ReadingStreak {
-        val minutesByDay =
-            dailyActivity
-                .groupBy { Instant.ofEpochMilli(it.dateEpochMillis).atZone(ZoneOffset.UTC).toLocalDate() }
-                .mapValues { (_, days) -> days.sumOf { it.minutesRead } }
-        return ReadingStreakRule.compute(
-            minutesByDay = minutesByDay,
+    private fun accountStreak(dailyActivity: List<DailyReadingActivity>): ReadingStreak =
+        ReadingStreakRule.fromDailyActivity(
+            dailyActivity = dailyActivity,
             goalMinutes = dailyGoalProvider(),
             today = ReadingDay.readingDay(Instant.now(), zoneId),
         )
-    }
 
     private fun lastSevenDaysActivity(
         dailyActivity: List<DailyReadingActivity>,

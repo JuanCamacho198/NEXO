@@ -1,6 +1,9 @@
 package com.nexo.domain.streak
 
+import com.nexo.domain.model.DailyReadingActivity
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 /** Where the reader stands today. */
 enum class StreakStatus {
@@ -45,6 +48,25 @@ data class ReadingStreak(
  * `packages/streak-fixtures/CONTRACT.md`. Both clients run the same fixture.
  */
 object ReadingStreakRule {
+    /**
+     * [compute] over stored daily activity, whose keys are canonical reading-day
+     * keys (00:00 UTC of the local day). Every caller that holds daily activity
+     * goes through here, so the screens and the reminder count the same way.
+     */
+    fun fromDailyActivity(
+        dailyActivity: List<DailyReadingActivity>,
+        goalMinutes: Int,
+        today: LocalDate,
+    ): ReadingStreak =
+        compute(
+            minutesByDay =
+                dailyActivity
+                    .groupBy { Instant.ofEpochMilli(it.dateEpochMillis).atZone(ZoneOffset.UTC).toLocalDate() }
+                    .mapValues { (_, days) -> days.sumOf { it.minutesRead } },
+            goalMinutes = goalMinutes,
+            today = today,
+        )
+
     /**
      * @param minutesByDay Minutes read per reading day, already summed over every
      *   device of the account.

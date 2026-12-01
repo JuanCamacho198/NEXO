@@ -733,4 +733,6 @@
     <string name="streak_sheet_day_met">%1$s: meta cumplida</string>
     <string name="streak_sheet_day_missed">%1$s: meta sin cumplir</string>
     <string name="streak_sheet_open_statistics">Ver estadísticas</string>
+    <string name="notifications_reminder_daily">Lee %1$s min hoy para cumplir tu meta de lectura.</string>
+    <string name="notifications_reminder_streak">Tu racha de %1$s días termina a medianoche. Lee %2$s min para mantenerla.</string>
 </resources>

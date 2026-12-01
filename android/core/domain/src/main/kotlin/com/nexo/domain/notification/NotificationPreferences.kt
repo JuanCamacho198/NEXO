@@ -9,11 +9,15 @@ data class QuietHoursSchedule(
     val end: String,
 )
 
-/** Per-category switches plus quiet hours. */
+/**
+ * Per-category switches plus quiet hours, and the local `HH:MM` at which the
+ * daily reading reminder goes out (only while [nudge] is on).
+ */
 data class NotificationPreferences(
     val system: Boolean,
     val nudge: Boolean,
     val quietHours: QuietHoursSchedule,
+    val reminderTime: String = DEFAULT_REMINDER_TIME,
 ) {
     companion object {
         val DEFAULT =
@@ -22,6 +26,8 @@ data class NotificationPreferences(
                 nudge = true,
                 quietHours = QuietHoursSchedule(enabled = false, start = "22:00", end = "07:00"),
             )
+
+        const val DEFAULT_REMINDER_TIME = "20:00"
     }
 }
 
@@ -94,5 +100,6 @@ fun parseNotificationPreferences(raw: Map<String, Any?>?): NotificationPreferenc
                 start = stringAt(quiet, "start", defaults.quietHours.start),
                 end = stringAt(quiet, "end", defaults.quietHours.end),
             ),
+        reminderTime = stringAt(raw, "reminderTime", defaults.reminderTime),
     )
 }

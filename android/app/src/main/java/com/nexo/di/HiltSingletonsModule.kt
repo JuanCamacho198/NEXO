@@ -33,6 +33,7 @@ import com.nexo.presentation.navigation.InstallDeepLinkController
 import com.nexo.presentation.notification.AndroidOsNotifier
 import com.nexo.presentation.notification.NotificationToastBus
 import com.nexo.presentation.notification.ProcessLifecycleAppForegroundSignal
+import com.nexo.presentation.notification.ReadingReminderScheduler
 import com.nexo.presentation.notification.UiEventToastSink
 import com.nexo.presentation.util.AndroidStringResolver
 import com.nexo.presentation.util.StringResolver
@@ -144,7 +145,20 @@ object HiltSingletonsModule {
     fun provideNotificationPreferencesStore(
         @ApplicationContext context: Context,
         activeUserProvider: ActiveUserProvider,
-    ): NotificationPreferencesStore = NotificationPreferencesStore(context, activeUserProvider)
+        reminderScheduler: ReadingReminderScheduler,
+    ): NotificationPreferencesStore =
+        NotificationPreferencesStore(
+            context = context,
+            activeUser = activeUserProvider,
+            // A new reminder time (or switching reminders back on) moves the queued run.
+            onSaved = { preferences -> reminderScheduler.schedule(preferences.reminderTime) },
+        )
+
+    @Provides
+    @Singleton
+    fun provideReadingReminderScheduler(
+        @ApplicationContext context: Context,
+    ): ReadingReminderScheduler = ReadingReminderScheduler(context)
 
     @Provides
     @Singleton

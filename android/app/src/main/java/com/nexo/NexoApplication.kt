@@ -95,6 +95,9 @@ class NexoApplication :
     lateinit var retentionPruneScheduler: WorkManagerRetentionPruneScheduler
 
     @Inject
+    lateinit var readingReminderScheduler: com.nexo.presentation.notification.ReadingReminderScheduler
+
+    @Inject
     lateinit var bookDao: BookDao
 
     override val workManagerConfiguration: Configuration
@@ -226,6 +229,17 @@ class NexoApplication :
         // Application.onCreate never blocks on WorkManager.
         supabaseWarmupScope.launch {
             runCatching { retentionPruneScheduler.schedule() }
+        }
+
+        // Daily reading reminder. KEEP: a run already queued at the reader's own
+        // time must survive a launch; the default time only seeds a first run.
+        supabaseWarmupScope.launch {
+            runCatching {
+                readingReminderScheduler.schedule(
+                    com.nexo.domain.notification.NotificationPreferences.DEFAULT_REMINDER_TIME,
+                    androidx.work.ExistingWorkPolicy.KEEP,
+                )
+            }
         }
     }
 

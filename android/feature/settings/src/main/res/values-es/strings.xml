@@ -158,6 +158,7 @@
     <string name="settings_manage_addons">Gestionar addons (beta)</string>
     <string name="settings_notifications_nudge_description">Rachas y avisos de meta diaria</string>
     <string name="settings_notifications_nudge_label">Recordatorios de lectura</string>
+    <string name="settings_notifications_reminder_time">Hora del recordatorio</string>
     <string name="settings_notifications_quiet_hours_description">Silenciar avisos durante un horario</string>
     <string name="settings_notifications_quiet_hours_end">Fin</string>
     <string name="settings_notifications_quiet_hours_label">Horas de silencio</string>

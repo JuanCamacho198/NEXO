@@ -81,6 +81,23 @@ fun SettingsNotificationsScreen(
                 checked = preferences.nudge,
                 onCheckedChange = { update(preferences.copy(nudge = it)) },
             )
+            // The daily reminder's time unfolds under the switch that turns it on.
+            AnimatedVisibility(
+                visible = preferences.nudge,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column {
+                    NexoSettingsDivider()
+                    Box(modifier = Modifier.padding(start = 62.dp, end = 14.dp, top = 8.dp, bottom = 14.dp)) {
+                        TimeField(
+                            label = stringResource(R.string.settings_notifications_reminder_time),
+                            value = preferences.reminderTime,
+                            onValueChange = { time -> update(preferences.copy(reminderTime = time)) },
+                        )
+                    }
+                }
+            }
             NexoSettingsDivider()
             NexoSettingsSwitchRow(
                 label = stringResource(R.string.settings_notifications_quiet_hours_label),
