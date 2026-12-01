@@ -461,8 +461,8 @@ class DiscoverViewModelTest {
     fun constructorSurfaceTakesCatalogProviderAndConnectivityPorts() {
         val ctor =
             DiscoverViewModel::class.java.constructors
-                .firstOrNull { it.parameterTypes.size == 11 }
-        assertTrue("expected an 11-arg constructor", ctor != null)
+                .firstOrNull { it.parameterTypes.size == 12 }
+        assertTrue("expected a 12-arg constructor", ctor != null)
         assertEquals(CatalogProvider::class.java, ctor!!.parameterTypes[0])
         assertEquals(ConnectivityObserver::class.java, ctor.parameterTypes[1])
         assertEquals(CoroutineDispatcher::class.java, ctor.parameterTypes[2])
@@ -476,6 +476,8 @@ class DiscoverViewModelTest {
         assertEquals(kotlin.jvm.functions.Function1::class.java, ctor.parameterTypes[8])
         assertEquals(kotlin.jvm.functions.Function2::class.java, ctor.parameterTypes[9])
         assertEquals(kotlin.jvm.functions.Function3::class.java, ctor.parameterTypes[10])
+        // Rails only show books whose cover loaded.
+        assertEquals(RailCoverProbe::class.java, ctor.parameterTypes[11])
     }
 
     /**
@@ -734,6 +736,88 @@ class DiscoverViewModelTest {
             assertEquals(terms, provider.topicCalls)
             assertTrue(provider.searchSourceCalls.none { it.first == BUILTIN_GUTENDEX })
             assertEquals(listOf(BUILTIN_STANDARD_EBOOKS to ""), provider.searchSourceCalls.filter { it.first == BUILTIN_STANDARD_EBOOKS })
+        }
+
+    /** Rail page for [term] where [loaded] covers load and [broken] ones fail. */
+    private fun coverProbePage(
+        loaded: Int,
+        broken: Int,
+        coverless: Int = 0,
+    ) = PagedResult(
+        List(loaded) { railBook("gutendex:ok$it", BUILTIN_GUTENDEX, "Ok $it", "https://covers.example/ok$it.jpg") } +
+            List(broken) { railBook("gutendex:broken$it", BUILTIN_GUTENDEX, "Broken $it", "https://covers.example/broken$it.jpg") } +
+            List(coverless) { railBook("gutendex:none$it", BUILTIN_GUTENDEX, "None $it", null) },
+        null,
+        loaded + broken + coverless,
+    )
+
+    private val okCoversOnly = RailCoverProbe { url -> "/ok" in url }
+
+    @Test
+    fun railsShowOnlyBooksWhoseCoverActuallyLoaded() =
+        runTest {
+            val term = todayTerms().first()
+            val provider =
+                FakeRailProvider(
+                    resultsFor = { query -> if (query == term) coverProbePage(loaded = 5, broken = 2, coverless = 1) else PagedResult(emptyList(), null, 0) },
+                    searchResults = coverProbePage(loaded = 0, broken = 1, coverless = 1),
+                )
+            val vm = DiscoverViewModel(provider, railCoverProbe = okCoversOnly)
+            advanceUntilIdle()
+
+            val shelf =
+                vm.uiState.value.rails
+                    .first() as DiscoverRailState.Loaded
+            assertEquals((0 until 5).map { "gutendex:ok$it" }, shelf.books.map { it.id })
+
+            // Search is not a shelf: it keeps every match, cover or not.
+            vm.onQueryChange("anything")
+            vm.searchFirstPage()
+            assertEquals(
+                listOf("gutendex:broken0", "gutendex:none0"),
+                vm.uiState.value.books
+                    .map { it.id },
+            )
+        }
+
+    @Test
+    fun railWithFewerThanFourLoadedCoversIsHidden() =
+        runTest {
+            val term = todayTerms().first()
+            val provider =
+                FakeRailProvider(
+                    resultsFor = { query -> if (query == term) coverProbePage(loaded = 3, broken = 6) else PagedResult(emptyList(), null, 0) },
+                )
+            val vm = DiscoverViewModel(provider, railCoverProbe = okCoversOnly)
+            advanceUntilIdle()
+
+            assertEquals(
+                DiscoverRailState.Hidden,
+                vm.uiState.value.rails
+                    .first(),
+            )
+        }
+
+    @Test
+    fun coverThatNeverAnswersCountsAsMissingInsteadOfHoldingTheRail() =
+        runTest {
+            val term = todayTerms().first()
+            val provider =
+                FakeRailProvider(
+                    resultsFor = { query -> if (query == term) coverProbePage(loaded = 4, broken = 1) else PagedResult(emptyList(), null, 0) },
+                )
+            val hangsOnBroken =
+                RailCoverProbe { url ->
+                    if ("/broken" in url) awaitCancellation()
+                    true
+                }
+            val vm = DiscoverViewModel(provider, railCoverProbe = hangsOnBroken)
+            advanceUntilIdle()
+
+            val shelf =
+                vm.uiState.value.rails
+                    .first() as DiscoverRailState.Loaded
+            assertEquals((0 until 4).map { "gutendex:ok$it" }, shelf.books.map { it.id })
         }
 
     @Test

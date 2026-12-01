@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 
 /** Immutable UI state exposed by [DiscoverViewModel]. */
@@ -217,6 +218,12 @@ class DiscoverViewModel(
      * uninstalled addon) resolves to [AddonReadState.Empty].
      */
     private val addonResolve: (suspend (addonId: String, book: CatalogBook) -> LegalAccess)? = null,
+    /**
+     * Checks that a featured shelf's covers really load, so a shelf only shows
+     * books with a cover. Production passes [CoilRailCoverProbe]; null keeps
+     * every book, which is what the tests that are not about covers rely on.
+     */
+    private val railCoverProbe: RailCoverProbe? = null,
 ) : ViewModel() {
     private val initialOnline = connectivityObserver.current()
 
@@ -943,10 +950,11 @@ class DiscoverViewModel(
      * "you are offline". Only a thrown transport/upstream failure reaches the
      * [DiscoverRailState.Error] branch below.
      *
-     * Coverless books are KEPT: the rail card degrades to a text card (title and
-     * author on a theme surface) instead of an empty frame. Only a genuinely
-     * empty page hides the shelf, so an all-coverless rail still has content.
-     * This is rail-only on purpose: search keeps showing every match.
+     * A shelf shows only books whose cover actually loaded (see
+     * [withLoadedCovers]); one left with fewer than [MIN_RAIL_COVERS] is
+     * [DiscoverRailState.Hidden], so a cover host outage hides its shelves
+     * instead of filling them with text cards. This is rail-only on purpose:
+     * search keeps showing every match.
      */
     private suspend fun loadRail(spec: RailSpec): DiscoverRailState =
         try {
@@ -959,19 +967,28 @@ class DiscoverViewModel(
                     is RailSpec.StandardEbooks ->
                         catalogProvider.searchSource(BUILTIN_STANDARD_EBOOKS, STANDARD_EBOOKS_RAIL_TERM, page = 1)
                 }
+            val books = withLoadedCovers(result.results)
             if (result.results.isEmpty()) {
                 // An empty page is not an error: say so, and say which rail and
                 // which upstream term produced it. Without this a hidden shelf is
                 // indistinguishable from a swallowed exception.
                 CatalogRailLog.hidden(spec.railLogId, spec.railLogSource, spec.railLogTerm, "empty page")
                 DiscoverRailState.Hidden
+            } else if (books.size < MIN_RAIL_COVERS && railCoverProbe != null) {
+                CatalogRailLog.hidden(
+                    spec.railLogId,
+                    spec.railLogSource,
+                    spec.railLogTerm,
+                    "${books.size} of ${result.results.size} covers loaded",
+                )
+                DiscoverRailState.Hidden
             } else {
-                CatalogRailLog.loaded(spec.railLogId, spec.railLogSource, spec.railLogTerm, result.results.size)
+                CatalogRailLog.loaded(spec.railLogId, spec.railLogSource, spec.railLogTerm, books.size)
                 DiscoverRailState.Loaded(
                     sectionTitleRes = spec.sectionTitleRes,
                     sort = spec.sort?.name,
                     sourceId = spec.sourceId,
-                    books = result.results,
+                    books = books,
                     totalCount = result.totalCount,
                     topicTerm = spec.topicTerm,
                 )
@@ -987,6 +1004,30 @@ class DiscoverViewModel(
             )
             DiscoverRailState.Error(codeOf(err), spec.sourceId ?: BUILTIN_GUTENDEX)
         }
+
+    /**
+     * The first [RAIL_COVER_PROBE_LIMIT] books whose cover loaded, in upstream
+     * order. Every cover is checked in parallel and one that has not answered
+     * within [RAIL_COVER_PROBE_TIMEOUT_MS] counts as missing, so a slow cover
+     * host delays a shelf by that much at most. Without a probe every book is
+     * kept.
+     */
+    private suspend fun withLoadedCovers(books: List<CatalogBook>): List<CatalogBook> {
+        val probe = railCoverProbe ?: return books
+        val candidates = books.take(RAIL_COVER_PROBE_LIMIT)
+        val loaded =
+            coroutineScope {
+                candidates
+                    .map { book ->
+                        async {
+                            val url = book.coverUrl
+                            !url.isNullOrBlank() &&
+                                withTimeoutOrNull(RAIL_COVER_PROBE_TIMEOUT_MS) { probe.loads(url) } == true
+                        }
+                    }.awaitAll()
+            }
+        return candidates.filterIndexed { index, _ -> loaded[index] }
+    }
 
     /**
      * Per-addon rail: `searchSource(sourceId, ADDON_RAIL_TERM, 1)`. Empty,
@@ -1133,6 +1174,15 @@ class DiscoverViewModel(
          */
         private const val STANDARD_EBOOKS_RAIL_TERM = ""
 
+        /** A featured shelf with fewer loaded covers than this is hidden. */
+        private const val MIN_RAIL_COVERS = 4
+
+        /** Covers checked per shelf; Gutendex pages hold 32, more than a shelf needs. */
+        private const val RAIL_COVER_PROBE_LIMIT = 20
+
+        /** Longest a single cover may take before it counts as missing. */
+        private const val RAIL_COVER_PROBE_TIMEOUT_MS = 4_000L
+
         /** The closed rotation terms; only a member may ever reach `?topic=`. */
         private val TOPIC_ROTATION_TERMS: Set<String> = TOPIC_ROTATION.map { it.term }.toSet()
 
@@ -1170,6 +1220,7 @@ class DiscoverViewModelFactory(
     private val addonConsent: (String) -> Boolean = { true },
     private val onAddonConsentChange: (String, Boolean) -> Unit = { _, _ -> },
     private val addonResolve: (suspend (String, CatalogBook) -> LegalAccess)? = null,
+    private val railCoverProbe: RailCoverProbe? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1186,6 +1237,7 @@ class DiscoverViewModelFactory(
                 addonConsent = addonConsent,
                 onAddonConsentChange = onAddonConsentChange,
                 addonResolve = addonResolve,
+                railCoverProbe = railCoverProbe,
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

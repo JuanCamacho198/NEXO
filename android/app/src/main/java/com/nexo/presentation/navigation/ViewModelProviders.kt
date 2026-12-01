@@ -41,6 +41,7 @@ import com.nexo.presentation.util.AndroidStringResolver
 import com.nexo.presentation.viewmodel.AddonSettingsViewModel
 import com.nexo.presentation.viewmodel.AuthViewModel
 import com.nexo.presentation.viewmodel.BookDetailViewModel
+import com.nexo.presentation.viewmodel.CoilRailCoverProbe
 import com.nexo.presentation.viewmodel.DictionaryViewModel
 import com.nexo.presentation.viewmodel.DiscoverViewModel
 import com.nexo.presentation.viewmodel.DiscoverViewModelFactory
@@ -169,6 +170,7 @@ internal fun rememberNavHostViewModels(
                         }
                     },
                     addonResolve = { addonId, book -> addonAccessResolver.resolve(addonId, book) },
+                    railCoverProbe = CoilRailCoverProbe(application),
                 ),
         )
 
