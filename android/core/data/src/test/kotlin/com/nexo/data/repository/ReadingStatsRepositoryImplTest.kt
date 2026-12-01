@@ -8,6 +8,8 @@ import com.nexo.data.local.entity.ReadingStatsEntity
 import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOutboxEntity
 import com.nexo.data.local.model.DailyReadingMinutes
+import com.nexo.data.local.model.SessionDayRow
+import com.nexo.data.sync.SessionDay
 import com.nexo.domain.model.DailyReadingActivity
 import com.nexo.domain.repository.ReadingStatsData
 import com.nexo.domain.sync.OutboxDrainScheduler
@@ -26,6 +28,23 @@ import java.time.ZoneId
  * `getDailyActivity()` path (R5) and the book_stats → ReadingStatsData mapping.
  */
 class ReadingStatsRepositoryImplTest {
+    @Test
+    fun getDailyActivity_withTheCloud_sumsEveryDeviceOfTheAccount() =
+        runBlocking {
+            val day = 86_400_000L
+            val dao = FakeReadingSessionDao().apply { sessionDaysResult = listOf(SessionDayRow("phone-1", day, 10)) }
+            val repository =
+                ReadingStatsRepositoryImpl(
+                    readingStatsDao = FakeReadingStatsDao(),
+                    readingSessionDao = dao,
+                    zoneId = ZoneId.of("UTC"),
+                    remoteSessionDays = { listOf(SessionDay("phone-1", day, 10), SessionDay("desktop-1", day, 15)) },
+                )
+
+            assertEquals(listOf(DailyReadingActivity(dateEpochMillis = day, minutesRead = 25)), repository.getDailyActivity(TEST_USER_ID))
+            assertEquals(TEST_USER_ID, dao.lastUserId)
+        }
+
     @Test
     fun getDailyActivity_aggregatesSessionsByDateFromSuspendDao() =
         runBlocking {
@@ -337,6 +356,13 @@ class ReadingStatsRepositoryImplTest {
         override suspend fun getDailyMinutesForUser(userId: String): List<DailyReadingMinutes> {
             lastUserId = userId
             return getDailyMinutesForUserResult
+        }
+
+        var sessionDaysResult: List<SessionDayRow> = emptyList()
+
+        override suspend fun getSessionDaysForUser(userId: String): List<SessionDayRow> {
+            lastUserId = userId
+            return sessionDaysResult
         }
     }
 

@@ -8,6 +8,9 @@ import com.nexo.data.local.entity.ReadingStatsEntity
 import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOperation
 import com.nexo.data.local.entity.SyncOutboxEntity
+import com.nexo.data.sync.RemoteSessionDays
+import com.nexo.data.sync.SessionDay
+import com.nexo.data.sync.mergeSessionDays
 import com.nexo.domain.model.DailyReadingActivity
 import com.nexo.domain.model.ReadingDay
 import com.nexo.domain.model.readingSessionId
@@ -38,6 +41,11 @@ class ReadingStatsRepositoryImpl(
      * can fall back to a device default.
      */
     private val zoneId: ZoneId,
+    /**
+     * The account's sessions in the cloud. When set, daily activity (and with it
+     * the streak) sums every device of the account; null keeps it local-only.
+     */
+    private val remoteSessionDays: RemoteSessionDays? = null,
 ) : ReadingStatsRepository {
     override fun observeStats(
         bookId: String,
@@ -68,10 +76,20 @@ class ReadingStatsRepositoryImpl(
             }
         }
 
-    override suspend fun getDailyActivity(userId: String?): List<DailyReadingActivity> =
-        readingSessionDao.getDailyMinutesForUser(userId.orEmpty()).map {
-            DailyReadingActivity(dateEpochMillis = it.dateEpochMillis, minutesRead = it.totalMinutes)
+    override suspend fun getDailyActivity(userId: String?): List<DailyReadingActivity> {
+        val owner = userId.orEmpty()
+        val remote = remoteSessionDays
+        if (remote == null || owner.isBlank()) {
+            return readingSessionDao.getDailyMinutesForUser(owner).map {
+                DailyReadingActivity(dateEpochMillis = it.dateEpochMillis, minutesRead = it.totalMinutes)
+            }
         }
+        val local =
+            readingSessionDao.getSessionDaysForUser(owner).map {
+                SessionDay(id = it.id, dayKey = it.dateEpochMillis, minutes = it.durationMinutes)
+            }
+        return mergeSessionDays(local, remote.fetch(owner))
+    }
 
     override suspend fun updateReadingTime(
         bookId: String,

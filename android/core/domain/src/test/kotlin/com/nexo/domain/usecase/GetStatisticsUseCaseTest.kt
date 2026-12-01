@@ -7,6 +7,7 @@ import com.nexo.domain.model.Statistics
 import com.nexo.domain.repository.HomeRepository
 import com.nexo.domain.repository.ReadingStatsData
 import com.nexo.domain.repository.ReadingStatsRepository
+import com.nexo.domain.streak.StreakStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -188,44 +189,48 @@ class GetStatisticsUseCaseTest {
             )
         }
 
-    // ── Streak (REQ-streak-widget-3, SCEN-streak-1/2/3) ──
+    // ── Streak: account rule, packages/streak-fixtures/CONTRACT.md ──
+
+    private fun streakUseCase(
+        activity: List<DailyReadingActivity>,
+        goal: Int = 10,
+    ) = GetStatisticsUseCase(
+        FakeReadingStatsRepository().apply { dailyActivity = activity },
+        FakeHomeRepository(),
+        dailyGoalProvider = { goal },
+        zoneId = zoneId,
+    )
 
     @Test
-    fun streak_fiveConsecutiveDaysIncludingToday_isFive() =
+    fun streak_fiveConsecutiveDaysIncludingToday_isFiveAndDone() =
         runBlocking {
-            val activity =
-                (0L..4L).map { dayOffset ->
-                    DailyReadingActivity(dateEpochMillis = daysAgo(dayOffset), minutesRead = 10)
-                }
-            val statsRepo = FakeReadingStatsRepository().apply { dailyActivity = activity }
-            val useCase = GetStatisticsUseCase(statsRepo, FakeHomeRepository(), zoneId = zoneId)
+            val activity = (0L..4L).map { DailyReadingActivity(dateEpochMillis = daysAgo(it), minutesRead = 10) }
 
-            val stats = useCase().first()
+            val stats = streakUseCase(activity).invoke().first()
 
             assertEquals(5, stats.currentStreak)
+            assertEquals(StreakStatus.DONE_TODAY, stats.streak.status)
         }
 
     @Test
-    fun streak_yesterdayOnly_isZeroBecauseTodayAnchored() =
+    fun streak_notReadYetToday_keepsTheRunThroughYesterdayAtRisk() =
         runBlocking {
-            // Sessions yesterday but NONE today → streak must be 0 (SCEN-streak-2).
             val activity =
                 listOf(
                     DailyReadingActivity(dateEpochMillis = daysAgo(1), minutesRead = 10),
                     DailyReadingActivity(dateEpochMillis = daysAgo(2), minutesRead = 10),
                 )
-            val statsRepo = FakeReadingStatsRepository().apply { dailyActivity = activity }
-            val useCase = GetStatisticsUseCase(statsRepo, FakeHomeRepository(), zoneId = zoneId)
 
-            val stats = useCase().first()
+            val stats = streakUseCase(activity).invoke().first()
 
-            assertEquals(0, stats.currentStreak)
+            assertEquals(2, stats.currentStreak)
+            assertEquals(StreakStatus.AT_RISK, stats.streak.status)
         }
 
     @Test
     fun streak_gapThenToday_isOne() =
         runBlocking {
-            // 3-day streak, a gap day, then reading today → streak = 1 (SCEN-streak-3).
+            // 3-day run, a missed day, then reading today → 1.
             val activity =
                 listOf(
                     DailyReadingActivity(dateEpochMillis = todayStart, minutesRead = 10),
@@ -233,12 +238,23 @@ class GetStatisticsUseCaseTest {
                     DailyReadingActivity(dateEpochMillis = daysAgo(3), minutesRead = 10),
                     DailyReadingActivity(dateEpochMillis = daysAgo(4), minutesRead = 10),
                 )
-            val statsRepo = FakeReadingStatsRepository().apply { dailyActivity = activity }
-            val useCase = GetStatisticsUseCase(statsRepo, FakeHomeRepository(), zoneId = zoneId)
 
-            val stats = useCase().first()
+            val stats = streakUseCase(activity).invoke().first()
 
             assertEquals(1, stats.currentStreak)
+            assertEquals(3, stats.streak.best)
+        }
+
+    @Test
+    fun streak_daysBelowTheGoalDoNotCount() =
+        runBlocking {
+            val activity = (0L..2L).map { DailyReadingActivity(dateEpochMillis = daysAgo(it), minutesRead = 9) }
+
+            val stats = streakUseCase(activity, goal = 10).invoke().first()
+
+            assertEquals(0, stats.currentStreak)
+            assertEquals(StreakStatus.NONE, stats.streak.status)
+            assertEquals(1, stats.streak.minutesLeftToday)
         }
 
     @Test

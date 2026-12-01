@@ -18,6 +18,7 @@ import com.nexo.data.local.entity.ReadingSessionEntity
 import com.nexo.data.local.entity.ReadingStatsEntity
 import com.nexo.data.local.entity.SyncOutboxEntity
 import com.nexo.data.local.model.DailyReadingMinutes
+import com.nexo.data.local.model.SessionDayRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -300,6 +301,11 @@ open class FakeReadingSessionDao : ReadingSessionDao {
     }
 
     override suspend fun count(userId: String): Int = rows.values.count { it.userId == userId }
+
+    override suspend fun getSessionDaysForUser(userId: String): List<SessionDayRow> =
+        rows.values
+            .filter { it.userId == userId }
+            .map { SessionDayRow(id = it.id, dateEpochMillis = it.date, durationMinutes = it.durationMinutes) }
 
     override suspend fun getDailyMinutes(userId: String): List<DailyReadingMinutes> =
         rows.values

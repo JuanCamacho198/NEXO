@@ -2,6 +2,7 @@ package com.nexo.data.remote.supabase
 
 import io.github.jan.supabase.annotations.SupabaseExperimental
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.realtime.PostgresAction
@@ -393,6 +394,22 @@ class SupabaseProgressDataSource {
     }
 
     /**
+     * The account's sessions since [sinceDay], every device's included, reduced
+     * to id, reading day and minutes: what an account streak needs.
+     */
+    suspend fun listSessionDays(
+        userId: String,
+        sinceDay: String,
+    ): List<SessionDayRemoteRow> =
+        postgrest["reading_sessions"]
+            .select(Columns.list("id", "date", "duration_minutes")) {
+                filter {
+                    eq("user_id", userId)
+                    gte("date", sinceDay)
+                }
+            }.decodeList<SessionDayRemoteRow>()
+
+    /**
      * Subscribe to realtime reading_session changes for a given [userId].
      * Single supervisor channel `sessions:uid`.
      */
@@ -520,6 +537,16 @@ data class TagRow(
  * Represents a row in the `reading_sessions` Supabase table
  * (REQ-reading-sessions-sync-5). Field names mirror the remote DDL exactly.
  */
+
+/** A `reading_sessions` row reduced to id, reading day and minutes. */
+@Serializable
+data class SessionDayRemoteRow(
+    val id: String,
+    val date: String,
+    @SerialName("duration_minutes")
+    val durationMinutes: Int,
+)
+
 @Serializable
 data class ReadingSessionRow(
     val id: String,

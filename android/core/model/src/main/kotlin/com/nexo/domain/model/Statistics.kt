@@ -1,5 +1,7 @@
 package com.nexo.domain.model
 
+import com.nexo.domain.streak.ReadingStreak
+
 /**
  * Reading activity for a single day.
  */
@@ -18,6 +20,8 @@ data class DailyReadingActivity(
 data class Statistics(
     val totalMinutesRead: Long = 0L,
     val currentStreak: Int = 0,
+    /** The account streak behind [currentStreak]: its status, best run and today's minutes. */
+    val streak: ReadingStreak = ReadingStreak.NONE,
     val booksRead: Int = 0,
     val weeklyActivity: List<DailyReadingActivity> = emptyList(),
     val goalProgress: Float = 0f,

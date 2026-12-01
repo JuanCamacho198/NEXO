@@ -5,12 +5,16 @@ import com.nexo.domain.model.ReadingDay
 import com.nexo.domain.model.Statistics
 import com.nexo.domain.repository.HomeRepository
 import com.nexo.domain.repository.ReadingStatsRepository
+import com.nexo.domain.streak.ReadingStreak
+import com.nexo.domain.streak.ReadingStreakRule
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -70,9 +74,11 @@ class GetStatisticsUseCase(
                     .sumOf { it.minutesRead }
                     .toLong()
 
+            val streak = accountStreak(dailyActivity)
             Statistics(
                 totalMinutesRead = totalMinutes,
-                currentStreak = calculateStreak(dailyActivity, todayStart),
+                currentStreak = streak.days,
+                streak = streak,
                 booksRead = bookStats.count { it.totalMinutesRead >= BOOKS_READ_MINUTES },
                 weeklyActivity = lastSevenDaysActivity(dailyActivity, todayStart),
                 goalProgress =
@@ -90,32 +96,20 @@ class GetStatisticsUseCase(
         }
 
     /**
-     * Today-anchored streak: counts consecutive days with recorded reading
-     * sessions ending today. With no session today the streak is 0
-     * (REQ-streak-widget-3, SCEN-streak-2).
+     * The account streak (see `packages/streak-fixtures/CONTRACT.md`): a day counts
+     * when its minutes reach the daily goal, and a run that ends yesterday is still
+     * alive today. [dailyActivity] is keyed by the canonical reading-day key.
      */
-    private fun calculateStreak(
-        dailyActivity: List<DailyReadingActivity>,
-        todayStart: Long,
-    ): Int {
-        val activeDates =
+    private fun accountStreak(dailyActivity: List<DailyReadingActivity>): ReadingStreak {
+        val minutesByDay =
             dailyActivity
-                .filter { it.minutesRead > 0 }
-                .map { it.dateEpochMillis }
-                .toSortedSet()
-
-        if (activeDates.isEmpty()) return 0
-        if (!activeDates.contains(todayStart)) return 0
-
-        var currentDate = todayStart
-        var streak = 0
-
-        while (activeDates.contains(currentDate)) {
-            streak++
-            currentDate -= TimeUnit.DAYS.toMillis(1)
-        }
-
-        return streak
+                .groupBy { Instant.ofEpochMilli(it.dateEpochMillis).atZone(ZoneOffset.UTC).toLocalDate() }
+                .mapValues { (_, days) -> days.sumOf { it.minutesRead } }
+        return ReadingStreakRule.compute(
+            minutesByDay = minutesByDay,
+            goalMinutes = dailyGoalProvider(),
+            today = ReadingDay.readingDay(Instant.now(), zoneId),
+        )
     }
 
     private fun lastSevenDaysActivity(
