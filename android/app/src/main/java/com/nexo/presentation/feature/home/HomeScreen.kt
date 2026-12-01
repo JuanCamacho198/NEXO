@@ -219,6 +219,15 @@ private fun HomeScreenEmptyDarkPreview() {
     }
 }
 
+/** Large text, as on phones set to a bigger font: the hero CTA must keep its label. */
+@Preview(showBackground = true, heightDp = 900, widthDp = 360, fontScale = 1.3f)
+@Composable
+private fun HomeScreenEmptyLargeFontPreview() {
+    NexoTheme(darkTheme = true) {
+        HomeScreenContent(uiState = HomeUiState(userName = "María", currentStreak = 4, allBooks = emptyList(), isLoading = false, showSearch = false), contentPadding = PaddingValues(0.dp), onNavigateToLibrary = {}, onNavigateToHighlights = {}, onNavigateToSettings = {}, onNavigateToStatistics = {}, onBookSelected = { _, _, _ -> }, onContinueReading = { _, _, _ -> }, onImportBook = {}, onSearchQueryChange = {}, onToggleSearch = {})
+    }
+}
+
 @Preview(showBackground = true)
 @Composable
 private fun HomeScreenDarkPreview() {

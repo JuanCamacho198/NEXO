@@ -13,9 +13,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -273,13 +273,16 @@ private fun HeroFrame(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(height)
+                // A floor, not a fixed height: with a large font or display size the
+                // copy runs past it, and a fixed height squeezed the CTA to a bare
+                // lozenge with no label.
+                .heightIn(min = height)
                 .clipToBounds()
                 .testTag(HomeTags.HERO),
     ) {
         AsyncHeroImage()
         HeroFade(visibleHeight = height)
-        Column(modifier = Modifier.fillMaxSize(), content = content)
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
 
