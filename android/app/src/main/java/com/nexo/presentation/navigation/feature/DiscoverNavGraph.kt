@@ -21,6 +21,7 @@ import com.nexo.presentation.navigation.DiscoverSectionRoute
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.navigation.rememberDiscoverSectionViewModel
 import com.nexo.presentation.viewmodel.DiscoverViewModel
+import com.nexo.ui.components.molecules.TopBarIdentity
 
 /**
  * Feature NavGraph for Discover.
@@ -38,7 +39,7 @@ fun NavGraphBuilder.discoverGraph(
     contentPadding: PaddingValues,
     discoverViewModel: DiscoverViewModel,
     catalogProvider: CatalogProvider,
-    discoverUserInitial: String? = null,
+    topBarIdentity: TopBarIdentity = TopBarIdentity(),
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase? = null,
 ) {
     composable(
@@ -63,7 +64,7 @@ fun NavGraphBuilder.discoverGraph(
         DiscoverScreen(
             contentPadding = contentPadding,
             viewModel = discoverViewModel,
-            userInitial = discoverUserInitial,
+            topBarIdentity = topBarIdentity,
             contentHidden = !disclaimerAccepted,
             formatBytes = ::formatFileSize,
             onOpenSection = { rail: DiscoverRailState.Loaded, sectionTitle: String ->

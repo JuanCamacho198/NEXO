@@ -24,7 +24,11 @@ fun LibrarySyncStatus(
             isSyncing -> DriveSyncState.Running
             else -> DriveSyncState.Idle
         }
+    // A library that is in sync says nothing: the pill only speaks up while a
+    // sync runs or after one failed.
     Crossfade(targetState = syncState, modifier = modifier, label = "librarySync") { state ->
-        SyncStatusIndicator(syncState = state)
+        if (state !is DriveSyncState.Idle) {
+            SyncStatusIndicator(syncState = state)
+        }
     }
 }

@@ -1,7 +1,6 @@
 package com.nexo.presentation.feature.highlights
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,10 +24,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nexo.R
-import com.nexo.domain.model.AuthSession
 import com.nexo.presentation.viewmodel.highlights.HighlightsSyncState
 import com.nexo.ui.components.atoms.NexoIconButton
 import com.nexo.ui.components.molecules.NexoTopAppBar
+import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.components.molecules.TopLevelVariant
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoDimens
@@ -36,20 +35,18 @@ import com.nexo.ui.theme.nexoColors
 
 /**
  * Highlights header: the same top-level bar as Library and Discover — avatar,
- * the screen title with its subtitle, and the search and refresh actions —
- * followed by a sync confirmation that slides in while syncing and right after.
+ * title, search and the reading streak — followed by a sync confirmation that
+ * slides in while a manual sync runs and right after it.
  *
- * It replaces a "NEXO" brand bar stacked over a second, larger "Highlights"
- * title with a refresh disc floating beside it.
+ * Syncing is started by pulling the list down; the bar carries no refresh
+ * button of its own.
  */
 @Composable
 fun HighlightsHeaderSection(
-    authSession: AuthSession?,
-    onOpenAccount: () -> Unit,
+    identity: TopBarIdentity,
     onSearchClick: () -> Unit,
     syncState: HighlightsSyncState,
     isManualTriggered: Boolean = false,
-    onSyncRefresh: () -> Unit,
 ) {
     val isSyncing = syncState is HighlightsSyncState.Syncing
     val isSynced = syncState is HighlightsSyncState.Synced
@@ -59,18 +56,14 @@ fun HighlightsHeaderSection(
 
     NexoTopAppBar(
         title = stringResource(R.string.highlights_title),
-        subtitle = stringResource(R.string.highlights_subtitle),
         variant = TopLevelVariant.Home,
-        userInitial =
-            authSession
-                ?.displayName
-                ?.trim()
-                ?.take(1)
-                ?.uppercase()
-                ?.ifEmpty { null },
-        avatarImageUrl = authSession?.photoUrl,
-        avatarContentDescription = stringResource(R.string.home_avatar_content_description),
-        onAvatarClick = onOpenAccount,
+        userInitial = identity.userInitial,
+        avatarImageUrl = identity.avatarUrl,
+        avatarContentDescription = identity.avatarContentDescription,
+        onAvatarClick = identity.onAvatarClick,
+        streakDays = identity.streakDays,
+        onStreakClick = identity.onStreakClick,
+        streakContentDescription = identity.streakContentDescription,
         backContentDescription = stringResource(R.string.nav_back),
         actions = {
             NexoIconButton(
@@ -80,29 +73,6 @@ fun HighlightsHeaderSection(
                 size = NexoDimens.topBarActionTarget,
                 iconSize = NexoDimens.topBarActionIcon,
             )
-            Crossfade(targetState = showsSyncing, label = "highlightsRefresh") { syncing ->
-                if (syncing) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(NexoDimens.topBarActionTarget)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    }
-                } else {
-                    NexoIconButton(
-                        icon = NexoIcons.Sync,
-                        contentDescription = stringResource(R.string.highlights_refresh_content_description),
-                        // Ignored mid-sync, so a second pull cannot stack on the first.
-                        onClick = { if (!isSyncing) onSyncRefresh() },
-                        size = NexoDimens.topBarActionTarget,
-                        iconSize = NexoDimens.topBarActionIcon,
-                    )
-                }
-            }
         },
     )
 

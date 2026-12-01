@@ -7,25 +7,24 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
-import com.nexo.domain.model.AuthSession
 import com.nexo.presentation.feature.library.LibraryScreen
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.viewmodel.LibraryViewModel
+import com.nexo.ui.components.molecules.TopBarIdentity
 
 /**
  * Feature NavGraph for Library (bookshelf).
  *
- * Receives host [libraryViewModel] + [currentSession] threading verbatim.
+ * Receives host [libraryViewModel] + [topBarIdentity] threading verbatim.
  * onSelectBook write lambda keeps selectedBook* in host rememberSaveable.
  */
 fun NavGraphBuilder.libraryGraph(
     navController: NavController,
     libraryViewModel: LibraryViewModel,
     driveAuthHelper: GoogleDriveAuthHelper,
-    currentSession: AuthSession?,
+    topBarIdentity: TopBarIdentity,
     contentPadding: PaddingValues,
     onSelectBook: (String, String?, String) -> Unit,
-    onSettingsInitialRoute: (String) -> Unit,
 ) {
     composable(
         route = NexoDestination.Library.route,
@@ -38,11 +37,7 @@ fun NavGraphBuilder.libraryGraph(
             contentPadding = contentPadding,
             viewModel = libraryViewModel,
             driveAuthHelper = driveAuthHelper,
-            authSession = currentSession,
-            onOpenAccount = {
-                onSettingsInitialRoute(NexoDestination.SettingsAccount.route)
-                navController.navigate(NexoDestination.Settings.route) { launchSingleTop = true }
-            },
+            identity = topBarIdentity,
             onBookSelected = { bookId, filePath, format ->
                 onSelectBook(bookId, filePath, format)
                 navController.navigate("book_detail/$bookId")

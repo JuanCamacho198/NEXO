@@ -26,7 +26,6 @@ import com.nexo.BuildConfig
 import com.nexo.R
 import com.nexo.data.remote.drive.DriveAuthResult
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
-import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.Book
 import com.nexo.presentation.screen.library.BookGridSection
 import com.nexo.presentation.screen.library.FilterSheetContent
@@ -40,6 +39,7 @@ import com.nexo.ui.components.atoms.NexoDialog
 import com.nexo.ui.components.atoms.NexoDownloadOverlay
 import com.nexo.ui.components.molecules.BookGridSkeleton
 import com.nexo.ui.components.molecules.BookListSkeleton
+import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.icons.NexoIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -75,15 +75,14 @@ fun LibraryScreen(
     contentPadding: PaddingValues,
     viewModel: LibraryViewModel,
     driveAuthHelper: GoogleDriveAuthHelper,
-    authSession: AuthSession?,
-    onOpenAccount: () -> Unit,
+    identity: TopBarIdentity,
     onBookSelected: (String, String, String) -> Unit,
     onEditBook: (String) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchedBooks by viewModel.searchedBooks.collectAsStateWithLifecycle()
     val firstDownloadError by viewModel.firstDownloadError.collectAsStateWithLifecycle()
-    LibraryScreenContent(uiState = uiState, searchedBooks = searchedBooks, firstDownloadError = firstDownloadError, contentPadding = contentPadding, driveAuthHelper = driveAuthHelper, authSession = authSession, onOpenAccount = onOpenAccount, onBookSelected = onBookSelected, onEditBook = onEditBook, onRefresh = viewModel::onPullToRefresh, onSearchToggle = viewModel::onToggleSearch, onSearchQueryChange = viewModel::onSearchQueryChanged, onFilterToggle = viewModel::onToggleFilterSheet, onStatusFilterChanged = viewModel::onStatusFilterChanged, onSortByChanged = viewModel::onSortByChanged, onViewToggle = viewModel::onToggleView, onRequestDeleteBook = viewModel::requestDeleteBook, onMarkCompleted = viewModel::onMenuMarkCompleted, onMarkPlanToRead = viewModel::onMenuMarkPlanToRead, onShare = viewModel::onMenuShare, onDownload = viewModel::downloadBook, onDismissDownloadError = viewModel::dismissDownloadError, onDismissDelete = viewModel::dismissDeleteDialog, onConfirmDelete = viewModel::confirmDeleteBook, onConfirmLocalOnly = viewModel::confirmDeleteLocalOnly, onConfirmLocalAndDrive = viewModel::confirmDeleteLocalAndDrive, onFormatSelected = viewModel::onFilterFormatChanged, onImportPdf = viewModel::importPdfBook, onImportEpub = viewModel::importBookFromEpub)
+    LibraryScreenContent(uiState = uiState, searchedBooks = searchedBooks, firstDownloadError = firstDownloadError, contentPadding = contentPadding, driveAuthHelper = driveAuthHelper, identity = identity, onBookSelected = onBookSelected, onEditBook = onEditBook, onRefresh = viewModel::onPullToRefresh, onSearchToggle = viewModel::onToggleSearch, onSearchQueryChange = viewModel::onSearchQueryChanged, onFilterToggle = viewModel::onToggleFilterSheet, onStatusFilterChanged = viewModel::onStatusFilterChanged, onSortByChanged = viewModel::onSortByChanged, onViewToggle = viewModel::onToggleView, onRequestDeleteBook = viewModel::requestDeleteBook, onMarkCompleted = viewModel::onMenuMarkCompleted, onMarkPlanToRead = viewModel::onMenuMarkPlanToRead, onShare = viewModel::onMenuShare, onDownload = viewModel::downloadBook, onDismissDownloadError = viewModel::dismissDownloadError, onDismissDelete = viewModel::dismissDeleteDialog, onConfirmDelete = viewModel::confirmDeleteBook, onConfirmLocalOnly = viewModel::confirmDeleteLocalOnly, onConfirmLocalAndDrive = viewModel::confirmDeleteLocalAndDrive, onFormatSelected = viewModel::onFilterFormatChanged, onImportPdf = viewModel::importPdfBook, onImportEpub = viewModel::importBookFromEpub)
 }
 
 @Composable
@@ -93,8 +92,7 @@ fun LibraryScreenContent(
     firstDownloadError: DownloadState.Error?,
     contentPadding: PaddingValues,
     driveAuthHelper: GoogleDriveAuthHelper?,
-    authSession: AuthSession?,
-    onOpenAccount: () -> Unit,
+    identity: TopBarIdentity,
     onBookSelected: (String, String, String) -> Unit,
     onEditBook: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -173,7 +171,7 @@ fun LibraryScreenContent(
     Box(modifier = Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = uiState.isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
-                LibraryToolbar(showSearch = uiState.showSearch, onSearchToggle = onSearchToggle, searchQuery = uiState.searchQuery, onSearchQueryChange = onSearchQueryChange, onFilterToggle = onFilterToggle, statusFilter = uiState.statusFilter, onStatusFilterChanged = onStatusFilterChanged, sortBy = uiState.sortBy, onSortByChanged = onSortByChanged, isGridView = uiState.isGridView, onViewToggle = onViewToggle, avatarImageUrl = authSession?.photoUrl, avatarInitials = authSession?.displayName?.take(2)?.uppercase() ?: "NP", onAvatarClick = onOpenAccount, avatarContentDescription = stringResource(R.string.home_avatar_content_description), syncError = uiState.syncError, isSyncing = uiState.isSyncing)
+                LibraryToolbar(showSearch = uiState.showSearch, onSearchToggle = onSearchToggle, searchQuery = uiState.searchQuery, onSearchQueryChange = onSearchQueryChange, onFilterToggle = onFilterToggle, statusFilter = uiState.statusFilter, onStatusFilterChanged = onStatusFilterChanged, sortBy = uiState.sortBy, onSortByChanged = onSortByChanged, isGridView = uiState.isGridView, onViewToggle = onViewToggle, identity = identity, syncError = uiState.syncError, isSyncing = uiState.isSyncing)
                 BookGridSection(
                     books = searchedBooks,
                     readingMinutesByBook = uiState.readingMinutesByBook,

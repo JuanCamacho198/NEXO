@@ -102,12 +102,11 @@ private val BarStreakIconSize = 14.dp
  * @param onBack Back handler for [TopLevelVariant.Detail]; when null no leading
  *   affordance is drawn.
  * @param onSearchClick Optional search action. Null omits the button.
- * @param streakDays Current reading streak in days. When greater than zero the
- *   bar renders a compact flame badge with the count, in the slot that
- *   otherwise holds search. Zero omits the badge — a streak of none is not an
- *   announcement.
- * @param onStreakClick Optional streak badge tap handler. Null keeps the badge
- *   as a read-only indicator.
+ * @param streakDays Current reading streak in days, shown as a flame pill with
+ *   the count after the screen's own actions.
+ * @param onStreakClick Streak tap handler. When set, the flame shows even at
+ *   zero days (without a count), so every tab keeps it in the same place, as
+ *   Home does. Null with a zero streak omits the pill.
  * @param onNotificationsClick Optional notifications action. Null omits it.
  * @param unreadNotificationsCount When > 0 a dot is drawn on the bell and the
  *   bell's label switches to the badge description.
@@ -311,7 +310,8 @@ private fun TopBarActions(
                 containerColor = colors.surface,
             )
         }
-        if (streakDays > 0) {
+        actions()
+        if (streakDays > 0 || onStreakClick != null) {
             StreakBadge(
                 days = streakDays,
                 onClick = onStreakClick,
@@ -344,7 +344,6 @@ private fun TopBarActions(
                 }
             }
         }
-        actions()
     }
 }
 
@@ -357,7 +356,7 @@ private fun TopBarActions(
  * of equal circles. Its touch target is taller than the pill and never wider
  * than [BarActionSize], so a long streak cannot squeeze the title.
  *
- * @param days Streak length in days; rendered verbatim.
+ * @param days Streak length in days; zero shows the flame alone.
  * @param onClick Optional tap handler. Null renders a read-only indicator.
  */
 @Composable
@@ -388,13 +387,15 @@ private fun StreakBadge(
                 tint = colors.streak,
                 modifier = Modifier.size(BarStreakIconSize),
             )
-            Text(
-                text = days.toString(),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-                maxLines = 1,
-            )
+            if (days > 0) {
+                Text(
+                    text = days.toString(),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

@@ -49,7 +49,6 @@ import com.nexo.data.update.UpdateDownloader
 import com.nexo.debug.DebugPrefs
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
-import com.nexo.domain.model.AuthSession
 import com.nexo.domain.notification.NotificationStore
 import com.nexo.domain.repository.CacheRepository
 import com.nexo.domain.repository.DefinitionHistoryRepository
@@ -214,12 +213,21 @@ fun NexoNavHost(
         activeUserProvider = activeUserProvider,
     )
 
-    // Resolved here (not inside the screen) so the Discover surface no longer
-    // reads the session through a service locator. Null when signed out.
-    val discoverUserInitial =
-        remember(authState.currentSession) {
-            discoverUserInitialOf(authState.currentSession)
-        }
+    // Resolved here (not inside the screens) so the tabs never read the session
+    // through a service locator, and all of them show the same avatar and streak.
+    val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val topBarIdentity =
+        rememberTopBarIdentity(
+            session = authState.currentSession,
+            streakDays = homeUiState.currentStreak,
+            onOpenAccount = {
+                settingsInitialRoute = NexoDestination.SettingsAccount.route
+                navController.navigate(NexoDestination.Settings.route) { launchSingleTop = true }
+            },
+            onOpenStatistics = {
+                navController.navigate(NexoDestination.Statistics.route) { launchSingleTop = true }
+            },
+        )
 
     var showDebugSheet by remember { mutableStateOf(false) }
 
@@ -476,7 +484,7 @@ fun NexoNavHost(
                             contentPadding = innerPadding,
                             discoverViewModel = discoverViewModel,
                             catalogProvider = catalogProvider,
-                            discoverUserInitial = discoverUserInitial,
+                            topBarIdentity = topBarIdentity,
                             downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                         )
 
@@ -484,14 +492,13 @@ fun NexoNavHost(
                             navController = navController,
                             libraryViewModel = libraryViewModel,
                             driveAuthHelper = driveAuthHelper,
-                            currentSession = authState.currentSession,
+                            topBarIdentity = topBarIdentity,
                             contentPadding = innerPadding,
                             onSelectBook = { id, path, format ->
                                 selectedBookId = id
                                 selectedBookFilePath = path
                                 selectedBookFormat = format
                             },
-                            onSettingsInitialRoute = { route -> settingsInitialRoute = route },
                         )
 
                         readerGraph(
@@ -513,13 +520,7 @@ fun NexoNavHost(
                             HighlightsScreen(
                                 contentPadding = innerPadding,
                                 viewModel = highlightsViewModel,
-                                authSession = authState.currentSession,
-                                onOpenAccount = {
-                                    settingsInitialRoute = NexoDestination.SettingsAccount.route
-                                    navController.navigate(NexoDestination.Settings.route) {
-                                        launchSingleTop = true
-                                    }
-                                },
+                                identity = topBarIdentity,
                             )
                         }
 
@@ -634,15 +635,4 @@ fun NexoNavHost(
             }
         }
     }
-}
-
-/**
- * First glyph of the signed-in user's display name, falling back to the email.
- * Null when signed out (or when neither field carries a character), which makes
- * the Discover header render its neutral avatar placeholder.
- */
-private fun discoverUserInitialOf(session: AuthSession?): String? {
-    val displayName = session?.displayName?.trim().orEmpty()
-    val source = if (displayName.isNotEmpty()) displayName else session?.email?.trim().orEmpty()
-    return source.firstOrNull()?.uppercaseChar()?.toString()
 }

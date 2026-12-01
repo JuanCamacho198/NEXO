@@ -34,6 +34,7 @@ import com.nexo.domain.discover.DiscoverSourceFilter
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.presentation.viewmodel.DiscoverUiState
 import com.nexo.presentation.viewmodel.DiscoverViewModel
+import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.motion.rememberEntranceProgress
 import com.nexo.ui.motion.staggeredEnter
@@ -66,7 +67,7 @@ import com.nexo.feature.discover.R as FeatureR
 fun DiscoverScreen(
     contentPadding: PaddingValues,
     viewModel: DiscoverViewModel,
-    userInitial: String? = null,
+    topBarIdentity: TopBarIdentity = TopBarIdentity(),
     onOpenSection: (DiscoverRailState.Loaded, String) -> Unit = { _, _ -> },
     formatBytes: (Long) -> String = { "$it B" },
     contentHidden: Boolean = false,
@@ -83,9 +84,17 @@ fun DiscoverScreen(
     ) {
         DiscoverHeader(
             title = stringResource(FeatureR.string.discover_title),
+            identity = topBarIdentity,
             subtitle = headerSubtitle(uiState),
-            userInitial = userInitial,
-            avatarContentDescription = stringResource(FeatureR.string.discover_avatar_content_desc),
+            actions = {
+                if (showsSourceFilter(uiState)) {
+                    DiscoverSourceFilterMenu(
+                        sources = uiState.sources,
+                        selected = uiState.sourceFilter,
+                        onSelect = viewModel::setSourceFilter,
+                    )
+                }
+            },
         )
 
         Column(
@@ -112,25 +121,6 @@ fun DiscoverScreen(
                         viewModel.onQueryChange(term)
                         viewModel.searchFirstPage()
                     },
-                )
-            }
-
-            // Source narrowing applies to the merged result list, so the chips are
-            // only meaningful once a search has produced results — plus IDLE, where
-            // the same selection narrows the featured rails instead.
-            if (
-                uiState.sources.isNotEmpty() &&
-                (
-                    uiState.status == DiscoverStatus.LOADED ||
-                        uiState.status == DiscoverStatus.LOADING_MORE ||
-                        uiState.status == DiscoverStatus.EMPTY ||
-                        uiState.status == DiscoverStatus.IDLE
-                )
-            ) {
-                DiscoverSourceFilterRow(
-                    sources = uiState.sources,
-                    selected = uiState.sourceFilter,
-                    onSelect = viewModel::setSourceFilter,
                 )
             }
 
@@ -346,16 +336,26 @@ private fun railGroupLabelRes(group: DiscoverRailGroup): Int =
     }
 
 @Composable
-private fun headerSubtitle(uiState: DiscoverUiState): String =
-    when {
-        uiState.status == DiscoverStatus.LOADED || uiState.status == DiscoverStatus.LOADING_MORE ->
-            if (uiState.totalCount > 0) {
-                stringResource(FeatureR.string.discover_results_count, uiState.totalCount)
-            } else {
-                stringResource(FeatureR.string.discover_subtitle)
-            }
-        else -> stringResource(FeatureR.string.discover_subtitle)
+private fun headerSubtitle(uiState: DiscoverUiState): String? =
+    if ((uiState.status == DiscoverStatus.LOADED || uiState.status == DiscoverStatus.LOADING_MORE) && uiState.totalCount > 0) {
+        stringResource(FeatureR.string.discover_results_count, uiState.totalCount)
+    } else {
+        null
     }
+
+/**
+ * Source narrowing applies to the merged result list, so the filter is only
+ * meaningful once a search has produced results — plus IDLE, where the same
+ * selection narrows the featured rails instead.
+ */
+private fun showsSourceFilter(uiState: DiscoverUiState): Boolean =
+    uiState.sources.isNotEmpty() &&
+        (
+            uiState.status == DiscoverStatus.LOADED ||
+                uiState.status == DiscoverStatus.LOADING_MORE ||
+                uiState.status == DiscoverStatus.EMPTY ||
+                uiState.status == DiscoverStatus.IDLE
+        )
 
 @Composable
 private fun trendingChips(): List<DiscoverChip> =

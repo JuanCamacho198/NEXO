@@ -270,13 +270,11 @@
     <string name="highlights_menu_edit_tag">Edit Tag</string>
     <string name="highlights_menu_view_in_book">View in Book</string>
     <string name="highlights_recent">Recent</string>
-    <string name="highlights_refresh_content_description">Refresh highlights</string>
     <string name="highlights_search">Search highlights</string>
     <!-- Highlight CRUD snackbars -->
     <string name="highlights_snackbar_color_changed">Color changed</string>
     <string name="highlights_snackbar_copied">Copied to clipboard</string>
     <string name="highlights_snackbar_tag_saved">Tag saved</string>
-    <string name="highlights_subtitle">Your notes and highlighted passages</string>
     <string name="highlights_synced">Synchronized</string>
     <string name="highlights_syncing">Synchronizing…</string>
     <string name="highlights_tab_all">All</string>

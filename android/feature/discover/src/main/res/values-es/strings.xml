@@ -12,7 +12,6 @@
     <string name="addon_read_empty_title">Sin opciones de este complemento</string>
     <string name="addon_read_legal_notice">Fuente externa: los enlaces se abren en tu navegador. La disponibilidad y los derechos dependen del proveedor y de tu región.</string>
     <string name="addon_read_resolving">Consultando al complemento…</string>
-    <string name="discover_avatar_content_desc">Tu perfil</string>
     <string name="discover_by_authors">por %1$s</string>
     <string name="discover_clear_content_desc">Borrar búsqueda</string>
     <string name="discover_detail_description_label">DESCRIPCIÓN</string>
@@ -53,7 +52,7 @@
     <string name="discover_section_subtitle">«%1$s» · %2$d resultados</string>
     <string name="discover_source_addon_fallback">Complemento</string>
     <string name="discover_source_filter_all">Todos</string>
-    <string name="discover_subtitle">Catálogo Open Library + Gutendex</string>
+    <string name="discover_source_filter_label">Filtrar por fuente</string>
     <string name="discover_suggestion_1">Cortázar</string>
     <string name="discover_suggestion_2">Cuentos</string>
     <string name="discover_suggestion_3">Ciencia ficción</string>

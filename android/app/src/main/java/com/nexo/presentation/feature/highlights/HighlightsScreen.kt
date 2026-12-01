@@ -19,20 +19,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.R
-import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.Highlight
 import com.nexo.presentation.viewmodel.HighlightsViewModel
 import com.nexo.ui.components.molecules.NexoSelector
 import com.nexo.ui.components.molecules.SelectorOption
+import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.theme.NexoDimens
 
 @Composable
 fun HighlightsScreen(
     contentPadding: PaddingValues,
     viewModel: HighlightsViewModel,
-    authSession: AuthSession? = null,
-    onOpenAccount: () -> Unit = {},
+    identity: TopBarIdentity = TopBarIdentity(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
@@ -42,8 +41,7 @@ fun HighlightsScreen(
     HighlightsScreenContent(
         uiState = uiState,
         contentPadding = contentPadding,
-        authSession = authSession,
-        onOpenAccount = onOpenAccount,
+        identity = identity,
         syncState = syncState,
         isManualTriggered = true,
         onSyncRefresh = viewModel::onManualSync,
@@ -76,8 +74,7 @@ fun HighlightsScreen(
 internal fun HighlightsScreenContent(
     uiState: HighlightsUiState,
     contentPadding: PaddingValues,
-    authSession: AuthSession? = null,
-    onOpenAccount: () -> Unit = {},
+    identity: TopBarIdentity = TopBarIdentity(),
     syncState: com.nexo.presentation.viewmodel.highlights.HighlightsSyncState = com.nexo.presentation.viewmodel.highlights.HighlightsSyncState.Idle,
     isManualTriggered: Boolean = false,
     onSyncRefresh: () -> Unit = {},
@@ -174,12 +171,10 @@ internal fun HighlightsScreenContent(
             ) {
                 item {
                     HighlightsHeaderSection(
-                        authSession = authSession,
-                        onOpenAccount = onOpenAccount,
+                        identity = identity,
                         onSearchClick = { showSearch = !showSearch },
                         syncState = syncState,
                         isManualTriggered = isManualTriggered,
-                        onSyncRefresh = onSyncRefresh,
                     )
                 }
                 item {

@@ -37,13 +37,7 @@ import com.nexo.ui.theme.NexoTheme
  * @param onSearchQueryChange Invoked on every keystroke in the search field.
  * @param onFilterToggle Invoked when the user taps the filter icon.
  *   Typically opens the [FilterBottomSheet].
- * @param avatarImageUrl Remote avatar URL. When `null`/blank, the
- *   [avatarInitials] fallback is used. Default `null`.
- * @param avatarInitials Fallback initials for the avatar circle. Default `"NP"`.
- * @param onAvatarClick Optional avatar click handler. When `null`, the
- *   avatar is non-interactive.
- * @param avatarContentDescription Optional accessibility label for the
- *   avatar (e.g. "Open account settings").
+ * @param identity Avatar and reading streak shared by every top-level tab.
  *
  * **Visual**: [NexoTopAppBar] in [TopLevelVariant.Home]. When [showSearch] is
  * `true`, a 24dp-rounded [NexoTextField] appears below the bar with 16dp
@@ -61,36 +55,24 @@ fun LibraryHeader(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onFilterToggle: () -> Unit,
-    avatarImageUrl: String? = null,
-    avatarInitials: String = "NP",
-    onAvatarClick: (() -> Unit)? = null,
-    avatarContentDescription: String? = null,
-    /**
-     * Localized streak-pill label, already resolved with the day count. Passed in
-     * rather than resolved inside [NexoTopAppBar] because that atom lives in
-     * `:core:ui`, which owns no string resources.
-     */
-    streakContentDescription: String = "",
+    identity: TopBarIdentity = TopBarIdentity(),
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         NexoTopAppBar(
             title = stringResource(R.string.nav_library),
             variant = TopLevelVariant.Home,
-            userInitial =
-                avatarInitials
-                    .trim()
-                    .take(1)
-                    .uppercase()
-                    .ifEmpty { null },
-            avatarImageUrl = avatarImageUrl,
-            avatarContentDescription = avatarContentDescription,
-            onAvatarClick = onAvatarClick,
+            userInitial = identity.userInitial,
+            avatarImageUrl = identity.avatarUrl,
+            avatarContentDescription = identity.avatarContentDescription,
+            onAvatarClick = identity.onAvatarClick,
+            streakDays = identity.streakDays,
+            onStreakClick = identity.onStreakClick,
             backContentDescription = stringResource(R.string.nav_back),
             searchContentDescription = stringResource(R.string.search_label),
             notificationsContentDescription = stringResource(R.string.notifications_title),
             unreadNotificationsContentDescription =
                 stringResource(R.string.notifications_badge_content_description),
-            streakContentDescription = streakContentDescription,
+            streakContentDescription = identity.streakContentDescription,
             actions = {
                 NexoIconButton(
                     icon = NexoIcons.Search,

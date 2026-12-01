@@ -5,14 +5,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.nexo.R
 import com.nexo.presentation.feature.library.LibrarySyncStatus
 import com.nexo.ui.components.molecules.LibraryHeader
 import com.nexo.ui.components.molecules.SortControlRow
 import com.nexo.ui.components.molecules.StatusChipRow
+import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.theme.NexoTheme
 
 @Composable
@@ -28,10 +27,7 @@ fun LibraryToolbar(
     onSortByChanged: (String) -> Unit,
     isGridView: Boolean,
     onViewToggle: () -> Unit,
-    avatarImageUrl: String? = null,
-    avatarInitials: String = "NP",
-    onAvatarClick: (() -> Unit)? = null,
-    avatarContentDescription: String? = null,
+    identity: TopBarIdentity = TopBarIdentity(),
     syncError: String? = null,
     isSyncing: Boolean = false,
 ) {
@@ -42,11 +38,7 @@ fun LibraryToolbar(
             searchQuery = searchQuery,
             onSearchQueryChange = onSearchQueryChange,
             onFilterToggle = onFilterToggle,
-            avatarImageUrl = avatarImageUrl,
-            avatarInitials = avatarInitials,
-            onAvatarClick = onAvatarClick,
-            avatarContentDescription = avatarContentDescription,
-            streakContentDescription = stringResource(R.string.home_streak_badge_content_description, 0),
+            identity = identity,
         )
 
         StatusChipRow(
@@ -86,6 +78,7 @@ private fun LibraryToolbarDarkPreview() {
             onSortByChanged = {},
             isGridView = true,
             onViewToggle = {},
+            identity = TopBarIdentity(userInitial = "J", streakDays = 5, onStreakClick = {}),
         )
     }
 }
@@ -106,6 +99,7 @@ private fun LibraryToolbarLightPreview() {
             onSortByChanged = {},
             isGridView = true,
             onViewToggle = {},
+            identity = TopBarIdentity(userInitial = "J", streakDays = 5, onStreakClick = {}),
         )
     }
 }
