@@ -23,8 +23,8 @@ import {
   type PagedResult,
 } from '$lib/shared/services/catalog';
 
-/** 2026-06-10 ⇒ the science-fiction / adventure topic shelves, then popular and opds. */
-const PINNED_DAY = new Date(2026, 5, 10, 12);
+/** 2026-06-16 ⇒ the science-fiction / adventure topic shelves, then popular and opds. */
+const PINNED_DAY = new Date(2026, 5, 16, 12);
 const pinnedNow = (): Date => PINNED_DAY;
 const TERM = ['science fiction', 'adventure'] as const;
 /** The two fixed-source rails' shared key, since neither carries a term. */

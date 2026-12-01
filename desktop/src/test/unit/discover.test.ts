@@ -514,7 +514,7 @@ describe('desktop-descubrir Phase 3.1 — featured() sorts + liveComposite forwa
       ],
       { debounceMs: 0 },
     );
-    const state = new DiscoverDomainState(emptyComposite, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(emptyComposite, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     expect(state.rails[0]).toEqual({ kind: 'Hidden' });
     expect(state.isOnline).toBe(true);
@@ -574,7 +574,7 @@ describe('desktop-descubrir Phase 3.2 — pill count, chip filter, fail-closed, 
     const provider = fakeProvider({
       searchSourceBooks: [fakeBook('googlebooks:1', ['Fiction'], ['Arthur Conan Doyle'])],
     });
-    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     const afterRails = provider.calls.searchSource;
     expect(afterRails).toBeGreaterThan(0);
@@ -623,7 +623,7 @@ describe('desktop-descubrir Phase 3.2 — pill count, chip filter, fail-closed, 
           : [fakeBook('gutendex:ok', ['Fiction'])],
       searchSourceBooks: [fakeBook('gutendex:ok', ['Fiction'])],
     });
-    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     expect(state.rails).toHaveLength(4);
     expect(state.rails[0]?.kind).toBe('Loaded');
@@ -650,7 +650,7 @@ describe('desktop-descubrir Phase 3.2 — pill count, chip filter, fail-closed, 
               paged([fakeBook('googlebooks:ok', ['Fiction'], [railAuthor(query) || 'Author'])]),
             ),
     };
-    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     expect(state.rails).toHaveLength(4);
     expect(state.rails[0]?.kind).toBe('Loaded');
@@ -672,7 +672,7 @@ describe('desktop-descubrir Phase 3.2 — pill count, chip filter, fail-closed, 
               fakeBook('gutendex:3', ['Fiction']),
             ],
     });
-    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     const longRail = state.rails[0];
     const shortRail = state.rails[1];
@@ -693,7 +693,7 @@ describe('desktop-descubrir Phase 3.3 — skeleton, offline retry, discover rout
       searchSource: (_sourceId, _query, _page) =>
         gate.then((books) => paged(books.slice(0, DISCOVER_RAIL_FETCH_LIMIT))),
     };
-    const state = new DiscoverDomainState(gated, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(gated, {}, { now: () => new Date(2026, 5, 16) });
     expect(state.rails.every((rail) => rail.kind === 'Hidden')).toBe(true);
     const pending = state.refreshRails();
     expect(state.rails.every((rail) => rail.kind === 'Loading')).toBe(true);
@@ -728,7 +728,7 @@ describe('desktop-descubrir Phase 3.3 — skeleton, offline retry, discover rout
         return base.featured(sort, limit);
       },
     };
-    const state = new DiscoverDomainState(flaky, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(flaky, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     expect(state.isOnline).toBe(false);
     expect(state.rails).toHaveLength(4);

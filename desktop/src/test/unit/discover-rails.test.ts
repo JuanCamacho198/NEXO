@@ -46,8 +46,8 @@ function readSource(file: string): string {
   return readFileSync(resolve(DISCOVER_DIR, file), 'utf8');
 }
 
-/** 2026-06-10: local day-of-year 161 and start index 0 ⇒ science fiction, adventure. */
-const PINNED_DAY = new Date(2026, 5, 10, 12);
+/** 2026-06-16: local day-of-year 167, window 55, start index 0 ⇒ science fiction, adventure. */
+const PINNED_DAY = new Date(2026, 5, 16, 12);
 const pinnedNow = (): Date => PINNED_DAY;
 const PINNED_TERMS = ['science fiction', 'adventure'] as const;
 const PINNED_KEYS = [
@@ -187,7 +187,7 @@ describe('discover rails — four-rail two-source plan', () => {
       .filter(Boolean);
     expect(new Set(topicTerms).size).toBe(PINNED_TERMS.length);
     // Stable for the same local calendar day.
-    expect(buildRailSpecs(new Date(2026, 5, 10, 0, 5))).toEqual(specs);
+    expect(buildRailSpecs(new Date(2026, 5, 16, 0, 5))).toEqual(specs);
   });
 
   it('plans exactly the two sources the target names: Gutendex and Standard Ebooks', () => {
@@ -202,16 +202,19 @@ describe('discover rails — four-rail two-source plan', () => {
   });
 
   it('rotates only the topic shelves and never renumbers a fixed rail', () => {
-    const today = buildRailSpecs(new Date(2026, 5, 10));
-    const tomorrow = buildRailSpecs(new Date(2026, 5, 11));
+    // June 15-17 (days 166-168) are one window; June 18 opens the next one.
+    const today = buildRailSpecs(new Date(2026, 5, 17));
+    const tomorrow = buildRailSpecs(new Date(2026, 5, 18));
     expect(tomorrow).not.toEqual(today);
     // The two fixed shelves keep their positions across the day boundary.
     expect(tomorrow[2]).toEqual(today[2]);
     expect(tomorrow[3]).toEqual(today[3]);
     expect(tomorrow[2]?.kind).toBe('popular');
     expect(tomorrow[3]?.kind).toBe('opds');
-    // The topic window slid one slot forward.
-    expect(tomorrow[0]).toEqual(today[1]);
+    // The next window brings a fresh pair: no topic carries over.
+    expect(tomorrow[0]).not.toEqual(today[0]);
+    expect(tomorrow[0]).not.toEqual(today[1]);
+    expect(tomorrow[1]).not.toEqual(today[1]);
   });
 
   it('routes each rail kind to its own source, never an accidental empty search', async () => {
@@ -749,19 +752,30 @@ describe('discover rails — curated topic rotation', () => {
     }
   });
 
-  it('selects a deterministic window: stable within a day and sliding across days', () => {
-    const morning = new Date(2026, 5, 10, 0, 5);
-    const night = new Date(2026, 5, 10, 23, 55);
-    expect(dayOfYear(morning)).toBe(161);
-    expect(topicStartIndex(161)).toBe(0);
+  it('selects a deterministic window: the same pair for three days, then the next pair', () => {
+    const morning = new Date(2026, 5, 16, 0, 5);
+    const night = new Date(2026, 5, 16, 23, 55);
+    expect(dayOfYear(morning)).toBe(167);
+    expect(topicStartIndex(167)).toBe(0);
     expect(topicEntriesFor(morning)).toEqual(topicEntriesFor(night));
 
-    const today = topicEntriesFor(new Date(2026, 5, 10)).map((entry) => entry.term);
-    const tomorrow = topicEntriesFor(new Date(2026, 5, 11)).map((entry) => entry.term);
-    // Consecutive days slide the two-topic window one slot forward.
-    expect(today).toEqual(['science fiction', 'adventure']);
-    expect(tomorrow).toEqual(['adventure', 'history']);
-    expect(tomorrow).not.toEqual(today);
+    // Days 166-168 (June 15-17) are one window.
+    const window = [15, 16, 17].map((day) =>
+      topicEntriesFor(new Date(2026, 5, day)).map((entry) => entry.term),
+    );
+    expect(window[0]).toEqual(['science fiction', 'adventure']);
+    expect(window[1]).toEqual(window[0]);
+    expect(window[2]).toEqual(window[0]);
+    const next = topicEntriesFor(new Date(2026, 5, 18)).map((entry) => entry.term);
+    expect(next).toEqual(['history', 'travel']);
+  });
+
+  it('shows every topic exactly once in a fifteen-day cycle', () => {
+    const shown = [1, 4, 7, 10, 13].flatMap((day) =>
+      topicEntriesFor(new Date(2026, 0, day)).map((entry) => entry.term),
+    );
+    expect([...shown].sort()).toEqual(TOPIC_ROTATION.map((entry) => entry.term).sort());
+    expect(topicEntriesFor(new Date(2026, 0, 16))).toEqual(topicEntriesFor(new Date(2026, 0, 1)));
   });
 
   it('keeps the two topic rails distinct across a full rotation cycle', () => {

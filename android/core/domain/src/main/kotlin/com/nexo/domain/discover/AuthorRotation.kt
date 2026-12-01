@@ -60,25 +60,34 @@ val TOPIC_ROTATION: List<TopicEntry> =
         TopicEntry("horror", "discover_rail_topic_horror", "horror"),
     )
 
+/** Days a pair of topic shelves stays on Discover before the next pair takes over. */
+const val TOPIC_ROTATION_PERIOD_DAYS = 3
+
 /**
- * Index into [TOPIC_ROTATION] of the day's first (top) shelf.
+ * Index into [TOPIC_ROTATION] of the current window's first (top) shelf.
  *
- * Formula: `(dayOfYear - 1) mod length`. The minus one anchors the very first
- * local calendar day at index 0 instead of already slid forward. The index
- * advances by exactly one slot per local calendar day, is stable for a whole
- * local day, and wraps at the list length. The result is normalized into
- * `[0, length)` so no input can escape the list bounds.
+ * The local year is cut into [TOPIC_ROTATION_PERIOD_DAYS]-day windows (days
+ * 1-3, 4-6, …). Each window advances the start by a whole set of [count]
+ * shelves, so consecutive windows never share a topic: with ten topics and two
+ * shelves, every topic appears once in a 15-day cycle. The result is
+ * normalized into `[0, length)` so no input can escape the list bounds.
+ *
+ * The windows restart on January 1st, so the last window of a year can be
+ * shorter than [TOPIC_ROTATION_PERIOD_DAYS].
  */
-fun startIndexFor(date: LocalDate): Int {
-    val dayOfYear = date.dayOfYear
+fun startIndexFor(
+    date: LocalDate,
+    count: Int = DISCOVER_RAIL_COUNT,
+): Int {
+    val window = (date.dayOfYear - 1) / TOPIC_ROTATION_PERIOD_DAYS
     val length = TOPIC_ROTATION.size
-    return (((dayOfYear - 1) % length) + length) % length
+    return ((window * count) % length + length) % length
 }
 
 /**
- * The day's shelves: [count] consecutive entries starting at [startIndexFor],
- * wrapping at the list end. Consecutive offsets are distinct while
- * `count <= TOPIC_ROTATION.size`, so the two rails of a day never repeat a topic.
+ * The current window's shelves: [count] consecutive entries starting at
+ * [startIndexFor], wrapping at the list end. Consecutive offsets are distinct
+ * while `count <= TOPIC_ROTATION.size`, so the rails of a day never repeat a topic.
  */
 fun entriesFor(
     date: LocalDate,
@@ -86,6 +95,6 @@ fun entriesFor(
 ): List<TopicEntry> {
     val length = TOPIC_ROTATION.size
     require(count in 1..length) { "invalid topic rail count: $count for $length topics" }
-    val start = startIndexFor(date)
+    val start = startIndexFor(date, count)
     return List(count) { offset -> TOPIC_ROTATION[(start + offset) % length] }
 }

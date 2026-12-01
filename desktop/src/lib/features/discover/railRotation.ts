@@ -67,27 +67,35 @@ export function dayOfYear(date: Date): number {
   return Math.floor((today - startOfYear) / 86_400_000) + 1;
 }
 
+/** Days a pair of topic shelves stays on Discover before the next pair takes over. */
+export const TOPIC_ROTATION_PERIOD_DAYS = 3;
+
 /**
- * Index into `TOPIC_ROTATION` of the day's first (top) shelf.
+ * Index into `TOPIC_ROTATION` of the current window's first (top) shelf.
  *
- * Formula: `(dayOfYear - 1) mod length`. The minus one makes the very first
- * local calendar day start at index 0, so the rotation is anchored to the top
- * of the curated list rather than already slid forward. The base advances by
- * exactly one slot per local calendar day, so the day's window of shelves
- * slides one topic forward daily, is stable for a whole local day (no re-roll
- * across renders, retries or remounts), and wraps cleanly at the list length.
- * `mod` is normalized so a negative or fractional day index cannot escape the
- * list bounds.
+ * The local year is cut into `TOPIC_ROTATION_PERIOD_DAYS`-day windows (days
+ * 1-3, 4-6, …). Each window advances the start by a whole set of `count`
+ * shelves, so consecutive windows never share a topic: with ten topics and two
+ * shelves, every topic appears once in a 15-day cycle. A window is stable for
+ * its whole span (no re-roll across renders, retries or remounts) and wraps at
+ * the list length; `mod` is normalized so a negative or fractional day index
+ * cannot escape the list bounds. Windows restart on January 1st, so the last
+ * one of a year can be shorter. Mirrors Android `startIndexFor`.
  */
-export function topicStartIndex(dayIndex: number, length: number = TOPIC_ROTATION.length): number {
+export function topicStartIndex(
+  dayIndex: number,
+  length: number = TOPIC_ROTATION.length,
+  count: number = 2,
+): number {
   if (!Number.isInteger(length) || length < 1) {
     throw new Error(`invalid topic rotation length: ${length}`);
   }
-  return (((Math.floor(dayIndex) - 1) % length) + length) % length;
+  const window = Math.floor((Math.floor(dayIndex) - 1) / TOPIC_ROTATION_PERIOD_DAYS);
+  return (((window * count) % length) + length) % length;
 }
 
 /**
- * The day's topic shelves: `count` consecutive entries starting at
+ * The current window's topic shelves: `count` consecutive entries starting at
  * `topicStartIndex(dayOfYear(date))`, wrapping at the list end. Consecutive
  * offsets are always distinct while `count <= length`, so the two topic rails
  * of a day never repeat a topic.
@@ -100,6 +108,6 @@ export function topicEntriesFor(
   if (!Number.isInteger(count) || count < 1 || count > length) {
     throw new Error(`invalid topic rail count: ${count} for ${length} topics`);
   }
-  const start = topicStartIndex(dayOfYear(date), length);
+  const start = topicStartIndex(dayOfYear(date), length, count);
   return Array.from({ length: count }, (_, offset) => TOPIC_ROTATION[(start + offset) % length]!);
 }

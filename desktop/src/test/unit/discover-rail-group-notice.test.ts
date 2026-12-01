@@ -36,10 +36,10 @@ import {
 } from '$lib/shared/services/catalog';
 
 /**
- * 2026-06-10 ⇒ day-of-year 161 ⇒ rotation start index 0 ⇒ the two leading
+ * 2026-06-16 ⇒ day-of-year 167 ⇒ window 55 ⇒ rotation start index 0 ⇒ the two leading
  * topics, `science fiction` and `adventure`. The fixture scripts those terms.
  */
-const PINNED_DAY = new Date(2026, 5, 10, 12);
+const PINNED_DAY = new Date(2026, 5, 16, 12);
 const pinnedNow = (): Date => PINNED_DAY;
 const FAILED_TERM = 'science fiction';
 const SIBLING_TERM = 'adventure';

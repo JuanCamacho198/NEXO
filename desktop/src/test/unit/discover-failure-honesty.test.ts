@@ -33,7 +33,7 @@ import {
 } from '$lib/shared/services/catalog';
 
 /** 2026-06-10 ⇒ the doyle / poe / wilde author shelves (railRotation fixture). */
-const PINNED_DAY = new Date(2026, 5, 10, 12);
+const PINNED_DAY = new Date(2026, 5, 16, 12);
 const pinnedNow = (): Date => PINNED_DAY;
 
 const SOURCE = BUILTIN_GOOGLEBOOKS;

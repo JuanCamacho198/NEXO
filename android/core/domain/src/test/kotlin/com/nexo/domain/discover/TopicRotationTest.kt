@@ -52,18 +52,20 @@ class TopicRotationTest {
     }
 
     @Test
-    fun startIndex_dayOneIsZero_dayTenIsNine_dayElevenWrapsToZero() {
+    fun startIndex_firstThreeDaysShareTheFirstWindow() {
         val year = 2026
         assertEquals(0, startIndexFor(LocalDate.of(year, 1, 1)))
-        assertEquals(9, startIndexFor(LocalDate.of(year, 1, 10)))
-        assertEquals(0, startIndexFor(LocalDate.of(year, 1, 11)))
+        assertEquals(0, startIndexFor(LocalDate.of(year, 1, 2)))
+        assertEquals(0, startIndexFor(LocalDate.of(year, 1, 3)))
+        assertEquals(2, startIndexFor(LocalDate.of(year, 1, 4)))
     }
 
     @Test
-    fun startIndex_advancesByExactlyOnePerLocalDay() {
-        val base = startIndexFor(LocalDate.of(2026, 3, 4))
-        assertEquals((base + 1) % 10, startIndexFor(LocalDate.of(2026, 3, 5)))
-        assertEquals((base + 2) % 10, startIndexFor(LocalDate.of(2026, 3, 6)))
+    fun startIndex_advancesByOnePairEveryThreeDays() {
+        assertEquals(2, startIndexFor(LocalDate.of(2026, 1, 6)))
+        assertEquals(4, startIndexFor(LocalDate.of(2026, 1, 7)))
+        assertEquals(8, startIndexFor(LocalDate.of(2026, 1, 15)))
+        assertEquals(0, startIndexFor(LocalDate.of(2026, 1, 16)))
     }
 
     @Test
@@ -74,10 +76,10 @@ class TopicRotationTest {
     }
 
     @Test
-    fun startIndex_usesLocalDayOfYearAcrossMonthBoundaries() {
-        // dayOfYear: Jan 31 -> 31, Feb 1 -> 32, so both map to (day-1) mod 10 = 0 and 1.
-        assertEquals(0, startIndexFor(LocalDate.of(2026, 1, 31)))
-        assertEquals(1, startIndexFor(LocalDate.of(2026, 2, 1)))
+    fun startIndex_windowsCountLocalDayOfYearAcrossMonthBoundaries() {
+        // Jan 31 and Feb 1 are days 31 and 32, both in window 10 (days 31-33).
+        assertEquals(startIndexFor(LocalDate.of(2026, 1, 31)), startIndexFor(LocalDate.of(2026, 2, 1)))
+        assertEquals(startIndexFor(LocalDate.of(2026, 1, 31)), startIndexFor(LocalDate.of(2026, 2, 2)))
     }
 
     @Test
@@ -92,33 +94,46 @@ class TopicRotationTest {
     }
 
     @Test
-    fun entriesFor_windowWrapsAroundTheEndOfTheList() {
-        // Day 10 -> index 9 (horror); the window must wrap to science fiction.
-        val entries = entriesFor(LocalDate.of(2026, 1, 10))
-        assertEquals(listOf("horror", "science-fiction"), entries.map { it.slug })
+    fun entriesFor_holdsTheSameTopicsForThreeDays() {
+        // May 19-21 are days 139-141: one window. May 22 opens the next one.
+        val window = (19..21).map { entriesFor(LocalDate.of(2026, 5, it)).map { e -> e.slug } }
+        assertEquals(1, window.toSet().size)
+        assertNotEquals(window.first(), entriesFor(LocalDate.of(2026, 5, 22)).map { it.slug })
     }
 
     @Test
-    fun entriesFor_dayElevenMatchesDayOneWindow() {
+    fun entriesFor_nextWindowSharesNoTopicWithThePreviousOne() {
+        val before = entriesFor(LocalDate.of(2026, 1, 3)).map { it.slug }.toSet()
+        val after = entriesFor(LocalDate.of(2026, 1, 4)).map { it.slug }.toSet()
+        assertEquals(emptySet<String>(), before intersect after)
+    }
+
+    @Test
+    fun entriesFor_fullCycleTakesFifteenDays() {
         val dayOne = entriesFor(LocalDate.of(2026, 1, 1)).map { it.slug }
-        val dayEleven = entriesFor(LocalDate.of(2026, 1, 11)).map { it.slug }
-        assertEquals(dayOne, dayEleven)
+        val daySixteen = entriesFor(LocalDate.of(2026, 1, 16)).map { it.slug }
+        assertEquals(dayOne, daySixteen)
+    }
+
+    @Test
+    fun entriesFor_everyTopicAppearsOncePerCycle() {
+        val shown = (0L until 15L step 3).flatMap { entriesFor(LocalDate.of(2026, 1, 1).plusDays(it)).map { e -> e.slug } }
+        assertEquals(TOPIC_ROTATION.map { it.slug }.sorted(), shown.sorted())
     }
 
     @Test
     fun entriesFor_neverRepeatsATopicWithinADay() {
-        for (dayOfYear in 1..20) {
+        for (dayOfYear in 1..30) {
             val slugs = entriesFor(LocalDate.ofYearDay(2026, dayOfYear)).map { it.slug }
             assertEquals(DISCOVER_RAIL_COUNT, slugs.toSet().size)
         }
     }
 
     @Test
-    fun entriesFor_advancesTheWindowByOnePerDay() {
-        val today = entriesFor(LocalDate.of(2026, 5, 20)).map { it.slug }
-        val tomorrow = entriesFor(LocalDate.of(2026, 5, 21)).map { it.slug }
-        assertNotEquals(today, tomorrow)
-        assertEquals(today.drop(1), tomorrow.take(1))
+    fun entriesFor_wideWindowWrapsAroundTheEndOfTheList() {
+        // Day 10 is window 3; three shelves per window start at 9 (horror) and wrap.
+        val entries = entriesFor(LocalDate.of(2026, 1, 10), count = 3)
+        assertEquals(listOf("horror", "science-fiction", "adventure"), entries.map { it.slug })
     }
 
     @Test
