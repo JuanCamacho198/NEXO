@@ -1,0 +1,58 @@
+[
+  {
+    "name": "GitHub generated notes keep only what changed for the reader",
+    "input": "## What's Changed\n* feat(reader): PDF.js reader on Android (phases 0-5) + desktop dev-loop speed by @JuanCamacho198 in https://github.com/JuanCamacho198/NEXO/pull/230\n* feat(reader): render PDFs with PDF.js instead of pdfium by @JuanCamacho198 in https://github.com/JuanCamacho198/NEXO/pull/221\n* feat(reader): PDF appearance, chrome and performance on Android by @JuanCamacho198 in https://github.com/JuanCamacho198/NEXO/pull/231\n* feat(reader): desktop reopening, bookmarks, search and open-path speed by @JuanCamacho198 in https://github.com/JuanCamacho198/NEXO/pull/232\n* chore(release): android 0.7.2 and desktop 0.8.2 by @JuanCamacho198 in https://github.com/JuanCamacho198/NEXO/pull/233\n\n\n**Full Changelog**: https://github.com/JuanCamacho198/NEXO/compare/desktop-v0.8.1...android-v0.7.2",
+    "expected": [
+      "PDF.js reader on Android (phases 0-5) + desktop dev-loop speed",
+      "Render PDFs with PDF.js instead of pdfium",
+      "PDF appearance, chrome and performance on Android",
+      "Desktop reopening, bookmarks, search and open-path speed"
+    ]
+  },
+  {
+    "name": "chores, CI, docs, tests and refactors are not news",
+    "input": "## What's Changed\n* chore(deps): bump ktor\n* ci: cache gradle\n* docs: readme\n* test(reader): more cases\n* refactor(ui): split file\n* build: bump agp\n* style: format\n* fix(sync): keep highlights when offline by @a in https://x/pull/1",
+    "expected": [
+      "Keep highlights when offline"
+    ]
+  },
+  {
+    "name": "breaking marker, scope and trailing PR reference are dropped",
+    "input": "- feat(ui)!: one header for every tab (#244)\n- perf: open books faster https://github.com/o/r/pull/9",
+    "expected": [
+      "One header for every tab",
+      "Open books faster"
+    ]
+  },
+  {
+    "name": "lines without a type are kept as written, capitalised",
+    "input": "* better covers on Discover",
+    "expected": [
+      "Better covers on Discover"
+    ]
+  },
+  {
+    "name": "new contributors, blockquotes, comments and links section are skipped",
+    "input": "<!-- forward-only-update-note -->\n> **Forward-only note:** reinstall once.\n\n## What's Changed\n* fix: crash on start\n\n## New Contributors\n* @someone made their first contribution in https://x/pull/2\n\n**Full Changelog**: https://x/compare/a...b",
+    "expected": [
+      "Crash on start"
+    ]
+  },
+  {
+    "name": "the same change listed twice appears once",
+    "input": "* fix: crash on start\n* fix(reader): crash on start",
+    "expected": [
+      "Crash on start"
+    ]
+  },
+  {
+    "name": "plain prose with no list yields nothing to list",
+    "input": "Desktop version 0.8.2 is available. Download and install to update.",
+    "expected": []
+  },
+  {
+    "name": "empty notes yield nothing",
+    "input": "",
+    "expected": []
+  }
+]
