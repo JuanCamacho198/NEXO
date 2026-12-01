@@ -24,6 +24,7 @@
     "src/test/unit/components/HighlightContextMenu.test.ts",
     "src/test/unit/components/HighlightContextMenuPlacement.test.ts",
     "src/test/unit/components/HomeStatsGrid.test.ts",
+    "src/test/unit/components/HomeStreakDialog.test.ts",
     "src/test/unit/components/LibraryHighlightsIcons.test.ts",
     "src/test/unit/components/LibraryShelfScreen.states.test.ts",
     "src/test/unit/components/LibraryShelfSmartQuery.test.ts",

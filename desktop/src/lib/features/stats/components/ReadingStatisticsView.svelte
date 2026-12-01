@@ -6,6 +6,7 @@
   import { getSafeProgressPercentage } from '$lib/shared/stores/HomeState';
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
   import { settingsState } from '$lib/shared/stores/SettingsDomainState.svelte';
+  import { minutesLeftToday } from '$lib/shared/streak/readingStreak';
   import { statsState } from '$lib/shared/stores/StatsDomainState.svelte';
   import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
   import { authState } from '$lib/shared/stores/AuthState.svelte';
@@ -158,12 +159,15 @@
   const chartMeta = $derived(buildChartMeta(activitySeries));
   const mostReadBooks = $derived(selectMostReadBooks(libraryState.books));
   const streakDays = $derived(sd.streakDays);
+  // Two real weeks: each cell is a day that did or did not reach the goal.
   const streakCalendar = $derived.by(() => {
-    const d = 14,
-      a = Math.min(sd.streakDays, d);
-    return Array.from({ length: d }, (_, i) => ({
-      label: ['L', 'M', 'M', 'J', 'V', 'S', 'D'][i % 7],
-      active: i >= d - a,
+    const weekday = new Intl.DateTimeFormat(settingsState.locale, {
+      weekday: 'narrow',
+      timeZone: 'UTC',
+    });
+    return sd.recentDays(14).map(({ day, met }) => ({
+      label: weekday.format(new Date(`${day}T12:00:00Z`)),
+      active: met,
     }));
   });
   const averageMinutesPerSession = $derived(
@@ -277,7 +281,13 @@
           emptyHint={_t('stats.noActivityHint')}
         />
       </article>
-      <StatsStreakCard {streakDays} calendar={streakCalendar} t={_t} />
+      <StatsStreakCard
+        {streakDays}
+        status={sd.streakStatus}
+        minutesLeft={sd.accountStreak ? minutesLeftToday(sd.accountStreak) : 0}
+        calendar={streakCalendar}
+        t={_t}
+      />
     </div>
     <Modal bind:open={chart.chartModalOpen} title={_t('stats.minutesReadChart')} size="xl"
       >{#snippet children()}<div class="relative -mx-2 -mt-2">

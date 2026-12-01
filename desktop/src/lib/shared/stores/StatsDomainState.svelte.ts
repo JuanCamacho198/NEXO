@@ -7,6 +7,7 @@ import { TauriSettingsAdapter } from '$lib/shared/ports/adapters/tauri/TauriSett
 import { accountMinutesByDay, localDay } from '$lib/shared/streak/accountReadingDays';
 import {
   computeReadingStreak,
+  recentStreakDays,
   type ReadingStreak,
   type StreakStatus,
 } from '$lib/shared/streak/readingStreak';
@@ -54,6 +55,10 @@ class StatsDomainState {
   streakDays = $state<number>(0);
   /** Where today stands for the account streak; NONE for a per-book streak. */
   streakStatus = $state<StreakStatus>('NONE');
+  /** The full account streak (best run, today's minutes, goal); null before it loads. */
+  accountStreak = $state<ReadingStreak | null>(null);
+  /** Account minutes per day behind [accountStreak], kept reactive for the calendars. */
+  private accountMinutesState = $state<Record<string, number>>({});
   isLoadingStreak = $state(false);
   streakUnavailableReason = $state<string | null>(null);
 
@@ -205,6 +210,13 @@ class StatsDomainState {
     );
     this.streakDays = streak.days;
     this.streakStatus = streak.status;
+    this.accountStreak = streak;
+    this.accountMinutesState = this.accountMinutes ?? {};
+  }
+
+  /** Whether each of the last `count` days reached the goal, oldest first, today last. */
+  recentDays(count: number): { day: string; met: boolean }[] {
+    return recentStreakDays(this.accountMinutesState, this.dailyGoalMinutes, localDay(), count);
   }
 
   clearTodayMinutes(): void {

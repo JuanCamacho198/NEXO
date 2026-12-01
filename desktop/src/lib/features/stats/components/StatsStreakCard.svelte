@@ -2,17 +2,31 @@
   import Flame from 'lucide-svelte/icons/flame';
   import { panelClass } from '$lib/shared/ui/emberStyles';
   import type { MessageKey } from '$lib/shared/i18n';
+  import type { StreakStatus } from '$lib/shared/streak/readingStreak';
 
   type Props = {
     streakDays: number;
+    /** DONE_TODAY lights the flame; AT_RISK and NONE keep it muted. */
+    status?: StreakStatus;
+    /** Minutes today still needs to count. */
+    minutesLeft?: number;
     /** Oldest first; the last entry is today. */
     calendar: Array<{ label: string; active: boolean }>;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
   };
 
-  let { streakDays, calendar, t }: Props = $props();
+  let { streakDays, status, minutesLeft = 0, calendar, t }: Props = $props();
 
-  const alive = $derived(streakDays > 0);
+  const alive = $derived(status ? status === 'DONE_TODAY' : streakDays > 0);
+  const message = $derived(
+    status === 'DONE_TODAY'
+      ? t('streak.done')
+      : status === 'AT_RISK'
+        ? t('streak.atRisk', { minutes: Math.max(1, minutesLeft) })
+        : status === 'NONE'
+          ? t('streak.none', { minutes: Math.max(1, minutesLeft) })
+          : t('stats.keepGoing'),
+  );
 </script>
 
 <article class="flex flex-col {panelClass} p-5">
@@ -38,7 +52,7 @@
       >
         {t('stats.days', { count: streakDays })}
       </p>
-      <p class="mt-1.5 text-sm text-(--color-text-muted)">{t('stats.keepGoing')}</p>
+      <p class="mt-1.5 text-sm text-(--color-text-muted)">{message}</p>
     </div>
   </div>
 

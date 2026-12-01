@@ -4,6 +4,8 @@
   import CalendarDays from 'lucide-svelte/icons/calendar-days';
   import { statsState } from '$lib/shared/stores/StatsDomainState.svelte';
   import { settingsState } from '$lib/shared/stores/SettingsDomainState.svelte';
+  import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
+  import StreakDialog from '$lib/shared/ui/streak/StreakDialog.svelte';
 
   type Props = {
     isLoading?: boolean;
@@ -49,6 +51,21 @@
   const progressTitle = $derived(_t ? _t('home.progressTitle') : 'Reading progress');
   const goalLabel = $derived(_t ? _t('home.metrics.dailyGoalLabel') : 'Daily goal');
   const progressGoalAria = $derived(_t ? _t('home.progressGoalAria') : 'Daily goal progress');
+
+  // The account streak's look: a filled flame once today is done, a muted
+  // outline while it is at risk or there is none.
+  const streakStatus = $derived(statsState.streakStatus);
+  const streakDone = $derived(streakStatus === 'DONE_TODAY');
+  let streakDialogOpen = $state(false);
+  const streakLabel = $derived(
+    !_t
+      ? `${streakDays}`
+      : streakStatus === 'DONE_TODAY'
+        ? _t('streak.labelDone', { count: streakDays })
+        : streakStatus === 'AT_RISK'
+          ? _t('streak.labelAtRisk', { count: streakDays })
+          : _t('streak.label'),
+  );
 
   const streakValue = $derived(
     isLoadingStreak
@@ -104,12 +121,21 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-2">
+      <button
+        type="button"
+        class="-mx-2 flex items-center gap-2 rounded-(--radius-md) px-2 py-1 hover:bg-(--color-surface-subtle) disabled:cursor-default disabled:hover:bg-transparent"
+        aria-label={streakLabel}
+        title={streakLabel}
+        disabled={!_t || !statsState.accountStreak}
+        onclick={() => (streakDialogOpen = true)}
+        data-testid="home-streak"
+        data-status={streakStatus}
+      >
         <Flame
           size={20}
           strokeWidth={1.8}
-          fill="currentColor"
-          class="text-(--color-brand)"
+          fill={streakDone ? 'currentColor' : 'none'}
+          class={streakDone ? 'text-(--color-brand-text)' : 'text-(--color-text-muted)'}
           aria-hidden="true"
         />
         {#if isLoading}
@@ -119,11 +145,24 @@
           ></span>
         {:else}
           <span
-            class="text-base font-bold tabular-nums text-(--color-brand-text)"
+            class="text-base font-bold tabular-nums {streakDone
+              ? 'text-(--color-brand-text)'
+              : 'text-(--color-primary)'}"
             data-testid="home-streak-value">{streakValue}</span
           >
         {/if}
-      </div>
+      </button>
     </div>
   {/if}
 </aside>
+
+{#if _t && statsState.accountStreak}
+  <StreakDialog
+    bind:open={streakDialogOpen}
+    streak={statsState.accountStreak}
+    recent={statsState.recentDays(7)}
+    locale={settingsState.locale}
+    t={_t}
+    onOpenStats={() => navigationState.navigateToStats()}
+  />
+{/if}

@@ -78,6 +78,22 @@ export function computeReadingStreak(
   };
 }
 
+/**
+ * Whether each of the last `count` days reached the goal, oldest first and today
+ * last, for the streak calendars.
+ */
+export function recentStreakDays(
+  minutesByDay: Readonly<Record<string, number>>,
+  goalMinutes: number,
+  today: string,
+  count: number,
+): { day: string; met: boolean }[] {
+  const threshold = Math.max(1, goalMinutes);
+  const days: string[] = [today];
+  while (days.length < count) days.unshift(previousDay(days[0]!));
+  return days.map((day) => ({ day, met: (minutesByDay[day] ?? 0) >= threshold }));
+}
+
 /** Minutes still missing for today to count; 0 once it does. */
 export function minutesLeftToday(streak: ReadingStreak): number {
   return Math.max(0, streak.goalMinutes - streak.todayMinutes);
