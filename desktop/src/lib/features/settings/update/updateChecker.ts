@@ -218,22 +218,6 @@ export async function checkForUpdates(
   };
 }
 
-let startupCheckAttempted = false;
-
-export function resetStartupUpdateCheckForTests(): void {
-  startupCheckAttempted = false;
-}
-
-export async function runStartupUpdateCheck(
-  deps: UpdateCheckDeps,
-): Promise<UpdateCheckState | null> {
-  if (startupCheckAttempted) return null;
-  startupCheckAttempted = true;
-  const state = await checkForUpdates(deps, { manual: false });
-  if (state?.status === 'available') return state;
-  return null;
-}
-
 export type PluginUpdatePorts = {
   checkForPluginUpdate: () => Promise<{ version: string; notes: string | null } | null>;
   downloadAndInstall: (

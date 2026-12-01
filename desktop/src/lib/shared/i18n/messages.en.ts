@@ -1513,6 +1513,18 @@ export const messagesEn = {
   // here and a matching block in SettingsSelectionMenuTab.svelte.
 
   // App auto-update (release-update-feed contract, desktop slice)
+  'update.view': 'View',
+  'update.whatsNew': "What's new",
+  'update.moreChanges': 'And {{count}} more changes.',
+  'update.genericNotes': 'Improvements and fixes.',
+  'update.fullNotes': 'See the full release notes',
+  'update.progress': '{{downloaded}} of {{total}} MB ({{percent}}%)',
+  'update.progressUnknown': '{{downloaded}} MB downloaded',
+  'update.installFailed':
+    'The update could not be downloaded. Check your connection and try again.',
+  'update.retry': 'Try again',
+  'update.relaunch': 'Relaunch now',
+  'update.relaunchLater': 'Later',
   'update.check': 'Check for updates',
   'update.checking': 'Checking for updates...',
   'update.downloading': 'Downloading update…',

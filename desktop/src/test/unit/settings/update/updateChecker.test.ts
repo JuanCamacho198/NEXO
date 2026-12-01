@@ -8,8 +8,6 @@ import {
   defaultFetchFeed,
   parseDesktopFeed,
   performPluginUpdateNow,
-  resetStartupUpdateCheckForTests,
-  runStartupUpdateCheck,
   type UpdateCheckDeps,
   type UpdateCheckState,
 } from '$lib/features/settings/update/updateChecker';
@@ -155,21 +153,12 @@ describe('desktop check state mapping', () => {
     const manual = await checkForUpdates(deps(), { manual: true });
     expect(manual?.status).toBe('available');
 
-    resetStartupUpdateCheckForTests();
-    expect(await runStartupUpdateCheck(deps())).toBeNull();
+    expect(await checkForUpdates(deps(), { manual: false })).toBeNull();
 
     const fresh = createMemoryStorage();
     recordRemindLater(fresh, '0.3.0', 1_000_000);
-    resetStartupUpdateCheckForTests();
-    const newer = await runStartupUpdateCheck(baseDeps({ storage: fresh }));
+    const newer = await checkForUpdates(baseDeps({ storage: fresh }), { manual: false });
     expect(newer?.status).toBe('available');
-  });
-
-  it('runs the startup check at most once per launch', async () => {
-    resetStartupUpdateCheckForTests();
-    const deps = baseDeps();
-    expect((await runStartupUpdateCheck(deps))?.status).toBe('available');
-    expect(await runStartupUpdateCheck(deps)).toBeNull();
   });
 });
 

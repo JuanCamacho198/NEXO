@@ -1530,6 +1530,18 @@ export const messagesEs: Record<MessageKey, string> = {
   // aquí y el bloque correspondiente en SettingsSelectionMenuTab.svelte.
 
   // App auto-update (release-update-feed contract, desktop slice)
+  'update.view': 'Ver',
+  'update.whatsNew': 'Novedades',
+  'update.moreChanges': 'Y {{count}} cambios más.',
+  'update.genericNotes': 'Mejoras y correcciones.',
+  'update.fullNotes': 'Ver todas las notas de la versión',
+  'update.progress': '{{downloaded}} de {{total}} MB ({{percent}} %)',
+  'update.progressUnknown': '{{downloaded}} MB descargados',
+  'update.installFailed':
+    'No se pudo descargar la actualización. Revisa tu conexión e inténtalo de nuevo.',
+  'update.retry': 'Reintentar',
+  'update.relaunch': 'Reiniciar ahora',
+  'update.relaunchLater': 'Más tarde',
   'update.check': 'Buscar actualizaciones',
   'update.checking': 'Buscando actualizaciones...',
   'update.downloading': 'Descargando actualización…',

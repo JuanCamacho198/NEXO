@@ -26,8 +26,12 @@
   import {
     defaultUpdateCheckDeps,
     resolveUpdateFeedUrl,
-    runStartupUpdateCheck,
   } from '$lib/features/settings/update/updateChecker';
+  import {
+    startUpdateChecks,
+    updatePrompt,
+  } from '$lib/features/settings/update/updatePrompt.svelte';
+  import UpdateDialog from '$lib/features/settings/update/UpdateDialog.svelte';
   import { scheduleAfterFirstPaint } from '$lib/features/settings/update/startupScheduling';
   import { checkSecretProtectionAtStartup } from '$lib/shared/services/secretProtectionNotice';
 
@@ -115,22 +119,32 @@
     debugState.currentRoute = navigationState.route;
   });
 
-  // Startup update check: runs once per launch, whether or not the user ever
-  // opens Settings → About. It is deliberately last: the scheduler does not
-  // even start its delay until the window has loaded and the main thread is
-  // idle, so the feed round-trip never competes with first paint or the first
-  // interaction. It is not removed because the updater path (#17) depends on it
-  // firing; the module guard inside runStartupUpdateCheck keeps it to one check.
-  onMount(() =>
-    scheduleAfterFirstPaint(() => {
-      void (async () => {
-        const state = await runStartupUpdateCheck(defaultUpdateCheckDeps(resolveUpdateFeedUrl()));
-        if (state?.status === 'available') {
-          pushToast('info', appState.t('update.availableToast', { version: state.feedVersion }));
-        }
-      })();
-    }),
-  );
+  // Update checks: once after launch, then every few hours while the app stays
+  // open (a desktop app can run for days). Deliberately last: the scheduler does
+  // not even start its delay until the window has loaded and the main thread is
+  // idle, so the feed round-trip never competes with first paint. A new version
+  // is announced once, with a toast whose action opens the update dialog;
+  // "remind me later" keeps a version quiet for a week.
+  onMount(() => {
+    let stopChecks: (() => void) | null = null;
+    const cancelSchedule = scheduleAfterFirstPaint(() => {
+      stopChecks = startUpdateChecks(
+        () => defaultUpdateCheckDeps(resolveUpdateFeedUrl()),
+        (state) => {
+          updatePrompt.present(state);
+          if (!updatePrompt.claimAnnouncement(state.feedVersion)) return;
+          pushToast('info', appState.t('update.availableToast', { version: state.feedVersion }), {
+            label: appState.t('update.view'),
+            run: () => updatePrompt.show(),
+          });
+        },
+      );
+    });
+    return () => {
+      cancelSchedule();
+      stopChecks?.();
+    };
+  });
 
   // Track viewport for debug panel
   $effect(() => {
@@ -171,6 +185,7 @@
       <DebugPanel />
     {/if}
     <ShortcutHelpModal t={appState.t} />
+    <UpdateDialog t={appState.t} />
     <CommandPalette t={appState.t} />
   </main>
 </div>

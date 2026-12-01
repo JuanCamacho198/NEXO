@@ -10,20 +10,14 @@
   import type { UiLocale } from '$lib/shared/types';
   import {
     checkForUpdates,
-    defaultPluginUpdatePorts,
     defaultUpdateCheckDeps,
     getInstalledAppVersion,
-    performPluginUpdateNow,
     resolveUpdateFeedUrl,
-    type PluginUpdatePorts,
     type UpdateCheckDeps,
     type UpdateCheckState,
     type UpdateErrorKind,
   } from '$lib/features/settings/update/updateChecker';
-  import {
-    defaultSuppressionStorage,
-    recordRemindLater,
-  } from '$lib/features/settings/update/updateSuppression';
+  import { updatePrompt } from '$lib/features/settings/update/updatePrompt.svelte';
   import {
     READING_QUOTES,
     quoteDisplayText,
@@ -34,16 +28,9 @@
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     locale: UiLocale;
     updateDeps?: Partial<UpdateCheckDeps>;
-    pluginPorts?: PluginUpdatePorts;
   };
 
-  let { t, locale, updateDeps, pluginPorts }: Props = $props();
-
-  type DialogModel = {
-    installedVersion: string;
-    feedVersion: string;
-    notes: string;
-  };
+  let { t, locale, updateDeps }: Props = $props();
 
   const REPOSITORY_URL = 'https://github.com/JuanCamacho198/NEXO';
   const ISSUES_URL = 'https://github.com/JuanCamacho198/NEXO/issues';
@@ -54,9 +41,6 @@
   let feedEnabled = $state(false);
   let checking = $state(false);
   let manualOutcome = $state<UpdateCheckState | null>(null);
-  let dialog = $state<DialogModel | null>(null);
-  let installPhase = $state<'idle' | 'downloading' | 'installed' | 'failed'>('idle');
-  let downloadProgress = $state<string | null>(null);
   let versionCopied = $state(false);
   let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
   // T14 — diagnostics export. `'idle' | 'copying' | 'copied' | 'failed'`
@@ -75,24 +59,10 @@
     ...updateDeps,
   });
 
-  const ports = (): PluginUpdatePorts => pluginPorts ?? defaultPluginUpdatePorts();
-
   const errorKeyFor = (kind: UpdateErrorKind): MessageKey => {
     if (kind === 'OFFLINE') return 'update.errorOffline';
     if (kind === 'MALFORMED') return 'update.errorMalformed';
     return 'update.errorUnreachable';
-  };
-
-  const openDialogForAvailable = (
-    state: Extract<UpdateCheckState, { status: 'available' }>,
-  ): void => {
-    installPhase = 'idle';
-    downloadProgress = null;
-    dialog = {
-      installedVersion: state.installedVersion,
-      feedVersion: state.feedVersion,
-      notes: state.notes,
-    };
   };
 
   const runManualCheck = async (): Promise<void> => {
@@ -102,7 +72,8 @@
     try {
       const state = await checkForUpdates(buildDeps(), { manual: true });
       manualOutcome = state;
-      if (state?.status === 'available') openDialogForAvailable(state);
+      // The app-wide update dialog takes it from here (see UpdateDialog.svelte).
+      if (state?.status === 'available') updatePrompt.present(state, { show: true });
     } finally {
       checking = false;
     }
@@ -158,42 +129,6 @@
       diagnosticsPhase = 'idle';
       diagnosticsResetTimer = null;
     }, 3000);
-  };
-
-  const handleRemindLater = (): void => {
-    if (!dialog) return;
-    recordRemindLater(defaultSuppressionStorage(), dialog.feedVersion, Date.now());
-    dialog = null;
-  };
-
-  const handleUpdateNow = async (): Promise<void> => {
-    if (!dialog || installPhase === 'downloading') return;
-    installPhase = 'downloading';
-    downloadProgress = null;
-    try {
-      const outcome = await performPluginUpdateNow(ports(), (downloaded, total) => {
-        downloadProgress = total !== null ? `${downloaded} / ${total}` : `${downloaded}`;
-      });
-      if (outcome === 'noUpdateAnymore') {
-        dialog = null;
-        manualOutcome = installedVersion
-          ? { status: 'upToDate', installedVersion }
-          : { status: 'error', kind: 'UNREACHABLE' };
-        installPhase = 'idle';
-        return;
-      }
-      installPhase = 'installed';
-    } catch {
-      // The plugin path (signature-verified download/install) is unavailable
-      // while the updater keypair stays blocked-until-decided; surface the
-      // feed-unreachable copy rather than a false up-to-date claim.
-      installPhase = 'failed';
-      manualOutcome = { status: 'error', kind: 'UNREACHABLE' };
-    }
-  };
-
-  const handleRelaunch = async (): Promise<void> => {
-    await ports().relaunchApp();
   };
 
   onMount(() => {
@@ -296,74 +231,6 @@
       </div>
     {/if}
   </Panel>
-
-  <!-- Update notice: a status region, not a modal. It needs neither
-       interruption nor protected focus, and the Settings overlay already owns
-       Escape and focus, so a nested dialog would be a false aria-modal. -->
-  {#if dialog}
-    <!-- No Panel title: the h3 below must stay an h3 (heading-order test). -->
-    <Panel aria-labelledby="update-available-title">
-      <h3
-        id="update-available-title"
-        class="mt-0 mb-2 text-base font-semibold text-(--color-primary)"
-      >
-        {t('update.availableTitle')}
-      </h3>
-      <p class="text-sm text-(--color-text-muted)" role="status">
-        {t('update.availableBody', {
-          version: dialog.feedVersion,
-          current: dialog.installedVersion,
-        })}
-      </p>
-      <h4 class="mt-3 mb-1 text-xs font-semibold text-(--color-primary)">{t('update.notes')}</h4>
-      <p class="text-sm text-(--color-text-muted)">{dialog.notes}</p>
-      {#if installPhase === 'installed'}
-        <p class="mt-3 text-sm text-(--color-text-muted)" role="status">
-          {t('update.relaunchConfirm')}
-        </p>
-        <div class="mt-2 flex gap-2">
-          <Button onclick={() => void handleRelaunch()} variant="accent" size="sm">
-            {t('update.now')}
-          </Button>
-          <Button
-            onclick={() => {
-              dialog = null;
-            }}
-            variant="ghost"
-            size="sm"
-          >
-            {t('update.later')}
-          </Button>
-        </div>
-      {:else}
-        <div class="mt-3 flex gap-2">
-          <Button
-            onclick={() => void handleUpdateNow()}
-            variant="accent"
-            size="sm"
-            disabled={installPhase === 'downloading'}
-          >
-            {installPhase === 'downloading'
-              ? (downloadProgress ?? t('update.checking'))
-              : t('update.now')}
-          </Button>
-          <Button onclick={handleRemindLater} variant="ghost" size="sm">
-            {t('update.later')}
-          </Button>
-        </div>
-        {#if installPhase === 'downloading'}
-          <p class="sr-only" role="status">
-            {t('update.downloading')}{downloadProgress ? ` ${downloadProgress}` : ''}
-          </p>
-        {/if}
-        {#if installPhase === 'failed' && manualOutcome?.status === 'error'}
-          <p class="mt-2 text-xs text-(--color-text-muted)" role="status">
-            {t(errorKeyFor(manualOutcome.kind))}
-          </p>
-        {/if}
-      {/if}
-    </Panel>
-  {/if}
 
   <!-- Daily quote: discrete, factual, verifiable. No protagonist heading, and
        it never displaces version, update or support. The recessed Panel
