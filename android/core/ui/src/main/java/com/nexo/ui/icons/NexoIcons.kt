@@ -85,6 +85,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -224,6 +225,25 @@ object NexoIcons {
         nexoIcon("SettingsOutline") {
             strokedPathFromXml(
                 "M12,2.2 L12.51,2.21 L13.02,2.25 L13.53,2.32 L13.98,2.7 L14.15,3.98 L14.19,5.25 L14.44,5.65 L14.77,5.79 L15.09,5.94 L15.4,6.11 L15.7,6.3 L16,6.5 L16.28,6.72 L16.75,6.73 L17.87,6.13 L19.06,5.64 L19.62,5.83 L19.93,6.24 L20.22,6.66 L20.49,7.1 L20.73,7.55 L20.95,8.01 L21.15,8.49 L21.04,9.06 L20.02,9.85 L18.94,10.52 L18.72,10.94 L18.76,11.29 L18.79,11.64 L18.8,12 L18.79,12.36 L18.76,12.71 L18.72,13.06 L18.94,13.48 L20.02,14.15 L21.04,14.94 L21.15,15.51 L20.95,15.99 L20.73,16.45 L20.49,16.9 L20.22,17.34 L19.93,17.76 L19.62,18.17 L19.06,18.36 L17.87,17.87 L16.75,17.27 L16.28,17.28 L16,17.5 L15.7,17.7 L15.4,17.89 L15.09,18.06 L14.77,18.21 L14.44,18.35 L14.19,18.75 L14.15,20.02 L13.98,21.3 L13.53,21.68 L13.02,21.75 L12.51,21.79 L12,21.8 L11.49,21.79 L10.98,21.75 L10.47,21.68 L10.02,21.3 L9.85,20.02 L9.81,18.75 L9.56,18.35 L9.23,18.21 L8.91,18.06 L8.6,17.89 L8.3,17.7 L8,17.5 L7.72,17.28 L7.25,17.27 L6.13,17.87 L4.94,18.36 L4.38,18.17 L4.07,17.76 L3.78,17.34 L3.51,16.9 L3.27,16.45 L3.05,15.99 L2.85,15.51 L2.96,14.94 L3.98,14.15 L5.06,13.48 L5.28,13.06 L5.24,12.71 L5.21,12.36 L5.2,12 L5.21,11.64 L5.24,11.29 L5.28,10.94 L5.06,10.52 L3.98,9.85 L2.96,9.06 L2.85,8.49 L3.05,8.01 L3.27,7.55 L3.51,7.1 L3.78,6.66 L4.07,6.24 L4.38,5.83 L4.94,5.64 L6.13,6.13 L7.25,6.73 L7.72,6.72 L8,6.5 L8.3,6.3 L8.6,6.11 L8.91,5.94 L9.23,5.79 L9.56,5.65 L9.81,5.25 L9.85,3.98 L10.02,2.7 L10.47,2.32 L10.98,2.25 L11.49,2.21Z M14.8,12 A2.8,2.8 0 1 1 9.2,12 A2.8,2.8 0 1 1 14.8,12Z",
+            )
+        }
+
+    /** Unselected "Discover" tab: compass ring with a diagonal needle. */
+    val DiscoverOutline =
+        nexoIcon("DiscoverOutline") {
+            strokedPathFromXml("$COMPASS_RING_PATH $COMPASS_NEEDLE_PATH")
+        }
+
+    /**
+     * Selected "Discover" tab: a solid disc the size of [DiscoverOutline]'s ring,
+     * with the needle cut out (even-odd fill) so it keeps the same silhouette.
+     */
+    val Discover =
+        nexoIcon("Discover") {
+            addPath(
+                pathData = PathParser().parsePathString("$COMPASS_DISC_PATH $COMPASS_NEEDLE_PATH").toNodes(),
+                fill = SolidColor(Color.Black),
+                pathFillType = PathFillType.EvenOdd,
             )
         }
 
@@ -704,6 +724,10 @@ object NexoIcons {
             strokedPathFromXml("M6,6.5 L6.8,18.6 A2,2 0 0 0 8.8,20.5 H15.2 A2,2 0 0 0 17.2,18.6 L18,6.5 M10,10.5 V16.5 M14,10.5 V16.5")
         }
 }
+
+private const val COMPASS_RING_PATH = "M21.6,12 A9.6,9.6 0 1 1 2.4,12 A9.6,9.6 0 1 1 21.6,12Z"
+private const val COMPASS_DISC_PATH = "M22.5,12 A10.5,10.5 0 1 1 1.5,12 A10.5,10.5 0 1 1 22.5,12Z"
+private const val COMPASS_NEEDLE_PATH = "M16.4,7.6 L13.7,13.7 L7.6,16.4 L10.3,10.3Z"
 
 private const val READER_BOOKMARK_PATH = "M18.5,20.5 L12,16.8 L5.5,20.5 V5.5 A2,2 0 0 1 7.5,3.5 H16.5 A2,2 0 0 1 18.5,5.5Z"
 

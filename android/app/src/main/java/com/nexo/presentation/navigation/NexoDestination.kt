@@ -30,7 +30,7 @@ sealed class NexoDestination(
 
     data object Library : NexoDestination("library", R.string.nav_library, NexoIcons.LibraryOutline, NexoIcons.Library)
 
-    data object Discover : NexoDestination("discover", R.string.nav_discover, NexoIcons.Search)
+    data object Discover : NexoDestination("discover", R.string.nav_discover, NexoIcons.DiscoverOutline, NexoIcons.Discover)
 
     // Reader and "Ver todo" DiscoverSection are typed `@Serializable` routes:
     // see `ReaderRoute` / `DiscoverSectionRoute` in TypedRoutes.kt.
