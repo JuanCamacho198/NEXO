@@ -566,6 +566,7 @@
     <string name="discover_back">Volver</string>
     <string name="legal_disclaimer_view_policy">Leer aviso legal</string>
     <string name="home_streak_badge_content_description">Racha de lectura: %1$d días</string>
+    <string name="home_streak_at_risk_content_description">Racha de lectura: %1$d días. Lee hoy para mantenerla</string>
     <string name="nav_back">Volver</string>
     <string name="notifications_badge_content_description">Notificaciones sin leer</string>
     <string name="notifications_title">Notificaciones</string>
@@ -716,4 +717,20 @@
     <string name="reader_lookup_define_words_only">Definir funciona con palabras sueltas. Traducir te muestra qué dice este fragmento.</string>
     <string name="reader_lookup_translate_instead">Traducir en su lugar</string>
     <string name="reader_lookup_definitions_in">Definiciones en</string>
+    <plurals name="streak_sheet_days">
+        <item quantity="one">%d día seguido</item>
+        <item quantity="many">%d días seguidos</item>
+        <item quantity="other">%d días seguidos</item>
+    </plurals>
+    <string name="streak_sheet_title">Tu racha de lectura</string>
+    <string name="streak_sheet_done">Meta de hoy cumplida. Vuelve mañana para mantenerla.</string>
+    <string name="streak_sheet_at_risk">Lee %1$d min más hoy para mantener tu racha.</string>
+    <string name="streak_sheet_none">Lee %1$d min hoy para empezar una racha.</string>
+    <string name="streak_sheet_week">Últimos 7 días</string>
+    <string name="streak_sheet_best">Mejor racha</string>
+    <string name="streak_sheet_goal">Meta diaria</string>
+    <string name="streak_sheet_minutes">%1$d min</string>
+    <string name="streak_sheet_day_met">%1$s: meta cumplida</string>
+    <string name="streak_sheet_day_missed">%1$s: meta sin cumplir</string>
+    <string name="streak_sheet_open_statistics">Ver estadísticas</string>
 </resources>

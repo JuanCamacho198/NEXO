@@ -1,7 +1,6 @@
 package com.nexo.ui.components.molecules
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,14 +20,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.nexo.domain.streak.StreakStatus
 import com.nexo.ui.components.atoms.NexoAvatar
 import com.nexo.ui.components.atoms.NexoIconButton
+import com.nexo.ui.components.atoms.NexoStreakPill
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoDimens
 import com.nexo.ui.theme.NexoTheme
@@ -57,18 +56,6 @@ private val BarAvatarSize = NexoDimens.topBarAvatarSize
 
 /** Diameter of trailing icon buttons in the top-level bar. */
 private val BarActionSize = 40.dp
-
-/** Height of the streak pill — shorter than [BarActionSize] but still tappable. */
-private val BarStreakTargetHeight = 24.dp
-
-/** Horizontal inset inside the streak pill. */
-private val BarStreakHorizontalPadding = 10.dp
-
-/** Gap between the streak flame glyph and its count. */
-private val BarStreakGap = 4.dp
-
-/** Side length of the flame glyph inside the streak pill. */
-private val BarStreakIconSize = 14.dp
 
 /**
  * The one top app bar for NEXO.
@@ -142,6 +129,7 @@ fun NexoTopAppBar(
     onSearchClick: (() -> Unit)? = null,
     streakDays: Int = 0,
     onStreakClick: (() -> Unit)? = null,
+    streakStatus: StreakStatus = if (streakDays > 0) StreakStatus.DONE_TODAY else StreakStatus.NONE,
     onNotificationsClick: (() -> Unit)? = null,
     unreadNotificationsCount: Int = 0,
     backContentDescription: String = "",
@@ -238,6 +226,7 @@ fun NexoTopAppBar(
             TopBarActions(
                 onSearchClick = onSearchClick,
                 streakDays = streakDays,
+                streakStatus = streakStatus,
                 onStreakClick = onStreakClick,
                 onNotificationsClick = onNotificationsClick,
                 unreadNotificationsCount = unreadNotificationsCount,
@@ -286,6 +275,7 @@ private fun TopBarTitle(
 private fun TopBarActions(
     onSearchClick: (() -> Unit)?,
     streakDays: Int,
+    streakStatus: StreakStatus,
     onStreakClick: (() -> Unit)?,
     onNotificationsClick: (() -> Unit)?,
     unreadNotificationsCount: Int,
@@ -312,10 +302,11 @@ private fun TopBarActions(
         }
         actions()
         if (streakDays > 0 || onStreakClick != null) {
-            StreakBadge(
+            NexoStreakPill(
                 days = streakDays,
+                status = streakStatus,
+                contentDescription = streakContentDescription,
                 onClick = onStreakClick,
-                label = streakContentDescription,
             )
         }
         if (onNotificationsClick != null) {
@@ -342,59 +333,6 @@ private fun TopBarActions(
                                 .background(MaterialTheme.colorScheme.error),
                     )
                 }
-            }
-        }
-    }
-}
-
-/**
- * Reading-streak indicator for the top bar's action slot: a flame glyph and
- * the day count in a pill.
- *
- * The pill is intentionally shorter than the 40dp circular actions so the row
- * reads as "one tall status indicator plus round buttons" rather than as a row
- * of equal circles. Its touch target is taller than the pill and never wider
- * than [BarActionSize], so a long streak cannot squeeze the title.
- *
- * @param days Streak length in days; zero shows the flame alone.
- * @param onClick Optional tap handler. Null renders a read-only indicator.
- */
-@Composable
-private fun StreakBadge(
-    days: Int,
-    onClick: (() -> Unit)?,
-    label: String,
-) {
-    val colors = nexoColors
-    Box(
-        modifier =
-            Modifier
-                .height(BarStreakTargetHeight)
-                .clip(CircleShape)
-                .background(colors.surface)
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .semantics(mergeDescendants = true) { contentDescription = label }
-                .padding(horizontal = BarStreakHorizontalPadding),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(BarStreakGap),
-        ) {
-            Icon(
-                imageVector = NexoIcons.Flame,
-                contentDescription = null,
-                tint = colors.streak,
-                modifier = Modifier.size(BarStreakIconSize),
-            )
-            if (days > 0) {
-                Text(
-                    text = days.toString(),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                )
             }
         }
     }

@@ -347,3 +347,10 @@ val ErrorSoftLight = Color(0xFFEF4444)
  * this deeper step clears 3:1 and still reads as the same orange in fills.
  */
 val AccentOrangeLight = Color(0xFFE07800)
+
+/**
+ * StreakLight — the streak flame in light mode. [AccentYellow] on white is ~2:1,
+ * so the flame all but vanished; this deep flame orange clears 4:1 and still
+ * reads as fire.
+ */
+val StreakLight = Color(0xFFD9480F)

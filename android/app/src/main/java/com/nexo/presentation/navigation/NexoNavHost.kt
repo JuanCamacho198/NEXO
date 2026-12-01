@@ -67,6 +67,7 @@ import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
 import com.nexo.presentation.debug.DebugPanel
 import com.nexo.presentation.feature.highlights.HighlightsScreen
+import com.nexo.presentation.feature.streak.StreakSheet
 import com.nexo.presentation.navigation.InstallDeepLinkController
 import com.nexo.presentation.navigation.feature.authGraph
 import com.nexo.presentation.navigation.feature.bookDetailGraph
@@ -216,20 +217,30 @@ fun NexoNavHost(
     // Resolved here (not inside the screens) so the tabs never read the session
     // through a service locator, and all of them show the same avatar and streak.
     val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    var showStreakSheet by rememberSaveable { mutableStateOf(false) }
     val topBarIdentity =
         rememberTopBarIdentity(
             session = authState.currentSession,
-            streakDays = homeUiState.currentStreak,
+            streak = homeUiState.streak,
             onOpenAccount = {
                 settingsInitialRoute = NexoDestination.SettingsAccount.route
                 navController.navigate(NexoDestination.Settings.route) { launchSingleTop = true }
             },
-            onOpenStatistics = {
-                navController.navigate(NexoDestination.Statistics.route) { launchSingleTop = true }
-            },
+            onOpenStreak = { showStreakSheet = true },
         )
 
     var showDebugSheet by remember { mutableStateOf(false) }
+
+    if (showStreakSheet) {
+        StreakSheet(
+            streak = homeUiState.streak,
+            onOpenStatistics = {
+                showStreakSheet = false
+                navController.navigate(NexoDestination.Statistics.route) { launchSingleTop = true }
+            },
+            onDismiss = { showStreakSheet = false },
+        )
+    }
 
     GlobalEventCollector(
         libraryUiEvent = libraryViewModel.uiEvent,
@@ -463,6 +474,7 @@ fun NexoNavHost(
                                 }
                             },
                             onSettingsInitialRoute = { route -> settingsInitialRoute = route },
+                            onOpenStreak = { showStreakSheet = true },
                         )
 
                         bookDetailGraph(

@@ -66,6 +66,7 @@ fun LibraryHeader(
             avatarContentDescription = identity.avatarContentDescription,
             onAvatarClick = identity.onAvatarClick,
             streakDays = identity.streakDays,
+            streakStatus = identity.streakStatus,
             onStreakClick = identity.onStreakClick,
             backContentDescription = stringResource(R.string.nav_back),
             searchContentDescription = stringResource(R.string.search_label),

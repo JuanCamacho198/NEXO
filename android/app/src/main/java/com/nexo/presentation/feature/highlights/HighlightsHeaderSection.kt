@@ -62,6 +62,7 @@ fun HighlightsHeaderSection(
         avatarContentDescription = identity.avatarContentDescription,
         onAvatarClick = identity.onAvatarClick,
         streakDays = identity.streakDays,
+        streakStatus = identity.streakStatus,
         onStreakClick = identity.onStreakClick,
         streakContentDescription = identity.streakContentDescription,
         backContentDescription = stringResource(R.string.nav_back),

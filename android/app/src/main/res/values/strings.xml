@@ -570,6 +570,7 @@
     <string name="discover_back">Back</string>
     <string name="legal_disclaimer_view_policy">Read legal notice</string>
     <string name="home_streak_badge_content_description">Reading streak: %1$d days</string>
+    <string name="home_streak_at_risk_content_description">Reading streak: %1$d days. Read today to keep it</string>
     <string name="nav_back">Back</string>
     <string name="notifications_badge_content_description">Unread notifications</string>
     <string name="notifications_title">Notifications</string>
@@ -716,4 +717,19 @@
     <string name="reader_lookup_define_words_only">Define works on single words. Translate shows what this passage says.</string>
     <string name="reader_lookup_translate_instead">Translate instead</string>
     <string name="reader_lookup_definitions_in">Definitions in</string>
+    <plurals name="streak_sheet_days">
+        <item quantity="one">%d day in a row</item>
+        <item quantity="other">%d days in a row</item>
+    </plurals>
+    <string name="streak_sheet_title">Your reading streak</string>
+    <string name="streak_sheet_done">Today\'s goal is done. Come back tomorrow to keep it going.</string>
+    <string name="streak_sheet_at_risk">Read %1$d more min today to keep your streak.</string>
+    <string name="streak_sheet_none">Read %1$d min today to start a streak.</string>
+    <string name="streak_sheet_week">Last 7 days</string>
+    <string name="streak_sheet_best">Best streak</string>
+    <string name="streak_sheet_goal">Daily goal</string>
+    <string name="streak_sheet_minutes">%1$d min</string>
+    <string name="streak_sheet_day_met">%1$s: goal met</string>
+    <string name="streak_sheet_day_missed">%1$s: goal not met</string>
+    <string name="streak_sheet_open_statistics">See statistics</string>
 </resources>

@@ -21,6 +21,7 @@ enum class StreakStatus {
  * @property best Longest run of counting days in the history that was available.
  * @property todayMinutes Minutes read today across every device of the account.
  * @property goalMinutes The daily goal a day had to reach to count.
+ * @property recentDays Whether each of the last [RECENT_DAYS] days counted, oldest first, today last.
  */
 data class ReadingStreak(
     val days: Int,
@@ -28,11 +29,13 @@ data class ReadingStreak(
     val best: Int,
     val todayMinutes: Int,
     val goalMinutes: Int,
+    val recentDays: List<Boolean> = List(RECENT_DAYS) { false },
 ) {
     /** Minutes still missing for today to count; 0 once it does. */
     val minutesLeftToday: Int get() = (goalMinutes - todayMinutes).coerceAtLeast(0)
 
     companion object {
+        const val RECENT_DAYS = 7
         val NONE = ReadingStreak(days = 0, status = StreakStatus.NONE, best = 0, todayMinutes = 0, goalMinutes = 0)
     }
 }
@@ -73,6 +76,7 @@ object ReadingStreakRule {
             best = maxOf(days, longestRun(counting)),
             todayMinutes = minutesByDay[today] ?: 0,
             goalMinutes = goalMinutes.coerceAtLeast(0),
+            recentDays = (ReadingStreak.RECENT_DAYS - 1 downTo 0).map { today.minusDays(it.toLong()) in counting },
         )
     }
 

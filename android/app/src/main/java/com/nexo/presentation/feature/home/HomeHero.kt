@@ -2,7 +2,6 @@ package com.nexo.presentation.feature.home
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,15 +42,17 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nexo.R
+import com.nexo.domain.streak.ReadingStreak
+import com.nexo.presentation.navigation.streakContentDescription
 import com.nexo.presentation.screen.HomeTags
 import com.nexo.ui.components.atoms.NexoAvatar
+import com.nexo.ui.components.atoms.NexoStreakPill
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.motion.pressScaleClickable
 import com.nexo.ui.theme.NexoDimens
@@ -140,8 +141,7 @@ private const val HeroFadeDimAlpha = 0.70f
  * @param avatarUrl User's profile photo URL, or null to fall back to the
  *   initials disc. Same contract as the populated Home's top bar.
  * @param userName Display name the fallback initials are taken from.
- * @param streakDays Current reading streak. Zero omits the count, keeping the
- *   flame as a plain affordance rather than announcing a streak of none.
+ * @param streak The account streak; its status picks the flame's look.
  * @param onAvatarClick Opens the account surface.
  * @param onStreakClick Opens statistics.
  * @param onNotificationsClick Opens the notification sheet.
@@ -153,7 +153,7 @@ fun HomeHeroSection(
     modifier: Modifier = Modifier,
     avatarUrl: String? = null,
     userName: String = "",
-    streakDays: Int = 0,
+    streak: ReadingStreak = ReadingStreak.NONE,
     onAvatarClick: (() -> Unit)? = null,
     onStreakClick: () -> Unit = {},
     onNotificationsClick: () -> Unit = {},
@@ -163,7 +163,7 @@ fun HomeHeroSection(
         HeroHeaderRow(
             avatarUrl = avatarUrl,
             userName = userName,
-            streakDays = streakDays,
+            streak = streak,
             onAvatarClick = onAvatarClick,
             onStreakClick = onStreakClick,
             onNotificationsClick = onNotificationsClick,
@@ -193,7 +193,7 @@ fun CollapsedHomeHeroSection(
     modifier: Modifier = Modifier,
     avatarUrl: String? = null,
     userName: String = "",
-    streakDays: Int = 0,
+    streak: ReadingStreak = ReadingStreak.NONE,
     onAvatarClick: (() -> Unit)? = null,
     onStreakClick: () -> Unit = {},
     onNotificationsClick: () -> Unit = {},
@@ -204,7 +204,7 @@ fun CollapsedHomeHeroSection(
         HeroHeaderRow(
             avatarUrl = avatarUrl,
             userName = userName,
-            streakDays = streakDays,
+            streak = streak,
             onAvatarClick = onAvatarClick,
             onStreakClick = onStreakClick,
             onNotificationsClick = onNotificationsClick,
@@ -368,7 +368,7 @@ private fun BoxScope.HeroFade(visibleHeight: Dp) {
 private fun HeroHeaderRow(
     avatarUrl: String?,
     userName: String,
-    streakDays: Int,
+    streak: ReadingStreak,
     onAvatarClick: (() -> Unit)?,
     onStreakClick: () -> Unit,
     onNotificationsClick: () -> Unit,
@@ -406,7 +406,15 @@ private fun HeroHeaderRow(
                     onClick = onSearchClick,
                 )
             }
-            StreakAction(streakDays = streakDays, onClick = onStreakClick)
+            NexoStreakPill(
+                days = streak.days,
+                status = streak.status,
+                contentDescription = streakContentDescription(streak),
+                onClick = onStreakClick,
+                height = HeroActionSize,
+                iconSize = HeroActionIconSize,
+                surfaceAlpha = HeroActionSurfaceAlpha,
+            )
             HeroActionButton(
                 icon = NexoIcons.Notifications,
                 contentDescription = stringResource(R.string.notifications_title),
@@ -455,67 +463,6 @@ private fun HeroActionButton(
                         .background(colors.accentOrange),
             )
         }
-    }
-}
-
-/**
- * Streak action: a pill with the flame and the day count, so the streak reads
- * at a glance instead of hiding in a tiny corner badge. With no streak it falls
- * back to the plain circular action.
- *
- * On first appearance the flame gives one small spring "flare", once.
- */
-@Composable
-private fun StreakAction(
-    streakDays: Int,
-    onClick: () -> Unit,
-) {
-    val colors = nexoColors
-    if (streakDays <= 0) {
-        HeroActionButton(
-            icon = NexoIcons.Flame,
-            contentDescription = stringResource(R.string.home_streak_content_description),
-            onClick = onClick,
-        )
-        return
-    }
-    val label = stringResource(R.string.home_streak_badge_content_description, streakDays)
-    var flared by rememberSaveable { mutableStateOf(false) }
-    val flameScale = remember { Animatable(if (flared) 1f else 0.6f) }
-    LaunchedEffect(Unit) {
-        if (!flared) {
-            flameScale.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 260f))
-            flared = true
-        }
-    }
-    Row(
-        modifier =
-            Modifier
-                .height(HeroActionSize)
-                .pressScaleClickable(shape = CircleShape, onClickLabel = label, onClick = onClick)
-                .background(colors.surface.copy(alpha = HeroActionSurfaceAlpha))
-                .border(1.dp, colors.borderSubtle, CircleShape)
-                .semantics(mergeDescendants = true) { contentDescription = label }
-                .padding(start = 10.dp, end = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(
-            imageVector = NexoIcons.Flame,
-            contentDescription = null,
-            tint = colors.streak,
-            modifier =
-                Modifier.size(HeroActionIconSize).graphicsLayer {
-                    scaleX = flameScale.value
-                    scaleY = flameScale.value
-                },
-        )
-        Text(
-            text = streakDays.toString(),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = colors.textPrimary,
-        )
     }
 }
 

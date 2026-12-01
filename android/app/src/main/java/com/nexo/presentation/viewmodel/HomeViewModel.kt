@@ -10,6 +10,7 @@ import com.nexo.domain.model.ReadingStats
 import com.nexo.domain.model.Statistics
 import com.nexo.domain.repository.HomeRepository
 import com.nexo.domain.session.ActiveUserProvider
+import com.nexo.domain.streak.ReadingStreak
 import com.nexo.domain.usecase.GetBookProgressUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -40,6 +41,8 @@ data class HomeUiState(
     val sessionsToday: Int = 0,
     val dailyProgressPercent: Float = 0f,
     val currentStreak: Int = 0,
+    /** The account streak behind [currentStreak], with its status for the flame. */
+    val streak: ReadingStreak = ReadingStreak.NONE,
     val currentBooks: List<Book> = emptyList(),
     val recentBooks: List<Book> = emptyList(),
     val isLoading: Boolean = true,
@@ -150,6 +153,7 @@ class HomeViewModel
                                 sessionsToday = stats.sessionCount,
                                 dailyProgressPercent = stats.dailyProgressPercent,
                                 currentStreak = statistics.currentStreak,
+                                streak = statistics.streak,
                                 currentBooks = books,
                                 recentBooks = recent,
                                 allBooks = allBooks,

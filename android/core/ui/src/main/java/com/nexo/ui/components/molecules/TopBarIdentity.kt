@@ -1,6 +1,7 @@
 package com.nexo.ui.components.molecules
 
 import androidx.compose.runtime.Immutable
+import com.nexo.domain.streak.StreakStatus
 
 /**
  * The reader's avatar and reading streak, as every top-level tab's
@@ -18,6 +19,7 @@ data class TopBarIdentity(
     val avatarContentDescription: String? = null,
     val onAvatarClick: (() -> Unit)? = null,
     val streakDays: Int = 0,
+    val streakStatus: StreakStatus = StreakStatus.NONE,
     val streakContentDescription: String = "",
     val onStreakClick: (() -> Unit)? = null,
 )

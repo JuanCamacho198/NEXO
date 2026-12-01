@@ -52,6 +52,18 @@ class ReadingStreakFixtureTest {
     }
 
     @Test
+    fun recentDays_marksTheLastSevenDaysOldestFirst() {
+        val today = LocalDate.of(2026, 12, 1)
+        val streak =
+            ReadingStreakRule.compute(
+                mapOf(today to 20, today.minusDays(1) to 20, today.minusDays(6) to 20, today.minusDays(3) to 5),
+                goalMinutes = 15,
+                today = today,
+            )
+        assertEquals(listOf(true, false, false, false, false, true, true), streak.recentDays)
+    }
+
+    @Test
     fun minutesLeftToday_isWhatTheGoalStillAsks() {
         val today = LocalDate.of(2026, 12, 1)
         val streak = ReadingStreakRule.compute(mapOf(today to 6), goalMinutes = 15, today = today)

@@ -160,7 +160,7 @@ fun HomeScreenContent(
                 // cloud-sync banner. No "continue reading" carousel and no shelf —
                 // there is nothing in the library to continue or to shelve.
                 item {
-                    HomeHeroSection(onExplore = onNavigateToDiscover, avatarUrl = uiState.avatarUrl, userName = uiState.userName, streakDays = uiState.currentStreak, onAvatarClick = onOpenAccount, onStreakClick = onNavigateToStatistics, hasUnreadNotifications = hasUnread, onNotificationsClick = {
+                    HomeHeroSection(onExplore = onNavigateToDiscover, avatarUrl = uiState.avatarUrl, userName = uiState.userName, streak = uiState.streak, onAvatarClick = onOpenAccount, onStreakClick = onNavigateToStatistics, hasUnreadNotifications = hasUnread, onNotificationsClick = {
                         showNotifications = true
                         onNotificationsOpened()
                     })
@@ -172,7 +172,7 @@ fun HomeScreenContent(
                     CollapsedHomeHeroSection(
                         avatarUrl = uiState.avatarUrl,
                         userName = uiState.userName,
-                        streakDays = uiState.currentStreak,
+                        streak = uiState.streak,
                         onAvatarClick = onOpenAccount,
                         onStreakClick = onNavigateToStatistics,
                         hasUnreadNotifications = hasUnread,

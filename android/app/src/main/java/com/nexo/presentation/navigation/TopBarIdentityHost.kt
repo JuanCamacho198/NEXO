@@ -7,6 +7,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.res.stringResource
 import com.nexo.R
 import com.nexo.domain.model.AuthSession
+import com.nexo.domain.streak.ReadingStreak
+import com.nexo.domain.streak.StreakStatus
 import com.nexo.ui.components.molecules.TopBarIdentity
 
 /**
@@ -16,31 +18,36 @@ import com.nexo.ui.components.molecules.TopBarIdentity
 @Composable
 internal fun rememberTopBarIdentity(
     session: AuthSession?,
-    streakDays: Int,
+    streak: ReadingStreak,
     onOpenAccount: () -> Unit,
-    onOpenStatistics: () -> Unit,
+    onOpenStreak: () -> Unit,
 ): TopBarIdentity {
     val avatarLabel = stringResource(R.string.home_avatar_content_description)
-    val streakLabel =
-        if (streakDays > 0) {
-            stringResource(R.string.home_streak_badge_content_description, streakDays)
-        } else {
-            stringResource(R.string.home_streak_content_description)
-        }
+    val streakLabel = streakContentDescription(streak)
     val openAccount by rememberUpdatedState(onOpenAccount)
-    val openStatistics by rememberUpdatedState(onOpenStatistics)
-    return remember(session, streakDays, avatarLabel, streakLabel) {
+    val openStreak by rememberUpdatedState(onOpenStreak)
+    return remember(session, streak, avatarLabel, streakLabel) {
         TopBarIdentity(
             userInitial = userInitialOf(session),
             avatarUrl = session?.photoUrl,
             avatarContentDescription = avatarLabel,
             onAvatarClick = { openAccount() },
-            streakDays = streakDays,
+            streakDays = streak.days,
+            streakStatus = streak.status,
             streakContentDescription = streakLabel,
-            onStreakClick = { openStatistics() },
+            onStreakClick = { openStreak() },
         )
     }
 }
+
+/** What the flame says to a screen reader, for each streak status. */
+@Composable
+internal fun streakContentDescription(streak: ReadingStreak): String =
+    when (streak.status) {
+        StreakStatus.DONE_TODAY -> stringResource(R.string.home_streak_badge_content_description, streak.days)
+        StreakStatus.AT_RISK -> stringResource(R.string.home_streak_at_risk_content_description, streak.days)
+        StreakStatus.NONE -> stringResource(R.string.home_streak_content_description)
+    }
 
 /**
  * First glyph of the signed-in user's display name, falling back to the email.

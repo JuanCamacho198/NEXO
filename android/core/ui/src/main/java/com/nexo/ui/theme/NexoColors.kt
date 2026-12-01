@@ -62,7 +62,7 @@ data class NexoColors(
     val onAccentOrange: Color,
     /** Background tint for yellow-accented chips/badges. Dark: [BgYellowTransparent]. */
     val backgroundYellowTransparent: Color,
-    /** Reading-streak indicator (flame glyph in the top bar). Dark: [AccentYellow]. */
+    /** Reading-streak flame. Dark: [AccentYellow]; light: [StreakLight], which stays legible on white. */
     val streak: Color,
     /** Success/positive category color ("Completed"). Dark: [AccentGreen]. */
     val accentGreen: Color,
@@ -173,7 +173,7 @@ val lightNexoColors =
         accentOrange = AccentOrangeLight,
         onAccentOrange = TextPrimaryLight,
         backgroundYellowTransparent = BgYellowTransparentLight,
-        streak = AccentYellow,
+        streak = StreakLight,
         accentGreen = AccentGreen,
         backgroundGreenTransparent = BgGreenTransparentLight,
         accentPurple = AccentPurple,

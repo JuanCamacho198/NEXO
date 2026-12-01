@@ -36,6 +36,7 @@ fun DiscoverHeader(
         avatarContentDescription = identity.avatarContentDescription,
         onAvatarClick = identity.onAvatarClick,
         streakDays = identity.streakDays,
+        streakStatus = identity.streakStatus,
         onStreakClick = identity.onStreakClick,
         streakContentDescription = identity.streakContentDescription,
         actions = actions,

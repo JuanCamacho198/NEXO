@@ -34,6 +34,7 @@ fun NavGraphBuilder.homeGraph(
     onSelectBook: (String, String?, String) -> Unit,
     onOpenNotification: (com.nexo.domain.notification.Notification) -> Unit,
     onSettingsInitialRoute: (String) -> Unit,
+    onOpenStreak: () -> Unit,
 ) {
     composable(
         route = NexoDestination.Home.route,
@@ -80,9 +81,8 @@ fun NavGraphBuilder.homeGraph(
                 onSettingsInitialRoute(NexoDestination.SettingsAccount.route)
                 navController.navigate(NexoDestination.Settings.route) { launchSingleTop = true }
             },
-            onNavigateToStatistics = {
-                navController.navigate(NexoDestination.Statistics.route)
-            },
+            // Home reaches statistics only through the flame, which opens the streak sheet first.
+            onNavigateToStatistics = onOpenStreak,
             onNavigateToDiscover = {
                 navController.navigate(NexoDestination.Discover.route) { launchSingleTop = true }
             },
