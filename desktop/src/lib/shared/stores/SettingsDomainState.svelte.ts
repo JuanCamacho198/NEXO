@@ -2,6 +2,7 @@ import type { SettingsPort } from '$lib/shared/ports/SettingsPort';
 import { TauriSettingsAdapter } from '$lib/shared/ports/adapters/tauri/TauriSettingsAdapter';
 import type { ReaderSettings, UiLocale } from '$lib/shared/types';
 import { DEFAULT_DAILY_GOAL, DAILY_GOAL_OPTIONS } from '$lib/shared/types/settings';
+import { supabaseAccountGoal, type AccountGoalRemote } from '$lib/shared/streak/accountGoal';
 
 const FALLBACK_READER_SETTINGS: ReaderSettings = {
   themeMode: 'paper',
@@ -43,9 +44,11 @@ const sanitizeDailyGoalFallback = (value: number): number => {
 
 class SettingsDomainState {
   private readonly settingsPort: SettingsPort;
+  private readonly goalRemote: AccountGoalRemote;
 
-  constructor(deps: { settingsPort?: SettingsPort } = {}) {
+  constructor(deps: { settingsPort?: SettingsPort; goalRemote?: AccountGoalRemote } = {}) {
     this.settingsPort = deps.settingsPort ?? new TauriSettingsAdapter();
+    this.goalRemote = deps.goalRemote ?? supabaseAccountGoal;
   }
 
   // ─── State ───
@@ -79,12 +82,32 @@ class SettingsDomainState {
     this.locale = nextLocale;
   };
 
+  /**
+   * Loads the goal, then lines it up with the account's (`user_preferences`,
+   * shared with Android): the account's goal wins, and a device that holds the
+   * only goal publishes it. Offline, the local goal stands.
+   */
   async loadDailyGoalMinutes(userId?: string): Promise<void> {
     try {
       const minutes = await this.settingsPort.getDailyGoal(userId);
       this.dailyGoalMinutes = minutes;
     } catch {
       this.dailyGoalMinutes = DEFAULT_DAILY_GOAL as number;
+    }
+    if (!userId?.trim()) return;
+    try {
+      const remote = await this.goalRemote.fetch(userId);
+      if (remote === null) {
+        await this.goalRemote.save(userId, this.dailyGoalMinutes);
+        return;
+      }
+      const accountGoal = sanitizeDailyGoalFallback(remote) as number;
+      if (accountGoal !== this.dailyGoalMinutes) {
+        await this.settingsPort.saveDailyGoal(accountGoal, userId);
+        this.dailyGoalMinutes = accountGoal;
+      }
+    } catch {
+      // Offline or signed out: the local goal stands.
     }
   }
 
@@ -99,6 +122,13 @@ class SettingsDomainState {
       this.dailyGoalMinutes = refreshed;
     } catch {
       this.dailyGoalMinutes = sanitizeDailyGoalFallback(minutes) as number;
+    }
+    if (!userId?.trim()) return;
+    try {
+      await this.goalRemote.save(userId, this.dailyGoalMinutes);
+    } catch {
+      // Offline: the change stays on this device, and the account's goal wins at
+      // the next load. Rare enough (a goal changed while offline) to accept.
     }
   }
 

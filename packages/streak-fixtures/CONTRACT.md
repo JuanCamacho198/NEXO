@@ -31,7 +31,7 @@ expected: { days, status, best } }` cases. Both platforms run every case:
 
 | Platform | Rule | Test |
 | --- | --- | --- |
-| Android | `core/domain/.../streak/ReadingStreakRule.kt` | `ReadingStreakFixtureTest` |
-| Desktop | `src/lib/shared/streak/readingStreak.ts` | `reading-streak-fixtures.test.ts` |
+| Android | `android/core/model/.../streak/ReadingStreakRule.kt` | `ReadingStreakFixtureTest` (core/domain) |
+| Desktop | `desktop/src/lib/shared/streak/readingStreak.ts` | `reading-streak-fixtures.test.ts` |
 
 A change to the rule changes this file first, and both tests must pass with it.

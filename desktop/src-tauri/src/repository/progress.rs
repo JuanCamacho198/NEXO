@@ -2,7 +2,7 @@ use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     ActivityPoint, ReadingProgressDto, ReadingSessionInput, ReadingSessionSavedDto,
-    ReadingStatsSummaryDto, RemoteReadingSessionRow, SaveProgressInput,
+    ReadingStatsSummaryDto, RemoteReadingSessionRow, SaveProgressInput, SessionDayDto,
 };
 use crate::reading_day::{reading_day, reading_day_timestamp, zone_offset_minutes_from_rfc3339};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
@@ -634,6 +634,33 @@ pub fn get_reading_streak(
     Ok(count)
 }
 
+/// This device's sessions since `since_day` (`YYYY-MM-DD`), one row per session.
+/// The account streak sums them with the cloud's rows, deduplicated by id, so a
+/// session must keep its id here. Minutes are whole minutes, the same
+/// `duration_seconds / 60` the push sends, so both sides agree on a session.
+pub fn list_reading_session_days(
+    repo: &LibraryRepository,
+    user_id: &str,
+    since_day: &str,
+) -> AppResult<Vec<SessionDayDto>> {
+    if user_id.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let mut statement = repo.connection.prepare(
+        "SELECT id, strftime('%Y-%m-%d', COALESCE(date, started_at)) AS day, duration_seconds
+         FROM reading_sessions
+         WHERE user_id = ?1 AND strftime('%Y-%m-%d', COALESCE(date, started_at)) >= ?2",
+    )?;
+    let rows = statement
+        .query_map(params![user_id, since_day], |row| {
+            let seconds: i64 = row.get(2)?;
+            Ok(SessionDayDto { id: row.get(0)?, day: row.get(1)?, minutes: seconds / 60 })
+        })?
+        .filter_map(|row| row.ok())
+        .collect();
+    Ok(rows)
+}
+
 pub fn ensure_today_minutes_index(repo: &LibraryRepository) -> AppResult<()> {
     repo.connection.execute(
         "CREATE INDEX IF NOT EXISTS idx_reading_sessions_user_date ON reading_sessions(user_id, started_at)",
@@ -1050,6 +1077,41 @@ mod tests {
             })
             .unwrap();
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn list_reading_session_days_keeps_each_session_with_its_day_and_whole_minutes() {
+        let repo = new_repository();
+        insert_book(&repo, "book-days", "C:/library/book-days.epub");
+        let _ = save_reading_session(
+            &repo,
+            session_input("u1", "book-days", "2026-11-30T10:00:00Z", 650),
+        )
+        .unwrap();
+        let _ = save_reading_session(
+            &repo,
+            session_input("u1", "book-days", "2026-11-30T18:00:00Z", 120),
+        )
+        .unwrap();
+        let _ = save_reading_session(
+            &repo,
+            session_input("u1", "book-days", "2026-10-01T10:00:00Z", 600),
+        )
+        .unwrap();
+        let _ = save_reading_session(
+            &repo,
+            session_input("u2", "book-days", "2026-11-30T10:00:00Z", 600),
+        )
+        .unwrap();
+
+        let mut days = list_reading_session_days(&repo, "u1", "2026-11-01").unwrap();
+        days.sort_by_key(|d| d.minutes);
+
+        // Two sessions, not one summed day: the streak deduplicates by session id.
+        assert_eq!(days.len(), 2);
+        assert!(days.iter().all(|d| d.day == "2026-11-30" && !d.id.is_empty()));
+        assert_eq!(days.iter().map(|d| d.minutes).collect::<Vec<_>>(), vec![2, 10]);
+        assert!(list_reading_session_days(&repo, "", "2026-01-01").unwrap().is_empty());
     }
 
     #[test]

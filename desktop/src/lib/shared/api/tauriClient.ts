@@ -383,6 +383,24 @@ export const getReadingStatsForRange = async (
   }
 };
 
+/**
+ * This device's reading sessions since `sinceDay` (`YYYY-MM-DD`), one row per
+ * session, for the account streak (which adds the cloud's rows by session id).
+ */
+export const listReadingSessionDays = async (
+  userId: string,
+  sinceDay: string,
+): Promise<{ id: string; day: string; minutes: number }[]> => {
+  try {
+    return await invoke<{ id: string; day: string; minutes: number }[]>('listReadingSessionDays', {
+      userId,
+      sinceDay,
+    });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
 export const getReadingStreak = async (bookId?: string, userId = ''): Promise<number> => {
   try {
     return await invoke<number>('getReadingStreak', {

@@ -253,6 +253,7 @@ fn main() {
             commands::getReadingActivity,
             commands::getReadingStatsForRange,
             commands::getReadingStreak,
+            commands::listReadingSessionDays,
             commands::upsertRemoteReadingSessions,
             commands::upsertRemoteHighlights,
             commands::indexBookText,

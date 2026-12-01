@@ -130,6 +130,13 @@ export class TauriViewerAdapter implements ViewerPort {
     return tauriClient.getReadingStreak(bookId, userId);
   }
 
+  listReadingSessionDays(
+    userId: string,
+    sinceDay: string,
+  ): Promise<{ id: string; day: string; minutes: number }[]> {
+    return tauriClient.listReadingSessionDays(userId, sinceDay);
+  }
+
   getLogs(): Promise<string[]> {
     return tauriClient.getLogs();
   }

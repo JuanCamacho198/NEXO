@@ -1,5 +1,7 @@
 use super::{lock_repository, CommandError};
-use crate::models::{ActivityPoint, ReadingStatsSummaryDto, RemoteReadingSessionRow};
+use crate::models::{
+    ActivityPoint, ReadingStatsSummaryDto, RemoteReadingSessionRow, SessionDayDto,
+};
 use crate::state::AppState;
 use tauri::State;
 
@@ -60,6 +62,20 @@ pub fn getReadingStreak(
     repository
         .get_reading_streak(book_id.as_deref(), &user_id, zone_offset_minutes)
         .map_err(CommandError::from)
+}
+
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub fn listReadingSessionDays(
+    state: State<'_, AppState>,
+    user_id: String,
+    since_day: String,
+) -> Result<Vec<SessionDayDto>, CommandError> {
+    let repository = lock_repository(&state)?;
+    if !repository.has_desktop_parity_schema().unwrap_or(true) {
+        return Ok(vec![]);
+    }
+    repository.list_reading_session_days(&user_id, &since_day).map_err(CommandError::from)
 }
 
 #[allow(non_snake_case)]

@@ -64,6 +64,11 @@ export interface ViewerPort {
     bookId?: string,
   ): Promise<ActivityPoint[]>;
   getReadingStreak(bookId?: string, userId?: string): Promise<number>;
+  /** This device's sessions since `sinceDay` (`YYYY-MM-DD`), one row per session. */
+  listReadingSessionDays(
+    userId: string,
+    sinceDay: string,
+  ): Promise<{ id: string; day: string; minutes: number }[]>;
   getLogs(): Promise<string[]>;
   diagnose(): Promise<import('$lib/shared/types').DiagnoseResult>;
 }

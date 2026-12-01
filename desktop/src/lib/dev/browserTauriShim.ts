@@ -189,6 +189,7 @@ function createInternals(): Record<string, unknown> {
     getSettings: [],
     getReadingActivity: [],
     getReadingStreak: 4,
+    listReadingSessionDays: [],
     listSyncOutboxReady: [],
     listBookmarks: [],
     listHighlights: [],

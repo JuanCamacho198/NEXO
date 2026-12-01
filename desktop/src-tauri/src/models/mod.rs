@@ -473,6 +473,16 @@ pub struct ReadingSessionInput {
     pub zone_offset_minutes: Option<i32>,
 }
 
+/// One local reading session reduced to what the account streak needs: its id,
+/// reading day (`YYYY-MM-DD`) and whole minutes, as the session was pushed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDayDto {
+    pub id: String,
+    pub day: String,
+    pub minutes: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadingSessionSavedDto {

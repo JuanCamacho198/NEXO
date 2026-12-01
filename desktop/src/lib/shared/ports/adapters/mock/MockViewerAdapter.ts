@@ -207,6 +207,9 @@ export class MockViewerAdapter implements ViewerPort {
   async getReadingStreak(): Promise<number> {
     return 0;
   }
+  async listReadingSessionDays(): Promise<{ id: string; day: string; minutes: number }[]> {
+    return [];
+  }
   async getLogs(): Promise<string[]> {
     return [];
   }

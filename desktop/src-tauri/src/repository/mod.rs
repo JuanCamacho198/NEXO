@@ -35,7 +35,7 @@ use crate::models::{
     NotificationDto, ReadingProgressDto, ReadingSessionInput, ReadingSessionSavedDto,
     ReadingStatsSummaryDto, RemoteHighlightRow, RemoteReadingSessionRow, SaveBookmarkInput,
     SaveHighlightInput, SaveHighlightTagsInput, SaveProgressInput, ScanFolderResultDto,
-    SearchBookTextInput, SearchBookTextResponse, TagDto, TranslationCacheEntryDto,
+    SearchBookTextInput, SearchBookTextResponse, SessionDayDto, TagDto, TranslationCacheEntryDto,
     TranslationPreferencesDto, UpdateHighlightInput, UpsertRemoteSummary,
 };
 pub use crate::models::{LibraryDefinitionResult, LibraryDefinitionSource};
@@ -526,6 +526,14 @@ impl LibraryRepository {
         zone_offset_minutes: i32,
     ) -> AppResult<i64> {
         progress::get_reading_streak(self, book_id, user_id, zone_offset_minutes)
+    }
+
+    pub fn list_reading_session_days(
+        &self,
+        user_id: &str,
+        since_day: &str,
+    ) -> AppResult<Vec<SessionDayDto>> {
+        progress::list_reading_session_days(self, user_id, since_day)
     }
 
     pub fn upsert_remote_reading_sessions(
