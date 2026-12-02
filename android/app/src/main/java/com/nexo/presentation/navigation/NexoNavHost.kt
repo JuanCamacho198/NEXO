@@ -10,8 +10,10 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,6 +80,7 @@ import com.nexo.presentation.navigation.feature.onboardingGraph
 import com.nexo.presentation.navigation.feature.readerGraph
 import com.nexo.presentation.navigation.feature.settingsGraph
 import com.nexo.presentation.notification.NotificationToastBus
+import com.nexo.presentation.notification.UpdatePromptRequests
 import com.nexo.presentation.screen.StatisticsScreen
 import com.nexo.presentation.screen.settings.UpdateDialogHost
 import com.nexo.ui.components.atoms.NexoSnackbar
@@ -85,6 +88,7 @@ import com.nexo.ui.components.molecules.BottomNavItem
 import com.nexo.ui.components.molecules.NexoBottomNavBar
 import com.nexo.ui.icons.NexoIcons
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Max time an import may stay non-Idle before the overlay watchdog force-
@@ -301,6 +305,30 @@ fun NexoNavHost(
     val updateViewModel = rememberUpdateViewModel(checkForUpdatesUseCase, updatePrefs, updateNetworkGate, updateDownloader)
     LaunchedEffect(Unit) {
         updateViewModel.checkAtStartup()
+    }
+    // The launch check never interrupts: a found version is announced in a
+    // snackbar whose action opens the update sheet.
+    // Resolved here, not inside the coroutine, so a language change re-resolves them.
+    val updateAnnouncement = stringResource(com.nexo.feature.settings.R.string.update_announcement)
+    val updateViewLabel = stringResource(com.nexo.feature.settings.R.string.update_view)
+    LaunchedEffect(updateViewModel) {
+        updateViewModel.announcements.collect { candidate ->
+            val result =
+                snackbarHostState.showSnackbar(
+                    message = String.format(Locale.getDefault(), updateAnnouncement, candidate.version),
+                    actionLabel = updateViewLabel,
+                    duration = SnackbarDuration.Long,
+                )
+            if (result == SnackbarResult.ActionPerformed) updateViewModel.showPrompt()
+        }
+    }
+    // A tap on the update notification opens the sheet directly.
+    val updatePromptRequested by UpdatePromptRequests.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(updatePromptRequested) {
+        if (updatePromptRequested) {
+            UpdatePromptRequests.consume()
+            updateViewModel.requestPrompt()
+        }
     }
     UpdateDialogHost(viewModel = updateViewModel)
 

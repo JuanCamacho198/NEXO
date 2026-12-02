@@ -53,6 +53,7 @@ class UiEventToastSink(
                 "notifications.event.goal.error" -> R.string.notifications_event_goal_error
                 "notifications.reminder.daily" -> R.string.notifications_reminder_daily
                 "notifications.reminder.streak" -> R.string.notifications_reminder_streak
+                "notifications.update.available" -> R.string.notifications_update_available
                 else -> R.string.notifications_empty
             }
 

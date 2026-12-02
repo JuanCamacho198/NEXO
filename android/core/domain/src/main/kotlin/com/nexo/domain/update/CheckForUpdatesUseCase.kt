@@ -19,7 +19,8 @@ class CheckForUpdatesUseCase(
             return UpdateCheckOutcome.Error(UpdateErrorKind.MANAGED_INSTALL)
         }
         if (!manual && !networkGate.isOnline()) return UpdateCheckOutcome.Deferred
-        if (!manual && networkGate.isMetered()) return UpdateCheckOutcome.Deferred
+        // A metered network does not defer the check: the feed is about a
+        // kilobyte. Only the APK download asks before spending mobile data.
         return when (val fetched = fetcher.fetch()) {
             is UpdateFeedFetch.Failed ->
                 when (fetched.kind) {

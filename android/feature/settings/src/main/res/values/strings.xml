@@ -304,4 +304,17 @@
     <string name="settings_definition_history_clear_message">This removes every word from this list and also empties the offline definitions. Words will be looked up online again next time.</string>
     <string name="settings_definition_history_clear_confirm">Clear</string>
     <string name="settings_definition_history_clear_cancel">Cancel</string>
+    <string name="update_whats_new">What\'s new</string>
+    <string name="update_generic_notes">Improvements and fixes.</string>
+    <plurals name="update_more_changes">
+        <item quantity="one">And %d more change.</item>
+        <item quantity="other">And %d more changes.</item>
+    </plurals>
+    <string name="update_full_notes">See the full release notes</string>
+    <string name="update_progress">%1$s of %2$s MB (%3$d%%)</string>
+    <string name="update_progress_unknown">%1$s MB downloaded</string>
+    <string name="update_permission_needed">To install the update, Android needs your permission for NEXO to install apps. Turn it on, come back and tap Update now.</string>
+    <string name="update_open_settings">Open settings</string>
+    <string name="update_view">View</string>
+    <string name="update_announcement">NEXO %1$s is available</string>
 </resources>

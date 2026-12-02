@@ -36,6 +36,8 @@ class AndroidOsNotifier(
         val intent =
             Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                // Lets the activity route the tap, e.g. an update opens the update sheet.
+                putExtra(UpdatePromptRequests.EXTRA_NOTIFICATION_SOURCE, notification.source.name)
             }
         val pendingIntent =
             PendingIntent.getActivity(
@@ -49,8 +51,9 @@ class AndroidOsNotifier(
         val builder =
             NotificationCompat
                 .Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle(context.getString(R.string.notifications_title))
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                // The app's name, as every other app titles its notifications.
+                .setContentTitle(context.getString(R.string.app_name))
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setPriority(priorityFor(notification.severity))

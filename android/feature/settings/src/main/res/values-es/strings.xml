@@ -234,15 +234,15 @@
     <string name="update_available_title">Actualización disponible</string>
     <string name="update_check">Buscar actualizaciones</string>
     <string name="update_checking">Buscando…</string>
-    <string name="update_error_malformed">El feed de actualización no es válido. Inténtelo más tarde.</string>
+    <string name="update_error_malformed">El aviso de actualizaciones no es válido. Inténtalo más tarde.</string>
     <string name="update_error_managed_install">Esta copia de NEXO se instaló desde una tienda, así que se actualiza a través de ella. Las actualizaciones dentro de la app están desactivadas.</string>
-    <string name="update_error_offline">Está sin conexión. Conéctese e inténtelo de nuevo.</string>
-    <string name="update_error_unreachable">No se pudo contactar el servidor de actualizaciones. Inténtelo más tarde.</string>
-    <string name="update_install_guidance">El sistema bloqueó la instalación. Active “Instalar apps desconocidas” para NEXO e inténtelo de nuevo.</string>
+    <string name="update_error_offline">Estás sin conexión. Conéctate e inténtalo de nuevo.</string>
+    <string name="update_error_unreachable">No se pudo contactar el servidor de actualizaciones. Inténtalo más tarde.</string>
+    <string name="update_install_guidance">El sistema bloqueó la instalación. Activa “Instalar apps desconocidas” para NEXO e inténtalo de nuevo.</string>
     <string name="update_later">Recordarme más tarde</string>
-    <string name="update_metered_consent">Está en una conexión medida. ¿Descargar la actualización ahora? Puede usar datos móviles.</string>
+    <string name="update_metered_consent">Estás usando datos móviles. ¿Descargar la actualización ahora? Puede gastar parte de tus datos.</string>
     <string name="update_now">Actualizar ahora</string>
-    <string name="update_up_to_date">Está al día</string>
+    <string name="update_up_to_date">Estás al día</string>
 	<string name="about_row_opens_screen">Abre una pantalla nueva</string>
 
 	<!-- Terminos de uso. -->
@@ -304,4 +304,18 @@
 	<string name="settings_definition_history_clear_message">Esto quita todas las palabras de esta lista y tambien vacia las definiciones sin conexion. La proxima vez se buscaran de nuevo en linea.</string>
 	<string name="settings_definition_history_clear_confirm">Borrar</string>
 	<string name="settings_definition_history_clear_cancel">Cancelar</string>
+    <string name="update_whats_new">Novedades</string>
+    <string name="update_generic_notes">Mejoras y correcciones.</string>
+    <plurals name="update_more_changes">
+        <item quantity="one">Y %d cambio más.</item>
+        <item quantity="many">Y %d cambios más.</item>
+        <item quantity="other">Y %d cambios más.</item>
+    </plurals>
+    <string name="update_full_notes">Ver todas las notas de la versión</string>
+    <string name="update_progress">%1$s de %2$s MB (%3$d %%)</string>
+    <string name="update_progress_unknown">%1$s MB descargados</string>
+    <string name="update_permission_needed">Para instalar la actualización, Android necesita que permitas a NEXO instalar apps. Actívalo, vuelve y toca Actualizar ahora.</string>
+    <string name="update_open_settings">Abrir ajustes</string>
+    <string name="update_view">Ver</string>
+    <string name="update_announcement">NEXO %1$s está disponible</string>
 </resources>

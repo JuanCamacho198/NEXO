@@ -7,8 +7,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.Environment
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.nexo.domain.update.UpdateDownloadProgress
 import com.nexo.domain.update.UpdateInstallSource
 import com.nexo.domain.update.UpdateInstallSourceReader
 import java.io.File
@@ -80,6 +82,37 @@ class UpdateDownloader(
             IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+    }
+
+    /**
+     * True when Android lets NEXO install the APK it downloads ("Install unknown
+     * apps" for NEXO). Asked BEFORE downloading, so the reader is not sent to
+     * settings only after waiting for the whole file.
+     */
+    fun canInstallPackages(): Boolean = appContext.packageManager.canRequestPackageInstalls()
+
+    /** Opens the "Install unknown apps" switch for NEXO itself. */
+    fun openInstallPermissionSettings() {
+        runCatching {
+            appContext.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${appContext.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    /** Bytes downloaded so far for [downloadId], or null when the download is unknown. */
+    fun progress(downloadId: Long): UpdateDownloadProgress? {
+        if (downloadId == FAILED_ID) return null
+        val manager = appContext.getSystemService(DownloadManager::class.java) ?: return null
+        return runCatching {
+            manager.query(DownloadManager.Query().setFilterById(downloadId))?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                UpdateDownloadProgress(downloadedBytes = downloaded.coerceAtLeast(0), totalBytes = total.takeIf { it > 0 })
+            }
+        }.getOrNull()
     }
 
     fun installDownloadedApk(fileName: String): Boolean {

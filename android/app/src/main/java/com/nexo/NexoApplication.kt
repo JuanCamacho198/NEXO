@@ -231,6 +231,16 @@ class NexoApplication :
             runCatching { retentionPruneScheduler.schedule() }
         }
 
+        // Daily update check: a reader who keeps NEXO in the background still
+        // hears about a new version. A build with no feed URL checks nothing.
+        supabaseWarmupScope.launch {
+            runCatching {
+                com.nexo.presentation.notification
+                    .UpdateCheckScheduler(this@NexoApplication)
+                    .schedule(feedConfigured = BuildConfig.UPDATE_FEED_URL.isNotBlank())
+            }
+        }
+
         // Daily reading reminder. KEEP: a run already queued at the reader's own
         // time must survive a launch; the default time only seeds a first run.
         supabaseWarmupScope.launch {

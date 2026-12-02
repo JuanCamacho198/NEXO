@@ -40,6 +40,7 @@ import com.nexo.debug.FeedbackPersistence
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.model.ThemeMode
+import com.nexo.domain.notification.NotificationSource
 import com.nexo.domain.notification.NotificationStore
 import com.nexo.domain.repository.CacheRepository
 import com.nexo.domain.repository.DefinitionHistoryRepository
@@ -61,6 +62,7 @@ import com.nexo.presentation.navigation.InstallDeepLinkController
 import com.nexo.presentation.navigation.InstallDeepLinkParser
 import com.nexo.presentation.navigation.NexoNavHost
 import com.nexo.presentation.notification.NotificationToastBus
+import com.nexo.presentation.notification.UpdatePromptRequests
 import com.nexo.presentation.screen.readium.evictRestoredReadiumNavigatorFragments
 import com.nexo.presentation.screen.readium.installReadiumDummyFragmentFactories
 import com.nexo.presentation.viewmodel.AuthViewModel
@@ -149,6 +151,7 @@ class MainActivity : AppCompatActivity() {
         installReadiumDummyFragmentFactories()
 
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) routeNotificationTap(intent)
 
         // Any navigator fragment restored from saved state is a Readium
         // placeholder that must leave the screen before onResume.
@@ -306,6 +309,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        routeNotificationTap(intent)
         // Install host check FIRST (spec REQ warm-start routing order):
         // install URIs go to the controller and never reach handleDeeplinks.
         val uri = intent.data
@@ -322,6 +326,12 @@ class MainActivity : AppCompatActivity() {
         if (uri != null && uri.scheme == driveRedirectScheme) {
             googleDriveAuthHelper.onRedirect(uri)
         }
+    }
+
+    /** An update notification's tap opens the update sheet once the UI is up. */
+    private fun routeNotificationTap(intent: Intent?) {
+        val source = intent?.getStringExtra(UpdatePromptRequests.EXTRA_NOTIFICATION_SOURCE)
+        if (source == NotificationSource.UPDATE.name) UpdatePromptRequests.request()
     }
 
     /**

@@ -2,6 +2,7 @@ package com.nexo.update
 
 import com.nexo.data.update.UpdateDownloader
 import com.nexo.domain.update.CheckForUpdatesUseCase
+import com.nexo.domain.update.UpdateDownloadProgress
 import com.nexo.domain.update.UpdateErrorKind
 import com.nexo.domain.update.UpdateFeedFailure
 import com.nexo.domain.update.UpdateFeedFetch
@@ -14,8 +15,10 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,9 +45,12 @@ class UpdateViewModelTest {
         suppression: FakeSuppression = FakeSuppression(),
         dispatcher: CoroutineDispatcher,
         configured: Boolean = true,
+        canInstall: Boolean = true,
     ): UpdateViewModel {
         val useCase =
             CheckForUpdatesUseCase(FakeFetcher(fetch, configured), suppression, gate) { 1_000L }
+        every { downloader.canInstallPackages() } returns canInstall
+        every { downloader.progress(any()) } returns null
         return UpdateViewModel(
             useCase = useCase,
             suppression = suppression,
@@ -160,6 +166,91 @@ class UpdateViewModelTest {
 
             assertFalse(vm.meteredConsentPending.value)
             verify { downloader.enqueue("0.4.0", "https://example.com/nexo-android-v0.4.0.apk") }
+        }
+
+    @Test
+    fun startupCheck_announcesWithoutOpeningTheSheet() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+            val announced = mutableListOf<String>()
+
+            vm.checkAtStartup()
+            advanceUntilIdle()
+            // The UI subscribes only after the check finished: the announcement waited.
+            val collector = launch(dispatcher) { vm.announcements.collect { announced += it.version } }
+            advanceUntilIdle()
+
+            assertEquals(listOf("0.4.0"), announced)
+            assertFalse(vm.promptVisible.value)
+            vm.showPrompt()
+            assertTrue(vm.promptVisible.value)
+            collector.cancel()
+        }
+
+    @Test
+    fun manualCheck_opensTheSheetAtOnce() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+
+            vm.checkManually()
+            advanceUntilIdle()
+
+            assertTrue(vm.promptVisible.value)
+        }
+
+    @Test
+    fun updateNow_withoutInstallPermission_asksForItBeforeDownloading() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher, canInstall = false)
+
+            vm.checkManually()
+            advanceUntilIdle()
+            vm.updateNow()
+
+            assertTrue(vm.installPermissionNeeded.value)
+            verify(exactly = 0) { downloader.enqueue(any(), any()) }
+        }
+
+    @Test
+    fun updateNow_showsTheDownloadInTheSheet() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            every { downloader.fileNameFor(any(), any()) } returns "nexo-update-v0.4.0.apk"
+            every { downloader.enqueue(any(), any()) } returns 42L
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+            every { downloader.progress(42L) } returnsMany
+                listOf(
+                    UpdateDownloadProgress(downloadedBytes = 50, totalBytes = 100),
+                    UpdateDownloadProgress(downloadedBytes = 100, totalBytes = 100),
+                )
+
+            vm.checkManually()
+            advanceUntilIdle()
+            vm.updateNow()
+            runCurrent()
+
+            assertEquals(50, vm.download.value?.percent)
+            vm.dismiss()
+            assertFalse(vm.promptVisible.value)
+            assertTrue("the download keeps its offer while it runs", vm.uiState.value is UpdateUiState.Available)
+            advanceUntilIdle()
+            assertEquals(100, vm.download.value?.percent)
+        }
+
+    @Test
+    fun aNotificationTap_beforeTheLaunchCheckFoundIt_looksNowAndOpensTheSheet() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+
+            vm.requestPrompt()
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value is UpdateUiState.Available)
+            assertTrue(vm.promptVisible.value)
         }
 
     @Test
