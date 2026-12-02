@@ -22,6 +22,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -38,7 +39,6 @@ import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.nexoColors
 import java.time.LocalDate
 import java.time.format.TextStyle
-import java.util.Locale
 
 /**
  * What the flame opens: the run, what today still asks for, the last seven
@@ -128,7 +128,8 @@ private fun RecentDays(
     today: LocalDate,
 ) {
     val colors = nexoColors
-    val locale = Locale.getDefault()
+    // Observable, so the day names follow a change of system language.
+    val locale = LocalConfiguration.current.locales[0]
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = stringResource(R.string.streak_sheet_week),
