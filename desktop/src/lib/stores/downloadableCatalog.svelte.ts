@@ -29,6 +29,7 @@ import { extractEpubMetadataFromBytes } from '$lib/shared/services/epubImportMet
 import { logger } from '$lib/shared/logger/Logger';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -339,7 +340,10 @@ export async function downloadBook(bookId: string): Promise<void> {
         // Falls back to the catalog values on any parse failure — never breaks
         // the download.
         let { title, author } = meta;
-        if (book.ext === 'epub' && (isFallbackTitle(title, id) || !author.trim())) {
+        if (
+          parseBookFormat(book.ext) === 'epub' &&
+          (isFallbackTitle(title, id) || !author.trim())
+        ) {
           try {
             const real = await extractEpubMetadataFromBytes(bytes);
             if (real.title) title = real.title;

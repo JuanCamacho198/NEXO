@@ -5,6 +5,7 @@
  */
 import { parseSpineIndex } from '$lib/shared/sync/LocatorCodec';
 import { pdfPageOfBookmark } from '$lib/shared/sync/bookmarkLocation';
+import type { BookFormat } from '$lib/shared/books/bookFormat';
 
 export type BookmarkLike = {
   id: string;
@@ -16,7 +17,7 @@ export type BookmarkLike = {
   locatorJson?: string | null;
 };
 
-export type ReaderFormat = 'pdf' | 'epub';
+export type ReaderFormat = BookFormat;
 
 /** The one-based PDF page a bookmark is on. */
 export function bookmarkPdfPage(bookmark: BookmarkLike): number {

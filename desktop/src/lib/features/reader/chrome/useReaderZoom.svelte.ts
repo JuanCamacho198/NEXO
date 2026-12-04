@@ -4,7 +4,7 @@ import { TauriSettingsAdapter } from '$lib/shared/ports/adapters/tauri/TauriSett
 import { hasEditableContext } from '$lib/features/reader/viewer-epub/keyboardNav';
 import { READER_ZOOM_STEP_PERCENT } from '$lib/features/reader/viewer-epub/epubZoomWheel';
 import type { ReaderSettings } from '$lib/shared/types';
-import type { ViewerHandle } from '../viewer-shared/Viewer';
+import { resolveViewerKind, type ViewerHandle } from '../viewer-shared/Viewer';
 
 /**
  * The single zoom step (percentage points) for every zoom gesture.
@@ -47,12 +47,10 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
       epub: { setZoom?: (v: number) => void } | null;
     };
     const book = deps.getActiveBook?.() as { format?: unknown } | null;
-    const fmtRaw = book?.format;
-    const fmt = typeof fmtRaw === 'string' ? String(fmtRaw).toLowerCase() : '';
-    const kind = fmt === 'epub' ? 'epub' : 'pdf';
+    const kind = resolveViewerKind(book?.format, refs);
     return {
       get kind() {
-        return kind as ViewerHandle['kind'];
+        return kind;
       },
       navigatePrev() {
         return false;

@@ -791,6 +791,7 @@ export const messagesEn = {
   'import.importing': 'Importing to library...',
   'import.complete': 'Import complete',
   'import.failed': 'Import failed',
+  'import.unsupportedFormat': 'This file type is not supported. Choose an EPUB or PDF file.',
   'import.emptyPath': 'Import command failed. Selected file path is empty.',
   'import.bannerImporting': 'Importing «{{name}}»...',
   'import.bannerSuccess': '«{{name}}» added to your library',

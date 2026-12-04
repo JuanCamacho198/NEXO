@@ -17,6 +17,7 @@ import {
 } from './libraryCoverStrategy';
 import { handleRemoveBookFromDrive as removeFlow } from './libraryRemoveFlow';
 import type { BookDto, CollectionDto, LibraryBookDto, ReaderBook } from '$lib/shared/types';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 type MaybeCommandError = Error & {
   commandError?: { code: string; message: string; recoverable: boolean };
 };
@@ -70,12 +71,12 @@ class LibraryDomainState {
     return typeof book.coverPath === 'string' && book.coverPath.trim().length > 0;
   }
   shouldGeneratePdfCover(book: ReaderBook): boolean {
-    if (book.format.toLowerCase() !== 'pdf') return false;
+    if (parseBookFormat(book.format) !== 'pdf') return false;
     if (this.hasResolvedCoverPath(book)) return false;
     return book.filePath.trim().length > 0;
   }
   shouldGenerateEpubCover(book: ReaderBook): boolean {
-    if (book.format.toLowerCase() !== 'epub') return false;
+    if (parseBookFormat(book.format) !== 'epub') return false;
     if (this.hasResolvedCoverPath(book)) return false;
     if (book.coverUserDeleted) return false;
     return book.filePath.trim().length > 0;

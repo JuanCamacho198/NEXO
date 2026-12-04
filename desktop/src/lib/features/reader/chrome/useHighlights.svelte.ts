@@ -13,6 +13,7 @@ import { handleError } from '$lib/shared/utils/errors';
 import { captureBreadcrumb } from '$lib/shared/logger/BreadcrumbsStore';
 import { BREADCRUMB_LABELS } from '$lib/shared/logger/breadcrumbTypes';
 import { logger } from '$lib/shared/logger/Logger';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 type ActiveBook = LibraryBookDto & { filePath: string };
 
@@ -128,12 +129,12 @@ export function createHighlights(deps: HighlightsDeps): {
           );
           const rowIds = new Set(rows.map((r) => r.id));
           const optimistic = untrack(() => persistedHighlights).filter((h) => !rowIds.has(h.id));
-          if (book.format?.toLowerCase() === 'epub' && book.filePath) {
+          if (parseBookFormat(book.format) === 'epub' && book.filePath) {
             await spine.ensureSpineHrefs(bookId, book.filePath);
           }
           // PDF geometry comes back from `rect_json`; every other format keeps
           // the empty rect list it always had (EPUB paints from its own layer).
-          const isPdf = book.format?.toLowerCase() === 'pdf';
+          const isPdf = parseBookFormat(book.format) === 'pdf';
           let merged: PersistedHighlight[] = rows.map((r) => {
             let pageNumber = r.pageNumber;
             if (r.cfi) {
@@ -242,7 +243,7 @@ export function createHighlights(deps: HighlightsDeps): {
     if (data && book) {
       const highlightId = crypto.randomUUID();
       const bounds = data.bounds;
-      const pageNumber = data.pageNumber ?? (book.format?.toLowerCase() === 'epub' ? 0 : 1);
+      const pageNumber = data.pageNumber ?? (parseBookFormat(book.format) === 'epub' ? 0 : 1);
       const cfi = data.cfi ?? null;
       logger.debug(
         'RW: push highlight',
@@ -281,7 +282,7 @@ export function createHighlights(deps: HighlightsDeps): {
         // PDF geometry is captured at scale 1 by the viewer, which is exactly
         // what `rect_json` stores. EPUB highlights carry no rect list, so the
         // column stays NULL for them.
-        const rectJson = book.format?.toLowerCase() === 'pdf' ? encodeRectJson(data.rects) : null;
+        const rectJson = parseBookFormat(book.format) === 'pdf' ? encodeRectJson(data.rects) : null;
         await viewerPort.saveHighlight({
           id: highlightId,
           bookId: book.id,

@@ -13,6 +13,7 @@ import {
   resolveSelectionTarget,
   type SelectionEntry,
 } from '$lib/shared/dictionary/selectionResolution';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 /** The six reader-captured evidence fields, camelCase end to end. */
 export type DictionaryEvidence = {
@@ -74,7 +75,7 @@ export function buildEvidence(
   book: DictionaryCaptureBook | null | undefined,
   viewerKind: string | null | undefined,
 ): DictionaryEvidence | null {
-  if (viewerKind !== 'epub') return null;
+  if (parseBookFormat(viewerKind) !== 'epub') return null;
   if (data.quote === null || data.quote === undefined) return null;
   if (!book) return null;
 

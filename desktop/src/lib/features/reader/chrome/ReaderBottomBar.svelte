@@ -9,7 +9,7 @@
   import type { FitMode } from './fitZoom';
   import { CHROME_DIVIDER, CHROME_PAGER_TRACK, chromeIconButton } from './chromeControl';
   import type { MessageKey } from '$lib/shared/i18n';
-  import type { ChapterPagesLeft } from '../viewer-shared/Viewer';
+  import type { ChapterPagesLeft, ViewerKind } from '../viewer-shared/Viewer';
   import { debugState } from '$lib/shared/debug/debugState.svelte';
 
   type Props = {
@@ -25,7 +25,7 @@
     bookProgress: number;
     currentPdfPage: number;
     totalPdfPages: number;
-    viewerKind: 'pdf' | 'epub' | null;
+    viewerKind: ViewerKind | null;
     isFullscreen: boolean;
     visible: boolean;
     currentPage: number;

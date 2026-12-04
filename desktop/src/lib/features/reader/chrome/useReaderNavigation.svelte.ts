@@ -3,7 +3,7 @@ import { chapterFromLocator } from './spineToToc';
 import type PdfViewer from '../viewer-pdf/PdfViewer.svelte';
 import type EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
 import type { LibraryBookDto } from '$lib/shared/types/library';
-import type { ViewerHandle } from '../viewer-shared/Viewer';
+import { resolveViewerKind, type ViewerHandle } from '../viewer-shared/Viewer';
 import { captureBreadcrumb } from '$lib/shared/logger/BreadcrumbsStore';
 import { BREADCRUMB_LABELS } from '$lib/shared/logger/breadcrumbTypes';
 
@@ -72,9 +72,7 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
     // fallback for legacy tests: build minimal viewer from getRefs/getActiveBook without polluting chrome with format branches
     const refs = deps.getRefs?.() ?? { pdf: null, epub: null };
     const book = deps.getActiveBook?.() ?? null;
-    const fmtRaw = (book as unknown as { format?: unknown })?.format;
-    const fmt = typeof fmtRaw === 'string' ? String(fmtRaw).toLowerCase() : '';
-    const kind = fmt === 'epub' ? 'epub' : 'pdf';
+    const kind = resolveViewerKind((book as unknown as { format?: unknown })?.format, refs);
     const pdf = refs.pdf as unknown as {
       navigateToPage?: (n: number) => Promise<boolean>;
       getCurrentPage?: () => number;
@@ -89,7 +87,7 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
     } | null;
     return {
       get kind() {
-        return kind as ViewerHandle['kind'];
+        return kind;
       },
       navigatePrev() {
         if (kind === 'pdf') {

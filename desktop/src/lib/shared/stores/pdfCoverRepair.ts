@@ -1,6 +1,7 @@
 import { isBlankImageBytes } from '$lib/shared/services/blankImage';
 import { logger } from '$lib/shared/logger/Logger';
 import type { ReaderBook } from '$lib/shared/types';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 /**
  * Before pdf.js was given its JPEG 2000 decoder, a scanned PDF's first page
@@ -42,7 +43,7 @@ export async function repairBlankPdfCovers(books: ReaderBook[], deps: Deps): Pro
   const checked = loadChecked(storage);
   const pending = books.filter(
     (b) =>
-      b.format.toLowerCase() === 'pdf' &&
+      parseBookFormat(b.format) === 'pdf' &&
       typeof b.coverPath === 'string' &&
       b.coverPath.trim().length > 0 &&
       !checked.has(b.id),

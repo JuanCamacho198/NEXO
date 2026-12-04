@@ -1,10 +1,11 @@
 import type PdfViewer from '../viewer-pdf/PdfViewer.svelte';
 import type EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
 import type { LibraryBookDto } from '$lib/shared/types/library';
+import { parseBookFormat, type BookFormat } from '$lib/shared/books/bookFormat';
 
 type ActiveBook = LibraryBookDto & { filePath: string };
 
-export type ViewerKind = 'pdf' | 'epub';
+export type ViewerKind = BookFormat;
 
 /** Pages left in the chapter; `exact` false when it is only a floor. */
 export type ChapterPagesLeft = { count: number; exact: boolean };
@@ -25,7 +26,8 @@ export type ViewerSelection = {
 };
 
 export type ViewerHandle = {
-  readonly kind: ViewerKind;
+  /** Null when the book's format is unknown and no viewer is mounted. */
+  readonly kind: ViewerKind | null;
   navigatePrev(): boolean | Promise<boolean>;
   navigateNext(): boolean | Promise<boolean>;
   goToPage(n: number): Promise<boolean>;
@@ -53,22 +55,29 @@ export type ViewerHandle = {
   getChapterPagesLeft?(): ChapterPagesLeft | null;
 };
 
+/**
+ * The viewer a book needs: its stored format when that parses, else whichever
+ * viewer is mounted, else null so the reader can say the format is unsupported.
+ */
+export function resolveViewerKind(
+  format: unknown,
+  refs: { pdf: unknown; epub: unknown },
+): ViewerKind | null {
+  const parsed = parseBookFormat(typeof format === 'string' ? format : null);
+  if (parsed) return parsed;
+  if (refs.pdf) return 'pdf';
+  if (refs.epub) return 'epub';
+  return null;
+}
+
 export function createViewerSelection(
   getRefs: () => { pdf: PdfViewer | null; epub: EpubNativeViewer | null },
   getBook: () => ActiveBook | null,
 ): ViewerHandle {
-  const getKind = (): ViewerKind => {
-    const fmt = getBook()?.format?.toLowerCase();
-    if (fmt === 'pdf') return 'pdf';
-    if (fmt === 'epub') return 'epub';
-    const refs = getRefs();
-    if (refs.pdf) return 'pdf';
-    if (refs.epub) return 'epub';
-    return 'pdf';
-  };
+  const getKind = (): ViewerKind | null => resolveViewerKind(getBook()?.format, getRefs());
 
   return {
-    get kind(): ViewerKind {
+    get kind(): ViewerKind | null {
       return getKind();
     },
     navigatePrev(): boolean | Promise<boolean> {

@@ -33,6 +33,7 @@
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import { HIGHLIGHT_COLORS, formatDate, resolveHighlightHex, type Props } from '../state.svelte';
   import { hasEditableContext } from '$lib/features/reader/viewer-epub/keyboardNav';
+  import { parseBookFormat } from '$lib/shared/books/bookFormat';
   let { books, t, viewerPort: viewerPortProp, deps: depsProp }: Props = $props();
   const viewerPort: ViewerPort = $derived(viewerPortProp ?? new TauriViewerAdapter());
   // svelte-ignore state_referenced_locally
@@ -113,7 +114,7 @@
     void statsState.loadStats(book.id, authState.userId ?? '');
     searchState.searchTargetLocator = highlight.cfi
       ? highlight.cfi
-      : book.format.toLowerCase() === 'pdf'
+      : parseBookFormat(book.format) === 'pdf'
         ? `page:${highlight.pageNumber}`
         : null;
   }

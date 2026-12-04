@@ -1,4 +1,5 @@
 import { chapterFromLocator } from '$lib/features/reader/chrome/spineToToc';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 /**
  * The chapter a book was left on, worked out without opening it.
@@ -26,7 +27,7 @@ export async function resolveLastChapter(
   book: { id: string; format?: string | null; filePath?: string | null },
   deps: LastChapterDeps,
 ): Promise<string | null> {
-  if ((book.format ?? '').toLowerCase() !== 'epub' || !book.filePath) return null;
+  if (parseBookFormat(book.format) !== 'epub' || !book.filePath) return null;
   try {
     const progress = await deps.getProgress(book.id);
     const cfi = progress?.cfiLocation ?? '';

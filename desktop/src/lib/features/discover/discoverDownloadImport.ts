@@ -20,6 +20,7 @@ import { SupabaseBookCatalogSync } from '$lib/shared/sync/SupabaseBookCatalogSyn
 import { extractEpubMetadataFromBytes } from '$lib/shared/services/epubImportMetadata';
 import { logger } from '$lib/shared/logger/Logger';
 import type { DownloadTransferPort } from './downloadTransfer';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 export type { DiscoverProgressFn } from './downloadTransfer';
 
@@ -98,7 +99,8 @@ async function defaultPersist(
   sourceFilePath: string,
 ): Promise<void> {
   let { title, author } = meta;
-  if (meta.format === 'epub' && isFallbackTitle(title, bookId)) {
+  const format = parseBookFormat(meta.format);
+  if (format === 'epub' && isFallbackTitle(title, bookId)) {
     try {
       const real = await extractEpubMetadataFromBytes(bytes);
       if (real.title) title = real.title;
@@ -112,7 +114,7 @@ async function defaultPersist(
     author,
     format: meta.format,
   });
-  if (meta.format === 'epub') {
+  if (format === 'epub') {
     await persistDiscoverCover(bookId, sourceFilePath);
   }
 }
