@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -384,6 +385,70 @@ class SyncOrchestratorTest {
                 assertEquals(0, awaitItem())
                 cancelAndIgnoreRemainingEvents()
             }
+        }
+
+    // ── RESTART after stop (sign out → sign in, same process) ────────────
+
+    @Test
+    fun startAfterStop_rerunsBootstrapsAndStateKeepsUpdating() =
+        runTest {
+            coEvery { drive.bootstrap(any()) } returns Result.success(Unit)
+
+            orchestrator.start("user-123")
+            advanceUntilIdle()
+            orchestrator.stop()
+            advanceUntilIdle()
+            assertEquals(SyncState.Disabled, orchestrator.state.value)
+
+            orchestrator.start("user-123")
+            advanceUntilIdle()
+
+            coVerify(exactly = 2) { drive.bootstrap("user-123") }
+            coVerify(exactly = 2) { catalog.bootstrap() }
+            coVerify(exactly = 2) { progress.startProcessing() }
+            coVerify(exactly = 2) { progress.subscribeToRealtimeChanges() }
+            assertEquals(SyncState.Idle, orchestrator.state.value)
+
+            catalogState.value = SupabaseBookCatalogSync.State.Running
+            advanceUntilIdle()
+            assertEquals(SyncState.Active, orchestrator.state.value)
+
+            catalogState.value = SupabaseBookCatalogSync.State.Idle
+            advanceUntilIdle()
+            gateEvents.tryEmit(SessionEvent.Expired("refresh_token_revoked"))
+            advanceUntilIdle()
+            assertEquals(SyncState.Gated("refresh_token_revoked"), orchestrator.state.value)
+        }
+
+    @Test
+    fun startAfterStop_withDifferentUser_bootstrapsAndCountsForNewUser() =
+        runTest {
+            val pendingA = MutableStateFlow(4)
+            val pendingB = MutableStateFlow(9)
+            every { outboxDao.observePendingCount("user-a") } returns pendingA.asStateFlow()
+            every { outboxDao.observePendingCount("user-b") } returns pendingB.asStateFlow()
+            coEvery { drive.bootstrap(any()) } returns Result.success(Unit)
+
+            orchestrator.start("user-a")
+            advanceUntilIdle()
+            assertEquals(4, orchestrator.pendingCount.first())
+
+            orchestrator.stop()
+            advanceUntilIdle()
+            assertEquals(0, orchestrator.pendingCount.first())
+
+            orchestrator.start("user-b")
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { drive.bootstrap("user-b") }
+            coVerify(exactly = 2) { catalog.bootstrap() }
+            assertEquals(9, orchestrator.pendingCount.first())
+
+            // user-a's outbox no longer feeds the badge.
+            pendingA.value = 1
+            advanceUntilIdle()
+            assertEquals(9, orchestrator.pendingCount.first())
+            assertEquals(SyncState.Idle, orchestrator.state.value)
         }
 
     // ── PENDING aggregation (SCEN-PENDING-1..4) ──────────────────────────
