@@ -20,6 +20,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -388,6 +389,24 @@ class SupabaseProgressSyncTest {
             // Flushing applies the retained remote progress now that the book exists.
             val applied = sync.applyPendingProgressForBook("book-pending")
             assertTrue(applied != null)
+        }
+
+    @Test
+    fun resumeForBook_stopsWaiting_asSoonAsBookArrives() =
+        runTest {
+            coEvery { mockDataSource.fetchBookState(any(), "book-late") } returns
+                SupabaseBookState(progress = null, bookmarks = emptyList(), highlights = emptyList())
+
+            val resume = launch { sync.resumeForBook("book-late") }
+            runCurrent()
+            assertFalse(resume.isCompleted)
+
+            // The book lands during the first wait: the next check must see it.
+            fakeBookDao.upsert(createSampleBook("book-late"))
+            advanceTimeBy(SupabaseProgressSync.PULL_BOOK_READY_RETRY_DELAY_MS + 1)
+
+            assertTrue(resume.isCompleted)
+            coVerify(exactly = 1) { mockDataSource.fetchBookState(any(), "book-late") }
         }
 
     @Test

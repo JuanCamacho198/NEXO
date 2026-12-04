@@ -161,9 +161,8 @@ class SupabaseProgressSync(
         // otherwise the remote value is dropped and the local 0% wins (LWW),
         // wiping the "continue reading" position. Retry briefly with a small
         // delay instead of giving up on the first attempt.
-        val bookReady = bookDao.getBookById(bookId, session.userId) != null
         var attempts = 0
-        while (!bookReady && attempts < PULL_BOOK_READY_MAX_ATTEMPTS) {
+        while (bookDao.getBookById(bookId, session.userId) == null && attempts < PULL_BOOK_READY_MAX_ATTEMPTS) {
             delay(PULL_BOOK_READY_RETRY_DELAY_MS)
             attempts++
         }
