@@ -317,4 +317,8 @@
     <string name="update_open_settings">Open settings</string>
     <string name="update_view">View</string>
     <string name="update_announcement">NEXO %1$s is available</string>
+    <string name="settings_dictionary_marks_title">Mark dictionary words</string>
+    <string name="settings_dictionary_marks_box">Box</string>
+    <string name="settings_dictionary_marks_underline">Underline</string>
+    <string name="settings_dictionary_marks_off">Off</string>
 </resources>
