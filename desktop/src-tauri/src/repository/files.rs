@@ -1,6 +1,7 @@
 use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
 use crate::filename::{canonical_extension, canonical_stem};
+use crate::models::BookFormat;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use std::fs;
@@ -33,7 +34,7 @@ enum DeclaredLanguage {
 /// The extraction itself is the same `EpubDoc::mdata("language")` call the
 /// manual-import path uses — there is deliberately no second parser here.
 fn read_declared_language(format: &str, data: &[u8]) -> DeclaredLanguage {
-    if format != "epub" {
+    if BookFormat::parse(format) != Some(BookFormat::Epub) {
         return DeclaredLanguage::NotApplicable;
     }
     // `from_reader` parses the ZIP from a reader that implements `Read + Seek`;
@@ -114,7 +115,7 @@ fn save_book_file_under(
         )
         .optional()?;
 
-    let fmt = format.unwrap_or("epub").trim_start_matches('.');
+    let fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
     let is_new_row = existing_path.is_none();
 
     // Always target the sanitized destination. A legacy row (created before the

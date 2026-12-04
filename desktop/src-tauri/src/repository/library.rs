@@ -5,7 +5,7 @@ use super::sql_text;
 use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    BookDeleteInput, BookDto, BookImportInput, LibraryBookDto, ScanFolderResultDto,
+    BookDeleteInput, BookDto, BookFormat, BookImportInput, LibraryBookDto, ScanFolderResultDto,
     ScannedBookFileDto,
 };
 use chrono::Utc;
@@ -67,18 +67,14 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
                 continue;
             }
 
-            let extension = entry_path
+            let Some(format) = entry_path
                 .extension()
                 .and_then(|value| value.to_str())
-                .map(|value| value.to_ascii_lowercase());
-            let Some(format) = extension else {
+                .and_then(BookFormat::from_extension)
+            else {
                 skipped_unsupported_count += 1;
                 continue;
             };
-            if format != "pdf" && format != "epub" {
-                skipped_unsupported_count += 1;
-                continue;
-            }
 
             let file_name = entry_path
                 .file_name()
@@ -92,7 +88,7 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
             files.push(ScannedBookFileDto {
                 full_path: entry_path.to_string_lossy().to_string(),
                 file_name,
-                format,
+                format: format.as_str().to_string(),
                 is_duplicate,
             });
         }
@@ -162,53 +158,54 @@ pub fn import_book(
     });
 
     // Extract language and publication_date from EPUB or PDF metadata
-    let (language, publication_date): (Option<String>, Option<String>) = match format.as_str() {
-        "epub" => match EpubDoc::new(&dest_path) {
-            Ok(doc) => {
-                let lang = doc.mdata("language").and_then(|v| {
-                    let trimmed = v.value.trim().to_string();
-                    if trimmed.is_empty() {
-                        None
-                    } else {
-                        Some(trimmed)
-                    }
-                });
-                let date = doc.mdata("date").and_then(|v| {
-                    let trimmed = v.value.trim().to_string();
-                    if trimmed.is_empty() {
-                        None
-                    } else {
-                        Some(trimmed)
-                    }
-                });
-                (lang, date)
-            }
-            Err(_) => (None, None),
-        },
-        "pdf" => {
-            let date = lopdf::Document::load(&dest_path).ok().and_then(|doc| {
-                doc.trailer.get(b"Info").ok().and_then(|info| {
-                    if let Ok(info_dict) = info.as_dict() {
-                        info_dict.get(b"/CreationDate").ok().and_then(|v| match v {
-                            lopdf::Object::String(s, _) => {
-                                let s = String::from_utf8_lossy(s).to_string();
-                                if s.is_empty() {
-                                    None
-                                } else {
-                                    Some(s)
+    let (language, publication_date): (Option<String>, Option<String>) =
+        match BookFormat::parse(&format) {
+            Some(BookFormat::Epub) => match EpubDoc::new(&dest_path) {
+                Ok(doc) => {
+                    let lang = doc.mdata("language").and_then(|v| {
+                        let trimmed = v.value.trim().to_string();
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed)
+                        }
+                    });
+                    let date = doc.mdata("date").and_then(|v| {
+                        let trimmed = v.value.trim().to_string();
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed)
+                        }
+                    });
+                    (lang, date)
+                }
+                Err(_) => (None, None),
+            },
+            Some(BookFormat::Pdf) => {
+                let date = lopdf::Document::load(&dest_path).ok().and_then(|doc| {
+                    doc.trailer.get(b"Info").ok().and_then(|info| {
+                        if let Ok(info_dict) = info.as_dict() {
+                            info_dict.get(b"/CreationDate").ok().and_then(|v| match v {
+                                lopdf::Object::String(s, _) => {
+                                    let s = String::from_utf8_lossy(s).to_string();
+                                    if s.is_empty() {
+                                        None
+                                    } else {
+                                        Some(s)
+                                    }
                                 }
-                            }
-                            _ => None,
-                        })
-                    } else {
-                        None
-                    }
-                })
-            });
-            (None, date)
-        }
-        _ => (None, None),
-    };
+                                _ => None,
+                            })
+                        } else {
+                            None
+                        }
+                    })
+                });
+                (None, date)
+            }
+            None => (None, None),
+        };
 
     let book = BookDto {
         id: Uuid::new_v4().to_string(),
@@ -268,7 +265,7 @@ pub fn import_book(
         };
 
     // If no sidecar cover and the book is EPUB, extract cover from inside the EPUB
-    if !has_sidecar && book.format == "epub" {
+    if !has_sidecar && BookFormat::parse(&book.format) == Some(BookFormat::Epub) {
         if let Err(err) = repo.extract_epub_cover(&app, &dest_path, &book.id) {
             let _ = repo.log_recoverable_cover_error(
                 &app,

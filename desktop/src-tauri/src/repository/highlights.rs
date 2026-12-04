@@ -1,7 +1,8 @@
 use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    HighlightDto, RemoteHighlightRow, SaveHighlightInput, UpdateHighlightInput, UpsertRemoteSummary,
+    BookFormat, HighlightDto, RemoteHighlightRow, SaveHighlightInput, UpdateHighlightInput,
+    UpsertRemoteSummary,
 };
 use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{params, OptionalExtension};
@@ -138,7 +139,7 @@ pub fn save_highlight(
         })
         .optional()
     {
-        if fmt.eq_ignore_ascii_case("epub") {
+        if BookFormat::parse(&fmt) == Some(BookFormat::Epub) {
             let has_cfi = normalized_cfi.as_ref().map(|s| !s.is_empty()).unwrap_or(false);
             if !has_cfi {
                 return Err(AppError::InvalidInput(
@@ -343,7 +344,7 @@ pub fn upsert_remote_highlights(
                 })
                 .optional()
             {
-                if fmt.eq_ignore_ascii_case("epub") {
+                if BookFormat::parse(&fmt) == Some(BookFormat::Epub) {
                     eprintln!(
                         "upsert_remote_highlights: skipped_invalid id={} reason=epub_empty_cfi book_id={} cfi={:?}",
                         row.id, row.book_id, row.cfi_range
