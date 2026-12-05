@@ -206,7 +206,11 @@ class ReaderLifecycleStateHolder(
         bookFormat: BookFormat?,
         chapterIndex: Int,
     ): String? {
-        if (publication == null || bookFormat != BookFormat.EPUB) return null
+        if (publication == null) return null
+        when (bookFormat?.readerEngine) {
+            ReaderEngine.READIUM -> Unit
+            ReaderEngine.PDF_JS, null -> return null
+        }
         return withContext(Dispatchers.IO) {
             try {
                 // chapterIndex is TOC list position, NOT spine index — resolve via chapters mapping
@@ -281,9 +285,9 @@ class ReaderLifecycleStateHolder(
                 readiumLocator = null,
             )
         }
-        when (bookFormat) {
-            BookFormat.PDF -> pdfLoader.loadPdfBook(bookId, filePath, startTime)
-            BookFormat.EPUB -> epubLoader.loadEpubBook(bookId, filePath)
+        when (bookFormat?.readerEngine) {
+            ReaderEngine.PDF_JS -> pdfLoader.loadPdfBook(bookId, filePath, startTime)
+            ReaderEngine.READIUM -> epubLoader.loadEpubBook(bookId, filePath)
             null -> reportUnsupportedFormat(bookId, format)
         }
     }

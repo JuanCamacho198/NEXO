@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nexo.R
-import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.screen.ReadiumPdfReaderContent
 import com.nexo.presentation.screen.ReadiumReaderContent
 import com.nexo.presentation.screen.pdfjs.PdfJsReaderContent
@@ -30,8 +29,10 @@ import com.nexo.presentation.screen.pdfjs.PdfJsSpike
 import com.nexo.presentation.screen.readium.buildNavigatorConfig
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import com.nexo.presentation.viewmodel.reader.AnnotationUiState
+import com.nexo.presentation.viewmodel.reader.ReaderEngine
 import com.nexo.presentation.viewmodel.reader.SessionUiState
 import com.nexo.presentation.viewmodel.reader.SettingsUiState
+import com.nexo.presentation.viewmodel.reader.readerEngine
 import com.nexo.ui.components.molecules.SelectionOverlay
 import com.nexo.ui.layout.rememberReaderMaxWidth
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -115,73 +116,87 @@ fun ReaderScreenContentHost(
         error != null -> {
             ErrorContent(error = error, onRetry = onRetry, modifier = modifier)
         }
-        PdfJsSpike.ACTIVE &&
-            sessionUiState.bookFormat == BookFormat.PDF &&
-            !sessionUiState.bookFilePath.isNullOrBlank() -> {
-            // The overlay is a sibling of the reader content, not a child: both
-            // fill this one Box, so the PDF.js viewport and the overlay share
-            // their origin and no view translation is needed (see SelectionOverlay).
-            Box(modifier = modifier.fillMaxSize()) {
-                PdfJsReaderContent(
-                    bookPath = sessionUiState.bookFilePath.orEmpty(),
-                    viewModel = viewModel,
-                    onToggleChrome = { currentOnToggleChrome() },
-                    modifier = Modifier.fillMaxSize(),
-                )
-                SharedSelectionOverlay()
+        else ->
+            when (sessionUiState.bookFormat?.readerEngine) {
+                ReaderEngine.PDF_JS ->
+                    when {
+                        PdfJsSpike.ACTIVE && !sessionUiState.bookFilePath.isNullOrBlank() -> {
+                            // The overlay is a sibling of the reader content, not a child: both
+                            // fill this one Box, so the PDF.js viewport and the overlay share
+                            // their origin and no view translation is needed (see SelectionOverlay).
+                            Box(modifier = modifier.fillMaxSize()) {
+                                PdfJsReaderContent(
+                                    bookPath = sessionUiState.bookFilePath.orEmpty(),
+                                    viewModel = viewModel,
+                                    onToggleChrome = { currentOnToggleChrome() },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                SharedSelectionOverlay()
+                            }
+                        }
+                        readiumPublication != null -> {
+                            Box(modifier = modifier.fillMaxSize()) {
+                                ReadiumPdfReaderContent(
+                                    publication = readiumPublication,
+                                    highlights = annotationUiState.highlights,
+                                    readerSettings = settingsUiState.readerSettings,
+                                    viewModel = viewModel,
+                                    onShowChrome = { currentOnShowChrome() },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                SharedSelectionOverlay()
+                            }
+                        }
+                        else -> UnknownErrorContent(error = error, onRetry = onRetry, modifier = modifier)
+                    }
+                ReaderEngine.READIUM, null ->
+                    if (sessionUiState.chapters.isNotEmpty() && readiumPublication != null) {
+                        // Past 600dp the text column is capped so a tablet does not turn a
+                        // book into one 1200dp-wide line. Null at phone widths: the column
+                        // keeps filling the screen exactly as before.
+                        val readerMaxWidth = rememberReaderMaxWidth()
+                        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .then(if (readerMaxWidth != null) Modifier.widthIn(max = readerMaxWidth) else Modifier)
+                                        .fillMaxHeight(),
+                            ) {
+                                ReadiumReaderContent(
+                                    publication = readiumPublication,
+                                    navigatorConfig = buildNavigatorConfig(settingsUiState.readerSettings),
+                                    highlights = annotationUiState.highlights,
+                                    readerSettings = settingsUiState.readerSettings,
+                                    viewModel = viewModel,
+                                    initialLocator = sessionUiState.readiumLocator,
+                                    inspectHighlightsHtmlTrigger = inspectHighlightsHtmlTrigger,
+                                    logWebViewTreeTrigger = logWebViewTreeTrigger,
+                                    onShowChrome = { currentOnShowChrome() },
+                                    onToggleChrome = { currentOnToggleChrome() },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                SharedSelectionOverlay()
+                            }
+                        }
+                    } else {
+                        UnknownErrorContent(error = error, onRetry = onRetry, modifier = modifier)
+                    }
             }
-        }
-        sessionUiState.bookFormat == BookFormat.PDF && readiumPublication != null -> {
-            Box(modifier = modifier.fillMaxSize()) {
-                ReadiumPdfReaderContent(
-                    publication = readiumPublication,
-                    highlights = annotationUiState.highlights,
-                    readerSettings = settingsUiState.readerSettings,
-                    viewModel = viewModel,
-                    onShowChrome = { currentOnShowChrome() },
-                    modifier = Modifier.fillMaxSize(),
-                )
-                SharedSelectionOverlay()
-            }
-        }
-        sessionUiState.chapters.isNotEmpty() && readiumPublication != null -> {
-            // Past 600dp the text column is capped so a tablet does not turn a
-            // book into one 1200dp-wide line. Null at phone widths: the column
-            // keeps filling the screen exactly as before.
-            val readerMaxWidth = rememberReaderMaxWidth()
-            Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .then(if (readerMaxWidth != null) Modifier.widthIn(max = readerMaxWidth) else Modifier)
-                            .fillMaxHeight(),
-                ) {
-                    ReadiumReaderContent(
-                        publication = readiumPublication,
-                        navigatorConfig = buildNavigatorConfig(settingsUiState.readerSettings),
-                        highlights = annotationUiState.highlights,
-                        readerSettings = settingsUiState.readerSettings,
-                        viewModel = viewModel,
-                        initialLocator = sessionUiState.readiumLocator,
-                        inspectHighlightsHtmlTrigger = inspectHighlightsHtmlTrigger,
-                        logWebViewTreeTrigger = logWebViewTreeTrigger,
-                        onShowChrome = { currentOnShowChrome() },
-                        onToggleChrome = { currentOnToggleChrome() },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    SharedSelectionOverlay()
-                }
-            }
-        }
-        else -> {
-            ErrorContent(
-                error = error ?: stringResource(R.string.error_unknown),
-                onRetry = onRetry,
-                modifier = modifier,
-            )
-        }
     }
+}
+
+@Composable
+private fun UnknownErrorContent(
+    error: String?,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ErrorContent(
+        error = error ?: stringResource(R.string.error_unknown),
+        onRetry = onRetry,
+        modifier = modifier,
+    )
 }
 
 @Composable

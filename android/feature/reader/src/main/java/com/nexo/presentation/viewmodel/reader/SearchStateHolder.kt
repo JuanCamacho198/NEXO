@@ -124,9 +124,12 @@ class SearchStateHolder(
 
         _state.update { it.copy(searchQuery = query, isSearching = true, isSearchUnavailable = false) }
 
-        if (bookFormat == BookFormat.PDF) {
-            startPdfSearchWatchdog()
-            return
+        when (bookFormat?.readerEngine) {
+            ReaderEngine.PDF_JS -> {
+                startPdfSearchWatchdog()
+                return
+            }
+            ReaderEngine.READIUM, null -> Unit
         }
 
         searchJob?.cancel()
@@ -194,16 +197,21 @@ class SearchStateHolder(
         bookFormat: BookFormat?,
         currentChapterIndex: Int,
     ) {
-        if (bookFormat == BookFormat.PDF) {
-            val pageIndex = result.cfi.removePrefix("pdfpage:").toIntOrNull() ?: return
-            onGoToPdfPage(pageIndex)
-        } else if (publication != null) {
-            val locator =
-                result.locatorJson
-                    ?.let { json -> runCatching { Locator.fromJSON(JSONObject(json)) }.getOrNull() }
-                    ?: resolveLocatorForSearchResult(result, publication, currentChapterIndex)
-            if (locator != null) {
-                onNavigateToLocator(locator)
+        when (bookFormat?.readerEngine) {
+            ReaderEngine.PDF_JS -> {
+                val pageIndex = result.cfi.removePrefix("pdfpage:").toIntOrNull() ?: return
+                onGoToPdfPage(pageIndex)
+            }
+            ReaderEngine.READIUM, null -> {
+                if (publication != null) {
+                    val locator =
+                        result.locatorJson
+                            ?.let { json -> runCatching { Locator.fromJSON(JSONObject(json)) }.getOrNull() }
+                            ?: resolveLocatorForSearchResult(result, publication, currentChapterIndex)
+                    if (locator != null) {
+                        onNavigateToLocator(locator)
+                    }
+                }
             }
         }
         onDismissSearch()
@@ -279,7 +287,11 @@ class SearchStateHolder(
         bookFormat: BookFormat?,
         chapters: List<BookChapter>,
     ): List<SearchResult> {
-        if (publication == null || bookFormat != BookFormat.EPUB) return emptyList()
+        if (publication == null) return emptyList()
+        when (bookFormat?.readerEngine) {
+            ReaderEngine.READIUM -> Unit
+            ReaderEngine.PDF_JS, null -> return emptyList()
+        }
 
         return withContext(Dispatchers.IO) {
             val results = mutableListOf<SearchResult>()

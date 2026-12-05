@@ -1,13 +1,14 @@
 package com.nexo.presentation.viewmodel.reader.lifecycle
 
 import androidx.annotation.VisibleForTesting
-import com.nexo.domain.model.BookFormat
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.presentation.viewmodel.reader.BookChapter
 import com.nexo.presentation.viewmodel.reader.PdfChapters
+import com.nexo.presentation.viewmodel.reader.ReaderEngine
 import com.nexo.presentation.viewmodel.reader.ReaderLifecycleState
+import com.nexo.presentation.viewmodel.reader.readerEngine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,7 +92,10 @@ internal class ReadingNavigator(
      * never runs for a PDF page row.
      */
     private fun navigateToPdfChapter(listPosition: Int): Boolean {
-        if (state.value.bookFormat != BookFormat.PDF) return false
+        when (state.value.bookFormat?.readerEngine) {
+            ReaderEngine.PDF_JS -> Unit
+            ReaderEngine.READIUM, null -> return false
+        }
         val pageIndex = PdfChapters.pageIndexFrom(state.value.chapters[listPosition].href) ?: return false
         val totalPages = state.value.totalPdfPages
         if (totalPages > 0 && pageIndex >= totalPages) return true
@@ -185,20 +189,20 @@ internal class ReadingNavigator(
 
     fun onTapZone(isLeftZone: Boolean) {
         onSelectionCleared()
-        when (state.value.bookFormat) {
-            BookFormat.PDF -> if (isLeftZone) goToPreviousPdfPage() else goToNextPdfPage()
-            BookFormat.EPUB, null -> if (isLeftZone) goToPreviousChapter() else goToNextChapter()
+        when (state.value.bookFormat?.readerEngine) {
+            ReaderEngine.PDF_JS -> if (isLeftZone) goToPreviousPdfPage() else goToNextPdfPage()
+            ReaderEngine.READIUM, null -> if (isLeftZone) goToPreviousChapter() else goToNextChapter()
         }
         emitLocatorForCurrentState()
     }
 
     fun emitLocatorForCurrentState() {
         val currentState = state.value
-        when (currentState.bookFormat) {
-            BookFormat.PDF -> {
+        when (currentState.bookFormat?.readerEngine) {
+            ReaderEngine.PDF_JS -> {
                 emitPdfNavigateLocator(currentState.currentPdfPage)
             }
-            BookFormat.EPUB, null -> {
+            ReaderEngine.READIUM, null -> {
                 val publication = currentState.readiumPublication ?: return
                 val chapters = currentState.chapters
                 val link: Link =
@@ -313,7 +317,12 @@ internal class ReadingNavigator(
         // If the book is already loaded (same-book highlight tap), apply
         // the pending CFI immediately instead of waiting for loadBook.
         val state = state.value
-        if (!state.isLoading && (state.readiumPublication != null || state.bookFormat == BookFormat.PDF)) {
+        val bookOpened =
+            when (state.bookFormat?.readerEngine) {
+                ReaderEngine.PDF_JS -> true
+                ReaderEngine.READIUM, null -> state.readiumPublication != null
+            }
+        if (!state.isLoading && bookOpened) {
             applyPendingCfi()
         }
     }
