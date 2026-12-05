@@ -48,7 +48,6 @@
   import { createReaderShortcuts } from './useReaderShortcuts.svelte';
   import { createReaderZoom } from './useReaderZoom.svelte';
   import { registerZoomStepResolver } from '../viewer-epub/epubZoomWheel';
-  import { clampZoomPercent } from '../viewer-pdf/pdfNavigation';
   import { createHighlightMenu } from '../highlight/useHighlightMenu.svelte';
   import { createBookmarksPanel } from './useBookmarksPanel.svelte';
   import { createReaderNavigation } from './useReaderNavigation.svelte';
@@ -1231,10 +1230,7 @@
     onFit={(mode) => {
       void pdfRef?.applyFit(mode);
     }}
-    onZoomSelect={(pct) => {
-      if (viewer.kind === 'pdf') void pdfRef?.setScale(clampZoomPercent(pct) / 100);
-      else zoom.handleHeaderFontSizeChange(pct);
-    }}
+    onZoomSelect={zoom.handleHeaderFontSizeChange}
     onToggleBookmarks={toggleBookmarks}
   />
   <ReaderFullscreenAffordances
