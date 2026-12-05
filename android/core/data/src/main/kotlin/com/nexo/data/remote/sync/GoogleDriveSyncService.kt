@@ -10,6 +10,7 @@ import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncFileMappingEntity
 import com.nexo.data.local.entity.SyncOperation
 import com.nexo.data.session.SessionManager
+import com.nexo.data.sync.DriveReconciler
 import com.nexo.data.sync.DriveWriteGuard
 import com.nexo.debug.DebugLog
 import com.nexo.domain.error.AppError
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import java.io.File
 import java.io.IOException
@@ -54,6 +56,13 @@ class GoogleDriveSyncService(
     private val pushScope: DrivePushScope = DrivePushScope(),
     /** The app-wide policy, so rows Drive drops are counted with every other discarded change. */
     private val outboxPolicy: OutboxCommit = OutboxCommit(outboxDao),
+    private val reconcileDriveNames: suspend (
+        prefix: String,
+        books: List<DriveReconciler.BookRef>,
+        remotePaths: List<String>,
+    ) -> DriveReconciler.Outcome = { prefix, books, remotePaths ->
+        DriveReconciler.reconcile(remoteDataSource, prefix, books, remotePaths)
+    },
 ) : SyncService {
     private val state = MutableStateFlow<DriveSyncState>(if (isEnabled()) DriveSyncState.Idle else DriveSyncState.Disabled)
 
@@ -63,6 +72,10 @@ class GoogleDriveSyncService(
      */
     @Volatile
     private var activeUserId: String = ""
+
+    /** Account whose Drive names were already reconciled in this process. */
+    @Volatile
+    private var namesReconciledFor: String? = null
 
     override val syncState: Flow<DriveSyncState> = state.asStateFlow()
 
@@ -458,10 +471,52 @@ class GoogleDriveSyncService(
             )
         }
 
+        reconcileDriveNamesOnce(session.userId, userPrefix, remotePaths)
+
         // PR4: Drive hot state pull removed — Supabase is sole hot SoT.
         // No jsonStateSync.pullState here; cold import is via DriveColdBackupService only.
         state.value = DriveSyncState.Idle
         return Result.success(Unit)
+    }
+
+    /**
+     * FR-07 Phase A, once per account per process: copies books Drive still
+     * holds under a pre-canonical name to the canonical name the desktop looks
+     * up, reusing the pull's listing. It never fails the pull. A run cut short
+     * by the network or auth is retried on the next pull; any other failure is
+     * logged and not retried until the app restarts.
+     */
+    private suspend fun reconcileDriveNamesOnce(
+        userId: String,
+        prefix: String,
+        remotePaths: List<String>,
+    ) {
+        if (namesReconciledFor == userId) return
+        val errors =
+            try {
+                val books =
+                    bookDao.observeAllBooks(userId).first().map { book ->
+                        DriveReconciler.BookRef(book.id, extensionFor(book))
+                    }
+                val outcome = reconcileDriveNames(prefix, books, remotePaths)
+                if (outcome.copied.isNotEmpty()) {
+                    DebugLog.info(COMPONENT, "reconcileDriveNames: copied ${outcome.copied.size} book(s) to the canonical name")
+                }
+                outcome.failed.map { it.cause ?: IllegalStateException("${it.source}: ${it.reason}") }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                listOf(error)
+            }
+        val retryLater = errors.any { classifySyncFailure(it) != SyncFailureKind.Rejected }
+        if (!retryLater) namesReconciledFor = userId
+        if (errors.isEmpty()) return
+        val summary = "reconcileDriveNames: ${errors.size} failure(s), first: ${errors.first().message}"
+        if (retryLater) {
+            DebugLog.info(COMPONENT, "$summary; retrying on the next pull")
+        } else {
+            DebugLog.warn(COMPONENT, summary)
+        }
     }
 
     private fun mergeBook(

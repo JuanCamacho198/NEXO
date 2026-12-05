@@ -2,6 +2,7 @@ package com.nexo.data.sync
 
 import com.nexo.data.remote.sync.StorageSyncRemoteDataSource
 import com.nexo.domain.model.DriveFilename
+import kotlinx.coroutines.CancellationException
 
 /**
  * FR-07 adopt-or-rename reconciliation (Phase A only). For every library book
@@ -60,6 +61,7 @@ object DriveReconciler {
     data class Failure(
         val source: String,
         val reason: String,
+        val cause: Throwable? = null,
     )
 
     data class Outcome(
@@ -124,8 +126,15 @@ object DriveReconciler {
         dataSource: StorageSyncRemoteDataSource,
         prefix: String,
         books: List<BookRef>,
+    ): Outcome = reconcile(dataSource, prefix, books, dataSource.list(prefix))
+
+    /** Same as [reconcile], reusing a listing the caller already fetched. */
+    suspend fun reconcile(
+        dataSource: StorageSyncRemoteDataSource,
+        prefix: String,
+        books: List<BookRef>,
+        remotePaths: List<String>,
     ): Outcome {
-        val remotePaths = dataSource.list(prefix)
         val objects = remotePaths.map { DriveObject(physicalName(it)) }
         val actions = plan(books, objects)
         val copied = mutableListOf<String>()
@@ -142,8 +151,10 @@ object DriveReconciler {
                 } else {
                     failed += Failure(action.sourceName, "canonical verification mismatch")
                 }
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
-                failed += Failure(action.sourceName, error.message ?: "copy failed")
+                failed += Failure(action.sourceName, error.message ?: "copy failed", error)
             }
         }
 
