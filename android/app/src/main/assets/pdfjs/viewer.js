@@ -668,7 +668,7 @@ function buildMarkRegex(words) {
   if (unique.length === 0) return null;
   unique.sort((a, b) => b.length - a.length);
   const body = unique.map(escapeRegex).join('|');
-  return new RegExp('(?<![\p{L}\p{N}])(?:' + body + ')(?![\p{L}\p{N}])', 'giu');
+  return new RegExp('(?<![\\p{L}\\p{N}])(?:' + body + ')(?![\\p{L}\\p{N}])', 'giu');
 }
 
 function clearMarkLayer(pageEl) {
