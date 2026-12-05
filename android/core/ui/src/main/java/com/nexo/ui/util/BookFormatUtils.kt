@@ -53,7 +53,8 @@ fun publishedYear(
 }
 
 /**
- * Pages display text: PDF uses real count, EPUB uses estimated prefix `≈`, otherwise [fallback].
+ * Pages display text: the real count when the format's page count is exact (PDF), the
+ * estimate with a `≈` prefix otherwise (EPUB), and [fallback] for no count or an unknown format.
  * Pure (non-composable) variant of the string-resource version to keep the util testable
  * without a Compose context. Callers that need `R.string.book_detail_estimated_pages`
  * can wrap this with `stringResource` when inside a @Composable.
@@ -62,10 +63,11 @@ fun getPagesDisplayText(
     book: Book,
     fallback: String = "—",
 ): String {
-    val format = BookFormat.fromId(book.format)
+    val capabilities = BookFormat.fromId(book.format)?.capabilities
+    val totalPages = book.totalPages
     return when {
-        format == BookFormat.PDF && book.totalPages != null -> book.totalPages.toString()
-        format == BookFormat.EPUB && book.totalPages != null -> "≈${book.totalPages}"
-        else -> fallback
+        capabilities == null || totalPages == null -> fallback
+        capabilities.pageCountIsExact -> totalPages.toString()
+        else -> "≈$totalPages"
     }
 }

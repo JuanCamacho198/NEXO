@@ -55,4 +55,29 @@ class BookFormatTest {
         assertNull(BookFormat.fromMimeType("application/octet-stream"))
         assertNull(BookFormat.fromMimeType("application/zip"))
     }
+
+    @Test
+    fun `epub and pdf declare the capabilities the UI branches on`() {
+        assertEquals(
+            BookFormatCapabilities(layout = BookLayout.REFLOWABLE, pageCountIsExact = false, supportsTextSettings = true),
+            BookFormat.EPUB.capabilities,
+        )
+        assertEquals(
+            BookFormatCapabilities(layout = BookLayout.FIXED, pageCountIsExact = true, supportsTextSettings = false),
+            BookFormat.PDF.capabilities,
+        )
+    }
+
+    @Test
+    fun `every format has a distinct id, extension and mime type`() {
+        val entries = BookFormat.entries
+        assertEquals(entries.size, entries.map { it.id }.toSet().size)
+        assertEquals(entries.size, entries.map { it.extension.lowercase() }.toSet().size)
+        assertEquals(entries.size, entries.map { it.mimeType.lowercase() }.toSet().size)
+        entries.forEach { format ->
+            assertEquals(format, BookFormat.fromId(format.id))
+            assertEquals(format, BookFormat.fromExtension("book.${format.extension}"))
+            assertEquals(format, BookFormat.fromMimeType(format.mimeType))
+        }
+    }
 }

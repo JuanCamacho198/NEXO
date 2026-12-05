@@ -335,6 +335,7 @@
     <string name="import_state_analyzing">Analyzing content…</string>
     <string name="import_state_extracting">Extracting book…</string>
     <string name="import_state_saving">Saving…</string>
+    <string name="import_unsupported_format">This file type is not supported. Supported formats: %1$s</string>
     <string name="legal_disclaimer_accept">Understood</string>
     <string name="legal_disclaimer_body">NEXO points to legal external sources. In-app downloads are only offered for public-domain books; everything else opens in your browser, where availability and rights depend on the provider.</string>
     <!-- U5: legal disclaimer + policy page -->

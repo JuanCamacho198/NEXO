@@ -6,14 +6,38 @@ package com.nexo.domain.model
  * [id] is the persisted/synced value (Room `format`, Supabase rows, metric tags)
  * and must never change. Parse raw strings with the companion functions at the
  * edges; a `null` result means the format is unsupported.
+ *
+ * UI that differs by format should read [capabilities] rather than compare
+ * against a specific entry, so a new format only has to declare what it can do.
  */
 enum class BookFormat(
     val id: String,
     val extension: String,
     val mimeType: String,
+    val capabilities: BookFormatCapabilities,
 ) {
-    EPUB(id = "epub", extension = "epub", mimeType = "application/epub+zip"),
-    PDF(id = "pdf", extension = "pdf", mimeType = "application/pdf"),
+    EPUB(
+        id = "epub",
+        extension = "epub",
+        mimeType = "application/epub+zip",
+        capabilities =
+            BookFormatCapabilities(
+                layout = BookLayout.REFLOWABLE,
+                pageCountIsExact = false,
+                supportsTextSettings = true,
+            ),
+    ),
+    PDF(
+        id = "pdf",
+        extension = "pdf",
+        mimeType = "application/pdf",
+        capabilities =
+            BookFormatCapabilities(
+                layout = BookLayout.FIXED,
+                pageCountIsExact = true,
+                supportsTextSettings = false,
+            ),
+    ),
     ;
 
     companion object {
@@ -27,3 +51,26 @@ enum class BookFormat(
         fun fromMimeType(mimeType: String?): BookFormat? = entries.firstOrNull { it.mimeType.equals(mimeType, ignoreCase = true) }
     }
 }
+
+/** How a format's content is laid out on screen. */
+enum class BookLayout {
+    /** Pages are fixed by the file (PDF, comics): one page is one search/position unit. */
+    FIXED,
+
+    /** Text reflows to the screen (EPUB): pages are a rendering artefact. */
+    REFLOWABLE,
+}
+
+/**
+ * What a [BookFormat] supports, independent of the engine that renders it.
+ *
+ * @property pageCountIsExact the stored page count is the file's real count; otherwise
+ *   it is an estimate and is shown with a `≈` prefix.
+ * @property supportsTextSettings the reader can change font, size and spacing; otherwise
+ *   it offers page-view settings (zoom, reading mode, brightness) instead.
+ */
+data class BookFormatCapabilities(
+    val layout: BookLayout,
+    val pageCountIsExact: Boolean,
+    val supportsTextSettings: Boolean,
+)

@@ -72,6 +72,9 @@ private const val DISMISS_FLING_PX_PER_S = 1200f
  * The page above is not covered: a tap on it is routed by the reader screen to
  * close the panel, and swipes still turn pages to check the result elsewhere.
  * Closing: "Done", a downward drag on the header, a tap on the page, or back.
+ *
+ * A format without [supportsTextSettings] (PDF) gets page-view controls
+ * (zoom, theme, reading mode, brightness) instead of font and spacing.
  */
 @Composable
 fun SplitSettingsSheet(
@@ -79,7 +82,7 @@ fun SplitSettingsSheet(
     onSettingsChanged: (ReaderSettings) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    isPdf: Boolean = false,
+    supportsTextSettings: Boolean = true,
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -155,7 +158,7 @@ fun SplitSettingsSheet(
                         .padding(horizontal = 20.dp)
                         .padding(top = 8.dp, bottom = 24.dp),
             ) {
-                if (isPdf) {
+                if (!supportsTextSettings) {
                     AppearanceSectionLabel(stringResource(R.string.pdf_zoom_section))
                     PdfZoomControls(settings.pdf, onPdfChanged = { onSettingsChanged(settings.copy(pdf = it)) })
 
@@ -202,7 +205,7 @@ fun SplitSettingsSheet(
                     TextButton(
                         onClick = {
                             onSettingsChanged(
-                                if (isPdf) {
+                                if (!supportsTextSettings) {
                                     settings.copy(pdf = PdfViewSettings())
                                 } else {
                                     ReaderSettings(customHighlightColors = settings.customHighlightColors, pdf = settings.pdf)
@@ -245,7 +248,7 @@ private fun SplitSettingsSheetPdfPreview() {
             settings = ReaderSettings(pdf = PdfViewSettings(zoomPercent = 125)),
             onSettingsChanged = {},
             onDismiss = {},
-            isPdf = true,
+            supportsTextSettings = false,
         )
     }
 }

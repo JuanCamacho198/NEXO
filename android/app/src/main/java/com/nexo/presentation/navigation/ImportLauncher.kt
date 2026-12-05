@@ -22,7 +22,7 @@ import java.io.File
 /**
  * Hoists the OpenDocument import launcher out of the Home composable.
  *
- * Preserves verbatim IO copy logic (mkdirs, getContentDisplayName, PDF/EPUB dir
+ * Preserves verbatim IO copy logic (mkdirs, getContentDisplayName, per-format dir
  * selection, context.contentResolver.getType + openInputStream, Dispatchers.IO
  * copy, libraryViewModel.importPdfBook / importBookFromEpub) previously inline
  * in NexoNavHost's Home composable.
@@ -31,12 +31,13 @@ import java.io.File
  * `epubs/{userId}/`) via [AccountStorageLayout], so two accounts importing the
  * same filename never overwrite each other. When no account is active (signed
  * out, or the anonymous/local session of decision D5) the import is refused
- * before any byte is written to disk.
+ * before any byte is written to disk, and so is a file whose name and mime
+ * type name no supported [BookFormat] (see [importFormatOf]).
  *
  * Usage:
  * ```
  * val importLauncher = rememberImportLauncher(libraryViewModel, activeUser)
- * homeGraph(..., onImportBook = { importLauncher.launch(arrayOf(...)) })
+ * homeGraph(..., onImportBook = { importLauncher.launch(BookFormat.entries.map { it.mimeType }.toTypedArray()) })
  * ```
  */
 @Composable
@@ -52,6 +53,7 @@ fun rememberImportLauncher(
     // result lambda, so configuration changes are tracked and the Compose lint
     // rule LocalContextGetResourceValueCall stays clean.
     val failedMessageTemplate = stringResource(R.string.import_failed)
+    val unsupportedMessage = stringResource(R.string.import_unsupported_format, supportedImportFormatsLabel())
 
     return rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -76,28 +78,38 @@ fun rememberImportLauncher(
                             ?: "imported_book"
                     val mimeType = context.contentResolver.getType(uri)
 
-                    if (BookFormat.PDF in setOf(BookFormat.fromExtension(fileName), BookFormat.fromMimeType(mimeType))) {
-                        val pdfFile = layout.namedFile(AccountStorageLayout.PDFS_DIR, userId, fileName)
-                        pdfFile.parentFile?.mkdirs()
-                        withContext(Dispatchers.IO) {
-                            copyInto(context, uri, pdfFile)
+                    val format = importFormatOf(fileName, mimeType)
+                    if (format == null) {
+                        android.widget.Toast
+                            .makeText(context, unsupportedMessage, android.widget.Toast.LENGTH_SHORT)
+                            .show()
+                        return@runCatching
+                    }
+
+                    val directory =
+                        when (format) {
+                            BookFormat.PDF -> AccountStorageLayout.PDFS_DIR
+                            BookFormat.EPUB -> AccountStorageLayout.EPUBS_DIR
                         }
-                        libraryViewModel.importPdfBook(
-                            sourcePath = pdfFile.absolutePath,
-                            fallbackTitle = fileName.removeSuffix(".${BookFormat.PDF.extension}"),
-                            pdfFile = pdfFile,
-                        )
-                    } else {
-                        val epubFile = layout.namedFile(AccountStorageLayout.EPUBS_DIR, userId, fileName)
-                        epubFile.parentFile?.mkdirs()
-                        withContext(Dispatchers.IO) {
-                            copyInto(context, uri, epubFile)
-                        }
-                        libraryViewModel.importBookFromEpub(
-                            sourcePath = epubFile.absolutePath,
-                            fallbackTitle = fileName.removeSuffix(".${BookFormat.EPUB.extension}"),
-                            inputStreamProvider = { epubFile.inputStream() },
-                        )
+                    val bookFile = layout.namedFile(directory, userId, fileName)
+                    bookFile.parentFile?.mkdirs()
+                    withContext(Dispatchers.IO) {
+                        copyInto(context, uri, bookFile)
+                    }
+                    val fallbackTitle = fileName.removeSuffix(".${format.extension}")
+                    when (format) {
+                        BookFormat.PDF ->
+                            libraryViewModel.importPdfBook(
+                                sourcePath = bookFile.absolutePath,
+                                fallbackTitle = fallbackTitle,
+                                pdfFile = bookFile,
+                            )
+                        BookFormat.EPUB ->
+                            libraryViewModel.importBookFromEpub(
+                                sourcePath = bookFile.absolutePath,
+                                fallbackTitle = fallbackTitle,
+                                inputStreamProvider = { bookFile.inputStream() },
+                            )
                     }
                 }.onFailure { error ->
                     android.widget.Toast
