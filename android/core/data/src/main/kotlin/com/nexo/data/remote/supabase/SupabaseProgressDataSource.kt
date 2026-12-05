@@ -160,18 +160,11 @@ class SupabaseProgressDataSource {
     suspend fun softDeleteBookmark(
         id: String,
         userId: String,
+        deletedAtEpochMillis: Long = System.currentTimeMillis(),
     ) {
         postgrest["bookmarks"]
             .update(
-                mapOf(
-                    "deleted_at" to
-                        java.text
-                            .SimpleDateFormat(
-                                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-                                java.util.Locale.US,
-                            ).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                            .format(java.util.Date()),
-                ),
+                softDeletePatch(deletedAtEpochMillis),
             ) {
                 filter {
                     eq("id", id)
@@ -233,18 +226,11 @@ class SupabaseProgressDataSource {
     suspend fun softDeleteHighlight(
         id: String,
         userId: String,
+        deletedAtEpochMillis: Long = System.currentTimeMillis(),
     ) {
         postgrest["highlights"]
             .update(
-                mapOf(
-                    "deleted_at" to
-                        java.text
-                            .SimpleDateFormat(
-                                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-                                java.util.Locale.US,
-                            ).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                            .format(java.util.Date()),
-                ),
+                softDeletePatch(deletedAtEpochMillis),
             ) {
                 filter {
                     eq("id", id)
@@ -436,6 +422,22 @@ class SupabaseProgressDataSource {
         highlightsChannel = null
         sessionsChannel?.unsubscribe()
         sessionsChannel = null
+    }
+
+    internal companion object {
+        /**
+         * A soft delete also moves `updated_at` to the deletion time: other
+         * devices catch up with `updated_at > since`, so a delete that left the
+         * old clock in place would never reach them.
+         */
+        fun softDeletePatch(deletedAtEpochMillis: Long): Map<String, String> {
+            val stamp =
+                java.text
+                    .SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                    .format(java.util.Date(deletedAtEpochMillis))
+            return mapOf("deleted_at" to stamp, "updated_at" to stamp)
+        }
     }
 }
 

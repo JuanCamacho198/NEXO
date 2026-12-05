@@ -417,7 +417,10 @@ class SupabaseProgressSync(
         // DELETE: push to Supabase and ack via OutboxCommit.
         commitOutbox(item) {
             try {
-                dataSource.softDeleteBookmark(bookmarkId, userId)
+                val deletedAt =
+                    bookmarkDao.getBookmarkById(bookmarkId, userId)?.deletedAtEpochMillis
+                        ?: System.currentTimeMillis()
+                dataSource.softDeleteBookmark(bookmarkId, userId, deletedAt)
                 ApplyOutcome.Ok
             } catch (e: CancellationException) {
                 throw e
@@ -527,7 +530,10 @@ class SupabaseProgressSync(
         // DELETE: push to Supabase and ack via OutboxCommit.
         commitOutbox(item) {
             try {
-                dataSource.softDeleteHighlight(entityId, userId)
+                val deletedAt =
+                    highlightDao.getHighlightById(entityId, userId)?.deletedAtEpochMillis
+                        ?: System.currentTimeMillis()
+                dataSource.softDeleteHighlight(entityId, userId, deletedAt)
                 ApplyOutcome.Ok
             } catch (e: CancellationException) {
                 throw e
