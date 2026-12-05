@@ -1,6 +1,7 @@
 package com.nexo.presentation.viewmodel
 
 import android.app.Application
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.testutil.FakeReaderRepository
 import com.nexo.testutil.FakeReadingStatsRepository
@@ -53,7 +54,7 @@ class ReaderViewModelSessionTest {
             assertEquals("book-7", slice.selectedBookId)
             assertEquals(3, slice.chapters.size)
             assertEquals(1, slice.currentChapterIndex)
-            assertEquals("epub", slice.bookFormat)
+            assertEquals(BookFormat.EPUB, slice.bookFormat)
 
             // No cross-slice emission: chrome/timer state untouched.
             assertFalse(viewModel.chromeUiState.value.isFullscreen)

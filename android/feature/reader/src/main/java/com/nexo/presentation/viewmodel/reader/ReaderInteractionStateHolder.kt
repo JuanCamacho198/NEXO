@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import androidx.annotation.VisibleForTesting
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.repository.DefinitionRepository
 import com.nexo.domain.repository.DictionaryRepository
@@ -150,7 +151,7 @@ class ReaderInteractionStateHolder(
         selectedBookId: String?,
         readiumSelectionLocator: Locator?,
         selectedText: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentPdfPage: Int,
         currentChapterIndex: Int,
     ) = highlightManager.onReadiumHighlightColorSelected(
@@ -175,7 +176,7 @@ class ReaderInteractionStateHolder(
         selectedBookId: String?,
         readiumSelectionLocator: Locator?,
         selectedText: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentPdfPage: Int,
         currentChapterIndex: Int,
     ) = highlightManager.onSelectHighlightColor(
@@ -197,7 +198,7 @@ class ReaderInteractionStateHolder(
 
     fun onAnnotate(
         selectedBookId: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentChapterIndex: Int,
         currentPdfPage: Int,
         chapters: List<BookChapter>,
@@ -289,7 +290,7 @@ class ReaderInteractionStateHolder(
 
     fun createBookmarkFromCurrentPosition(
         selectedBookId: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentPdfPage: Int,
         chapters: List<BookChapter>,
         currentChapterIndex: Int,

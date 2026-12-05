@@ -9,6 +9,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.feature.home.HomeScreen
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.navigation.ReaderRoute
@@ -101,7 +102,7 @@ fun NavGraphBuilder.homeGraph(
                 }
             },
             onImportBook = {
-                importLauncher.launch(arrayOf("application/epub+zip", "application/pdf"))
+                importLauncher.launch(BookFormat.entries.map { it.mimeType }.toTypedArray())
             },
             onEditBook = { book ->
                 navController.navigate("book_edit/${book.id}")

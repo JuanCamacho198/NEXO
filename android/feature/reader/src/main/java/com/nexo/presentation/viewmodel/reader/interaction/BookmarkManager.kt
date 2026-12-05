@@ -1,6 +1,7 @@
 package com.nexo.presentation.viewmodel.reader.interaction
 
 import android.util.Log
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Bookmark
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
@@ -69,7 +70,7 @@ internal class BookmarkManager(
 
     fun createBookmarkFromCurrentPosition(
         selectedBookId: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentPdfPage: Int,
         chapters: List<BookChapter>,
         currentChapterIndex: Int,
@@ -80,14 +81,13 @@ internal class BookmarkManager(
                 Log.w(TAG, "Bookmark skipped: no book selected (format=$bookFormat page=$currentPdfPage)")
                 return
             }
-        val format = bookFormat
-        when (format) {
-            "pdf" -> {
+        when (bookFormat) {
+            BookFormat.PDF -> {
                 val cfiLocation = "pdfpage:$currentPdfPage"
                 val titleOrSnippet = "Page ${currentPdfPage + 1}"
                 createBookmark(bookId, cfiLocation, titleOrSnippet)
             }
-            else -> {
+            BookFormat.EPUB, null -> {
                 val chapter =
                     chapters.getOrNull(currentChapterIndex) ?: run {
                         Log.w(TAG, "Bookmark skipped: no chapter at $currentChapterIndex (${chapters.size} chapters) for book $bookId")

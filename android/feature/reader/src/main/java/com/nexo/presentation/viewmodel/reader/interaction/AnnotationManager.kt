@@ -1,6 +1,7 @@
 package com.nexo.presentation.viewmodel.reader.interaction
 
 import android.os.SystemClock
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightColor
 import com.nexo.domain.repository.ReaderRepository
@@ -66,7 +67,7 @@ internal class AnnotationManager(
 
     fun onAnnotate(
         selectedBookId: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentChapterIndex: Int,
         currentPdfPage: Int,
         chapters: List<BookChapter>,
@@ -86,9 +87,7 @@ internal class AnnotationManager(
                     } else {
                         val locatorJson = selection.locator?.let { CfiMigrator.locatorToJson(it) }
                         val cfiRange =
-                            if (bookFormat ==
-                                "pdf"
-                            ) {
+                            if (bookFormat == BookFormat.PDF) {
                                 "pdfpage:$currentPdfPage"
                             } else {
                                 "readium:${selection.locator?.href ?: "epubcfi(/6/${currentChapterIndex + 1})"}"

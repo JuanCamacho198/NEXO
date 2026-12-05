@@ -51,6 +51,7 @@ import com.nexo.data.update.UpdateDownloader
 import com.nexo.debug.DebugPrefs
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.notification.NotificationStore
 import com.nexo.domain.repository.CacheRepository
 import com.nexo.domain.repository.DefinitionHistoryRepository
@@ -170,7 +171,7 @@ fun NexoNavHost(
 
     var selectedBookId by rememberSaveable { mutableStateOf("") }
     var selectedBookFilePath by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedBookFormat by rememberSaveable { mutableStateOf("epub") }
+    var selectedBookFormat by rememberSaveable { mutableStateOf(BookFormat.EPUB.id) }
 
     // One-shot deep-link target for the nested Settings NavHost (e.g. account).
     // Consumed on first composition so a later bottom-nav Settings tap doesn't

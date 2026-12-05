@@ -1,6 +1,7 @@
 package com.nexo.presentation.viewmodel.reader.lifecycle
 
 import androidx.annotation.VisibleForTesting
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
@@ -90,7 +91,7 @@ internal class ReadingNavigator(
      * never runs for a PDF page row.
      */
     private fun navigateToPdfChapter(listPosition: Int): Boolean {
-        if (state.value.bookFormat != "pdf") return false
+        if (state.value.bookFormat != BookFormat.PDF) return false
         val pageIndex = PdfChapters.pageIndexFrom(state.value.chapters[listPosition].href) ?: return false
         val totalPages = state.value.totalPdfPages
         if (totalPages > 0 && pageIndex >= totalPages) return true
@@ -184,10 +185,9 @@ internal class ReadingNavigator(
 
     fun onTapZone(isLeftZone: Boolean) {
         onSelectionCleared()
-        val format = state.value.bookFormat
-        when (format) {
-            "pdf" -> if (isLeftZone) goToPreviousPdfPage() else goToNextPdfPage()
-            else -> if (isLeftZone) goToPreviousChapter() else goToNextChapter()
+        when (state.value.bookFormat) {
+            BookFormat.PDF -> if (isLeftZone) goToPreviousPdfPage() else goToNextPdfPage()
+            BookFormat.EPUB, null -> if (isLeftZone) goToPreviousChapter() else goToNextChapter()
         }
         emitLocatorForCurrentState()
     }
@@ -195,10 +195,10 @@ internal class ReadingNavigator(
     fun emitLocatorForCurrentState() {
         val currentState = state.value
         when (currentState.bookFormat) {
-            "pdf" -> {
+            BookFormat.PDF -> {
                 emitPdfNavigateLocator(currentState.currentPdfPage)
             }
-            else -> {
+            BookFormat.EPUB, null -> {
                 val publication = currentState.readiumPublication ?: return
                 val chapters = currentState.chapters
                 val link: Link =
@@ -313,7 +313,7 @@ internal class ReadingNavigator(
         // If the book is already loaded (same-book highlight tap), apply
         // the pending CFI immediately instead of waiting for loadBook.
         val state = state.value
-        if (!state.isLoading && (state.readiumPublication != null || state.bookFormat == "pdf")) {
+        if (!state.isLoading && (state.readiumPublication != null || state.bookFormat == BookFormat.PDF)) {
             applyPendingCfi()
         }
     }

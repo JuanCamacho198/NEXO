@@ -2,6 +2,7 @@ package com.nexo.presentation.viewmodel.reader.interaction
 
 import android.util.Log
 import com.nexo.debug.DebugLog
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightColor
 import com.nexo.domain.model.HighlightRect
@@ -90,7 +91,7 @@ internal class HighlightManager(
         selectedBookId: String?,
         readiumSelectionLocator: Locator?,
         selectedText: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentPdfPage: Int,
         currentChapterIndex: Int,
     ) {
@@ -169,7 +170,7 @@ internal class HighlightManager(
         selectedBookId: String?,
         readiumSelectionLocator: Locator?,
         selectedText: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentPdfPage: Int,
         currentChapterIndex: Int,
     ) {
@@ -179,7 +180,7 @@ internal class HighlightManager(
         } else {
             val bookId = selectedBookId ?: return
             val text = selectedText ?: return
-            val cfiRange = if (bookFormat == "pdf") "pdfpage:$currentPdfPage" else "epubcfi(/6/${currentChapterIndex + 1})"
+            val cfiRange = if (bookFormat == BookFormat.PDF) "pdfpage:$currentPdfPage" else "epubcfi(/6/${currentChapterIndex + 1})"
             createHighlight(bookId = bookId, cfiRange = cfiRange, textContent = text, color = color)
         }
         selectionManager.dismissMenuAndClearSelection()

@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.nexo.R
 import com.nexo.data.storage.AccountStorageLayout
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.util.getContentDisplayName
 import com.nexo.presentation.viewmodel.LibraryViewModel
@@ -75,7 +76,7 @@ fun rememberImportLauncher(
                             ?: "imported_book"
                     val mimeType = context.contentResolver.getType(uri)
 
-                    if (fileName.endsWith(".pdf", true) || mimeType == "application/pdf") {
+                    if (BookFormat.PDF in setOf(BookFormat.fromExtension(fileName), BookFormat.fromMimeType(mimeType))) {
                         val pdfFile = layout.namedFile(AccountStorageLayout.PDFS_DIR, userId, fileName)
                         pdfFile.parentFile?.mkdirs()
                         withContext(Dispatchers.IO) {
@@ -83,7 +84,7 @@ fun rememberImportLauncher(
                         }
                         libraryViewModel.importPdfBook(
                             sourcePath = pdfFile.absolutePath,
-                            fallbackTitle = fileName.removeSuffix(".pdf"),
+                            fallbackTitle = fileName.removeSuffix(".${BookFormat.PDF.extension}"),
                             pdfFile = pdfFile,
                         )
                     } else {
@@ -94,7 +95,7 @@ fun rememberImportLauncher(
                         }
                         libraryViewModel.importBookFromEpub(
                             sourcePath = epubFile.absolutePath,
-                            fallbackTitle = fileName.removeSuffix(".epub"),
+                            fallbackTitle = fileName.removeSuffix(".${BookFormat.EPUB.extension}"),
                             inputStreamProvider = { epubFile.inputStream() },
                         )
                     }

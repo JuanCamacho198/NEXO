@@ -5,6 +5,7 @@ import android.graphics.RectF
 import android.os.SystemClock
 import android.util.Log
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightColor
 import com.nexo.domain.model.HighlightRect
@@ -347,7 +348,7 @@ class ReaderInteractionStateHolderTest {
                 selectedBookId = "book-1",
                 readiumSelectionLocator = null,
                 selectedText = null,
-                bookFormat = "epub",
+                bookFormat = BookFormat.EPUB,
                 currentPdfPage = 0,
                 currentChapterIndex = 0,
             )
@@ -380,7 +381,7 @@ class ReaderInteractionStateHolderTest {
                 selectedBookId = "book-1",
                 readiumSelectionLocator = null,
                 selectedText = null,
-                bookFormat = "pdf",
+                bookFormat = BookFormat.PDF,
                 currentPdfPage = 3,
                 currentChapterIndex = 0,
             )
@@ -429,7 +430,7 @@ class ReaderInteractionStateHolderTest {
                 selectedBookId = "book-1",
                 readiumSelectionLocator = null,
                 selectedText = null,
-                bookFormat = "pdf",
+                bookFormat = BookFormat.PDF,
                 currentPdfPage = 1,
                 currentChapterIndex = 0,
             )
@@ -463,7 +464,7 @@ class ReaderInteractionStateHolderTest {
                 selectedBookId = "book-1",
                 readiumSelectionLocator = null,
                 selectedText = null,
-                bookFormat = "epub",
+                bookFormat = BookFormat.EPUB,
                 currentPdfPage = 0,
                 currentChapterIndex = 0,
             )
@@ -495,7 +496,7 @@ class ReaderInteractionStateHolderTest {
 
             holder.onAnnotate(
                 selectedBookId = "book-1",
-                bookFormat = "pdf",
+                bookFormat = BookFormat.PDF,
                 currentChapterIndex = 0,
                 currentPdfPage = 3,
                 chapters = emptyList(),
@@ -540,7 +541,7 @@ class ReaderInteractionStateHolderTest {
 
             holder.onAnnotate(
                 selectedBookId = "book-1",
-                bookFormat = "epub",
+                bookFormat = BookFormat.EPUB,
                 currentChapterIndex = 0,
                 currentPdfPage = 0,
                 chapters = emptyList(),

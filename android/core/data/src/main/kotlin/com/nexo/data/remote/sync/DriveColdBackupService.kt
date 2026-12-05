@@ -19,6 +19,7 @@ import com.nexo.data.remote.supabase.SupabaseProgressDataSource
 import com.nexo.data.session.SessionManager
 import com.nexo.domain.error.AppError
 import com.nexo.domain.error.ErrorCategory
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.UserBookRow
 import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
@@ -333,7 +334,7 @@ class DriveColdBackupService(
                                 id = bookId,
                                 userId = userId,
                                 title = bookId,
-                                format = "epub",
+                                format = BookFormat.EPUB.id,
                                 importedAt = nowIso(),
                                 updatedAt = nowIso(),
                             ),

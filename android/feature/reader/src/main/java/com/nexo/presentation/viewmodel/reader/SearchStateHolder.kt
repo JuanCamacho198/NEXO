@@ -1,6 +1,7 @@
 package com.nexo.presentation.viewmodel.reader
 
 import android.util.Log
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.SearchResult
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -81,7 +82,6 @@ class SearchStateHolder(
     companion object {
         private const val SEARCH_DEBOUNCE_MS = 300L
         private const val PDF_SEARCH_TIMEOUT_MS = 4_000L
-        private const val PDF_FORMAT = "pdf"
         private const val TAG = "SearchStateHolder"
         private const val LOCATOR_HIGHLIGHT_LIMIT = 50
     }
@@ -101,12 +101,12 @@ class SearchStateHolder(
      *
      * @param query       The raw search text from the UI
      * @param publication The current Readium [Publication] (nullable — may not be loaded yet)
-     * @param bookFormat  "epub" or "pdf"
+     * @param bookFormat  the open book's format; `null` when none is open
      */
     fun onSearchQuery(
         query: String,
         publication: Publication?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         chapters: List<BookChapter> = emptyList(),
     ) {
         if (query.isBlank()) {
@@ -124,7 +124,7 @@ class SearchStateHolder(
 
         _state.update { it.copy(searchQuery = query, isSearching = true, isSearchUnavailable = false) }
 
-        if (bookFormat == PDF_FORMAT) {
+        if (bookFormat == BookFormat.PDF) {
             startPdfSearchWatchdog()
             return
         }
@@ -191,10 +191,10 @@ class SearchStateHolder(
     fun onSearchResultSelected(
         result: SearchResult,
         publication: Publication?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentChapterIndex: Int,
     ) {
-        if (bookFormat == "pdf") {
+        if (bookFormat == BookFormat.PDF) {
             val pageIndex = result.cfi.removePrefix("pdfpage:").toIntOrNull() ?: return
             onGoToPdfPage(pageIndex)
         } else if (publication != null) {
@@ -276,10 +276,10 @@ class SearchStateHolder(
     private suspend fun searchReadiumPublication(
         query: String,
         publication: Publication?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         chapters: List<BookChapter>,
     ): List<SearchResult> {
-        if (publication == null || bookFormat != "epub") return emptyList()
+        if (publication == null || bookFormat != BookFormat.EPUB) return emptyList()
 
         return withContext(Dispatchers.IO) {
             val results = mutableListOf<SearchResult>()

@@ -12,6 +12,7 @@ import com.nexo.data.session.TranslationPreferences
 import com.nexo.debug.DebugLog
 import com.nexo.domain.definition.WordLanguage
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Bookmark
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.SearchResult
@@ -615,12 +616,12 @@ class ReaderViewModel(
      *
      * @param bookId Database id of the book to load.
      * @param filePath Absolute filesystem path to the book file.
-     * @param format `"epub"` or `"pdf"`. Defaults to `"epub"`.
+     * @param format A [BookFormat.id]; an unsupported one opens the reader in an error state.
      */
     fun loadBook(
         bookId: String,
         filePath: String,
-        format: String = "epub",
+        format: String = BookFormat.EPUB.id,
     ) {
         interactionHolder.resetCoordinator()
         fullscreenManager.enterFullscreen()
@@ -646,12 +647,12 @@ class ReaderViewModel(
      *
      * @param bookId Database id of the book to load.
      * @param filePath Navigation-carried absolute path; may be null/blank.
-     * @param format `"epub"` or `"pdf"`. Defaults to `"epub"`.
+     * @param format A [BookFormat.id]; an unsupported one opens the reader in an error state.
      */
     fun loadBookWithFallback(
         bookId: String,
         filePath: String?,
-        format: String = "epub",
+        format: String = BookFormat.EPUB.id,
     ) {
         val navPath = filePath?.takeIf { it.isNotBlank() }
         if (navPath != null) {

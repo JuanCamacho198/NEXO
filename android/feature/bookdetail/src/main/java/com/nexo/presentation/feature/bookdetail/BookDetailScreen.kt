@@ -40,6 +40,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.domain.metadata.parseChipList
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.feature.bookdetail.R
 import com.nexo.presentation.viewmodel.BookDetailViewModel
@@ -177,13 +178,7 @@ private fun shareBookFile(
     context: Context,
     book: Book,
 ) {
-    val mimeType =
-        when (book.format.lowercase()) {
-            "pdf" -> "application/pdf"
-            "epub" -> "application/epub+zip"
-            "zip" -> "application/epub+zip"
-            else -> "*/*"
-        }
+    val mimeType = shareFormatOf(book.format)?.mimeType ?: "*/*"
     runCatching {
         val file = File(book.filePath)
         if (!file.exists()) return@runCatching
@@ -291,3 +286,6 @@ private fun BookDetailScreenPreviewContent() {
         onContinueReading = { _, _, _ -> },
     )
 }
+
+/** Legacy imports stored some EPUBs with format `"zip"`; they still share as EPUB. */
+private fun shareFormatOf(format: String): BookFormat? = if (format.equals("zip", ignoreCase = true)) BookFormat.EPUB else BookFormat.fromId(format)

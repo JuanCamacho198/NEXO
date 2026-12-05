@@ -6,6 +6,7 @@ import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.debug.DebugLog
 import com.nexo.domain.event.NoticeTone
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
@@ -125,7 +126,7 @@ class EpubBookLoader(
             it.copy(
                 selectedBookId = bookId,
                 bookFilePath = filePath,
-                bookFormat = "epub",
+                bookFormat = BookFormat.EPUB,
                 isLoading = true,
                 error = null,
                 chapters = emptyList(),
@@ -199,7 +200,7 @@ class EpubBookLoader(
                     mapOf(
                         "source" to "reader",
                         "engine" to "readium",
-                        "format" to "epub",
+                        "format" to BookFormat.EPUB.id,
                         "platform" to "android",
                     )
                 com.nexo.debug.SentryMetrics

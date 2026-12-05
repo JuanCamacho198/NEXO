@@ -14,6 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.nexo.R
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Bookmark
 import com.nexo.presentation.feature.highlights.HighlightsSheet
 import com.nexo.presentation.feature.highlights.utils.ChapterLocation
@@ -85,7 +86,7 @@ fun ReaderScreenOverlaysHost(
             onDismiss = { viewModel.onDismissSearch() },
             // A PDF's search hits are grouped by page and a quiet PDF viewer means
             // the format has no search at all, not that the query found nothing.
-            isPagedFormat = sessionUiState.bookFormat == "pdf",
+            isPagedFormat = sessionUiState.bookFormat == BookFormat.PDF,
             isSearchUnavailable = searchUiState.isSearchUnavailable,
         )
     }
@@ -119,7 +120,7 @@ fun ReaderScreenOverlaysHost(
             settings = settingsUiState.readerSettings,
             onSettingsChanged = { viewModel.settingsManager.updateReaderSettings(it) },
             onDismiss = { viewModel.settingsManager.onDismissSplitSettings() },
-            isPdf = sessionUiState.bookFormat == "pdf",
+            isPdf = sessionUiState.bookFormat == BookFormat.PDF,
         )
     }
 

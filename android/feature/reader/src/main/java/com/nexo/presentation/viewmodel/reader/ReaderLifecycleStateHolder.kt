@@ -3,11 +3,14 @@ package com.nexo.presentation.viewmodel.reader
 import android.app.Application
 import androidx.annotation.VisibleForTesting
 import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.debug.DebugLog
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
+import com.nexo.feature.reader.R
 import com.nexo.presentation.viewmodel.CfiMigrator
 import com.nexo.presentation.viewmodel.reader.PdfOutlineEntry
 import com.nexo.presentation.viewmodel.reader.lifecycle.EpubBookLoader
@@ -200,10 +203,10 @@ class ReaderLifecycleStateHolder(
      */
     private suspend fun extractChapterPreviewText(
         publication: Publication?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         chapterIndex: Int,
     ): String? {
-        if (publication == null || bookFormat != "epub") return null
+        if (publication == null || bookFormat != BookFormat.EPUB) return null
         return withContext(Dispatchers.IO) {
             try {
                 // chapterIndex is TOC list position, NOT spine index — resolve via chapters mapping
@@ -257,14 +260,15 @@ class ReaderLifecycleStateHolder(
     fun loadBook(
         bookId: String,
         filePath: String,
-        format: String = "epub",
+        format: String = BookFormat.EPUB.id,
     ) {
         val startTime = System.currentTimeMillis()
+        val bookFormat = BookFormat.fromId(format)
         _state.update {
             it.copy(
                 selectedBookId = bookId,
                 bookFilePath = filePath,
-                bookFormat = format,
+                bookFormat = bookFormat,
                 isLoading = true,
                 error = null,
                 chapters = emptyList(),
@@ -277,10 +281,19 @@ class ReaderLifecycleStateHolder(
                 readiumLocator = null,
             )
         }
-        when (format.lowercase()) {
-            "pdf" -> pdfLoader.loadPdfBook(bookId, filePath, startTime)
-            else -> epubLoader.loadEpubBook(bookId, filePath)
+        when (bookFormat) {
+            BookFormat.PDF -> pdfLoader.loadPdfBook(bookId, filePath, startTime)
+            BookFormat.EPUB -> epubLoader.loadEpubBook(bookId, filePath)
+            null -> reportUnsupportedFormat(bookId, format)
         }
+    }
+
+    private fun reportUnsupportedFormat(
+        bookId: String,
+        format: String,
+    ) {
+        DebugLog.warn(TAG, "loadBook unsupported format bookId=$bookId format=$format")
+        reportLoadError(application.getString(R.string.reader_unsupported_format))
     }
 
     fun markLoading(
@@ -290,7 +303,7 @@ class ReaderLifecycleStateHolder(
         _state.update {
             it.copy(
                 selectedBookId = bookId,
-                bookFormat = format,
+                bookFormat = BookFormat.fromId(format),
                 isLoading = true,
                 error = null,
                 readiumPublication = null,
@@ -615,14 +628,14 @@ class ReaderLifecycleStateHolder(
         currentPage: Int = 0,
     ) {
         _state.update {
-            it.copy(selectedBookId = selectedBookId, totalPdfPages = totalPages, currentPdfPage = currentPage, bookFormat = "pdf")
+            it.copy(selectedBookId = selectedBookId, totalPdfPages = totalPages, currentPdfPage = currentPage, bookFormat = BookFormat.PDF)
         }
         progressTracker.updateProgressDisplay()
     }
 
     @VisibleForTesting
     fun setBookLoadedForTest(publication: Publication? = null) {
-        _state.update { it.copy(isLoading = false, readiumPublication = publication, bookFormat = "epub") }
+        _state.update { it.copy(isLoading = false, readiumPublication = publication, bookFormat = BookFormat.EPUB) }
         progressTracker.updateProgressDisplay()
     }
 
@@ -636,7 +649,7 @@ class ReaderLifecycleStateHolder(
             it.copy(
                 chapters = chapters,
                 currentChapterIndex = currentChapterIndex,
-                bookFormat = "epub",
+                bookFormat = BookFormat.EPUB,
                 totalPdfPages = 0,
                 selectedBookId = selectedBookId,
             )

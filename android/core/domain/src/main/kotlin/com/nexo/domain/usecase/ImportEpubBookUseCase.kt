@@ -1,6 +1,7 @@
 package com.nexo.domain.usecase
 
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.telemetry.TelemetrySink
@@ -35,7 +36,7 @@ class ImportEpubBookUseCase(
             val tags =
                 mutableMapOf(
                     "source" to "import",
-                    "format" to "epub",
+                    "format" to BookFormat.EPUB.id,
                     "platform" to "android",
                 )
             if (exception != null) {

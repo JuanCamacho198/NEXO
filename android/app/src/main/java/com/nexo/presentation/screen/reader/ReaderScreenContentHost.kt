@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.screen.ReadiumPdfReaderContent
 import com.nexo.presentation.screen.ReadiumReaderContent
 import com.nexo.presentation.screen.pdfjs.PdfJsReaderContent
@@ -115,7 +116,7 @@ fun ReaderScreenContentHost(
             ErrorContent(error = error, onRetry = onRetry, modifier = modifier)
         }
         PdfJsSpike.ACTIVE &&
-            sessionUiState.bookFormat == "pdf" &&
+            sessionUiState.bookFormat == BookFormat.PDF &&
             !sessionUiState.bookFilePath.isNullOrBlank() -> {
             // The overlay is a sibling of the reader content, not a child: both
             // fill this one Box, so the PDF.js viewport and the overlay share
@@ -130,7 +131,7 @@ fun ReaderScreenContentHost(
                 SharedSelectionOverlay()
             }
         }
-        sessionUiState.bookFormat == "pdf" && readiumPublication != null -> {
+        sessionUiState.bookFormat == BookFormat.PDF && readiumPublication != null -> {
             Box(modifier = modifier.fillMaxSize()) {
                 ReadiumPdfReaderContent(
                     publication = readiumPublication,

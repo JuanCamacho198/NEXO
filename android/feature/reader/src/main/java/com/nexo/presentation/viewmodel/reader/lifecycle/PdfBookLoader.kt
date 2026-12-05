@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import com.nexo.domain.event.NoticeTone
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.viewmodel.reader.PdfChapters
 import com.nexo.presentation.viewmodel.reader.PdfOutlineEntry
 import com.nexo.presentation.viewmodel.reader.ReaderLifecycleState
@@ -148,7 +149,7 @@ internal class PdfBookLoader(
                     mapOf(
                         "source" to "reader",
                         "engine" to "readium",
-                        "format" to "pdf",
+                        "format" to BookFormat.PDF.id,
                         "platform" to "android",
                     )
                 com.nexo.debug.SentryMetrics
@@ -191,7 +192,7 @@ internal class PdfBookLoader(
             "reader_open",
             com.nexo.debug.SentryMetrics
                 .bucketDurationMs(loadTime),
-            mapOf("source" to "reader", "engine" to "pdfjs", "format" to "pdf", "platform" to "android"),
+            mapOf("source" to "reader", "engine" to "pdfjs", "format" to BookFormat.PDF.id, "platform" to "android"),
         )
         Log.d(TAG, "PDF.js book ready in ${loadTime}ms (no Readium parse)")
         val startPage = savedPdfPage(bookId)

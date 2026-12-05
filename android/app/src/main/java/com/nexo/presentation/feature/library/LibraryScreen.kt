@@ -27,6 +27,7 @@ import com.nexo.R
 import com.nexo.data.remote.drive.DriveAuthResult
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.screen.library.BookGridSection
 import com.nexo.presentation.screen.library.FilterSheetContent
 import com.nexo.presentation.screen.library.LibraryToolbar
@@ -149,21 +150,20 @@ fun LibraryScreenContent(
                 runCatching {
                     val fileName = getContentDisplayName(context, uri) ?: uri.lastPathSegment ?: "imported_${System.currentTimeMillis()}"
                     val mimeType = context.contentResolver.getType(uri) ?: ""
-                    val isPdf = fileName.endsWith(".pdf", true) || mimeType == "application/pdf"
-                    val isEpub = fileName.endsWith(".epub", true) || mimeType == "application/epub+zip"
-                    if (!isPdf && !isEpub) return@runCatching
-                    if (isPdf) {
+                    val detected = setOfNotNull(BookFormat.fromExtension(fileName), BookFormat.fromMimeType(mimeType))
+                    val format = if (BookFormat.PDF in detected) BookFormat.PDF else detected.firstOrNull() ?: return@runCatching
+                    if (format == BookFormat.PDF) {
                         val pdfDir = File(context.filesDir, "pdfs")
                         if (!pdfDir.exists()) pdfDir.mkdirs()
                         val pdfFile = File(pdfDir, fileName)
                         withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> pdfFile.outputStream().use { output -> input.copyTo(output) } } }
-                        onImportPdf(pdfFile.absolutePath, fileName.removeSuffix(".pdf"), pdfFile)
+                        onImportPdf(pdfFile.absolutePath, fileName.removeSuffix(".${BookFormat.PDF.extension}"), pdfFile)
                     } else {
                         val epubDir = File(context.filesDir, "epubs")
                         if (!epubDir.exists()) epubDir.mkdirs()
                         val epubFile = File(epubDir, fileName)
                         withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> epubFile.outputStream().use { output -> input.copyTo(output) } } }
-                        onImportEpub(epubFile.absolutePath, fileName.removeSuffix(".epub"), { epubFile.inputStream() })
+                        onImportEpub(epubFile.absolutePath, fileName.removeSuffix(".${BookFormat.EPUB.extension}"), { epubFile.inputStream() })
                     }
                 }.onFailure { }
             }
@@ -179,7 +179,7 @@ fun LibraryScreenContent(
                     isGridView = uiState.isGridView,
                     onBookSelected = onBookSelected,
                     onDelete = onRequestDeleteBook,
-                    onImportClick = { importLauncher.launch(arrayOf("application/epub+zip", "application/pdf")) },
+                    onImportClick = { importLauncher.launch(importMimeTypes()) },
                     onEdit = { book -> onEditBook(book.id) },
                     onMarkCompleted = onMarkCompleted,
                     onMarkPlanToRead = onMarkPlanToRead,
@@ -190,7 +190,7 @@ fun LibraryScreenContent(
                                 { if (uiState.isGridView) BookGridSkeleton() else BookListSkeleton() }
                             }
                             LibraryEmptyRenderState.EMPTY -> {
-                                { EmptyShelfPlaceholder(isImporting = uiState.isImporting, onImportClick = { importLauncher.launch(arrayOf("application/epub+zip", "application/pdf")) }) }
+                                { EmptyShelfPlaceholder(isImporting = uiState.isImporting, onImportClick = { importLauncher.launch(importMimeTypes()) }) }
                             }
                             LibraryEmptyRenderState.NONE -> null
                         },
@@ -227,3 +227,5 @@ fun LibraryScreenContent(
         }
     }
 }
+
+private fun importMimeTypes(): Array<String> = BookFormat.entries.map { it.mimeType }.toTypedArray()

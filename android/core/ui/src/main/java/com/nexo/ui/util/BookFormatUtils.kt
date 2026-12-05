@@ -1,6 +1,7 @@
 package com.nexo.ui.util
 
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
 import java.io.File
 import java.util.Locale
 
@@ -60,9 +61,11 @@ fun publishedYear(
 fun getPagesDisplayText(
     book: Book,
     fallback: String = "—",
-): String =
-    when {
-        book.format == "pdf" && book.totalPages != null -> book.totalPages.toString()
-        book.format == "epub" && book.totalPages != null -> "≈${book.totalPages}"
+): String {
+    val format = BookFormat.fromId(book.format)
+    return when {
+        format == BookFormat.PDF && book.totalPages != null -> book.totalPages.toString()
+        format == BookFormat.EPUB && book.totalPages != null -> "≈${book.totalPages}"
         else -> fallback
     }
+}

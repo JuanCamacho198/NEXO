@@ -38,6 +38,7 @@ import com.nexo.R
 import com.nexo.debug.DebugLog
 import com.nexo.debug.DebugPanel
 import com.nexo.debug.DebugPrefs
+import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.screen.reader.BookmarkSpots
 import com.nexo.presentation.screen.reader.ReaderScreenContentHost
 import com.nexo.presentation.screen.reader.ReaderScreenEffects
@@ -61,7 +62,7 @@ fun ReaderScreen(
     contentPadding: PaddingValues,
     selectedBookId: String,
     bookFilePath: String?,
-    bookFormat: String = "epub",
+    bookFormat: String = BookFormat.EPUB.id,
     bookIdentitySource: String = "snapshot",
     viewModel: ReaderViewModel,
     onNavigateBack: () -> Unit = {},
@@ -122,7 +123,7 @@ fun ReaderScreen(
 
     // The page being read, reduced to what a bookmark is compared against.
     val readingSpot =
-        if ((sessionUiState.bookFormat ?: bookFormat) == "pdf") {
+        if ((sessionUiState.bookFormat ?: BookFormat.fromId(bookFormat)) == BookFormat.PDF) {
             ReadingSpot(pdfPage = sessionUiState.currentPdfPage)
         } else {
             sessionUiState.readiumLocator?.let { locator ->
