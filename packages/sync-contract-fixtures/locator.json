@@ -188,48 +188,36 @@
     },
     {
       "name": "normalizeHref collapses a doubled slash",
-      "divergent": true,
       "input": { "op": "normalizeHref", "href": "OEBPS//ch1.xhtml" },
-      "android": "OEBPS/ch1.xhtml",
-      "desktop": "OEBPS//ch1.xhtml"
+      "expected": "OEBPS/ch1.xhtml"
     },
     {
       "name": "locatorFromJson repairs a doubled slash in the media type",
-      "divergent": true,
       "input": {
         "op": "locatorFromJson",
         "json": "{\"href\":\"OEBPS/ch1.xhtml\",\"type\":\"application//xhtml+xml\"}"
       },
-      "android": { "href": "OEBPS/ch1.xhtml", "type": "application/xhtml+xml", "locations": {} },
-      "desktop": { "href": "OEBPS/ch1.xhtml", "type": "application//xhtml+xml", "locations": {} }
+      "expected": { "href": "OEBPS/ch1.xhtml", "type": "application/xhtml+xml", "locations": {} }
     },
     {
-      "name": "locatorFromJson keeps an empty fragment",
-      "divergent": true,
+      "name": "locatorFromJson drops an empty fragment",
       "input": { "op": "locatorFromJson", "json": "{\"href\":\"a.xhtml\",\"locations\":{\"fragment\":\"\"}}" },
-      "android": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": {} },
-      "desktop": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": { "fragment": "" } }
+      "expected": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": {} }
     },
     {
       "name": "locatorFromJson reads a progression written as a string",
-      "divergent": true,
       "input": { "op": "locatorFromJson", "json": "{\"href\":\"a.xhtml\",\"locations\":{\"progression\":\"0.5\"}}" },
-      "android": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": { "progression": 0.5 } },
-      "desktop": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": {} }
+      "expected": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": { "progression": 0.5 } }
     },
     {
       "name": "locatorFromJson accepts a numeric href",
-      "divergent": true,
       "input": { "op": "locatorFromJson", "json": "{\"href\":5}" },
-      "android": { "href": "5", "type": "application/xhtml+xml", "locations": {} },
-      "desktop": null
+      "expected": { "href": "5", "type": "application/xhtml+xml", "locations": {} }
     },
     {
       "name": "parseSpineIndex on a spine step beyond 32-bit range",
-      "divergent": true,
       "input": { "op": "parseSpineIndex", "cfi": "epubcfi(/6/99999999999!)" },
-      "android": null,
-      "desktop": 99999999999
+      "expected": null
     }
   ]
 }
