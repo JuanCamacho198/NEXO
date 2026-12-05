@@ -224,7 +224,7 @@ class SupabaseProgressSync(
                     .toString()
             }
         return try {
-            val changes = dataSource.fetchChangesSince(userId, sinceIso)
+            val changes = outboxCommit.retryOnceIfSessionRejected { dataSource.fetchChangesSince(userId, sinceIso) }
             logRowsForMissingBooks(changes, userId)
             changes.progress.forEach { applyRemoteProgress(it) }
             changes.bookmarks.forEach { applyRemoteBookmark(it) }

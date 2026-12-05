@@ -4,6 +4,7 @@ import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOutboxEntity
 import com.nexo.debug.DebugLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -23,6 +24,9 @@ import kotlinx.coroutines.flow.flow
  *   or `deleteById` + [CommitOutcome.Poison] once the row [isPoisoned].
  * - [ApplyOutcome.Poison] → `deleteById` + [CommitOutcome.Poison] (caller-declared unrecoverable).
  *
+ * A Supabase rejection of the session token (see [isExpiredSessionFailure])
+ * gets one forced refresh and one more [apply] before the policy above runs.
+ *
  * NO backoff policy is enforced here — the helper returns typed outcomes and
  * leaves delay/scheduling decisions to the per-domain caller.
  */
@@ -30,12 +34,13 @@ class OutboxCommit(
     private val outboxDao: SyncOutboxDao,
     private val clock: () -> Long = System::currentTimeMillis,
     private val discarded: DiscardedChangesStore = InMemoryDiscardedChangesStore(),
+    private val refreshRejectedSession: suspend () -> Boolean = { false },
 ) {
     suspend fun commit(
         item: SyncOutboxEntity,
         apply: suspend () -> ApplyOutcome,
     ): CommitOutcome =
-        when (val outcome = apply()) {
+        when (val outcome = applyRenewingRejectedSession(apply)) {
             is ApplyOutcome.Ok -> {
                 outboxDao.deleteById(item.id, item.userId)
                 CommitOutcome.Acked
@@ -60,6 +65,26 @@ class OutboxCommit(
                 CommitOutcome.Poison(outcome.cause)
             }
         }
+
+    /**
+     * Runs [block]; when the server rejected the session token, refreshes once and
+     * runs it once more. A failed refresh rethrows the original failure.
+     */
+    suspend fun <T> retryOnceIfSessionRejected(block: suspend () -> T): T =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isExpiredSessionFailure(e) || !refreshRejectedSession()) throw e
+            block()
+        }
+
+    private suspend fun applyRenewingRejectedSession(apply: suspend () -> ApplyOutcome): ApplyOutcome {
+        val first = apply()
+        if (first !is ApplyOutcome.Retryable || !isExpiredSessionFailure(first.cause)) return first
+        return if (refreshRejectedSession()) apply() else first
+    }
 
     /**
      * Start-of-pass filter, matching desktop's prune + ready read: deletes rows

@@ -327,7 +327,12 @@ object NetworkModule {
     fun provideOutboxCommit(
         outboxDao: SyncOutboxDao,
         discarded: DiscardedChangesStore,
-    ): OutboxCommit = OutboxCommit(outboxDao, discarded = discarded)
+    ): OutboxCommit =
+        OutboxCommit(
+            outboxDao,
+            discarded = discarded,
+            refreshRejectedSession = { SupabaseSessionManager.refreshRejectedSession() },
+        )
 
     @Provides
     @Singleton

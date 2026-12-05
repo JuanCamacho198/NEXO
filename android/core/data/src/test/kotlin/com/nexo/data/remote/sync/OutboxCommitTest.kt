@@ -349,6 +349,142 @@ class OutboxCommitTest {
             assertEquals(0, discarded.get(TEST_USER_ID))
         }
 
+    // ─── Server rejected the session token ──────────────────────────────
+
+    @Test
+    fun jwtExpired401_refreshesOnceAndRetriesOnce() =
+        runTest {
+            var refreshes = 0
+            var applies = 0
+            val commit =
+                OutboxCommit(outboxDao, clock = { NOW }, refreshRejectedSession = {
+                    refreshes++
+                    true
+                })
+
+            val outcome =
+                commit.commit(item("expired")) {
+                    applies++
+                    if (applies == 1) ApplyOutcome.Retryable(jwtExpired()) else ApplyOutcome.Ok
+                }
+
+            assertEquals(CommitOutcome.Acked, outcome)
+            assertEquals(1, refreshes)
+            assertEquals(2, applies)
+            coVerify(exactly = 0) { outboxDao.incrementRetryCount(any(), any(), any()) }
+        }
+
+    @Test
+    fun stillRejectedAfterRefresh_doesNotRefreshAgain() =
+        runTest {
+            var refreshes = 0
+            var applies = 0
+            val commit =
+                OutboxCommit(outboxDao, clock = { NOW }, refreshRejectedSession = {
+                    refreshes++
+                    true
+                })
+
+            val outcome =
+                commit.commit(item("expired")) {
+                    applies++
+                    ApplyOutcome.Retryable(jwtExpired())
+                }
+
+            assertTrue(outcome is CommitOutcome.Retryable)
+            assertEquals(1, refreshes)
+            assertEquals(2, applies)
+            coVerify(exactly = 1) { outboxDao.incrementRetryCount("expired", TEST_USER_ID, any()) }
+        }
+
+    @Test
+    fun failingRefresh_keepsTodaysBehaviourWithoutRetrying() =
+        runTest {
+            var refreshes = 0
+            var applies = 0
+            val commit =
+                OutboxCommit(outboxDao, clock = { NOW }, refreshRejectedSession = {
+                    refreshes++
+                    false
+                })
+
+            val outcome =
+                commit.commit(item("expired")) {
+                    applies++
+                    ApplyOutcome.Retryable(jwtExpired())
+                }
+
+            assertTrue(outcome is CommitOutcome.Retryable)
+            assertEquals(1, refreshes)
+            assertEquals(1, applies)
+            coVerify(exactly = 1) { outboxDao.incrementRetryCount("expired", TEST_USER_ID, any()) }
+        }
+
+    @Test
+    fun otherFailures_neverForceARefresh() =
+        runTest {
+            var refreshes = 0
+            val commit =
+                OutboxCommit(outboxDao, clock = { NOW }, refreshRejectedSession = {
+                    refreshes++
+                    true
+                })
+
+            commit.commit(item("forbidden")) { ApplyOutcome.Retryable(rest(403)) }
+            commit.commit(item("offline")) { ApplyOutcome.Retryable(IOException("offline")) }
+            commit.commit(item("rejected")) { ApplyOutcome.Retryable(rest(422)) }
+
+            assertEquals(0, refreshes)
+        }
+
+    @Test
+    fun pullRejectedForExpiredJwt_refreshesOnceAndRetriesOnce() =
+        runTest {
+            var refreshes = 0
+            var calls = 0
+            val commit =
+                OutboxCommit(outboxDao, clock = { NOW }, refreshRejectedSession = {
+                    refreshes++
+                    true
+                })
+
+            val result =
+                commit.retryOnceIfSessionRejected {
+                    calls++
+                    if (calls == 1) throw IllegalStateException("JWT expired") else "rows"
+                }
+
+            assertEquals("rows", result)
+            assertEquals(1, refreshes)
+            assertEquals(2, calls)
+        }
+
+    @Test
+    fun pullWithFailingRefresh_rethrowsWithoutLooping() =
+        runTest {
+            var refreshes = 0
+            var calls = 0
+            val commit =
+                OutboxCommit(outboxDao, clock = { NOW }, refreshRejectedSession = {
+                    refreshes++
+                    false
+                })
+
+            val thrown =
+                runCatching {
+                    commit.retryOnceIfSessionRejected<String> {
+                        calls++
+                        throw jwtExpired()
+                    }
+                }.exceptionOrNull()
+
+            assertNotNull(thrown)
+            assertEquals(1, refreshes)
+            assertEquals(1, calls)
+        }
+
+    private fun jwtExpired(): RestException = rest(401).also { every { it.message } returns "JWT expired" }
+
     private companion object {
         const val NOW = 1_800_000_000_000L
         const val SEVEN_DAYS = 7L * 24 * 60 * 60 * 1000

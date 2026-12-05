@@ -39,6 +39,23 @@ fun classifySyncFailure(cause: Throwable): SyncFailureKind {
     return SyncFailureKind.Rejected
 }
 
+/**
+ * True when Supabase refused the access token itself (401, or PostgREST's
+ * "JWT expired"), the one auth failure a session refresh can fix. Drive's 401
+ * is a different token and is left out.
+ */
+fun isExpiredSessionFailure(cause: Throwable): Boolean {
+    var current: Throwable? = cause
+    var depth = 0
+    while (current != null && depth < MAX_CAUSE_DEPTH) {
+        if (current is RestException && current.statusCode == 401) return true
+        if (current.message?.contains("JWT expired", ignoreCase = true) == true) return true
+        current = current.cause
+        depth++
+    }
+    return false
+}
+
 internal fun classifyHttpStatus(status: Int): SyncFailureKind =
     when (status) {
         401, 403 -> SyncFailureKind.Auth
