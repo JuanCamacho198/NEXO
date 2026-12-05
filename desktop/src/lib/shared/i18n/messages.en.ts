@@ -400,6 +400,8 @@ export const messagesEn = {
   'sync.pending.label': 'Waiting to send',
   'sync.pending.one': '{{count}} change',
   'sync.pending.other': '{{count}} changes',
+  'sync.discarded.one': '{{count}} change could not be sent and was discarded',
+  'sync.discarded.other': '{{count}} changes could not be sent and were discarded',
   'sync.relative.now': 'just now',
   'sync.relative.minutes': '{{count}} min ago',
   'sync.relative.hours': '{{count}}h ago',

@@ -10,6 +10,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  recordDiscarded,
+  resetDiscardedCountsForTest,
+} from '$lib/shared/stores/discardedChanges.svelte';
 
 type Health = {
   lastSyncAt: string | null;
@@ -67,6 +71,8 @@ const dictionary: Record<string, string> = {
   'sync.pending.label': 'Pendientes de enviar',
   'sync.pending.one': '{{count}} cambio',
   'sync.pending.other': '{{count}} cambios',
+  'sync.discarded.one': '{{count}} cambio no se pudo enviar y se descartó',
+  'sync.discarded.other': '{{count}} cambios no se pudieron enviar y se descartaron',
   'sync.relative.now': 'ahora mismo',
   'sync.relative.minutes': 'hace {{count}} min',
   'sync.relative.hours': 'hace {{count}} h',
@@ -136,6 +142,8 @@ describe('SyncView simplification', () => {
     };
     syncMetadataMock.mockResolvedValue(undefined);
     flushThenCatchUpMock.mockResolvedValue(undefined);
+    localStorage.clear();
+    resetDiscardedCountsForTest();
   });
 
   it('shows one up-to-date status line', () => {
@@ -182,6 +190,33 @@ describe('SyncView simplification', () => {
     });
     expect(screen.getByTestId('sync-pending')).toHaveTextContent('1 cambio');
     expect(screen.getByTestId('sync-pending')).not.toHaveTextContent('cambios');
+  });
+
+  it('hides the discarded line while nothing has been discarded', () => {
+    renderView();
+    expect(screen.queryByTestId('sync-discarded')).not.toBeInTheDocument();
+  });
+
+  it('says how many of this account’s changes were discarded', () => {
+    recordDiscarded('user-1234', 2);
+    renderView();
+    expect(screen.getByTestId('sync-discarded')).toHaveTextContent(
+      '2 cambios no se pudieron enviar y se descartaron',
+    );
+  });
+
+  it('uses the singular for one discarded change', () => {
+    recordDiscarded('user-1234', 1);
+    renderView();
+    expect(screen.getByTestId('sync-discarded')).toHaveTextContent(
+      '1 cambio no se pudo enviar y se descartó',
+    );
+  });
+
+  it('does not show another account’s discarded changes', () => {
+    recordDiscarded('someone-else', 5);
+    renderView();
+    expect(screen.queryByTestId('sync-discarded')).not.toBeInTheDocument();
   });
 
   it('manual sync also pushes and pulls, so the last-synced time is earned', async () => {

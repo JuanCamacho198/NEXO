@@ -406,6 +406,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'sync.pending.label': 'Pendientes de enviar',
   'sync.pending.one': '{{count}} cambio',
   'sync.pending.other': '{{count}} cambios',
+  'sync.discarded.one': '{{count}} cambio no se pudo enviar y se descartó',
+  'sync.discarded.other': '{{count}} cambios no se pudieron enviar y se descartaron',
   'sync.relative.now': 'ahora mismo',
   'sync.relative.minutes': 'hace {{count}} min',
   'sync.relative.hours': 'hace {{count}} h',

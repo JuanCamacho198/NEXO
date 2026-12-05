@@ -22,6 +22,12 @@ export interface SyncOutboxRow {
   nextRetryAt: string;
 }
 
+/** A change the outbox gave up on. `userId` is null for a row that had no owner. */
+export interface DiscardedOutboxRow {
+  userId: string | null;
+  entityType: string;
+}
+
 export class SyncOutboxDao {
   /**
    * Insert a new outbox row. Returns the generated UUID.
@@ -136,10 +142,10 @@ export class SyncOutboxDao {
 
   /**
    * Prune rows older than 7 days with retry_count >= 10.
-   * Returns the number of rows deleted.
+   * Returns who each dropped row belonged to and its entity type.
    */
-  async prune(): Promise<number> {
-    return invoke<number>('pruneSyncOutbox');
+  async prune(): Promise<DiscardedOutboxRow[]> {
+    return invoke<DiscardedOutboxRow[]>('pruneSyncOutbox');
   }
 }
 

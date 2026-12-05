@@ -7,6 +7,7 @@
   import { authState } from '$lib/shared/stores/AuthState.svelte';
   import { SyncService } from '$lib/shared/services/SyncService';
   import { syncHealthState } from '$lib/shared/stores/SyncHealthState.svelte';
+  import { discardedCount } from '$lib/shared/stores/discardedChanges.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import DriveSection from './DriveSection.svelte';
 
@@ -50,6 +51,7 @@
 
   const lastSyncAt = $derived(health?.lastSyncAt ?? null);
   const pendingCount = $derived(health?.pendingCount ?? 0);
+  const discarded = $derived(discardedCount(authState.userId));
 
   const rawError = $derived(syncError ?? health?.lastError ?? null);
   const hasError = $derived(rawError !== null);
@@ -189,6 +191,13 @@
           </dd>
         </div>
       </dl>
+      {#if discarded > 0}
+        <p class="text-xs text-(--color-warning)" data-testid="sync-discarded">
+          {t(discarded === 1 ? 'sync.discarded.one' : 'sync.discarded.other', {
+            count: discarded,
+          })}
+        </p>
+      {/if}
     {:else}
       <p class="text-xs text-(--color-warning)">{t('settings.authDescription')}</p>
     {/if}

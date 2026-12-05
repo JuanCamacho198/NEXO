@@ -315,19 +315,55 @@ pub fn deleteSyncOutboxItem(state: State<'_, AppState>, id: String) -> Result<()
     Ok(())
 }
 
+/// One change the outbox gave up on: whose it was and what kind, so the caller
+/// can count the loss per account. The payload is never returned.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscardedOutboxRow {
+    pub user_id: Option<String>,
+    pub entity_type: String,
+}
+
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
-pub fn pruneSyncOutbox(state: State<'_, AppState>) -> Result<i32, CommandError> {
+pub fn pruneSyncOutbox(
+    state: State<'_, AppState>,
+) -> Result<Vec<DiscardedOutboxRow>, CommandError> {
     let repository = lock_repository(&state)?;
-    let conn = repository.connection();
     let cutoff = (chrono::Utc::now() - chrono::Duration::days(7)).to_rfc3339();
-    let deleted = conn
-        .execute(
-            "DELETE FROM sync_outbox WHERE created_at < ?1 AND retry_count >= 10 AND entity_type <> 'READING_SESSION'",
-            rusqlite::params![cutoff],
+    prune_sync_outbox(repository.connection(), &cutoff)
+}
+
+/// Drops rows that failed 10+ times and are older than `cutoff`, logging each
+/// drop with its entity type, and returns what was dropped.
+fn prune_sync_outbox(
+    conn: &rusqlite::Connection,
+    cutoff: &str,
+) -> Result<Vec<DiscardedOutboxRow>, CommandError> {
+    let mut statement = conn
+        .prepare(
+            "DELETE FROM sync_outbox
+             WHERE created_at < ?1 AND retry_count >= 10 AND entity_type <> 'READING_SESSION'
+             RETURNING user_id, entity_type",
         )
         .map_err(|e| CommandError::from(AppError::Database(e)))?;
-    Ok(deleted as i32)
+    let dropped = statement
+        .query_map(rusqlite::params![cutoff], |row| {
+            Ok(DiscardedOutboxRow {
+                user_id: row.get::<_, Option<String>>(0)?.filter(|id| !id.is_empty()),
+                entity_type: row.get(1)?,
+            })
+        })
+        .map_err(|e| CommandError::from(AppError::Database(e)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| CommandError::from(AppError::Database(e)))?;
+    for row in &dropped {
+        eprintln!(
+            "sync_outbox: discarded a {} change that could not be sent (10+ failures, older than 7 days)",
+            row.entity_type
+        );
+    }
+    Ok(dropped)
 }
 
 /// Upper bound for a single coalesced outbox payload (R3: no unbounded IPC payloads).
@@ -605,6 +641,46 @@ mod outbox_tests {
         assert_eq!(ready_ids_for(&conn, "user-a"), vec![a_id.clone()]);
         assert_eq!(ready_ids_for(&conn, "user-b"), vec![b_id]);
         assert_eq!(count_rows(&conn), 2, "a scoped read must never delete another owner's row");
+    }
+
+    /// Only rows that failed 10+ times and are older than the cutoff go, never a
+    /// reading session; each dropped row comes back with its owner and type.
+    #[test]
+    fn prune_returns_each_dropped_row_with_owner_and_type() {
+        let conn = outbox_connection();
+        let insert = |id: &str, entity: &str, user: Option<&str>, retries: i32, created: &str| {
+            conn.execute(
+                "INSERT INTO sync_outbox (id, entity_type, entity_id, operation, payload_json, user_id, retry_count, created_at, next_retry_at)
+                 VALUES (?1, ?2, 'e', 'UPSERT', '{}', ?3, ?4, ?5, ?5)",
+                rusqlite::params![id, entity, user, retries, created],
+            )
+            .unwrap();
+        };
+        insert("old-a", "READING_PROGRESS", Some("user-a"), 10, "2026-01-01T00:00:00Z");
+        insert("old-b", "HIGHLIGHT", Some("user-b"), 12, "2026-01-01T00:00:00Z");
+        insert("orphan", "BOOKMARK", None, 10, "2026-01-01T00:00:00Z");
+        insert("few-retries", "READING_PROGRESS", Some("user-a"), 9, "2026-01-01T00:00:00Z");
+        insert("recent", "READING_PROGRESS", Some("user-a"), 20, "2026-03-01T00:00:00Z");
+        insert("session", "READING_SESSION", Some("user-a"), 20, "2026-01-01T00:00:00Z");
+
+        let mut dropped = prune_sync_outbox(&conn, "2026-02-01T00:00:00Z").unwrap();
+        dropped.sort_by(|a, b| a.entity_type.cmp(&b.entity_type));
+
+        assert_eq!(
+            dropped,
+            vec![
+                DiscardedOutboxRow { user_id: None, entity_type: "BOOKMARK".into() },
+                DiscardedOutboxRow {
+                    user_id: Some("user-b".into()),
+                    entity_type: "HIGHLIGHT".into()
+                },
+                DiscardedOutboxRow {
+                    user_id: Some("user-a".into()),
+                    entity_type: "READING_PROGRESS".into()
+                },
+            ]
+        );
+        assert_eq!(count_rows(&conn), 3, "rows outside the prune rule must stay");
     }
 
     /// A row waiting out its retry backoff is still unsent: the pending count

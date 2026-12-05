@@ -48,6 +48,7 @@ import { metricsStore } from '$lib/shared/logger/MetricsStore';
 import { METRIC_NAMES } from '$lib/shared/logger/metricTypes';
 import { bucketDepth, bucketDurationMs } from '$lib/shared/logger/metricBuckets';
 import { logger } from '$lib/shared/logger/Logger';
+import { recordDiscarded } from '$lib/shared/stores/discardedChanges.svelte';
 
 /** Max breaker pause in seconds (D4): pause = min(300, 60·2^(streak−1)). */
 const BREAKER_MAX_PAUSE_SECONDS = 300;
@@ -279,12 +280,20 @@ export class SyncOutboxService {
       // (R2) — they only prevent the "fully successful" reset.
       if (!hadAnyFailure) this.resetAuthBreaker();
 
-      // Prune stale failed items once per flush cycle
+      // Prune stale failed items once per flush cycle. Each drop is a lost
+      // change: log it with its type and count it against its account.
       try {
-        const pruned = await this.dao.prune();
-        if (pruned > 0) {
-          logger.debug('SyncOutbox: pruned stale failed items', { pruned }, 'sync');
+        const discarded = await this.dao.prune();
+        const perUser = new Map<string, number>();
+        for (const row of discarded) {
+          logger.warn(
+            'SyncOutbox: discarded a change that could not be sent',
+            { entityType: row.entityType },
+            'sync',
+          );
+          if (row.userId) perUser.set(row.userId, (perUser.get(row.userId) ?? 0) + 1);
         }
+        for (const [owner, howMany] of perUser) recordDiscarded(owner, howMany);
       } catch {
         // Prune is best-effort
       }

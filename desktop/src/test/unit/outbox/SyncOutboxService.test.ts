@@ -9,9 +9,14 @@ import {
 // ---- Mock control variables ----
 let mockRecheckLiveSession = vi.fn<() => Promise<boolean>>();
 let mockReportAuthError = vi.fn<(error: unknown) => boolean>();
+const mockRecordDiscarded = vi.fn<(userId: string, howMany: number) => void>();
 
 vi.mock('$lib/services/supabase', () => ({
   recheckLiveSession: () => mockRecheckLiveSession(),
+}));
+
+vi.mock('$lib/shared/stores/discardedChanges.svelte', () => ({
+  recordDiscarded: (userId: string, howMany: number) => mockRecordDiscarded(userId, howMany),
 }));
 
 vi.mock('$lib/shared/stores/syncAlert.svelte', () => ({
@@ -35,7 +40,7 @@ function makeDao(items: SyncOutboxRow[]): SyncOutboxDao {
     listReady: vi.fn().mockResolvedValue(items),
     delete: vi.fn().mockResolvedValue(undefined),
     markFailed: vi.fn().mockResolvedValue(undefined),
-    prune: vi.fn().mockResolvedValue(0),
+    prune: vi.fn().mockResolvedValue([]),
     add: vi.fn(),
     addCoalesced: vi.fn().mockResolvedValue('row-1'),
   } as unknown as SyncOutboxDao;
@@ -88,6 +93,35 @@ describe('SyncOutboxService', () => {
 
     expect(dao.delete).toHaveBeenCalledWith('row-1');
     expect(dao.markFailed).not.toHaveBeenCalled();
+  });
+
+  it('counts every pruned change against the account it belonged to', async () => {
+    const dao = makeDao([]);
+    vi.mocked(dao.prune).mockResolvedValue([
+      { userId: 'user-a', entityType: 'READING_PROGRESS' },
+      { userId: 'user-a', entityType: 'HIGHLIGHT' },
+      { userId: 'user-b', entityType: 'BOOKMARK' },
+      { userId: null, entityType: 'BOOKMARK' },
+    ]);
+    const service = makeService(dao);
+    service.setHandler(vi.fn());
+
+    await service.flush();
+
+    expect(mockRecordDiscarded).toHaveBeenCalledTimes(2);
+    expect(mockRecordDiscarded).toHaveBeenCalledWith('user-a', 2);
+    expect(mockRecordDiscarded).toHaveBeenCalledWith('user-b', 1);
+  });
+
+  it('records nothing when the prune dropped nothing', async () => {
+    const dao = makeDao([]);
+    const service = makeService(dao);
+    service.setHandler(vi.fn());
+
+    await service.flush();
+
+    expect(dao.prune).toHaveBeenCalled();
+    expect(mockRecordDiscarded).not.toHaveBeenCalled();
   });
 });
 
