@@ -314,10 +314,46 @@ class OutboxCommitTest {
             coVerify(exactly = 0) { outboxDao.incrementRetryCount(any(), any(), any()) }
         }
 
+    // ─── Discarded-change counter ───────────────────────────────────────
+
+    @Test
+    fun everyDropSiteCountsOneDiscardedChange_perUser() =
+        runTest {
+            val discarded = InMemoryDiscardedChangesStore()
+            val commit = OutboxCommit(outboxDao, clock = { NOW }, discarded = discarded)
+
+            // 1. Caller-declared unrecoverable.
+            commit.commit(item("rejected")) { ApplyOutcome.Poison(rest(422)) }
+            // 2. A counted failure that crosses both thresholds.
+            commit.commit(item("exhausted", retryCount = 9, createdAt = STALE)) { ApplyOutcome.Retryable(rest(400)) }
+            // 3. The start-of-pass filter.
+            commit.selectPushable(listOf(item("filtered", retryCount = 10, createdAt = STALE)))
+            // Another account's drop never lands on this one.
+            commit.commit(item("other").copy(userId = OTHER_USER)) { ApplyOutcome.Poison(rest(422)) }
+
+            assertEquals(3, discarded.get(TEST_USER_ID))
+            assertEquals(1, discarded.get(OTHER_USER))
+        }
+
+    @Test
+    fun ackedRetriedAndTransientRowsAreNotCountedAsDiscarded() =
+        runTest {
+            val discarded = InMemoryDiscardedChangesStore()
+            val commit = OutboxCommit(outboxDao, clock = { NOW }, discarded = discarded)
+
+            commit.commit(item("ok")) { ApplyOutcome.Ok }
+            commit.commit(item("offline", retryCount = 9, createdAt = STALE)) { ApplyOutcome.Retryable(IOException("offline")) }
+            commit.commit(item("young", retryCount = 9)) { ApplyOutcome.Retryable(rest(400)) }
+            commit.selectPushable(listOf(item("session", retryCount = 10, createdAt = STALE, type = SyncEntityType.READING_SESSION)))
+
+            assertEquals(0, discarded.get(TEST_USER_ID))
+        }
+
     private companion object {
         const val NOW = 1_800_000_000_000L
         const val SEVEN_DAYS = 7L * 24 * 60 * 60 * 1000
         const val FRESH = NOW - 60_000L
         const val STALE = NOW - SEVEN_DAYS - 1
+        const val OTHER_USER = "other-user"
     }
 }

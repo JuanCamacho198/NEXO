@@ -206,6 +206,10 @@
         <item quantity="one">%d change</item>
         <item quantity="other">%d changes</item>
     </plurals>
+    <plurals name="sync_discarded_count">
+        <item quantity="one">%d change could not be sent and was discarded</item>
+        <item quantity="other">%d changes could not be sent and were discarded</item>
+    </plurals>
     <string name="update_available_body">Version %1$s is available.</string>
     <string name="update_available_title">Update available</string>
     <string name="update_check">Check for updates</string>

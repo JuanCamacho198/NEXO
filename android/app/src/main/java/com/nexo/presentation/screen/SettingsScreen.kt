@@ -367,6 +367,7 @@ private fun SettingsScreenContent(
                     onBack = { nestedNavController.popBackStack() },
                     pendingCount = syncStatus.pendingCount,
                     lastSyncedAtMillis = syncStatus.lastSyncedAtMillis,
+                    discardedCount = syncStatus.discardedCount,
                     onViewLogs = {
                         onNavigateToLogViewer()
                     },

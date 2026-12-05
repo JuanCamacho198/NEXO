@@ -52,10 +52,10 @@ class GoogleDriveSyncService(
      * a caller's scope.
      */
     private val pushScope: DrivePushScope = DrivePushScope(),
+    /** The app-wide policy, so rows Drive drops are counted with every other discarded change. */
+    private val outboxPolicy: OutboxCommit = OutboxCommit(outboxDao),
 ) : SyncService {
     private val state = MutableStateFlow<DriveSyncState>(if (isEnabled()) DriveSyncState.Idle else DriveSyncState.Disabled)
-
-    private val outboxPolicy = OutboxCommit(outboxDao)
 
     /**
      * Owner of the current sync session, or `""` when none is active. Set by

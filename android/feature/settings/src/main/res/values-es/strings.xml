@@ -227,6 +227,10 @@
         <item quantity="one">%d cambio</item>
         <item quantity="other">%d cambios</item>
     </plurals>
+    <plurals name="sync_discarded_count">
+        <item quantity="one">%d cambio no se pudo enviar y se descartó</item>
+        <item quantity="other">%d cambios no se pudieron enviar y se descartaron</item>
+    </plurals>
     <string name="update_available_body">La versión %1$s está disponible.</string>
     <string name="update_available_title">Actualización disponible</string>
     <string name="update_check">Buscar actualizaciones</string>

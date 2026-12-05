@@ -3,6 +3,7 @@ package com.nexo.data.remote.sync
 import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOutboxEntity
+import com.nexo.debug.DebugLog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.flow
 class OutboxCommit(
     private val outboxDao: SyncOutboxDao,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val discarded: DiscardedChangesStore = InMemoryDiscardedChangesStore(),
 ) {
     suspend fun commit(
         item: SyncOutboxEntity,
@@ -45,7 +47,7 @@ class OutboxCommit(
                 } else {
                     outboxDao.incrementRetryCount(item.id, item.userId, errorText(outcome.cause))
                     if (isPoisoned(item.copy(retryCount = item.retryCount + 1))) {
-                        outboxDao.deleteById(item.id, item.userId)
+                        discard(item, "retries_exhausted", errorText(outcome.cause))
                         CommitOutcome.Poison(outcome.cause)
                     } else {
                         CommitOutcome.Retryable(outcome.cause)
@@ -54,7 +56,7 @@ class OutboxCommit(
             }
 
             is ApplyOutcome.Poison -> {
-                outboxDao.deleteById(item.id, item.userId)
+                discard(item, "rejected", errorText(outcome.cause))
                 CommitOutcome.Poison(outcome.cause)
             }
         }
@@ -66,7 +68,7 @@ class OutboxCommit(
     suspend fun selectPushable(items: List<SyncOutboxEntity>): List<SyncOutboxEntity> =
         items.filter { item ->
             if (isPoisoned(item)) {
-                outboxDao.deleteById(item.id, item.userId)
+                discard(item, "retries_exhausted", item.lastError)
                 false
             } else {
                 item.retryCount < SKIP_RETRIES
@@ -108,9 +110,24 @@ class OutboxCommit(
             }
         }
 
+    private suspend fun discard(
+        item: SyncOutboxEntity,
+        reason: String,
+        error: String?,
+    ) {
+        outboxDao.deleteById(item.id, item.userId)
+        discarded.increment(item.userId)
+        DebugLog.warn(
+            TAG,
+            "sync.outboxDiscarded entityType=${item.entityType} reason=$reason error=$error",
+        )
+    }
+
     private fun errorText(cause: Throwable): String = cause.message ?: cause::class.simpleName.orEmpty()
 
     companion object {
+        private const val TAG = "OutboxCommit"
+
         /** Desktop `pruneSyncOutbox`: `retry_count >= 10`. */
         const val POISON_MIN_RETRIES: Int = 10
 

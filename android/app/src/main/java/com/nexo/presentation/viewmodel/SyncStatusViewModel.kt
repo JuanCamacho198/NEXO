@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.remote.supabase.CatchUpCursorStore
+import com.nexo.data.remote.sync.DiscardedChangesStore
 import com.nexo.domain.session.ActiveUserProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,6 +20,8 @@ data class SyncStatusUiState(
     val pendingCount: Int = 0,
     /** End of the last complete catch-up pull, or null when this account never finished one here. */
     val lastSyncedAtMillis: Long? = null,
+    /** Changes dropped from the outbox after the server kept refusing them. */
+    val discardedCount: Int = 0,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -29,6 +32,7 @@ class SyncStatusViewModel
         activeUser: ActiveUserProvider,
         outboxDao: SyncOutboxDao,
         catchUpCursor: CatchUpCursorStore,
+        discarded: DiscardedChangesStore,
     ) : ViewModel() {
         val uiState: StateFlow<SyncStatusUiState> =
             activeUser.userId
@@ -36,12 +40,13 @@ class SyncStatusViewModel
                     if (userId.isNullOrBlank()) {
                         flowOf(SyncStatusUiState())
                     } else {
-                        // The cursor is re-read on every outbox change: a sync pass
-                        // that drains the outbox is also when the pull marker moves.
+                        // The stores are re-read on every outbox change: a sync pass
+                        // that drains or prunes the outbox is also when they move.
                         outboxDao.observePendingCount(userId).map { pending ->
                             SyncStatusUiState(
                                 pendingCount = pending,
                                 lastSyncedAtMillis = catchUpCursor.get(userId),
+                                discardedCount = discarded.get(userId),
                             )
                         }
                     }

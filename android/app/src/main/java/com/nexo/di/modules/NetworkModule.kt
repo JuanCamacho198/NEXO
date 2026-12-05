@@ -52,9 +52,11 @@ import com.nexo.data.remote.supabase.SupabaseBookCatalogSync
 import com.nexo.data.remote.supabase.SupabaseClientProvider
 import com.nexo.data.remote.supabase.SupabaseProgressDataSource
 import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.data.remote.sync.DiscardedChangesStore
 import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.data.remote.sync.GoogleDriveSyncService
 import com.nexo.data.remote.sync.OutboxCommit
+import com.nexo.data.remote.sync.SharedPreferencesDiscardedChangesStore
 import com.nexo.data.remote.sync.StorageSyncRemoteDataSource
 import com.nexo.data.remote.sync.SyncService
 import com.nexo.data.repository.SupabaseAuthRepository
@@ -276,6 +278,7 @@ object NetworkModule {
         sessionManager: SessionManager,
         remoteDataSource: StorageSyncRemoteDataSource,
         driveCoordinator: DriveCoordinator,
+        outboxCommit: OutboxCommit,
     ): SyncService =
         GoogleDriveSyncService(
             outboxDao = outboxDao,
@@ -295,6 +298,7 @@ object NetworkModule {
                     message = "Google Drive not authorized. Authorize in Settings → Data & Storage.",
                     component = "SyncService",
                 ),
+            outboxPolicy = outboxCommit,
         )
 
     @Provides
@@ -309,9 +313,16 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun provideDiscardedChangesStore(
+        @ApplicationContext context: Context,
+    ): DiscardedChangesStore = SharedPreferencesDiscardedChangesStore(context)
+
+    @Provides
+    @Singleton
     fun provideOutboxCommit(
         outboxDao: SyncOutboxDao,
-    ): OutboxCommit = OutboxCommit(outboxDao)
+        discarded: DiscardedChangesStore,
+    ): OutboxCommit = OutboxCommit(outboxDao, discarded = discarded)
 
     @Provides
     @Singleton
