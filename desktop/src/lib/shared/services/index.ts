@@ -23,7 +23,6 @@ export {
 } from './storage/DriveUsageService';
 export * from './catalog';
 export { DriveColdBackupService } from './DriveColdBackupService';
-export { GoogleDriveStateSync } from './GoogleDriveStateSync';
 export {
   extractEpubImportMetadata,
   extractEpubMetadataFromBytes,

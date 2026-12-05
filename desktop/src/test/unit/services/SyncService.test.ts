@@ -17,9 +17,6 @@ let mockGDriveDownload = vi.fn();
 let mockGDriveList = vi.fn();
 let mockGDriveReadMarker = vi.fn();
 let mockGDriveUploadToFolderPath = vi.fn();
-let mockPushState = vi.fn();
-let mockPullState = vi.fn();
-let mockListStateFiles = vi.fn();
 let mockListBooks = vi.fn();
 let mockListLibraryBooks = vi.fn();
 let mockGetProgress = vi.fn();
@@ -101,14 +98,6 @@ vi.mock('$lib/shared/services/storage/GDriveProvider', () => {
     }),
   };
 });
-
-vi.mock('$lib/shared/services/GoogleDriveStateSync', () => ({
-  GoogleDriveStateSync: {
-    pushState: (...args: unknown[]) => mockPushState(...args),
-    pullState: (...args: unknown[]) => mockPullState(...args),
-    listStateFiles: () => mockListStateFiles(),
-  },
-}));
 
 vi.mock('$lib/shared/api/tauriClient', () => ({
   listBooks: () => mockListBooks(),
@@ -213,9 +202,6 @@ beforeEach(() => {
   mockGDriveUpload.mockResolvedValue('file-id');
   mockGDriveReadMarker.mockResolvedValue(null);
   mockGDriveUploadToFolderPath.mockResolvedValue('manifest-id');
-  mockPushState.mockResolvedValue(undefined);
-  mockPullState.mockResolvedValue({ progress: null, highlights: [], bookmarks: [] });
-  mockListStateFiles.mockResolvedValue([]);
   mockFileExists.mockResolvedValue(true);
   mockUpsertProgress.mockResolvedValue(undefined);
   mockUpsertBook.mockResolvedValue(undefined);
@@ -351,16 +337,6 @@ describe('SyncService — book file sync', () => {
     mockListBooks.mockResolvedValue([localBook]);
     mockGDriveList.mockResolvedValue(['book-1.epub']); // remote has book file
     mockFileExists.mockResolvedValue(false); // NOT locally
-
-    // State sync shouldn't interfere — no remote state
-    // pullState will download 'book-1_state.json' which fails (default reject)
-    // so it returns local state. But mockGDriveDownload is shared.
-    // Since syncState calls GoogleDriveStateSync (mocked), the mockPullState
-    // intercepts and prevents actual download. Only syncBooks calls gdrive.download.
-
-    // Need to make the shared mockGDriveDownload work for syncBooks but not break state sync.
-    // Since state sync uses mock GoogleDriveStateSync (not real gdrive), this is fine.
-    // The mockGoogleDriveStateSync's pullState doesn't call gdrive.download at all!
 
     // Set up download for the book file (syncBooks path)
     const bookBytes = new Uint8Array([1, 2, 3]);
@@ -591,6 +567,9 @@ describe('SyncService — syncBookCatalog reconciles books missing Drive refs (D
 });
 
 describe('SyncService — state sync (PR2 Supabase SoT — Drive hot removed)', () => {
+  const touchesDriveStateFile = (mock: ReturnType<typeof vi.fn>) =>
+    mock.mock.calls.some(([name]) => String(name).endsWith('_state.json'));
+
   it('does not push/pull Drive state when Supabase is SoT (hot)', async () => {
     mockIsSignedIn.mockReturnValue(true);
 
@@ -605,25 +584,13 @@ describe('SyncService — state sync (PR2 Supabase SoT — Drive hot removed)', 
       updatedAt: '2025-06-01T00:00:00Z',
     });
 
-    mockPullState.mockResolvedValue({
-      progress: {
-        id: 'prog-1',
-        book_id: 'book-3',
-        cfi_location: '/6/10',
-        percentage: 75,
-        updated_at: 2000000,
-      },
-      highlights: [],
-      bookmarks: [],
-    });
-
     mockGDriveList.mockResolvedValue([]);
 
     await SyncService.syncMetadata();
 
     // PR2: Supabase is sole hot SoT — Drive hot push/pull must not run; outbox + Realtime own state.
-    expect(mockPushState).not.toHaveBeenCalled();
-    expect(mockPullState).not.toHaveBeenCalled();
+    expect(touchesDriveStateFile(mockGDriveUpload)).toBe(false);
+    expect(touchesDriveStateFile(mockGDriveDownload)).toBe(false);
   });
 
   it('does not sync highlights via Drive state.json when Supabase SoT', async () => {
@@ -656,33 +623,13 @@ describe('SyncService — state sync (PR2 Supabase SoT — Drive hot removed)', 
 
     mockGetProgress.mockResolvedValue(null);
 
-    mockPullState.mockResolvedValue({
-      progress: null,
-      highlights: [
-        {
-          id: 'h2',
-          book_id: 'book-4',
-          cfi_range: '/6/20',
-          text_content: 'Remote quote',
-          note: 'my note',
-          color: '#00ff00',
-          updated_at: 3000000,
-          deleted_at: null,
-          recordId: 'h2',
-          updatedAtEpochMillis: 3000000,
-          deletedAtEpochMillis: null,
-        },
-      ],
-      bookmarks: [],
-    });
-
     mockGDriveList.mockResolvedValue([]);
 
     await SyncService.syncMetadata();
 
     // Drive hot path retired — highlights go via Supabase outbox/Realtime, not state.json
-    expect(mockPushState).not.toHaveBeenCalled();
-    expect(mockPullState).not.toHaveBeenCalled();
+    expect(touchesDriveStateFile(mockGDriveUpload)).toBe(false);
+    expect(touchesDriveStateFile(mockGDriveDownload)).toBe(false);
   });
 });
 

@@ -10,7 +10,6 @@ import { getSessionClient, hasLiveSession, recheckLiveSession } from '$lib/servi
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { GDriveProvider } from './storage/GDriveProvider';
-import { GoogleDriveStateSync } from './GoogleDriveStateSync';
 import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
 import { toHighlightRectJson, type HighlightRectJson } from '../sync/highlightRectPayload';
@@ -43,11 +42,6 @@ import { SyncOutboxService, defaultSyncOutboxSessionGate } from '../outbox/SyncO
 import { SyncOutboxDao } from '../outbox/SyncOutboxDao';
 import { readerSyncState } from '$lib/shared/stores/ReaderSyncState.svelte';
 import type { SyncHealth, RealtimeStatus } from '$lib/shared/types/book';
-import type {
-  ProgressStateJson,
-  HighlightStateJson,
-  BookmarkStateJson,
-} from './GoogleDriveStateSync';
 import type { TagDto } from '$lib/shared/types';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
