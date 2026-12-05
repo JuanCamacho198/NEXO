@@ -376,6 +376,45 @@ describe('ReaderDomainState', () => {
     expect(mockUpsertProgress).not.toHaveBeenCalled();
   });
 
+  // ─── A PDF read before its page was synced: the book row is the local page ───
+
+  const openWithoutLocalRow = async (book: ReaderBook, remoteCfi: string, remoteAt: string) => {
+    mockAuthState.userId = 'user-1';
+    mockFetchProgressForBook.mockResolvedValue(row(remoteCfi, remoteAt));
+    const restored = vi.fn();
+    readerState.onPdfPageRestored = restored;
+    await readerState.startReading(book);
+    await vi.waitFor(() => expect(mockFetchProgressForBook).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    return restored;
+  };
+
+  it('a book page newer than the phone keeps the reader where they were', async () => {
+    const book = { ...pdfBook(5), updatedAt: '2026-03-01T00:00:00.000Z' };
+    const restored = await openWithoutLocalRow(book, 'pdfpage:1', '2026-02-01T00:00:00.000Z');
+    expect(restored).not.toHaveBeenCalled();
+    expect(mockUpsertProgress).not.toHaveBeenCalled();
+  });
+
+  it('a phone page newer than the book page wins', async () => {
+    const book = { ...pdfBook(5), updatedAt: '2026-01-01T00:00:00.000Z' };
+    const restored = await openWithoutLocalRow(book, 'pdfpage:8', '2026-02-01T00:00:00.000Z');
+    expect(restored).toHaveBeenCalledWith('p1', 9);
+  });
+
+  it('a book page with no time is kept over the phone', async () => {
+    const book = { ...pdfBook(5), updatedAt: '' };
+    const restored = await openWithoutLocalRow(book, 'pdfpage:8', '2026-02-01T00:00:00.000Z');
+    expect(restored).not.toHaveBeenCalled();
+    expect(mockUpsertProgress).not.toHaveBeenCalled();
+  });
+
+  it('the phone page is used when the desktop has no page at all', async () => {
+    const book = { ...pdfBook(0), updatedAt: '' };
+    const restored = await openWithoutLocalRow(book, 'pdfpage:8', '2026-02-01T00:00:00.000Z');
+    expect(restored).toHaveBeenCalledWith('p1', 9);
+  });
+
   it('a PDF page turn saves the page in the synced format and queues it', async () => {
     mockAuthState.userId = 'user-1';
     await readerState.startReading(pdfBook(1));

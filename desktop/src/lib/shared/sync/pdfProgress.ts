@@ -38,6 +38,20 @@ export function pdfPageOfProgress(cfiLocation: string | null | undefined): numbe
 type TimedProgress = { cfiLocation: string; updatedAt: string } | null | undefined;
 
 /**
+ * The desktop's own page to weigh against the phone's: the progress row when it names
+ * a page, else the page the book row kept before PDF progress was synced, stamped
+ * with that row's `updatedAt` (which the page write bumps). An empty time keeps local.
+ */
+export function pdfLocalProgress(
+  progress: TimedProgress,
+  book: { currentPage: number; updatedAt?: string | null },
+): TimedProgress {
+  if (pdfPageOfProgress(progress?.cfiLocation) !== null) return progress;
+  if (!(book.currentPage >= 1)) return null;
+  return { cfiLocation: pdfBookmarkLocation(book.currentPage), updatedAt: book.updatedAt ?? '' };
+}
+
+/**
  * The page to open at: the remote row only when it is strictly newer than the local
  * one (equal times keep local, as the EPUB open path does), and only if it names a page.
  */
@@ -51,7 +65,9 @@ export function pdfOpenPage(
   if (remotePage === null) return fromLocal;
   const fromRemote = { page: remotePage, from: 'remote' as const };
   if (!local || localPage === null) return fromRemote;
-  return Date.parse(remote!.updatedAt) > Date.parse(local.updatedAt) ? fromRemote : fromLocal;
+  const localTime = Date.parse(local.updatedAt);
+  if (Number.isNaN(localTime)) return fromLocal;
+  return Date.parse(remote!.updatedAt) > localTime ? fromRemote : fromLocal;
 }
 
 export function fileNameOf(filePath: string): string {

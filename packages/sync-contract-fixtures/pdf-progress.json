@@ -117,6 +117,15 @@
       "expected": { "page": 3, "from": "local" }
     },
     {
+      "name": "a local page with no time is kept over a newer-looking remote one",
+      "input": {
+        "op": "open",
+        "local": { "cfiLocation": "pdfpage:2", "updatedAt": "" },
+        "remote": { "cfiLocation": "pdfpage:7", "updatedAt": "2026-01-02T00:00:00.000Z" }
+      },
+      "expected": { "page": 3, "from": "local" }
+    },
+    {
       "name": "no rows open nowhere in particular",
       "input": { "op": "open", "local": null, "remote": null },
       "expected": null

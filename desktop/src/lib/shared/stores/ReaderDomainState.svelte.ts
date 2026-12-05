@@ -17,7 +17,12 @@ import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewer
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { createPdfDocument } from '$lib/features/reader/viewer-pdf/pdfStreaming';
 import { logger } from '$lib/shared/logger/Logger';
-import { fileNameOf, pdfOpenPage, pdfProgressOf } from '$lib/shared/sync/pdfProgress';
+import {
+  fileNameOf,
+  pdfLocalProgress,
+  pdfOpenPage,
+  pdfProgressOf,
+} from '$lib/shared/sync/pdfProgress';
 
 const outboxDao = new SyncOutboxDao();
 
@@ -148,7 +153,7 @@ class ReaderDomainState {
       }
     }
     if (isStale()) return;
-    const open = pdfOpenPage(local, remote);
+    const open = pdfOpenPage(pdfLocalProgress(local, book), remote);
     if (!open) return;
     if (open.from === 'remote' && remote) this.storeRemoteProgress(remote);
     if (open.page === book.currentPage) return;
