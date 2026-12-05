@@ -41,6 +41,7 @@ import {
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
 import { SyncOutboxService, defaultSyncOutboxSessionGate } from '../outbox/SyncOutboxService';
 import { SyncOutboxDao } from '../outbox/SyncOutboxDao';
+import { readerSyncState } from '$lib/shared/stores/ReaderSyncState.svelte';
 import type { SyncHealth, RealtimeStatus } from '$lib/shared/types/book';
 import type {
   ProgressStateJson,
@@ -428,7 +429,7 @@ export class SyncService {
       if (now - this.lastFocusAt < 5000) return;
       this.lastFocusAt = now;
       if (!hasLiveSession()) return;
-      void this.flushWithGate();
+      void this.flushThenCatchUp();
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', this.focusHandler);
@@ -438,11 +439,22 @@ export class SyncService {
     this.onlineHandler = () => {
       if (!hasLiveSession()) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      void this.flushWithGate();
+      void this.flushThenCatchUp();
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.onlineHandler);
     }
+
+    if (hasLiveSession()) void this.flushThenCatchUp();
+  }
+
+  /**
+   * Pushes local changes before pulling remote ones, so a pulled row never
+   * lands on top of a newer local edit still waiting in the outbox.
+   */
+  private static async flushThenCatchUp(): Promise<void> {
+    await this.flushWithGate();
+    await readerSyncState.catchUp();
   }
 
   static teardownAutoSync(): void {

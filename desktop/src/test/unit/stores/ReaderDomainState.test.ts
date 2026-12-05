@@ -63,6 +63,7 @@ vi.mock('$lib/shared/sync/SupabaseProgressSync', () => ({
     subscribeToHighlights = vi.fn();
     fetchReadingSessions = mockFetchReadingSessions;
     subscribeToReadingSessions = mockSubscribeToReadingSessions;
+    onChannelRecovered = vi.fn();
   },
 }));
 

@@ -106,6 +106,15 @@ export interface SupabaseBookState {
   highlights: SupabaseHighlightRow[];
 }
 
+export interface SupabaseChangesSince {
+  progress: SupabaseProgressRow[];
+  bookmarks: SupabaseBookmarkRow[];
+  highlights: RemoteHighlightRow[];
+  sessions: RemoteReadingSessionRow[];
+}
+
+const CHANGES_PAGE_SIZE = 1000;
+
 export class SupabaseProgressSync {
   private supabase: SupabaseClient;
   private userId: string;
@@ -118,9 +127,68 @@ export class SupabaseProgressSync {
   private highlightsChannel: import('@supabase/supabase-js').RealtimeChannel | null = null;
   private readingSessionsChannel: import('@supabase/supabase-js').RealtimeChannel | null = null;
 
+  private channelRecoveredListener: (() => void) | null = null;
+
   constructor(userId: string) {
     this.supabase = getSessionClient();
     this.userId = userId;
+  }
+
+  /** Called when a realtime channel is subscribed again after an error or timeout. */
+  onChannelRecovered(listener: (() => void) | null): void {
+    this.channelRecoveredListener = listener;
+  }
+
+  private subscribeTracked(channel: import('@supabase/supabase-js').RealtimeChannel): void {
+    let interrupted = false;
+    channel.subscribe((status: string) => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        interrupted = true;
+      } else if (status === 'SUBSCRIBED' && interrupted) {
+        interrupted = false;
+        this.channelRecoveredListener?.();
+      }
+    });
+  }
+
+  /**
+   * Rows of every synced table changed after `since`, soft-deleted rows
+   * included. Returns null when gated, so the caller keeps its pull marker.
+   */
+  async fetchChangesSince(since: string): Promise<SupabaseChangesSince | null> {
+    if (this.isGated()) return null;
+    const [progress, bookmarks, highlights, sessions] = await Promise.all([
+      this.fetchRowsChangedSince('reading_progress', since),
+      this.fetchRowsChangedSince('bookmarks', since),
+      this.fetchRowsChangedSince('highlights', since),
+      this.fetchRowsChangedSince('reading_sessions', since),
+    ]);
+    return {
+      progress: progress.map((row) => this.mapRow(row)),
+      bookmarks: bookmarks.map((row) => this.mapBookmarkRow(row)),
+      highlights: highlights.map((row) => this.mapHighlightPullRow(row)),
+      sessions: sessions.map((row) => this.mapReadingSessionRow(row)),
+    };
+  }
+
+  private async fetchRowsChangedSince(
+    table: string,
+    since: string,
+  ): Promise<Record<string, unknown>[]> {
+    const rows: Record<string, unknown>[] = [];
+    for (let from = 0; ; from += CHANGES_PAGE_SIZE) {
+      const { data, error } = await this.supabase
+        .from(table)
+        .select('*')
+        .eq('user_id', this.userId)
+        .gt('updated_at', since)
+        .order('updated_at', { ascending: true })
+        .range(from, from + CHANGES_PAGE_SIZE - 1);
+      if (error) throw error;
+      const page = (data ?? []) as Record<string, unknown>[];
+      rows.push(...page);
+      if (page.length < CHANGES_PAGE_SIZE) return rows;
+    }
   }
 
   /**
@@ -245,7 +313,7 @@ export class SupabaseProgressSync {
       },
     );
 
-    channel.subscribe();
+    this.subscribeTracked(channel);
     this.unsubscribeRealtime = () => {
       try {
         channel.unsubscribe();
@@ -370,7 +438,7 @@ export class SupabaseProgressSync {
       },
     );
 
-    channel.subscribe();
+    this.subscribeTracked(channel);
     this.unsubscribeBookmarksRealtime = () => {
       try {
         channel.unsubscribe();
@@ -603,7 +671,7 @@ export class SupabaseProgressSync {
       handleChange,
     );
 
-    channel.subscribe();
+    this.subscribeTracked(channel);
     this.unsubscribeReadingSessionsRealtime = () => {
       try {
         channel.unsubscribe();
@@ -672,7 +740,7 @@ export class SupabaseProgressSync {
       },
     );
 
-    channel.subscribe();
+    this.subscribeTracked(channel);
     this.unsubscribeHighlightsRealtime = () => {
       try {
         channel.unsubscribe();
@@ -874,6 +942,7 @@ export class SupabaseProgressSync {
    * `client.channels` and avoid orphaned subscriptions.
    */
   destroy(): void {
+    this.channelRecoveredListener = null;
     try {
       this.unsubscribeRealtime?.();
     } catch {
