@@ -3,7 +3,8 @@ import { debugState } from '$lib/shared/debug/debugState.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
-import { encodeRectJson, decodeRectJson } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
+import { encodeRectJson } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
+import { positionCodec } from '../viewer-shared/readingPosition';
 import type { HighlightDto } from '$lib/shared/types/book';
 import type { LibraryBookDto } from '$lib/shared/types/library';
 import type { SpineResolver } from './useSpineResolver.svelte';
@@ -132,9 +133,7 @@ export function createHighlights(deps: HighlightsDeps): {
           if (parseBookFormat(book.format) === 'epub' && book.filePath) {
             await spine.ensureSpineHrefs(bookId, book.filePath);
           }
-          // PDF geometry comes back from `rect_json`; every other format keeps
-          // the empty rect list it always had (EPUB paints from its own layer).
-          const isPdf = parseBookFormat(book.format) === 'pdf';
+          const codec = positionCodec(parseBookFormat(book.format));
           let merged: PersistedHighlight[] = rows.map((r) => {
             let pageNumber = r.pageNumber;
             if (r.cfi) {
@@ -183,9 +182,7 @@ export function createHighlights(deps: HighlightsDeps): {
               id: r.id,
               color: r.color,
               pageNumber,
-              // Legacy PDF rows have rect_json NULL and cannot invent geometry:
-              // they load with an empty list and paint nothing, as before.
-              rects: isPdf ? (decodeRectJson(r.rectJson) ?? []) : [],
+              rects: codec?.decodeHighlightRects(r.rectJson) ?? [],
               cfi: r.cfi ?? null,
               text: r.text,
               note: r.note ?? null,
@@ -243,7 +240,8 @@ export function createHighlights(deps: HighlightsDeps): {
     if (data && book) {
       const highlightId = crypto.randomUUID();
       const bounds = data.bounds;
-      const pageNumber = data.pageNumber ?? (parseBookFormat(book.format) === 'epub' ? 0 : 1);
+      const codec = positionCodec(parseBookFormat(book.format));
+      const pageNumber = data.pageNumber ?? codec?.firstHighlightPage ?? 1;
       const cfi = data.cfi ?? null;
       logger.debug(
         'RW: push highlight',
@@ -280,9 +278,8 @@ export function createHighlights(deps: HighlightsDeps): {
         const dbg2 = getDbg();
         if (dbg2) dbg2.epub.saveHighlightCallCount++;
         // PDF geometry is captured at scale 1 by the viewer, which is exactly
-        // what `rect_json` stores. EPUB highlights carry no rect list, so the
-        // column stays NULL for them.
-        const rectJson = parseBookFormat(book.format) === 'pdf' ? encodeRectJson(data.rects) : null;
+        // what `rect_json` stores.
+        const rectJson = codec?.encodeHighlightRects(data.rects) ?? null;
         await viewerPort.saveHighlight({
           id: highlightId,
           bookId: book.id,

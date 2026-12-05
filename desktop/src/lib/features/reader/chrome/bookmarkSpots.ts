@@ -4,7 +4,7 @@
  * name where each one is.
  */
 import { parseSpineIndex } from '$lib/shared/sync/LocatorCodec';
-import { pdfPageOfBookmark } from '$lib/shared/sync/bookmarkLocation';
+import { POSITION_CODECS } from '../viewer-shared/readingPosition';
 import { getFormatCapabilities, type BookFormat } from '$lib/shared/books/bookFormat';
 
 export type BookmarkLike = {
@@ -21,7 +21,7 @@ export type ReaderFormat = BookFormat;
 
 /** The one-based PDF page a bookmark is on. */
 export function bookmarkPdfPage(bookmark: BookmarkLike): number {
-  return pdfPageOfBookmark(bookmark.cfiLocation) ?? bookmark.pageNumber;
+  return POSITION_CODECS.pdf.decodeBookmark(bookmark).page;
 }
 
 /** Whole-book progression 0..1 the locator carries, or null. */
