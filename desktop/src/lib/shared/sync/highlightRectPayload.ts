@@ -7,26 +7,56 @@
  * field back as TEXT. Every crossing (outbox payload → PostgREST, jsonb row →
  * SQLite) goes through here so no caller has to know which one it has.
  *
- * This module does not interpret the numbers. Which four numbers are usable and
- * what they mean is owned by the reader codec (`pdfHighlightRects.ts`); all this
- * guarantees is: the envelope survives, `null`/blank/garbage becomes `null` (no
- * geometry), and unknown keys or a newer `v` are tolerated rather than thrown
- * on — a row written by a newer client must not break an older one.
+ * Each crossing re-emits the payload the way Android's `HighlightRectCodec`
+ * does: only rects with four readable numbers survive (numeric strings are
+ * read as numbers), unknown keys are dropped, numbers are rounded to 2 decimals
+ * and the envelope is rewritten as version 1. `null`/blank/garbage, or no usable
+ * rect at all, becomes `null` (no geometry) instead of throwing.
  */
+
+const HIGHLIGHT_RECT_JSON_VERSION = 1;
+
+type HighlightRectGeometry = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
 
 export type HighlightRectJson = {
   v: number;
-  rects: unknown[];
+  rects: HighlightRectGeometry[];
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const round2 = (value: number): number => Math.round(value * 100) / 100;
+
+function readNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function readRect(entry: unknown): HighlightRectGeometry | null {
+  if (!isRecord(entry)) return null;
+  const left = readNumber(entry.left);
+  const top = readNumber(entry.top);
+  const width = readNumber(entry.width);
+  const height = readNumber(entry.height);
+  if (left === null || top === null || width === null || height === null) return null;
+  return { left: round2(left), top: round2(top), width: round2(width), height: round2(height) };
+}
+
 /**
  * Accepts the three shapes that reach us — a parsed jsonb object, the same
  * envelope as a JSON string (outbox payload, SQLite TEXT), or nothing at all —
- * and returns the envelope, or null when there is no geometry to carry.
+ * and returns the cleaned envelope, or null when there is no geometry to carry.
  */
 export function toHighlightRectJson(value: unknown): HighlightRectJson | null {
   let envelope: Record<string, unknown> | null = null;
@@ -42,13 +72,12 @@ export function toHighlightRectJson(value: unknown): HighlightRectJson | null {
   } else if (isRecord(value)) {
     envelope = value;
   }
-  if (!envelope) return null;
+  if (!envelope || !Array.isArray(envelope.rects)) return null;
 
-  const rects = envelope.rects;
-  if (!Array.isArray(rects) || rects.length === 0) return null;
-
-  const version = typeof envelope.v === 'number' && Number.isFinite(envelope.v) ? envelope.v : 1;
-  return { v: version, rects };
+  const rects = envelope.rects
+    .map(readRect)
+    .filter((rect): rect is HighlightRectGeometry => rect !== null);
+  return rects.length > 0 ? { v: HIGHLIGHT_RECT_JSON_VERSION, rects } : null;
 }
 
 /** The TEXT to store in SQLite from a pulled jsonb value, or null. */
