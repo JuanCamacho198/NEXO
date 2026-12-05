@@ -1509,6 +1509,13 @@ export const messagesEn = {
   'settings.selectionMenu.definition.languageHint':
     'The language the definition text is written in. Choosing the app language keeps the default.',
   'settings.selectionMenu.definition.languageApp': 'App language',
+  'settings.selectionMenu.marks.title': 'Mark dictionary words',
+  'settings.selectionMenu.marks.subtitle':
+    'Words saved in your dictionary are marked wherever they appear in the book you are reading.',
+  'settings.selectionMenu.marks.label': 'Mark dictionary words',
+  'settings.selectionMenu.marks.box': 'Box',
+  'settings.selectionMenu.marks.underline': 'Underline',
+  'settings.selectionMenu.marks.off': 'Off',
   // Where the next block goes: add a `settings.selectionMenu.<option>.*` group
   // here and a matching block in SettingsSelectionMenuTab.svelte.
 

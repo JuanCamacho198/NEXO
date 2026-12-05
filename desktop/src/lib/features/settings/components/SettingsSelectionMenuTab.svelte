@@ -25,6 +25,11 @@
   import type { UiLocale, TranslationCacheEntryDto } from '$lib/shared/types';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
   import SettingsTranslationTab from './SettingsTranslationTab.svelte';
+  import { dictionaryMarkSetting } from '$lib/shared/stores/dictionaryMarkSetting.svelte';
+  import {
+    DICTIONARY_MARK_MODES,
+    parseDictionaryMarkMode,
+  } from '$lib/shared/dictionary/dictionaryMarkStyle';
   import {
     TRANSLATION_LANGUAGE_OPTIONS,
     languageLabel,
@@ -91,6 +96,13 @@
       label: languageLabel(code, (key) => t(key as MessageKey)),
     })),
   ]);
+
+  const markOptions = $derived(
+    DICTIONARY_MARK_MODES.map((mode) => ({
+      value: mode,
+      label: t(`settings.selectionMenu.marks.${mode}` as MessageKey),
+    })),
+  );
 
   const definitionValue = $derived(definitionLanguage ?? APP_LANGUAGE_VALUE);
 
@@ -187,6 +199,29 @@
         <p class="text-xs text-(--color-text-muted)">
           {t('settings.selectionMenu.definition.languageHint')}
         </p>
+      </div>
+    </div>
+
+    <div class="{sectionClass} space-y-4">
+      <header class="flex flex-col gap-1">
+        <h2 class="text-base font-semibold text-(--color-primary)">
+          {t('settings.selectionMenu.marks.title')}
+        </h2>
+        <p class="text-sm text-(--color-text-muted)">
+          {t('settings.selectionMenu.marks.subtitle')}
+        </p>
+      </header>
+
+      <div class="flex flex-col gap-2">
+        <span class="text-sm font-medium text-(--color-primary)">
+          {t('settings.selectionMenu.marks.label')}
+        </span>
+        <Dropdown
+          options={markOptions}
+          value={dictionaryMarkSetting.mode}
+          onchange={(detail) => dictionaryMarkSetting.set(parseDictionaryMarkMode(detail.value))}
+          class="w-full sm:max-w-sm"
+        />
       </div>
     </div>
   </section>

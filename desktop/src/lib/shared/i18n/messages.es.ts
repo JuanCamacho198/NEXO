@@ -1526,6 +1526,13 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.selectionMenu.definition.languageHint':
     'El idioma en que se escribe el texto de la definición. Elegir el idioma de la app mantiene el valor por defecto.',
   'settings.selectionMenu.definition.languageApp': 'Idioma de la app',
+  'settings.selectionMenu.marks.title': 'Marcar palabras del diccionario',
+  'settings.selectionMenu.marks.subtitle':
+    'Las palabras guardadas en tu diccionario se marcan dondequiera que aparezcan en el libro que lees.',
+  'settings.selectionMenu.marks.label': 'Marcar palabras del diccionario',
+  'settings.selectionMenu.marks.box': 'Recuadro',
+  'settings.selectionMenu.marks.underline': 'Subrayado',
+  'settings.selectionMenu.marks.off': 'Desactivado',
   // Dónde va el siguiente bloque: añade un grupo `settings.selectionMenu.<opción>.*`
   // aquí y el bloque correspondiente en SettingsSelectionMenuTab.svelte.
 
