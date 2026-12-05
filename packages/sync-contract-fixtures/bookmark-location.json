@@ -1,5 +1,5 @@
 {
-  "about": "PDF bookmark location `pdfpage:N` (N is the 0-based page). op 'read': which 1-based page a stored location names, or null when it names no PDF page. Android: BookmarkSpots.spotOf(bookmark).pdfPage + 1 (ReaderBookmarkSpots.kt). Desktop: pdfPageOfBookmark (bookmarkLocation.ts). op 'write': the location stored for a 1-based page. Android: \"pdfpage:$currentPdfPage\" with the 0-based page (BookmarkManager.kt). Desktop: pdfBookmarkLocation.",
+  "about": "PDF bookmark location `pdfpage:N` (N is the 0-based page; the desktop's old `page:N` is 1-based). A page index is unsigned decimal and fits a 32-bit Int; anything else names no page. op 'read': which 1-based page a stored location names, or null when it names no PDF page. Android: BookmarkSpots.spotOf(bookmark).pdfPage + 1 (ReaderBookmarkSpots.kt). Desktop: pdfPageOfBookmark (bookmarkLocation.ts). op 'write': the location stored for a 1-based page, never negative. Android: pdfBookmarkLocation(page - 1) (BookmarkManager.kt). Desktop: pdfBookmarkLocation.",
   "cases": [
     {
       "name": "first page is stored as pdfpage:0",
@@ -57,39 +57,34 @@
       "expected": "pdfpage:41"
     },
     {
-      "name": "the legacy desktop form page:N",
-      "divergent": true,
+      "name": "the desktop's old page:N is the 1-based page",
       "input": { "op": "read", "location": "page:5" },
-      "android": null,
-      "desktop": 5
+      "expected": 5
     },
     {
-      "name": "a negative page index",
-      "divergent": true,
+      "name": "the old form page:0 names no page",
+      "input": { "op": "read", "location": "page:0" },
+      "expected": null
+    },
+    {
+      "name": "a negative page index names no page",
       "input": { "op": "read", "location": "pdfpage:-1" },
-      "android": 0,
-      "desktop": null
+      "expected": null
     },
     {
-      "name": "a page index with a plus sign",
-      "divergent": true,
+      "name": "a page index with a plus sign names no page",
       "input": { "op": "read", "location": "pdfpage:+3" },
-      "android": 4,
-      "desktop": null
+      "expected": null
     },
     {
-      "name": "a page index beyond 32-bit range",
-      "divergent": true,
+      "name": "a page index beyond 32-bit range names no page",
       "input": { "op": "read", "location": "pdfpage:99999999999" },
-      "android": null,
-      "desktop": 100000000000
+      "expected": null
     },
     {
-      "name": "writing page 0 (before the first page)",
-      "divergent": true,
+      "name": "writing page 0 (before the first page) stores the first page",
       "input": { "op": "write", "page": 0 },
-      "android": "pdfpage:-1",
-      "desktop": "pdfpage:0"
+      "expected": "pdfpage:0"
     }
   ]
 }

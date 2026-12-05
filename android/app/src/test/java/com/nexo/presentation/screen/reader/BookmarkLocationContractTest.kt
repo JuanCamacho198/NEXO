@@ -1,6 +1,7 @@
 package com.nexo.presentation.screen.reader
 
 import com.nexo.domain.model.Bookmark
+import com.nexo.presentation.viewmodel.reader.interaction.pdfBookmarkLocation
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -17,9 +18,6 @@ import java.io.File
 /**
  * Runs `packages/sync-contract-fixtures/bookmark-location.json` on Android; desktop runs the same
  * file. A divergent case must return exactly its recorded `android` answer.
- *
- * op `write` has no Android function to call: `BookmarkManager` builds `"pdfpage:$currentPdfPage"`
- * inline from the 0-based page, so [writeLocation] mirrors that template.
  */
 class BookmarkLocationContractTest {
     @Test
@@ -62,10 +60,7 @@ class BookmarkLocationContractTest {
             ).pdfPage
             ?.plus(1)
 
-    private fun writeLocation(page: Int): String {
-        val currentPdfPage = page - 1
-        return "pdfpage:$currentPdfPage"
-    }
+    private fun writeLocation(page: Int): String = pdfBookmarkLocation(page - 1)
 
     private fun JsonObject.isDivergent(): Boolean = this["divergent"]?.jsonPrimitive?.content == "true"
 
