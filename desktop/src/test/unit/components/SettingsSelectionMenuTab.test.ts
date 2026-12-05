@@ -30,8 +30,8 @@ const baseProps = {
 describe('SettingsSelectionMenuTab', () => {
   /**
    * bits-ui's `Select` opens on `pointerdown`, and the label of an option is
-   * resolved through the tab's own `t`. The definition selector is the LAST
-   * trigger in the tab (the pair's two come first).
+   * resolved through the tab's own `t`. The definition selector is the THIRD
+   * trigger in the tab: the pair's two come first, the dictionary-marks one after it.
    */
   async function pickDefinitionLanguage(
     container: HTMLElement,
@@ -41,8 +41,8 @@ describe('SettingsSelectionMenuTab', () => {
     const triggers = Array.from(
       container.querySelectorAll<HTMLElement>('[aria-haspopup="listbox"]'),
     );
-    expect(triggers.length).toBeGreaterThan(0);
-    const trigger = triggers[triggers.length - 1];
+    expect(triggers.length).toBeGreaterThan(2);
+    const trigger = triggers[2];
 
     await fireEvent.pointerDown(trigger, { pointerId: 1, pointerType: 'mouse', button: 0 });
     await fireEvent.pointerUp(trigger, { pointerId: 1, pointerType: 'mouse', button: 0 });

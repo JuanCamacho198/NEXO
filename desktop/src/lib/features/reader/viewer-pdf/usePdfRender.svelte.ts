@@ -26,6 +26,7 @@ export type PdfRenderDeps = {
   getTotalPages: () => number;
   getShowToc: () => boolean;
   getIsFullscreen: () => boolean;
+  onTextLayerRendered?: () => void;
 };
 
 export function createPdfRenderState(deps: PdfRenderDeps): {
@@ -132,6 +133,7 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
       for (const span of textLayer.querySelectorAll('span')) {
         span.style.pointerEvents = 'auto';
       }
+      deps.onTextLayerRendered?.();
     } catch (err) {
       handleError(err, 'reader', {
         format: 'pdf',

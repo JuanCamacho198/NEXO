@@ -31,6 +31,7 @@
   import { resolveFitScalePercent, type FitMode } from '$lib/features/reader/chrome/fitZoom';
   import { logger } from '$lib/shared/logger/Logger';
   import PdfSelectionOverlay from './PdfSelectionOverlay.svelte';
+  import PdfDictionaryMarks from './PdfDictionaryMarks.svelte';
   import PdfLoadingOverlay from './PdfLoadingOverlay.svelte';
   import PageBookmarkRibbon from '../chrome/PageBookmarkRibbon.svelte';
   import type { TocEntry } from '../chrome/ReaderTocPanel.svelte';
@@ -126,6 +127,11 @@
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let textLayer: HTMLDivElement | undefined = $state();
+  let dictionaryMarksTick = $state(0);
+  let dictionaryMarksCounter = 0;
+  const bumpDictionaryMarks = (): void => {
+    dictionaryMarksTick = ++dictionaryMarksCounter;
+  };
   let viewerRoot: HTMLDivElement | undefined = $state();
   let canvasContainer: HTMLDivElement | undefined = $state();
   let currentPage = $state(1);
@@ -156,6 +162,7 @@
     getTotalPages: () => docState.totalPages,
     getShowToc: () => tocOpen,
     getIsFullscreen: () => isFullscreen,
+    onTextLayerRendered: bumpDictionaryMarks,
   });
   // svelte-ignore state_referenced_locally
   const selectionState = createPdfSelectionState({
@@ -360,6 +367,7 @@
         if (!viewport || renderState.isStaleNavigation(navRequestId)) return;
         renderState.textLayerInstance.update({ viewport });
         for (const span of textLayer.querySelectorAll('span')) span.style.pointerEvents = 'auto';
+        bumpDictionaryMarks();
         if (!renderState.isStaleNavigation(navRequestId))
           restoreScrollAnchor(anchor, canvasContainer ?? null);
         viewMemory.touch();
@@ -516,6 +524,7 @@
             <PageBookmarkRibbon visible={pageBookmarked} label={bookmarkLabel} />
           </div>
           <canvas bind:this={canvas} style="filter: {visualFilterStyle};"></canvas>
+          <PdfDictionaryMarks {textLayer} renderTick={dictionaryMarksTick} />
           <PdfSelectionOverlay
             {persistedHighlights}
             {currentPage}
