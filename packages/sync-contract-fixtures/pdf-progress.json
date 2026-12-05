@@ -1,0 +1,125 @@
+{
+  "about": "PDF reading position in `reading_progress`. op 'write': the row written for a 1-based `page` of `total` in file `fileName` — cfi_location `pdfpage:N` (N 0-based), percentage (N + 1) / total x 100, locator_json {href, type, locations: {position: N + 1, totalProgression: N / total}} (compared parsed). A page before the first is the first, past the last is the last; a document with no pages writes nothing. Android: ReadingProgressTracker.updatePdfProgress + pdfLocatorJson (href is the publication's file). Desktop: pdfProgressOf (pdfProgress.ts). op 'read': the 1-based page a progress row names, or null. op 'open': the page a PDF opens at given the local and remote rows — remote only when strictly newer and naming a page; equal times keep local. Desktop: pdfPageOfProgress, pdfOpenPage.",
+  "cases": [
+    {
+      "name": "the first page is pdfpage:0 at 10% of ten pages",
+      "input": { "op": "write", "page": 1, "total": 10, "fileName": "book.pdf" },
+      "expected": {
+        "cfiLocation": "pdfpage:0",
+        "percentage": 10,
+        "locatorJson": { "href": "book.pdf", "type": "application/pdf", "locations": { "position": 1, "totalProgression": 0 } }
+      }
+    },
+    {
+      "name": "page 5 of 10 is pdfpage:4 at 50%",
+      "input": { "op": "write", "page": 5, "total": 10, "fileName": "book.pdf" },
+      "expected": {
+        "cfiLocation": "pdfpage:4",
+        "percentage": 50,
+        "locatorJson": { "href": "book.pdf", "type": "application/pdf", "locations": { "position": 5, "totalProgression": 0.4 } }
+      }
+    },
+    {
+      "name": "the last page is 100%",
+      "input": { "op": "write", "page": 10, "total": 10, "fileName": "book.pdf" },
+      "expected": {
+        "cfiLocation": "pdfpage:9",
+        "percentage": 100,
+        "locatorJson": { "href": "book.pdf", "type": "application/pdf", "locations": { "position": 10, "totalProgression": 0.9 } }
+      }
+    },
+    {
+      "name": "page 0 (before the first page) is written as the first page",
+      "input": { "op": "write", "page": 0, "total": 4, "fileName": "a.pdf" },
+      "expected": {
+        "cfiLocation": "pdfpage:0",
+        "percentage": 25,
+        "locatorJson": { "href": "a.pdf", "type": "application/pdf", "locations": { "position": 1, "totalProgression": 0 } }
+      }
+    },
+    {
+      "name": "a page past the last is written as the last page",
+      "input": { "op": "write", "page": 12, "total": 4, "fileName": "a.pdf" },
+      "expected": {
+        "cfiLocation": "pdfpage:3",
+        "percentage": 100,
+        "locatorJson": { "href": "a.pdf", "type": "application/pdf", "locations": { "position": 4, "totalProgression": 0.75 } }
+      }
+    },
+    {
+      "name": "a document with no pages writes nothing",
+      "input": { "op": "write", "page": 1, "total": 0, "fileName": "a.pdf" },
+      "expected": null
+    },
+    {
+      "name": "pdfpage:4 reads as page 5",
+      "input": { "op": "read", "cfiLocation": "pdfpage:4" },
+      "expected": 5
+    },
+    {
+      "name": "pdfpage:0 reads as page 1",
+      "input": { "op": "read", "cfiLocation": "pdfpage:0" },
+      "expected": 1
+    },
+    {
+      "name": "an EPUB CFI names no PDF page",
+      "input": { "op": "read", "cfiLocation": "epubcfi(/6/4!/4/2/1:0)" },
+      "expected": null
+    },
+    {
+      "name": "the bookmark-only page:N form names no progress page",
+      "input": { "op": "read", "cfiLocation": "page:5" },
+      "expected": null
+    },
+    {
+      "name": "a newer remote page wins",
+      "input": {
+        "op": "open",
+        "local": { "cfiLocation": "pdfpage:2", "updatedAt": "2026-01-01T00:00:00.000Z" },
+        "remote": { "cfiLocation": "pdfpage:7", "updatedAt": "2026-01-02T00:00:00.000Z" }
+      },
+      "expected": { "page": 8, "from": "remote" }
+    },
+    {
+      "name": "an older remote page does not",
+      "input": {
+        "op": "open",
+        "local": { "cfiLocation": "pdfpage:2", "updatedAt": "2026-01-02T00:00:00.000Z" },
+        "remote": { "cfiLocation": "pdfpage:7", "updatedAt": "2026-01-01T00:00:00.000Z" }
+      },
+      "expected": { "page": 3, "from": "local" }
+    },
+    {
+      "name": "equal times keep the local page",
+      "input": {
+        "op": "open",
+        "local": { "cfiLocation": "pdfpage:2", "updatedAt": "2026-01-01T00:00:00.000Z" },
+        "remote": { "cfiLocation": "pdfpage:7", "updatedAt": "2026-01-01T00:00:00.000Z" }
+      },
+      "expected": { "page": 3, "from": "local" }
+    },
+    {
+      "name": "a remote page with no local row wins",
+      "input": {
+        "op": "open",
+        "local": null,
+        "remote": { "cfiLocation": "pdfpage:7", "updatedAt": "2026-01-01T00:00:00.000Z" }
+      },
+      "expected": { "page": 8, "from": "remote" }
+    },
+    {
+      "name": "a remote row that names no page keeps the local page",
+      "input": {
+        "op": "open",
+        "local": { "cfiLocation": "pdfpage:2", "updatedAt": "2026-01-01T00:00:00.000Z" },
+        "remote": { "cfiLocation": "epubcfi(/6/4!/4/2/1:0)", "updatedAt": "2026-01-02T00:00:00.000Z" }
+      },
+      "expected": { "page": 3, "from": "local" }
+    },
+    {
+      "name": "no rows open nowhere in particular",
+      "input": { "op": "open", "local": null, "remote": null },
+      "expected": null
+    }
+  ]
+}

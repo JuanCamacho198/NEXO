@@ -22,6 +22,7 @@ import {
 } from '$lib/shared/sync/LocatorCodec';
 import { rectJsonToText } from '$lib/shared/sync/highlightRectPayload';
 import { pdfBookmarkLocation, pdfPageOfBookmark } from '$lib/shared/sync/bookmarkLocation';
+import { pdfOpenPage, pdfPageOfProgress, pdfProgressOf } from '$lib/shared/sync/pdfProgress';
 
 interface ContractCase<I> {
   name: string;
@@ -153,4 +154,24 @@ describe('sync contract: PDF bookmark location', () => {
   runContract<Input>('bookmark-location.json', (input) =>
     input.op === 'read' ? pdfPageOfBookmark(input.location) : pdfBookmarkLocation(input.page),
   );
+});
+
+describe('sync contract: PDF reading progress', () => {
+  type Row = { cfiLocation: string; updatedAt: string } | null;
+  type Input =
+    | { op: 'write'; page: number; total: number; fileName: string }
+    | { op: 'read'; cfiLocation: string }
+    | { op: 'open'; local: Row; remote: Row };
+  runContract<Input>('pdf-progress.json', (input) => {
+    switch (input.op) {
+      case 'write': {
+        const row = pdfProgressOf(input.page, input.total, input.fileName);
+        return row && { ...row, locatorJson: JSON.parse(row.locatorJson) as unknown };
+      }
+      case 'read':
+        return pdfPageOfProgress(input.cfiLocation);
+      case 'open':
+        return pdfOpenPage(input.local, input.remote);
+    }
+  });
 });
