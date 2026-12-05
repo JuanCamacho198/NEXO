@@ -17,6 +17,7 @@ import com.nexo.domain.model.AuthSession
 import com.nexo.domain.repository.AuthRepository
 import com.nexo.domain.sync.OutboxDrainScheduler
 import com.nexo.presentation.util.StringResolver
+import com.nexo.presentation.util.authErrorMessageRes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -134,7 +135,7 @@ class AuthViewModel
                     _uiState.update {
                         it.copy(
                             currentSession = session,
-                            errorMessage = sessionResult.exceptionOrNull()?.message,
+                            errorMessage = userMessage(sessionResult.exceptionOrNull()),
                             failureKind = classifyFailure(sessionResult.exceptionOrNull()),
                             isCheckingSession = false,
                         )
@@ -216,11 +217,11 @@ class AuthViewModel
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
-                                errorMessage = error.message,
+                                errorMessage = userMessage(error),
                                 failureKind = classifyFailure(error),
                             )
                         }
-                        _uiEvent.emit(UiEvent.ShowSnackbar(error.message ?: "Authentication failed"))
+                        _uiEvent.emit(UiEvent.ShowSnackbar(userMessage(error).orEmpty()))
                         logDiagnostics("handleGoogleIdToken:failure")
                     },
                 )
@@ -268,12 +269,12 @@ class AuthViewModel
                     it.copy(
                         isLoading = false,
                         currentSession = result.getOrNull(),
-                        errorMessage = if (isConfirmationPending) null else exception?.message,
+                        errorMessage = if (isConfirmationPending) null else userMessage(exception),
                         failureKind = classifyFailure(exception),
                     )
                 }
                 if (exception != null) {
-                    _uiEvent.emit(UiEvent.ShowSnackbar(exception.message ?: "Sign up failed"))
+                    _uiEvent.emit(UiEvent.ShowSnackbar(userMessage(exception).orEmpty()))
                 }
             }
         }
@@ -309,12 +310,12 @@ class AuthViewModel
                     it.copy(
                         isLoading = false,
                         currentSession = result.getOrNull(),
-                        errorMessage = result.exceptionOrNull()?.message,
+                        errorMessage = userMessage(result.exceptionOrNull()),
                         failureKind = classifyFailure(result.exceptionOrNull()),
                     )
                 }
                 result.exceptionOrNull()?.let {
-                    _uiEvent.emit(UiEvent.ShowSnackbar(it.message ?: "Sign in failed"))
+                    _uiEvent.emit(UiEvent.ShowSnackbar(userMessage(it).orEmpty()))
                 }
             }
         }
@@ -345,7 +346,7 @@ class AuthViewModel
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = result.exceptionOrNull()?.message,
+                        errorMessage = userMessage(result.exceptionOrNull()),
                         failureKind = classifyFailure(result.exceptionOrNull()),
                     )
                 }
@@ -355,7 +356,7 @@ class AuthViewModel
                         _uiEvent.emit(UiEvent.ShowSnackbar(stringResolver.get(R.string.auth_snackbar_reset_email_sent)))
                     },
                     onFailure = { error ->
-                        _uiEvent.emit(UiEvent.ShowSnackbar(error.message ?: "Failed to send reset email"))
+                        _uiEvent.emit(UiEvent.ShowSnackbar(userMessage(error).orEmpty()))
                     },
                 )
             }
@@ -386,12 +387,12 @@ class AuthViewModel
                 _uiState.update {
                     it.copy(
                         currentSession = if (result.isSuccess) null else it.currentSession,
-                        errorMessage = result.exceptionOrNull()?.message,
+                        errorMessage = userMessage(result.exceptionOrNull()),
                         failureKind = classifyFailure(result.exceptionOrNull()),
                     )
                 }
                 result.exceptionOrNull()?.let {
-                    _uiEvent.emit(UiEvent.ShowSnackbar(it.message ?: "Sign out failed"))
+                    _uiEvent.emit(UiEvent.ShowSnackbar(userMessage(it).orEmpty()))
                 }
             }
         }
@@ -413,11 +414,11 @@ class AuthViewModel
                     it.copy(
                         isLoading = false,
                         currentSession = result.getOrNull(),
-                        errorMessage = result.exceptionOrNull()?.message,
+                        errorMessage = userMessage(result.exceptionOrNull()),
                     )
                 }
                 result.exceptionOrNull()?.let {
-                    _uiEvent.emit(UiEvent.ShowSnackbar(it.message ?: "Failed to continue locally"))
+                    _uiEvent.emit(UiEvent.ShowSnackbar(userMessage(it).orEmpty()))
                 }
             }
         }
@@ -466,6 +467,21 @@ class AuthViewModel
         /** Debug timing log — safe in JVM tests where android.util.Log is not mocked. */
         private fun logDebug(message: String) {
             runCatching { Log.d(AUTH_VM_TAG, message) }
+        }
+
+        /**
+         * Text safe to show for [error]. Config/wiring diagnostics keep their detail
+         * (the debug build relies on it); every other failure resolves to localized
+         * copy by error code, never the raw exception message.
+         */
+        private fun userMessage(error: Throwable?): String? {
+            if (error == null) return null
+            val appError = error as? AppError
+            if (appError?.category == ErrorCategory.CONFIG_ERROR || appError?.category == ErrorCategory.WIRING_ERROR) {
+                return appError.message
+            }
+            if (appError == null) runCatching { Log.w(AUTH_VM_TAG, "Unmapped auth failure", error) }
+            return stringResolver.get(authErrorMessageRes(appError?.code))
         }
 
         private fun classifyFailure(error: Throwable?): AuthFailureKind =

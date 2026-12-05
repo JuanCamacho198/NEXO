@@ -23,6 +23,14 @@
     <string name="annotation_textarea_note_hint">Escribí tu nota…</string>
     <string name="app_name">NEXO</string>
     <!-- Auth snackbars -->
+    <string name="auth_error_network">No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.</string>
+    <string name="auth_error_rate_limit">Demasiados intentos. Espera un momento e inténtalo de nuevo.</string>
+    <string name="auth_error_email_already_registered">Este correo ya está registrado. Inicia sesión.</string>
+    <string name="auth_error_invalid_credentials">Correo o contraseña incorrectos.</string>
+    <string name="auth_error_otp_expired">Ese enlace ha caducado. Solicita uno nuevo.</string>
+    <string name="auth_error_signup_stale_session">Este correo ya está registrado o tiene una confirmación pendiente. Revisa tu bandeja o inicia sesión.</string>
+    <string name="auth_error_signup_confirmation_pending">Cuenta creada. Revisa tu bandeja para confirmar tu correo y activarla.</string>
+    <string name="auth_error_generic">No se pudo iniciar sesión. Inténtalo de nuevo.</string>
     <string name="auth_snackbar_reset_email_sent">Correo de restablecimiento enviado</string>
     <!-- Download from other devices -->
     <string name="book_available_from_other_device">Disponibles desde otros dispositivos</string>

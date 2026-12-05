@@ -6,6 +6,7 @@ import com.nexo.data.remote.sync.SyncOrchestrator
 import com.nexo.data.remote.sync.SyncState
 import com.nexo.domain.auth.AuthFailureKind
 import com.nexo.domain.error.AppError
+import com.nexo.domain.error.AuthErrorCodes
 import com.nexo.domain.error.ErrorCategory
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.AuthSession
@@ -43,7 +44,12 @@ class AuthViewModelTest {
          */
         val FAKE_STRINGS =
             FakeStringResolver(
-                mapOf(R.string.auth_snackbar_reset_email_sent to "Reset email sent"),
+                mapOf(
+                    R.string.auth_snackbar_reset_email_sent to "Reset email sent",
+                    R.string.auth_error_generic to "Couldn't sign in. Try again.",
+                    R.string.auth_error_network to "Can't reach the server.",
+                    R.string.auth_error_signup_stale_session to "Already registered or pending.",
+                ),
             )
     }
 
@@ -131,7 +137,65 @@ class AuthViewModelTest {
             advanceUntilIdle()
 
             assertNull(viewModel.uiState.value.currentSession)
-            assertEquals("User cancelled", viewModel.uiState.value.errorMessage)
+            assertEquals("Couldn't sign in. Try again.", viewModel.uiState.value.errorMessage)
+        }
+
+    @Test
+    fun handleGoogleIdToken_neverExposesRawExceptionText_whenTimeoutLeaks() =
+        runTest {
+            val raw = "Request timeout has expired [url=https://x.supabase.co/auth/v1/token, request_timeout=10000 ms]"
+            val repository =
+                FakeAuthRepository(
+                    signInWithGoogleIdTokenResult = Result.failure(java.io.IOException(raw)),
+                )
+            val viewModel =
+                AuthViewModel(
+                    authRepository = repository,
+                    syncOrchestrator = FakeSyncOrchestrator(),
+                    isAuthConfigured = true,
+                    hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
+                )
+            advanceUntilIdle()
+
+            viewModel.uiEvent.test {
+                viewModel.handleGoogleIdToken("test-id-token")
+                val snackbar = awaitItem() as UiEvent.ShowSnackbar
+                assertEquals("Couldn't sign in. Try again.", snackbar.message)
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertEquals("Couldn't sign in. Try again.", viewModel.uiState.value.errorMessage)
+        }
+
+    @Test
+    fun signIn_showsNetworkCopy_whenRepositoryReportsNetworkCode() =
+        runTest {
+            val repository =
+                FakeAuthRepository(
+                    signInResult =
+                        Result.failure(
+                            AppError(
+                                category = ErrorCategory.NETWORK,
+                                code = AuthErrorCodes.NETWORK,
+                                message = AuthErrorCodes.NETWORK,
+                                component = "SupabaseAuthRepository",
+                            ),
+                        ),
+                )
+            val viewModel =
+                AuthViewModel(
+                    authRepository = repository,
+                    syncOrchestrator = FakeSyncOrchestrator(),
+                    isAuthConfigured = true,
+                    hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
+                )
+            advanceUntilIdle()
+
+            viewModel.signIn("a@b.com", "password123")
+            advanceUntilIdle()
+
+            assertEquals("Can't reach the server.", viewModel.uiState.value.errorMessage)
         }
 
     @Test
@@ -245,7 +309,7 @@ class AuthViewModelTest {
             advanceUntilIdle()
 
             assertNull(viewModel.uiState.value.currentSession)
-            assertEquals("already registered", viewModel.uiState.value.errorMessage)
+            assertEquals("Already registered or pending.", viewModel.uiState.value.errorMessage)
             // Stale-session fix: a failure must classify (UNKNOWN here — AppError AUTH
             // is not CONFIG/WIRING), never leak a previous kind.
             assertEquals(AuthFailureKind.UNKNOWN, viewModel.uiState.value.failureKind)
@@ -335,7 +399,7 @@ class AuthViewModelTest {
             viewModel.resetPassword("missing@test.com")
             advanceUntilIdle()
 
-            assertEquals("no account", viewModel.uiState.value.errorMessage)
+            assertEquals("Couldn't sign in. Try again.", viewModel.uiState.value.errorMessage)
             assertEquals(AuthFailureKind.UNKNOWN, viewModel.uiState.value.failureKind)
         }
 
@@ -402,7 +466,7 @@ class AuthViewModelTest {
 
                 val event = awaitItem()
                 assertTrue("Expected snackbar, got ${event::class.simpleName}", event is UiEvent.ShowSnackbar)
-                assertEquals("no account", (event as UiEvent.ShowSnackbar).message)
+                assertEquals("Couldn't sign in. Try again.", (event as UiEvent.ShowSnackbar).message)
                 cancelAndIgnoreRemainingEvents()
             }
         }

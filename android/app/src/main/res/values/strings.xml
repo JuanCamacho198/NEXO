@@ -24,6 +24,14 @@
     <string name="app_name">NEXO</string>
     <!-- Auth -->
     <!-- Auth snackbars -->
+    <string name="auth_error_network">Can\'t reach the server. Check your connection and try again.</string>
+    <string name="auth_error_rate_limit">Too many attempts. Wait a moment and try again.</string>
+    <string name="auth_error_email_already_registered">This email is already registered. Sign in instead.</string>
+    <string name="auth_error_invalid_credentials">Incorrect email or password.</string>
+    <string name="auth_error_otp_expired">That link has expired. Request a new one.</string>
+    <string name="auth_error_signup_stale_session">This email is already registered or has a pending confirmation. Check your inbox or sign in.</string>
+    <string name="auth_error_signup_confirmation_pending">Account created. Check your inbox to confirm your email and activate it.</string>
+    <string name="auth_error_generic">Couldn\'t sign in. Try again.</string>
     <string name="auth_snackbar_reset_email_sent">Reset email sent</string>
     <!-- Download from other devices -->
     <string name="book_available_from_other_device">Available from other devices</string>
