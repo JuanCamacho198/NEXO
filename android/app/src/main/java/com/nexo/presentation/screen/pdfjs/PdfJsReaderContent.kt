@@ -47,6 +47,7 @@ import com.nexo.domain.model.PdfFit
 import com.nexo.domain.model.PdfViewSettings
 import com.nexo.domain.model.ReaderTheme
 import com.nexo.domain.model.ScrollMode
+import com.nexo.presentation.viewmodel.DictionaryMarks
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import com.nexo.presentation.viewmodel.reader.ReaderSelectionState
 import kotlinx.coroutines.delay
@@ -54,12 +55,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.io.SequenceInputStream
+import kotlin.coroutines.resume
 import kotlin.math.hypot
 
 object PdfJsSpike {
@@ -357,6 +361,16 @@ fun PdfJsReaderContent(
             // viewer that is not up yet can skip it.
             .collect { pdf -> target.evaluateJavascript("window.nexoApplyView && window.nexoApplyView(${pdfViewJson(pdf)})", null) }
     }
+    LaunchedEffect(webView) {
+        val target = webView ?: return@LaunchedEffect
+        viewModel.dictionaryMarks.collectLatest { marks ->
+            val script = "window.nexoSetDictionaryMarks ? (window.nexoSetDictionaryMarks(${dictionaryMarksJson(marks)}), 1) : 0"
+            repeat(DICTIONARY_MARKS_MAX_ATTEMPTS) {
+                if (target.evaluateScript(script) == "1") return@collectLatest
+                delay(DICTIONARY_MARKS_RETRY_MS)
+            }
+        }
+    }
     // Observed, never read with `.value`: lint rejects a StateFlow read inside composition
     // (StateFlowValueCalledInComposition). The dim overlay only needs this one field.
     val settingsState by viewModel.settingsUiState.collectAsState()
@@ -543,6 +557,17 @@ private fun ScrollMode.param() = if (this == ScrollMode.PAGINATED) "page" else "
 private fun ReaderTheme.param() = name.lowercase()
 
 internal fun pdfViewQuery(pdf: PdfViewSettings): String = "fit=${pdf.fit.param()}&zoom=${pdf.zoomPercent}&scroll=${pdf.scrollMode.param()}&theme=${pdf.theme.param()}"
+
+private const val DICTIONARY_MARKS_MAX_ATTEMPTS = 40
+private const val DICTIONARY_MARKS_RETRY_MS = 250L
+
+internal fun dictionaryMarksJson(marks: DictionaryMarks): String =
+    JSONObject()
+        .put("style", marks.style.name)
+        .put("words", JSONArray(marks.words))
+        .toString()
+
+private suspend fun WebView.evaluateScript(script: String): String? = suspendCancellableCoroutine { cont -> evaluateJavascript(script) { cont.resume(it) } }
 
 internal fun pdfViewJson(pdf: PdfViewSettings): String =
     JSONObject()

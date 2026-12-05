@@ -21,13 +21,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.data.session.DefinitionPreferences
+import com.nexo.data.session.DictionaryMarkPreferences
 import com.nexo.domain.model.DefinitionHistoryEntry
+import com.nexo.domain.model.DictionaryMarkStyle
 import com.nexo.domain.repository.DefinitionHistoryRepository
 import com.nexo.feature.settings.R
 import com.nexo.ui.components.molecules.DEFINITION_LANGUAGE_OPTIONS
@@ -93,6 +96,9 @@ fun SettingsDefinitionScreen(
         preferencesStore?.save(language)
     }
 
+    val markPreferences = LocalContext.current.let { remember(it) { DictionaryMarkPreferences(it) } }
+    var markStyle by remember { mutableStateOf(markPreferences.load()) }
+
     NexoSettingsSubPage(
         title = stringResource(R.string.settings_definition_title),
         onBack = onBack,
@@ -121,6 +127,27 @@ fun SettingsDefinitionScreen(
                         accent = nexoColors.accentOrange,
                         selected = selected == code,
                         onClick = { update(code) },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            NexoSettingsSection(title = stringResource(R.string.settings_dictionary_marks_title)) {
+                listOf(
+                    DictionaryMarkStyle.BOX to R.string.settings_dictionary_marks_box,
+                    DictionaryMarkStyle.UNDERLINE to R.string.settings_dictionary_marks_underline,
+                    DictionaryMarkStyle.OFF to R.string.settings_dictionary_marks_off,
+                ).forEachIndexed { index, (style, labelRes) ->
+                    if (index > 0) NexoSettingsDivider()
+                    NexoSettingsOptionRow(
+                        label = stringResource(labelRes),
+                        icon = NexoIcons.BookSearch,
+                        selected = markStyle == style,
+                        onClick = {
+                            markStyle = style
+                            markPreferences.save(style)
+                        },
                     )
                 }
             }
