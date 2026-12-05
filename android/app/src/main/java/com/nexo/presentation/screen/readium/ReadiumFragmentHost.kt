@@ -146,6 +146,7 @@ fun rememberFragmentHost(
                 configuration =
                     EpubNavigatorFragment.Configuration().apply {
                         selectionActionModeCallback = NoNativeSelectionToolbar
+                        decorationTemplates = dictionaryMarkTemplates()
                     },
             )
         fragmentManager.fragmentFactory = factory
