@@ -9,6 +9,7 @@ import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.serializer.KotlinXSerializer
 import io.github.jan.supabase.storage.Storage
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration.Companion.seconds
 import io.github.jan.supabase.auth.SessionManager as SupabaseAuthSessionManager
 
 /**
@@ -21,6 +22,8 @@ import io.github.jan.supabase.auth.SessionManager as SupabaseAuthSessionManager
  * @see [SupabaseDeviceDataSource] for direct DB access using this client.
  */
 object SupabaseClientProvider {
+    private val REQUEST_TIMEOUT = 30.seconds
+
     private var _client: SupabaseClient? = null
 
     @Volatile
@@ -63,6 +66,10 @@ object SupabaseClientProvider {
             supabaseUrl = url,
             supabaseKey = anonKey,
         ) {
+            // supabase-kt defaults to 10 s. A router that stalls IPv6 (AAAA) DNS
+            // lookups was measured adding ~11 s before the first byte, so every
+            // sign-in timed out on that network although the server answers in 0.3 s.
+            requestTimeout = REQUEST_TIMEOUT
             install(Auth) {
                 // Deep-link scheme/host that supabase-kt matches incoming auth
                 // intents against (OAuth callback, password reset, email
