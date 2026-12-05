@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOOK_FILE_EXTENSIONS,
+  BOOK_FORMAT_CAPABILITIES,
   BOOK_FORMATS,
+  getFormatCapabilities,
   bookFormatFromFileName,
   bookFormatFromMimeType,
   isBookFormat,
@@ -66,5 +68,35 @@ describe('helpers', () => {
     expect(stripBookExtension('Dune.EPUB')).toBe('Dune');
     expect(stripBookExtension('Manual.pdf')).toBe('Manual');
     expect(stripBookExtension('notes.txt')).toBe('notes.txt');
+  });
+});
+
+describe('getFormatCapabilities', () => {
+  it('gives every format a complete descriptor', () => {
+    expect(Object.keys(BOOK_FORMAT_CAPABILITIES).sort()).toEqual([...BOOK_FORMATS].sort());
+    for (const format of BOOK_FORMATS) {
+      const capabilities = getFormatCapabilities(format);
+      expect(['scale', 'fontSize']).toContain(capabilities.zoomKind);
+      expect(['page', 'cfi']).toContain(capabilities.positionScheme);
+      expect(typeof capabilities.knowsCurrentChapter).toBe('boolean');
+    }
+  });
+
+  it('keeps EPUB reflowable and chaptered, PDF paged and scaled', () => {
+    expect(getFormatCapabilities('epub')).toEqual({
+      zoomKind: 'fontSize',
+      positionScheme: 'cfi',
+      knowsCurrentChapter: true,
+    });
+    expect(getFormatCapabilities('pdf')).toEqual({
+      zoomKind: 'scale',
+      positionScheme: 'page',
+      knowsCurrentChapter: false,
+    });
+  });
+
+  it('answers null when there is no format', () => {
+    expect(getFormatCapabilities(null)).toBeNull();
+    expect(getFormatCapabilities(undefined)).toBeNull();
   });
 });

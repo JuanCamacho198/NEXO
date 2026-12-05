@@ -5,7 +5,7 @@
  */
 import { parseSpineIndex } from '$lib/shared/sync/LocatorCodec';
 import { pdfPageOfBookmark } from '$lib/shared/sync/bookmarkLocation';
-import type { BookFormat } from '$lib/shared/books/bookFormat';
+import { getFormatCapabilities, type BookFormat } from '$lib/shared/books/bookFormat';
 
 export type BookmarkLike = {
   id: string;
@@ -59,7 +59,7 @@ export function bookmarkLocator(
 }
 
 const sortKey = (bookmark: BookmarkLike, format: ReaderFormat): number => {
-  if (format === 'pdf') return bookmarkPdfPage(bookmark);
+  if (getFormatCapabilities(format).positionScheme === 'page') return bookmarkPdfPage(bookmark);
   const progression = totalProgressionOf(bookmark);
   if (progression !== null) return progression;
   const spine = parseSpineIndex(bookmark.cfiLocation);

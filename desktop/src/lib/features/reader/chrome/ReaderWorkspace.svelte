@@ -56,6 +56,7 @@
   import PageBookmarkRibbon from './PageBookmarkRibbon.svelte';
   import { createBookmarkHere } from './useBookmarkHere.svelte';
   import { createViewerSelection, type ViewerSelection } from '../viewer-shared/Viewer';
+  import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
   import type { SelectionData } from '../highlight/SelectionToolbar.svelte';
   import {
     closeMenu,
@@ -238,7 +239,7 @@
     // A page turn inside an EPUB chapter does not always change the emitted
     // CFI, but it always changes the page number.
     getLocationKey: () =>
-      viewer.kind === 'pdf'
+      getFormatCapabilities(viewer.kind)?.positionScheme === 'page'
         ? nav.currentPdfPage
         : `${readerState.cfiLocation}|${nav.currentEpubChapter}|${nav.headerCurrentPage}`,
     getPdfPage: () => nav.currentPdfPage,
@@ -246,7 +247,7 @@
     getEpubChapterNumber: () => nav.currentEpubChapter + 1,
     getChapterTitle: () => nav.currentChapterTitle,
     getBookPercent: () =>
-      viewer.kind === 'pdf'
+      getFormatCapabilities(viewer.kind)?.positionScheme === 'page'
         ? nav.totalPdfPages > 0
           ? (nav.currentPdfPage / nav.totalPdfPages) * 100
           : 0
@@ -512,7 +513,7 @@
   // knows its chapter from the location. A PDF outline has no reliable page
   // mapping (see `currentChapterTitle`), so it keeps the last jump.
   const currentTocId = $derived(
-    viewer.kind === 'epub'
+    getFormatCapabilities(viewer.kind)?.knowsCurrentChapter
       ? (nav.tocEntries[nav.currentEpubChapter]?.id ?? nav.tocNavigate?.id)
       : nav.tocNavigate?.id,
   );

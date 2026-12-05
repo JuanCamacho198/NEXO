@@ -13,7 +13,7 @@ import {
   resolveSelectionTarget,
   type SelectionEntry,
 } from '$lib/shared/dictionary/selectionResolution';
-import { parseBookFormat } from '$lib/shared/books/bookFormat';
+import { getFormatCapabilities, parseBookFormat } from '$lib/shared/books/bookFormat';
 
 /** The six reader-captured evidence fields, camelCase end to end. */
 export type DictionaryEvidence = {
@@ -62,8 +62,9 @@ export type DictionaryCaptureDeps = {
 };
 
 /**
- * Evidence is EPUB-only (REQ-DRE-006): a non-EPUB viewer, a null/absent quote
- * (no block ancestor, REQ-DRE-005) or a missing active book yields null, so the
+ * Evidence is EPUB-only (REQ-DRE-006): a viewer whose positions are not CFIs,
+ * a null/absent quote (no block ancestor, REQ-DRE-005) or a missing active book
+ * yields null, so the
  * caller creates or resolves an entry without a reference and writes nothing.
  *
  * Title and author are copied, never referenced, so a later metadata edit
@@ -75,7 +76,7 @@ export function buildEvidence(
   book: DictionaryCaptureBook | null | undefined,
   viewerKind: string | null | undefined,
 ): DictionaryEvidence | null {
-  if (parseBookFormat(viewerKind) !== 'epub') return null;
+  if (getFormatCapabilities(parseBookFormat(viewerKind))?.positionScheme !== 'cfi') return null;
   if (data.quote === null || data.quote === undefined) return null;
   if (!book) return null;
 

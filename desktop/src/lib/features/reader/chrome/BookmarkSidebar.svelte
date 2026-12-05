@@ -19,6 +19,7 @@
     type ReaderFormat,
   } from './bookmarkSpots';
   import type { MessageKey } from '$lib/shared/i18n';
+  import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
 
   type Props = {
     bookmarksPanel: BookmarksPanel;
@@ -45,24 +46,25 @@
     bookmarksPanel.showBookmarks = false;
   }
 
+  const pagedPosition = $derived(getFormatCapabilities(format)?.positionScheme === 'page');
+
   function rowTitle(bookmark: BookmarkItem): string {
     const own = bookmarkTitle(bookmark);
     if (own) return own;
-    return format === 'pdf'
+    return pagedPosition
       ? t('reader.bookmarkPdfPage', { page: bookmarkPdfPage(bookmark) })
       : t('reader.bookmark');
   }
 
   function rowMeta(bookmark: BookmarkItem): string {
     const percent = bookmarkPercent(bookmark);
-    const where =
-      format === 'pdf'
-        ? bookmarkTitle(bookmark)
-          ? t('reader.bookmarkPdfPage', { page: bookmarkPdfPage(bookmark) })
-          : null
-        : percent !== null
-          ? t('reader.bookmarkBookPosition', { percent })
-          : null;
+    const where = pagedPosition
+      ? bookmarkTitle(bookmark)
+        ? t('reader.bookmarkPdfPage', { page: bookmarkPdfPage(bookmark) })
+        : null
+      : percent !== null
+        ? t('reader.bookmarkBookPosition', { percent })
+        : null;
     const when =
       savedAgo(bookmark.updatedAt ?? bookmark.createdAt, $localeStore) ??
       t('reader.bookmarkJustNow');

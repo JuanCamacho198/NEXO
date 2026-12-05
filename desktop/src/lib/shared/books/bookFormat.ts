@@ -15,6 +15,37 @@ export const BOOK_FORMAT_INFO: Readonly<
   pdf: { extension: 'pdf', mimeType: 'application/pdf' },
 };
 
+/**
+ * What a format can do, asked by the reader chrome instead of "is it a PDF?",
+ * so a new format declares its behaviour here rather than in every branch.
+ */
+export type FormatCapabilities = {
+  /** `scale` zooms a fixed page (and offers fit modes); `fontSize` resizes reflowable text. */
+  readonly zoomKind: 'scale' | 'fontSize';
+  /** How a place in the book is stored: a page number, or an EPUB CFI. */
+  readonly positionScheme: 'page' | 'cfi';
+  /**
+   * Whether the reading position maps to a table-of-contents entry. A PDF
+   * outline has no reliable page-to-entry mapping, so it does not.
+   */
+  readonly knowsCurrentChapter: boolean;
+};
+
+export const BOOK_FORMAT_CAPABILITIES: Readonly<Record<BookFormat, FormatCapabilities>> = {
+  epub: { zoomKind: 'fontSize', positionScheme: 'cfi', knowsCurrentChapter: true },
+  pdf: { zoomKind: 'scale', positionScheme: 'page', knowsCurrentChapter: false },
+};
+
+export function getFormatCapabilities(format: BookFormat): FormatCapabilities;
+export function getFormatCapabilities(
+  format: BookFormat | null | undefined,
+): FormatCapabilities | null;
+export function getFormatCapabilities(
+  format: BookFormat | null | undefined,
+): FormatCapabilities | null {
+  return format ? BOOK_FORMAT_CAPABILITIES[format] : null;
+}
+
 export const BOOK_FILE_EXTENSIONS: readonly string[] = BOOK_FORMATS.map(
   (format) => BOOK_FORMAT_INFO[format].extension,
 );
