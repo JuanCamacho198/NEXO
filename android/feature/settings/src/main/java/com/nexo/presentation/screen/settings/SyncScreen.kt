@@ -41,6 +41,7 @@ fun SyncScreen(
     pendingCount: Int,
     lastSyncedAtMillis: Long?,
     discardedCount: Int = 0,
+    clockOffMinutes: Long? = null,
     onViewLogs: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -98,6 +99,20 @@ fun SyncScreen(
                 }
             }
 
+            if (clockOffMinutes != null) {
+                Text(
+                    text = stringResource(R.string.sync_clock_off_warning, clockOffMinutes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.errorContainer)
+                            .padding(14.dp),
+                )
+            }
+
             OutlinedButton(
                 onClick = {
                     if (onViewLogs != null) {
@@ -146,7 +161,7 @@ private fun SyncFact(
 @Composable
 private fun SyncScreenDarkPreview() {
     NexoTheme(darkTheme = true) {
-        SyncScreen(onBack = {}, pendingCount = 2, lastSyncedAtMillis = null, discardedCount = 3)
+        SyncScreen(onBack = {}, pendingCount = 2, lastSyncedAtMillis = null, discardedCount = 3, clockOffMinutes = 7)
     }
 }
 

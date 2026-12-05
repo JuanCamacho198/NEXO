@@ -368,6 +368,7 @@ private fun SettingsScreenContent(
                     pendingCount = syncStatus.pendingCount,
                     lastSyncedAtMillis = syncStatus.lastSyncedAtMillis,
                     discardedCount = syncStatus.discardedCount,
+                    clockOffMinutes = syncStatus.clockWarningMinutes,
                     onViewLogs = {
                         onNavigateToLogViewer()
                     },

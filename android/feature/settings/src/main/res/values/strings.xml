@@ -210,6 +210,7 @@
         <item quantity="one">%d change could not be sent and was discarded</item>
         <item quantity="other">%d changes could not be sent and were discarded</item>
     </plurals>
+    <string name="sync_clock_off_warning">Your device clock is %1$d min off; sync may keep the wrong version. Set the time automatically.</string>
     <string name="update_available_body">Version %1$s is available.</string>
     <string name="update_available_title">Update available</string>
     <string name="update_check">Check for updates</string>

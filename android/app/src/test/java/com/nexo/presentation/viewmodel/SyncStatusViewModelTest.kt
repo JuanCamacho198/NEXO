@@ -1,6 +1,7 @@
 package com.nexo.presentation.viewmodel
 
 import com.nexo.data.local.entity.SyncOutboxEntity
+import com.nexo.data.remote.supabase.ClockOffsetTracker
 import com.nexo.data.remote.supabase.InMemoryCatchUpCursorStore
 import com.nexo.data.remote.sync.InMemoryDiscardedChangesStore
 import com.nexo.domain.session.ActiveUserProvider
@@ -24,6 +25,8 @@ class SyncStatusViewModelTest {
     private val outboxDao = FakeSyncOutboxDao()
     private val cursor = InMemoryCatchUpCursorStore()
     private val discarded = InMemoryDiscardedChangesStore()
+    private var deviceNow = SERVER_MILLIS
+    private val clockOffset = ClockOffsetTracker(deviceClock = { deviceNow })
 
     private fun outboxRow(
         id: String,
@@ -51,7 +54,7 @@ class SyncStatusViewModelTest {
             discarded.increment(OTHER_USER)
             activeUser.set(USER)
 
-            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded)
+            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded, clockOffset)
             viewModel.uiState.launchIn(backgroundScope)
             advanceUntilIdle()
 
@@ -66,7 +69,7 @@ class SyncStatusViewModelTest {
         runTest {
             activeUser.set(USER)
 
-            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded)
+            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded, clockOffset)
             viewModel.uiState.launchIn(backgroundScope)
             advanceUntilIdle()
 
@@ -79,7 +82,7 @@ class SyncStatusViewModelTest {
     fun followsOutboxChangesAndRereadsTheLastPull() =
         runTest {
             activeUser.set(USER)
-            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded)
+            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded, clockOffset)
             viewModel.uiState.launchIn(backgroundScope)
             advanceUntilIdle()
 
@@ -96,16 +99,49 @@ class SyncStatusViewModelTest {
             outboxDao.insert(outboxRow("a", USER))
             cursor.set(USER, LAST_PULL)
 
-            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded)
+            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded, clockOffset)
             viewModel.uiState.launchIn(backgroundScope)
             advanceUntilIdle()
 
             assertEquals(SyncStatusUiState(), viewModel.uiState.value)
         }
 
+    @Test
+    fun clockWarningIsHiddenWhileTheOffsetIsUnknown() =
+        runTest {
+            activeUser.set(USER)
+            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded, clockOffset)
+            viewModel.uiState.launchIn(backgroundScope)
+            advanceUntilIdle()
+
+            assertNull(viewModel.uiState.value.clockOffsetMillis)
+            assertNull(viewModel.uiState.value.clockWarningMinutes)
+        }
+
+    @Test
+    fun clockWarningShowsTheMinutesOnlyPastTwoMinutes() =
+        runTest {
+            activeUser.set(USER)
+            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded, clockOffset)
+            viewModel.uiState.launchIn(backgroundScope)
+
+            deviceNow = SERVER_MILLIS + 90_000L
+            clockOffset.recordServerDate(SERVER_DATE)
+            advanceUntilIdle()
+            assertEquals(90_000L, viewModel.uiState.value.clockOffsetMillis)
+            assertNull(viewModel.uiState.value.clockWarningMinutes)
+
+            deviceNow = SERVER_MILLIS - 7 * 60_000L
+            clockOffset.recordServerDate(SERVER_DATE)
+            advanceUntilIdle()
+            assertEquals(7L, viewModel.uiState.value.clockWarningMinutes)
+        }
+
     private companion object {
         const val USER = "user-1"
         const val OTHER_USER = "user-2"
         const val LAST_PULL = 1_700_000_000_000L
+        const val SERVER_DATE = "Sat, 05 Dec 2026 14:00:00 GMT"
+        const val SERVER_MILLIS = 1_796_479_200_000L
     }
 }

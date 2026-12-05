@@ -46,6 +46,7 @@ import com.nexo.data.remote.drive.InMemoryDriveTokenStore
 import com.nexo.data.remote.drive.KtorAuthApi
 import com.nexo.data.remote.drive.driveOAuthRedirectUri
 import com.nexo.data.remote.supabase.CatchUpCursorStore
+import com.nexo.data.remote.supabase.ClockOffsetTracker
 import com.nexo.data.remote.supabase.SharedPreferencesCatchUpCursorStore
 import com.nexo.data.remote.supabase.SupabaseBookCatalogDataSource
 import com.nexo.data.remote.supabase.SupabaseBookCatalogSync
@@ -304,6 +305,10 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideSupabaseProgressDataSource(): SupabaseProgressDataSource = SupabaseProgressDataSource()
+
+    @Provides
+    @Singleton
+    fun provideClockOffsetTracker(): ClockOffsetTracker = SupabaseClientProvider.clockOffset
 
     @Provides
     @Singleton

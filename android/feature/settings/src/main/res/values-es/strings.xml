@@ -231,6 +231,7 @@
         <item quantity="one">%d cambio no se pudo enviar y se descartó</item>
         <item quantity="other">%d cambios no se pudieron enviar y se descartaron</item>
     </plurals>
+    <string name="sync_clock_off_warning">El reloj de tu dispositivo tiene un desfase de %1$d min; la sincronización podría conservar la versión equivocada. Activa la hora automática.</string>
     <string name="update_available_body">La versión %1$s está disponible.</string>
     <string name="update_available_title">Actualización disponible</string>
     <string name="update_check">Buscar actualizaciones</string>

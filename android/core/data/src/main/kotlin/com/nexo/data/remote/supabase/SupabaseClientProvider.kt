@@ -2,6 +2,7 @@ package com.nexo.data.remote.supabase
 
 import com.nexo.data.BuildConfig
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.annotations.SupabaseInternal
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
@@ -25,6 +26,9 @@ object SupabaseClientProvider {
 
     @Volatile
     private var sessionManager: SupabaseAuthSessionManager? = null
+
+    /** Device-vs-server clock offset, measured from every response this client receives. */
+    val clockOffset: ClockOffsetTracker = ClockOffsetTracker()
 
     /**
      * Installs the session store supabase-kt persists tokens through.
@@ -83,6 +87,10 @@ object SupabaseClientProvider {
             install(Postgrest)
             install(Realtime)
             install(Storage)
+            // `httpConfig` is marked internal in supabase-kt 3.5.0 but is the only hook
+            // onto the shared Ktor client; a signature change fails the build, not sync.
+            @OptIn(SupabaseInternal::class)
+            httpConfig { install(clockOffset.ktorPlugin()) }
             // Coerce `null` from the DB into each field's default instead of
             // throwing. Postgres columns are nullable while their Kotlin models
             // declare non-null types with defaults (e.g. reading_progress
