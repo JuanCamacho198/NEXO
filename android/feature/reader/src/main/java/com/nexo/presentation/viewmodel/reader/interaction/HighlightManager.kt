@@ -6,12 +6,15 @@ import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightColor
 import com.nexo.domain.model.HighlightRect
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.viewmodel.CfiMigrator
 import com.nexo.presentation.viewmodel.reader.PdfSelectionAnchor
+import com.nexo.presentation.viewmodel.reader.ReaderEngine
 import com.nexo.presentation.viewmodel.reader.ReaderSelectionState
 import com.nexo.presentation.viewmodel.reader.lifecycle.Clearable
+import com.nexo.presentation.viewmodel.reader.readerEngine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -128,7 +131,7 @@ internal class HighlightManager(
         val locatorJson = CfiMigrator.locatorToJson(locator)
         createHighlight(
             bookId = bookId,
-            cfiRange = "readium:${locator.href}",
+            cfiRange = ReadingPosition.ReadiumHref(locator.href.toString()).encode(),
             textContent = text,
             color = color,
             locatorJson = locatorJson,
@@ -180,7 +183,11 @@ internal class HighlightManager(
         } else {
             val bookId = selectedBookId ?: return
             val text = selectedText ?: return
-            val cfiRange = if (bookFormat == BookFormat.PDF) "pdfpage:$currentPdfPage" else "epubcfi(/6/${currentChapterIndex + 1})"
+            val cfiRange =
+                when (bookFormat?.readerEngine) {
+                    ReaderEngine.PDF_JS -> ReadingPosition.PdfPage(currentPdfPage)
+                    ReaderEngine.READIUM, null -> ReadingPosition.EpubCfi.ofChapter(currentChapterIndex)
+                }.encode()
             createHighlight(bookId = bookId, cfiRange = cfiRange, textContent = text, color = color)
         }
         selectionManager.dismissMenuAndClearSelection()
