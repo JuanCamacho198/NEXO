@@ -232,25 +232,58 @@ class SupabaseProgressSyncTest {
         }
 
     @Test
-    fun processOutbox_readingSession_failureIncrementsRetryAndPrunes() =
+    fun processOutbox_readingSession_rejectionIncrementsRetryAndKeepsRow() =
         runBlocking {
             fakeBookDao.upsert(createSampleBook("book-1"))
             fakeOutboxDao.insert(sessionOutboxItem("outbox-1", "sess_retry"))
 
-            coEvery { mockDataSource.upsertReadingSession(any()) } throws RuntimeException("Network error")
+            coEvery { mockDataSource.upsertReadingSession(any()) } throws RuntimeException("rejected")
 
             // Failure 1 → retryCount 1, item retained.
             sync.startProcessing()
             Thread.sleep(500)
             assertEquals(1, fakeOutboxDao.getPendingItems(TEST_USER_ID).single().retryCount)
 
-            // Failures 2-3 → retryCount 3 → pruneFailedItems(3) removes it.
+            // Failures 2-3 → retryCount 3; a third failure no longer drops the row.
             sync.startProcessing()
             Thread.sleep(500)
             sync.startProcessing()
             Thread.sleep(500)
 
-            assertEquals(0, fakeOutboxDao.getPendingItems(TEST_USER_ID).size)
+            assertEquals(3, fakeOutboxDao.getPendingItems(TEST_USER_ID).single().retryCount)
+        }
+
+    @Test
+    fun processOutbox_offlineFailure_keepsRowWithoutCounting() =
+        runBlocking {
+            fakeBookDao.upsert(createSampleBook("book-1"))
+            fakeOutboxDao.insert(sessionOutboxItem("outbox-1", "sess_offline"))
+
+            coEvery { mockDataSource.upsertReadingSession(any()) } throws java.net.UnknownHostException("offline")
+
+            repeat(4) {
+                sync.startProcessing()
+                Thread.sleep(300)
+            }
+
+            assertEquals(0, fakeOutboxDao.getPendingItems(TEST_USER_ID).single().retryCount)
+            assertEquals(0, fakeOutboxDao.incrementCalls)
+        }
+
+    @Test
+    fun processOutbox_cancelledPush_isNotRecordedAsFailure() =
+        runBlocking {
+            fakeBookDao.upsert(createSampleBook("book-1"))
+            fakeOutboxDao.insert(sessionOutboxItem("outbox-1", "sess_cancelled"))
+
+            coEvery { mockDataSource.upsertReadingSession(any()) } throws
+                kotlinx.coroutines.CancellationException("sync stopped")
+
+            sync.startProcessing()
+            Thread.sleep(500)
+
+            assertEquals(0, fakeOutboxDao.getPendingItems(TEST_USER_ID).single().retryCount)
+            assertEquals(0, fakeOutboxDao.incrementCalls)
         }
 
     @Test
@@ -657,7 +690,7 @@ class SupabaseProgressSyncTest {
                 )
             fakeOutboxDao.insert(sessionOutboxItem("outbox-strikes", "sess_strikes"))
             coEvery { mockDataSource.upsertReadingSession(any()) } throws RuntimeException("Network error")
-            // 2 real failures → retryCount 2 (not yet pruned at threshold 3)
+            // 2 real failures → retryCount 2
             gatedSync.startProcessing()
             // wait for processing with real dispatcher? In test dispatcher, upsert fails quickly
             runCurrent()

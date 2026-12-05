@@ -1,46 +1,34 @@
 package com.nexo.data.remote.sync
 
 import com.nexo.data.local.dao.SyncOutboxDao
+import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOutboxEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 /**
- * Encapsulates the outbox-process loop duplicated across
+ * Outbox persistence policy shared by
  * [com.nexo.data.remote.supabase.SupabaseProgressSync] and
- * [com.nexo.data.remote.supabase.SupabaseBookCatalogSync].
+ * [com.nexo.data.remote.supabase.SupabaseBookCatalogSync]. Mirrors desktop
+ * (`desktop/src-tauri/src/commands/outbox.rs`: `listSyncOutboxReady`, `pruneSyncOutbox`).
  *
  * Single-item contract (`commit`):
- * - [ApplyOutcome.Ok]      → `outboxDao.deleteById(item.id)` + [CommitOutcome.Acked]
- * - [ApplyOutcome.Retryable] → `outboxDao.incrementRetryCount(item.id, error)` +
- *                              [CommitOutcome.Retryable]. The CALLER decides whether
- *                              to gate (e.g. progress syncer enters gated backoff
- *                              for 401s, catalog syncer retries immediately).
- * - [ApplyOutcome.Poison] OR retryCount >= [maxRetries] AFTER increment →
- *                            `outboxDao.pruneFailedItems(maxRetries)` +
- *                            [CommitOutcome.Poison].
- *
- * Threshold check is AFTER the increment: the 3rd failure (retryCount was 2
- * before, becomes 3 after increment, >= maxRetries=3) poisons.
+ * - [ApplyOutcome.Ok] → `deleteById` + [CommitOutcome.Acked].
+ * - [ApplyOutcome.Retryable] with a [SyncFailureKind.Transient] cause (offline,
+ *   timeout, 5xx, 429) → no DAO write at all + [CommitOutcome.Retryable]. The row
+ *   waits for the next pass with its count untouched, so being offline can never
+ *   drop a change.
+ * - [ApplyOutcome.Retryable] otherwise → `incrementRetryCount` + [CommitOutcome.Retryable],
+ *   or `deleteById` + [CommitOutcome.Poison] once the row [isPoisoned].
+ * - [ApplyOutcome.Poison] → `deleteById` + [CommitOutcome.Poison] (caller-declared unrecoverable).
  *
  * NO backoff policy is enforced here — the helper returns typed outcomes and
  * leaves delay/scheduling decisions to the per-domain caller.
- *
- * `processOutboxStream` pulls pending items via the provided flow, invokes
- * [commit] for each, and emits one [CommitEvent] per item in order. Items that
- * produce [CommitOutcome.Retryable] are still emitted as [CommitEvent.Retried]
- * so consumers can update progress; [CommitOutcome.Poison] is emitted as
- * [CommitEvent.Pruned].
  */
 class OutboxCommit(
     private val outboxDao: SyncOutboxDao,
-    private val maxRetries: Int = DEFAULT_MAX_RETRIES,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    /**
-     * Run a single outbox item. The caller's [apply] returns an [ApplyOutcome]
-     * describing the remote write. The helper persists the result and returns
-     * the typed [CommitOutcome] for the caller to act on (e.g. gate on retry).
-     */
     suspend fun commit(
         item: SyncOutboxEntity,
         apply: suspend () -> ApplyOutcome,
@@ -52,30 +40,45 @@ class OutboxCommit(
             }
 
             is ApplyOutcome.Retryable -> {
-                val error = outcome.cause.message ?: outcome.cause::class.simpleName.orEmpty()
-                outboxDao.incrementRetryCount(item.id, item.userId, error)
-                // Threshold check is AFTER the increment — the 3rd failure poisons.
-                if (item.retryCount + 1 >= maxRetries) {
-                    outboxDao.pruneFailedItems(item.userId, maxRetries)
-                    CommitOutcome.Poison(outcome.cause)
-                } else {
+                if (classifySyncFailure(outcome.cause) == SyncFailureKind.Transient) {
                     CommitOutcome.Retryable(outcome.cause)
+                } else {
+                    outboxDao.incrementRetryCount(item.id, item.userId, errorText(outcome.cause))
+                    if (isPoisoned(item.copy(retryCount = item.retryCount + 1))) {
+                        outboxDao.deleteById(item.id, item.userId)
+                        CommitOutcome.Poison(outcome.cause)
+                    } else {
+                        CommitOutcome.Retryable(outcome.cause)
+                    }
                 }
             }
 
             is ApplyOutcome.Poison -> {
-                // Immediate poison: caller has decided the item is unrecoverable.
-                outboxDao.pruneFailedItems(item.userId, maxRetries)
+                outboxDao.deleteById(item.id, item.userId)
                 CommitOutcome.Poison(outcome.cause)
             }
         }
 
     /**
-     * Stream helper: pulls pending items via [items], invokes [commit] for
-     * each, and emits a [CommitEvent] per item in the order produced.
-     *
-     * Ordering is preserved (sequential processing).
+     * Start-of-pass filter, matching desktop's prune + ready read: deletes rows
+     * that [isPoisoned] and returns the rest minus rows at [SKIP_RETRIES].
      */
+    suspend fun selectPushable(items: List<SyncOutboxEntity>): List<SyncOutboxEntity> =
+        items.filter { item ->
+            if (isPoisoned(item)) {
+                outboxDao.deleteById(item.id, item.userId)
+                false
+            } else {
+                item.retryCount < SKIP_RETRIES
+            }
+        }
+
+    /** Reading sessions are never dropped, as on desktop. */
+    fun isPoisoned(item: SyncOutboxEntity): Boolean =
+        item.entityType != SyncEntityType.READING_SESSION.name &&
+            item.retryCount >= POISON_MIN_RETRIES &&
+            item.createdAtEpochMillis < clock() - POISON_MIN_AGE_MS
+
     fun processOutboxStream(
         items: Flow<List<SyncOutboxEntity>>,
         apply: suspend (SyncOutboxEntity) -> ApplyOutcome,
@@ -88,31 +91,34 @@ class OutboxCommit(
                             emit(CommitEvent.Acked(itemId = item.id))
 
                         is CommitOutcome.Retryable -> {
-                            val error =
-                                outcome.cause.message
-                                    ?: outcome.cause::class.simpleName.orEmpty()
+                            val counted = classifySyncFailure(outcome.cause) != SyncFailureKind.Transient
                             emit(
                                 CommitEvent.Retried(
                                     itemId = item.id,
-                                    retryCount = item.retryCount + 1,
-                                    error = error,
+                                    retryCount = if (counted) item.retryCount + 1 else item.retryCount,
+                                    error = errorText(outcome.cause),
                                 ),
                             )
                         }
 
-                        is CommitOutcome.Poison -> {
-                            val error =
-                                outcome.cause.message
-                                    ?: outcome.cause::class.simpleName.orEmpty()
-                            emit(CommitEvent.Pruned(itemId = item.id, error = error))
-                        }
+                        is CommitOutcome.Poison ->
+                            emit(CommitEvent.Pruned(itemId = item.id, error = errorText(outcome.cause)))
                     }
                 }
             }
         }
 
+    private fun errorText(cause: Throwable): String = cause.message ?: cause::class.simpleName.orEmpty()
+
     companion object {
-        const val DEFAULT_MAX_RETRIES: Int = 3
+        /** Desktop `pruneSyncOutbox`: `retry_count >= 10`. */
+        const val POISON_MIN_RETRIES: Int = 10
+
+        /** Desktop `pruneSyncOutbox`: `created_at < now - 7 days`. */
+        const val POISON_MIN_AGE_MS: Long = 7L * 24 * 60 * 60 * 1000
+
+        /** Desktop `listSyncOutboxReady`: `retry_count < 50`. */
+        const val SKIP_RETRIES: Int = 50
     }
 }
 

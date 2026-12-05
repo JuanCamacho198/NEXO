@@ -22,6 +22,7 @@ import com.nexo.domain.model.UserBookRow
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.decodeRecord
 import io.github.jan.supabase.storage.storage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,13 +72,13 @@ class SupabaseBookCatalogSync(
      */
     private val progressDataSource: SupabaseProgressDataSource? = null,
     /**
-     * OutboxCommit helper (sync-layer-split PR-3). When non-null, [processBookItem]
-     * delegates ack/retry/poison persistence to it via
-     * `commit(item) { applyRemoteBook() }`. Nullable so legacy callers / unit
-     * tests using direct DAO fakes continue to work without injection.
+     * OutboxCommit helper (sync-layer-split PR-3). [processBookItem] delegates
+     * ack/retry/poison persistence to it. When null, one is built over
+     * [outboxDao] so every caller gets the same policy.
      */
-    private val outboxCommit: OutboxCommit? = null,
+    outboxCommit: OutboxCommit? = null,
 ) {
+    private val outboxCommit: OutboxCommit = outboxCommit ?: OutboxCommit(outboxDao)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var processJob: Job? = null
     private var reconciliationJob: Job? = null
@@ -126,7 +127,7 @@ class SupabaseBookCatalogSync(
         _state.value = State.Running
         // Drain only this session's queue. An unscoped drain would pick up
         // another account's parked operations and push them under this user.
-        val pendingItems = outboxDao.getPendingItems(session.userId)
+        val pendingItems = outboxCommit.selectPushable(outboxDao.getPendingItems(session.userId))
         DebugLog.info(TAG, "processOutbox: ${pendingItems.size} pending items for user ${session.userId}")
 
         for (item in pendingItems) {
@@ -196,13 +197,12 @@ class SupabaseBookCatalogSync(
                     CatalogSyncStatus.recordSuccess(bookId)
                     DebugLog.success(TAG, "processBookItem: book '${row.title}' upserted to Supabase OK")
                     ApplyOutcome.Ok
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     CatalogSyncStatus.recordFailure(bookId, classifyImportFailure(e, bookId).code)
                     DebugLog.error(TAG, "processBookItem: FAILED for book $bookId (${item.operation}) — ${e.javaClass.simpleName}: ${e.message}")
                     runCatching { Log.w(TAG, "processBookItem: failed for book $bookId", e) }
-                    // Catalog preserves D4 immediate-401 retry semantics: the
-                    // caller (per-domain retry path / orchestrator) decides
-                    // backoff; the helper returns Retryable without delay.
                     ApplyOutcome.Retryable(e)
                 }
             }
@@ -237,6 +237,8 @@ class SupabaseBookCatalogSync(
                 dataSource.upsertBook(tombstone)
                 CatalogSyncStatus.recordSuccess(bookId)
                 ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 CatalogSyncStatus.recordFailure(bookId, classifyImportFailure(e, bookId).code)
                 DebugLog.error(TAG, "processBookItem: FAILED for book $bookId (${item.operation}) — ${e.javaClass.simpleName}: ${e.message}")
@@ -247,41 +249,23 @@ class SupabaseBookCatalogSync(
     }
 
     /**
-     * Adapter between [processBookItem] and [OutboxCommit].
-     *
-     * When [outboxCommit] is wired (production DI), persistence is delegated to
-     * the helper, which centralises the ack / increment / prune policy. When
-     * null (legacy callers, unit tests using direct DAO fakes), we fall back
-     * to the pre-PR-3 inline behaviour so existing SupabaseBookCatalogSyncTest
-     * assertions on `deleteById` / `incrementRetryCount` / `pruneFailedItems`
-     * continue to pass without DI churn.
+     * Adapter between [processBookItem] and [OutboxCommit], which owns the
+     * ack / count / poison policy (offline failures are never counted).
      */
     private suspend fun commitOutbox(
         item: com.nexo.data.local.entity.SyncOutboxEntity,
         apply: suspend () -> ApplyOutcome,
     ) {
-        val helper = outboxCommit
-        if (helper != null) {
-            val outcome = helper.commit(item, apply)
-            if (outcome is CommitOutcome.Poison) {
-                // Genuine, bounded error: the item exhausted its retries and was
-                // pruned. Per-attempt failures stay WARN telemetry (FIX 5); only
-                // this terminal state is error-level.
-                DebugLog.error(
-                    TAG,
-                    "sync.outboxPoisoned entityType=${item.entityType} " +
-                        "entityId=${item.entityId} error=${outcome.cause.message}",
-                )
-            }
-            return
-        }
-        when (val outcome = apply()) {
-            is ApplyOutcome.Ok -> outboxDao.deleteById(item.id, item.userId)
-            is ApplyOutcome.Retryable -> {
-                outboxDao.incrementRetryCount(item.id, item.userId, outcome.cause.message ?: "Unknown error")
-                outboxDao.pruneFailedItems(item.userId, 3)
-            }
-            is ApplyOutcome.Poison -> outboxDao.pruneFailedItems(item.userId, 3)
+        val outcome = outboxCommit.commit(item, apply)
+        if (outcome is CommitOutcome.Poison) {
+            // Genuine, bounded error: the item exhausted its retries and was
+            // pruned. Per-attempt failures stay WARN telemetry (FIX 5); only
+            // this terminal state is error-level.
+            DebugLog.error(
+                TAG,
+                "sync.outboxPoisoned entityType=${item.entityType} " +
+                    "entityId=${item.entityId} error=${outcome.cause.message}",
+            )
         }
     }
 
@@ -324,6 +308,8 @@ class SupabaseBookCatalogSync(
                     dataSource.upsertBook(row)
                     CatalogSyncStatus.recordSuccess(book.id)
                     DebugLog.success(TAG, "reconcileLocalBooks: '${book.title}' upserted OK")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     CatalogSyncStatus.recordFailure(book.id, classifyImportFailure(e, book.id).code)
                     // A single book must never crash the reconcile pass; the

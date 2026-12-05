@@ -15,6 +15,7 @@ import com.nexo.debug.DebugLog
 import com.nexo.domain.error.AppError
 import com.nexo.domain.error.ErrorCategory
 import com.nexo.domain.model.DriveFilename
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,7 +45,6 @@ class GoogleDriveSyncService(
         Result.failure(AppError(ErrorCategory.CONFIG_ERROR, "SYNC_NO_REFRESHER", "Drive token refresher not configured.", COMPONENT))
     },
     private val diagnosticError: AppError? = null,
-    private val maxRetries: Int = DEFAULT_MAX_RETRIES,
     /**
      * Process-lifetime scope for background pushes (NEXO-ANDROID-R). Injectable
      * so tests can drive a deterministic dispatcher; production uses
@@ -54,6 +54,8 @@ class GoogleDriveSyncService(
     private val pushScope: DrivePushScope = DrivePushScope(),
 ) : SyncService {
     private val state = MutableStateFlow<DriveSyncState>(if (isEnabled()) DriveSyncState.Idle else DriveSyncState.Disabled)
+
+    private val outboxPolicy = OutboxCommit(outboxDao)
 
     /**
      * Owner of the current sync session, or `""` when none is active. Set by
@@ -180,18 +182,19 @@ class GoogleDriveSyncService(
         state.value = DriveSyncState.Running
         // Drain only this session's queue: an unscoped drain would consume
         // another account's parked operations under this user.
-        val pendingItems = outboxDao.getPendingItems(session.userId)
+        val pendingItems = outboxPolicy.selectPushable(outboxDao.getPendingItems(session.userId))
         DebugLog.info(COMPONENT, "schedulePush: ${pendingItems.size} pending outbox item(s) for user ${session.userId}")
 
         for (item in pendingItems) {
             when (item.entityType) {
                 SyncEntityType.BOOK.name -> {
                     val pushResult = pushBook(item, session.userId)
-                    if (pushResult.isFailure) {
-                        val mapped = mapError(pushResult.exceptionOrNull(), defaultCode = "SYNC_BOOK_PUSH_FAILED")
+                    val failure = pushResult.exceptionOrNull()
+                    if (failure != null) {
+                        if (failure is CancellationException) throw failure
+                        val mapped = mapError(failure, defaultCode = "SYNC_BOOK_PUSH_FAILED")
                         DebugLog.error(COMPONENT, "pushBook failed for ${item.entityId}: ${mapped.code} — ${mapped.message}")
-                        outboxDao.incrementRetryCount(item.id, session.userId, mapped.message)
-                        outboxDao.pruneFailedItems(session.userId, maxRetries)
+                        outboxPolicy.commit(item) { ApplyOutcome.Retryable(failure) }
                         state.value = DriveSyncState.Error(mapped.message)
                         return Result.failure(mapped)
                     }
@@ -646,7 +649,6 @@ class GoogleDriveSyncService(
     companion object {
         const val COMPONENT = "GoogleDriveSyncService"
         const val MAX_ATTEMPTS = 3
-        const val DEFAULT_MAX_RETRIES = 3
     }
 }
 

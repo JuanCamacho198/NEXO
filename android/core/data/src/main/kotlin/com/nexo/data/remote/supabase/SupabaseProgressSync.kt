@@ -22,6 +22,7 @@ import com.nexo.data.sync.LocatorLocations
 import com.nexo.debug.DebugLog
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.decodeRecord
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,13 +60,13 @@ class SupabaseProgressSync(
     private val dataSource: SupabaseProgressDataSource = SupabaseProgressDataSource(),
     private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
     /**
-     * OutboxCommit helper (sync-layer-split PR-3). When non-null, the four
-     * `process*Item` methods delegate ack/retry/poison persistence to it via
-     * `commit(item) { applyRemote*() }`. Nullable so legacy callers (e.g. unit
-     * tests using direct DAO fakes) keep working without injection.
+     * OutboxCommit helper (sync-layer-split PR-3). The four `process*Item`
+     * methods delegate ack/retry/poison persistence to it. When null, one is
+     * built over [outboxDao] so every caller gets the same policy.
      */
-    private val outboxCommit: OutboxCommit? = null,
+    outboxCommit: OutboxCommit? = null,
 ) {
+    private val outboxCommit: OutboxCommit = outboxCommit ?: OutboxCommit(outboxDao)
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var processJob: Job? = null
     private var realtimeJob: Job? = null
@@ -205,46 +206,25 @@ class SupabaseProgressSync(
         ).apply { timeZone = TimeZone.getTimeZone("UTC") }
 
     /**
-     * Adapter between per-item processors and [OutboxCommit].
-     *
-     * When [outboxCommit] is wired (production DI), persistence is delegated to
-     * the helper, which centralises the ack / increment / prune policy and
-     * preserves the gated-backoff semantic (the helper returns the typed
-     * outcome; this syncer continues processing remaining items — backoff is
-     * handled at the outer [processOutbox] loop via [hasLiveSession] + gated
-     * retry on the next pass).
-     *
-     * When [outboxCommit] is null (legacy callers, unit tests using a direct
-     * DAO fake), we fall back to the pre-PR-3 inline behaviour: Ok → deleteById,
-     * Retryable → incrementRetryCount + pruneFailedItems(3). This keeps the
-     * existing syncer test suite untouched.
+     * Adapter between per-item processors and [OutboxCommit], which owns the
+     * ack / count / poison policy (offline failures are never counted). Backoff
+     * stays at the outer [processOutbox] loop via [hasLiveSession] + gated retry
+     * on the next pass.
      */
     private suspend fun commitOutbox(
         item: com.nexo.data.local.entity.SyncOutboxEntity,
         apply: suspend () -> ApplyOutcome,
     ) {
-        val helper = outboxCommit
-        if (helper != null) {
-            val outcome = helper.commit(item, apply)
-            if (outcome is CommitOutcome.Poison) {
-                // Genuine, bounded error: the item exhausted its retries and was
-                // pruned. Per-attempt failures stay WARN telemetry (FIX 5); only
-                // this terminal state is error-level.
-                DebugLog.error(
-                    TAG,
-                    "sync.outboxPoisoned entityType=${item.entityType} " +
-                        "entityId=${item.entityId} error=${outcome.cause.message}",
-                )
-            }
-            return
-        }
-        when (val outcome = apply()) {
-            is ApplyOutcome.Ok -> outboxDao.deleteById(item.id, item.userId)
-            is ApplyOutcome.Retryable -> {
-                outboxDao.incrementRetryCount(item.id, item.userId, outcome.cause.message ?: "Unknown error")
-                outboxDao.pruneFailedItems(item.userId, 3)
-            }
-            is ApplyOutcome.Poison -> outboxDao.pruneFailedItems(item.userId, 3)
+        val outcome = outboxCommit.commit(item, apply)
+        if (outcome is CommitOutcome.Poison) {
+            // Genuine, bounded error: the item exhausted its retries and was
+            // pruned. Per-attempt failures stay WARN telemetry (FIX 5); only
+            // this terminal state is error-level.
+            DebugLog.error(
+                TAG,
+                "sync.outboxPoisoned entityType=${item.entityType} " +
+                    "entityId=${item.entityId} error=${outcome.cause.message}",
+            )
         }
     }
 
@@ -292,12 +272,10 @@ class SupabaseProgressSync(
      * (60s) while [processJob] remains active (cancelled by [stop] on logout).
      *
      * The attempt counter is a LOCAL variable in this function and the gated
-     * path NEVER calls [SyncOutboxDao.incrementRetryCount] or
-     * [SyncOutboxDao.pruneFailedItems] — those are only invoked in per-item
-     * catch blocks on actual push exceptions. Therefore `retry_count` stays 0
-     * through any number of gated retries, and no item can be pruned before
-     * 3 recorded REAL failures (pruneFailedItems(3) threshold). Recovery
-     * drains remaining items in order without requiring app restart.
+     * path NEVER touches `retry_count` or drops a row — [OutboxCommit] only
+     * does that after an actual push attempt. Therefore `retry_count` stays 0
+     * through any number of gated retries. Recovery drains remaining items in
+     * order without requiring app restart.
      */
     private suspend fun processOutbox() {
         var gateAttempts = 0
@@ -327,7 +305,7 @@ class SupabaseProgressSync(
         activeUserId.value = authSession.userId
         // Drain only this session's queue: an unscoped drain would pick up
         // another account's parked operations and push them under this user.
-        val pendingItems = outboxDao.getPendingItems(authSession.userId)
+        val pendingItems = outboxCommit.selectPushable(outboxDao.getPendingItems(authSession.userId))
 
         // A4 - sync flush duration: timestamps around the drain loop only
         // (background path; the session-gate backoff loop above is excluded).
@@ -382,6 +360,8 @@ class SupabaseProgressSync(
             try {
                 dataSource.upsertProgress(row)
                 ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ApplyOutcome.Retryable(e)
             }
@@ -425,6 +405,8 @@ class SupabaseProgressSync(
                         )
                     dataSource.upsertBookmark(row)
                     ApplyOutcome.Ok
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     ApplyOutcome.Retryable(e)
                 }
@@ -437,6 +419,8 @@ class SupabaseProgressSync(
             try {
                 dataSource.softDeleteBookmark(bookmarkId, userId)
                 ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ApplyOutcome.Retryable(e)
             }
@@ -531,6 +515,8 @@ class SupabaseProgressSync(
                         }
                     }
                     ApplyOutcome.Ok
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     ApplyOutcome.Retryable(e)
                 }
@@ -543,6 +529,8 @@ class SupabaseProgressSync(
             try {
                 dataSource.softDeleteHighlight(entityId, userId)
                 ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ApplyOutcome.Retryable(e)
             }
@@ -837,6 +825,8 @@ class SupabaseProgressSync(
             try {
                 dataSource.upsertReadingSession(row)
                 ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ApplyOutcome.Retryable(e)
             }
