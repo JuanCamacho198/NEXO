@@ -1,0 +1,235 @@
+{
+  "about": "Canonical Readium locator codec. Android: com.nexo.data.sync.LocatorCodec. Desktop: desktop/src/lib/shared/sync/LocatorCodec.ts. input.op names the function. Locator objects omit absent fields. For JSON-producing ops, a string expected is compared verbatim and an object expected is compared after parsing (Android's org.json writes '/' as '\\/', which is the same JSON). Divergent cases record what each side returns and are skipped.",
+  "cases": [
+    {
+      "name": "normalizeHref turns Windows backslashes into slashes",
+      "input": { "op": "normalizeHref", "href": "OEBPS\\Text\\ch1.xhtml" },
+      "expected": "OEBPS/Text/ch1.xhtml"
+    },
+    {
+      "name": "normalizeHref leaves a clean href alone",
+      "input": { "op": "normalizeHref", "href": "OEBPS/ch1.xhtml" },
+      "expected": "OEBPS/ch1.xhtml"
+    },
+    {
+      "name": "parseSpineIndex reads the 1-based spine step",
+      "input": { "op": "parseSpineIndex", "cfi": "epubcfi(/6/4!/4/2/1:0)" },
+      "expected": 4
+    },
+    {
+      "name": "parseSpineIndex ignores leading zeros",
+      "input": { "op": "parseSpineIndex", "cfi": "epubcfi(/6/012!)" },
+      "expected": 12
+    },
+    {
+      "name": "parseSpineIndex rejects spine step zero",
+      "input": { "op": "parseSpineIndex", "cfi": "epubcfi(/6/0!)" },
+      "expected": null
+    },
+    {
+      "name": "parseSpineIndex rejects a CFI without the epubcfi( prefix",
+      "input": { "op": "parseSpineIndex", "cfi": "/6/4!/4/2" },
+      "expected": null
+    },
+    {
+      "name": "parseSpineIndex rejects null",
+      "input": { "op": "parseSpineIndex", "cfi": null },
+      "expected": null
+    },
+    {
+      "name": "locatorFromCfi maps the spine step to the reading order and computes progression",
+      "input": {
+        "op": "locatorFromCfi",
+        "readingOrder": ["a.xhtml", "OEBPS\\b.xhtml"],
+        "cfi": "epubcfi(/6/2!/4/2)",
+        "chapter": { "chapterChars": 200, "charOffset": 50 }
+      },
+      "expected": {
+        "href": "OEBPS/b.xhtml",
+        "type": "application/xhtml+xml",
+        "locations": { "progression": 0.25, "fragment": "epubcfi(/6/2!/4/2)" }
+      }
+    },
+    {
+      "name": "locatorFromCfi clamps an offset past the chapter end to 1",
+      "input": {
+        "op": "locatorFromCfi",
+        "readingOrder": ["a.xhtml"],
+        "cfi": "epubcfi(/6/1!)",
+        "chapter": { "chapterChars": 100, "charOffset": 150 }
+      },
+      "expected": {
+        "href": "a.xhtml",
+        "type": "application/xhtml+xml",
+        "locations": { "progression": 1, "fragment": "epubcfi(/6/1!)" }
+      }
+    },
+    {
+      "name": "locatorFromCfi omits progression for an empty chapter",
+      "input": {
+        "op": "locatorFromCfi",
+        "readingOrder": ["a.xhtml"],
+        "cfi": "epubcfi(/6/1!)",
+        "chapter": { "chapterChars": 0, "charOffset": 5 }
+      },
+      "expected": {
+        "href": "a.xhtml",
+        "type": "application/xhtml+xml",
+        "locations": { "fragment": "epubcfi(/6/1!)" }
+      }
+    },
+    {
+      "name": "locatorFromCfi returns null past the end of the reading order",
+      "input": {
+        "op": "locatorFromCfi",
+        "readingOrder": ["a.xhtml", "b.xhtml"],
+        "cfi": "epubcfi(/6/3!)",
+        "chapter": null
+      },
+      "expected": null
+    },
+    {
+      "name": "deriveLocatorForChapter matches a backslashed chapter href",
+      "input": {
+        "op": "deriveLocatorForChapter",
+        "readingOrder": ["OEBPS/ch1.xhtml"],
+        "chapterHref": "OEBPS\\ch1.xhtml"
+      },
+      "expected": {
+        "href": "OEBPS/ch1.xhtml",
+        "type": "application/xhtml+xml",
+        "locations": { "progression": 0 }
+      }
+    },
+    {
+      "name": "deriveLocatorForChapter returns null for a chapter outside the reading order",
+      "input": { "op": "deriveLocatorForChapter", "readingOrder": ["a.xhtml"], "chapterHref": "z.xhtml" },
+      "expected": null
+    },
+    {
+      "name": "locatorFromJson reads a full locator",
+      "input": {
+        "op": "locatorFromJson",
+        "json": "{\"href\":\"OEBPS/ch1.xhtml\",\"type\":\"application/xhtml+xml\",\"locations\":{\"progression\":0.37,\"fragment\":\"epubcfi(/6/2!/4/2)\"}}"
+      },
+      "expected": {
+        "href": "OEBPS/ch1.xhtml",
+        "type": "application/xhtml+xml",
+        "locations": { "progression": 0.37, "fragment": "epubcfi(/6/2!/4/2)" }
+      }
+    },
+    {
+      "name": "locatorFromJson repairs a backslashed href and fills a missing type",
+      "input": { "op": "locatorFromJson", "json": "{\"href\":\"OEBPS\\\\ch1.xhtml\"}" },
+      "expected": { "href": "OEBPS/ch1.xhtml", "type": "application/xhtml+xml", "locations": {} }
+    },
+    {
+      "name": "locatorFromJson tolerates null locations",
+      "input": { "op": "locatorFromJson", "json": "{\"href\":\"a.xhtml\",\"type\":\"text/html\",\"locations\":null}" },
+      "expected": { "href": "a.xhtml", "type": "text/html", "locations": {} }
+    },
+    {
+      "name": "locatorFromJson rejects a locator without href",
+      "input": { "op": "locatorFromJson", "json": "{\"type\":\"application/xhtml+xml\"}" },
+      "expected": null
+    },
+    {
+      "name": "locatorFromJson rejects text that is not JSON",
+      "input": { "op": "locatorFromJson", "json": "not json" },
+      "expected": null
+    },
+    {
+      "name": "normalizeLocatorJson returns a clean locator untouched",
+      "input": { "op": "normalizeLocatorJson", "json": "{\"href\":\"a.xhtml\",\"type\":\"application/xhtml+xml\"}" },
+      "expected": "{\"href\":\"a.xhtml\",\"type\":\"application/xhtml+xml\"}"
+    },
+    {
+      "name": "normalizeLocatorJson rewrites a backslashed href and keeps other fields",
+      "input": {
+        "op": "normalizeLocatorJson",
+        "json": "{\"href\":\"OEBPS\\\\ch1.xhtml\",\"type\":\"application/xhtml+xml\",\"locations\":{\"progression\":0.5}}"
+      },
+      "expected": {
+        "href": "OEBPS/ch1.xhtml",
+        "type": "application/xhtml+xml",
+        "locations": { "progression": 0.5 }
+      }
+    },
+    {
+      "name": "normalizeLocatorJson repairs only the href of unparseable text",
+      "input": { "op": "normalizeLocatorJson", "json": "{\"href\":\"OEBPS\\ch1.xhtml\",\"type\":" },
+      "expected": "{\"href\":\"OEBPS/ch1.xhtml\",\"type\":"
+    },
+    {
+      "name": "locatorToJson writes the canonical shape with a repaired href",
+      "input": {
+        "op": "locatorToJson",
+        "locator": {
+          "href": "OEBPS\\ch1.xhtml",
+          "type": "application/xhtml+xml",
+          "locations": { "progression": 0.5, "fragment": "epubcfi(/6/2!)" }
+        }
+      },
+      "expected": {
+        "href": "OEBPS/ch1.xhtml",
+        "type": "application/xhtml+xml",
+        "locations": { "progression": 0.5, "fragment": "epubcfi(/6/2!)" }
+      }
+    },
+    {
+      "name": "charOffsetToProgression clamps a negative offset to 0",
+      "input": { "op": "charOffsetToProgression", "charOffset": -5, "chapterChars": 100 },
+      "expected": 0
+    },
+    {
+      "name": "charOffsetToProgression has no answer for an empty chapter",
+      "input": { "op": "charOffsetToProgression", "charOffset": 0, "chapterChars": 0 },
+      "expected": null
+    },
+    {
+      "name": "normalizeHref collapses a doubled slash",
+      "divergent": true,
+      "input": { "op": "normalizeHref", "href": "OEBPS//ch1.xhtml" },
+      "android": "OEBPS/ch1.xhtml",
+      "desktop": "OEBPS//ch1.xhtml"
+    },
+    {
+      "name": "locatorFromJson repairs a doubled slash in the media type",
+      "divergent": true,
+      "input": {
+        "op": "locatorFromJson",
+        "json": "{\"href\":\"OEBPS/ch1.xhtml\",\"type\":\"application//xhtml+xml\"}"
+      },
+      "android": { "href": "OEBPS/ch1.xhtml", "type": "application/xhtml+xml", "locations": {} },
+      "desktop": { "href": "OEBPS/ch1.xhtml", "type": "application//xhtml+xml", "locations": {} }
+    },
+    {
+      "name": "locatorFromJson keeps an empty fragment",
+      "divergent": true,
+      "input": { "op": "locatorFromJson", "json": "{\"href\":\"a.xhtml\",\"locations\":{\"fragment\":\"\"}}" },
+      "android": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": {} },
+      "desktop": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": { "fragment": "" } }
+    },
+    {
+      "name": "locatorFromJson reads a progression written as a string",
+      "divergent": true,
+      "input": { "op": "locatorFromJson", "json": "{\"href\":\"a.xhtml\",\"locations\":{\"progression\":\"0.5\"}}" },
+      "android": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": { "progression": 0.5 } },
+      "desktop": { "href": "a.xhtml", "type": "application/xhtml+xml", "locations": {} }
+    },
+    {
+      "name": "locatorFromJson accepts a numeric href",
+      "divergent": true,
+      "input": { "op": "locatorFromJson", "json": "{\"href\":5}" },
+      "android": { "href": "5", "type": "application/xhtml+xml", "locations": {} },
+      "desktop": null
+    },
+    {
+      "name": "parseSpineIndex on a spine step beyond 32-bit range",
+      "divergent": true,
+      "input": { "op": "parseSpineIndex", "cfi": "epubcfi(/6/99999999999!)" },
+      "android": null,
+      "desktop": 99999999999
+    }
+  ]
+}

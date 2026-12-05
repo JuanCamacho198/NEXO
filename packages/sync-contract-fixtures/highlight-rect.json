@@ -1,0 +1,107 @@
+{
+  "about": "PDF highlight rect_json payload, from what was stored or pulled to what is stored again. Android: HighlightRectCodec.jsonToStored (jsonb object) / storedToJson (string). Desktop: rectJsonToText in highlightRectPayload.ts. input.value is the stored TEXT (a string), the pulled jsonb (an object), or null. expected is the payload after parsing, or null for 'no geometry'.",
+  "cases": [
+    {
+      "name": "null carries no geometry",
+      "input": { "value": null },
+      "expected": null
+    },
+    {
+      "name": "blank text carries no geometry",
+      "input": { "value": "   " },
+      "expected": null
+    },
+    {
+      "name": "text that is not JSON carries no geometry",
+      "input": { "value": "not json" },
+      "expected": null
+    },
+    {
+      "name": "a JSON array is not an envelope",
+      "input": { "value": "[{\"left\":1,\"top\":2,\"width\":3,\"height\":4}]" },
+      "expected": null
+    },
+    {
+      "name": "an envelope with no rects carries no geometry",
+      "input": { "value": "{\"v\":1,\"rects\":[]}" },
+      "expected": null
+    },
+    {
+      "name": "an envelope without a rects key carries no geometry",
+      "input": { "value": "{\"v\":1}" },
+      "expected": null
+    },
+    {
+      "name": "rects that are not a list carry no geometry",
+      "input": { "value": "{\"v\":1,\"rects\":{\"left\":1}}" },
+      "expected": null
+    },
+    {
+      "name": "a well-formed envelope survives",
+      "input": { "value": "{\"v\":1,\"rects\":[{\"left\":12.5,\"top\":40,\"width\":210.75,\"height\":14}]}" },
+      "expected": { "v": 1, "rects": [{ "left": 12.5, "top": 40, "width": 210.75, "height": 14 }] }
+    },
+    {
+      "name": "surrounding whitespace is ignored",
+      "input": { "value": "  {\"v\":1,\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4}]}\n" },
+      "expected": { "v": 1, "rects": [{ "left": 1, "top": 2, "width": 3, "height": 4 }] }
+    },
+    {
+      "name": "a missing version reads as version 1",
+      "input": { "value": "{\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4}]}" },
+      "expected": { "v": 1, "rects": [{ "left": 1, "top": 2, "width": 3, "height": 4 }] }
+    },
+    {
+      "name": "unknown top-level keys are dropped",
+      "input": { "value": "{\"v\":1,\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4}],\"color\":\"yellow\"}" },
+      "expected": { "v": 1, "rects": [{ "left": 1, "top": 2, "width": 3, "height": 4 }] }
+    },
+    {
+      "name": "a pulled jsonb object is accepted as is",
+      "input": { "value": { "v": 1, "rects": [{ "left": 0.5, "top": 1.25, "width": 100, "height": 12 }] } },
+      "expected": { "v": 1, "rects": [{ "left": 0.5, "top": 1.25, "width": 100, "height": 12 }] }
+    },
+    {
+      "name": "a newer schema version is preserved",
+      "divergent": true,
+      "input": { "value": "{\"v\":2,\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4}]}" },
+      "android": { "v": 1, "rects": [{ "left": 1, "top": 2, "width": 3, "height": 4 }] },
+      "desktop": { "v": 2, "rects": [{ "left": 1, "top": 2, "width": 3, "height": 4 }] }
+    },
+    {
+      "name": "numbers are rounded to 2 decimals",
+      "divergent": true,
+      "input": { "value": "{\"v\":1,\"rects\":[{\"left\":12.3456,\"top\":2,\"width\":3,\"height\":4}]}" },
+      "android": { "v": 1, "rects": [{ "left": 12.35, "top": 2, "width": 3, "height": 4 }] },
+      "desktop": { "v": 1, "rects": [{ "left": 12.3456, "top": 2, "width": 3, "height": 4 }] }
+    },
+    {
+      "name": "unknown keys inside a rect are dropped",
+      "divergent": true,
+      "input": { "value": "{\"v\":1,\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4,\"page\":7}]}" },
+      "android": { "v": 1, "rects": [{ "left": 1, "top": 2, "width": 3, "height": 4 }] },
+      "desktop": { "v": 1, "rects": [{ "left": 1, "top": 2, "width": 3, "height": 4, "page": 7 }] }
+    },
+    {
+      "name": "a malformed rect next to a good one is dropped",
+      "divergent": true,
+      "input": { "value": "{\"v\":1,\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4},{\"left\":1}]}" },
+      "android": { "v": 1, "rects": [{ "left": 1, "top": 2, "width": 3, "height": 4 }] },
+      "desktop": { "v": 1, "rects": [{ "left": 1, "top": 2, "width": 3, "height": 4 }, { "left": 1 }] }
+    },
+    {
+      "name": "rects that are all malformed carry no geometry",
+      "divergent": true,
+      "input": { "value": "{\"v\":1,\"rects\":[null]}" },
+      "android": null,
+      "desktop": { "v": 1, "rects": [null] }
+    },
+    {
+      "name": "numbers written as strings are read as numbers",
+      "divergent": true,
+      "input": { "value": "{\"v\":1,\"rects\":[{\"left\":\"1.5\",\"top\":2,\"width\":3,\"height\":4}]}" },
+      "android": { "v": 1, "rects": [{ "left": 1.5, "top": 2, "width": 3, "height": 4 }] },
+      "desktop": { "v": 1, "rects": [{ "left": "1.5", "top": 2, "width": 3, "height": 4 }] }
+    }
+  ]
+}

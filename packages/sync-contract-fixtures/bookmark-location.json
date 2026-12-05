@@ -1,0 +1,95 @@
+{
+  "about": "PDF bookmark location `pdfpage:N` (N is the 0-based page). op 'read': which 1-based page a stored location names, or null when it names no PDF page. Android: BookmarkSpots.spotOf(bookmark).pdfPage + 1 (ReaderBookmarkSpots.kt). Desktop: pdfPageOfBookmark (bookmarkLocation.ts). op 'write': the location stored for a 1-based page. Android: \"pdfpage:$currentPdfPage\" with the 0-based page (BookmarkManager.kt). Desktop: pdfBookmarkLocation.",
+  "cases": [
+    {
+      "name": "first page is stored as pdfpage:0",
+      "input": { "op": "read", "location": "pdfpage:0" },
+      "expected": 1
+    },
+    {
+      "name": "page 42 is stored as pdfpage:41",
+      "input": { "op": "read", "location": "pdfpage:41" },
+      "expected": 42
+    },
+    {
+      "name": "leading zeros are ignored",
+      "input": { "op": "read", "location": "pdfpage:007" },
+      "expected": 8
+    },
+    {
+      "name": "a missing page number names no page",
+      "input": { "op": "read", "location": "pdfpage:" },
+      "expected": null
+    },
+    {
+      "name": "a non-numeric page names no page",
+      "input": { "op": "read", "location": "pdfpage:abc" },
+      "expected": null
+    },
+    {
+      "name": "trailing whitespace names no page",
+      "input": { "op": "read", "location": "pdfpage:3 " },
+      "expected": null
+    },
+    {
+      "name": "the prefix is case-sensitive",
+      "input": { "op": "read", "location": "PDFPAGE:3" },
+      "expected": null
+    },
+    {
+      "name": "an EPUB CFI names no PDF page",
+      "input": { "op": "read", "location": "epubcfi(/6/4!/4/2/1:0)" },
+      "expected": null
+    },
+    {
+      "name": "an empty location names no page",
+      "input": { "op": "read", "location": "" },
+      "expected": null
+    },
+    {
+      "name": "page 1 is written as pdfpage:0",
+      "input": { "op": "write", "page": 1 },
+      "expected": "pdfpage:0"
+    },
+    {
+      "name": "page 42 is written as pdfpage:41",
+      "input": { "op": "write", "page": 42 },
+      "expected": "pdfpage:41"
+    },
+    {
+      "name": "the legacy desktop form page:N",
+      "divergent": true,
+      "input": { "op": "read", "location": "page:5" },
+      "android": null,
+      "desktop": 5
+    },
+    {
+      "name": "a negative page index",
+      "divergent": true,
+      "input": { "op": "read", "location": "pdfpage:-1" },
+      "android": 0,
+      "desktop": null
+    },
+    {
+      "name": "a page index with a plus sign",
+      "divergent": true,
+      "input": { "op": "read", "location": "pdfpage:+3" },
+      "android": 4,
+      "desktop": null
+    },
+    {
+      "name": "a page index beyond 32-bit range",
+      "divergent": true,
+      "input": { "op": "read", "location": "pdfpage:99999999999" },
+      "android": null,
+      "desktop": 100000000000
+    },
+    {
+      "name": "writing page 0 (before the first page)",
+      "divergent": true,
+      "input": { "op": "write", "page": 0 },
+      "android": "pdfpage:-1",
+      "desktop": "pdfpage:0"
+    }
+  ]
+}
