@@ -18,7 +18,7 @@ type Health = {
   realtimeStatus: string;
 } | null;
 
-const { syncHealthMock, authMock, driveMock, syncMetadataMock } = vi.hoisted(() => ({
+const { syncHealthMock, authMock, driveMock, syncMetadataMock, flushThenCatchUpMock } = vi.hoisted(() => ({
   syncHealthMock: {
     health: null as Health,
     scopes: {} as Record<string, boolean>,
@@ -37,11 +37,12 @@ const { syncHealthMock, authMock, driveMock, syncMetadataMock } = vi.hoisted(() 
     lastError: null as string | null,
   },
   syncMetadataMock: vi.fn(),
+  flushThenCatchUpMock: vi.fn(),
 }));
 
 vi.mock('$lib/shared/stores/SyncHealthState.svelte', () => ({ syncHealthState: syncHealthMock }));
 vi.mock('$lib/shared/services/SyncService', () => ({
-  SyncService: { syncMetadata: syncMetadataMock },
+  SyncService: { syncMetadata: syncMetadataMock, flushThenCatchUp: flushThenCatchUpMock },
 }));
 vi.mock('$lib/shared/stores/AuthState.svelte', () => ({ authState: authMock }));
 vi.mock('$lib/shared/stores/driveState.svelte', () => ({ driveState: driveMock }));
@@ -61,7 +62,11 @@ const dictionary: Record<string, string> = {
   'sync.status.failed': 'No se pudo sincronizar',
   'sync.status.pending': 'Falta subir algo',
   'sync.status.upToDate': 'Todo al día',
-  'sync.status.upToDateAt': 'Todo al día · {{when}}',
+  'sync.lastSynced.label': 'Última sincronización',
+  'sync.lastSynced.never': 'Nunca',
+  'sync.pending.label': 'Pendientes de enviar',
+  'sync.pending.one': '{{count}} cambio',
+  'sync.pending.other': '{{count}} cambios',
   'sync.relative.now': 'ahora mismo',
   'sync.relative.minutes': 'hace {{count}} min',
   'sync.relative.hours': 'hace {{count}} h',
@@ -82,11 +87,8 @@ const dictionary: Record<string, string> = {
   'sync.scope.catalog': 'Catálogo',
   'sync.scope.dictionary': 'Diccionario',
   'sync.raw.title': 'Detalles técnicos',
-  'sync.raw.lastSync': 'Última sincronización',
-  'sync.raw.pending': 'Elementos pendientes',
   'sync.raw.realtime': 'Conexión en tiempo real',
   'sync.raw.lastError': 'Último error',
-  'sync.raw.never': 'Nunca',
   'sync.raw.none': 'Ninguno',
   'settings.sync.drive.title': 'Google Drive',
   'settings.sync.drive.description': 'Copia de seguridad en la nube.',
@@ -133,15 +135,60 @@ describe('SyncView simplification', () => {
       dictionary: false,
     };
     syncMetadataMock.mockResolvedValue(undefined);
+    flushThenCatchUpMock.mockResolvedValue(undefined);
   });
 
-  it('shows one up-to-date status line with the relative time', () => {
+  it('shows one up-to-date status line', () => {
     renderView();
 
     const status = screen.getByTestId('sync-status');
-    expect(status).toHaveTextContent('Todo al día · ahora mismo');
+    expect(status).toHaveTextContent('Todo al día');
     expect(status).toHaveAttribute('aria-live', 'polite');
     expect(status).toHaveAttribute('role', 'status');
+  });
+
+  it('says when the last download from the server finished, relative to now', () => {
+    renderView({
+      health: {
+        lastSyncAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+        pendingCount: 0,
+        lastError: null,
+        realtimeStatus: 'connected',
+      },
+    });
+
+    expect(screen.getByTestId('sync-last-synced')).toHaveTextContent('hace 5 min');
+    expect(screen.getByText('Última sincronización')).toBeInTheDocument();
+  });
+
+  it('says never when this account has not completed a download', () => {
+    renderView({
+      health: { lastSyncAt: null, pendingCount: 0, lastError: null, realtimeStatus: 'connected' },
+    });
+
+    expect(screen.getByTestId('sync-last-synced')).toHaveTextContent('Nunca');
+  });
+
+  it('shows the real count of changes waiting to be sent', () => {
+    renderView({
+      health: { lastSyncAt: null, pendingCount: 3, lastError: null, realtimeStatus: 'connected' },
+    });
+    expect(screen.getByTestId('sync-pending')).toHaveTextContent('3 cambios');
+  });
+
+  it('uses the singular for one waiting change', () => {
+    renderView({
+      health: { lastSyncAt: null, pendingCount: 1, lastError: null, realtimeStatus: 'connected' },
+    });
+    expect(screen.getByTestId('sync-pending')).toHaveTextContent('1 cambio');
+    expect(screen.getByTestId('sync-pending')).not.toHaveTextContent('cambios');
+  });
+
+  it('manual sync also pushes and pulls, so the last-synced time is earned', async () => {
+    renderView();
+    await fireEvent.click(screen.getByRole('button', { name: 'Sincronizar ahora' }));
+    await waitFor(() => expect(flushThenCatchUpMock).toHaveBeenCalledTimes(1));
+    expect(syncHealthMock.refresh).toHaveBeenCalled();
   });
 
   it('shows the pending status line when items are waiting', () => {
@@ -219,6 +266,7 @@ describe('SyncView simplification', () => {
     renderView();
 
     expect(screen.getByTestId('sync-status')).toHaveTextContent('Sin sesión');
+    expect(screen.queryByTestId('sync-last-synced')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sincronizar ahora' })).toBeDisabled();
   });
 

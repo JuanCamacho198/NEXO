@@ -40,7 +40,7 @@ import {
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
 import { SyncOutboxService, defaultSyncOutboxSessionGate } from '../outbox/SyncOutboxService';
 import { SyncOutboxDao } from '../outbox/SyncOutboxDao';
-import { readerSyncState } from '$lib/shared/stores/ReaderSyncState.svelte';
+import { readerSyncState, readLastPull } from '$lib/shared/stores/ReaderSyncState.svelte';
 import type { SyncHealth, RealtimeStatus } from '$lib/shared/types/book';
 import type { TagDto } from '$lib/shared/types';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
@@ -385,7 +385,6 @@ export class SyncService {
   private static autoSyncInterval: ReturnType<typeof setInterval> | null = null;
   private static focusHandler: (() => void) | null = null;
   private static onlineHandler: (() => void) | null = null;
-  private static lastSyncAt: string | null = null;
   private static lastError: string | null = null;
   private static retryAttempt = 0;
   private static retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -446,7 +445,7 @@ export class SyncService {
    * Pushes local changes before pulling remote ones, so a pulled row never
    * lands on top of a newer local edit still waiting in the outbox.
    */
-  private static async flushThenCatchUp(): Promise<void> {
+  static async flushThenCatchUp(): Promise<void> {
     await this.flushWithGate();
     await readerSyncState.catchUp();
   }
@@ -480,7 +479,6 @@ export class SyncService {
       // Prefer outboxService flush (handles per-row handler + breaker)
       // but gated flush already checks hasLiveSession; on success update health
       await this.outboxService?.flush();
-      this.lastSyncAt = new Date().toISOString();
       this.lastError = null;
       this.retryAttempt = 0;
       if (this.retryTimer) {
@@ -513,9 +511,9 @@ export class SyncService {
     const pendingUserId = authState.userId;
     try {
       // Pending count is this owner's queue: counting another account's rows
-      // would report a sync backlog the user cannot act on.
-      const rows = pendingUserId ? await this.healthDao.listReady(pendingUserId) : [];
-      pendingCount = rows.length;
+      // would report a sync backlog the user cannot act on. Rows waiting out a
+      // retry backoff count too; they are still unsent.
+      pendingCount = pendingUserId ? await this.healthDao.countPending(pendingUserId) : 0;
     } catch {
       pendingCount = 0;
     }
@@ -554,27 +552,19 @@ export class SyncService {
             if (rank[st] > rank[worst]) worst = st;
           }
           realtimeStatus = worst;
-        } else {
-          realtimeStatus = hasLiveSession() ? 'connecting' : 'closed';
         }
-      } else if (uid) {
-        realtimeStatus = hasLiveSession() ? 'connecting' : 'closed';
       }
     } catch {
       realtimeStatus = 'closed';
     }
 
-    const nextRetryAt = this.retryTimer
-      ? new Date(Date.now() + 1000 * Math.pow(2, this.retryAttempt)).toISOString()
-      : null;
-
     return {
-      lastSyncAt: this.lastSyncAt,
+      // The last complete download from the server for this account.
+      lastSyncAt: pendingUserId ? readLastPull(pendingUserId) : null,
       pendingCount,
       lastError: this.lastError,
       realtimeStatus,
       outboxDepth: pendingCount,
-      nextRetryAt,
       realtime: realtimeMap,
     };
   }

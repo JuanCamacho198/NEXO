@@ -164,6 +164,35 @@ pub fn listSyncOutboxReady(
     list_sync_outbox_ready_for_user(conn, &user_id)
 }
 
+/// Every row this owner still has to send, including rows waiting out a retry
+/// backoff: the ready list alone reads zero right after a failed push.
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub fn countSyncOutboxPending(
+    state: State<'_, AppState>,
+    user_id: String,
+) -> Result<i64, CommandError> {
+    if user_id.trim().is_empty() {
+        return Err(CommandError::from(AppError::InvalidInput(
+            "userId must be a non-empty string".to_string(),
+        )));
+    }
+    let repository = lock_repository(&state)?;
+    count_sync_outbox_pending_for_user(repository.connection(), &user_id)
+}
+
+fn count_sync_outbox_pending_for_user(
+    conn: &rusqlite::Connection,
+    user_id: &str,
+) -> Result<i64, CommandError> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM sync_outbox WHERE user_id = ?1",
+        rusqlite::params![user_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| CommandError::from(AppError::Database(e)))
+}
+
 /// Ready-row read for one owner. Extracted from the command so the owner filter
 /// is testable without a Tauri `State`.
 fn list_sync_outbox_ready_for_user(
@@ -576,6 +605,47 @@ mod outbox_tests {
         assert_eq!(ready_ids_for(&conn, "user-a"), vec![a_id.clone()]);
         assert_eq!(ready_ids_for(&conn, "user-b"), vec![b_id]);
         assert_eq!(count_rows(&conn), 2, "a scoped read must never delete another owner's row");
+    }
+
+    /// A row waiting out its retry backoff is still unsent: the pending count
+    /// includes it, while the ready list does not.
+    #[test]
+    fn pending_count_includes_backed_off_rows_and_is_per_owner() {
+        let conn = outbox_connection();
+        let a_id = add_coalesced_sync_outbox_item_internal(
+            &conn,
+            "READING_PROGRESS",
+            "book-1",
+            "UPSERT",
+            &progress_payload("user-a", "book-1", "2026-08-07T10:00:00Z"),
+        )
+        .unwrap();
+        add_coalesced_sync_outbox_item_internal(
+            &conn,
+            "READING_PROGRESS",
+            "book-2",
+            "UPSERT",
+            &progress_payload("user-a", "book-2", "2026-08-07T10:00:00Z"),
+        )
+        .unwrap();
+        add_coalesced_sync_outbox_item_internal(
+            &conn,
+            "READING_PROGRESS",
+            "book-3",
+            "UPSERT",
+            &progress_payload("user-b", "book-3", "2026-08-07T10:00:00Z"),
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE sync_outbox SET retry_count = 3, next_retry_at = '2999-01-01T00:00:00Z' WHERE id = ?1",
+            [&a_id],
+        )
+        .unwrap();
+
+        assert_eq!(ready_ids_for(&conn, "user-a").len(), 1);
+        assert_eq!(count_sync_outbox_pending_for_user(&conn, "user-a").unwrap(), 2);
+        assert_eq!(count_sync_outbox_pending_for_user(&conn, "user-b").unwrap(), 1);
+        assert_eq!(count_sync_outbox_pending_for_user(&conn, "user-c").unwrap(), 0);
     }
 
     /// Ownerless rows are skipped, not drained, and not dropped: the drain stays

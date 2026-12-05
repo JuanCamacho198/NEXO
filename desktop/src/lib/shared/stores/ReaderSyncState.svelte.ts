@@ -33,7 +33,7 @@ export function lastPullKey(userId: string): string {
   return `sync.lastPull.${userId}`;
 }
 
-function readLastPull(userId: string): string | null {
+export function readLastPull(userId: string): string | null {
   try {
     return localStorage.getItem(lastPullKey(userId));
   } catch {

@@ -114,6 +114,11 @@ export class SyncOutboxDao {
     }));
   }
 
+  /** Every unsent row owned by `userId`, including rows waiting out a backoff. */
+  async countPending(userId: string): Promise<number> {
+    return invoke<number>('countSyncOutboxPending', { userId });
+  }
+
   /**
    * Mark an item as failed: increments retry_count, sets last_error,
    * and calculates next_retry_at with exponential backoff.
