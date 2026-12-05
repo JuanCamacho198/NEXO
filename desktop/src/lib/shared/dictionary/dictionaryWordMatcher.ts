@@ -1,4 +1,4 @@
-export const MAX_DICTIONARY_MARKS = 300;
+export const MAX_DICTIONARY_MARKS = 2000;
 
 const REGEX_SPECIALS = /[\\^$.*+?()[\]{}|]/g;
 
