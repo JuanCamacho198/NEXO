@@ -62,11 +62,13 @@ function makeClient() {
     from,
     gt,
     statusCallbacks,
+    channel,
   };
 }
 
 function makeViewerPort() {
   return {
+    getProgress: vi.fn().mockResolvedValue(null),
     upsertProgress: vi.fn().mockResolvedValue(undefined),
     saveBookmark: vi.fn().mockResolvedValue(undefined),
     deleteBookmark: vi.fn().mockResolvedValue(undefined),
@@ -322,5 +324,77 @@ describe('catch-up pull', () => {
     status('CHANNEL_ERROR');
     status('SUBSCRIBED');
     await vi.waitFor(() => expect(client.from).toHaveBeenCalledTimes(4));
+  });
+});
+
+describe('remote progress against newer local progress', () => {
+  const LOCAL_AT = '2026-12-04T09:30:00.000Z';
+
+  function remoteRow(updatedAt: string) {
+    return {
+      id: 'p-remote',
+      user_id: 'u1',
+      book_id: 'book-1',
+      cfi_location: 'cfi-remote',
+      percentage: 0.2,
+      updated_at: updatedAt,
+    };
+  }
+
+  function stateWithLocalProgress() {
+    const viewerPort = makeViewerPort();
+    viewerPort.getProgress.mockResolvedValue({
+      id: 'p-local',
+      bookId: 'book-1',
+      cfiLocation: 'cfi-local',
+      percentage: 0.6,
+      updatedAt: LOCAL_AT,
+    });
+    return makeState(viewerPort);
+  }
+
+  async function pull(updatedAt: string) {
+    tables.reading_progress = { data: [remoteRow(updatedAt)], error: null };
+    const { state, viewerPort } = stateWithLocalProgress();
+    await state.catchUp();
+    return viewerPort;
+  }
+
+  async function deliverRealtime(updatedAt: string) {
+    const { state, viewerPort } = stateWithLocalProgress();
+    state.subscribeToRemoteProgress();
+    const onChange = client.channel.on.mock.calls[0]![2] as (payload: {
+      new: Record<string, unknown>;
+    }) => void;
+    onChange({ new: remoteRow(updatedAt) });
+    await vi.waitFor(() => expect(viewerPort.getProgress).toHaveBeenCalledWith('book-1'));
+    await Promise.resolve();
+    return viewerPort;
+  }
+
+  it.each([
+    ['catch-up', pull],
+    ['realtime', deliverRealtime],
+  ])('%s: an older remote does not overwrite local', async (_path, deliver) => {
+    const viewerPort = await deliver('2026-12-04T09:00:00.000Z');
+    expect(viewerPort.upsertProgress).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['catch-up', pull],
+    ['realtime', deliverRealtime],
+  ])('%s: a newer remote overwrites local', async (_path, deliver) => {
+    const viewerPort = await deliver('2026-12-04T09:45:00.000Z');
+    expect(viewerPort.upsertProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ bookId: 'book-1', cfiLocation: 'cfi-remote' }),
+    );
+  });
+
+  it.each([
+    ['catch-up', pull],
+    ['realtime', deliverRealtime],
+  ])('%s: an equal timestamp keeps local', async (_path, deliver) => {
+    const viewerPort = await deliver(LOCAL_AT);
+    expect(viewerPort.upsertProgress).not.toHaveBeenCalled();
   });
 });

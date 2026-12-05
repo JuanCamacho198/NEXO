@@ -24,6 +24,14 @@ import type {
 } from '$lib/shared/sync/SupabaseProgressSync';
 import { logger } from '$lib/shared/logger/Logger';
 import { localBookmarkFromRemote } from '$lib/shared/sync/bookmarkLocation';
+import { LastWriteWinsResolver } from '$lib/shared/sync/LastWriteWinsResolver';
+import type { VersionedSyncRecord } from '$lib/shared/services/storage/StorageProvider';
+
+const progressResolver = new LastWriteWinsResolver<VersionedSyncRecord>();
+
+function progressRecord(bookId: string, updatedAtEpochMillis: number): VersionedSyncRecord {
+  return { recordId: bookId, updatedAtEpochMillis, deletedAtEpochMillis: null };
+}
 
 /** Tolerates clock skew between this device, the phone and the server. */
 export const CATCH_UP_OVERLAP_MS = 2 * 60 * 1000;
@@ -259,12 +267,18 @@ export class ReaderSyncState {
 
   // ─── Remote apply (shared by realtime and catch-up) ───
 
-  private applyRemoteProgressChange(payload: SupabaseProgressRow): Promise<void> {
+  private async applyRemoteProgressChange(payload: SupabaseProgressRow): Promise<void> {
     const { bookId, cfiLocation, percentage, updatedAt } = payload;
     const key = `progress:${bookId}`;
     const previous = this.appliedRemote.get(key);
-    if (previous && Date.parse(updatedAt) <= Date.parse(previous)) return Promise.resolve();
+    if (previous && Date.parse(updatedAt) <= Date.parse(previous)) return;
     this.appliedRemote.set(key, updatedAt);
+    // A position read here but not pushed yet (offline, or a reconnect that
+    // pulls before it flushes) must not be replaced by an older one.
+    if (!(await this.remoteProgressWins(bookId, updatedAt))) {
+      logger.debug('[sync] remote progress older than local; kept local', { bookId }, 'sync');
+      return;
+    }
     const progressInput: ReadingProgressDto = {
       id: payload.id ?? crypto.randomUUID(),
       bookId: bookId,
@@ -277,6 +291,24 @@ export class ReaderSyncState {
       this.applyRemoteProgressRealtime(payload);
     }
     return write;
+  }
+
+  /**
+   * Last-write-wins on `updated_at` against this device's stored copy. Both
+   * sides carry the book id as record id, so an equal timestamp keeps local.
+   * With no readable local copy the remote one applies, as it always did.
+   */
+  private async remoteProgressWins(bookId: string, remoteUpdatedAt: string): Promise<boolean> {
+    let local: ReadingProgressDto | null = null;
+    try {
+      local = await this.viewerPort.getProgress(bookId);
+    } catch (e) {
+      logger.warn('[sync] local progress unreadable', { error: errorMessage(e) }, 'sync');
+    }
+    const localMillis = local ? Date.parse(local.updatedAt) : Number.NaN;
+    const localRecord = Number.isFinite(localMillis) ? progressRecord(bookId, localMillis) : null;
+    const remoteRecord = progressRecord(bookId, Date.parse(remoteUpdatedAt));
+    return progressResolver.resolve(localRecord, remoteRecord) === remoteRecord;
   }
 
   private applyRemoteBookmarkChange(payload: SupabaseBookmarkRow): Promise<void> {
