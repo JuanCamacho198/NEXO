@@ -44,6 +44,7 @@ import com.nexo.presentation.navigation.rememberDictionaryViewModel
 import com.nexo.presentation.navigation.rememberPerformanceViewModel
 import com.nexo.presentation.navigation.rememberSettingsDevicesViewModel
 import com.nexo.presentation.navigation.rememberStorageViewModel
+import com.nexo.presentation.navigation.rememberSyncStatusViewModel
 import com.nexo.presentation.screen.settings.AboutContact
 import com.nexo.presentation.screen.settings.AboutScreen
 import com.nexo.presentation.screen.settings.LicensesScreen
@@ -361,8 +362,11 @@ private fun SettingsScreenContent(
             }
 
             composable(route = NexoDestination.SettingsSync.route) {
+                val syncStatus by rememberSyncStatusViewModel().uiState.collectAsStateWithLifecycle()
                 SyncScreen(
                     onBack = { nestedNavController.popBackStack() },
+                    pendingCount = syncStatus.pendingCount,
+                    lastSyncedAtMillis = syncStatus.lastSyncedAtMillis,
                     onViewLogs = {
                         onNavigateToLogViewer()
                     },

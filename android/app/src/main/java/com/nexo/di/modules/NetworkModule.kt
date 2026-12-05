@@ -45,6 +45,7 @@ import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.drive.InMemoryDriveTokenStore
 import com.nexo.data.remote.drive.KtorAuthApi
 import com.nexo.data.remote.drive.driveOAuthRedirectUri
+import com.nexo.data.remote.supabase.CatchUpCursorStore
 import com.nexo.data.remote.supabase.SharedPreferencesCatchUpCursorStore
 import com.nexo.data.remote.supabase.SupabaseBookCatalogDataSource
 import com.nexo.data.remote.supabase.SupabaseBookCatalogSync
@@ -302,6 +303,12 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun provideCatchUpCursorStore(
+        @ApplicationContext context: Context,
+    ): CatchUpCursorStore = SharedPreferencesCatchUpCursorStore(context)
+
+    @Provides
+    @Singleton
     fun provideOutboxCommit(
         outboxDao: SyncOutboxDao,
     ): OutboxCommit = OutboxCommit(outboxDao)
@@ -318,7 +325,7 @@ object NetworkModule {
         sessionManager: SessionManager,
         dataSource: SupabaseProgressDataSource,
         outboxCommit: OutboxCommit,
-        @ApplicationContext context: Context,
+        catchUpCursor: CatchUpCursorStore,
     ): SupabaseProgressSync =
         SupabaseProgressSync(
             outboxDao = outboxDao,
@@ -330,7 +337,7 @@ object NetworkModule {
             sessionManager = sessionManager,
             dataSource = dataSource,
             outboxCommit = outboxCommit,
-            catchUpCursor = SharedPreferencesCatchUpCursorStore(context),
+            catchUpCursor = catchUpCursor,
         )
 
     @Provides
