@@ -57,7 +57,7 @@ class DictionaryMarkDecorationsTest {
     @Test
     fun dictionaryMarkScript_defaultCap_isThreeHundred() {
         assertTrue(dictionaryMarkScript(listOf("a"), underline = false).contains(", $DICTIONARY_MARK_CAP, \""))
-        assertEquals(300, DICTIONARY_MARK_CAP)
+        assertEquals(2000, DICTIONARY_MARK_CAP)
     }
 
     @Test

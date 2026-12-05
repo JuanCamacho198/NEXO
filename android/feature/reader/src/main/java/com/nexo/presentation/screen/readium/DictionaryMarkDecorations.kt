@@ -3,7 +3,7 @@ package com.nexo.presentation.screen.readium
 import org.json.JSONArray
 import org.json.JSONObject
 
-const val DICTIONARY_MARK_CAP = 300
+const val DICTIONARY_MARK_CAP = 2000
 internal const val DICTIONARY_MARK_CONTAINER_ID = "nexo-dictionary-marks"
 
 // Colours go inline with !important: ReadiumCSS night mode forces
