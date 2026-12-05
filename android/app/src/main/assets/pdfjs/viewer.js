@@ -656,6 +656,7 @@ window.addEventListener('resize', scheduleViewport);
 const MARK_LIMIT_PER_PAGE = 400;
 const MARK_LAYER_CLASS = 'nexoDictionaryMarks';
 const MARK_PILL_PAD_PX = 1;
+/** @type {NexoDictionaryMarks} */
 let dictionaryMarks = { style: 'OFF', words: [] };
 let dictionaryMarkRegex = null;
 
@@ -743,7 +744,7 @@ eventBus.on('textlayerrendered', (event) => {
 
 window.nexoSetDictionaryMarks = (input) => {
   const words = input && Array.isArray(input.words) ? input.words : [];
-  const style = input && typeof input.style === 'string' ? input.style : 'OFF';
+  const style = input && (input.style === 'BOX' || input.style === 'UNDERLINE') ? input.style : 'OFF';
   dictionaryMarks = { style, words };
   dictionaryMarkRegex = buildMarkRegex(words);
   paintAllMarks();
