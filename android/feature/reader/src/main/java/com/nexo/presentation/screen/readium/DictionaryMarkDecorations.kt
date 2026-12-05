@@ -49,9 +49,18 @@ internal const val DICTIONARY_MARK_UNDERLINE_CLASS = "nexo-dict-underline"
 
 private const val DICTIONARY_MARK_STYLESHEET =
     ".$DICTIONARY_MARK_BOX_CLASS{box-sizing:content-box;pointer-events:none;margin-left:-1px;margin-top:-1px;" +
-        "background:rgba(224,168,74,0.18);border:1px solid rgba(224,168,74,0.75);border-radius:4px;}" +
-        ".$DICTIONARY_MARK_UNDERLINE_CLASS{box-sizing:content-box;pointer-events:none;margin-top:-2px;" +
-        "border-bottom:2px dotted rgba(224,168,74,0.9);}"
+        "border-radius:4px;}" +
+        ".$DICTIONARY_MARK_UNDERLINE_CLASS{box-sizing:content-box;pointer-events:none;margin-top:-2px;}"
+
+// Colours go inline with !important: ReadiumCSS night mode forces
+// `background-color: transparent` and `border-color: currentcolor` on every
+// element with !important, which turned the amber box into a bare white outline.
+// An inline !important declaration beats any stylesheet rule.
+internal const val DICTIONARY_MARK_BOX_INLINE_STYLE =
+    "background-color:rgba(224,168,74,0.18) !important;" +
+        "border:1px solid rgba(224,168,74,0.75) !important;"
+internal const val DICTIONARY_MARK_UNDERLINE_INLINE_STYLE =
+    "background-color:transparent !important;border-bottom:2px dotted rgba(224,168,74,0.9) !important;"
 
 fun dictionaryMarkTemplates(): HtmlDecorationTemplates =
     HtmlDecorationTemplates.defaultTemplates().apply {
@@ -63,7 +72,8 @@ fun dictionaryMarkTemplates(): HtmlDecorationTemplates =
                 element = { decoration ->
                     val underline = (decoration.style as? DictionaryMarkDecorationStyle)?.underline == true
                     val cssClass = if (underline) DICTIONARY_MARK_UNDERLINE_CLASS else DICTIONARY_MARK_BOX_CLASS
-                    "<div class=\"$cssClass\"></div>"
+                    val style = if (underline) DICTIONARY_MARK_UNDERLINE_INLINE_STYLE else DICTIONARY_MARK_BOX_INLINE_STYLE
+                    "<div class=\"$cssClass\" style=\"$style\"></div>"
                 },
                 stylesheet = DICTIONARY_MARK_STYLESHEET,
             ),
