@@ -240,6 +240,55 @@ class SyncOrchestratorTest {
         }
 
     @Test
+    fun catchUp_runsAtStart_onReturnToForeground_andWhenTheNetworkComesBack() =
+        runTest {
+            val foreground =
+                com.nexo.domain.notification.MutableAppForegroundSignal
+                    .create()
+            val online = MutableStateFlow(true)
+            val connectivity =
+                object : com.nexo.domain.connectivity.ConnectivityObserver {
+                    override val isOnline = online.asStateFlow()
+
+                    override fun current() = online.value
+                }
+            val wired =
+                SyncOrchestratorImpl(
+                    drive = drive,
+                    catalog = catalog,
+                    progress = progress,
+                    gate = gate,
+                    outboxDao = outboxDao,
+                    externalScope = externalScope,
+                    foreground = foreground,
+                    connectivity = connectivity,
+                )
+
+            wired.start("user-123")
+            advanceUntilIdle()
+            io.mockk.verify(exactly = 1) { progress.requestCatchUp() }
+
+            foreground.set(false)
+            online.value = false
+            advanceUntilIdle()
+            io.mockk.verify(exactly = 1) { progress.requestCatchUp() }
+
+            foreground.set(true)
+            advanceUntilIdle()
+            io.mockk.verify(exactly = 2) { progress.requestCatchUp() }
+
+            online.value = true
+            advanceUntilIdle()
+            io.mockk.verify(exactly = 3) { progress.requestCatchUp() }
+
+            wired.stop()
+            foreground.set(false)
+            foreground.set(true)
+            advanceUntilIdle()
+            io.mockk.verify(exactly = 3) { progress.requestCatchUp() }
+        }
+
+    @Test
     fun start_driveThrows_stillRunsCatalogAndProgress() =
         runTest {
             coEvery { drive.bootstrap(any()) } throws RuntimeException("drive_boom")

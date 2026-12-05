@@ -24,15 +24,18 @@ import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.decodeRecord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -65,11 +68,15 @@ class SupabaseProgressSync(
      * built over [outboxDao] so every caller gets the same policy.
      */
     outboxCommit: OutboxCommit? = null,
+    private val catchUpCursor: CatchUpCursorStore = InMemoryCatchUpCursorStore(),
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val outboxCommit: OutboxCommit = outboxCommit ?: OutboxCommit(outboxDao)
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var processJob: Job? = null
     private var realtimeJob: Job? = null
+    private val catchUpLock = Any()
+    private var catchUpInFlight: Deferred<Boolean>? = null
 
     /**
      * Remote progress rows whose book was not yet present locally when the pull
@@ -177,6 +184,82 @@ class SupabaseProgressSync(
         }
         // Apply any progress retained while the book was not yet available.
         applyPendingProgressForBook(bookId)?.let { onProgressApplied(it) }
+    }
+
+    /** Fire-and-forget [catchUp] for lifecycle triggers (foreground, network back, realtime reconnect). */
+    fun requestCatchUp() {
+        scope.launch { catchUp() }
+    }
+
+    /**
+     * Pulls every progress, bookmark, highlight and session row changed on other
+     * devices since the last successful catch-up (minus [CATCH_UP_OVERLAP_MS] for
+     * clock skew, soft deletes included) and applies each through the same path
+     * as realtime. Realtime never replays what it missed while disconnected; this
+     * closes that gap.
+     *
+     * One pull at a time: a call while one is running awaits that pull. Pending
+     * local writes are pushed first. The per-user cursor advances to the pull's
+     * start only when every table was fetched and applied. Returns true then.
+     */
+    suspend fun catchUp(): Boolean {
+        val pull =
+            synchronized(catchUpLock) {
+                catchUpInFlight?.takeIf { it.isActive }
+                    ?: scope.async { runCatchUp() }.also { catchUpInFlight = it }
+            }
+        return pull.await()
+    }
+
+    private suspend fun runCatchUp(): Boolean {
+        if (!hasLiveSession()) return false
+        val session = sessionManager.ensureFreshSession().getOrNull() ?: return false
+        val userId = session.userId
+        pushPendingBeforePull()
+        val startedAt = clock()
+        val sinceIso =
+            catchUpCursor.get(userId)?.let {
+                java.time.Instant
+                    .ofEpochMilli(it - CATCH_UP_OVERLAP_MS)
+                    .toString()
+            }
+        return try {
+            val changes = dataSource.fetchChangesSince(userId, sinceIso)
+            logRowsForMissingBooks(changes, userId)
+            changes.progress.forEach { applyRemoteProgress(it) }
+            changes.bookmarks.forEach { applyRemoteBookmark(it) }
+            changes.highlights.forEach { applyRemoteHighlight(it) }
+            changes.sessions.forEach { applyRemoteSession(it) }
+            catchUpCursor.set(userId, startedAt)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DebugLog.warn(TAG, "sync.catchUpFailed error=${e.message}")
+            false
+        }
+    }
+
+    private suspend fun pushPendingBeforePull() {
+        startProcessing()
+        withTimeoutOrNull(PUSH_BEFORE_PULL_TIMEOUT_MS) { processJob?.join() }
+    }
+
+    private suspend fun logRowsForMissingBooks(
+        changes: SupabaseChangesSince,
+        userId: String,
+    ) {
+        val bookIds =
+            (
+                changes.progress.map { it.bookId } +
+                    changes.bookmarks.map { it.bookId } +
+                    changes.highlights.map { it.bookId } +
+                    changes.sessions.map { it.bookId }
+            ).toSet()
+        val missing = bookIds.count { bookDao.getBookById(it, userId) == null }
+        if (missing > 0) {
+            DebugLog.info(TAG, "sync.catchUpSkipped books=$missing reason=book_not_on_device")
+        }
     }
 
     /**
@@ -610,6 +693,9 @@ class SupabaseProgressSync(
                     }
                 }
 
+                // Realtime does not replay what it missed while the socket was down.
+                launch { catchUpOnRealtimeReconnect() }
+
                 // Reading-session changes (REQ-reading-sessions-sync-4, SCEN-sync-6/7)
                 launch {
                     dataSource.subscribeToReadingSessionChanges(session.userId).collect { action ->
@@ -627,6 +713,26 @@ class SupabaseProgressSync(
                     }
                 }
             }
+    }
+
+    private suspend fun catchUpOnRealtimeReconnect() {
+        var connectedOnce = false
+        var dropped = false
+        try {
+            dataSource.realtimeConnected().collect { connected ->
+                if (connected) {
+                    if (dropped) requestCatchUp()
+                    connectedOnce = true
+                    dropped = false
+                } else if (connectedOnce) {
+                    dropped = true
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DebugLog.warn(TAG, "sync.realtimeStatusUnavailable error=${e.message}")
+        }
     }
 
     private suspend fun applyRemoteProgress(row: ReadingProgressRow): Boolean {
@@ -919,5 +1025,9 @@ class SupabaseProgressSync(
         internal const val GATED_BACKOFF_BASE_MS = 5_000L
         internal const val GATED_BACKOFF_CAP_MS = 160_000L
         internal const val GATED_PLATEAU_MS = 60_000L
+
+        /** Re-read this much before the cursor, so a writer with a slow clock is not missed. */
+        internal const val CATCH_UP_OVERLAP_MS = 2 * 60_000L
+        internal const val PUSH_BEFORE_PULL_TIMEOUT_MS = 10_000L
     }
 }

@@ -6,11 +6,13 @@ import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.realtime.PostgresAction
+import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -412,6 +414,51 @@ class SupabaseProgressDataSource {
         return flow
     }
 
+    // ─── Catch-up pull ──────────────────────────────────────────
+
+    /**
+     * Every synced row of [userId] changed after [sinceIso] (all rows when
+     * null), soft-deleted rows included, oldest first and paged so a large
+     * backlog is not cut at the server's row cap.
+     */
+    suspend fun fetchChangesSince(
+        userId: String,
+        sinceIso: String?,
+    ): SupabaseChangesSince =
+        SupabaseChangesSince(
+            progress = fetchRowsChangedSince<ReadingProgressRow>("reading_progress", userId, sinceIso),
+            bookmarks = fetchRowsChangedSince<BookmarkRow>("bookmarks", userId, sinceIso),
+            highlights = fetchRowsChangedSince<HighlightRow>("highlights", userId, sinceIso),
+            sessions = fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso),
+        )
+
+    private suspend inline fun <reified T : Any> fetchRowsChangedSince(
+        table: String,
+        userId: String,
+        sinceIso: String?,
+    ): List<T> {
+        val rows = mutableListOf<T>()
+        var from = 0L
+        while (true) {
+            val page =
+                postgrest[table]
+                    .select {
+                        filter {
+                            eq("user_id", userId)
+                            if (sinceIso != null) gt("updated_at", sinceIso)
+                        }
+                        order("updated_at", Order.ASCENDING)
+                        range(from, from + CHANGES_PAGE_SIZE - 1)
+                    }.decodeList<T>()
+            rows += page
+            if (page.size < CHANGES_PAGE_SIZE) return rows
+            from += CHANGES_PAGE_SIZE
+        }
+    }
+
+    /** True while the realtime socket is connected; used to notice reconnects. */
+    fun realtimeConnected(): Flow<Boolean> = realtime.status.map { it == Realtime.Status.CONNECTED }
+
     // ─── Channel cleanup ────────────────────────────────────────
 
     suspend fun unsubscribeAll() {
@@ -425,6 +472,8 @@ class SupabaseProgressDataSource {
     }
 
     internal companion object {
+        const val CHANGES_PAGE_SIZE = 1000L
+
         /**
          * A soft delete also moves `updated_at` to the deletion time: other
          * devices catch up with `updated_at > since`, so a delete that left the
@@ -539,6 +588,14 @@ data class TagRow(
  * Represents a row in the `reading_sessions` Supabase table
  * (REQ-reading-sessions-sync-5). Field names mirror the remote DDL exactly.
  */
+
+/** Rows changed since a catch-up cursor, one list per synced table. */
+data class SupabaseChangesSince(
+    val progress: List<ReadingProgressRow>,
+    val bookmarks: List<BookmarkRow>,
+    val highlights: List<HighlightRow>,
+    val sessions: List<ReadingSessionRow>,
+)
 
 /** A `reading_sessions` row reduced to id, reading day and minutes. */
 @Serializable

@@ -5,6 +5,8 @@ import com.nexo.data.remote.supabase.SupabaseBookCatalogSync
 import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.data.sync.DictionarySyncService
 import com.nexo.debug.DebugLog
+import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.notification.AppForegroundSignal
 import com.nexo.domain.sync.SessionEvent
 import com.nexo.domain.sync.SessionGate
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -56,6 +60,10 @@ class SyncOrchestratorImpl(
      */
     private val dictionary: DictionarySyncService? = null,
     private val externalScope: CoroutineScope,
+    /** Returning to the foreground triggers a progress catch-up pull. */
+    private val foreground: AppForegroundSignal? = null,
+    /** Network coming back triggers a progress catch-up pull. */
+    private val connectivity: ConnectivityObserver? = null,
 ) : SyncOrchestrator {
     @Volatile
     private var sessionScope: CoroutineScope = newSessionScope()
@@ -152,6 +160,11 @@ class SyncOrchestratorImpl(
             DebugLog.warn(TAG, "Progress subscribeToRealtimeChanges threw: ${t.message}")
         }
 
+        // Catch up on what other devices changed while realtime was not listening.
+        progress.requestCatchUp()
+        foreground?.isForeground?.let { catchUpWhenItTurnsTrue(it) }
+        connectivity?.isOnline?.let { catchUpWhenItTurnsTrue(it) }
+
         // Dictionary (FR-09): fire-and-forget pull so a reinstall restores the
         // remote entry set on first sync. Pushes are triggered by repository
         // mutations and stay off this lifecycle.
@@ -192,6 +205,14 @@ class SyncOrchestratorImpl(
                         )
                     }
                 }.launchIn(sessionScope)
+    }
+
+    private fun catchUpWhenItTurnsTrue(signal: StateFlow<Boolean>) {
+        signal
+            .drop(1)
+            .filter { it }
+            .onEach { progress.requestCatchUp() }
+            .launchIn(sessionScope)
     }
 
     override suspend fun stop() {
