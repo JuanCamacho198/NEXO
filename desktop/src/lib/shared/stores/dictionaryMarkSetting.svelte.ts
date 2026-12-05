@@ -14,7 +14,10 @@ function readStored(): DictionaryMarkMode {
   }
 }
 
-function createDictionaryMarkSetting() {
+function createDictionaryMarkSetting(): {
+  readonly mode: DictionaryMarkMode;
+  set(next: DictionaryMarkMode): void;
+} {
   let mode = $state<DictionaryMarkMode>(readStored());
   return {
     get mode(): DictionaryMarkMode {
