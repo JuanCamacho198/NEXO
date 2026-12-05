@@ -8,12 +8,17 @@ import com.nexo.domain.model.DictionaryMarkStyle
 import com.nexo.presentation.viewmodel.DictionaryMarks
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChangedBy
-import org.readium.r2.navigator.DecorableNavigator
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 
 private const val RESOURCE_SETTLE_MS = 350L
 
+/**
+ * Re-runs on every locator and settings change because switching reading mode
+ * reloads the page without moving the locator; the script is a no-op when the
+ * marks are already painted.
+ */
 @Composable
 fun rememberDictionaryMarksBridge(
     navigatorFragment: EpubNavigatorFragment?,
@@ -21,19 +26,14 @@ fun rememberDictionaryMarksBridge(
 ) {
     LaunchedEffect(navigatorFragment, marks) {
         val frag = navigatorFragment ?: return@LaunchedEffect
-        val decorable = frag as? DecorableNavigator ?: return@LaunchedEffect
-        if (marks.style == DictionaryMarkStyle.OFF || marks.words.isEmpty()) {
-            decorable.applyDecorations(emptyList(), DICTIONARY_DECORATION_GROUP)
-            return@LaunchedEffect
-        }
-        val script = dictionaryMarkScript(marks.words)
-        frag.currentLocator
-            .distinctUntilChangedBy { it.href }
-            .debounce(RESOURCE_SETTLE_MS)
-            .collectLatest { base ->
-                val raw = runCatching { frag.evaluateJavascript(script) }.getOrNull()
-                val decorations = dictionaryMarkDecorations(base, parseDictionaryMarkMatches(raw), marks.style)
-                decorable.applyDecorations(decorations, DICTIONARY_DECORATION_GROUP)
+        val script =
+            if (marks.style == DictionaryMarkStyle.OFF || marks.words.isEmpty()) {
+                dictionaryMarkClearScript()
+            } else {
+                dictionaryMarkScript(marks.words, underline = marks.style == DictionaryMarkStyle.UNDERLINE)
             }
+        merge(frag.currentLocator.map { }, frag.settings.map { })
+            .debounce(RESOURCE_SETTLE_MS)
+            .collectLatest { runCatching { frag.evaluateJavascript(script) } }
     }
 }
