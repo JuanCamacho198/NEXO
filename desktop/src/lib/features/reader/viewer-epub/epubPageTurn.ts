@@ -78,6 +78,33 @@ export function turnStaysInChapter(state: PageTurnState, delta: 1 | -1): boolean
   return state.page > 1;
 }
 
+/** Where a press would start from, in both of the units a turn moves through. */
+export interface TurnBounds {
+  /** Column on screen, 1-based. */
+  page: number;
+  /** Columns of the document on screen; 0 when it is not laid out in columns. */
+  columnPages: number;
+  /** Reading-order position of the document on screen. */
+  order: number;
+  /** Documents in the reading order. */
+  documentTotal: number;
+}
+
+/**
+ * True when a press of `delta` can still move: a column turn inside the
+ * document on screen, or a step to the neighbouring document. Only the book's
+ * first column and last column answer false — never a chapter boundary, which a
+ * turn crosses.
+ */
+export function canTurn(bounds: TurnBounds, delta: 1 | -1): boolean {
+  if (delta > 0) {
+    if (bounds.columnPages > 0 && bounds.page < bounds.columnPages) return true;
+    return bounds.order < bounds.documentTotal - 1;
+  }
+  if (bounds.columnPages > 0 && bounds.page > 1) return true;
+  return bounds.order > 0 && bounds.documentTotal > 0;
+}
+
 /**
  * How many later documents of a chapter start AT document `position`.
  *

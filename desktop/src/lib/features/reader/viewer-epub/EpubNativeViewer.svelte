@@ -26,6 +26,7 @@
     chapterSpanAt,
   } from '$lib/features/reader/viewer-epub/epubChapterPages';
   import { createPageMeasurer } from '$lib/features/reader/viewer-epub/epubPageMeasurer';
+  import { canTurn, type TurnBounds } from '$lib/features/reader/viewer-epub/epubPageTurn';
   import { resolveFootnoteNote } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
   import { resolveReaderArrowIntent } from '$lib/features/reader/viewer-epub/keyboardNav';
   import { attachFrameZoomWheel } from '$lib/features/reader/viewer-epub/epubZoomWheel';
@@ -755,6 +756,26 @@
   }
   export function getTotalPages(): number {
     return displayTotal;
+  }
+  /**
+   * Whether Next / Prev can still move, for the reader bar's arrows. Asked of the
+   * same state the turn itself steps through — the columns of the document on
+   * screen and the position `navigation` steps from — so an arrow is disabled
+   * only where a press would do nothing: the book's first and last page.
+   */
+  function turnBounds(): TurnBounds {
+    return {
+      page: pagination.currentPage,
+      columnPages: paginatedMeasured ? pagination.pageCount : 0,
+      order: navigation.currentChapterIndex,
+      documentTotal,
+    };
+  }
+  export function getCanGoNext(): boolean {
+    return canTurn(turnBounds(), 1);
+  }
+  export function getCanGoPrev(): boolean {
+    return canTurn(turnBounds(), -1);
   }
   /**
    * Pages left in the chapter on screen, or null outside measured paginated
