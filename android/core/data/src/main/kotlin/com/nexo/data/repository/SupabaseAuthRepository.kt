@@ -7,6 +7,7 @@ import com.nexo.data.session.SessionManager
 import com.nexo.data.session.SupabaseSessionManager
 import com.nexo.data.session.asMetadataString
 import com.nexo.domain.error.AppError
+import com.nexo.domain.error.AuthErrorCodes
 import com.nexo.domain.error.ErrorCategory
 import com.nexo.domain.model.AuthSession
 import com.nexo.domain.repository.AuthRepository
@@ -34,7 +35,7 @@ class SupabaseAuthRepository(
     private val supabase get() = SupabaseClientProvider.client
 
     override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthSession> =
-        runCatching {
+        authResult {
             supabase.auth.signInWith(IDToken) {
                 this.idToken = idToken
                 provider = Google
@@ -53,14 +54,10 @@ class SupabaseAuthRepository(
         email: String,
         password: String,
     ): Result<AuthSession> =
-        runCatching {
-            try {
-                supabase.auth.signInWith(Email) {
-                    this.email = email
-                    this.password = password
-                }
-            } catch (e: Exception) {
-                throw friendlyAuthError(e, "Sign in failed. Please try again.")
+        authResult {
+            supabase.auth.signInWith(Email) {
+                this.email = email
+                this.password = password
             }
             val authSession =
                 supabase.auth
@@ -77,18 +74,14 @@ class SupabaseAuthRepository(
         password: String,
         fullName: String,
     ): Result<AuthSession> =
-        runCatching {
+        authResult {
             val prior = supabase.auth.currentSessionOrNull()
-            try {
-                supabase.auth.signUpWith(Email) {
-                    this.email = email
-                    this.password = password
-                    // Extra user metadata on signup; surfaced back via
-                    // `userMetadata["full_name"]` (see mapToAuthSession).
-                    data = buildJsonObject { put("full_name", fullName) }
-                }
-            } catch (e: Exception) {
-                throw friendlyAuthError(e, "Sign up failed. Please try again.")
+            supabase.auth.signUpWith(Email) {
+                this.email = email
+                this.password = password
+                // Extra user metadata on signup; surfaced back via
+                // `userMetadata["full_name"]` (see mapToAuthSession).
+                data = buildJsonObject { put("full_name", fullName) }
             }
             val fresh = supabase.auth.currentSessionOrNull()
             if (fresh == null) {
@@ -99,14 +92,14 @@ class SupabaseAuthRepository(
                 if (prior == null) {
                     throw AppError(
                         category = ErrorCategory.AUTH,
-                        code = SIGNUP_CONFIRMATION_PENDING_CODE,
+                        code = AuthErrorCodes.SIGNUP_CONFIRMATION_PENDING,
                         message = SIGNUP_CONFIRMATION_PENDING_MESSAGE,
                         component = COMPONENT,
                     )
                 }
                 throw AppError(
                     category = ErrorCategory.AUTH,
-                    code = SIGNUP_STALE_SESSION_CODE,
+                    code = AuthErrorCodes.SIGNUP_STALE_SESSION,
                     message = SIGNUP_UNIFIED_MESSAGE,
                     component = COMPONENT,
                 )
@@ -114,7 +107,7 @@ class SupabaseAuthRepository(
             if (!isSignUpNewSession(prior?.user?.id, fresh.user?.id)) {
                 throw AppError(
                     category = ErrorCategory.AUTH,
-                    code = SIGNUP_STALE_SESSION_CODE,
+                    code = AuthErrorCodes.SIGNUP_STALE_SESSION,
                     message = SIGNUP_UNIFIED_MESSAGE,
                     component = COMPONENT,
                 )
@@ -127,16 +120,12 @@ class SupabaseAuthRepository(
         }
 
     override suspend fun resetPassword(email: String): Result<Unit> =
-        runCatching {
-            try {
-                supabase.auth.resetPasswordForEmail(email, redirectUrl = RESET_PASSWORD_REDIRECT_URL)
-            } catch (e: Exception) {
-                throw friendlyAuthError(e, "Failed to send reset email. Please try again.")
-            }
+        authResult {
+            supabase.auth.resetPasswordForEmail(email, redirectUrl = RESET_PASSWORD_REDIRECT_URL)
         }
 
     override suspend fun signOut(): Result<Unit> =
-        runCatching {
+        authResult {
             supabase.auth.signOut()
             sessionManager.setCurrentSession(null)
             SupabaseClientProvider.reset()
@@ -153,7 +142,7 @@ class SupabaseAuthRepository(
      * [com.nexo.data.session.SupabaseSessionManager].
      */
     override suspend fun getCurrentSession(): Result<AuthSession?> =
-        runCatching {
+        authResult {
             // A failed wait still falls through to the read below, as before.
             runCatching { supabase.auth.awaitInitialization() }
             val session = supabase.auth.currentSessionOrNull()
@@ -161,7 +150,7 @@ class SupabaseAuthRepository(
         }
 
     override suspend fun signInLocally(): Result<AuthSession> =
-        runCatching {
+        authResult {
             supabase.auth.signInAnonymously()
             val session = supabase.auth.currentSessionOrNull()
             AuthSession(
@@ -182,43 +171,6 @@ class SupabaseAuthRepository(
         }
 
     // ── Helpers ────────────────────────────────────────────────────
-
-    /**
-     * Maps a raw GoTrue/Rest exception to a short, user-safe [AppError].
-     *
-     * The SDK exception message embeds the full HTTP request (URL, headers,
-     * bearer token, API key) — it must NEVER be surfaced verbatim because the
-     * auth screens render `errorMessage` inline. Known error codes get a
-     * friendly phrase; anything else falls back to [fallback].
-     */
-    private fun friendlyAuthError(
-        error: Throwable,
-        fallback: String,
-    ): AppError {
-        val raw = error.message.orEmpty().lowercase()
-        val code =
-            when {
-                "over_email_send_rate_limit" in raw || "rate limit" in raw -> "AUTH_EMAIL_RATE_LIMIT"
-                "already registered" in raw || "user_already_exists" in raw -> "AUTH_EMAIL_ALREADY_REGISTERED"
-                "invalid login credentials" in raw || "invalid_credentials" in raw -> "AUTH_INVALID_CREDENTIALS"
-                "otp_expired" in raw || "link is invalid or has expired" in raw -> "AUTH_OTP_EXPIRED"
-                else -> "AUTH_FAILED"
-            }
-        val message =
-            when (code) {
-                "AUTH_EMAIL_RATE_LIMIT" -> "Too many attempts — wait a moment and try again."
-                "AUTH_EMAIL_ALREADY_REGISTERED" -> "This email is already registered — sign in instead."
-                "AUTH_INVALID_CREDENTIALS" -> "Incorrect email or password."
-                "AUTH_OTP_EXPIRED" -> "That link has expired. Request a new one."
-                else -> fallback
-            }
-        return AppError(
-            category = ErrorCategory.AUTH,
-            code = code,
-            message = message,
-            component = COMPONENT,
-        )
-    }
 
     private fun mapToAuthSession(user: UserInfo?): AuthSession? =
         user?.let {
@@ -250,8 +202,8 @@ class SupabaseAuthRepository(
          * in (see [com.nexo.presentation.navigation.DeepLinkSchemes]).
          */
         const val RESET_PASSWORD_REDIRECT_URL = "nextpage://auth/reset-password"
-        const val SIGNUP_STALE_SESSION_CODE = "SIGNUP_STALE_SESSION"
-        const val SIGNUP_CONFIRMATION_PENDING_CODE = "SIGNUP_EMAIL_CONFIRMATION_PENDING"
+        const val SIGNUP_STALE_SESSION_CODE = AuthErrorCodes.SIGNUP_STALE_SESSION
+        const val SIGNUP_CONFIRMATION_PENDING_CODE = AuthErrorCodes.SIGNUP_CONFIRMATION_PENDING
 
         /**
          * Unified failure message for sign-up when no fresh session is created
