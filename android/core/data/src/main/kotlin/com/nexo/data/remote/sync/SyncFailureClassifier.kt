@@ -1,5 +1,6 @@
 package com.nexo.data.remote.sync
 
+import com.google.api.client.http.HttpResponseException
 import io.github.jan.supabase.exceptions.RestException
 import java.io.IOException
 
@@ -21,6 +22,7 @@ private const val MAX_CAUSE_DEPTH = 8
  * Walks the cause chain so a network failure wrapped by a caller still reads
  * as transient. Ktor's request/connect/socket timeouts and Supabase's
  * [io.github.jan.supabase.exceptions.HttpRequestException] all extend [IOException].
+ * Drive's [HttpResponseException] is an [IOException] too, so its status is read first.
  */
 fun classifySyncFailure(cause: Throwable): SyncFailureKind {
     var current: Throwable? = cause
@@ -28,6 +30,7 @@ fun classifySyncFailure(cause: Throwable): SyncFailureKind {
     while (current != null && depth < MAX_CAUSE_DEPTH) {
         when (current) {
             is RestException -> return classifyHttpStatus(current.statusCode)
+            is HttpResponseException -> return classifyHttpStatus(current.statusCode)
             is IOException -> return SyncFailureKind.Transient
         }
         current = current.cause

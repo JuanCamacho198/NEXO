@@ -1,5 +1,9 @@
 package com.nexo.data.remote.sync
 
+import com.google.api.client.http.HttpHeaders
+import com.google.api.client.http.HttpResponseException
+import com.nexo.domain.error.AppError
+import com.nexo.domain.error.ErrorCategory
 import io.github.jan.supabase.exceptions.RestException
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -52,5 +56,28 @@ class SyncFailureClassifierTest {
         }
         assertEquals(SyncFailureKind.Rejected, classifySyncFailure(SerializationException("bad payload")))
         assertEquals(SyncFailureKind.Rejected, classifySyncFailure(RuntimeException("unknown")))
+    }
+
+    private fun drive(status: Int): HttpResponseException = HttpResponseException.Builder(status, null, HttpHeaders()).build()
+
+    private fun driveError(cause: Throwable): AppError = AppError(ErrorCategory.WIRING_ERROR, "GOOGLE_DRIVE_UPLOAD_FAILED", "upload failed", "test").apply { initCause(cause) }
+
+    @Test
+    fun driveFailures_wrappedInAppError_areClassifiedByCause() {
+        assertEquals(SyncFailureKind.Transient, classifySyncFailure(driveError(UnknownHostException("www.googleapis.com"))))
+        assertEquals(SyncFailureKind.Transient, classifySyncFailure(driveError(SocketTimeoutException("read timeout"))))
+        listOf(429, 500, 503).forEach {
+            assertEquals("drive status $it", SyncFailureKind.Transient, classifySyncFailure(driveError(drive(it))))
+        }
+        assertEquals(SyncFailureKind.Auth, classifySyncFailure(driveError(drive(401))))
+        listOf(400, 404).forEach {
+            assertEquals("drive status $it", SyncFailureKind.Rejected, classifySyncFailure(driveError(drive(it))))
+        }
+    }
+
+    @Test
+    fun driveError_withoutCause_staysRejected() {
+        val bare = AppError(ErrorCategory.WIRING_ERROR, "SYNC_LOCAL_FILE_MISSING", "missing", "test")
+        assertEquals(SyncFailureKind.Rejected, classifySyncFailure(bare))
     }
 }
