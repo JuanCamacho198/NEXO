@@ -14,6 +14,7 @@ import {
   recordDiscarded,
   resetDiscardedCountsForTest,
 } from '$lib/shared/stores/discardedChanges.svelte';
+import { recordServerDate, resetClockOffsetForTest } from '$lib/shared/stores/clockOffset.svelte';
 
 type Health = {
   lastSyncAt: string | null;
@@ -22,27 +23,29 @@ type Health = {
   realtimeStatus: string;
 } | null;
 
-const { syncHealthMock, authMock, driveMock, syncMetadataMock, flushThenCatchUpMock } = vi.hoisted(() => ({
-  syncHealthMock: {
-    health: null as Health,
-    scopes: {} as Record<string, boolean>,
-    conflicts: [] as unknown[],
-    refresh: vi.fn(),
-    startPoll: vi.fn(),
-    stopPoll: vi.fn(),
-    setScopeEnabled: vi.fn(),
-    isScopeEnabled: vi.fn(() => true),
-    resolveConflict: vi.fn(),
-  },
-  authMock: { isAuthenticated: true, userId: 'user-1234' },
-  driveMock: {
-    isAuthorized: false,
-    isConnecting: false,
-    lastError: null as string | null,
-  },
-  syncMetadataMock: vi.fn(),
-  flushThenCatchUpMock: vi.fn(),
-}));
+const { syncHealthMock, authMock, driveMock, syncMetadataMock, flushThenCatchUpMock } = vi.hoisted(
+  () => ({
+    syncHealthMock: {
+      health: null as Health,
+      scopes: {} as Record<string, boolean>,
+      conflicts: [] as unknown[],
+      refresh: vi.fn(),
+      startPoll: vi.fn(),
+      stopPoll: vi.fn(),
+      setScopeEnabled: vi.fn(),
+      isScopeEnabled: vi.fn(() => true),
+      resolveConflict: vi.fn(),
+    },
+    authMock: { isAuthenticated: true, userId: 'user-1234' },
+    driveMock: {
+      isAuthorized: false,
+      isConnecting: false,
+      lastError: null as string | null,
+    },
+    syncMetadataMock: vi.fn(),
+    flushThenCatchUpMock: vi.fn(),
+  }),
+);
 
 vi.mock('$lib/shared/stores/SyncHealthState.svelte', () => ({ syncHealthState: syncHealthMock }));
 vi.mock('$lib/shared/services/SyncService', () => ({
@@ -73,6 +76,7 @@ const dictionary: Record<string, string> = {
   'sync.pending.other': '{{count}} cambios',
   'sync.discarded.one': '{{count}} cambio no se pudo enviar y se descartó',
   'sync.discarded.other': '{{count}} cambios no se pudieron enviar y se descartaron',
+  'sync.clockOff': 'El reloj de tu dispositivo tiene un desfase de {{minutes}} min.',
   'sync.relative.now': 'ahora mismo',
   'sync.relative.minutes': 'hace {{count}} min',
   'sync.relative.hours': 'hace {{count}} h',
@@ -144,6 +148,7 @@ describe('SyncView simplification', () => {
     flushThenCatchUpMock.mockResolvedValue(undefined);
     localStorage.clear();
     resetDiscardedCountsForTest();
+    resetClockOffsetForTest();
   });
 
   it('shows one up-to-date status line', () => {
@@ -217,6 +222,27 @@ describe('SyncView simplification', () => {
     recordDiscarded('someone-else', 5);
     renderView();
     expect(screen.queryByTestId('sync-discarded')).not.toBeInTheDocument();
+  });
+
+  it('hides the clock warning while the offset is unknown', () => {
+    renderView();
+    expect(screen.queryByTestId('sync-clock-off')).not.toBeInTheDocument();
+  });
+
+  it('hides the clock warning within two minutes of the server', () => {
+    const server = Date.UTC(2026, 11, 5, 12, 0, 0);
+    recordServerDate(new Date(server).toUTCString(), server + 90_000);
+    renderView();
+    expect(screen.queryByTestId('sync-clock-off')).not.toBeInTheDocument();
+  });
+
+  it('warns with the minutes the device clock is off beyond two minutes', () => {
+    const server = Date.UTC(2026, 11, 5, 12, 0, 0);
+    recordServerDate(new Date(server).toUTCString(), server - 6 * 60_000);
+    renderView();
+    expect(screen.getByTestId('sync-clock-off')).toHaveTextContent(
+      'El reloj de tu dispositivo tiene un desfase de 6 min.',
+    );
   });
 
   it('manual sync also pushes and pulls, so the last-synced time is earned', async () => {

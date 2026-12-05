@@ -8,6 +8,11 @@
   import { SyncService } from '$lib/shared/services/SyncService';
   import { syncHealthState } from '$lib/shared/stores/SyncHealthState.svelte';
   import { discardedCount } from '$lib/shared/stores/discardedChanges.svelte';
+  import {
+    clockOffsetMinutes,
+    clockOffsetMs,
+    isClockOff,
+  } from '$lib/shared/stores/clockOffset.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import DriveSection from './DriveSection.svelte';
 
@@ -52,6 +57,7 @@
   const lastSyncAt = $derived(health?.lastSyncAt ?? null);
   const pendingCount = $derived(health?.pendingCount ?? 0);
   const discarded = $derived(discardedCount(authState.userId));
+  const clockOffset = $derived(clockOffsetMs());
 
   const rawError = $derived(syncError ?? health?.lastError ?? null);
   const hasError = $derived(rawError !== null);
@@ -196,6 +202,11 @@
           {t(discarded === 1 ? 'sync.discarded.one' : 'sync.discarded.other', {
             count: discarded,
           })}
+        </p>
+      {/if}
+      {#if clockOffset !== null && isClockOff(clockOffset)}
+        <p class="text-xs text-(--color-warning)" data-testid="sync-clock-off">
+          {t('sync.clockOff', { minutes: clockOffsetMinutes(clockOffset) })}
         </p>
       {/if}
     {:else}

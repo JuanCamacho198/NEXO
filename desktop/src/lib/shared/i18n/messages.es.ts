@@ -408,6 +408,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'sync.pending.other': '{{count}} cambios',
   'sync.discarded.one': '{{count}} cambio no se pudo enviar y se descartó',
   'sync.discarded.other': '{{count}} cambios no se pudieron enviar y se descartaron',
+  'sync.clockOff':
+    'El reloj de tu dispositivo tiene un desfase de {{minutes}} min; la sincronización podría conservar la versión equivocada. Activa la hora automática.',
   'sync.relative.now': 'ahora mismo',
   'sync.relative.minutes': 'hace {{count}} min',
   'sync.relative.hours': 'hace {{count}} h',

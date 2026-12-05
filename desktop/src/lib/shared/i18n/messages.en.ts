@@ -402,6 +402,8 @@ export const messagesEn = {
   'sync.pending.other': '{{count}} changes',
   'sync.discarded.one': '{{count}} change could not be sent and was discarded',
   'sync.discarded.other': '{{count}} changes could not be sent and were discarded',
+  'sync.clockOff':
+    'Your device clock is {{minutes}} min off; sync may keep the wrong version. Set the time automatically.',
   'sync.relative.now': 'just now',
   'sync.relative.minutes': '{{count}} min ago',
   'sync.relative.hours': '{{count}}h ago',

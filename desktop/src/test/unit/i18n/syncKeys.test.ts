@@ -19,6 +19,9 @@ const syncKeys = [
   'sync.pending.label',
   'sync.pending.one',
   'sync.pending.other',
+  'sync.discarded.one',
+  'sync.discarded.other',
+  'sync.clockOff',
   'sync.advanced.title',
   'sync.scope.title',
   'sync.scope.hint',
@@ -47,6 +50,8 @@ describe('sync simplification i18n keys', () => {
   it('keeps the interpolation placeholders the status lines rely on', () => {
     expect(messagesEn['sync.pending.other']).toContain('{{count}}');
     expect(messagesEs['sync.pending.other']).toContain('{{count}}');
+    expect(messagesEn['sync.clockOff']).toContain('{{minutes}}');
+    expect(messagesEs['sync.clockOff']).toContain('{{minutes}}');
     expect(messagesEn['sync.relative.minutes']).toContain('{{count}}');
     expect(messagesEs['sync.relative.minutes']).toContain('{{count}}');
   });
