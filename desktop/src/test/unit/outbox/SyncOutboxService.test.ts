@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { SyncOutboxService, type OutboxHandler } from '$lib/shared/outbox/SyncOutboxService';
 import type { SyncOutboxDao, SyncOutboxRow } from '$lib/shared/outbox/SyncOutboxDao';
+import { OutboxDeferError } from '$lib/shared/outbox/OutboxDeferError';
 import {
   catalogSyncStatus,
   clearCatalogSyncStatus,
@@ -517,5 +518,76 @@ describe('SyncOutboxService — BOOK catalog failure status (aggregate, retry un
 
     expect(dao.listReady).not.toHaveBeenCalled();
     expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe('SyncOutboxService — session drops mid-flush (defer)', () => {
+  /** In-memory queue with the DAO's delete/markFailed semantics, so the test reads row state. */
+  function makeQueue(rows: SyncOutboxRow[]) {
+    const stored = rows.map((r) => ({ ...r }));
+    const dao = {
+      listReady: vi.fn(async () => stored.map((r) => ({ ...r }))),
+      delete: vi.fn(async (id: string) => {
+        stored.splice(
+          stored.findIndex((r) => r.id === id),
+          1,
+        );
+      }),
+      markFailed: vi.fn(async (id: string, error: string) => {
+        const r = stored.find((x) => x.id === id)!;
+        r.retryCount += 1;
+        r.lastError = error;
+      }),
+      prune: vi.fn().mockResolvedValue([]),
+    } as unknown as SyncOutboxDao;
+    return { dao, stored };
+  }
+
+  it('keeps every row with retry_count unchanged when the session drops after the gate', async () => {
+    const { dao, stored } = makeQueue([
+      { ...row('BOOKMARK'), id: 'row-1', retryCount: 2 },
+      { ...row('HIGHLIGHT'), id: 'row-2', retryCount: 0 },
+    ]);
+    let live = true;
+    const gate = async () => {
+      const open = live;
+      live = false; // the session drops right after the flush passes its gate
+      return open;
+    };
+    const handler: OutboxHandler = vi.fn(async () => {
+      if (!live) throw new OutboxDeferError('no live session');
+    });
+    const service = makeService(dao, gate);
+    service.setHandler(handler);
+
+    await service.flush();
+
+    expect(stored.map((r) => [r.id, r.retryCount, r.lastError])).toEqual([
+      ['row-1', 2, null],
+      ['row-2', 0, null],
+    ]);
+    expect(dao.delete).not.toHaveBeenCalled();
+    expect(dao.markFailed).not.toHaveBeenCalled();
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(mockReportAuthError).not.toHaveBeenCalled();
+  });
+
+  it('still sends the rows before the drop and keeps the rest', async () => {
+    const { dao, stored } = makeQueue([
+      { ...row('BOOKMARK'), id: 'row-1' },
+      { ...row('BOOKMARK'), id: 'row-2' },
+    ]);
+    let calls = 0;
+    const handler: OutboxHandler = vi.fn(async () => {
+      calls += 1;
+      if (calls > 1) throw new OutboxDeferError('no live session');
+    });
+    const service = makeService(dao);
+    service.setHandler(handler);
+
+    await service.flush();
+
+    expect(stored.map((r) => [r.id, r.retryCount])).toEqual([['row-2', 0]]);
+    expect(dao.markFailed).not.toHaveBeenCalled();
   });
 });

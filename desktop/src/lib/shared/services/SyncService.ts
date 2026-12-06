@@ -40,6 +40,7 @@ import {
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
 import { SyncOutboxService, defaultSyncOutboxSessionGate } from '../outbox/SyncOutboxService';
 import { SyncOutboxDao } from '../outbox/SyncOutboxDao';
+import { OutboxDeferError } from '../outbox/OutboxDeferError';
 import { readerSyncState, readLastPull } from '$lib/shared/stores/ReaderSyncState.svelte';
 import type { SyncHealth, RealtimeStatus } from '$lib/shared/types/book';
 import type { TagDto } from '$lib/shared/types';
@@ -157,18 +158,15 @@ export class SyncService {
       () => authState.userId,
     );
     this.outboxService.setHandler(async (entityType, entityId, operation, payloadJson) => {
-      // Gate (SR-1): never process a row without a live session. Silent skip —
-      // no throw (a throw would markFailed + backoff, feeding the retry loop)
-      // and no request with a dead JWT. The flush-level gate in
-      // SyncOutboxService makes this reachable only in a mid-flush race.
-      if (!hasLiveSession()) return;
+      // Gate (SR-1): never process a row without a live session, and never
+      // return normally for one: that reads as "sent" and deletes the row. The
+      // defer keeps the row untouched with no retry counted. The flush-level
+      // gate in SyncOutboxService makes this reachable only in a mid-flush race.
+      if (!hasLiveSession()) throw new OutboxDeferError('no live session');
       if (!entityId) throw new Error(`Outbox entity ${entityType} is missing entityId`);
 
-      // The live-session gate guarantees the cached user matches authState (D3),
-      // so a null userId here is impossible; the guard keeps the handler
-      // type-safe with the same silent-skip contract.
       const userId = authState.userId;
-      if (!userId) return;
+      if (!userId) throw new OutboxDeferError('no signed-in user');
 
       const progressSync = new SupabaseProgressSync(userId);
       const payload = JSON.parse(payloadJson) as Record<string, unknown>;

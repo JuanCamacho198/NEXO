@@ -19,6 +19,7 @@
  *   listReady() → for each row (FIFO):
  *     call handler(entityType, entityId, payloadJson)
  *     on success → delete row
+ *     on OutboxDeferError → keep this row and the rest untouched, stop the loop
  *     on failure → surface typed auth errors to the banner, then markFailed
  *                  (exponential backoff); auth-class failures (PostgrestError
  *                  400/401, SyncError AUTH_REQUIRED/AUTH_EXPIRED) ALSO arm the
@@ -35,6 +36,7 @@
  * coupling this service to Supabase.
  */
 import { SyncOutboxDao, isAuthClassError } from './SyncOutboxDao';
+import { OutboxDeferError } from './OutboxDeferError';
 import { recheckLiveSession } from '$lib/services/supabase';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import {
@@ -238,6 +240,7 @@ export class SyncOutboxService {
         });
       }
 
+      let deferred = false;
       for (const item of items) {
         const isBook = item.entityType === 'BOOK';
         try {
@@ -245,6 +248,12 @@ export class SyncOutboxService {
           await this.dao.delete(item.id);
           if (isBook && item.entityId) recordCatalogSyncSuccess(item.entityId);
         } catch (err) {
+          // The session dropped mid-flush: the row stays as it was (no delete,
+          // no retry counted), and so does every row after it.
+          if (err instanceof OutboxDeferError) {
+            deferred = true;
+            break;
+          }
           hadAnyFailure = true;
           // BOOK rows feed the background catalog status line (aggregated, not
           // a per-cycle toast); the retry/backoff/breaker behaviour below is
@@ -278,7 +287,7 @@ export class SyncOutboxService {
       // the breaker so the next auth problem starts backoff from 60s again.
       // Non-auth failures keep per-row backoff and leave the breaker untouched
       // (R2) — they only prevent the "fully successful" reset.
-      if (!hadAnyFailure) this.resetAuthBreaker();
+      if (!hadAnyFailure && !deferred) this.resetAuthBreaker();
 
       // Prune stale failed items once per flush cycle. Each drop is a lost
       // change: log it with its type and count it against its account.

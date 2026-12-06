@@ -8,6 +8,7 @@ import {
   clearCatalogSyncStatus,
 } from '$lib/shared/stores/catalogSyncStatus.svelte';
 import { toastQueue } from '$lib/shared/stores/ToastQueue.svelte';
+import { OutboxDeferError } from '$lib/shared/outbox/OutboxDeferError';
 
 // ---- Mock control variables (set before each test) ----
 let mockIsSignedIn = vi.fn<() => boolean>();
@@ -310,7 +311,7 @@ describe('SyncService — auth gate', () => {
     expect(mockReportAuthError).toHaveBeenCalledWith(authErr);
   });
 
-  it('outbox handler silently skips rows without a live session (SR-1: no throw, no request)', async () => {
+  it('outbox handler defers rows without a live session (SR-1: kept queued, no request)', async () => {
     mockHasLiveSession.mockReturnValue(false);
     mockUserId.mockReturnValue('user-1');
     SyncService.setupOutboxProcessor();
@@ -322,10 +323,22 @@ describe('SyncService — auth gate', () => {
         'UPSERT',
         JSON.stringify({ title: 'Imported Book' }),
       ),
-    ).resolves.toBeUndefined();
+    ).rejects.toBeInstanceOf(OutboxDeferError);
 
     expect(mockCatalogUpsertBook).not.toHaveBeenCalled();
     expect(mockGDriveUpload).not.toHaveBeenCalled();
+  });
+
+  it('outbox handler defers rows when no user is signed in', async () => {
+    mockHasLiveSession.mockReturnValue(true);
+    mockUserId.mockReturnValue(null);
+    SyncService.setupOutboxProcessor();
+
+    await expect(
+      capturedOutboxHandler.value!('BOOKMARK', 'bm-1', 'UPSERT', JSON.stringify({ bookId: 'b' })),
+    ).rejects.toBeInstanceOf(OutboxDeferError);
+
+    expect(mockCatalogUpsertBook).not.toHaveBeenCalled();
   });
 });
 
