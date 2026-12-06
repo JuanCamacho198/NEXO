@@ -22,6 +22,7 @@ import {
   shouldShowDrivePrompt,
 } from '$lib/shared/services/driveConnectPromptGate';
 import { parseCanonicalBookName } from '$lib/shared/protocol/DriveCatalogContract';
+import { listCatalogOnlyBooks } from './cloudCatalogListing';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { importRecoveredBook } from '$lib/shared/recovery/desktopRecoveryImport';
@@ -86,6 +87,7 @@ export function clearDrivePrompt(): void {
 
 export function declineDrivePrompt(): void {
   drivePromptPending = false;
+  pendingDownloadId = null;
   const userId = authState.userId;
   const marker = markDriveDeclined(userId);
   if (marker === null || typeof localStorage === 'undefined') return;
@@ -107,6 +109,8 @@ function readDriveDeclineMarker(userId: string | null): string | null {
 
 const DRIVE_NOT_CONNECTED_COPY =
   'Google Drive is not connected. Connect Google Drive in Settings to download books.';
+
+const NOT_IN_DRIVE_COPY = 'This book is not in your Google Drive.';
 
 // ─── Public Setters ───────────────────────────────────────────────────
 
@@ -139,6 +143,45 @@ export function clearLoadError(): void {
 /** Module-level in-flight guard: concurrent mounts/refreshes share one listing. */
 let availableLoadPromise: Promise<void> | null = null;
 
+/** True while the list came from the catalog alone, so Drive names are guesses. */
+let listedFromCatalog = false;
+
+/** Book whose download raised the Drive offer; resumed once Drive connects. */
+let pendingDownloadId: string | null = null;
+
+async function loadFromCatalogOnly(): Promise<void> {
+  const userId = authState.userId;
+  if (!userId) {
+    downloadableBooks = [];
+    listedFromCatalog = false;
+    return;
+  }
+  try {
+    const [rows, localBooks] = await Promise.all([
+      new SupabaseBookCatalogSync(userId).fetchCatalog(),
+      libraryPort.listLibraryBooks(),
+    ]);
+    downloadableBooks = listCatalogOnlyBooks(rows, new Set(localBooks.map((b) => b.id)));
+    listedFromCatalog = true;
+    loadErrorMsg = null;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : 'Failed to load cloud books';
+    loadErrorMsg = message;
+    logger.error('downloadableCatalog: catalog listing failed', { message }, 'sync');
+  }
+}
+
+/** Continue the download that was waiting on the Drive offer, if any. */
+export async function resumePendingDownload(): Promise<void> {
+  const bookId = pendingDownloadId;
+  pendingDownloadId = null;
+  if (bookId) {
+    await downloadBook(bookId).catch(() => undefined);
+    return;
+  }
+  await loadAvailableFromDrive();
+}
+
 /**
  * List `Nexo/Books/` via Drive and expose the books absent from the local
  * library (SCN-01/SCN-02). Unparseable filenames (`_state.json`, no dot,
@@ -153,6 +196,14 @@ export async function loadAvailableFromDrive(): Promise<void> {
   if (availableLoadPromise) return availableLoadPromise;
 
   const promise = (async () => {
+    // Without Drive the listing below can only fail, and the section would
+    // vanish. The account catalog still knows the cloud books, so the shelf
+    // shows them and the Drive offer comes on download instead.
+    if (!(await isDriveAuthorized().catch(() => false))) {
+      await loadFromCatalogOnly();
+      return;
+    }
+    listedFromCatalog = false;
     try {
       const gdrive = new GDriveProvider();
       const userId = authState.userId;
@@ -275,7 +326,7 @@ const isFallbackTitle = (title: string, id: string): boolean =>
 export async function downloadBook(bookId: string): Promise<void> {
   if (isDownloadingSet.has(bookId)) return;
 
-  const book = downloadableBooks.find((b) => b.id === bookId);
+  let book = downloadableBooks.find((b) => b.id === bookId);
   if (!book) {
     downloadErrorMsg = 'Book not found in downloadable list';
     return;
@@ -293,9 +344,20 @@ export async function downloadBook(bookId: string): Promise<void> {
       })
     ) {
       drivePromptPending = true;
+      pendingDownloadId = bookId;
     }
     downloadErrorMsg = DRIVE_NOT_CONNECTED_COPY;
     return;
+  }
+
+  if (listedFromCatalog) {
+    // The catalog only guessed the Drive name; the Drive listing has the real one.
+    await loadAvailableFromDrive();
+    book = downloadableBooks.find((b) => b.id === bookId);
+    if (!book) {
+      downloadErrorMsg = NOT_IN_DRIVE_COPY;
+      return;
+    }
   }
 
   isDownloadingSet.add(bookId);
@@ -422,4 +484,5 @@ export const downloadableCatalog = {
   isDrivePromptPending,
   clearDrivePrompt,
   declineDrivePrompt,
+  resumePendingDownload,
 };

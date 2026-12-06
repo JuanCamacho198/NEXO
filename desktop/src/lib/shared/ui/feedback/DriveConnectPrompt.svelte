@@ -5,6 +5,7 @@
     clearDrivePrompt,
     declineDrivePrompt,
     downloadableCatalog,
+    resumePendingDownload,
   } from '$lib/stores/downloadableCatalog.svelte';
   import { beginDriveConnect } from '$lib/shared/services/DriveConnectService';
   import type { MessageKey } from '$lib/shared/i18n';
@@ -31,7 +32,8 @@
 
   async function handleConnect(): Promise<void> {
     clearDrivePrompt();
-    await beginDriveConnect();
+    const result = await beginDriveConnect();
+    if (result.kind === 'success') await resumePendingDownload();
   }
 
   function handleDecline(): void {
