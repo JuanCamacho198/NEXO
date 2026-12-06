@@ -3,7 +3,6 @@ import { debugState } from '$lib/shared/debug/debugState.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
-import { encodeRectJson } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
 import { positionCodec } from '../viewer-shared/readingPosition';
 import type { HighlightDto } from '$lib/shared/types/book';
 import type { LibraryBookDto } from '$lib/shared/types/library';
@@ -442,9 +441,11 @@ export function createHighlights(deps: HighlightsDeps): {
         color: changes.color ?? highlight.color,
         note: changes.note ?? highlight.note ?? null,
         page: highlight.pageNumber,
-        // A colour/note edit must not drop the geometry: re-emit the envelope
-        // the row already holds (null for EPUB and legacy PDF rows).
-        rectJson: encodeRectJson(highlight.rects),
+        // A colour/note edit re-emits exactly what the create stored for this
+        // format: PDF geometry, NULL for EPUB and legacy PDF rows.
+        rectJson:
+          positionCodec(parseBookFormat(book?.format))?.encodeHighlightRects(highlight.rects) ??
+          null,
         locatorJson: readerState.locatorJson,
         updatedAt: new Date().toISOString(),
       }),
