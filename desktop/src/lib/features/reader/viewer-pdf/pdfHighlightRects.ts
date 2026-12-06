@@ -6,8 +6,10 @@
  * {"v":1,"rects":[{"left":12.5,"top":40,"width":210.75,"height":14}, …]}
  * ```
  *
- * - Coordinates are page-relative CSS px at **scale 1**, top-left origin. The
- *   overlay multiplies by the live zoom (`rect.left * scale`) at paint time.
+ * - Coordinates are page-relative CSS px at **scale 1**, top-left origin, where
+ *   scale 1 is PDF.js's 96/72 CSS px per PDF point (what Android's viewer
+ *   measures). The desktop renders at 1 px per point, so every read and write
+ *   goes through `storedRectToViewport` / `viewportRectToStored`.
  * - Numbers are rounded to 2 decimals on write, so a float from another client
  *   and a double from this one describing the same box serialise alike.
  * - "No geometry" is `null`, never `{"v":1,"rects":[]}`: EPUB highlights and
@@ -22,6 +24,26 @@ export type HighlightRect = {
 };
 
 export const RECT_JSON_VERSION = 1;
+
+/** CSS px per PDF point at PDF.js scale 1 (96 dpi / 72 dpi): the unit `rect_json` is stored in. */
+export const CSS_PX_PER_PDF_POINT = 96 / 72;
+
+const scaleRect = (rect: HighlightRect, factor: number): HighlightRect => ({
+  left: rect.left * factor,
+  top: rect.top * factor,
+  width: rect.width * factor,
+  height: rect.height * factor,
+});
+
+/** A rect measured on the desktop page at `scale` (1 px per PDF point × scale) → stored contract units. */
+export function viewportRectToStored(rect: HighlightRect, scale: number): HighlightRect {
+  return scaleRect(rect, CSS_PX_PER_PDF_POINT / scale);
+}
+
+/** A stored contract rect → px on the desktop page rendered at `scale`. */
+export function storedRectToViewport(rect: HighlightRect, scale: number): HighlightRect {
+  return scaleRect(rect, scale / CSS_PX_PER_PDF_POINT);
+}
 
 const DECIMALS = 100;
 
