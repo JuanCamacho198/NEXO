@@ -6,6 +6,7 @@ import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.debug.DebugLog
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.domain.session.ActiveUserProvider
@@ -406,7 +407,7 @@ class ReaderLifecycleStateHolder(
                 // delegate pdf progress persist via tracker
                 progressTracker.updateProgress(
                     s.selectedBookId ?: return,
-                    "pdfpage:$pageIndex",
+                    ReadingPosition.PdfPage(pageIndex).encode(),
                     (
                         (pageIndex + 1).toFloat() /
                             s.totalPdfPages *
@@ -423,8 +424,8 @@ class ReaderLifecycleStateHolder(
                 // persist via tracker path
                 val percentage = (((chapterIndex + 1).toFloat() / s.chapters.size) * 100f).coerceIn(0f, MAX_PROGRESS_PERCENT)
                 val chapter = s.chapters.getOrNull(chapterIndex)
-                val spineIndex = chapter?.let { it.index + 1 } ?: (chapterIndex + 1)
-                progressTracker.updateProgress(s.selectedBookId ?: return, "epubcfi(/6/$spineIndex)", percentage)
+                val cfiLocation = ReadingPosition.EpubCfi.ofChapter(chapter?.index ?: chapterIndex).encode()
+                progressTracker.updateProgress(s.selectedBookId ?: return, cfiLocation, percentage)
                 onChapterChanged()
                 navigator.goToChapter(chapterIndex)
             }
@@ -487,26 +488,26 @@ class ReaderLifecycleStateHolder(
 
     fun onHighlightSelected(highlight: com.nexo.domain.model.Highlight) {
         val cfi = highlight.cfiRange
-        if (cfi.startsWith("pdfpage:")) {
-            val page = cfi.removePrefix("pdfpage:").toIntOrNull()
-            if (page != null) navigator.goToPdfPage(page)
-        } else {
-            val locatorJson = highlight.locatorJson
-            val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
-            if (locator != null) {
-                scope.launch(mainDispatcher) { onNavigateToLocator(locator) }
-            } else {
-                val chapterMatch = Regex("/6/(\\d+)").find(cfi)
-                val spineIndex =
-                    chapterMatch
-                        ?.groupValues
-                        ?.getOrNull(1)
-                        ?.toIntOrNull()
-                        ?.minus(1)
-                if (spineIndex != null) {
-                    val chapters = _state.value.chapters
-                    val listPos = navigator.spineIndexToListPosition(spineIndex, chapters)
-                    if (listPos != null) navigator.goToChapter(listPos) else navigator.goToChapter(spineIndex.coerceIn(chapters.indices))
+        when (val position = ReadingPosition.decode(cfi)) {
+            is ReadingPosition.PdfPage -> navigator.goToPdfPage(position.pageIndex)
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> {
+                val locatorJson = highlight.locatorJson
+                val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
+                if (locator != null) {
+                    scope.launch(mainDispatcher) { onNavigateToLocator(locator) }
+                } else {
+                    val chapterMatch = Regex("/6/(\\d+)").find(cfi)
+                    val spineIndex =
+                        chapterMatch
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            ?.toIntOrNull()
+                            ?.minus(1)
+                    if (spineIndex != null) {
+                        val chapters = _state.value.chapters
+                        val listPos = navigator.spineIndexToListPosition(spineIndex, chapters)
+                        if (listPos != null) navigator.goToChapter(listPos) else navigator.goToChapter(spineIndex.coerceIn(chapters.indices))
+                    }
                 }
             }
         }

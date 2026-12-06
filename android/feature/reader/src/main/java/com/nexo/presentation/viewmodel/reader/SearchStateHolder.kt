@@ -2,6 +2,7 @@ package com.nexo.presentation.viewmodel.reader
 
 import android.util.Log
 import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.model.SearchResult
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -199,8 +200,10 @@ class SearchStateHolder(
     ) {
         when (bookFormat?.readerEngine) {
             ReaderEngine.PDF_JS -> {
-                val pageIndex = result.cfi.removePrefix("pdfpage:").toIntOrNull() ?: return
-                onGoToPdfPage(pageIndex)
+                when (val position = ReadingPosition.decode(result.cfi)) {
+                    is ReadingPosition.PdfPage -> onGoToPdfPage(position.pageIndex)
+                    is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> return
+                }
             }
             ReaderEngine.READIUM, null -> {
                 if (publication != null) {
@@ -261,7 +264,7 @@ class SearchStateHolder(
                     page = pageIndex.toFloat(),
                     chapterIndex = pageIndex,
                     chapterTitle = obj.optString("pageLabel", ""),
-                    cfi = "pdfpage:$pageIndex",
+                    cfi = ReadingPosition.PdfPage(pageIndex).encode(),
                 )
             }
         } catch (e: Exception) {

@@ -1,5 +1,7 @@
 package com.nexo.presentation.viewmodel.reader
 
+import com.nexo.domain.model.ReadingPosition
+
 /**
  * One entry of a PDF's own outline (its `/Outlines` tree), resolved by the pdf.js
  * bridge into something a reader can jump to.
@@ -30,21 +32,18 @@ data class PdfOutlineEntry(
  * the `+ 1` the viewer needs happens once, in `PdfJsReaderContent`.
  */
 object PdfChapters {
-    const val HREF_PREFIX = "pdfpage:"
-
     /** The href of the chapter that starts on the 0-based page [pageIndex]. */
-    fun hrefFor(pageIndex: Int): String = "$HREF_PREFIX$pageIndex"
+    fun hrefFor(pageIndex: Int): String = ReadingPosition.PdfPage(pageIndex).encode()
 
     /**
      * The 0-based page index an href points at, or null when it is not a PDF page
      * href at all (an EPUB resource href, for instance).
      */
     fun pageIndexFrom(href: String): Int? =
-        href
-            .takeIf { it.startsWith(HREF_PREFIX) }
-            ?.removePrefix(HREF_PREFIX)
-            ?.toIntOrNull()
-            ?.takeIf { it >= 0 }
+        when (val position = ReadingPosition.decode(href)) {
+            is ReadingPosition.PdfPage -> position.pageIndex.takeIf { it >= 0 }
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> null
+        }
 
     /** The outline as chapter rows, in outline order, each pointing at its page. */
     fun fromOutline(entries: List<PdfOutlineEntry>): List<BookChapter> =

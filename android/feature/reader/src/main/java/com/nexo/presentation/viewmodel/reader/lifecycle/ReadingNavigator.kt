@@ -1,6 +1,7 @@
 package com.nexo.presentation.viewmodel.reader.lifecycle
 
 import androidx.annotation.VisibleForTesting
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
@@ -269,7 +270,7 @@ internal class ReadingNavigator(
         val bookId = state.value.selectedBookId ?: return
         if (totalPages > 0) {
             val percentage = (((currentPage + 1).toFloat() / totalPages) * 100f).coerceIn(0f, 100f)
-            val cfiLocation = "pdfpage:$currentPage"
+            val cfiLocation = ReadingPosition.PdfPage(currentPage).encode()
             val useCase = updateReadingProgressUseCase ?: return
             scope.launch(mainDispatcher) {
                 useCase(bookId = bookId, userId = activeUser.requireUserId(), cfiLocation = cfiLocation, percentage = percentage)
@@ -283,8 +284,7 @@ internal class ReadingNavigator(
         if (totalChapters > 0) {
             val percentage = (((chapterIndex + 1).toFloat() / totalChapters) * 100f).coerceIn(0f, MAX_PROGRESS_PERCENT)
             val chapter = state.value.chapters.getOrNull(chapterIndex)
-            val spineIndex = chapter?.let { it.index + 1 } ?: (chapterIndex + 1)
-            val cfiLocation = "epubcfi(/6/$spineIndex)"
+            val cfiLocation = ReadingPosition.EpubCfi.ofChapter(chapter?.index ?: chapterIndex).encode()
             val useCase = updateReadingProgressUseCase ?: return
             scope.launch(mainDispatcher) {
                 useCase(bookId = bookId, userId = activeUser.requireUserId(), cfiLocation = cfiLocation, percentage = percentage)
@@ -341,21 +341,21 @@ internal class ReadingNavigator(
         val cfiRange = pendingCfiAfterLoad ?: return
         pendingCfiAfterLoad = null
 
-        if (cfiRange.startsWith("pdfpage:")) {
-            val page = cfiRange.removePrefix("pdfpage:").toIntOrNull()
-            if (page != null) goToPdfPage(page)
-        } else {
-            val chapterMatch = Regex("/6/(\\d+)").find(cfiRange)
-            val spineIndex =
-                chapterMatch
-                    ?.groupValues
-                    ?.getOrNull(1)
-                    ?.toIntOrNull()
-                    ?.minus(1)
-            if (spineIndex != null) {
-                val chapters = state.value.chapters
-                val listPos = chapters.indexOfFirst { it.index == spineIndex }.takeIf { it >= 0 }
-                if (listPos != null) goToChapter(listPos) else goToChapter(spineIndex.coerceIn(chapters.indices))
+        when (val position = ReadingPosition.decode(cfiRange)) {
+            is ReadingPosition.PdfPage -> goToPdfPage(position.pageIndex)
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> {
+                val chapterMatch = Regex("/6/(\\d+)").find(cfiRange)
+                val spineIndex =
+                    chapterMatch
+                        ?.groupValues
+                        ?.getOrNull(1)
+                        ?.toIntOrNull()
+                        ?.minus(1)
+                if (spineIndex != null) {
+                    val chapters = state.value.chapters
+                    val listPos = chapters.indexOfFirst { it.index == spineIndex }.takeIf { it >= 0 }
+                    if (listPos != null) goToChapter(listPos) else goToChapter(spineIndex.coerceIn(chapters.indices))
+                }
             }
         }
     }
