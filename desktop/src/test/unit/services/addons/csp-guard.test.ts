@@ -32,6 +32,8 @@ const CSP_CONNECT_SRC = [
   'https://oauth2.googleapis.com',
   'https://www.googleapis.com',
   'https://*.supabase.co',
+  // supabase-js Realtime channels (device presence, progress/catalog sync).
+  'wss://*.supabase.co',
   'https://gutendex.com',
   'https://openlibrary.org',
   'https://covers.openlibrary.org',

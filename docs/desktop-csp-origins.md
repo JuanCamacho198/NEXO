@@ -45,6 +45,7 @@ is.
 | `https://oauth2.googleapis.com` | `DriveConnectService.ts:43,44` — `fetch` TOKEN_ENDPOINT (exchange) and REVOKE_ENDPOINT (disconnect) | **kept** — real webview `fetch` |
 | `https://www.googleapis.com` | `GDriveProvider.ts:57,58` — `fetch` Drive API and upload base; `GoogleBooksDataSource.ts:28` — `fetchWithRetry` on the Books API | **kept** — real webview `fetch` |
 | `https://*.supabase.co` | `$lib/services/supabase.ts` builds the client from `VITE_SUPABASE_URL`; every `Supabase*Sync` calls it via supabase-js | **kept** — real webview client |
+| `wss://*.supabase.co` | supabase-js Realtime `.channel(...)` in `SupabaseProgressSync.ts`, `SupabaseDictionarySync.ts`, `SupabaseBookCatalogSync.ts`, `useDeviceRealtime.svelte.ts` | **kept** — added 2026-12-06; without it every realtime channel was blocked. Adds no new destination: `https://*.supabase.co` already reaches the same hosts |
 | `https://gutendex.com` | `GutendexDataSource.ts:17` — default `fetchFn = fetch` | **kept** — real webview `fetch` |
 | `https://openlibrary.org` | `OpenLibraryDataSource.ts:18` — default `fetchFn = fetch` | **kept** — real webview `fetch` |
 | `https://covers.openlibrary.org` | `mappers.ts:52` — cover image `src` | **kept** — image load |
@@ -64,7 +65,7 @@ is.
 | `https://www.gutenberg.org` | `mappers.ts:61` — Gutenberg cover | **kept** |
 | `https://books.google.com` | `mappers.ts:296` — Google Books thumbnail | **kept** |
 | `https://standardebooks.org` | `mappers.ts:415` — the Atom feed's `<media:thumbnail>` | **kept** — rendered as an `<img>`, so it needs `img-src` even though the feed bytes come from Rust |
-| `https://lh3.googleusercontent.com` | **No code reference anywhere** in `desktop/src` or `desktop/src-tauri/src` | **removed** — dead entry |
+| `https://lh3.googleusercontent.com` | `profileSession.ts` → `ProfileCard.svelte` `<Avatar>` renders the Google `picture` claim | **kept** — removing it broke the profile photo (restored 2026-12-06) |
 | `https://xshgfrwqiddaaecqmicy.supabase.co` | The project-specific Supabase origin. Rendered as `https://*.supabase.co` in no image path; `SafeCover` only loads `https:` remote covers from mapper outputs | **removed** — no image caller names it |
 
 Note on the two Supabase spellings: the static key appeared in `img-src` while
@@ -90,13 +91,13 @@ Drive connect → sync → translation → definition) watching the console for 
 `Content Security Policy` violation. This host cannot run the app, so the
 runtime confirmation is required before release.
 
-## Known pre-existing gap (not introduced here)
+## Resolved gap: Supabase Realtime
 
-Supabase Realtime opens a WebSocket (`wss://<project>.supabase.co`) — see
-`.channel(...)` in `SupabaseProgressSync.ts`, `SupabaseDictionarySync.ts`,
-`SupabaseBookCatalogSync.ts` and `useDeviceRealtime.svelte.ts`. No `wss:` source
-is declared in `connect-src`, so those channels are already blocked by the
-policy. This is unchanged by this narrowing and is recorded here so the next
-person does not attribute it to the narrowed list. Fixing it is a separate,
-deliberate decision: adding `wss://*.supabase.co` widens the exfiltration
-surface and should be justified by a realtime requirement.
+Realtime channels were blocked because `connect-src` had no `wss:` source.
+`wss://*.supabase.co` was added on 2026-12-06 (see the table above).
+
+## font-src `data:`
+
+Vite inlines fonts smaller than `assetsInlineLimit` (4 KiB) as `data:font/...`
+URLs inside the built CSS — ten small `@fontsource` Manrope subsets. Without
+`data:` in `font-src` each was blocked in production. Added 2026-12-06.

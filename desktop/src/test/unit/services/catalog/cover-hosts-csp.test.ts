@@ -50,12 +50,14 @@ describe('catalog cover hosts CSP guard', () => {
     }
   });
 
-  it('img-src carries no origin no mapper can produce', () => {
-    // `lh3.googleusercontent.com` had zero code references and the literal
-    // project Supabase origin was never an image source; both were dead.
-    // See docs/desktop-csp-origins.md.
+  it('img-src allows the Google profile picture host', () => {
+    // `profileSession.ts` renders the Google `picture` claim, served from lh3.
+    expect(imgSrcDirective().split(/\s+/)).toContain('https://lh3.googleusercontent.com');
+  });
+
+  it('img-src carries no Supabase origin', () => {
+    // No image code produces a supabase.co URL. See docs/desktop-csp-origins.md.
     const entries = imgSrcDirective().split(/\s+/).slice(1);
-    expect(entries).not.toContain('https://lh3.googleusercontent.com');
     expect(entries.some((entry) => entry.includes('.supabase.co'))).toBe(false);
   });
 });
