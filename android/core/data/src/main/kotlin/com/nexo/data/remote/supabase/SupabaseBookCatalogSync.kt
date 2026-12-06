@@ -18,6 +18,7 @@ import com.nexo.data.session.SessionManager
 import com.nexo.debug.DebugLog
 import com.nexo.domain.error.AppError
 import com.nexo.domain.error.ErrorCategory
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.UserBookRow
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.decodeRecord
@@ -497,7 +498,7 @@ class SupabaseBookCatalogSync(
             if (row.fileSize != null) {
                 row
             } else {
-                val format = row.format.ifBlank { "epub" }
+                val format = row.format.ifBlank { BookFormat.EPUB.id }
                 val path = row.remotePath ?: "books/$userId/${row.id}.$format"
                 val size = runCatching { remote.getFileSize(path) }.getOrNull()
                 if (size != null) row.copy(fileSize = size) else row
@@ -566,7 +567,7 @@ class SupabaseBookCatalogSync(
             )
         }
 
-        val bookFormat = row.format.ifBlank { "epub" }
+        val bookFormat = row.format.ifBlank { BookFormat.EPUB.id }
         val drivePath = row.remotePath ?: "books/$userId/$bookId.$bookFormat"
         // T8: the active account's own subtree, so two accounts never resolve
         // the same backing file.

@@ -4,6 +4,7 @@ import com.nexo.debug.DebugDual
 import com.nexo.debug.DebugEvent
 import com.nexo.debug.DebugLog
 import com.nexo.domain.model.Highlight
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.presentation.viewmodel.CfiMigrator
 import org.readium.r2.navigator.Decoration
 import org.readium.r2.shared.publication.Link
@@ -58,11 +59,14 @@ fun highlightsToDecorations(
                     ?: fallbackLocatorFromCfi(h.cfiRange, readingOrder)
                     ?: run {
                         val reason =
-                            when {
-                                h.locatorJson == null && h.cfiRange.isBlank() -> "both cfi and locator null"
-                                h.cfiRange.startsWith("epubcfi(") -> "epubcfi parse failed"
-                                h.cfiRange.startsWith("readium:") -> "readium href not resolved"
-                                else -> "fallback returned null"
+                            if (h.locatorJson == null && h.cfiRange.isBlank()) {
+                                "both cfi and locator null"
+                            } else {
+                                when (ReadingPosition.decode(h.cfiRange)) {
+                                    is ReadingPosition.EpubCfi -> "epubcfi parse failed"
+                                    is ReadingPosition.ReadiumHref -> "readium href not resolved"
+                                    is ReadingPosition.PdfPage, null -> "fallback returned null"
+                                }
                             }
                         DebugLog.warn(
                             "Highlights",

@@ -1,16 +1,20 @@
 package com.nexo.presentation.viewmodel.reader.interaction
 
 import android.os.SystemClock
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightColor
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.viewmodel.CfiMigrator
 import com.nexo.presentation.viewmodel.reader.BookChapter
 import com.nexo.presentation.viewmodel.reader.HIGHLIGHT_TAP_DEBOUNCE_MS
+import com.nexo.presentation.viewmodel.reader.ReaderEngine
 import com.nexo.presentation.viewmodel.reader.ReaderSelectionState
 import com.nexo.presentation.viewmodel.reader.SelectionCoordinator
 import com.nexo.presentation.viewmodel.reader.lifecycle.Clearable
+import com.nexo.presentation.viewmodel.reader.readerEngine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +70,7 @@ internal class AnnotationManager(
 
     fun onAnnotate(
         selectedBookId: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentChapterIndex: Int,
         currentPdfPage: Int,
         chapters: List<BookChapter>,
@@ -86,13 +90,14 @@ internal class AnnotationManager(
                     } else {
                         val locatorJson = selection.locator?.let { CfiMigrator.locatorToJson(it) }
                         val cfiRange =
-                            if (bookFormat ==
-                                "pdf"
-                            ) {
-                                "pdfpage:$currentPdfPage"
-                            } else {
-                                "readium:${selection.locator?.href ?: "epubcfi(/6/${currentChapterIndex + 1})"}"
-                            }
+                            when (bookFormat?.readerEngine) {
+                                ReaderEngine.PDF_JS -> ReadingPosition.PdfPage(currentPdfPage)
+                                ReaderEngine.READIUM, null ->
+                                    ReadingPosition.ReadiumHref(
+                                        selection.locator?.href?.toString()
+                                            ?: ReadingPosition.EpubCfi.ofChapter(currentChapterIndex).encode(),
+                                    )
+                            }.encode()
                         Highlight(
                             id = UUID.randomUUID().toString(),
                             bookId = bookId,

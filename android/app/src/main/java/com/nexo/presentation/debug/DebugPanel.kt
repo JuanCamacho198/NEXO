@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.R
 import com.nexo.debug.DebugToolkit
+import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.viewmodel.AuthViewModel
 import com.nexo.presentation.viewmodel.reader.SessionUiState
 import com.nexo.ui.icons.NexoIcons
@@ -98,7 +99,7 @@ fun DebugPanel(
         }
 
         // Populate PDF info
-        if (session != null && session.bookFormat == "pdf") {
+        if (session != null && session.bookFormat == BookFormat.PDF) {
             viewModel.updatePdfInfo(
                 currentPage = session.currentPdfPage,
                 totalPages = session.totalPdfPages,

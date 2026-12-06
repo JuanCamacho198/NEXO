@@ -31,6 +31,7 @@
     <string name="book_not_found">Libro no encontrado</string>
     <string name="dictionary_added">"%1$s" agregado a tu diccionario.</string>
     <string name="dictionary_duplicate">"%1$s" ya está en tu diccionario.</string>
+    <string name="reader_unsupported_format">El formato de este libro no es compatible.</string>
     <string name="error_unknown">Error inesperado. Intentá de nuevo.</string>
     <string name="highlights_snackbar_copied">Copiado al portapapeles</string>
 </resources>

@@ -1,7 +1,6 @@
 package com.nexo.presentation.feature.library
 
 import android.app.Activity
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,7 +15,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -31,7 +29,6 @@ import com.nexo.presentation.screen.library.BookGridSection
 import com.nexo.presentation.screen.library.FilterSheetContent
 import com.nexo.presentation.screen.library.LibraryToolbar
 import com.nexo.presentation.screen.library.RemoveBookDialog
-import com.nexo.presentation.util.getContentDisplayName
 import com.nexo.presentation.viewmodel.DownloadState
 import com.nexo.presentation.viewmodel.LibraryUiState
 import com.nexo.presentation.viewmodel.LibraryViewModel
@@ -41,11 +38,6 @@ import com.nexo.ui.components.molecules.BookGridSkeleton
 import com.nexo.ui.components.molecules.BookListSkeleton
 import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.icons.NexoIcons
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.InputStream
 
 /**
  * Content the Library shelf grid/list renders when there are no visible books.
@@ -78,11 +70,12 @@ fun LibraryScreen(
     identity: TopBarIdentity,
     onBookSelected: (String, String, String) -> Unit,
     onEditBook: (String) -> Unit,
+    onImportBook: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchedBooks by viewModel.searchedBooks.collectAsStateWithLifecycle()
     val firstDownloadError by viewModel.firstDownloadError.collectAsStateWithLifecycle()
-    LibraryScreenContent(uiState = uiState, searchedBooks = searchedBooks, firstDownloadError = firstDownloadError, contentPadding = contentPadding, driveAuthHelper = driveAuthHelper, identity = identity, onBookSelected = onBookSelected, onEditBook = onEditBook, onRefresh = viewModel::onPullToRefresh, onSearchToggle = viewModel::onToggleSearch, onSearchQueryChange = viewModel::onSearchQueryChanged, onFilterToggle = viewModel::onToggleFilterSheet, onStatusFilterChanged = viewModel::onStatusFilterChanged, onSortByChanged = viewModel::onSortByChanged, onViewToggle = viewModel::onToggleView, onRequestDeleteBook = viewModel::requestDeleteBook, onMarkCompleted = viewModel::onMenuMarkCompleted, onMarkPlanToRead = viewModel::onMenuMarkPlanToRead, onShare = viewModel::onMenuShare, onDownload = viewModel::downloadBook, onDismissDownloadError = viewModel::dismissDownloadError, onDismissDelete = viewModel::dismissDeleteDialog, onConfirmDelete = viewModel::confirmDeleteBook, onConfirmLocalOnly = viewModel::confirmDeleteLocalOnly, onConfirmLocalAndDrive = viewModel::confirmDeleteLocalAndDrive, onFormatSelected = viewModel::onFilterFormatChanged, onImportPdf = viewModel::importPdfBook, onImportEpub = viewModel::importBookFromEpub)
+    LibraryScreenContent(uiState = uiState, searchedBooks = searchedBooks, firstDownloadError = firstDownloadError, contentPadding = contentPadding, driveAuthHelper = driveAuthHelper, identity = identity, onBookSelected = onBookSelected, onEditBook = onEditBook, onRefresh = viewModel::onPullToRefresh, onSearchToggle = viewModel::onToggleSearch, onSearchQueryChange = viewModel::onSearchQueryChanged, onFilterToggle = viewModel::onToggleFilterSheet, onStatusFilterChanged = viewModel::onStatusFilterChanged, onSortByChanged = viewModel::onSortByChanged, onViewToggle = viewModel::onToggleView, onRequestDeleteBook = viewModel::requestDeleteBook, onMarkCompleted = viewModel::onMenuMarkCompleted, onMarkPlanToRead = viewModel::onMenuMarkPlanToRead, onShare = viewModel::onMenuShare, onDownload = viewModel::downloadBook, onDismissDownloadError = viewModel::dismissDownloadError, onDismissDelete = viewModel::dismissDeleteDialog, onConfirmDelete = viewModel::confirmDeleteBook, onConfirmLocalOnly = viewModel::confirmDeleteLocalOnly, onConfirmLocalAndDrive = viewModel::confirmDeleteLocalAndDrive, onFormatSelected = viewModel::onFilterFormatChanged, onImportBook = onImportBook)
 }
 
 @Composable
@@ -113,11 +106,9 @@ fun LibraryScreenContent(
     onConfirmLocalOnly: () -> Unit,
     onConfirmLocalAndDrive: () -> Unit,
     onFormatSelected: (String) -> Unit,
-    onImportPdf: (sourcePath: String, fallbackTitle: String?, pdfFile: File) -> Unit,
-    onImportEpub: (sourcePath: String, fallbackTitle: String?, inputStreamProvider: suspend () -> InputStream?) -> Unit,
+    onImportBook: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var showDriveConnectDialog by remember { mutableStateOf(false) }
     var pendingDownloadId by remember { mutableStateOf<String?>(null) }
     var isAuthorizingDrive by remember { mutableStateOf(false) }
@@ -142,32 +133,6 @@ fun LibraryScreenContent(
             }
         }
     }
-    val importLauncher =
-        rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument(), onResult = { uri: Uri? ->
-            if (uri == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                runCatching {
-                    val fileName = getContentDisplayName(context, uri) ?: uri.lastPathSegment ?: "imported_${System.currentTimeMillis()}"
-                    val mimeType = context.contentResolver.getType(uri) ?: ""
-                    val isPdf = fileName.endsWith(".pdf", true) || mimeType == "application/pdf"
-                    val isEpub = fileName.endsWith(".epub", true) || mimeType == "application/epub+zip"
-                    if (!isPdf && !isEpub) return@runCatching
-                    if (isPdf) {
-                        val pdfDir = File(context.filesDir, "pdfs")
-                        if (!pdfDir.exists()) pdfDir.mkdirs()
-                        val pdfFile = File(pdfDir, fileName)
-                        withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> pdfFile.outputStream().use { output -> input.copyTo(output) } } }
-                        onImportPdf(pdfFile.absolutePath, fileName.removeSuffix(".pdf"), pdfFile)
-                    } else {
-                        val epubDir = File(context.filesDir, "epubs")
-                        if (!epubDir.exists()) epubDir.mkdirs()
-                        val epubFile = File(epubDir, fileName)
-                        withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> epubFile.outputStream().use { output -> input.copyTo(output) } } }
-                        onImportEpub(epubFile.absolutePath, fileName.removeSuffix(".epub"), { epubFile.inputStream() })
-                    }
-                }.onFailure { }
-            }
-        })
     Box(modifier = Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = uiState.isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
@@ -179,7 +144,7 @@ fun LibraryScreenContent(
                     isGridView = uiState.isGridView,
                     onBookSelected = onBookSelected,
                     onDelete = onRequestDeleteBook,
-                    onImportClick = { importLauncher.launch(arrayOf("application/epub+zip", "application/pdf")) },
+                    onImportClick = onImportBook,
                     onEdit = { book -> onEditBook(book.id) },
                     onMarkCompleted = onMarkCompleted,
                     onMarkPlanToRead = onMarkPlanToRead,
@@ -190,7 +155,7 @@ fun LibraryScreenContent(
                                 { if (uiState.isGridView) BookGridSkeleton() else BookListSkeleton() }
                             }
                             LibraryEmptyRenderState.EMPTY -> {
-                                { EmptyShelfPlaceholder(isImporting = uiState.isImporting, onImportClick = { importLauncher.launch(arrayOf("application/epub+zip", "application/pdf")) }) }
+                                { EmptyShelfPlaceholder(isImporting = uiState.isImporting, onImportClick = onImportBook) }
                             }
                             LibraryEmptyRenderState.NONE -> null
                         },

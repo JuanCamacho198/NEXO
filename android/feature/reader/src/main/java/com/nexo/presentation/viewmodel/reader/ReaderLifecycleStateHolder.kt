@@ -3,11 +3,15 @@ package com.nexo.presentation.viewmodel.reader
 import android.app.Application
 import androidx.annotation.VisibleForTesting
 import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.debug.DebugLog
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
+import com.nexo.feature.reader.R
 import com.nexo.presentation.viewmodel.CfiMigrator
 import com.nexo.presentation.viewmodel.reader.PdfOutlineEntry
 import com.nexo.presentation.viewmodel.reader.lifecycle.EpubBookLoader
@@ -200,10 +204,14 @@ class ReaderLifecycleStateHolder(
      */
     private suspend fun extractChapterPreviewText(
         publication: Publication?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         chapterIndex: Int,
     ): String? {
-        if (publication == null || bookFormat != "epub") return null
+        if (publication == null) return null
+        when (bookFormat?.readerEngine) {
+            ReaderEngine.READIUM -> Unit
+            ReaderEngine.PDF_JS, null -> return null
+        }
         return withContext(Dispatchers.IO) {
             try {
                 // chapterIndex is TOC list position, NOT spine index — resolve via chapters mapping
@@ -257,14 +265,15 @@ class ReaderLifecycleStateHolder(
     fun loadBook(
         bookId: String,
         filePath: String,
-        format: String = "epub",
+        format: String = BookFormat.EPUB.id,
     ) {
         val startTime = System.currentTimeMillis()
+        val bookFormat = BookFormat.fromId(format)
         _state.update {
             it.copy(
                 selectedBookId = bookId,
                 bookFilePath = filePath,
-                bookFormat = format,
+                bookFormat = bookFormat,
                 isLoading = true,
                 error = null,
                 chapters = emptyList(),
@@ -277,10 +286,19 @@ class ReaderLifecycleStateHolder(
                 readiumLocator = null,
             )
         }
-        when (format.lowercase()) {
-            "pdf" -> pdfLoader.loadPdfBook(bookId, filePath, startTime)
-            else -> epubLoader.loadEpubBook(bookId, filePath)
+        when (bookFormat?.readerEngine) {
+            ReaderEngine.PDF_JS -> pdfLoader.loadPdfBook(bookId, filePath, startTime)
+            ReaderEngine.READIUM -> epubLoader.loadEpubBook(bookId, filePath)
+            null -> reportUnsupportedFormat(bookId, format)
         }
+    }
+
+    private fun reportUnsupportedFormat(
+        bookId: String,
+        format: String,
+    ) {
+        DebugLog.warn(TAG, "loadBook unsupported format bookId=$bookId format=$format")
+        reportLoadError(application.getString(R.string.reader_unsupported_format))
     }
 
     fun markLoading(
@@ -290,7 +308,7 @@ class ReaderLifecycleStateHolder(
         _state.update {
             it.copy(
                 selectedBookId = bookId,
-                bookFormat = format,
+                bookFormat = BookFormat.fromId(format),
                 isLoading = true,
                 error = null,
                 readiumPublication = null,
@@ -389,7 +407,7 @@ class ReaderLifecycleStateHolder(
                 // delegate pdf progress persist via tracker
                 progressTracker.updateProgress(
                     s.selectedBookId ?: return,
-                    "pdfpage:$pageIndex",
+                    ReadingPosition.PdfPage(pageIndex).encode(),
                     (
                         (pageIndex + 1).toFloat() /
                             s.totalPdfPages *
@@ -406,8 +424,8 @@ class ReaderLifecycleStateHolder(
                 // persist via tracker path
                 val percentage = (((chapterIndex + 1).toFloat() / s.chapters.size) * 100f).coerceIn(0f, MAX_PROGRESS_PERCENT)
                 val chapter = s.chapters.getOrNull(chapterIndex)
-                val spineIndex = chapter?.let { it.index + 1 } ?: (chapterIndex + 1)
-                progressTracker.updateProgress(s.selectedBookId ?: return, "epubcfi(/6/$spineIndex)", percentage)
+                val cfiLocation = ReadingPosition.EpubCfi.ofChapter(chapter?.index ?: chapterIndex).encode()
+                progressTracker.updateProgress(s.selectedBookId ?: return, cfiLocation, percentage)
                 onChapterChanged()
                 navigator.goToChapter(chapterIndex)
             }
@@ -470,26 +488,26 @@ class ReaderLifecycleStateHolder(
 
     fun onHighlightSelected(highlight: com.nexo.domain.model.Highlight) {
         val cfi = highlight.cfiRange
-        if (cfi.startsWith("pdfpage:")) {
-            val page = cfi.removePrefix("pdfpage:").toIntOrNull()
-            if (page != null) navigator.goToPdfPage(page)
-        } else {
-            val locatorJson = highlight.locatorJson
-            val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
-            if (locator != null) {
-                scope.launch(mainDispatcher) { onNavigateToLocator(locator) }
-            } else {
-                val chapterMatch = Regex("/6/(\\d+)").find(cfi)
-                val spineIndex =
-                    chapterMatch
-                        ?.groupValues
-                        ?.getOrNull(1)
-                        ?.toIntOrNull()
-                        ?.minus(1)
-                if (spineIndex != null) {
-                    val chapters = _state.value.chapters
-                    val listPos = navigator.spineIndexToListPosition(spineIndex, chapters)
-                    if (listPos != null) navigator.goToChapter(listPos) else navigator.goToChapter(spineIndex.coerceIn(chapters.indices))
+        when (val position = ReadingPosition.decode(cfi)) {
+            is ReadingPosition.PdfPage -> navigator.goToPdfPage(position.pageIndex)
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> {
+                val locatorJson = highlight.locatorJson
+                val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
+                if (locator != null) {
+                    scope.launch(mainDispatcher) { onNavigateToLocator(locator) }
+                } else {
+                    val chapterMatch = Regex("/6/(\\d+)").find(cfi)
+                    val spineIndex =
+                        chapterMatch
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            ?.toIntOrNull()
+                            ?.minus(1)
+                    if (spineIndex != null) {
+                        val chapters = _state.value.chapters
+                        val listPos = navigator.spineIndexToListPosition(spineIndex, chapters)
+                        if (listPos != null) navigator.goToChapter(listPos) else navigator.goToChapter(spineIndex.coerceIn(chapters.indices))
+                    }
                 }
             }
         }
@@ -615,14 +633,14 @@ class ReaderLifecycleStateHolder(
         currentPage: Int = 0,
     ) {
         _state.update {
-            it.copy(selectedBookId = selectedBookId, totalPdfPages = totalPages, currentPdfPage = currentPage, bookFormat = "pdf")
+            it.copy(selectedBookId = selectedBookId, totalPdfPages = totalPages, currentPdfPage = currentPage, bookFormat = BookFormat.PDF)
         }
         progressTracker.updateProgressDisplay()
     }
 
     @VisibleForTesting
     fun setBookLoadedForTest(publication: Publication? = null) {
-        _state.update { it.copy(isLoading = false, readiumPublication = publication, bookFormat = "epub") }
+        _state.update { it.copy(isLoading = false, readiumPublication = publication, bookFormat = BookFormat.EPUB) }
         progressTracker.updateProgressDisplay()
     }
 
@@ -636,7 +654,7 @@ class ReaderLifecycleStateHolder(
             it.copy(
                 chapters = chapters,
                 currentChapterIndex = currentChapterIndex,
-                bookFormat = "epub",
+                bookFormat = BookFormat.EPUB,
                 totalPdfPages = 0,
                 selectedBookId = selectedBookId,
             )

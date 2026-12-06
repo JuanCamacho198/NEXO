@@ -1,5 +1,6 @@
 package com.nexo.presentation.viewmodel.reader
 
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.ReadingProgress
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
@@ -10,7 +11,8 @@ typealias SessionUiState = ReaderLifecycleState
 data class ReaderLifecycleState(
     val selectedBookId: String? = null,
     val bookFilePath: String? = null,
-    val bookFormat: String? = null,
+    /** `null` before a book is opened and when its stored format is unsupported (see [error]). */
+    val bookFormat: BookFormat? = null,
     val chapters: List<BookChapter> = emptyList(),
     val currentChapterIndex: Int = 0,
     val currentPdfPage: Int = 0,

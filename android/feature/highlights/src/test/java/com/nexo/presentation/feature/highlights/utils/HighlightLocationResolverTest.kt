@@ -47,6 +47,19 @@ class HighlightLocationResolverTest {
         assertNull(HighlightLocationResolver.readiumHref("epubcfi(/6/4[chap1]!/4/2/1:10)"))
     }
 
+    @Test
+    fun `stored positions map to the page or href their prefix names`() {
+        assertEquals(4, HighlightLocationResolver.pdfPageNumber("pdfpage:4"))
+        assertNull(HighlightLocationResolver.pdfPageNumber("readium:ch1.xhtml"))
+        assertNull(HighlightLocationResolver.pdfPageNumber("no-pdfpage-prefix"))
+        assertNull(HighlightLocationResolver.pdfPageNumber(""))
+        assertEquals("ch1.xhtml", HighlightLocationResolver.readiumHref("readium:ch1.xhtml"))
+        assertEquals("epubcfi(/6/3)", HighlightLocationResolver.readiumHref("readium:epubcfi(/6/3)"))
+        assertEquals("ch1.xhtml", HighlightLocationResolver.readiumHref("readium: ch1.xhtml "))
+        assertNull(HighlightLocationResolver.readiumHref("readium:   "))
+        assertNull(HighlightLocationResolver.readiumHref("pdfpage:4"))
+    }
+
     // ── epubSpineIndex ───────────────────────────────────────────────
 
     @Test

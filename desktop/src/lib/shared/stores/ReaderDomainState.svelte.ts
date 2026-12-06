@@ -17,6 +17,7 @@ import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewer
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { createPdfDocument } from '$lib/features/reader/viewer-pdf/pdfStreaming';
 import { logger } from '$lib/shared/logger/Logger';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 import {
   fileNameOf,
   pdfLocalProgress,
@@ -95,7 +96,7 @@ class ReaderDomainState {
       this.readerError = message;
       pushToast('error', message);
     }
-    const format = book.format.toLowerCase();
+    const format = parseBookFormat(book.format);
     if (format === 'pdf') {
       void createPdfDocument(book.filePath).catch(() => {});
       this.pdfFileNames.set(book.id, fileNameOf(book.filePath));

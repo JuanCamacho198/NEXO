@@ -226,6 +226,36 @@ describe('useHighlights', () => {
     h.cleanup();
   });
 
+  it.each([
+    ['epub', 'C:/book.epub', 'epubcfi(/6/4!/4/2/2:0)', null],
+    ['pdf', 'C:/book.pdf', null, '{"v":1,"rects":[{"left":0,"top":0,"width":100,"height":20}]}'],
+  ])(
+    'a colour edit of a fresh %s highlight pushes the rect_json its create pushed',
+    async (format, filePath, cfi, expectedRectJson) => {
+      const spine = createSpineResolver({
+        parseEpub: vi.fn().mockResolvedValue({ spineHrefs: [] }),
+      });
+      const outbox = new SyncOutboxDao();
+      const book = { id: `book-${format}`, filePath, format } as unknown as never;
+      const h = createHighlights({ getBook: () => book as any, spine, outbox });
+
+      await h.handleColorSelect('#facc15', {
+        text: 'selected text',
+        bounds: { left: 0, top: 0, right: 100, bottom: 20 },
+        rects: [{ left: 0, top: 0, width: 100, height: 20 }],
+        pageNumber: 2,
+        cfi,
+      } as never);
+      h.enqueueHighlightUpdate(h.persistedHighlights[0].id, { color: '#22c55e' });
+
+      const pushed = vi
+        .mocked(outbox.add)
+        .mock.calls.map((call) => JSON.parse(call[3] as string).rectJson);
+      expect(pushed).toEqual([expectedRectJson, expectedRectJson]);
+      h.cleanup();
+    },
+  );
+
   it('ensureSpineHrefs called before reload maps readium href -> spine idx', async () => {
     const listMock = vi.mocked(listHighlights);
     listMock.mockResolvedValue([

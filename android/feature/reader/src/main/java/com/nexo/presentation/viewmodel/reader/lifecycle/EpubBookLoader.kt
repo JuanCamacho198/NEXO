@@ -6,6 +6,8 @@ import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.debug.DebugLog
 import com.nexo.domain.event.NoticeTone
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
@@ -125,7 +127,7 @@ class EpubBookLoader(
             it.copy(
                 selectedBookId = bookId,
                 bookFilePath = filePath,
-                bookFormat = "epub",
+                bookFormat = BookFormat.EPUB,
                 isLoading = true,
                 error = null,
                 chapters = emptyList(),
@@ -199,7 +201,7 @@ class EpubBookLoader(
                     mapOf(
                         "source" to "reader",
                         "engine" to "readium",
-                        "format" to "epub",
+                        "format" to BookFormat.EPUB.id,
                         "platform" to "android",
                     )
                 com.nexo.debug.SentryMetrics
@@ -365,7 +367,7 @@ class EpubBookLoader(
         if (readingOrderLinks.isEmpty()) return
         val highlights = readerRepository.getHighlightsForBook(bookId, activeUser.requireUserId())
         for (highlight in highlights) {
-            if (highlight.cfiRange.startsWith("epubcfi(") && highlight.locatorJson == null) {
+            if (ReadingPosition.decode(highlight.cfiRange) is ReadingPosition.EpubCfi && highlight.locatorJson == null) {
                 val locator = resolveEpubCfi(highlight.cfiRange, readingOrderLinks)
                 if (locator != null) {
                     val migrated = highlight.copy(locatorJson = CfiMigrator.locatorToJson(locator))
@@ -375,7 +377,7 @@ class EpubBookLoader(
         }
         val bookmarks = readerRepository.getBookmarksForBook(bookId, activeUser.requireUserId())
         for (bookmark in bookmarks) {
-            if (bookmark.cfiLocation.startsWith("epubcfi(") && bookmark.locatorJson == null) {
+            if (ReadingPosition.decode(bookmark.cfiLocation) is ReadingPosition.EpubCfi && bookmark.locatorJson == null) {
                 val locator = resolveEpubCfi(bookmark.cfiLocation, readingOrderLinks)
                 if (locator != null) {
                     val migrated = bookmark.copy(locatorJson = CfiMigrator.locatorToJson(locator))
@@ -384,7 +386,7 @@ class EpubBookLoader(
             }
         }
         val progress = readerRepository.getProgressForBook(bookId, activeUser.requireUserId())
-        if (progress != null && progress.cfiLocation.startsWith("epubcfi(") && progress.locatorJson == null) {
+        if (progress != null && ReadingPosition.decode(progress.cfiLocation) is ReadingPosition.EpubCfi && progress.locatorJson == null) {
             val locator = resolveEpubCfi(progress.cfiLocation, readingOrderLinks)
             if (locator != null) {
                 val migrated = progress.copy(locatorJson = CfiMigrator.locatorToJson(locator))

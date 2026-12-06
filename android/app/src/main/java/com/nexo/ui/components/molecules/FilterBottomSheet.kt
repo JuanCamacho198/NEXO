@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.domain.model.BookFormat
 import com.nexo.ui.theme.NexoTheme
 
 /**
@@ -28,8 +29,8 @@ import com.nexo.ui.theme.NexoTheme
  * a single "Format" filter group with three mutually-exclusive chips
  * (All, EPUB, PDF).
  *
- * @param selectedFormat Currently selected format id: `"all"`, `"epub"`,
- *   or `"pdf"`. Compared case-sensitively.
+ * @param selectedFormat Currently selected format id: `"all"` or a
+ *   [BookFormat.id]. Compared case-sensitively.
  * @param onFormatSelected Invoked with the new format id whenever the
  *   user taps a chip. Note: the sheet does NOT auto-dismiss on
  *   selection — the caller should pair this with a state update that
@@ -90,16 +91,13 @@ fun FilterBottomSheet(
                     isSelected = selectedFormat == "all",
                     onClick = { onFormatSelected("all") },
                 )
-                FormatChip(
-                    label = "EPUB",
-                    isSelected = selectedFormat == "epub",
-                    onClick = { onFormatSelected("epub") },
-                )
-                FormatChip(
-                    label = "PDF",
-                    isSelected = selectedFormat == "pdf",
-                    onClick = { onFormatSelected("pdf") },
-                )
+                BookFormat.entries.forEach { format ->
+                    FormatChip(
+                        label = format.id.uppercase(),
+                        isSelected = selectedFormat == format.id,
+                        onClick = { onFormatSelected(format.id) },
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -131,7 +129,7 @@ private fun FormatChip(
 private fun FilterBottomSheetDarkPreview() {
     NexoTheme(darkTheme = true) {
         FilterBottomSheet(
-            selectedFormat = "epub",
+            selectedFormat = BookFormat.EPUB.id,
             onFormatSelected = {},
             onDismiss = {},
         )
@@ -143,7 +141,7 @@ private fun FilterBottomSheetDarkPreview() {
 private fun FilterBottomSheetLightPreview() {
     NexoTheme(darkTheme = false) {
         FilterBottomSheet(
-            selectedFormat = "epub",
+            selectedFormat = BookFormat.EPUB.id,
             onFormatSelected = {},
             onDismiss = {},
         )

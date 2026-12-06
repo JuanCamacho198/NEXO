@@ -16,6 +16,7 @@ import com.nexo.data.pdf.PdfParserService
 import com.nexo.data.remote.drive.coverFailureError
 import com.nexo.data.storage.CoverStorage
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.model.DuplicateBookException
 import com.nexo.domain.model.ReadingProgress
@@ -139,7 +140,7 @@ class LibraryRepositoryImpl(
                     description = metadata.description,
                     coverPath = coverPath,
                     filePath = request.sourcePath,
-                    format = EPUB_FORMAT,
+                    format = BookFormat.EPUB.id,
                     totalPages = metadata.estimatedPageCount,
                     chapterCount = metadata.chapterCount.takeIf { it > 0 },
                     // EPUB metadata does not expose a genre — it stays null until the
@@ -187,7 +188,7 @@ class LibraryRepositoryImpl(
                     author = metadata.author,
                     coverPath = coverPath,
                     filePath = request.sourcePath,
-                    format = PDF_FORMAT,
+                    format = BookFormat.PDF.id,
                     totalPages = metadata.pageCount,
                     updatedAtEpochMillis = now,
                 )
@@ -395,7 +396,7 @@ class LibraryRepositoryImpl(
     ) {
         val candidates =
             books.filter { book ->
-                book.format == EPUB_FORMAT &&
+                BookFormat.fromId(book.format) == BookFormat.EPUB &&
                     book.coverPath.isNullOrBlank() &&
                     coverBackfillAttempted.add(book.id)
             }
@@ -622,10 +623,5 @@ class LibraryRepositoryImpl(
         // S6: request a drain after a successful enqueue (a failed insert is
         // covered by the catalog reconciliation pass).
         if (enqueued) drainScheduler?.scheduleDrain()
-    }
-
-    private companion object {
-        const val EPUB_FORMAT = "epub"
-        const val PDF_FORMAT = "pdf"
     }
 }

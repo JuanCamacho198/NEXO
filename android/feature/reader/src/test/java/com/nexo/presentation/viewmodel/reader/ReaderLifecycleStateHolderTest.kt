@@ -2,11 +2,13 @@ package com.nexo.presentation.viewmodel.reader
 
 import android.app.Application
 import android.util.Log
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.DailyReadingActivity
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.ReadingStatsData
 import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
+import com.nexo.feature.reader.R
 import com.nexo.testutil.MainDispatcherRule
 import com.nexo.testutil.TEST_USER_ID
 import com.nexo.testutil.activeUserProviderFor
@@ -21,9 +23,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -58,7 +63,24 @@ class ReaderLifecycleStateHolderTest {
             assertTrue("loadBook should set isLoading=true", state.isLoading)
             assertEquals("book1", state.selectedBookId)
             assertEquals("/path/to/book.epub", state.bookFilePath)
-            assertEquals("epub", state.bookFormat)
+            assertEquals(BookFormat.EPUB, state.bookFormat)
+        }
+
+    @Test
+    fun `loadBook with an unsupported format shows an error instead of opening the EPUB engine`() =
+        runTest {
+            val application = mockk<Application>(relaxed = true)
+            every { application.getString(R.string.reader_unsupported_format) } returns "unsupported format"
+            val holder = createHolder(testScheduler, this, application)
+
+            holder.loadBook("book1", "/path/to/book.cbz", "cbz")
+            advanceUntilIdle()
+
+            val state = holder.state.value
+            assertFalse("an unsupported format must not stay loading", state.isLoading)
+            assertEquals("unsupported format", state.error)
+            assertNull("no format is opened", state.bookFormat)
+            assertNull("the EPUB engine must not open the file", state.readiumPublication)
         }
 
     // ── PDF Document ─────────────────────────────────────────────────
@@ -398,10 +420,11 @@ class ReaderLifecycleStateHolderTest {
     private fun createHolder(
         scheduler: TestCoroutineScheduler,
         scope: CoroutineScope,
+        application: Application = mockk(relaxed = true),
     ): ReaderLifecycleStateHolder {
         val dispatcher = StandardTestDispatcher(scheduler)
         return ReaderLifecycleStateHolder(
-            application = mockk<Application>(relaxed = true),
+            application = application,
             readerRepository = mockk<ReaderRepository>(relaxed = true),
             updateReadingProgressUseCase = mockk<UpdateReadingProgressUseCase>(relaxed = true),
             readingStatsRepository = mockk<ReadingStatsRepository>(relaxed = true),

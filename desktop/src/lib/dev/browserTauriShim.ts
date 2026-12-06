@@ -20,12 +20,13 @@
  *   3. A test harness that installed its own bridge first (Playwright's
  *      `e2e/harness/tauriStub.ts`), which must keep its own seed untouched.
  */
+import type { BookFormat } from '$lib/shared/books/bookFormat';
 
 type SeedBook = {
   id: string;
   title: string;
   author: string;
-  format: 'epub' | 'pdf';
+  format: BookFormat;
   currentPage: number;
   totalPages: number;
   progressPercentage: number;

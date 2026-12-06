@@ -3,6 +3,7 @@ package com.nexo.presentation.viewmodel.reader.interaction
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightColor
 import com.nexo.domain.model.HighlightRect
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.presentation.viewmodel.reader.PdfSelectionAnchor
 import com.nexo.presentation.viewmodel.reader.withinStartPage
 import java.util.UUID
@@ -33,7 +34,7 @@ internal fun pdfHighlight(
     Highlight(
         id = id,
         bookId = bookId,
-        cfiRange = "pdfpage:${anchor.pageNumber - 1}",
+        cfiRange = ReadingPosition.PdfPage(anchor.pageNumber - 1).encode(),
         textContent = text,
         note = note,
         color = color,

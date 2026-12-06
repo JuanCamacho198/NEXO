@@ -3,6 +3,7 @@ package com.nexo.presentation.viewmodel.library
 import com.nexo.R
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.BookStatus
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
@@ -147,12 +148,7 @@ class BookActionStateHolder(
         _state.update { it.copy(bookToShare = book) }
         onStateChanged(_state.value)
 
-        val mimeType =
-            when (book.format.lowercase()) {
-                "pdf" -> "application/pdf"
-                "epub" -> "application/epub+zip"
-                else -> "*/*"
-            }
+        val mimeType = BookFormat.fromId(book.format)?.mimeType ?: "*/*"
         scope.launch(mainDispatcher) {
             onUiEvent(UiEvent.ShareFile(filePath = book.filePath, mimeType = mimeType))
             _state.update { it.copy(bookToShare = null) }

@@ -2,6 +2,7 @@ package com.nexo.presentation.screen.readium
 
 import com.nexo.debug.DebugDual
 import com.nexo.debug.DebugLog
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.presentation.viewmodel.CfiMigrator
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
@@ -22,33 +23,74 @@ internal fun fallbackLocatorFromCfi(
     readingOrder: List<Link> = emptyList(),
 ): Locator? {
     if (cfiRange == null) return null
-    if (cfiRange.startsWith("readium:")) {
-        val href = cfiRange.removePrefix("readium:")
-        if (href.isBlank()) return null
-        val json =
-            org.json.JSONObject().apply {
-                put("href", href)
-                put("type", "application/xhtml+xml")
-                put(
-                    "locations",
-                    org.json.JSONObject().apply {
-                        put("progression", 0.0)
-                        put("fragment", cfiRange)
-                    },
-                )
-            }
-        return Locator.fromJSON(json)
+    return when (val position = ReadingPosition.decode(cfiRange)) {
+        is ReadingPosition.ReadiumHref -> readiumHrefLocator(position.href, cfiRange)
+        is ReadingPosition.EpubCfi -> epubCfiChapterLocator(cfiRange, readingOrder)
+        is ReadingPosition.PdfPage, null -> null
     }
-    if (cfiRange.startsWith("epubcfi(")) {
-        // Try precise CFI parse first
-        val parsed = CfiMigrator.parsePreciseCfi(cfiRange)
-        if (parsed != null && readingOrder.isNotEmpty()) {
-            val link = readingOrder.getOrNull(parsed.spineIndex - 1)
+}
+
+private fun readiumHrefLocator(
+    href: String,
+    cfiRange: String,
+): Locator? {
+    if (href.isBlank()) return null
+    val json =
+        org.json.JSONObject().apply {
+            put("href", href)
+            put("type", "application/xhtml+xml")
+            put(
+                "locations",
+                org.json.JSONObject().apply {
+                    put("progression", 0.0)
+                    put("fragment", cfiRange)
+                },
+            )
+        }
+    return Locator.fromJSON(json)
+}
+
+private fun epubCfiChapterLocator(
+    cfiRange: String,
+    readingOrder: List<Link>,
+): Locator? {
+    // Try precise CFI parse first
+    val parsed = CfiMigrator.parsePreciseCfi(cfiRange)
+    if (parsed != null && readingOrder.isNotEmpty()) {
+        val link = readingOrder.getOrNull(parsed.spineIndex - 1)
+        if (link != null) {
+            // Use dummy metric when real chapterChars unavailable; still preserves fragment for re-anchoring
+            val textOffset = parsed.textOffset
+            val metric = CfiMigrator.TextMetric(charOffset = textOffset, chapterChars = ESTIMATED_CHAPTER_CHARS_FALLBACK)
+            val progression = CfiMigrator.progressionFor(metric) ?: 0.0
+            val json =
+                org.json.JSONObject().apply {
+                    put("href", link.href.toString())
+                    put("type", link.mediaType?.toString() ?: "application/xhtml+xml")
+                    put(
+                        "locations",
+                        org.json.JSONObject().apply {
+                            put("progression", progression)
+                            put("fragment", cfiRange)
+                        },
+                    )
+                }
+            return Locator.fromJSON(json)
+        }
+    }
+    // Try legacy CFI path
+    if (readingOrder.isNotEmpty()) {
+        CfiMigrator.migrateCfiToLocator(cfiRange, readingOrder)?.let { return it }
+        // Generic spine-index fallback
+        val spineIndex =
+            Regex("""epubcfi\(/6/(\d+)""")
+                .find(cfiRange)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+        if (spineIndex != null && spineIndex > 0) {
+            val link = readingOrder.getOrNull(spineIndex - 1)
             if (link != null) {
-                // Use dummy metric when real chapterChars unavailable; still preserves fragment for re-anchoring
-                val textOffset = parsed.textOffset
-                val metric = CfiMigrator.TextMetric(charOffset = textOffset, chapterChars = ESTIMATED_CHAPTER_CHARS_FALLBACK)
-                val progression = CfiMigrator.progressionFor(metric) ?: 0.0
                 val json =
                     org.json.JSONObject().apply {
                         put("href", link.href.toString())
@@ -56,7 +98,7 @@ internal fun fallbackLocatorFromCfi(
                         put(
                             "locations",
                             org.json.JSONObject().apply {
-                                put("progression", progression)
+                                put("progression", 0.0)
                                 put("fragment", cfiRange)
                             },
                         )
@@ -64,36 +106,6 @@ internal fun fallbackLocatorFromCfi(
                 return Locator.fromJSON(json)
             }
         }
-        // Try legacy CFI path
-        if (readingOrder.isNotEmpty()) {
-            CfiMigrator.migrateCfiToLocator(cfiRange, readingOrder)?.let { return it }
-            // Generic spine-index fallback
-            val spineIndex =
-                Regex("""epubcfi\(/6/(\d+)""")
-                    .find(cfiRange)
-                    ?.groupValues
-                    ?.getOrNull(1)
-                    ?.toIntOrNull()
-            if (spineIndex != null && spineIndex > 0) {
-                val link = readingOrder.getOrNull(spineIndex - 1)
-                if (link != null) {
-                    val json =
-                        org.json.JSONObject().apply {
-                            put("href", link.href.toString())
-                            put("type", link.mediaType?.toString() ?: "application/xhtml+xml")
-                            put(
-                                "locations",
-                                org.json.JSONObject().apply {
-                                    put("progression", 0.0)
-                                    put("fragment", cfiRange)
-                                },
-                            )
-                        }
-                    return Locator.fromJSON(json)
-                }
-            }
-        }
-        return null
     }
     return null
 }
@@ -114,7 +126,7 @@ internal fun epubCfiFallbackLocator(
     publication: Publication?,
 ): Locator? {
     if (cfiRange == null) return null
-    if (!cfiRange.startsWith("epubcfi(")) return null
+    if (ReadingPosition.decode(cfiRange) !is ReadingPosition.EpubCfi) return null
     if (readingOrder.isEmpty()) return null
     // Delegate to provider seam with publication-backed provider
     return epubCfiFallbackLocator(cfiRange, readingOrder) { link ->
@@ -137,7 +149,7 @@ internal fun epubCfiFallbackLocator(
     chapterCharsProvider: (Link) -> Int = { ESTIMATED_CHAPTER_CHARS_FALLBACK },
 ): Locator? {
     if (cfiRange == null) return null
-    if (!cfiRange.startsWith("epubcfi(")) return null
+    if (ReadingPosition.decode(cfiRange) !is ReadingPosition.EpubCfi) return null
     if (readingOrder.isEmpty()) return null
     // 1. Try precise CFI via CfiMigrator with provider metric
     val parsed = CfiMigrator.parsePreciseCfi(cfiRange)

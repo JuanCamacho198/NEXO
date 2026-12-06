@@ -1,6 +1,10 @@
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import EpubNativeViewer from '$lib/features/reader/viewer-epub/EpubNativeViewer.svelte';
+import {
+  createEpubViewerHandle,
+  type EpubViewerApi,
+} from '$lib/features/reader/viewer-epub/epubViewerHandle';
 
 // Mock Tauri invoke
 const mockInvoke = vi.fn();
@@ -554,6 +558,44 @@ describe('EpubNativeViewer', () => {
       await screen.findByTitle('chapter');
       pressEscape();
       expect(onselectionclear).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('turn bounds', () => {
+    it('disables Prev on the first document and Next on the last', async () => {
+      const base = mockInvoke.getMockImplementation()!;
+      mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) => {
+        if (cmd === 'parse_epub') {
+          return Promise.resolve({
+            title: 'Two Chapters',
+            author: 'Author',
+            language: 'en',
+            publisher: null,
+            chapters: [
+              { index: 0, id: '0', label: 'One', href: 'chap1.xhtml' },
+              { index: 1, id: '1', label: 'Two', href: 'chap2.xhtml' },
+            ],
+            totalChapters: 2,
+            resourcesPath: '/tmp/resources',
+          });
+        }
+        return base(cmd, ...rest);
+      });
+      const { component } = render(EpubNativeViewer, {
+        filePath: '/test/book.epub',
+        bookId: 'test-book',
+        t,
+      });
+      await screen.findByTitle('chapter');
+      const viewer = component as unknown as EpubViewerApi;
+      const handle = createEpubViewerHandle(() => viewer);
+
+      expect(handle.getCanGoPrev()).toBe(false);
+      expect(handle.getCanGoNext()).toBe(true);
+
+      viewer.goToNext?.();
+      await vi.waitFor(() => expect(handle.getCanGoNext()).toBe(false));
+      expect(handle.getCanGoPrev()).toBe(true);
     });
   });
 });

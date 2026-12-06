@@ -1,5 +1,6 @@
 package com.nexo.presentation.navigation
 
+import com.nexo.domain.model.BookFormat
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -24,7 +25,7 @@ import kotlinx.serialization.Serializable
 data class ReaderRoute(
     val bookId: String = "",
     val bookPath: String? = null,
-    val bookFormat: String = "epub",
+    val bookFormat: String = BookFormat.EPUB.id,
 )
 
 /**

@@ -1,12 +1,16 @@
 package com.nexo.presentation.viewmodel.reader.interaction
 
 import android.util.Log
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Bookmark
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.viewmodel.CfiMigrator
 import com.nexo.presentation.viewmodel.reader.BookChapter
+import com.nexo.presentation.viewmodel.reader.ReaderEngine
 import com.nexo.presentation.viewmodel.reader.lifecycle.Clearable
+import com.nexo.presentation.viewmodel.reader.readerEngine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +76,7 @@ internal class BookmarkManager(
 
     fun createBookmarkFromCurrentPosition(
         selectedBookId: String?,
-        bookFormat: String?,
+        bookFormat: BookFormat?,
         currentPdfPage: Int,
         chapters: List<BookChapter>,
         currentChapterIndex: Int,
@@ -83,14 +87,13 @@ internal class BookmarkManager(
                 Log.w(TAG, "Bookmark skipped: no book selected (format=$bookFormat page=$currentPdfPage)")
                 return
             }
-        val format = bookFormat
-        when (format) {
-            "pdf" -> {
-                val cfiLocation = pdfBookmarkLocation(currentPdfPage)
+        when (bookFormat?.readerEngine) {
+            ReaderEngine.PDF_JS -> {
+                val cfiLocation = ReadingPosition.PdfPage(currentPdfPage.coerceAtLeast(0)).encode()
                 val titleOrSnippet = "Page ${currentPdfPage.coerceAtLeast(0) + 1}"
                 createBookmark(bookId, cfiLocation, titleOrSnippet)
             }
-            else -> {
+            ReaderEngine.READIUM, null -> {
                 val chapter =
                     chapters.getOrNull(currentChapterIndex) ?: run {
                         Log.w(TAG, "Bookmark skipped: no chapter at $currentChapterIndex (${chapters.size} chapters) for book $bookId")
@@ -98,11 +101,11 @@ internal class BookmarkManager(
                     }
                 if (readiumLocator != null) {
                     val locatorJson = CfiMigrator.locatorToJson(readiumLocator)
-                    val preciseCfi = "readium:${readiumLocator.href}"
+                    val preciseCfi = ReadingPosition.ReadiumHref(readiumLocator.href.toString()).encode()
                     val titleOrSnippet = chapter.title.ifBlank { "Chapter ${currentChapterIndex + 1}" }
                     createBookmark(bookId = bookId, cfiLocation = preciseCfi, titleOrSnippet = titleOrSnippet, locatorJson = locatorJson)
                 } else {
-                    val cfiLocation = "epubcfi(/6/${currentChapterIndex + 1})"
+                    val cfiLocation = ReadingPosition.EpubCfi.ofChapter(currentChapterIndex).encode()
                     val titleOrSnippet = "Chapter ${currentChapterIndex + 1}: ${chapter.title}"
                     createBookmark(bookId, cfiLocation, titleOrSnippet)
                 }

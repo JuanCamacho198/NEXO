@@ -3,9 +3,13 @@ import { chapterFromLocator } from './spineToToc';
 import type PdfViewer from '../viewer-pdf/PdfViewer.svelte';
 import type EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
 import type { LibraryBookDto } from '$lib/shared/types/library';
-import type { ViewerHandle } from '../viewer-shared/Viewer';
+import { getFormatCapabilities, type FormatCapabilities } from '$lib/shared/books/bookFormat';
+import { resolveViewerKind, type ViewerHandle } from '../viewer-shared/Viewer';
 import { captureBreadcrumb } from '$lib/shared/logger/BreadcrumbsStore';
 import { BREADCRUMB_LABELS } from '$lib/shared/logger/breadcrumbTypes';
+
+const positionSchemeOf = (v: ViewerHandle): FormatCapabilities['positionScheme'] | null =>
+  getFormatCapabilities(v.kind)?.positionScheme ?? null;
 
 type ActiveBook = LibraryBookDto & { filePath: string };
 
@@ -62,7 +66,7 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
   // 0, which would name the TOC's first entry ("Portada") for a book reopened
   // mid-way, and the reader would record that over the right chapter.
   const currentChapterTitle = $derived.by((): string | null => {
-    if (resolveViewer().kind !== 'epub') return null;
+    if (!getFormatCapabilities(resolveViewer().kind)?.knowsCurrentChapter) return null;
     if (!hasEpubProgress) return null;
     const title = tocEntries[currentEpubChapter]?.title?.trim() ?? '';
     return title.length > 0 ? title : null;
@@ -72,9 +76,7 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
     // fallback for legacy tests: build minimal viewer from getRefs/getActiveBook without polluting chrome with format branches
     const refs = deps.getRefs?.() ?? { pdf: null, epub: null };
     const book = deps.getActiveBook?.() ?? null;
-    const fmtRaw = (book as unknown as { format?: unknown })?.format;
-    const fmt = typeof fmtRaw === 'string' ? String(fmtRaw).toLowerCase() : '';
-    const kind = fmt === 'epub' ? 'epub' : 'pdf';
+    const kind = resolveViewerKind((book as unknown as { format?: unknown })?.format, refs);
     const pdf = refs.pdf as unknown as {
       navigateToPage?: (n: number) => Promise<boolean>;
       getCurrentPage?: () => number;
@@ -89,7 +91,7 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
     } | null;
     return {
       get kind() {
-        return kind as ViewerHandle['kind'];
+        return kind;
       },
       navigatePrev() {
         if (kind === 'pdf') {
@@ -133,7 +135,7 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
 
   const bookProgress = $derived.by(() => {
     const v = resolveViewer();
-    if (v.kind === 'pdf') {
+    if (positionSchemeOf(v) === 'page') {
       const cur = v.getCurrentPage();
       const total = v.getTotalForHeader();
       if (cur > 0 && total > 0) return Math.round((cur / total) * 100);
@@ -144,7 +146,7 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
 
   const headerCurrentPage = $derived.by(() => {
     const v = resolveViewer();
-    if (v.kind === 'pdf') return currentPdfPage || v.getCurrentPage();
+    if (positionSchemeOf(v) === 'page') return currentPdfPage || v.getCurrentPage();
     // EPUB: prefer the viewer's live committed chapter over the CFI-derived
     // `currentEpubChapter`. The latter only updates when the iframe reports a
     // precise location, which happens *after* a render completes — so during a
@@ -154,38 +156,39 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
     // destination the reader committed to. `v.getCurrentPage()` falls back to
     // `currentEpubChapter + 1` when no live viewer is attached (see
     // `resolveViewer`), so the CFI path still answers when the viewer cannot.
-    if (v.kind === 'epub') return v.getCurrentPage();
+    if (positionSchemeOf(v) === 'cfi') return v.getCurrentPage();
     return 1;
   });
   const headerTotalPages = $derived.by(() => {
     const v = resolveViewer();
-    if (v.kind === 'pdf') return totalPdfPages || v.getTotalForHeader();
+    if (positionSchemeOf(v) === 'page') return totalPdfPages || v.getTotalForHeader();
     // EPUB: the viewer counts spine documents, which is what the footer
     // percentages. Preferring `tocEntries.length` here printed 21 pages above a
     // footer that said 43 for a book whose NCX is a partial outline. The TOC is
     // only a fallback for when no viewer is attached yet.
-    if (v.kind === 'epub') return v.getTotalForHeader() || tocEntries.length;
+    if (positionSchemeOf(v) === 'cfi') return v.getTotalForHeader() || tocEntries.length;
     return 0;
   });
   const showHeaderReadingControls = $derived(headerTotalPages > 0);
 
   const prevDisabled = $derived.by(() => {
     const v = resolveViewer();
-    if (v.kind === 'pdf') return currentPdfPage <= 1;
+    if (positionSchemeOf(v) === 'page') return currentPdfPage <= 1;
     // The viewer answers when it can: in paginated mode the page field's "page 1"
     // is the first column of a chapter, and a backward turn there renders the
     // previous chapter, so the field's number cannot decide (see `getCanGoPrev`).
-    if (v.kind === 'epub') return v.getCanGoPrev ? !v.getCanGoPrev() : currentEpubChapter <= 0;
+    if (positionSchemeOf(v) === 'cfi')
+      return v.getCanGoPrev ? !v.getCanGoPrev() : currentEpubChapter <= 0;
     return false;
   });
 
   const nextDisabled = $derived.by(() => {
     const v = resolveViewer();
-    if (v.kind === 'pdf') return totalPdfPages > 0 && currentPdfPage >= totalPdfPages;
+    if (positionSchemeOf(v) === 'page') return totalPdfPages > 0 && currentPdfPage >= totalPdfPages;
     // A growing total cannot answer this: the position equals the total at the
     // edge of what has been measured, which is the last page of every chapter
     // on the way through a book. The viewer knows what is actually left.
-    if (v.kind === 'epub') return v.getCanGoNext ? !v.getCanGoNext() : false;
+    if (positionSchemeOf(v) === 'cfi') return v.getCanGoNext ? !v.getCanGoNext() : false;
     return false;
   });
 

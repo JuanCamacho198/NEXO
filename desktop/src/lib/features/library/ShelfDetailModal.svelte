@@ -19,6 +19,7 @@
   } from './shelfDetailFormat';
   import type { LibraryBookDto, CollectionDto } from '$lib/shared/types';
   import type { MessageKey } from '$lib/shared/i18n';
+  import { parseBookFormat } from '$lib/shared/books/bookFormat';
   type Props = {
     open: boolean;
     book: LibraryBookDto | null;
@@ -100,8 +101,9 @@
                 <span class="font-medium text-(--color-primary) shrink-0"
                   >{t('shelf.formatLabel' as MessageKey)}</span
                 ><span
-                  class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border uppercase {shelfDetail.format ===
-                  'epub'
+                  class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border uppercase {parseBookFormat(
+                    shelfDetail.format,
+                  ) === 'epub'
                     ? 'bg-(--color-primary)/8 text-(--color-primary) border-(--color-primary)/25'
                     : 'bg-(--color-warning)/8 text-(--color-warning) border-(--color-warning)/25'}"
                   >{shelfDetail.format}</span

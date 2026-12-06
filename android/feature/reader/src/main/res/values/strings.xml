@@ -31,6 +31,7 @@
     <string name="book_not_found">Book not found</string>
     <string name="dictionary_added">"%1$s" added to your dictionary.</string>
     <string name="dictionary_duplicate">"%1$s" is already in your dictionary.</string>
+    <string name="reader_unsupported_format">This book format is not supported.</string>
     <string name="error_unknown">Unexpected error. Please try again.</string>
     <string name="highlights_snackbar_copied">Copied to clipboard</string>
 </resources>

@@ -11,11 +11,16 @@ import type { BookmarkItem } from './bookmarksState.svelte';
 import {
   bookmarkLocator,
   bookmarkOnPdfPage,
-  bookmarkPdfPage,
   inBookOrder,
   type ReaderFormat,
 } from './bookmarkSpots';
-import { pdfBookmarkLocation } from '$lib/shared/sync/bookmarkLocation';
+import {
+  decodeBookmarkPlace,
+  encodeBookmarkPlace,
+  unreachable,
+  type PositionOf,
+  type ReadingPosition,
+} from '../viewer-shared/readingPosition';
 
 /** The drawer's fly-out (`ReaderTocPanel`/`BookmarkSidebar`, 250 ms) plus a frame. */
 export const DRAWER_CLOSE_MS = 270;
@@ -25,6 +30,14 @@ const SETTLE_MS = 150;
 export type EpubBookmarkTarget = {
   getBookmarkCfi(): string | null;
   isCfiOnScreen(cfi: string | null | undefined): boolean;
+};
+
+/** "Here" as each format captures it, with the locator saved beside it. */
+type CaptureHere = {
+  [F in ReaderFormat]: (percent: number) => {
+    position: PositionOf<F>;
+    locatorJson?: string | null;
+  };
 };
 
 export type BookmarkHereDeps = {
@@ -77,13 +90,16 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
     };
   });
 
+  const findHere: Record<ReaderFormat, (list: BookmarkItem[]) => BookmarkItem | null> = {
+    pdf: (list) => bookmarkOnPdfPage(list, deps.getPdfPage()),
+    epub: (list) => list.find((b) => b.id === epubHitId) ?? null,
+  };
+
   const pageBookmark = $derived.by((): BookmarkItem | null => {
     const list = deps.panel.bookmarksState.bookmarksList;
     if (list.length === 0) return null;
     const format = deps.getFormat();
-    if (format === 'pdf') return bookmarkOnPdfPage(list, deps.getPdfPage());
-    if (format === 'epub') return list.find((b) => b.id === epubHitId) ?? null;
-    return null;
+    return format ? findHere[format](list) : null;
   });
 
   const ordered = $derived.by((): BookmarkItem[] => {
@@ -97,21 +113,24 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
     setTimeout(action, deps.closeDelayMs ?? DRAWER_CLOSE_MS);
   }
 
+  const captureHere: CaptureHere = {
+    pdf: () => ({ position: { format: 'pdf', page: deps.getPdfPage() } }),
+    epub: (percent) => {
+      const cfi = deps.getEpub()?.getBookmarkCfi() ?? deps.getEpubFallbackCfi();
+      return {
+        position: { format: 'epub', cfi: cfi || null, chapter: deps.getEpubChapterNumber() },
+        locatorJson: cfi ? bookmarkLocator(deps.getReaderLocatorJson(), cfi, percent) : null,
+      };
+    },
+  };
+
   function addHere(bookId: string, format: ReaderFormat): void {
     const percent = deps.getBookPercent();
-    if (format === 'pdf') {
-      const page = deps.getPdfPage();
-      void deps.panel.bookmarksState.addBookmark(bookId, page, {
-        cfiLocation: pdfBookmarkLocation(page),
-        title: deps.getChapterTitle(),
-        position: percent / 100,
-      });
-      return;
-    }
-    const cfi = deps.getEpub()?.getBookmarkCfi() ?? deps.getEpubFallbackCfi();
-    void deps.panel.bookmarksState.addBookmark(bookId, deps.getEpubChapterNumber(), {
-      cfiLocation: cfi || null,
-      locatorJson: cfi ? bookmarkLocator(deps.getReaderLocatorJson(), cfi, percent) : null,
+    const { position, locatorJson } = captureHere[format](percent);
+    const { pageNumber, cfiLocation } = encodeBookmarkPlace(position);
+    void deps.panel.bookmarksState.addBookmark(bookId, pageNumber, {
+      cfiLocation,
+      locatorJson,
       title: deps.getChapterTitle(),
       position: percent / 100,
     });
@@ -128,15 +147,24 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
     });
   }
 
+  function navigateTo(position: ReadingPosition): void {
+    switch (position.format) {
+      case 'pdf':
+        deps.navigatePdf(position.page);
+        return;
+      case 'epub':
+        if (position.cfi?.startsWith('epubcfi(')) deps.navigateEpub(position.cfi);
+        else deps.navigateChapter(Math.max(0, position.chapter - 1));
+        return;
+      default:
+        unreachable(position);
+    }
+  }
+
   function goTo(bookmark: BookmarkItem): void {
     deps.panel.closeBookmarks();
-    if (deps.getFormat() === 'pdf') {
-      deps.navigatePdf(bookmarkPdfPage(bookmark));
-    } else if (bookmark.cfiLocation?.startsWith('epubcfi(')) {
-      deps.navigateEpub(bookmark.cfiLocation);
-    } else {
-      deps.navigateChapter(Math.max(0, bookmark.pageNumber - 1));
-    }
+    const format = deps.getFormat();
+    if (format) navigateTo(decodeBookmarkPlace(format, bookmark));
   }
 
   function remove(bookmark: BookmarkItem): void {

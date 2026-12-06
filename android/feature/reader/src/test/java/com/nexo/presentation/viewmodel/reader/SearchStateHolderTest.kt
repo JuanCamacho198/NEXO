@@ -1,6 +1,7 @@
 package com.nexo.presentation.viewmodel.reader
 
 import android.util.Log
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.SearchResult
 import com.nexo.testutil.MainDispatcherRule
 import io.mockk.every
@@ -150,7 +151,7 @@ class SearchStateHolderTest {
             val mockPublication = mockk<Publication>(relaxed = true)
             val query = "MATCH"
 
-            holder.onSearchQuery(query, mockPublication, "epub")
+            holder.onSearchQuery(query, mockPublication, BookFormat.EPUB)
 
             // Immediately after call, isSearching should be true
             assertTrue("Should be searching immediately", holder.state.value.isSearching)
@@ -171,7 +172,7 @@ class SearchStateHolderTest {
         runTest {
             val holder = createHolder(testScheduler)
 
-            holder.onSearchQuery("test", null, "epub")
+            holder.onSearchQuery("test", null, BookFormat.EPUB)
 
             testScheduler.advanceTimeBy(300)
             runCurrent()
@@ -188,7 +189,7 @@ class SearchStateHolderTest {
 
             val mockPublication = mockk<Publication>(relaxed = true)
 
-            holder.onSearchQuery("test", mockPublication, "pdf")
+            holder.onSearchQuery("test", mockPublication, BookFormat.PDF)
             runCurrent()
 
             val waiting = holder.state.value
@@ -211,7 +212,7 @@ class SearchStateHolderTest {
         runTest {
             val holder = createHolder(testScheduler)
 
-            holder.onSearchQuery("test", mockk<Publication>(relaxed = true), "epub")
+            holder.onSearchQuery("test", mockk<Publication>(relaxed = true), BookFormat.EPUB)
             testScheduler.advanceTimeBy(5_000)
             runCurrent()
 
@@ -223,7 +224,7 @@ class SearchStateHolderTest {
         runTest {
             val holder = createHolder(testScheduler)
 
-            holder.onSearchQuery("test", mockk<Publication>(relaxed = true), "pdf")
+            holder.onSearchQuery("test", mockk<Publication>(relaxed = true), BookFormat.PDF)
             runCurrent()
             holder.onPdfSearchResults("""[{"pageIndex":3,"pageLabel":"","snippet":"a hit"}]""")
             assertEquals("The first answer already has a row", 1, holder.state.value.searchResults.size)
@@ -245,7 +246,7 @@ class SearchStateHolderTest {
         runTest {
             val holder = createHolder(testScheduler)
 
-            holder.onSearchQuery("test", mockk<Publication>(relaxed = true), "pdf")
+            holder.onSearchQuery("test", mockk<Publication>(relaxed = true), BookFormat.PDF)
             runCurrent()
             holder.onPdfSearchResults("""[{"pageIndex":3,"pageLabel":"","snippet":"a hit"}]""")
 
@@ -341,7 +342,7 @@ class SearchStateHolderTest {
                     offset = 0,
                     cfi = "pdfpage:7",
                 )
-            holder.onSearchResultSelected(result, null, "pdf", 0)
+            holder.onSearchResultSelected(result, null, BookFormat.PDF, 0)
 
             assertEquals("Should navigate to PDF page 7", 7, goToPdfPageIndex)
             assertFalse("Search should be dismissed", holder.state.value.isSearchActive)
@@ -361,7 +362,7 @@ class SearchStateHolderTest {
                     offset = 0,
                     cfi = "no-pdfpage-prefix",
                 )
-            holder.onSearchResultSelected(result, null, "pdf", 0)
+            holder.onSearchResultSelected(result, null, BookFormat.PDF, 0)
 
             // cfi "no-pdfpage-prefix" — removePrefix("pdfpage:") returns same string
             // toIntOrNull() returns null → early return, NO navigation, NO dismiss
@@ -404,7 +405,7 @@ class SearchStateHolderTest {
             // This exercises the EPUB navigation path without crashing.
             // Locator.fromJSON may return null with mock data (Readium validation),
             // so we verify the method doesn't crash and search is dismissed.
-            holder.onSearchResultSelected(result, mockPublication, "epub", 0)
+            holder.onSearchResultSelected(result, mockPublication, BookFormat.EPUB, 0)
 
             assertFalse("Search should be dismissed", holder.state.value.isSearchActive)
         }
@@ -431,7 +432,7 @@ class SearchStateHolderTest {
                     every { readingOrder } returns emptyList()
                 }
 
-            holder.onSearchResultSelected(result, mockPublication, "epub", 0)
+            holder.onSearchResultSelected(result, mockPublication, BookFormat.EPUB, 0)
 
             assertNull("Should NOT navigate with invalid chapter index", navigatedLocator)
             assertFalse("Search should still be dismissed", holder.state.value.isSearchActive)
@@ -453,7 +454,7 @@ class SearchStateHolderTest {
                     cfi = "/0/4/0",
                 )
 
-            holder.onSearchResultSelected(result, null, "epub", 0)
+            holder.onSearchResultSelected(result, null, BookFormat.EPUB, 0)
 
             assertNull("Should NOT navigate with null publication", navigatedLocator)
             assertFalse("Search should still be dismissed", holder.state.value.isSearchActive)

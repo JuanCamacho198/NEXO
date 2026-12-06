@@ -1,7 +1,9 @@
+pub mod book_format;
 pub mod domain;
 pub mod dto;
 pub mod mapper;
 
+pub use book_format::BookFormat;
 pub use dto::SyncOutboxRowDto;
 
 use serde::{Deserialize, Serialize};

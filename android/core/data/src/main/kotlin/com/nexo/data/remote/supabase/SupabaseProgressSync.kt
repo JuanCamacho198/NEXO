@@ -20,6 +20,7 @@ import com.nexo.data.sync.HighlightRectCodec
 import com.nexo.data.sync.LocatorCodec
 import com.nexo.data.sync.LocatorLocations
 import com.nexo.debug.DebugLog
+import com.nexo.domain.model.ReadingPosition
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.decodeRecord
 import kotlinx.coroutines.CancellationException
@@ -540,28 +541,7 @@ class SupabaseProgressSync(
             // Ensure locatorJson is never null for epubcfi highlights (LocatorCodec fallback)
             val resolvedLocatorJson =
                 LocatorCodec.normalizeLocatorJson(localHighlight.locatorJson)
-                    ?: run {
-                        val cfi = localHighlight.cfiRange
-                        if (cfi.startsWith("epubcfi(")) {
-                            // Fallback for legacy rows where only cfiRange exists — preserve fragment
-                            val spineIdx =
-                                Regex("""epubcfi\(/6/(\d+)""")
-                                    .find(cfi)
-                                    ?.groupValues
-                                    ?.getOrNull(1)
-                                    ?.toIntOrNull()
-                            val href = if (spineIdx != null && spineIdx > 0) "OEBPS/chapter$spineIdx.xhtml" else "OEBPS/text.xhtml"
-                            val fallback =
-                                CanonicalLocator(
-                                    href = href,
-                                    type = "application/xhtml+xml",
-                                    locations = LocatorLocations(progression = 0.0, fragment = cfi),
-                                )
-                            LocatorCodec.locatorToJson(fallback)
-                        } else {
-                            null
-                        }
-                    }
+                    ?: legacyHighlightLocatorJson(localHighlight.cfiRange)
 
             commitOutbox(item) {
                 try {
@@ -1028,5 +1008,33 @@ class SupabaseProgressSync(
         /** Re-read this much before the cursor, so a writer with a slow clock is not missed. */
         internal const val CATCH_UP_OVERLAP_MS = 2 * 60_000L
         internal const val PUSH_BEFORE_PULL_TIMEOUT_MS = 10_000L
+
+        private val LEGACY_SPINE_INDEX_RE = Regex("""epubcfi\(/6/(\d+)""")
+
+        /**
+         * The locator JSON pushed for a legacy highlight that has only a `cfiRange`: an EPUB CFI
+         * gets a chapter-level locator that keeps the CFI as its fragment; any other position
+         * pushes no locator.
+         */
+        internal fun legacyHighlightLocatorJson(cfiRange: String): String? =
+            when (ReadingPosition.decode(cfiRange)) {
+                is ReadingPosition.EpubCfi -> {
+                    val spineIdx =
+                        LEGACY_SPINE_INDEX_RE
+                            .find(cfiRange)
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            ?.toIntOrNull()
+                    val href = if (spineIdx != null && spineIdx > 0) "OEBPS/chapter$spineIdx.xhtml" else "OEBPS/text.xhtml"
+                    LocatorCodec.locatorToJson(
+                        CanonicalLocator(
+                            href = href,
+                            type = "application/xhtml+xml",
+                            locations = LocatorLocations(progression = 0.0, fragment = cfiRange),
+                        ),
+                    )
+                }
+                is ReadingPosition.PdfPage, is ReadingPosition.ReadiumHref, null -> null
+            }
     }
 }

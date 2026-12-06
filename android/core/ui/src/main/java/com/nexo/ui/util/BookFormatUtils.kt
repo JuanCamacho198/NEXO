@@ -1,6 +1,7 @@
 package com.nexo.ui.util
 
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
 import java.io.File
 import java.util.Locale
 
@@ -52,7 +53,8 @@ fun publishedYear(
 }
 
 /**
- * Pages display text: PDF uses real count, EPUB uses estimated prefix `≈`, otherwise [fallback].
+ * Pages display text: the real count when the format's page count is exact (PDF), the
+ * estimate with a `≈` prefix otherwise (EPUB), and [fallback] for no count or an unknown format.
  * Pure (non-composable) variant of the string-resource version to keep the util testable
  * without a Compose context. Callers that need `R.string.book_detail_estimated_pages`
  * can wrap this with `stringResource` when inside a @Composable.
@@ -60,9 +62,12 @@ fun publishedYear(
 fun getPagesDisplayText(
     book: Book,
     fallback: String = "—",
-): String =
-    when {
-        book.format == "pdf" && book.totalPages != null -> book.totalPages.toString()
-        book.format == "epub" && book.totalPages != null -> "≈${book.totalPages}"
-        else -> fallback
+): String {
+    val capabilities = BookFormat.fromId(book.format)?.capabilities
+    val totalPages = book.totalPages
+    return when {
+        capabilities == null || totalPages == null -> fallback
+        capabilities.pageCountIsExact -> totalPages.toString()
+        else -> "≈$totalPages"
     }
+}

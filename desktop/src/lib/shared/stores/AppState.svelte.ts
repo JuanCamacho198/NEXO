@@ -45,6 +45,7 @@ import {
   createReadingSessionTracker,
   type TrackedReadingSession,
 } from '$lib/shared/stores/readingSessionTracker';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 type MaybeCommandError = Error & { commandError?: CommandErrorDto };
 
@@ -125,7 +126,7 @@ export class AppState {
     this.search.resetSearch();
     this.library.recordReaderOpenMetric(book.format);
     this.persistReadingSession(
-      book.format.toLowerCase() === 'epub'
+      parseBookFormat(book.format) === 'epub'
         ? this.readingSessions.start(book.id, book.progressPercentage)
         : this.readingSessions.end(),
     );
@@ -143,7 +144,7 @@ export class AppState {
     const bookId = this.reader.activeReadingBookId;
     if (this.navigation.route !== 'reader' || !bookId || this.readingSessions.activeBookId) return;
     const book = this.library.getBookById(bookId);
-    if (book?.format.toLowerCase() !== 'epub') return;
+    if (parseBookFormat(book?.format) !== 'epub') return;
     this.readingSessions.start(bookId, this.reader.percentage);
   };
 

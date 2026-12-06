@@ -4,6 +4,7 @@
   import { onDestroy } from 'svelte';
   import type { MessageKey } from '$lib/shared/i18n';
   import type { ReaderSettings, ReaderTextAlign } from '$lib/shared/types';
+  import type { BookFormat } from '$lib/shared/books/bookFormat';
   import {
     READER_PROGRESS_INDICATOR_BOOK_PAGES,
     READER_PROGRESS_INDICATOR_DEFAULT,
@@ -33,7 +34,7 @@
 
   type Props = {
     open: boolean;
-    format: 'pdf' | 'epub';
+    format: BookFormat | null;
     readerSettings: ReaderSettings;
     onSettingsChange: (settings: ReaderSettings) => void;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;

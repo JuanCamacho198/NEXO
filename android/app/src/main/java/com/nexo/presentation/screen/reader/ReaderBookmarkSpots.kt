@@ -1,6 +1,7 @@
 package com.nexo.presentation.screen.reader
 
 import com.nexo.domain.model.Bookmark
+import com.nexo.domain.model.ReadingPosition
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -22,8 +23,8 @@ data class ReadingSpot(
  * whole-book progression within [SAME_SPOT_PROGRESSION] stands in.
  */
 internal object BookmarkSpots {
-    private const val PDF_PREFIX = "pdfpage:"
-    private const val READIUM_PREFIX = "readium:"
+    /** A `pdfpage:` location whose page the parsers reject still names a PDF spot, just no page. */
+    private const val PDF_PAGE_PREFIX = "pdfpage:"
     private const val SAME_SPOT_PROGRESSION = 0.002
 
     private val PDF_PAGE = Regex("""pdfpage:(\d+)""")
@@ -51,7 +52,12 @@ internal object BookmarkSpots {
 
     fun spotOf(bookmark: Bookmark): ReadingSpot {
         pdfPageIndexOf(bookmark.cfiLocation)?.let { return ReadingSpot(pdfPage = it) }
-        if (bookmark.cfiLocation.startsWith(PDF_PREFIX)) return ReadingSpot()
+        if (bookmark.cfiLocation.startsWith(PDF_PAGE_PREFIX)) return ReadingSpot()
+        val storedHref =
+            when (val stored = ReadingPosition.decode(bookmark.cfiLocation)) {
+                is ReadingPosition.ReadiumHref -> stored.href
+                is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, null -> null
+            }
         val json = bookmark.locatorJson.orEmpty()
         val href =
             HREF
@@ -59,7 +65,7 @@ internal object BookmarkSpots {
                 ?.groupValues
                 ?.get(1)
                 ?.replace("\\/", "/")
-                ?: bookmark.cfiLocation.takeIf { it.startsWith(READIUM_PREFIX) }?.removePrefix(READIUM_PREFIX)
+                ?: storedHref
         return ReadingSpot(
             href = href,
             position =

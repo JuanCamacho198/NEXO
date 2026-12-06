@@ -4,6 +4,7 @@ import android.app.Application
 import com.nexo.debug.DebugDual
 import com.nexo.debug.DebugEvent
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
@@ -74,17 +75,7 @@ internal class ReadingProgressTracker(
 
     companion object {
         private const val MAX_PROGRESS_PERCENT = 99f
-
-        /**
-         * The writer's own marker (`onReadiumLocatorChanged` writes
-         * `"readium:<href>"`). Recognized by [restoreProgressForBook] so a row
-         * this app wrote is a row this app can restore.
-         */
-        private const val READIUM_PREFIX = "readium:"
-
-        private const val PDF_PAGE_PREFIX = "pdfpage:"
         private const val PDF_FALLBACK_HREF = "publication.pdf"
-        private const val EPUB_CFI_PREFIX = "epubcfi("
     }
 
     fun onReadiumLocatorChanged(locator: Locator) {
@@ -114,7 +105,7 @@ internal class ReadingProgressTracker(
             updateReadingProgressUseCase(
                 bookId = bookId,
                 userId = activeUser.requireUserId(),
-                cfiLocation = "readium:${locator.href}",
+                cfiLocation = ReadingPosition.ReadiumHref(locator.href.toString()).encode(),
                 percentage = progressPercent,
                 locatorJson = locatorJson,
             )
@@ -188,7 +179,11 @@ internal class ReadingProgressTracker(
         locator: Locator,
         saved: ReadingProgress,
     ): Boolean {
-        val savedHref = saved.cfiLocation.removePrefix(READIUM_PREFIX)
+        val savedHref =
+            when (val position = ReadingPosition.decode(saved.cfiLocation)) {
+                is ReadingPosition.ReadiumHref -> position.href
+                is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, null -> saved.cfiLocation
+            }
         val locatorHref = locator.href.toString()
         if (savedHref.isBlank() || locatorHref.isBlank()) return saved.cfiLocation.isBlank()
         return normalizeChapterFile(locatorHref) == normalizeChapterFile(savedHref)
@@ -270,38 +265,41 @@ internal class ReadingProgressTracker(
                     state.update { s ->
                         var newState = s.copy(readingProgress = progress, isLoading = false)
                         if (progress != null) {
-                            val cfi = progress.cfiLocation
-                            if (cfi.startsWith(PDF_PAGE_PREFIX)) {
-                                val page = cfi.removePrefix(PDF_PAGE_PREFIX).toIntOrNull()
-                                if (page != null) newState = newState.copy(currentPdfPage = page)
-                            } else if (cfi.startsWith(EPUB_CFI_PREFIX)) {
-                                val chapterMatch = Regex("/6/(\\d+)").find(cfi)
-                                val spineIdx =
-                                    chapterMatch
-                                        ?.groupValues
-                                        ?.getOrNull(1)
-                                        ?.toIntOrNull()
-                                        ?.minus(1)
-                                if (spineIdx != null) {
-                                    val chapters = newState.chapters
-                                    val listPos =
-                                        if (chapters.isNotEmpty()) {
-                                            chapters.indexOfFirst { it.index == spineIdx }.takeIf { it >= 0 }
-                                        } else {
-                                            null
-                                        }
-                                    val resolved = listPos ?: spineIdx
-                                    newState = newState.copy(currentChapterIndex = resolved)
+                            when (val position = ReadingPosition.decode(progress.cfiLocation)) {
+                                is ReadingPosition.PdfPage -> {
+                                    newState = newState.copy(currentPdfPage = position.pageIndex)
                                 }
-                            } else if (cfi.startsWith(READIUM_PREFIX)) {
-                                // The prefix `onReadiumLocatorChanged` writes. Without
-                                // this branch a row written by this app is not
-                                // recognised as restorable, and the navigator's first
-                                // (cover) emission then overwrites it — data loss.
-                                val chapterIndex = resolveChapterIndexForReadiumHref(cfi.removePrefix(READIUM_PREFIX), newState)
-                                if (chapterIndex != null) {
-                                    newState = newState.copy(currentChapterIndex = chapterIndex)
+                                is ReadingPosition.EpubCfi -> {
+                                    val chapterMatch = Regex("/6/(\\d+)").find(position.cfi)
+                                    val spineIdx =
+                                        chapterMatch
+                                            ?.groupValues
+                                            ?.getOrNull(1)
+                                            ?.toIntOrNull()
+                                            ?.minus(1)
+                                    if (spineIdx != null) {
+                                        val chapters = newState.chapters
+                                        val listPos =
+                                            if (chapters.isNotEmpty()) {
+                                                chapters.indexOfFirst { it.index == spineIdx }.takeIf { it >= 0 }
+                                            } else {
+                                                null
+                                            }
+                                        val resolved = listPos ?: spineIdx
+                                        newState = newState.copy(currentChapterIndex = resolved)
+                                    }
                                 }
+                                is ReadingPosition.ReadiumHref -> {
+                                    // The kind `onReadiumLocatorChanged` writes. Without
+                                    // this branch a row written by this app is not
+                                    // recognised as restorable, and the navigator's first
+                                    // (cover) emission then overwrites it — data loss.
+                                    val chapterIndex = resolveChapterIndexForReadiumHref(position.href, newState)
+                                    if (chapterIndex != null) {
+                                        newState = newState.copy(currentChapterIndex = chapterIndex)
+                                    }
+                                }
+                                null -> Unit
                             }
                         }
                         newState
@@ -633,7 +631,7 @@ internal class ReadingProgressTracker(
         val bookId = state.value.selectedBookId ?: return
         if (totalPages > 0) {
             val percentage = (((currentPage + 1).toFloat() / totalPages) * 100f).coerceIn(0f, 100f)
-            val cfiLocation = "pdfpage:$currentPage"
+            val cfiLocation = ReadingPosition.PdfPage(currentPage).encode()
             scope.launch(mainDispatcher) {
                 updateReadingProgressUseCase(
                     bookId = bookId,
@@ -694,8 +692,7 @@ internal class ReadingProgressTracker(
         if (totalChapters > 0) {
             val percentage = (((chapterIndex + 1).toFloat() / totalChapters) * 100f).coerceIn(0f, MAX_PROGRESS_PERCENT)
             val chapter = state.value.chapters.getOrNull(chapterIndex)
-            val spineIndex = chapter?.let { it.index + 1 } ?: (chapterIndex + 1)
-            val cfiLocation = "epubcfi(/6/$spineIndex)"
+            val cfiLocation = ReadingPosition.EpubCfi.ofChapter(chapter?.index ?: chapterIndex).encode()
             scope.launch(mainDispatcher) {
                 updateReadingProgressUseCase(bookId = bookId, userId = activeUser.requireUserId(), cfiLocation = cfiLocation, percentage = percentage)
             }
@@ -709,9 +706,7 @@ internal class ReadingProgressTracker(
 }
 
 fun pdfStartPageIndex(cfiLocation: String?): Int =
-    cfiLocation
-        ?.takeIf { it.startsWith("pdfpage:") }
-        ?.removePrefix("pdfpage:")
-        ?.toIntOrNull()
-        ?.coerceAtLeast(0)
-        ?: 0
+    when (val position = cfiLocation?.let(ReadingPosition::decode)) {
+        is ReadingPosition.PdfPage -> position.pageIndex.coerceAtLeast(0)
+        is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> 0
+    }

@@ -1,10 +1,13 @@
 import type PdfViewer from '../viewer-pdf/PdfViewer.svelte';
 import type EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
 import type { LibraryBookDto } from '$lib/shared/types/library';
+import { parseBookFormat, type BookFormat } from '$lib/shared/books/bookFormat';
+import { createPdfViewerHandle } from '../viewer-pdf/pdfViewerHandle';
+import { createEpubViewerHandle } from '../viewer-epub/epubViewerHandle';
 
 type ActiveBook = LibraryBookDto & { filePath: string };
 
-export type ViewerKind = 'pdf' | 'epub';
+export type ViewerKind = BookFormat;
 
 /** Pages left in the chapter; `exact` false when it is only a floor. */
 export type ChapterPagesLeft = { count: number; exact: boolean };
@@ -25,7 +28,8 @@ export type ViewerSelection = {
 };
 
 export type ViewerHandle = {
-  readonly kind: ViewerKind;
+  /** Null when the book's format is unknown and no viewer is mounted. */
+  readonly kind: ViewerKind | null;
   navigatePrev(): boolean | Promise<boolean>;
   navigateNext(): boolean | Promise<boolean>;
   goToPage(n: number): Promise<boolean>;
@@ -53,167 +57,85 @@ export type ViewerHandle = {
   getChapterPagesLeft?(): ChapterPagesLeft | null;
 };
 
+/** One engine's viewer: it answers every optional question for its own format. */
+export type FormatViewerHandle = Required<ViewerHandle>;
+
+type ViewerRefs = { pdf: PdfViewer | null; epub: EpubNativeViewer | null };
+
+/**
+ * The viewer each format opens in. A `Record` over `BookFormat`, so a format
+ * added there does not compile until it names its viewer here.
+ */
+export const VIEWER_FACTORIES: Readonly<
+  Record<BookFormat, (getRefs: () => ViewerRefs) => FormatViewerHandle>
+> = {
+  pdf: (getRefs) => createPdfViewerHandle(() => getRefs().pdf),
+  epub: (getRefs) => createEpubViewerHandle(() => getRefs().epub),
+};
+
+/** The answers when no viewer is mounted for a format that did not parse. */
+const UNSUPPORTED_VIEWER: FormatViewerHandle = {
+  kind: null,
+  navigatePrev: () => false,
+  navigateNext: () => false,
+  goToPage: () => Promise.resolve(false),
+  setScaleOrZoom: () => {},
+  getScaleOrZoom: () => 100,
+  getCurrentPage: () => 1,
+  getTotalForHeader: () => 0,
+  getCanGoNext: () => true,
+  getCanGoPrev: () => true,
+  getChapterPagesLeft: () => null,
+};
+
+/**
+ * The viewer a book needs: its stored format when that parses, else whichever
+ * viewer is mounted, else null so the reader can say the format is unsupported.
+ */
+export function resolveViewerKind(
+  format: unknown,
+  refs: { pdf: unknown; epub: unknown },
+): ViewerKind | null {
+  const parsed = parseBookFormat(typeof format === 'string' ? format : null);
+  if (parsed) return parsed;
+  if (refs.pdf) return 'pdf';
+  if (refs.epub) return 'epub';
+  return null;
+}
+
+/**
+ * The active book's viewer. Resolved on every call rather than once, because
+ * the workspace builds this before a book is open and keeps it across books.
+ */
 export function createViewerSelection(
-  getRefs: () => { pdf: PdfViewer | null; epub: EpubNativeViewer | null },
+  getRefs: () => ViewerRefs,
   getBook: () => ActiveBook | null,
 ): ViewerHandle {
-  const getKind = (): ViewerKind => {
-    const fmt = getBook()?.format?.toLowerCase();
-    if (fmt === 'pdf') return 'pdf';
-    if (fmt === 'epub') return 'epub';
-    const refs = getRefs();
-    if (refs.pdf) return 'pdf';
-    if (refs.epub) return 'epub';
-    return 'pdf';
+  const handles = new Map<BookFormat, FormatViewerHandle>();
+  const active = (): FormatViewerHandle => {
+    const kind = resolveViewerKind(getBook()?.format, getRefs());
+    if (!kind) return UNSUPPORTED_VIEWER;
+    let handle = handles.get(kind);
+    if (!handle) {
+      handle = VIEWER_FACTORIES[kind](getRefs);
+      handles.set(kind, handle);
+    }
+    return handle;
   };
 
   return {
-    get kind(): ViewerKind {
-      return getKind();
+    get kind(): ViewerKind | null {
+      return active().kind;
     },
-    navigatePrev(): boolean | Promise<boolean> {
-      const kind = getKind();
-      const refs = getRefs();
-      if (kind === 'pdf') {
-        const pdf = refs.pdf as unknown as {
-          navigateToPage?: (n: number) => Promise<boolean>;
-          getCurrentPage?: () => number;
-        } | null;
-        if (!pdf?.navigateToPage) return false;
-        const cur = pdf.getCurrentPage?.() ?? 1;
-        if (cur <= 1) return false;
-        return pdf.navigateToPage(cur - 1);
-      }
-      const epub = refs.epub as unknown as {
-        goToPrev?: () => void;
-        getCurrentPage?: () => number;
-      } | null;
-      if (!epub?.goToPrev) return false;
-      // No page-number guard here, deliberately. In paginated mode
-      // `getCurrentPage()` is the COLUMN of the chapter on screen, so "page 1"
-      // describes the first column of EVERY chapter — refusing the turn there is
-      // what made Prev dead at the start of every chapter (measured: a press at
-      // page 1 of a 26-column chapter moved nothing in 9s). The viewer owns the
-      // boundary: `goToPrev()` turns within the chapter and falls through to the
-      // previous one, and `getCanGoPrev()` says whether that is possible at all.
-      epub.goToPrev();
-      return true;
-    },
-    navigateNext(): boolean | Promise<boolean> {
-      const kind = getKind();
-      const refs = getRefs();
-      if (kind === 'pdf') {
-        const pdf = refs.pdf as unknown as {
-          navigateToPage?: (n: number) => Promise<boolean>;
-          getCurrentPage?: () => number;
-          getTotalPages?: () => number;
-        } | null;
-        if (!pdf?.navigateToPage) return false;
-        const cur = pdf.getCurrentPage?.() ?? 1;
-        const total = pdf.getTotalPages?.() ?? 0;
-        if (total > 0 && cur >= total) return false;
-        return pdf.navigateToPage(cur + 1);
-      }
-      const epub = refs.epub as unknown as { goToNext?: () => void } | null;
-      if (!epub?.goToNext) return false;
-      epub.goToNext();
-      return true;
-    },
-    goToPage(n: number): Promise<boolean> {
-      const kind = getKind();
-      const refs = getRefs();
-      if (kind === 'pdf') {
-        const pdf = refs.pdf as unknown as {
-          navigateToPage?: (n: number) => Promise<boolean>;
-        } | null;
-        if (!pdf?.navigateToPage) return Promise.resolve(false);
-        return pdf.navigateToPage(n);
-      }
-      const epub = refs.epub as unknown as {
-        handleGoToPage?: (n: number) => Promise<boolean>;
-      } | null;
-      if (!epub?.handleGoToPage) return Promise.resolve(false);
-      return epub.handleGoToPage(n);
-    },
-    setScaleOrZoom(pct: number): void {
-      const kind = getKind();
-      const refs = getRefs();
-      if (kind === 'pdf') {
-        const pdf = refs.pdf as unknown as { setScale?: (v: number) => void } | null;
-        pdf?.setScale?.(pct / 100);
-        return;
-      }
-      const epub = refs.epub as unknown as { setZoom?: (v: number) => void } | null;
-      epub?.setZoom?.(pct);
-    },
-    getScaleOrZoom(): number {
-      const kind = getKind();
-      const refs = getRefs();
-      if (kind === 'pdf') {
-        const pdf = refs.pdf as unknown as { getScale?: () => number } | null;
-        return Math.round((pdf?.getScale?.() ?? 1) * 100);
-      }
-      const epub = refs.epub as unknown as { getZoomPercent?: () => number } | null;
-      return epub?.getZoomPercent?.() ?? 100;
-    },
-    getCurrentPage(): number {
-      const kind = getKind();
-      const refs = getRefs();
-      if (kind === 'pdf') {
-        const pdf = refs.pdf as unknown as { getCurrentPage?: () => number } | null;
-        return pdf?.getCurrentPage?.() ?? 1;
-      }
-      const epub = refs.epub as unknown as { getCurrentPage?: () => number } | null;
-      return epub?.getCurrentPage?.() ?? 1;
-    },
-    getTotalForHeader(): number {
-      const kind = getKind();
-      const refs = getRefs();
-      if (kind === 'pdf') {
-        const pdf = refs.pdf as unknown as { getTotalPages?: () => number } | null;
-        return pdf?.getTotalPages?.() ?? 0;
-      }
-      const epub = refs.epub as unknown as {
-        getTotalForHeader?: () => number;
-        getTotalPages?: () => number;
-      } | null;
-      if (epub?.getTotalForHeader) return epub.getTotalForHeader();
-      if (epub?.getTotalPages) return epub.getTotalPages();
-      return 0;
-    },
-    getCanGoNext(): boolean {
-      const kind = getKind();
-      const refs = getRefs();
-      if (kind === 'pdf') {
-        const pdf = refs.pdf as unknown as {
-          getCurrentPage?: () => number;
-          getTotalPages?: () => number;
-        } | null;
-        const cur = pdf?.getCurrentPage?.() ?? 1;
-        const total = pdf?.getTotalPages?.() ?? 0;
-        return !(total > 0 && cur >= total);
-      }
-      const epub = refs.epub as unknown as { getCanGoNext?: () => boolean } | null;
-      // No answer from the viewer means no reason to block the press: the turn
-      // itself is the authority and it refuses when it cannot move.
-      return epub?.getCanGoNext?.() ?? true;
-    },
-    getCanGoPrev(): boolean {
-      const kind = getKind();
-      const refs = getRefs();
-      if (kind === 'pdf') {
-        const pdf = refs.pdf as unknown as { getCurrentPage?: () => number } | null;
-        return (pdf?.getCurrentPage?.() ?? 1) > 1;
-      }
-      const epub = refs.epub as unknown as { getCanGoPrev?: () => boolean } | null;
-      return epub?.getCanGoPrev?.() ?? true;
-    },
-    getChapterPagesLeft(): ChapterPagesLeft | null {
-      if (getKind() !== 'epub') return null;
-      const epub = getRefs().epub as unknown as {
-        getChapterPagesLeft?: () => ChapterPagesLeft | null;
-      } | null;
-      return epub?.getChapterPagesLeft?.() ?? null;
-    },
+    navigatePrev: (): boolean | Promise<boolean> => active().navigatePrev(),
+    navigateNext: (): boolean | Promise<boolean> => active().navigateNext(),
+    goToPage: (n: number): Promise<boolean> => active().goToPage(n),
+    setScaleOrZoom: (pct: number): void => active().setScaleOrZoom(pct),
+    getScaleOrZoom: (): number => active().getScaleOrZoom(),
+    getCurrentPage: (): number => active().getCurrentPage(),
+    getTotalForHeader: (): number => active().getTotalForHeader(),
+    getCanGoNext: (): boolean => active().getCanGoNext(),
+    getCanGoPrev: (): boolean => active().getCanGoPrev(),
+    getChapterPagesLeft: (): ChapterPagesLeft | null => active().getChapterPagesLeft(),
   };
 }

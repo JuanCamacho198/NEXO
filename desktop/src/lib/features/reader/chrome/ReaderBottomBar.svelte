@@ -9,8 +9,9 @@
   import type { FitMode } from './fitZoom';
   import { CHROME_DIVIDER, CHROME_PAGER_TRACK, chromeIconButton } from './chromeControl';
   import type { MessageKey } from '$lib/shared/i18n';
-  import type { ChapterPagesLeft } from '../viewer-shared/Viewer';
+  import type { ChapterPagesLeft, ViewerKind } from '../viewer-shared/Viewer';
   import { debugState } from '$lib/shared/debug/debugState.svelte';
+  import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
 
   type Props = {
     title: string;
@@ -25,7 +26,7 @@
     bookProgress: number;
     currentPdfPage: number;
     totalPdfPages: number;
-    viewerKind: 'pdf' | 'epub' | null;
+    viewerKind: ViewerKind | null;
     isFullscreen: boolean;
     visible: boolean;
     currentPage: number;
@@ -92,7 +93,9 @@
   let nextButton: HTMLButtonElement | null = $state(null);
   let focusedControl = $state<'prev' | 'next'>('prev');
 
-  const isPdf = $derived(viewerKind === 'pdf');
+  const capabilities = $derived(getFormatCapabilities(viewerKind));
+  const zoomsByScale = $derived(capabilities?.zoomKind === 'scale');
+  const pagedPosition = $derived(capabilities?.positionScheme === 'page');
   // The bar names where the reader is, not what they already know: the chapter
   // when known, the book title otherwise. Never empty.
   const locationLabel = $derived(chapterTitle ?? title);
@@ -254,14 +257,14 @@
         <ChevronRight size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
       </button>
       <span class="mx-1 {CHROME_DIVIDER}" aria-hidden="true"></span>
-      {#if isPdf}
+      {#if zoomsByScale}
         <FitControls {t} {onFit} />
         <ZoomDropdown value={zoomPercent} onSelect={onZoomSelect} labelKind="zoom" {t} />
       {:else}
         <ZoomDropdown value={zoomPercent} onSelect={onZoomSelect} labelKind="fontSize" {t} />
       {/if}
     </div>
-    {#if isPdf && debugState.enabled}
+    {#if pagedPosition && debugState.enabled}
       <span
         class="text-micro text-(--pdf-reader-text,var(--color-text-auxiliary)) opacity-60 font-mono"
         >p{currentPage}/{totalPages} | {zoomPercent}%</span
@@ -276,7 +279,7 @@
     parts instead: the pages-left label below 1150px, the track below 1024px,
     and the track narrows in between. -->
   <div class="justify-self-end flex min-w-0 items-center gap-3">
-    {#if isPdf && totalPdfPages > 0}
+    {#if pagedPosition && totalPdfPages > 0}
       <!-- The pages-left label and the bar+% read as one reading-progress
         cluster; the bar is the unit and its numbers sit immediately with it.
         The label keeps its own shrink-0 so a narrow column never squeezes it

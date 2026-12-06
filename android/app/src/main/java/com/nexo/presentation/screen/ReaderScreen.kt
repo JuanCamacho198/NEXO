@@ -38,6 +38,7 @@ import com.nexo.R
 import com.nexo.debug.DebugLog
 import com.nexo.debug.DebugPanel
 import com.nexo.debug.DebugPrefs
+import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.screen.reader.BookmarkSpots
 import com.nexo.presentation.screen.reader.ReaderScreenContentHost
 import com.nexo.presentation.screen.reader.ReaderScreenEffects
@@ -47,8 +48,10 @@ import com.nexo.presentation.screen.reader.chapterLabel
 import com.nexo.presentation.screen.reader.readerSnackbarMessage
 import com.nexo.presentation.screen.reader.rememberReaderSelectionCallbacks
 import com.nexo.presentation.viewmodel.ReaderViewModel
+import com.nexo.presentation.viewmodel.reader.ReaderEngine
 import com.nexo.presentation.viewmodel.reader.ReaderSelectionState
 import com.nexo.presentation.viewmodel.reader.cleanChapterTitle
+import com.nexo.presentation.viewmodel.reader.readerEngine
 import com.nexo.ui.components.molecules.ReadingProgressBar
 import com.nexo.ui.components.molecules.reader.ReaderNoticeHost
 import com.nexo.ui.components.molecules.reader.ReaderNoticeVisuals
@@ -61,7 +64,7 @@ fun ReaderScreen(
     contentPadding: PaddingValues,
     selectedBookId: String,
     bookFilePath: String?,
-    bookFormat: String = "epub",
+    bookFormat: String = BookFormat.EPUB.id,
     bookIdentitySource: String = "snapshot",
     viewModel: ReaderViewModel,
     onNavigateBack: () -> Unit = {},
@@ -122,16 +125,16 @@ fun ReaderScreen(
 
     // The page being read, reduced to what a bookmark is compared against.
     val readingSpot =
-        if ((sessionUiState.bookFormat ?: bookFormat) == "pdf") {
-            ReadingSpot(pdfPage = sessionUiState.currentPdfPage)
-        } else {
-            sessionUiState.readiumLocator?.let { locator ->
-                ReadingSpot(
-                    href = locator.href.toString(),
-                    position = locator.locations.position,
-                    totalProgression = locator.locations.totalProgression,
-                )
-            }
+        when ((sessionUiState.bookFormat ?: BookFormat.fromId(bookFormat))?.readerEngine) {
+            ReaderEngine.PDF_JS -> ReadingSpot(pdfPage = sessionUiState.currentPdfPage)
+            ReaderEngine.READIUM, null ->
+                sessionUiState.readiumLocator?.let { locator ->
+                    ReadingSpot(
+                        href = locator.href.toString(),
+                        position = locator.locations.position,
+                        totalProgression = locator.locations.totalProgression,
+                    )
+                }
         }
     val pageBookmark =
         remember(annotationUiState.bookmarks, readingSpot) {

@@ -13,9 +13,11 @@ import com.nexo.data.session.TranslationPreferences
 import com.nexo.debug.DebugLog
 import com.nexo.domain.definition.WordLanguage
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Bookmark
 import com.nexo.domain.model.DictionaryMarkStyle
 import com.nexo.domain.model.Highlight
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.model.SearchResult
 import com.nexo.domain.repository.DefinitionRepository
 import com.nexo.domain.repository.DictionaryRepository
@@ -637,12 +639,12 @@ class ReaderViewModel(
      *
      * @param bookId Database id of the book to load.
      * @param filePath Absolute filesystem path to the book file.
-     * @param format `"epub"` or `"pdf"`. Defaults to `"epub"`.
+     * @param format A [BookFormat.id]; an unsupported one opens the reader in an error state.
      */
     fun loadBook(
         bookId: String,
         filePath: String,
-        format: String = "epub",
+        format: String = BookFormat.EPUB.id,
     ) {
         interactionHolder.resetCoordinator()
         fullscreenManager.enterFullscreen()
@@ -668,12 +670,12 @@ class ReaderViewModel(
      *
      * @param bookId Database id of the book to load.
      * @param filePath Navigation-carried absolute path; may be null/blank.
-     * @param format `"epub"` or `"pdf"`. Defaults to `"epub"`.
+     * @param format A [BookFormat.id]; an unsupported one opens the reader in an error state.
      */
     fun loadBookWithFallback(
         bookId: String,
         filePath: String?,
-        format: String = "epub",
+        format: String = BookFormat.EPUB.id,
     ) {
         val navPath = filePath?.takeIf { it.isNotBlank() }
         if (navPath != null) {
@@ -780,7 +782,7 @@ class ReaderViewModel(
      * Navigates to the position of [highlight].
      *
      * Side effects:
-     * 1. For PDF highlights (`cfiRange` starts with `pdfpage:`): jumps to the
+     * 1. For PDF highlights (`cfiRange` decodes to a [ReadingPosition.PdfPage]): jumps to the
      *    stored page via the session owner.
      * 2. For EPUB highlights with a stored Readium locator: emits a
      *    [Locator] on [navigateToLocator] for precise position.
@@ -790,37 +792,37 @@ class ReaderViewModel(
      */
     fun onHighlightSelected(highlight: Highlight) {
         val cfi = highlight.cfiRange
-        if (cfi.startsWith("pdfpage:")) {
-            val page = cfi.removePrefix("pdfpage:").toIntOrNull()
-            if (page != null) lifecycleHolder.goToPdfPage(page)
-        } else {
-            // EPUB path: prefer the persisted Readium Locator (precise CFI/position)
-            // over the legacy chapter-only CFI fallback.
-            val locatorJson = highlight.locatorJson
-            val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
-            if (locator != null) {
-                viewModelScope.launch(mainDispatcher) {
-                    _navigateToLocator.emit(locator)
-                }
-            } else {
-                // Legacy CFI without a stored locator: extract spine index and
-                // map to TOC list position (spine offset fix).
-                val chapterMatch = Regex("/6/(\\d+)").find(cfi)
-                val spineIndex =
-                    chapterMatch
-                        ?.groupValues
-                        ?.getOrNull(1)
-                        ?.toIntOrNull()
-                        ?.minus(1)
-                if (spineIndex != null) {
-                    val chapters = lifecycleHolder.state.value.chapters
-                    val listPos = chapters.indexOfFirst { it.index == spineIndex }.takeIf { it >= 0 }
-                    if (listPos !=
-                        null
-                    ) {
-                        lifecycleHolder.goToChapter(listPos)
-                    } else {
-                        lifecycleHolder.goToChapter(spineIndex.coerceIn(chapters.indices))
+        when (val position = ReadingPosition.decode(cfi)) {
+            is ReadingPosition.PdfPage -> lifecycleHolder.goToPdfPage(position.pageIndex)
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> {
+                // EPUB path: prefer the persisted Readium Locator (precise CFI/position)
+                // over the legacy chapter-only CFI fallback.
+                val locatorJson = highlight.locatorJson
+                val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
+                if (locator != null) {
+                    viewModelScope.launch(mainDispatcher) {
+                        _navigateToLocator.emit(locator)
+                    }
+                } else {
+                    // Legacy CFI without a stored locator: extract spine index and
+                    // map to TOC list position (spine offset fix).
+                    val chapterMatch = Regex("/6/(\\d+)").find(cfi)
+                    val spineIndex =
+                        chapterMatch
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            ?.toIntOrNull()
+                            ?.minus(1)
+                    if (spineIndex != null) {
+                        val chapters = lifecycleHolder.state.value.chapters
+                        val listPos = chapters.indexOfFirst { it.index == spineIndex }.takeIf { it >= 0 }
+                        if (listPos !=
+                            null
+                        ) {
+                            lifecycleHolder.goToChapter(listPos)
+                        } else {
+                            lifecycleHolder.goToChapter(spineIndex.coerceIn(chapters.indices))
+                        }
                     }
                 }
             }
