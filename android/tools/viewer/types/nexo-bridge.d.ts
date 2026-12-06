@@ -173,6 +173,12 @@ interface NexoViewSettings {
   theme?: 'light' | 'sepia' | 'dark' | 'oled';
 }
 
+/** Saved dictionary words and the mark style Kotlin picked in Settings. */
+interface NexoDictionaryMarks {
+  words: string[];
+  style: 'BOX' | 'UNDERLINE' | 'OFF';
+}
+
 interface NexoPdfErrorMessage {
   type: 'error';
   message: string;
@@ -205,6 +211,8 @@ interface Window {
   nexoFindClear(): void;
   /** Kotlin → viewer: scroll to a 1-based page. Out-of-range values are ignored. */
   nexoGoToPage(page: unknown): void;
+  /** Kotlin → viewer: mark the saved dictionary words. An empty list clears them. */
+  nexoSetDictionaryMarks(marks: NexoDictionaryMarks): void;
   /** Kotlin → viewer: change any subset of the reading settings. Idempotent. */
   nexoApplyView(view: NexoViewSettings): void;
   /** Kotlin → viewer: next (`delta > 0`) or previous page; steps `|delta|` times. */

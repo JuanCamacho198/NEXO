@@ -14,6 +14,7 @@ import { createChapterCache, createFontProbeMemo } from './epubChapterCache';
 import { IFRAME_CFI_BRIDGE_SCRIPT } from '$lib/features/reader/viewer-epub/cfiBridgeIframe';
 import { IFRAME_QUOTE_SCRIPT } from '$lib/features/reader/viewer-epub/epubQuoteIframe';
 import { IFRAME_HIGHLIGHT_OVERLAY_SCRIPT } from '$lib/features/reader/viewer-epub/epubHighlightOverlayIframe';
+import { IFRAME_DICTIONARY_MARKS_SCRIPT } from '$lib/features/reader/viewer-epub/epubDictionaryMarksIframe';
 import { buildChapterSelectionScript } from '$lib/features/reader/viewer-epub/epubSelectionScript';
 import { buildReaderFontFaceCss } from '$lib/features/reader/viewer-epub/readerFontFaces';
 import {
@@ -366,6 +367,9 @@ export function buildChapterSrcdoc(
   const highlightOverlayScript = doc.createElement('script');
   highlightOverlayScript.textContent = IFRAME_HIGHLIGHT_OVERLAY_SCRIPT;
 
+  const dictionaryMarksScript = doc.createElement('script');
+  dictionaryMarksScript.textContent = IFRAME_DICTIONARY_MARKS_SCRIPT;
+
   const selectionScript = doc.createElement('script');
   selectionScript.textContent = buildChapterSelectionScript({
     chapterHref: normalizeHref(currentChapterHref),
@@ -382,6 +386,7 @@ export function buildChapterSrcdoc(
   doc.body.appendChild(quoteScript);
   doc.body.appendChild(spineScript);
   doc.body.appendChild(highlightOverlayScript);
+  doc.body.appendChild(dictionaryMarksScript);
   doc.body.appendChild(resizeScript);
   doc.body.appendChild(selectionScript);
 

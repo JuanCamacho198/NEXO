@@ -401,7 +401,15 @@ export const messagesEs: Record<MessageKey, string> = {
   'sync.status.failed': 'No se pudo sincronizar',
   'sync.status.pending': 'Falta subir algo',
   'sync.status.upToDate': 'Todo al día',
-  'sync.status.upToDateAt': 'Todo al día · {{when}}',
+  'sync.lastSynced.label': 'Última sincronización',
+  'sync.lastSynced.never': 'Nunca',
+  'sync.pending.label': 'Pendientes de enviar',
+  'sync.pending.one': '{{count}} cambio',
+  'sync.pending.other': '{{count}} cambios',
+  'sync.discarded.one': '{{count}} cambio no se pudo enviar y se descartó',
+  'sync.discarded.other': '{{count}} cambios no se pudieron enviar y se descartaron',
+  'sync.clockOff':
+    'El reloj de tu dispositivo tiene un desfase de {{minutes}} min; la sincronización podría conservar la versión equivocada. Activa la hora automática.',
   'sync.relative.now': 'ahora mismo',
   'sync.relative.minutes': 'hace {{count}} min',
   'sync.relative.hours': 'hace {{count}} h',
@@ -417,11 +425,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'sync.scope.catalog': 'Catálogo',
   'sync.scope.dictionary': 'Diccionario',
   'sync.raw.title': 'Detalles técnicos',
-  'sync.raw.lastSync': 'Última sincronización',
-  'sync.raw.pending': 'Elementos pendientes',
   'sync.raw.realtime': 'Conexión en tiempo real',
   'sync.raw.lastError': 'Último error',
-  'sync.raw.never': 'Nunca',
   'sync.raw.none': 'Ninguno',
 
   // Data Tab
@@ -1527,6 +1532,13 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.selectionMenu.definition.languageHint':
     'El idioma en que se escribe el texto de la definición. Elegir el idioma de la app mantiene el valor por defecto.',
   'settings.selectionMenu.definition.languageApp': 'Idioma de la app',
+  'settings.selectionMenu.marks.title': 'Marcar palabras del diccionario',
+  'settings.selectionMenu.marks.subtitle':
+    'Las palabras guardadas en tu diccionario se marcan dondequiera que aparezcan en el libro que lees.',
+  'settings.selectionMenu.marks.label': 'Marcar palabras del diccionario',
+  'settings.selectionMenu.marks.box': 'Recuadro',
+  'settings.selectionMenu.marks.underline': 'Subrayado',
+  'settings.selectionMenu.marks.off': 'Desactivado',
   // Dónde va el siguiente bloque: añade un grupo `settings.selectionMenu.<opción>.*`
   // aquí y el bloque correspondiente en SettingsSelectionMenuTab.svelte.
 

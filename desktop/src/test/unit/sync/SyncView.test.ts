@@ -10,6 +10,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  recordDiscarded,
+  resetDiscardedCountsForTest,
+} from '$lib/shared/stores/discardedChanges.svelte';
+import { recordServerDate, resetClockOffsetForTest } from '$lib/shared/stores/clockOffset.svelte';
 
 type Health = {
   lastSyncAt: string | null;
@@ -18,30 +23,33 @@ type Health = {
   realtimeStatus: string;
 } | null;
 
-const { syncHealthMock, authMock, driveMock, syncMetadataMock } = vi.hoisted(() => ({
-  syncHealthMock: {
-    health: null as Health,
-    scopes: {} as Record<string, boolean>,
-    conflicts: [] as unknown[],
-    refresh: vi.fn(),
-    startPoll: vi.fn(),
-    stopPoll: vi.fn(),
-    setScopeEnabled: vi.fn(),
-    isScopeEnabled: vi.fn(() => true),
-    resolveConflict: vi.fn(),
-  },
-  authMock: { isAuthenticated: true, userId: 'user-1234' },
-  driveMock: {
-    isAuthorized: false,
-    isConnecting: false,
-    lastError: null as string | null,
-  },
-  syncMetadataMock: vi.fn(),
-}));
+const { syncHealthMock, authMock, driveMock, syncMetadataMock, flushThenCatchUpMock } = vi.hoisted(
+  () => ({
+    syncHealthMock: {
+      health: null as Health,
+      scopes: {} as Record<string, boolean>,
+      conflicts: [] as unknown[],
+      refresh: vi.fn(),
+      startPoll: vi.fn(),
+      stopPoll: vi.fn(),
+      setScopeEnabled: vi.fn(),
+      isScopeEnabled: vi.fn(() => true),
+      resolveConflict: vi.fn(),
+    },
+    authMock: { isAuthenticated: true, userId: 'user-1234' },
+    driveMock: {
+      isAuthorized: false,
+      isConnecting: false,
+      lastError: null as string | null,
+    },
+    syncMetadataMock: vi.fn(),
+    flushThenCatchUpMock: vi.fn(),
+  }),
+);
 
 vi.mock('$lib/shared/stores/SyncHealthState.svelte', () => ({ syncHealthState: syncHealthMock }));
 vi.mock('$lib/shared/services/SyncService', () => ({
-  SyncService: { syncMetadata: syncMetadataMock },
+  SyncService: { syncMetadata: syncMetadataMock, flushThenCatchUp: flushThenCatchUpMock },
 }));
 vi.mock('$lib/shared/stores/AuthState.svelte', () => ({ authState: authMock }));
 vi.mock('$lib/shared/stores/driveState.svelte', () => ({ driveState: driveMock }));
@@ -61,7 +69,14 @@ const dictionary: Record<string, string> = {
   'sync.status.failed': 'No se pudo sincronizar',
   'sync.status.pending': 'Falta subir algo',
   'sync.status.upToDate': 'Todo al día',
-  'sync.status.upToDateAt': 'Todo al día · {{when}}',
+  'sync.lastSynced.label': 'Última sincronización',
+  'sync.lastSynced.never': 'Nunca',
+  'sync.pending.label': 'Pendientes de enviar',
+  'sync.pending.one': '{{count}} cambio',
+  'sync.pending.other': '{{count}} cambios',
+  'sync.discarded.one': '{{count}} cambio no se pudo enviar y se descartó',
+  'sync.discarded.other': '{{count}} cambios no se pudieron enviar y se descartaron',
+  'sync.clockOff': 'El reloj de tu dispositivo tiene un desfase de {{minutes}} min.',
   'sync.relative.now': 'ahora mismo',
   'sync.relative.minutes': 'hace {{count}} min',
   'sync.relative.hours': 'hace {{count}} h',
@@ -82,11 +97,8 @@ const dictionary: Record<string, string> = {
   'sync.scope.catalog': 'Catálogo',
   'sync.scope.dictionary': 'Diccionario',
   'sync.raw.title': 'Detalles técnicos',
-  'sync.raw.lastSync': 'Última sincronización',
-  'sync.raw.pending': 'Elementos pendientes',
   'sync.raw.realtime': 'Conexión en tiempo real',
   'sync.raw.lastError': 'Último error',
-  'sync.raw.never': 'Nunca',
   'sync.raw.none': 'Ninguno',
   'settings.sync.drive.title': 'Google Drive',
   'settings.sync.drive.description': 'Copia de seguridad en la nube.',
@@ -133,15 +145,111 @@ describe('SyncView simplification', () => {
       dictionary: false,
     };
     syncMetadataMock.mockResolvedValue(undefined);
+    flushThenCatchUpMock.mockResolvedValue(undefined);
+    localStorage.clear();
+    resetDiscardedCountsForTest();
+    resetClockOffsetForTest();
   });
 
-  it('shows one up-to-date status line with the relative time', () => {
+  it('shows one up-to-date status line', () => {
     renderView();
 
     const status = screen.getByTestId('sync-status');
-    expect(status).toHaveTextContent('Todo al día · ahora mismo');
+    expect(status).toHaveTextContent('Todo al día');
     expect(status).toHaveAttribute('aria-live', 'polite');
     expect(status).toHaveAttribute('role', 'status');
+  });
+
+  it('says when the last download from the server finished, relative to now', () => {
+    renderView({
+      health: {
+        lastSyncAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+        pendingCount: 0,
+        lastError: null,
+        realtimeStatus: 'connected',
+      },
+    });
+
+    expect(screen.getByTestId('sync-last-synced')).toHaveTextContent('hace 5 min');
+    expect(screen.getByText('Última sincronización')).toBeInTheDocument();
+  });
+
+  it('says never when this account has not completed a download', () => {
+    renderView({
+      health: { lastSyncAt: null, pendingCount: 0, lastError: null, realtimeStatus: 'connected' },
+    });
+
+    expect(screen.getByTestId('sync-last-synced')).toHaveTextContent('Nunca');
+  });
+
+  it('shows the real count of changes waiting to be sent', () => {
+    renderView({
+      health: { lastSyncAt: null, pendingCount: 3, lastError: null, realtimeStatus: 'connected' },
+    });
+    expect(screen.getByTestId('sync-pending')).toHaveTextContent('3 cambios');
+  });
+
+  it('uses the singular for one waiting change', () => {
+    renderView({
+      health: { lastSyncAt: null, pendingCount: 1, lastError: null, realtimeStatus: 'connected' },
+    });
+    expect(screen.getByTestId('sync-pending')).toHaveTextContent('1 cambio');
+    expect(screen.getByTestId('sync-pending')).not.toHaveTextContent('cambios');
+  });
+
+  it('hides the discarded line while nothing has been discarded', () => {
+    renderView();
+    expect(screen.queryByTestId('sync-discarded')).not.toBeInTheDocument();
+  });
+
+  it('says how many of this account’s changes were discarded', () => {
+    recordDiscarded('user-1234', 2);
+    renderView();
+    expect(screen.getByTestId('sync-discarded')).toHaveTextContent(
+      '2 cambios no se pudieron enviar y se descartaron',
+    );
+  });
+
+  it('uses the singular for one discarded change', () => {
+    recordDiscarded('user-1234', 1);
+    renderView();
+    expect(screen.getByTestId('sync-discarded')).toHaveTextContent(
+      '1 cambio no se pudo enviar y se descartó',
+    );
+  });
+
+  it('does not show another account’s discarded changes', () => {
+    recordDiscarded('someone-else', 5);
+    renderView();
+    expect(screen.queryByTestId('sync-discarded')).not.toBeInTheDocument();
+  });
+
+  it('hides the clock warning while the offset is unknown', () => {
+    renderView();
+    expect(screen.queryByTestId('sync-clock-off')).not.toBeInTheDocument();
+  });
+
+  it('hides the clock warning within two minutes of the server', () => {
+    const server = Date.UTC(2026, 11, 5, 12, 0, 0);
+    recordServerDate(new Date(server).toUTCString(), server + 90_000);
+    renderView();
+    expect(screen.queryByTestId('sync-clock-off')).not.toBeInTheDocument();
+  });
+
+  it('warns with the minutes the device clock is off beyond two minutes', () => {
+    const server = Date.UTC(2026, 11, 5, 12, 0, 0);
+    recordServerDate(new Date(server).toUTCString(), server - 6 * 60_000);
+    renderView();
+    expect(screen.getByTestId('sync-clock-off')).toHaveTextContent(
+      'El reloj de tu dispositivo tiene un desfase de 6 min.',
+    );
+  });
+
+  it('manual sync also pushes and pulls, so the last-synced time is earned', async () => {
+    renderView();
+    await fireEvent.click(screen.getByRole('button', { name: 'Sincronizar ahora' }));
+    await waitFor(() => expect(flushThenCatchUpMock).toHaveBeenCalledTimes(1));
+    expect(syncHealthMock.refresh).toHaveBeenCalled();
   });
 
   it('shows the pending status line when items are waiting', () => {
@@ -219,6 +327,7 @@ describe('SyncView simplification', () => {
     renderView();
 
     expect(screen.getByTestId('sync-status')).toHaveTextContent('Sin sesión');
+    expect(screen.queryByTestId('sync-last-synced')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sincronizar ahora' })).toBeDisabled();
   });
 

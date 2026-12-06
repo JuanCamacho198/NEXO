@@ -440,7 +440,7 @@ class GoogleDriveStorageRemoteDataSource(
             code = errorCode,
             message = throwable.message ?: message,
             component = component,
-        )
+        ).apply { initCause(throwable) }
     }
 
     companion object {

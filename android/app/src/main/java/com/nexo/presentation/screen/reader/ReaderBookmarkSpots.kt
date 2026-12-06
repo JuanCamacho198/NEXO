@@ -23,19 +23,40 @@ data class ReadingSpot(
  * whole-book progression within [SAME_SPOT_PROGRESSION] stands in.
  */
 internal object BookmarkSpots {
+    /** A `pdfpage:` location whose page the parsers reject still names a PDF spot, just no page. */
+    private const val PDF_PAGE_PREFIX = "pdfpage:"
     private const val SAME_SPOT_PROGRESSION = 0.002
+
+    private val PDF_PAGE = Regex("""pdfpage:(\d+)""")
+    private val DESKTOP_PAGE = Regex("""page:(\d+)""")
 
     private val POSITION = Regex(""""position"\s*:\s*(\d+)""")
     private val TOTAL_PROGRESSION = Regex(""""totalProgression"\s*:\s*(-?[0-9.]+(?:[eE][-+]?\d+)?)""")
     private val HREF = Regex(""""href"\s*:\s*"((?:\\.|[^"\\])*)"""")
 
+    /**
+     * The 0-based PDF page a bookmark location names, or `null`: `pdfpage:N` is already 0-based,
+     * the desktop's old `page:N` is 1-based. Signs and numbers beyond 32-bit name no page, as on
+     * desktop (`bookmarkLocation.ts`, contract `bookmark-location.json`).
+     */
+    fun pdfPageIndexOf(cfiLocation: String): Int? {
+        PDF_PAGE.matchEntire(cfiLocation)?.let { return it.groupValues[1].toIntOrNull() }
+        return DESKTOP_PAGE
+            .matchEntire(cfiLocation)
+            ?.groupValues
+            ?.get(1)
+            ?.toIntOrNull()
+            ?.takeIf { it >= 1 }
+            ?.minus(1)
+    }
+
     fun spotOf(bookmark: Bookmark): ReadingSpot {
-        val stored = ReadingPosition.decode(bookmark.cfiLocation)
+        pdfPageIndexOf(bookmark.cfiLocation)?.let { return ReadingSpot(pdfPage = it) }
+        if (bookmark.cfiLocation.startsWith(PDF_PAGE_PREFIX)) return ReadingSpot()
         val storedHref =
-            when (stored) {
-                is ReadingPosition.PdfPage -> return ReadingSpot(pdfPage = stored.pageIndex)
+            when (val stored = ReadingPosition.decode(bookmark.cfiLocation)) {
                 is ReadingPosition.ReadiumHref -> stored.href
-                is ReadingPosition.EpubCfi, null -> null
+                is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, null -> null
             }
         val json = bookmark.locatorJson.orEmpty()
         val href =

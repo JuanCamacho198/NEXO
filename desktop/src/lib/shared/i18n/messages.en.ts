@@ -395,7 +395,15 @@ export const messagesEn = {
   'sync.status.failed': "Couldn't sync",
   'sync.status.pending': 'Something is waiting to upload',
   'sync.status.upToDate': 'All up to date',
-  'sync.status.upToDateAt': 'All up to date · {{when}}',
+  'sync.lastSynced.label': 'Last synced',
+  'sync.lastSynced.never': 'Never',
+  'sync.pending.label': 'Waiting to send',
+  'sync.pending.one': '{{count}} change',
+  'sync.pending.other': '{{count}} changes',
+  'sync.discarded.one': '{{count}} change could not be sent and was discarded',
+  'sync.discarded.other': '{{count}} changes could not be sent and were discarded',
+  'sync.clockOff':
+    'Your device clock is {{minutes}} min off; sync may keep the wrong version. Set the time automatically.',
   'sync.relative.now': 'just now',
   'sync.relative.minutes': '{{count}} min ago',
   'sync.relative.hours': '{{count}}h ago',
@@ -411,11 +419,8 @@ export const messagesEn = {
   'sync.scope.catalog': 'Catalog',
   'sync.scope.dictionary': 'Dictionary',
   'sync.raw.title': 'Technical details',
-  'sync.raw.lastSync': 'Last sync',
-  'sync.raw.pending': 'Items waiting',
   'sync.raw.realtime': 'Realtime',
   'sync.raw.lastError': 'Last error',
-  'sync.raw.never': 'Never',
   'sync.raw.none': 'None',
 
   // Data Tab
@@ -1510,6 +1515,13 @@ export const messagesEn = {
   'settings.selectionMenu.definition.languageHint':
     'The language the definition text is written in. Choosing the app language keeps the default.',
   'settings.selectionMenu.definition.languageApp': 'App language',
+  'settings.selectionMenu.marks.title': 'Mark dictionary words',
+  'settings.selectionMenu.marks.subtitle':
+    'Words saved in your dictionary are marked wherever they appear in the book you are reading.',
+  'settings.selectionMenu.marks.label': 'Mark dictionary words',
+  'settings.selectionMenu.marks.box': 'Box',
+  'settings.selectionMenu.marks.underline': 'Underline',
+  'settings.selectionMenu.marks.off': 'Off',
   // Where the next block goes: add a `settings.selectionMenu.<option>.*` group
   // here and a matching block in SettingsSelectionMenuTab.svelte.
 

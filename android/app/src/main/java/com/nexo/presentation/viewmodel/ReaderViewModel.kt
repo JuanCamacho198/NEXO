@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.data.session.DefinitionPreferences
+import com.nexo.data.session.DictionaryMarkPreferences
 import com.nexo.data.session.ReaderPreferences
 import com.nexo.data.session.TranslationPreferences
 import com.nexo.debug.DebugLog
@@ -14,6 +15,7 @@ import com.nexo.domain.definition.WordLanguage
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Bookmark
+import com.nexo.domain.model.DictionaryMarkStyle
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.model.SearchResult
@@ -30,6 +32,7 @@ import com.nexo.domain.translation.TranslationPolicy
 import com.nexo.domain.translation.TranslationSettings
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.presentation.screen.pdfjs.PdfJsSpike
+import com.nexo.presentation.screen.reader.BookmarkSpots
 import com.nexo.presentation.viewmodel.reader.AnnotationUiState
 import com.nexo.presentation.viewmodel.reader.ChromeUiState
 import com.nexo.presentation.viewmodel.reader.DeviceLocale
@@ -48,9 +51,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.readium.r2.shared.publication.Locator
 
@@ -121,6 +129,7 @@ class ReaderViewModel(
     private val definitionRepository: DefinitionRepository? = null,
     private val definitionPreferences: DefinitionPreferences? = null,
     private val bookNotFoundMessage: String,
+    private val dictionaryMarkPreferences: DictionaryMarkPreferences? = null,
 ) : AndroidViewModel(application) {
     /**
      * Sleep timer manager — timer slice owner (SDD reader-facade-split, slice 3).
@@ -200,6 +209,19 @@ class ReaderViewModel(
      * Only this manager holds the settings MutableStateFlow and mutating funs.
      */
     val settingsManager = ReaderSettingsManager(readerPreferences)
+
+    /** Saved dictionary words plus the chosen mark style; consumed by the EPUB and PDF readers. */
+    val dictionaryMarks: StateFlow<DictionaryMarks> =
+        run {
+            val words =
+                activeUser.userId.flatMapLatest { userId ->
+                    val repository = dictionaryRepository
+                    if (userId == null || repository == null) flowOf(emptyList()) else repository.observeAll(userId)
+                }
+            val style = dictionaryMarkPreferences?.observe() ?: flowOf(DictionaryMarkStyle.OFF)
+            combine(style, words, ::buildDictionaryMarks)
+                .stateIn(viewModelScope, SharingStarted.Eagerly, DictionaryMarks.Empty)
+        }
 
     // ── Cluster A state holder ────────────────────────────────────────
 
@@ -850,13 +872,11 @@ class ReaderViewModel(
      */
     fun onBookmarkSelected(bookmark: Bookmark) {
         val location = bookmark.cfiLocation
-        when (val position = ReadingPosition.decode(location)) {
-            is ReadingPosition.PdfPage -> {
-                lifecycleHolder.goToPdfPage(position.pageIndex)
-                return
-            }
-            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> Unit
+        BookmarkSpots.pdfPageIndexOf(location)?.let {
+            lifecycleHolder.goToPdfPage(it)
+            return
         }
+        if (location.startsWith("pdfpage:")) return
         val locator = bookmark.locatorJson?.let { CfiMigrator.jsonToLocator(it) }
         if (locator != null) {
             viewModelScope.launch(mainDispatcher) { _navigateToLocator.emit(locator) }
@@ -951,6 +971,7 @@ class ReaderViewModelFactory(
                 definitionRepository = definitionRepository,
                 definitionPreferences = definitionPreferences,
                 bookNotFoundMessage = bookNotFoundMessage,
+                dictionaryMarkPreferences = DictionaryMarkPreferences(application),
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

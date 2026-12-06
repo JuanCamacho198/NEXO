@@ -106,6 +106,15 @@ export interface SupabaseBookState {
   highlights: SupabaseHighlightRow[];
 }
 
+export interface SupabaseChangesSince {
+  progress: SupabaseProgressRow[];
+  bookmarks: SupabaseBookmarkRow[];
+  highlights: RemoteHighlightRow[];
+  sessions: RemoteReadingSessionRow[];
+}
+
+const CHANGES_PAGE_SIZE = 1000;
+
 export class SupabaseProgressSync {
   private supabase: SupabaseClient;
   private userId: string;
@@ -118,9 +127,68 @@ export class SupabaseProgressSync {
   private highlightsChannel: import('@supabase/supabase-js').RealtimeChannel | null = null;
   private readingSessionsChannel: import('@supabase/supabase-js').RealtimeChannel | null = null;
 
+  private channelRecoveredListener: (() => void) | null = null;
+
   constructor(userId: string) {
     this.supabase = getSessionClient();
     this.userId = userId;
+  }
+
+  /** Called when a realtime channel is subscribed again after an error or timeout. */
+  onChannelRecovered(listener: (() => void) | null): void {
+    this.channelRecoveredListener = listener;
+  }
+
+  private subscribeTracked(channel: import('@supabase/supabase-js').RealtimeChannel): void {
+    let interrupted = false;
+    channel.subscribe((status: string) => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        interrupted = true;
+      } else if (status === 'SUBSCRIBED' && interrupted) {
+        interrupted = false;
+        this.channelRecoveredListener?.();
+      }
+    });
+  }
+
+  /**
+   * Rows of every synced table changed after `since`, soft-deleted rows
+   * included. Returns null when gated, so the caller keeps its pull marker.
+   */
+  async fetchChangesSince(since: string): Promise<SupabaseChangesSince | null> {
+    if (this.isGated()) return null;
+    const [progress, bookmarks, highlights, sessions] = await Promise.all([
+      this.fetchRowsChangedSince('reading_progress', since),
+      this.fetchRowsChangedSince('bookmarks', since),
+      this.fetchRowsChangedSince('highlights', since),
+      this.fetchRowsChangedSince('reading_sessions', since),
+    ]);
+    return {
+      progress: progress.map((row) => this.mapRow(row)),
+      bookmarks: bookmarks.map((row) => this.mapBookmarkRow(row)),
+      highlights: highlights.map((row) => this.mapHighlightPullRow(row)),
+      sessions: sessions.map((row) => this.mapReadingSessionRow(row)),
+    };
+  }
+
+  private async fetchRowsChangedSince(
+    table: string,
+    since: string,
+  ): Promise<Record<string, unknown>[]> {
+    const rows: Record<string, unknown>[] = [];
+    for (let from = 0; ; from += CHANGES_PAGE_SIZE) {
+      const { data, error } = await this.supabase
+        .from(table)
+        .select('*')
+        .eq('user_id', this.userId)
+        .gt('updated_at', since)
+        .order('updated_at', { ascending: true })
+        .range(from, from + CHANGES_PAGE_SIZE - 1);
+      if (error) throw error;
+      const page = (data ?? []) as Record<string, unknown>[];
+      rows.push(...page);
+      if (page.length < CHANGES_PAGE_SIZE) return rows;
+    }
   }
 
   /**
@@ -245,7 +313,7 @@ export class SupabaseProgressSync {
       },
     );
 
-    channel.subscribe();
+    this.subscribeTracked(channel);
     this.unsubscribeRealtime = () => {
       try {
         channel.unsubscribe();
@@ -298,9 +366,13 @@ export class SupabaseProgressSync {
   // ─── Bookmarks ────────────────────────────────────────────────
 
   /**
-   * Upsert a single bookmark row.
-   * ON CONFLICT(user_id, book_id, COALESCE(cfi_location,'')) DO UPDATE
-   * but only for rows WHERE deleted_at IS NULL.
+   * Upsert a single bookmark row, ON CONFLICT(id) like highlights.
+   *
+   * The arbiter must be `id`: the only other unique index,
+   * `idx_bm_active (user_id, book_id, coalesce(cfi_location, '')) WHERE
+   * deleted_at IS NULL`, is partial and on an expression, so Postgres cannot
+   * infer it from `user_id, book_id, cfi_location` and rejects every such
+   * upsert (42P10).
    */
   async upsertBookmark(bookmark: SupabaseBookmarkRow): Promise<void> {
     if (this.isGated()) return;
@@ -316,7 +388,7 @@ export class SupabaseProgressSync {
     };
 
     const { error } = await this.supabase.from('bookmarks').upsert(payload, {
-      onConflict: 'user_id, book_id, cfi_location',
+      onConflict: 'id',
       ignoreDuplicates: false,
     });
 
@@ -370,7 +442,7 @@ export class SupabaseProgressSync {
       },
     );
 
-    channel.subscribe();
+    this.subscribeTracked(channel);
     this.unsubscribeBookmarksRealtime = () => {
       try {
         channel.unsubscribe();
@@ -603,7 +675,7 @@ export class SupabaseProgressSync {
       handleChange,
     );
 
-    channel.subscribe();
+    this.subscribeTracked(channel);
     this.unsubscribeReadingSessionsRealtime = () => {
       try {
         channel.unsubscribe();
@@ -672,7 +744,7 @@ export class SupabaseProgressSync {
       },
     );
 
-    channel.subscribe();
+    this.subscribeTracked(channel);
     this.unsubscribeHighlightsRealtime = () => {
       try {
         channel.unsubscribe();
@@ -784,7 +856,7 @@ export class SupabaseProgressSync {
           updated_at: b.updatedAt,
         })),
         {
-          onConflict: 'user_id, book_id, cfi_location',
+          onConflict: 'id',
           ignoreDuplicates: false,
         },
       );
@@ -874,6 +946,7 @@ export class SupabaseProgressSync {
    * `client.channels` and avoid orphaned subscriptions.
    */
   destroy(): void {
+    this.channelRecoveredListener = null;
     try {
       this.unsubscribeRealtime?.();
     } catch {

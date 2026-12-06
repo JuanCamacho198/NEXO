@@ -10,11 +10,18 @@ const syncKeys = [
   'sync.status.failed',
   'sync.status.pending',
   'sync.status.upToDate',
-  'sync.status.upToDateAt',
   'sync.relative.now',
   'sync.relative.minutes',
   'sync.relative.hours',
   'sync.relative.days',
+  'sync.lastSynced.label',
+  'sync.lastSynced.never',
+  'sync.pending.label',
+  'sync.pending.one',
+  'sync.pending.other',
+  'sync.discarded.one',
+  'sync.discarded.other',
+  'sync.clockOff',
   'sync.advanced.title',
   'sync.scope.title',
   'sync.scope.hint',
@@ -26,11 +33,8 @@ const syncKeys = [
   'sync.scope.catalog',
   'sync.scope.dictionary',
   'sync.raw.title',
-  'sync.raw.lastSync',
-  'sync.raw.pending',
   'sync.raw.realtime',
   'sync.raw.lastError',
-  'sync.raw.never',
   'sync.raw.none',
 ] as const;
 
@@ -43,9 +47,11 @@ describe('sync simplification i18n keys', () => {
     }
   });
 
-  it('keeps the interpolation placeholder the status line relies on', () => {
-    expect(messagesEn['sync.status.upToDateAt']).toContain('{{when}}');
-    expect(messagesEs['sync.status.upToDateAt']).toContain('{{when}}');
+  it('keeps the interpolation placeholders the status lines rely on', () => {
+    expect(messagesEn['sync.pending.other']).toContain('{{count}}');
+    expect(messagesEs['sync.pending.other']).toContain('{{count}}');
+    expect(messagesEn['sync.clockOff']).toContain('{{minutes}}');
+    expect(messagesEs['sync.clockOff']).toContain('{{minutes}}');
     expect(messagesEn['sync.relative.minutes']).toContain('{{count}}');
     expect(messagesEs['sync.relative.minutes']).toContain('{{count}}');
   });

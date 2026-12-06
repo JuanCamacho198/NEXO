@@ -19,6 +19,7 @@
  *   listReady() → for each row (FIFO):
  *     call handler(entityType, entityId, payloadJson)
  *     on success → delete row
+ *     on OutboxDeferError → keep this row and the rest untouched, stop the loop
  *     on failure → surface typed auth errors to the banner, then markFailed
  *                  (exponential backoff); auth-class failures (PostgrestError
  *                  400/401, SyncError AUTH_REQUIRED/AUTH_EXPIRED) ALSO arm the
@@ -34,7 +35,8 @@
  * so SupabaseProgressSync or any future sync target can register without
  * coupling this service to Supabase.
  */
-import { SyncOutboxDao, isAuthClassError } from './SyncOutboxDao';
+import { SyncOutboxDao, describeOutboxError, isAuthClassError } from './SyncOutboxDao';
+import { OutboxDeferError } from './OutboxDeferError';
 import { recheckLiveSession } from '$lib/services/supabase';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import {
@@ -48,6 +50,7 @@ import { metricsStore } from '$lib/shared/logger/MetricsStore';
 import { METRIC_NAMES } from '$lib/shared/logger/metricTypes';
 import { bucketDepth, bucketDurationMs } from '$lib/shared/logger/metricBuckets';
 import { logger } from '$lib/shared/logger/Logger';
+import { recordDiscarded } from '$lib/shared/stores/discardedChanges.svelte';
 
 /** Max breaker pause in seconds (D4): pause = min(300, 60·2^(streak−1)). */
 const BREAKER_MAX_PAUSE_SECONDS = 300;
@@ -237,6 +240,7 @@ export class SyncOutboxService {
         });
       }
 
+      let deferred = false;
       for (const item of items) {
         const isBook = item.entityType === 'BOOK';
         try {
@@ -244,6 +248,12 @@ export class SyncOutboxService {
           await this.dao.delete(item.id);
           if (isBook && item.entityId) recordCatalogSyncSuccess(item.entityId);
         } catch (err) {
+          // The session dropped mid-flush: the row stays as it was (no delete,
+          // no retry counted), and so does every row after it.
+          if (err instanceof OutboxDeferError) {
+            deferred = true;
+            break;
+          }
           hadAnyFailure = true;
           // BOOK rows feed the background catalog status line (aggregated, not
           // a per-cycle toast); the retry/backoff/breaker behaviour below is
@@ -258,8 +268,7 @@ export class SyncOutboxService {
           // SR-3: typed AUTH_REQUIRED/AUTH_EXPIRED must surface to the banner,
           // never be console.error-only. Non-auth failures are left untouched.
           reportAuthError(err);
-          const msg = err instanceof Error ? err.message : String(err);
-          await this.dao.markFailed(item.id, msg);
+          await this.dao.markFailed(item.id, describeOutboxError(err));
 
           // D4/SR-2.1: auth-class failures (RLS-400/401, AUTH_REQUIRED/EXPIRED)
           // arm the breaker. Rows are NEVER dropped — the failing row keeps its
@@ -277,14 +286,22 @@ export class SyncOutboxService {
       // the breaker so the next auth problem starts backoff from 60s again.
       // Non-auth failures keep per-row backoff and leave the breaker untouched
       // (R2) — they only prevent the "fully successful" reset.
-      if (!hadAnyFailure) this.resetAuthBreaker();
+      if (!hadAnyFailure && !deferred) this.resetAuthBreaker();
 
-      // Prune stale failed items once per flush cycle
+      // Prune stale failed items once per flush cycle. Each drop is a lost
+      // change: log it with its type and count it against its account.
       try {
-        const pruned = await this.dao.prune();
-        if (pruned > 0) {
-          logger.debug('SyncOutbox: pruned stale failed items', { pruned }, 'sync');
+        const discarded = await this.dao.prune();
+        const perUser = new Map<string, number>();
+        for (const row of discarded) {
+          logger.warn(
+            'SyncOutbox: discarded a change that could not be sent',
+            { entityType: row.entityType },
+            'sync',
+          );
+          if (row.userId) perUser.set(row.userId, (perUser.get(row.userId) ?? 0) + 1);
         }
+        for (const [owner, howMany] of perUser) recordDiscarded(owner, howMany);
       } catch {
         // Prune is best-effort
       }

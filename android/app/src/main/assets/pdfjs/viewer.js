@@ -650,6 +650,106 @@ eventBus.on('pagerendered', scheduleViewport);
 container.addEventListener('scroll', scheduleViewport, { passive: true });
 window.addEventListener('resize', scheduleViewport);
 
+// Saved dictionary words painted over each rendered page. The layer is a
+// sibling of the text layer, positioned in percent of the page so zoom and
+// re-render never drift it, and inert so selection, taps and highlights work.
+const MARK_LIMIT_PER_PAGE = 400;
+const MARK_LAYER_CLASS = 'nexoDictionaryMarks';
+const MARK_PILL_PAD_PX = 1;
+/** @type {NexoDictionaryMarks} */
+let dictionaryMarks = { style: 'OFF', words: [] };
+let dictionaryMarkRegex = null;
+
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\/-]/g, '\$&');
+}
+
+function buildMarkRegex(words) {
+  const unique = [...new Set(words.filter((w) => typeof w === 'string' && w.length > 0))];
+  if (unique.length === 0) return null;
+  unique.sort((a, b) => b.length - a.length);
+  const body = unique.map(escapeRegex).join('|');
+  return new RegExp('(?<![\\p{L}\\p{N}])(?:' + body + ')(?![\\p{L}\\p{N}])', 'giu');
+}
+
+function clearMarkLayer(pageEl) {
+  pageEl.querySelectorAll('.' + MARK_LAYER_CLASS).forEach((el) => el.remove());
+}
+
+function markStyleCss(style) {
+  return style === 'UNDERLINE'
+    ? 'border-bottom:2px dotted rgba(224,168,74,0.9);'
+    : 'background:rgba(224,168,74,0.18);border:1px solid rgba(224,168,74,0.75);border-radius:4px;box-sizing:border-box;';
+}
+
+function paintMarks(pageEl) {
+  clearMarkLayer(pageEl);
+  const textLayer = pageEl.querySelector('.textLayer');
+  const active = dictionaryMarks.style === 'BOX' || dictionaryMarks.style === 'UNDERLINE';
+  if (!active || !dictionaryMarkRegex || !textLayer) return;
+  const width = pageEl.clientWidth;
+  const height = pageEl.clientHeight;
+  if (!width || !height) return;
+  const origin = pageEl.getBoundingClientRect();
+  const left0 = origin.left + pageEl.clientLeft;
+  const top0 = origin.top + pageEl.clientTop;
+  const layer = document.createElement('div');
+  layer.className = MARK_LAYER_CLASS;
+  layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;';
+  const css = markStyleCss(dictionaryMarks.style);
+  const pad = dictionaryMarks.style === 'BOX' ? MARK_PILL_PAD_PX : 0;
+  const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
+  let count = 0;
+  for (let node = walker.nextNode(); node && count < MARK_LIMIT_PER_PAGE; node = walker.nextNode()) {
+    const text = node.nodeValue;
+    if (!text) continue;
+    dictionaryMarkRegex.lastIndex = 0;
+    let match;
+    while (count < MARK_LIMIT_PER_PAGE && (match = dictionaryMarkRegex.exec(text)) !== null) {
+      if (match[0].length === 0) {
+        dictionaryMarkRegex.lastIndex++;
+        continue;
+      }
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      for (const r of range.getClientRects()) {
+        if (r.width <= 0 || r.height <= 0 || count >= MARK_LIMIT_PER_PAGE) continue;
+        const mark = document.createElement('div');
+        const x = r.left - left0 - pad;
+        const y = r.top - top0;
+        mark.style.cssText =
+          'position:absolute;pointer-events:none;' +
+          css +
+          'left:' + (x / width) * 100 + '%;top:' + (y / height) * 100 + '%;' +
+          'width:' + ((r.width + 2 * pad) / width) * 100 + '%;height:' + (r.height / height) * 100 + '%;';
+        layer.appendChild(mark);
+        count++;
+      }
+    }
+  }
+  if (count > 0) pageEl.appendChild(layer);
+}
+
+function paintAllMarks() {
+  document.querySelectorAll('.page').forEach((pageEl) => {
+    if (pageEl.querySelector('.textLayer')) paintMarks(pageEl);
+  });
+}
+
+eventBus.on('textlayerrendered', (event) => {
+  const pageEl = document.querySelector('.page[data-page-number="' + event.pageNumber + '"]');
+  if (pageEl) paintMarks(pageEl);
+});
+
+window.nexoSetDictionaryMarks = (input) => {
+  const words = input && Array.isArray(input.words) ? input.words : [];
+  const style = input && (input.style === 'BOX' || input.style === 'UNDERLINE') ? input.style : 'OFF';
+  dictionaryMarks = { style, words };
+  dictionaryMarkRegex = buildMarkRegex(words);
+  paintAllMarks();
+};
+
 window.nexoGoToPage = (n) => {
   const page = Math.trunc(Number(n));
   if (!viewer.pagesCount || !(page >= 1 && page <= viewer.pagesCount)) return;

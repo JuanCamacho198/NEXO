@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CSS_PX_PER_PDF_POINT,
   decodeRectJson,
   encodeRectJson,
   RECT_JSON_VERSION,
+  storedRectToViewport,
+  viewportRectToStored,
   type HighlightRect,
 } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
 
@@ -96,5 +99,49 @@ describe('decodeRectJson', () => {
       { left: 1, top: 2, width: 3, height: 4 },
       { left: 7, top: 8, width: 9, height: 10 },
     ]);
+  });
+});
+
+describe('desktop page px <-> stored contract units', () => {
+  it('stores 96/72 CSS px per PDF point, like Android', () => {
+    expect(CSS_PX_PER_PDF_POINT).toBe(96 / 72);
+  });
+
+  it('saves a selection measured at zoom 1.5 in contract CSS px', () => {
+    // A word at (72pt, 36pt), 48pt x 12pt, measured on the page rendered at 1.5.
+    const measured: HighlightRect = { left: 108, top: 54, width: 72, height: 18 };
+
+    const stored = viewportRectToStored(measured, 1.5);
+
+    expect(stored).toEqual({ left: 96, top: 48, width: 64, height: 16 });
+    expect(JSON.parse(encodeRectJson([stored])!)).toEqual({
+      v: 1,
+      rects: [{ left: 96, top: 48, width: 64, height: 16 }],
+    });
+  });
+
+  it('draws a stored Android rect at its PDF point position at scales 1 and 1.5', () => {
+    const android: HighlightRect = { left: 96, top: 48, width: 64, height: 16 };
+
+    expect(storedRectToViewport(android, 1)).toEqual({ left: 72, top: 36, width: 48, height: 12 });
+    expect(storedRectToViewport(android, 1.5)).toEqual({
+      left: 108,
+      top: 54,
+      width: 72,
+      height: 18,
+    });
+  });
+
+  it('round-trips a selection through storage at the current zoom', () => {
+    const measured: HighlightRect = { left: 31.7, top: 412.25, width: 180.4, height: 13.6 };
+    const scale = 1.3;
+
+    const decoded = decodeRectJson(encodeRectJson([viewportRectToStored(measured, scale)]))!;
+    const drawn = storedRectToViewport(decoded[0], scale);
+
+    expect(drawn.left).toBeCloseTo(measured.left, 1);
+    expect(drawn.top).toBeCloseTo(measured.top, 1);
+    expect(drawn.width).toBeCloseTo(measured.width, 1);
+    expect(drawn.height).toBeCloseTo(measured.height, 1);
   });
 });

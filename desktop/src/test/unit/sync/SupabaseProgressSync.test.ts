@@ -113,6 +113,28 @@ describe('SupabaseProgressSync — live-session gate', () => {
     expect(currentClient.chain.upsert).toHaveBeenCalledTimes(1);
   });
 
+  it('upsertBookmark resolves conflicts on id: the only index (user_id, book_id, cfi_location) could match is partial and on an expression', async () => {
+    mockHasLiveSession.mockReturnValue(true);
+    mockAuthUserId.mockReturnValue('u1');
+
+    await makeSync().upsertBookmark({
+      id: 'bm-1',
+      userId: 'u1',
+      bookId: 'book-1',
+      cfiLocation: 'pdfpage:10',
+      titleSnippet: null,
+      locatorJson: null,
+      deletedAt: null,
+      updatedAt: '2026-11-30T13:13:17.073Z',
+    });
+
+    expect(currentClient.client.from).toHaveBeenCalledWith('bookmarks');
+    expect(currentClient.chain.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'bm-1', cfi_location: 'pdfpage:10' }),
+      expect.objectContaining({ onConflict: 'id' }),
+    );
+  });
+
   it('fetchProgress returns [] when gated (no request)', async () => {
     mockHasLiveSession.mockReturnValue(false);
 

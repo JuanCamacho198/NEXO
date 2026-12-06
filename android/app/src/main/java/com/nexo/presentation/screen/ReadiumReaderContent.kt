@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import com.nexo.debug.DebugLog
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.presentation.screen.readium.FragmentHostView
+import com.nexo.presentation.screen.readium.rememberDictionaryMarksBridge
 import com.nexo.presentation.screen.readium.rememberFragmentHost
 import com.nexo.presentation.screen.readium.rememberSelectionBridge
 import com.nexo.presentation.screen.readium.rememberTapZonesBridge
@@ -113,6 +115,12 @@ fun ReadiumReaderContent(
         readingOrder = hostState.readingOrder,
         viewModel = viewModel,
         lastTouchAt = hostState.lastTouchAt,
+    )
+
+    val dictionaryMarks by viewModel.dictionaryMarks.collectAsState()
+    rememberDictionaryMarksBridge(
+        navigatorFragment = hostState.navigatorFragment.value,
+        marks = dictionaryMarks,
     )
 
     // ── Tap zones (lateral navigation + center chrome toggle) ─────

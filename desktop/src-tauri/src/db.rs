@@ -150,6 +150,16 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
         eprintln!("backfill_book_language failed: {}", err);
     }
 
+    // Same contract as the backfill above: idempotent, logged, never fatal.
+    match crate::commands::outbox::adopt_ownerless_outbox_rows(&connection) {
+        Ok(result) if result.adopted > 0 || result.left > 0 => eprintln!(
+            "sync_outbox: adopted {} ownerless row(s) from their payload userId; {} left with no derivable owner",
+            result.adopted, result.left
+        ),
+        Ok(_) => {}
+        Err(err) => eprintln!("adopt_ownerless_outbox_rows failed: {}", err),
+    }
+
     Ok(connection)
 }
 

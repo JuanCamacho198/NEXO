@@ -163,6 +163,18 @@ class DriveReconcilerTest {
         }
 
     @Test
+    fun `a second run over a supplied listing copies nothing once canonical exists`() =
+        runTest {
+            val drive = FakeDrive(listOf("gutendex-2701.epub" to bytes(1, 2, 3)))
+            DriveReconciler.reconcile(drive, prefix, listOf(book), drive.list(prefix))
+
+            val second = DriveReconciler.reconcile(drive, prefix, listOf(book), drive.list(prefix))
+
+            assertTrue(second.copied.isEmpty())
+            assertEquals(2, drive.objects.size)
+        }
+
+    @Test
     fun `reconcile reports a verification failure and preserves the source`() =
         runTest {
             val drive = FakeDrive(listOf("gutendex-2701.epub" to bytes(1, 2, 3)))

@@ -31,6 +31,7 @@
   import { resolveFitScalePercent, type FitMode } from '$lib/features/reader/chrome/fitZoom';
   import { logger } from '$lib/shared/logger/Logger';
   import PdfSelectionOverlay from './PdfSelectionOverlay.svelte';
+  import PdfDictionaryMarks from './PdfDictionaryMarks.svelte';
   import PdfLoadingOverlay from './PdfLoadingOverlay.svelte';
   import PageBookmarkRibbon from '../chrome/PageBookmarkRibbon.svelte';
   import type { TocEntry } from '../chrome/ReaderTocPanel.svelte';
@@ -126,6 +127,11 @@
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let textLayer: HTMLDivElement | undefined = $state();
+  let dictionaryMarksTick = $state(0);
+  let dictionaryMarksCounter = 0;
+  const bumpDictionaryMarks = (): void => {
+    dictionaryMarksTick = ++dictionaryMarksCounter;
+  };
   let viewerRoot: HTMLDivElement | undefined = $state();
   let canvasContainer: HTMLDivElement | undefined = $state();
   let currentPage = $state(1);
@@ -135,6 +141,9 @@
   let scale = $state(DEFAULT_PDF_SCALE);
   let navigationError = $state<string | null>(null);
   let isViewerFocused = $state(false);
+  // True from the first render until the reader moves: only then may a late
+  // `initialPage` (the phone's page, fetched while the PDF loads) still apply.
+  let awaitingFirstMove = $state(false);
 
   const docState = createPdfDocumentState({
     getFilePath: () => filePath,
@@ -156,6 +165,7 @@
     getTotalPages: () => docState.totalPages,
     getShowToc: () => tocOpen,
     getIsFullscreen: () => isFullscreen,
+    onTextLayerRendered: bumpDictionaryMarks,
   });
   // svelte-ignore state_referenced_locally
   const selectionState = createPdfSelectionState({
@@ -238,6 +248,7 @@
     await renderState.cancelActiveRenderTask();
     outlineState.clearOutlineCache();
     navigationError = null;
+    awaitingFirstMove = false;
     scale = DEFAULT_PDF_SCALE;
     const result = await docState.loadPdf();
     if (result.error) {
@@ -259,6 +270,7 @@
     )
       return;
     currentPage = targetPage;
+    awaitingFirstMove = true;
     requestAnimationFrame(view.restore);
     onPageChange?.(targetPage, result.totalPages);
     lastPercent = readProgressPercent(targetPage, result.totalPages);
@@ -273,6 +285,7 @@
     options?: { flash?: boolean },
   ): Promise<boolean> => {
     if (!docState.pdfDoc || !isPageWithinBounds(targetPage, docState.totalPages)) return false;
+    awaitingFirstMove = false;
     selectionState.hideToolbar();
     navigationError = null;
     const navRequestId = renderState.bumpNavigationId();
@@ -360,6 +373,7 @@
         if (!viewport || renderState.isStaleNavigation(navRequestId)) return;
         renderState.textLayerInstance.update({ viewport });
         for (const span of textLayer.querySelectorAll('span')) span.style.pointerEvents = 'auto';
+        bumpDictionaryMarks();
         if (!renderState.isStaleNavigation(navRequestId))
           restoreScrollAnchor(anchor, canvasContainer ?? null);
         viewMemory.touch();
@@ -419,6 +433,10 @@
       renderState.cleanup();
       document.removeEventListener('selectionchange', handleSelectionChange);
     };
+  });
+  $effect(() => {
+    const wanted = Math.max(1, initialPage || 1);
+    if (awaitingFirstMove && wanted !== currentPage) void navigateToPage(wanted);
   });
   $effect(() => {
     if (filePath && filePath !== docState.lastLoadedFilePath) {
@@ -516,6 +534,7 @@
             <PageBookmarkRibbon visible={pageBookmarked} label={bookmarkLabel} />
           </div>
           <canvas bind:this={canvas} style="filter: {visualFilterStyle};"></canvas>
+          <PdfDictionaryMarks {textLayer} renderTick={dictionaryMarksTick} />
           <PdfSelectionOverlay
             {persistedHighlights}
             {currentPage}

@@ -7,6 +7,12 @@
   import { authState } from '$lib/shared/stores/AuthState.svelte';
   import { SyncService } from '$lib/shared/services/SyncService';
   import { syncHealthState } from '$lib/shared/stores/SyncHealthState.svelte';
+  import { discardedCount } from '$lib/shared/stores/discardedChanges.svelte';
+  import {
+    clockOffsetMinutes,
+    clockOffsetMs,
+    isClockOff,
+  } from '$lib/shared/stores/clockOffset.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import DriveSection from './DriveSection.svelte';
 
@@ -14,7 +20,6 @@
   let { t }: Props = $props();
 
   let isSyncing = $state(false);
-  let manualSyncAt = $state<string | null>(null);
   let syncError = $state<string | null>(null);
 
   const health = $derived(syncHealthState.health);
@@ -49,16 +54,10 @@
     return t('sync.relative.days', { count: days });
   }
 
-  // The freshest success timestamp, whether it came from the polled health
-  // snapshot or from a manual run the user just triggered.
-  const lastSyncAt = $derived.by(() => {
-    const fromHealth = health?.lastSyncAt ?? null;
-    if (!fromHealth) return manualSyncAt;
-    if (!manualSyncAt) return fromHealth;
-    return new Date(fromHealth).getTime() >= new Date(manualSyncAt).getTime()
-      ? fromHealth
-      : manualSyncAt;
-  });
+  const lastSyncAt = $derived(health?.lastSyncAt ?? null);
+  const pendingCount = $derived(health?.pendingCount ?? 0);
+  const discarded = $derived(discardedCount(authState.userId));
+  const clockOffset = $derived(clockOffsetMs());
 
   const rawError = $derived(syncError ?? health?.lastError ?? null);
   const hasError = $derived(rawError !== null);
@@ -70,7 +69,7 @@
         ? 'signedOut'
         : hasError
           ? 'error'
-          : (health?.pendingCount ?? 0) > 0
+          : pendingCount > 0
             ? 'pending'
             : 'upToDate',
   );
@@ -80,9 +79,7 @@
     if (statusKind === 'signedOut') return t('settings.sync.signedOut');
     if (statusKind === 'error') return t('sync.status.failed');
     if (statusKind === 'pending') return t('sync.status.pending');
-    return lastSyncAt
-      ? t('sync.status.upToDateAt', { when: formatRelative(lastSyncAt) })
-      : t('sync.status.upToDate');
+    return t('sync.status.upToDate');
   });
 
   const statusClass = $derived(
@@ -104,7 +101,7 @@
     syncError = null;
     try {
       await SyncService.syncMetadata();
-      manualSyncAt = new Date().toISOString();
+      await SyncService.flushThenCatchUp();
       await syncHealthState.refresh();
     } catch (e) {
       syncError = e instanceof Error ? e.message : t('errors.commandFailure');
@@ -183,7 +180,36 @@
         {/if}
       </div>
     </div>
-    {#if !authState.isAuthenticated}
+    {#if authState.isAuthenticated}
+      <dl class="grid grid-cols-1 gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
+        <div class="flex items-baseline justify-between gap-3">
+          <dt class="text-(--color-text-muted)">{t('sync.lastSynced.label')}</dt>
+          <dd class="text-(--color-primary)" data-testid="sync-last-synced">
+            {lastSyncAt ? formatRelative(lastSyncAt) : t('sync.lastSynced.never')}
+          </dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-3">
+          <dt class="text-(--color-text-muted)">{t('sync.pending.label')}</dt>
+          <dd class="tabular-nums text-(--color-primary)" data-testid="sync-pending">
+            {t(pendingCount === 1 ? 'sync.pending.one' : 'sync.pending.other', {
+              count: pendingCount,
+            })}
+          </dd>
+        </div>
+      </dl>
+      {#if discarded > 0}
+        <p class="text-xs text-(--color-warning)" data-testid="sync-discarded">
+          {t(discarded === 1 ? 'sync.discarded.one' : 'sync.discarded.other', {
+            count: discarded,
+          })}
+        </p>
+      {/if}
+      {#if clockOffset !== null && isClockOff(clockOffset)}
+        <p class="text-xs text-(--color-warning)" data-testid="sync-clock-off">
+          {t('sync.clockOff', { minutes: clockOffsetMinutes(clockOffset) })}
+        </p>
+      {/if}
+    {:else}
       <p class="text-xs text-(--color-warning)">{t('settings.authDescription')}</p>
     {/if}
   </div>
@@ -240,14 +266,6 @@
       <div>
         <h3 class="text-sm font-semibold text-(--color-primary)">{t('sync.raw.title')}</h3>
         <dl class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
-          <div class="flex items-baseline justify-between gap-3">
-            <dt class="text-(--color-text-muted)">{t('sync.raw.lastSync')}</dt>
-            <dd class="truncate text-(--color-primary)">{lastSyncAt ?? t('sync.raw.never')}</dd>
-          </div>
-          <div class="flex items-baseline justify-between gap-3">
-            <dt class="text-(--color-text-muted)">{t('sync.raw.pending')}</dt>
-            <dd class="tabular-nums text-(--color-primary)">{health?.pendingCount ?? 0}</dd>
-          </div>
           <div class="flex items-baseline justify-between gap-3">
             <dt class="text-(--color-text-muted)">{t('sync.raw.realtime')}</dt>
             <dd class="truncate text-(--color-primary)">{health?.realtimeStatus ?? '—'}</dd>

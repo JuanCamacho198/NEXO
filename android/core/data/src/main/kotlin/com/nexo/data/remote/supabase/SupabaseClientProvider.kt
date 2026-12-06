@@ -2,6 +2,7 @@ package com.nexo.data.remote.supabase
 
 import com.nexo.data.BuildConfig
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.annotations.SupabaseInternal
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
@@ -9,6 +10,7 @@ import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.serializer.KotlinXSerializer
 import io.github.jan.supabase.storage.Storage
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration.Companion.seconds
 import io.github.jan.supabase.auth.SessionManager as SupabaseAuthSessionManager
 
 /**
@@ -21,10 +23,15 @@ import io.github.jan.supabase.auth.SessionManager as SupabaseAuthSessionManager
  * @see [SupabaseDeviceDataSource] for direct DB access using this client.
  */
 object SupabaseClientProvider {
+    private val REQUEST_TIMEOUT = 30.seconds
+
     private var _client: SupabaseClient? = null
 
     @Volatile
     private var sessionManager: SupabaseAuthSessionManager? = null
+
+    /** Device-vs-server clock offset, measured from every response this client receives. */
+    val clockOffset: ClockOffsetTracker = ClockOffsetTracker()
 
     /**
      * Installs the session store supabase-kt persists tokens through.
@@ -63,6 +70,10 @@ object SupabaseClientProvider {
             supabaseUrl = url,
             supabaseKey = anonKey,
         ) {
+            // supabase-kt defaults to 10 s. A router that stalls IPv6 (AAAA) DNS
+            // lookups was measured adding ~11 s before the first byte, so every
+            // sign-in timed out on that network although the server answers in 0.3 s.
+            requestTimeout = REQUEST_TIMEOUT
             install(Auth) {
                 // Deep-link scheme/host that supabase-kt matches incoming auth
                 // intents against (OAuth callback, password reset, email
@@ -83,6 +94,10 @@ object SupabaseClientProvider {
             install(Postgrest)
             install(Realtime)
             install(Storage)
+            // `httpConfig` is marked internal in supabase-kt 3.5.0 but is the only hook
+            // onto the shared Ktor client; a signature change fails the build, not sync.
+            @OptIn(SupabaseInternal::class)
+            httpConfig { install(clockOffset.ktorPlugin()) }
             // Coerce `null` from the DB into each field's default instead of
             // throwing. Postgres columns are nullable while their Kotlin models
             // declare non-null types with defaults (e.g. reading_progress

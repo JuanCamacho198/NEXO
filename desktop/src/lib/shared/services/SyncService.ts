@@ -10,7 +10,6 @@ import { getSessionClient, hasLiveSession, recheckLiveSession } from '$lib/servi
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { GDriveProvider } from './storage/GDriveProvider';
-import { GoogleDriveStateSync } from './GoogleDriveStateSync';
 import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
 import { toHighlightRectJson, type HighlightRectJson } from '../sync/highlightRectPayload';
@@ -41,12 +40,9 @@ import {
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
 import { SyncOutboxService, defaultSyncOutboxSessionGate } from '../outbox/SyncOutboxService';
 import { SyncOutboxDao } from '../outbox/SyncOutboxDao';
+import { OutboxDeferError } from '../outbox/OutboxDeferError';
+import { readerSyncState, readLastPull } from '$lib/shared/stores/ReaderSyncState.svelte';
 import type { SyncHealth, RealtimeStatus } from '$lib/shared/types/book';
-import type {
-  ProgressStateJson,
-  HighlightStateJson,
-  BookmarkStateJson,
-} from './GoogleDriveStateSync';
 import type { TagDto } from '$lib/shared/types';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
@@ -162,18 +158,15 @@ export class SyncService {
       () => authState.userId,
     );
     this.outboxService.setHandler(async (entityType, entityId, operation, payloadJson) => {
-      // Gate (SR-1): never process a row without a live session. Silent skip —
-      // no throw (a throw would markFailed + backoff, feeding the retry loop)
-      // and no request with a dead JWT. The flush-level gate in
-      // SyncOutboxService makes this reachable only in a mid-flush race.
-      if (!hasLiveSession()) return;
+      // Gate (SR-1): never process a row without a live session, and never
+      // return normally for one: that reads as "sent" and deletes the row. The
+      // defer keeps the row untouched with no retry counted. The flush-level
+      // gate in SyncOutboxService makes this reachable only in a mid-flush race.
+      if (!hasLiveSession()) throw new OutboxDeferError('no live session');
       if (!entityId) throw new Error(`Outbox entity ${entityType} is missing entityId`);
 
-      // The live-session gate guarantees the cached user matches authState (D3),
-      // so a null userId here is impossible; the guard keeps the handler
-      // type-safe with the same silent-skip contract.
       const userId = authState.userId;
-      if (!userId) return;
+      if (!userId) throw new OutboxDeferError('no signed-in user');
 
       const progressSync = new SupabaseProgressSync(userId);
       const payload = JSON.parse(payloadJson) as Record<string, unknown>;
@@ -390,7 +383,6 @@ export class SyncService {
   private static autoSyncInterval: ReturnType<typeof setInterval> | null = null;
   private static focusHandler: (() => void) | null = null;
   private static onlineHandler: (() => void) | null = null;
-  private static lastSyncAt: string | null = null;
   private static lastError: string | null = null;
   private static retryAttempt = 0;
   private static retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -428,7 +420,7 @@ export class SyncService {
       if (now - this.lastFocusAt < 5000) return;
       this.lastFocusAt = now;
       if (!hasLiveSession()) return;
-      void this.flushWithGate();
+      void this.flushThenCatchUp();
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', this.focusHandler);
@@ -438,11 +430,22 @@ export class SyncService {
     this.onlineHandler = () => {
       if (!hasLiveSession()) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      void this.flushWithGate();
+      void this.flushThenCatchUp();
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.onlineHandler);
     }
+
+    if (hasLiveSession()) void this.flushThenCatchUp();
+  }
+
+  /**
+   * Pushes local changes before pulling remote ones, so a pulled row never
+   * lands on top of a newer local edit still waiting in the outbox.
+   */
+  static async flushThenCatchUp(): Promise<void> {
+    await this.flushWithGate();
+    await readerSyncState.catchUp();
   }
 
   static teardownAutoSync(): void {
@@ -474,7 +477,6 @@ export class SyncService {
       // Prefer outboxService flush (handles per-row handler + breaker)
       // but gated flush already checks hasLiveSession; on success update health
       await this.outboxService?.flush();
-      this.lastSyncAt = new Date().toISOString();
       this.lastError = null;
       this.retryAttempt = 0;
       if (this.retryTimer) {
@@ -507,9 +509,9 @@ export class SyncService {
     const pendingUserId = authState.userId;
     try {
       // Pending count is this owner's queue: counting another account's rows
-      // would report a sync backlog the user cannot act on.
-      const rows = pendingUserId ? await this.healthDao.listReady(pendingUserId) : [];
-      pendingCount = rows.length;
+      // would report a sync backlog the user cannot act on. Rows waiting out a
+      // retry backoff count too; they are still unsent.
+      pendingCount = pendingUserId ? await this.healthDao.countPending(pendingUserId) : 0;
     } catch {
       pendingCount = 0;
     }
@@ -548,27 +550,19 @@ export class SyncService {
             if (rank[st] > rank[worst]) worst = st;
           }
           realtimeStatus = worst;
-        } else {
-          realtimeStatus = hasLiveSession() ? 'connecting' : 'closed';
         }
-      } else if (uid) {
-        realtimeStatus = hasLiveSession() ? 'connecting' : 'closed';
       }
     } catch {
       realtimeStatus = 'closed';
     }
 
-    const nextRetryAt = this.retryTimer
-      ? new Date(Date.now() + 1000 * Math.pow(2, this.retryAttempt)).toISOString()
-      : null;
-
     return {
-      lastSyncAt: this.lastSyncAt,
+      // The last complete download from the server for this account.
+      lastSyncAt: pendingUserId ? readLastPull(pendingUserId) : null,
       pendingCount,
       lastError: this.lastError,
       realtimeStatus,
       outboxDepth: pendingCount,
-      nextRetryAt,
       realtime: realtimeMap,
     };
   }

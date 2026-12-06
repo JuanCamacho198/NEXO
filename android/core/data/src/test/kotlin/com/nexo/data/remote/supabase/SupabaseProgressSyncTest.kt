@@ -20,6 +20,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -231,25 +232,58 @@ class SupabaseProgressSyncTest {
         }
 
     @Test
-    fun processOutbox_readingSession_failureIncrementsRetryAndPrunes() =
+    fun processOutbox_readingSession_rejectionIncrementsRetryAndKeepsRow() =
         runBlocking {
             fakeBookDao.upsert(createSampleBook("book-1"))
             fakeOutboxDao.insert(sessionOutboxItem("outbox-1", "sess_retry"))
 
-            coEvery { mockDataSource.upsertReadingSession(any()) } throws RuntimeException("Network error")
+            coEvery { mockDataSource.upsertReadingSession(any()) } throws RuntimeException("rejected")
 
             // Failure 1 → retryCount 1, item retained.
             sync.startProcessing()
             Thread.sleep(500)
             assertEquals(1, fakeOutboxDao.getPendingItems(TEST_USER_ID).single().retryCount)
 
-            // Failures 2-3 → retryCount 3 → pruneFailedItems(3) removes it.
+            // Failures 2-3 → retryCount 3; a third failure no longer drops the row.
             sync.startProcessing()
             Thread.sleep(500)
             sync.startProcessing()
             Thread.sleep(500)
 
-            assertEquals(0, fakeOutboxDao.getPendingItems(TEST_USER_ID).size)
+            assertEquals(3, fakeOutboxDao.getPendingItems(TEST_USER_ID).single().retryCount)
+        }
+
+    @Test
+    fun processOutbox_offlineFailure_keepsRowWithoutCounting() =
+        runBlocking {
+            fakeBookDao.upsert(createSampleBook("book-1"))
+            fakeOutboxDao.insert(sessionOutboxItem("outbox-1", "sess_offline"))
+
+            coEvery { mockDataSource.upsertReadingSession(any()) } throws java.net.UnknownHostException("offline")
+
+            repeat(4) {
+                sync.startProcessing()
+                Thread.sleep(300)
+            }
+
+            assertEquals(0, fakeOutboxDao.getPendingItems(TEST_USER_ID).single().retryCount)
+            assertEquals(0, fakeOutboxDao.incrementCalls)
+        }
+
+    @Test
+    fun processOutbox_cancelledPush_isNotRecordedAsFailure() =
+        runBlocking {
+            fakeBookDao.upsert(createSampleBook("book-1"))
+            fakeOutboxDao.insert(sessionOutboxItem("outbox-1", "sess_cancelled"))
+
+            coEvery { mockDataSource.upsertReadingSession(any()) } throws
+                kotlinx.coroutines.CancellationException("sync stopped")
+
+            sync.startProcessing()
+            Thread.sleep(500)
+
+            assertEquals(0, fakeOutboxDao.getPendingItems(TEST_USER_ID).single().retryCount)
+            assertEquals(0, fakeOutboxDao.incrementCalls)
         }
 
     @Test
@@ -388,6 +422,24 @@ class SupabaseProgressSyncTest {
             // Flushing applies the retained remote progress now that the book exists.
             val applied = sync.applyPendingProgressForBook("book-pending")
             assertTrue(applied != null)
+        }
+
+    @Test
+    fun resumeForBook_stopsWaiting_asSoonAsBookArrives() =
+        runTest {
+            coEvery { mockDataSource.fetchBookState(any(), "book-late") } returns
+                SupabaseBookState(progress = null, bookmarks = emptyList(), highlights = emptyList())
+
+            val resume = launch { sync.resumeForBook("book-late") }
+            runCurrent()
+            assertFalse(resume.isCompleted)
+
+            // The book lands during the first wait: the next check must see it.
+            fakeBookDao.upsert(createSampleBook("book-late"))
+            advanceTimeBy(SupabaseProgressSync.PULL_BOOK_READY_RETRY_DELAY_MS + 1)
+
+            assertTrue(resume.isCompleted)
+            coVerify(exactly = 1) { mockDataSource.fetchBookState(any(), "book-late") }
         }
 
     @Test
@@ -638,7 +690,7 @@ class SupabaseProgressSyncTest {
                 )
             fakeOutboxDao.insert(sessionOutboxItem("outbox-strikes", "sess_strikes"))
             coEvery { mockDataSource.upsertReadingSession(any()) } throws RuntimeException("Network error")
-            // 2 real failures → retryCount 2 (not yet pruned at threshold 3)
+            // 2 real failures → retryCount 2
             gatedSync.startProcessing()
             // wait for processing with real dispatcher? In test dispatcher, upsert fails quickly
             runCurrent()

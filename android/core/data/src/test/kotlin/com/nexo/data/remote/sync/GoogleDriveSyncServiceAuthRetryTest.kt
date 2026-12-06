@@ -24,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 
 /**
  * NEXO-ANDROID-16/17/7 regression: a Drive 401 arriving from a call ALREADY IN
@@ -85,7 +86,10 @@ class GoogleDriveSyncServiceAuthRetryTest {
             tokenRefresher = refresher,
         )
 
-    private fun seedPendingBook(): SyncOutboxEntity {
+    private fun seedPendingBook(
+        retryCount: Int = 0,
+        createdAt: Long = 1,
+    ): SyncOutboxEntity {
         val file = File(localDir, "book.epub").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         coEvery { bookDao.getBookById("book-1", "u1") } returns
             BookEntity(
@@ -105,7 +109,8 @@ class GoogleDriveSyncServiceAuthRetryTest {
                 entityId = "book-1",
                 operation = SyncOperation.CREATE.name,
                 payloadJson = """{}""",
-                createdAtEpochMillis = 1,
+                createdAtEpochMillis = createdAt,
+                retryCount = retryCount,
                 userId = "u1",
             )
         coEvery { outboxDao.getPendingItems(any()) } returns listOf(item)
@@ -201,5 +206,45 @@ class GoogleDriveSyncServiceAuthRetryTest {
             // Pre-fix this was 6 (3 guard attempts x 2 policy passes). The bound
             // is what matters: it must not grow with the attempt ladders.
             coVerify(atMost = 2) { remote.writeBinary(any(), any(), any()) }
+        }
+
+    private val noRefresh: suspend () -> Result<String> = {
+        Result.failure(AppError(ErrorCategory.AUTH, "DRIVE_NO_REFRESH_TOKEN", "no refresh token", "t"))
+    }
+
+    @Test fun push_offlineFailure_keepsRowWithoutCounting() =
+        runBlocking {
+            val item = seedPendingBook(retryCount = 9)
+            coEvery { remote.readMarker(any()) } returns null
+            coEvery { remote.writeBinary(any(), any(), any()) } throws IOException("offline")
+
+            val result = service(refresher = noRefresh).schedulePush()
+
+            assertTrue(result.isFailure)
+            coVerify(exactly = 0) { outboxDao.incrementRetryCount(any(), any(), any()) }
+            coVerify(exactly = 0) { outboxDao.deleteById(item.id, "u1") }
+        }
+
+    @Test fun push_thirdCountedFailure_noLongerDropsTheRow() =
+        runBlocking {
+            val item = seedPendingBook(retryCount = 2)
+            coEvery { remote.readMarker(any()) } throws authExpired()
+
+            service(refresher = noRefresh).schedulePush()
+
+            coVerify(exactly = 1) { outboxDao.incrementRetryCount(item.id, "u1", any()) }
+            coVerify(exactly = 0) { outboxDao.deleteById(item.id, "u1") }
+            coVerify(exactly = 0) { outboxDao.pruneFailedItems(any(), any()) }
+        }
+
+    @Test fun push_tenthCountedFailureOnWeekOldRow_dropsOnlyThatRow() =
+        runBlocking {
+            val item = seedPendingBook(retryCount = 9, createdAt = 1)
+            coEvery { remote.readMarker(any()) } throws authExpired()
+
+            service(refresher = noRefresh).schedulePush()
+
+            coVerify(exactly = 1) { outboxDao.incrementRetryCount(item.id, "u1", any()) }
+            coVerify(exactly = 1) { outboxDao.deleteById(item.id, "u1") }
         }
 }

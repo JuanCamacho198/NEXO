@@ -55,6 +55,7 @@ import com.nexo.presentation.viewmodel.ReaderViewModelFactory
 import com.nexo.presentation.viewmodel.SettingsDevicesViewModel
 import com.nexo.presentation.viewmodel.StatisticsViewModel
 import com.nexo.presentation.viewmodel.StorageViewModel
+import com.nexo.presentation.viewmodel.SyncStatusViewModel
 import com.nexo.presentation.viewmodel.UpdateViewModel
 import kotlinx.coroutines.Dispatchers
 
@@ -402,3 +403,10 @@ internal fun rememberSettingsDevicesViewModel(userId: String?): SettingsDevicesV
         }
     }
 }
+
+/**
+ * Resolves the Settings → Sync [SyncStatusViewModel], scoped to that
+ * destination's back-stack entry so each visit reads the stores afresh.
+ */
+@Composable
+internal fun rememberSyncStatusViewModel(): SyncStatusViewModel = hiltViewModel()

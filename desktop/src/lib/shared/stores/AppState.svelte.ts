@@ -81,6 +81,10 @@ export class AppState {
       await this.statsDomain.loadStats(bookId, authState.userId ?? '');
       await this.statsDomain.loadStreak(bookId, authState.userId ?? '');
     };
+    this.reader.onPdfPageRestored = (bookId, page) => {
+      const book = this.library.getBookById(bookId);
+      if (book) this.library.updateBookPage(bookId, page, book.totalPages);
+    };
   }
 
   isInitialized = $state(false);

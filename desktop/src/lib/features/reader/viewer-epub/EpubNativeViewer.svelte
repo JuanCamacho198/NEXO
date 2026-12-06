@@ -14,6 +14,7 @@
   import { createEpubNavigation } from '$lib/features/reader/viewer-epub/useEpubNavigation.svelte';
   import { createEpubRender } from '$lib/features/reader/viewer-epub/useEpubRender.svelte';
   import { createEpubHighlights } from '$lib/features/reader/viewer-epub/useEpubHighlights.svelte';
+  import { createEpubDictionaryMarks } from '$lib/features/reader/viewer-epub/useEpubDictionaryMarks.svelte';
   import { createEpubZoomTheme } from '$lib/features/reader/viewer-epub/useEpubZoomTheme.svelte';
   import { createEpubBridge } from '$lib/features/reader/viewer-epub/useEpubBridge.svelte';
   import { createEpubPagination } from '$lib/features/reader/viewer-epub/useEpubPagination.svelte';
@@ -246,6 +247,12 @@
     getIsLoading: () => isLoading,
     getLastRenderedChapter: () => lastRenderedChapter,
     onHighlightAction: (action, id, opts) => onHighlightAction?.(action, id, opts),
+  });
+
+  createEpubDictionaryMarks({
+    getIframeEl: () => iframeEl,
+    getIsLoading: () => isLoading,
+    getLastRenderedChapter: () => lastRenderedChapter,
   });
 
   const zoomTheme = createEpubZoomTheme({

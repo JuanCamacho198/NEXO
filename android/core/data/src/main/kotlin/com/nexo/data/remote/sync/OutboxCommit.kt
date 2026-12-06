@@ -1,81 +1,111 @@
 package com.nexo.data.remote.sync
 
 import com.nexo.data.local.dao.SyncOutboxDao
+import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOutboxEntity
+import com.nexo.debug.DebugLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 /**
- * Encapsulates the outbox-process loop duplicated across
+ * Outbox persistence policy shared by
  * [com.nexo.data.remote.supabase.SupabaseProgressSync] and
- * [com.nexo.data.remote.supabase.SupabaseBookCatalogSync].
+ * [com.nexo.data.remote.supabase.SupabaseBookCatalogSync]. Mirrors desktop
+ * (`desktop/src-tauri/src/commands/outbox.rs`: `listSyncOutboxReady`, `pruneSyncOutbox`).
  *
  * Single-item contract (`commit`):
- * - [ApplyOutcome.Ok]      → `outboxDao.deleteById(item.id)` + [CommitOutcome.Acked]
- * - [ApplyOutcome.Retryable] → `outboxDao.incrementRetryCount(item.id, error)` +
- *                              [CommitOutcome.Retryable]. The CALLER decides whether
- *                              to gate (e.g. progress syncer enters gated backoff
- *                              for 401s, catalog syncer retries immediately).
- * - [ApplyOutcome.Poison] OR retryCount >= [maxRetries] AFTER increment →
- *                            `outboxDao.pruneFailedItems(maxRetries)` +
- *                            [CommitOutcome.Poison].
+ * - [ApplyOutcome.Ok] → `deleteById` + [CommitOutcome.Acked].
+ * - [ApplyOutcome.Retryable] with a [SyncFailureKind.Transient] cause (offline,
+ *   timeout, 5xx, 429) → no DAO write at all + [CommitOutcome.Retryable]. The row
+ *   waits for the next pass with its count untouched, so being offline can never
+ *   drop a change.
+ * - [ApplyOutcome.Retryable] otherwise → `incrementRetryCount` + [CommitOutcome.Retryable],
+ *   or `deleteById` + [CommitOutcome.Poison] once the row [isPoisoned].
+ * - [ApplyOutcome.Poison] → `deleteById` + [CommitOutcome.Poison] (caller-declared unrecoverable).
  *
- * Threshold check is AFTER the increment: the 3rd failure (retryCount was 2
- * before, becomes 3 after increment, >= maxRetries=3) poisons.
+ * A Supabase rejection of the session token (see [isExpiredSessionFailure])
+ * gets one forced refresh and one more [apply] before the policy above runs.
  *
  * NO backoff policy is enforced here — the helper returns typed outcomes and
  * leaves delay/scheduling decisions to the per-domain caller.
- *
- * `processOutboxStream` pulls pending items via the provided flow, invokes
- * [commit] for each, and emits one [CommitEvent] per item in order. Items that
- * produce [CommitOutcome.Retryable] are still emitted as [CommitEvent.Retried]
- * so consumers can update progress; [CommitOutcome.Poison] is emitted as
- * [CommitEvent.Pruned].
  */
 class OutboxCommit(
     private val outboxDao: SyncOutboxDao,
-    private val maxRetries: Int = DEFAULT_MAX_RETRIES,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val discarded: DiscardedChangesStore = InMemoryDiscardedChangesStore(),
+    private val refreshRejectedSession: suspend () -> Boolean = { false },
 ) {
-    /**
-     * Run a single outbox item. The caller's [apply] returns an [ApplyOutcome]
-     * describing the remote write. The helper persists the result and returns
-     * the typed [CommitOutcome] for the caller to act on (e.g. gate on retry).
-     */
     suspend fun commit(
         item: SyncOutboxEntity,
         apply: suspend () -> ApplyOutcome,
     ): CommitOutcome =
-        when (val outcome = apply()) {
+        when (val outcome = applyRenewingRejectedSession(apply)) {
             is ApplyOutcome.Ok -> {
                 outboxDao.deleteById(item.id, item.userId)
                 CommitOutcome.Acked
             }
 
             is ApplyOutcome.Retryable -> {
-                val error = outcome.cause.message ?: outcome.cause::class.simpleName.orEmpty()
-                outboxDao.incrementRetryCount(item.id, item.userId, error)
-                // Threshold check is AFTER the increment — the 3rd failure poisons.
-                if (item.retryCount + 1 >= maxRetries) {
-                    outboxDao.pruneFailedItems(item.userId, maxRetries)
-                    CommitOutcome.Poison(outcome.cause)
-                } else {
+                if (classifySyncFailure(outcome.cause) == SyncFailureKind.Transient) {
                     CommitOutcome.Retryable(outcome.cause)
+                } else {
+                    outboxDao.incrementRetryCount(item.id, item.userId, errorText(outcome.cause))
+                    if (isPoisoned(item.copy(retryCount = item.retryCount + 1))) {
+                        discard(item, "retries_exhausted", errorText(outcome.cause))
+                        CommitOutcome.Poison(outcome.cause)
+                    } else {
+                        CommitOutcome.Retryable(outcome.cause)
+                    }
                 }
             }
 
             is ApplyOutcome.Poison -> {
-                // Immediate poison: caller has decided the item is unrecoverable.
-                outboxDao.pruneFailedItems(item.userId, maxRetries)
+                discard(item, "rejected", errorText(outcome.cause))
                 CommitOutcome.Poison(outcome.cause)
             }
         }
 
     /**
-     * Stream helper: pulls pending items via [items], invokes [commit] for
-     * each, and emits a [CommitEvent] per item in the order produced.
-     *
-     * Ordering is preserved (sequential processing).
+     * Runs [block]; when the server rejected the session token, refreshes once and
+     * runs it once more. A failed refresh rethrows the original failure.
      */
+    suspend fun <T> retryOnceIfSessionRejected(block: suspend () -> T): T =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isExpiredSessionFailure(e) || !refreshRejectedSession()) throw e
+            block()
+        }
+
+    private suspend fun applyRenewingRejectedSession(apply: suspend () -> ApplyOutcome): ApplyOutcome {
+        val first = apply()
+        if (first !is ApplyOutcome.Retryable || !isExpiredSessionFailure(first.cause)) return first
+        return if (refreshRejectedSession()) apply() else first
+    }
+
+    /**
+     * Start-of-pass filter, matching desktop's prune + ready read: deletes rows
+     * that [isPoisoned] and returns the rest minus rows at [SKIP_RETRIES].
+     */
+    suspend fun selectPushable(items: List<SyncOutboxEntity>): List<SyncOutboxEntity> =
+        items.filter { item ->
+            if (isPoisoned(item)) {
+                discard(item, "retries_exhausted", item.lastError)
+                false
+            } else {
+                item.retryCount < SKIP_RETRIES
+            }
+        }
+
+    /** Reading sessions are never dropped, as on desktop. */
+    fun isPoisoned(item: SyncOutboxEntity): Boolean =
+        item.entityType != SyncEntityType.READING_SESSION.name &&
+            item.retryCount >= POISON_MIN_RETRIES &&
+            item.createdAtEpochMillis < clock() - POISON_MIN_AGE_MS
+
     fun processOutboxStream(
         items: Flow<List<SyncOutboxEntity>>,
         apply: suspend (SyncOutboxEntity) -> ApplyOutcome,
@@ -88,31 +118,49 @@ class OutboxCommit(
                             emit(CommitEvent.Acked(itemId = item.id))
 
                         is CommitOutcome.Retryable -> {
-                            val error =
-                                outcome.cause.message
-                                    ?: outcome.cause::class.simpleName.orEmpty()
+                            val counted = classifySyncFailure(outcome.cause) != SyncFailureKind.Transient
                             emit(
                                 CommitEvent.Retried(
                                     itemId = item.id,
-                                    retryCount = item.retryCount + 1,
-                                    error = error,
+                                    retryCount = if (counted) item.retryCount + 1 else item.retryCount,
+                                    error = errorText(outcome.cause),
                                 ),
                             )
                         }
 
-                        is CommitOutcome.Poison -> {
-                            val error =
-                                outcome.cause.message
-                                    ?: outcome.cause::class.simpleName.orEmpty()
-                            emit(CommitEvent.Pruned(itemId = item.id, error = error))
-                        }
+                        is CommitOutcome.Poison ->
+                            emit(CommitEvent.Pruned(itemId = item.id, error = errorText(outcome.cause)))
                     }
                 }
             }
         }
 
+    private suspend fun discard(
+        item: SyncOutboxEntity,
+        reason: String,
+        error: String?,
+    ) {
+        outboxDao.deleteById(item.id, item.userId)
+        discarded.increment(item.userId)
+        DebugLog.warn(
+            TAG,
+            "sync.outboxDiscarded entityType=${item.entityType} reason=$reason error=$error",
+        )
+    }
+
+    private fun errorText(cause: Throwable): String = cause.message ?: cause::class.simpleName.orEmpty()
+
     companion object {
-        const val DEFAULT_MAX_RETRIES: Int = 3
+        private const val TAG = "OutboxCommit"
+
+        /** Desktop `pruneSyncOutbox`: `retry_count >= 10`. */
+        const val POISON_MIN_RETRIES: Int = 10
+
+        /** Desktop `pruneSyncOutbox`: `created_at < now - 7 days`. */
+        const val POISON_MIN_AGE_MS: Long = 7L * 24 * 60 * 60 * 1000
+
+        /** Desktop `listSyncOutboxReady`: `retry_count < 50`. */
+        const val SKIP_RETRIES: Int = 50
     }
 }
 

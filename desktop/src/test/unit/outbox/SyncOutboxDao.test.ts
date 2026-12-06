@@ -1,5 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { isAuthClassError, SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
+import {
+  describeOutboxError,
+  isAuthClassError,
+  SyncOutboxDao,
+} from '$lib/shared/outbox/SyncOutboxDao';
 
 // ─── Hoisted mock ───
 const mockInvoke = vi.hoisted(() => vi.fn());
@@ -85,5 +89,51 @@ describe('SyncOutboxDao.listReady (owner scoping)', () => {
     await dao.listReady('user-b');
 
     expect(mockInvoke).toHaveBeenCalledWith('listSyncOutboxReady', { userId: 'user-b' });
+  });
+});
+
+describe('describeOutboxError (last_error text)', () => {
+  it('spells out a plain PostgREST error object instead of "[object Object]"', () => {
+    const postgrest = {
+      message: 'there is no unique or exclusion constraint matching the ON CONFLICT specification',
+      code: '42P10',
+      details: null,
+      hint: null,
+    };
+
+    expect(describeOutboxError(postgrest)).toBe(
+      'there is no unique or exclusion constraint matching the ON CONFLICT specification (code: 42P10)',
+    );
+  });
+
+  it('includes details and hint when the server sends them', () => {
+    const postgrest = {
+      message: 'insert or update violates foreign key constraint',
+      code: '23503',
+      details: 'Key (book_id)=(b1) is not present in table "books".',
+      hint: 'Upload the book first',
+    };
+
+    expect(describeOutboxError(postgrest)).toBe(
+      'insert or update violates foreign key constraint (code: 23503; details: Key (book_id)=(b1) is not present in table "books".; hint: Upload the book first)',
+    );
+  });
+
+  it('keeps a plain Error as its message', () => {
+    expect(describeOutboxError(new Error('network drop'))).toBe('network drop');
+  });
+
+  it('adds the code an Error carries', () => {
+    const err = Object.assign(new Error('RLS denied'), { status: 400, code: '42501' });
+    expect(describeOutboxError(err)).toBe('RLS denied (code: 42501)');
+  });
+
+  it('serialises an object with none of the known fields', () => {
+    expect(describeOutboxError({ status: 503 })).toBe('{"status":503}');
+  });
+
+  it('passes strings through and stringifies other primitives', () => {
+    expect(describeOutboxError('boom')).toBe('boom');
+    expect(describeOutboxError(undefined)).toBe('undefined');
   });
 });

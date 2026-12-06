@@ -300,6 +300,7 @@ fn main() {
             commands::addSyncOutboxItem,
             commands::addCoalescedSyncOutboxItem,
             commands::listSyncOutboxReady,
+            commands::countSyncOutboxPending,
             commands::markSyncOutboxFailed,
             commands::deleteSyncOutboxItem,
             commands::pruneSyncOutbox,

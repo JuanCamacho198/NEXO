@@ -10,12 +10,56 @@
  */
 import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
 import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewerAdapter';
-import type { ReadingProgressDto } from '$lib/shared/types';
+import type {
+  ReadingProgressDto,
+  RemoteHighlightRow,
+  RemoteReadingSessionRow,
+} from '$lib/shared/types';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
+import { hasLiveSession } from '$lib/services/supabase';
 import { SupabaseProgressSync } from '$lib/shared/sync/SupabaseProgressSync';
-import type { SupabaseProgressRow } from '$lib/shared/sync/SupabaseProgressSync';
+import type {
+  SupabaseBookmarkRow,
+  SupabaseProgressRow,
+} from '$lib/shared/sync/SupabaseProgressSync';
 import { logger } from '$lib/shared/logger/Logger';
 import { localBookmarkFromRemote } from '$lib/shared/sync/bookmarkLocation';
+import { LastWriteWinsResolver } from '$lib/shared/sync/LastWriteWinsResolver';
+import type { VersionedSyncRecord } from '$lib/shared/services/storage/StorageProvider';
+
+const progressResolver = new LastWriteWinsResolver<VersionedSyncRecord>();
+
+function progressRecord(bookId: string, updatedAtEpochMillis: number): VersionedSyncRecord {
+  return { recordId: bookId, updatedAtEpochMillis, deletedAtEpochMillis: null };
+}
+
+/** Tolerates clock skew between this device, the phone and the server. */
+export const CATCH_UP_OVERLAP_MS = 2 * 60 * 1000;
+const PULL_CHUNK_SIZE = 500;
+
+export function lastPullKey(userId: string): string {
+  return `sync.lastPull.${userId}`;
+}
+
+export function readLastPull(userId: string): string | null {
+  try {
+    return localStorage.getItem(lastPullKey(userId));
+  } catch {
+    return null;
+  }
+}
+
+function writeLastPull(userId: string, iso: string): void {
+  try {
+    localStorage.setItem(lastPullKey(userId), iso);
+  } catch {
+    // best-effort: the next catch-up simply pulls a wider window
+  }
+}
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
 
 function isScopeEnabled(scope: string): boolean {
   try {
@@ -221,43 +265,192 @@ export class ReaderSyncState {
     this.applyRemoteProgressInternal(payload);
   }
 
+  // ─── Remote apply (shared by realtime and catch-up) ───
+
+  private async applyRemoteProgressChange(payload: SupabaseProgressRow): Promise<void> {
+    const { bookId, cfiLocation, percentage, updatedAt } = payload;
+    const key = `progress:${bookId}`;
+    const previous = this.appliedRemote.get(key);
+    if (previous && Date.parse(updatedAt) <= Date.parse(previous)) return;
+    this.appliedRemote.set(key, updatedAt);
+    // A position read here but not pushed yet (offline, or a reconnect that
+    // pulls before it flushes) must not be replaced by an older one.
+    if (!(await this.remoteProgressWins(bookId, updatedAt))) {
+      logger.debug('[sync] remote progress older than local; kept local', { bookId }, 'sync');
+      return;
+    }
+    const progressInput: ReadingProgressDto = {
+      id: payload.id ?? crypto.randomUUID(),
+      bookId: bookId,
+      cfiLocation: cfiLocation,
+      percentage,
+      updatedAt: updatedAt,
+    };
+    const write = this.viewerPort.upsertProgress(progressInput);
+    if (this.getActiveReadingBookId?.() === bookId) {
+      this.applyRemoteProgressRealtime(payload);
+    }
+    return write;
+  }
+
+  /**
+   * Last-write-wins on `updated_at` against this device's stored copy. Both
+   * sides carry the book id as record id, so an equal timestamp keeps local.
+   * With no readable local copy the remote one applies, as it always did.
+   */
+  private async remoteProgressWins(bookId: string, remoteUpdatedAt: string): Promise<boolean> {
+    let local: ReadingProgressDto | null = null;
+    try {
+      local = await this.viewerPort.getProgress(bookId);
+    } catch (e) {
+      logger.warn('[sync] local progress unreadable', { error: errorMessage(e) }, 'sync');
+    }
+    const localMillis = local ? Date.parse(local.updatedAt) : Number.NaN;
+    const localRecord = Number.isFinite(localMillis) ? progressRecord(bookId, localMillis) : null;
+    const remoteRecord = progressRecord(bookId, Date.parse(remoteUpdatedAt));
+    return progressResolver.resolve(localRecord, remoteRecord) === remoteRecord;
+  }
+
+  private applyRemoteBookmarkChange(payload: SupabaseBookmarkRow): Promise<void> {
+    const { id, deletedAt, updatedAt } = payload;
+    const key = `bookmark:${id ?? payload.cfiLocation}`;
+    const previous = this.appliedRemote.get(key);
+    if (previous && Date.parse(updatedAt) <= Date.parse(previous)) return Promise.resolve();
+    this.appliedRemote.set(key, updatedAt);
+    if (deletedAt) return this.viewerPort.deleteBookmark(id ?? '');
+    return this.viewerPort.saveBookmark(localBookmarkFromRemote(payload));
+  }
+
+  private async applyPulledHighlights(rows: RemoteHighlightRow[]): Promise<void> {
+    for (let i = 0; i < rows.length; i += PULL_CHUNK_SIZE) {
+      const chunk = rows.slice(i, i + PULL_CHUNK_SIZE);
+      await this.viewerPort.upsertRemoteHighlights(chunk);
+      for (const h of chunk) {
+        const iso = new Date(h.updatedAtEpochMillis).toISOString();
+        this.appliedRemote.set(`highlight:${h.id}`, iso);
+      }
+      if (chunk.length > 0) {
+        this.highlightsVersion++;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('highlights:changed', { detail: { source: 'pull' } }),
+          );
+        }
+      }
+    }
+  }
+
+  private async applyPulledSessions(rows: RemoteReadingSessionRow[]): Promise<void> {
+    for (let i = 0; i < rows.length; i += PULL_CHUNK_SIZE) {
+      await this.viewerPort.upsertRemoteReadingSessions(rows.slice(i, i + PULL_CHUNK_SIZE));
+    }
+  }
+
+  private refreshStatsFor(bookId: string): void {
+    const cb = this.onStatsRefreshNeeded as unknown as ((bookId: string) => Promise<void>) | null;
+    void cb?.(bookId);
+  }
+
+  // ─── Catch-up pull ───
+
+  private catchUpInFlight: Promise<void> | null = null;
+
+  /**
+   * Pulls every row changed on another device since the last successful pull
+   * and applies it through the realtime apply path. Realtime alone misses what
+   * changed while this app was closed, asleep or offline.
+   */
+  catchUp(): Promise<void> {
+    if (this.catchUpInFlight) return this.catchUpInFlight;
+    const userId = authState.userId;
+    if (!userId || !hasLiveSession()) return Promise.resolve();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve();
+    this.catchUpInFlight = this.runCatchUp(userId).finally(() => {
+      this.catchUpInFlight = null;
+    });
+    return this.catchUpInFlight;
+  }
+
+  private async runCatchUp(userId: string): Promise<void> {
+    const startedAt = new Date().toISOString();
+    const lastPull = readLastPull(userId);
+    const since = lastPull
+      ? new Date(Date.parse(lastPull) - CATCH_UP_OVERLAP_MS).toISOString()
+      : new Date(0).toISOString();
+    try {
+      const changes = await new SupabaseProgressSync(userId).fetchChangesSince(since);
+      if (!changes) return;
+
+      // A row for a book that is not on this device fails its local write; it
+      // is logged and left to the per-book pull that runs when the book opens,
+      // so it cannot pin the marker and force a full pull on every trigger.
+      if (isScopeEnabled('progress')) {
+        for (const row of changes.progress) {
+          await this.applyRemoteProgressChange(row).catch((e) => {
+            logger.warn('[catch-up] progress row not applied', { error: errorMessage(e) }, 'sync');
+          });
+        }
+      }
+      if (isScopeEnabled('bookmarks')) {
+        for (const row of changes.bookmarks) {
+          await this.applyRemoteBookmarkChange(row).catch((e) => {
+            logger.warn('[catch-up] bookmark row not applied', { error: errorMessage(e) }, 'sync');
+          });
+        }
+      }
+      if (isScopeEnabled('highlights')) await this.applyPulledHighlights(changes.highlights);
+      if (isScopeEnabled('sessions')) {
+        await this.applyPulledSessions(changes.sessions);
+        for (const bookId of new Set(changes.sessions.map((s) => s.bookId))) {
+          this.refreshStatsFor(bookId);
+        }
+      }
+
+      writeLastPull(userId, startedAt);
+      logger.debug(
+        '[catch-up] pulled',
+        {
+          since,
+          progress: changes.progress.length,
+          bookmarks: changes.bookmarks.length,
+          highlights: changes.highlights.length,
+          sessions: changes.sessions.length,
+        },
+        'sync',
+      );
+    } catch (e) {
+      logger.warn(
+        '[catch-up] pull failed; will retry on next trigger',
+        { error: errorMessage(e) },
+        'sync',
+      );
+    }
+  }
+
   // ─── Realtime subscriptions ───
+
+  private createSync(userId: string): SupabaseProgressSync {
+    const sync = new SupabaseProgressSync(userId);
+    sync.onChannelRecovered(() => void this.catchUp());
+    return sync;
+  }
 
   subscribeToRemoteProgress(): void {
     if (this.unsubscribeRemote) return;
     if (!authState.userId) return;
     try {
-      this.supabaseSync = new SupabaseProgressSync(authState.userId);
+      this.supabaseSync = this.createSync(authState.userId);
       this.unsubscribeRemote = this.supabaseSync.subscribeToProgress((payload) => {
-        const { bookId, cfiLocation, percentage, updatedAt } = payload;
-        const key = `progress:${bookId}`;
-        const previous = this.appliedRemote.get(key);
-        if (previous && Date.parse(updatedAt) <= Date.parse(previous)) return;
-        this.appliedRemote.set(key, updatedAt);
-        const progressInput: ReadingProgressDto = {
-          id: payload.id ?? crypto.randomUUID(),
-          bookId: bookId,
-          cfiLocation: cfiLocation,
-          percentage,
-          updatedAt: updatedAt,
-        };
-        this.viewerPort.upsertProgress(progressInput).catch((e) => {
+        this.applyRemoteProgressChange(payload).catch((e) => {
           logger.error(
             'Failed to apply remote progress locally:',
-            { error: e instanceof Error ? e.message : String(e) },
+            { error: errorMessage(e) },
             'sync',
           );
         });
-        if (this.getActiveReadingBookId?.() === bookId) {
-          this.applyRemoteProgressRealtime(payload);
-        }
       });
     } catch (e) {
-      logger.error(
-        'Failed to subscribe to remote progress:',
-        { error: e instanceof Error ? e.message : String(e) },
-        'sync',
-      );
+      logger.error('Failed to subscribe to remote progress:', { error: errorMessage(e) }, 'sync');
     }
   }
 
@@ -266,38 +459,21 @@ export class ReaderSyncState {
     if (!authState.userId) return;
     try {
       if (!this.supabaseSync) {
-        this.supabaseSync = new SupabaseProgressSync(authState.userId);
+        this.supabaseSync = this.createSync(authState.userId);
       }
       this.unsubscribeRemoteBookmarks = this.supabaseSync.subscribeToBookmarks((payload) => {
-        const { id, deletedAt, updatedAt } = payload;
-        const key = `bookmark:${id ?? payload.cfiLocation}`;
-        const previous = this.appliedRemote.get(key);
-        if (previous && Date.parse(updatedAt) <= Date.parse(previous)) return;
-        this.appliedRemote.set(key, updatedAt);
-        if (deletedAt) {
-          this.viewerPort.deleteBookmark(id ?? '').catch((e) => {
-            logger.error(
-              'Failed to apply remote bookmark delete locally:',
-              { error: e instanceof Error ? e.message : String(e) },
-              'sync',
-            );
-          });
-        } else {
-          this.viewerPort.saveBookmark(localBookmarkFromRemote(payload)).catch((e) => {
-            logger.error(
-              'Failed to apply remote bookmark locally:',
-              { error: e instanceof Error ? e.message : String(e) },
-              'sync',
-            );
-          });
-        }
+        this.applyRemoteBookmarkChange(payload).catch((e) => {
+          logger.error(
+            payload.deletedAt
+              ? 'Failed to apply remote bookmark delete locally:'
+              : 'Failed to apply remote bookmark locally:',
+            { error: errorMessage(e) },
+            'sync',
+          );
+        });
       });
     } catch (e) {
-      logger.error(
-        'Failed to subscribe to remote bookmarks:',
-        { error: e instanceof Error ? e.message : String(e) },
-        'sync',
-      );
+      logger.error('Failed to subscribe to remote bookmarks:', { error: errorMessage(e) }, 'sync');
     }
   }
 
@@ -306,7 +482,7 @@ export class ReaderSyncState {
     if (!authState.userId) return;
     try {
       if (!this.supabaseSync) {
-        this.supabaseSync = new SupabaseProgressSync(authState.userId);
+        this.supabaseSync = this.createSync(authState.userId);
       }
       if (!this.highlightPullInFlight) {
         this.highlightPullInFlight = true;
@@ -316,40 +492,16 @@ export class ReaderSyncState {
             if (rows.length > 0) {
               logger.debug('[highlights] initial pull fetched', { count: rows.length }, 'sync');
             }
-            const chunkSize = 500;
-            for (let i = 0; i < rows.length; i += chunkSize) {
-              const chunk = rows.slice(i, i + chunkSize);
-              void this.viewerPort
-                .upsertRemoteHighlights(chunk)
-                .then(() => {
-                  for (const h of chunk) {
-                    const iso = new Date(h.updatedAtEpochMillis).toISOString();
-                    this.appliedRemote.set(`highlight:${h.id}`, iso);
-                  }
-                  if (chunk.length > 0) {
-                    this.highlightsVersion++;
-                    if (typeof window !== 'undefined') {
-                      window.dispatchEvent(
-                        new CustomEvent('highlights:changed', { detail: { source: 'pull' } }),
-                      );
-                    }
-                  }
-                })
-                .catch((e) => {
-                  logger.error(
-                    'Failed to apply remote highlights locally:',
-                    { error: e instanceof Error ? e.message : String(e) },
-                    'sync',
-                  );
-                });
-            }
+            return this.applyPulledHighlights(rows).catch((e) => {
+              logger.error(
+                'Failed to apply remote highlights locally:',
+                { error: errorMessage(e) },
+                'sync',
+              );
+            });
           })
           .catch((e) => {
-            logger.error(
-              'Failed to fetch remote highlights:',
-              { error: e instanceof Error ? e.message : String(e) },
-              'sync',
-            );
+            logger.error('Failed to fetch remote highlights:', { error: errorMessage(e) }, 'sync');
           });
       }
       this.unsubscribeRemoteHighlights = this.supabaseSync.subscribeToHighlights((payload) => {
@@ -371,7 +523,7 @@ export class ReaderSyncState {
             .catch((e) => {
               logger.error(
                 'Failed to apply remote highlight delete locally:',
-                { error: e instanceof Error ? e.message : String(e) },
+                { error: errorMessage(e) },
                 'sync',
               );
             });
@@ -396,18 +548,14 @@ export class ReaderSyncState {
             .catch((e) => {
               logger.error(
                 'Failed to apply remote highlight locally:',
-                { error: e instanceof Error ? e.message : String(e) },
+                { error: errorMessage(e) },
                 'sync',
               );
             });
         }
       });
     } catch (e) {
-      logger.error(
-        'Failed to subscribe to remote highlights:',
-        { error: e instanceof Error ? e.message : String(e) },
-        'sync',
-      );
+      logger.error('Failed to subscribe to remote highlights:', { error: errorMessage(e) }, 'sync');
     }
   }
 
@@ -416,42 +564,34 @@ export class ReaderSyncState {
     if (!authState.userId) return;
     try {
       if (!this.supabaseSync) {
-        this.supabaseSync = new SupabaseProgressSync(authState.userId);
+        this.supabaseSync = this.createSync(authState.userId);
       }
       void this.supabaseSync
         .fetchReadingSessions()
-        .then((rows) => {
-          const chunkSize = 500;
-          for (let i = 0; i < rows.length; i += chunkSize) {
-            const chunk = rows.slice(i, i + chunkSize);
-            void this.viewerPort.upsertRemoteReadingSessions(chunk).catch((e) => {
-              logger.error(
-                'Failed to apply remote reading sessions locally:',
-                { error: e instanceof Error ? e.message : String(e) },
-                'sync',
-              );
-            });
-          }
-        })
+        .then((rows) =>
+          this.applyPulledSessions(rows).catch((e) => {
+            logger.error(
+              'Failed to apply remote reading sessions locally:',
+              { error: errorMessage(e) },
+              'sync',
+            );
+          }),
+        )
         .catch((e) => {
           logger.error(
             'Failed to fetch remote reading sessions:',
-            { error: e instanceof Error ? e.message : String(e) },
+            { error: errorMessage(e) },
             'sync',
           );
         });
       this.unsubscribeRemoteSessions = this.supabaseSync.subscribeToReadingSessions((row) => {
         void this.viewerPort
           .upsertRemoteReadingSessions([row])
-          .then(() => {
-            const cb = this.onStatsRefreshNeeded as unknown as
-              ((bookId: string) => Promise<void>) | null;
-            void cb?.(row.bookId);
-          })
+          .then(() => this.refreshStatsFor(row.bookId))
           .catch((e) => {
             logger.error(
               'Failed to apply remote reading session locally:',
-              { error: e instanceof Error ? e.message : String(e) },
+              { error: errorMessage(e) },
               'sync',
             );
           });
@@ -459,7 +599,7 @@ export class ReaderSyncState {
     } catch (e) {
       logger.error(
         'Failed to subscribe to remote reading sessions:',
-        { error: e instanceof Error ? e.message : String(e) },
+        { error: errorMessage(e) },
         'sync',
       );
     }

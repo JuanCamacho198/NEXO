@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { SyncOutboxService, type OutboxHandler } from '$lib/shared/outbox/SyncOutboxService';
 import type { SyncOutboxDao, SyncOutboxRow } from '$lib/shared/outbox/SyncOutboxDao';
+import { OutboxDeferError } from '$lib/shared/outbox/OutboxDeferError';
 import {
   catalogSyncStatus,
   clearCatalogSyncStatus,
@@ -9,9 +10,14 @@ import {
 // ---- Mock control variables ----
 let mockRecheckLiveSession = vi.fn<() => Promise<boolean>>();
 let mockReportAuthError = vi.fn<(error: unknown) => boolean>();
+const mockRecordDiscarded = vi.fn<(userId: string, howMany: number) => void>();
 
 vi.mock('$lib/services/supabase', () => ({
   recheckLiveSession: () => mockRecheckLiveSession(),
+}));
+
+vi.mock('$lib/shared/stores/discardedChanges.svelte', () => ({
+  recordDiscarded: (userId: string, howMany: number) => mockRecordDiscarded(userId, howMany),
 }));
 
 vi.mock('$lib/shared/stores/syncAlert.svelte', () => ({
@@ -35,7 +41,7 @@ function makeDao(items: SyncOutboxRow[]): SyncOutboxDao {
     listReady: vi.fn().mockResolvedValue(items),
     delete: vi.fn().mockResolvedValue(undefined),
     markFailed: vi.fn().mockResolvedValue(undefined),
-    prune: vi.fn().mockResolvedValue(0),
+    prune: vi.fn().mockResolvedValue([]),
     add: vi.fn(),
     addCoalesced: vi.fn().mockResolvedValue('row-1'),
   } as unknown as SyncOutboxDao;
@@ -88,6 +94,35 @@ describe('SyncOutboxService', () => {
 
     expect(dao.delete).toHaveBeenCalledWith('row-1');
     expect(dao.markFailed).not.toHaveBeenCalled();
+  });
+
+  it('counts every pruned change against the account it belonged to', async () => {
+    const dao = makeDao([]);
+    vi.mocked(dao.prune).mockResolvedValue([
+      { userId: 'user-a', entityType: 'READING_PROGRESS' },
+      { userId: 'user-a', entityType: 'HIGHLIGHT' },
+      { userId: 'user-b', entityType: 'BOOKMARK' },
+      { userId: null, entityType: 'BOOKMARK' },
+    ]);
+    const service = makeService(dao);
+    service.setHandler(vi.fn());
+
+    await service.flush();
+
+    expect(mockRecordDiscarded).toHaveBeenCalledTimes(2);
+    expect(mockRecordDiscarded).toHaveBeenCalledWith('user-a', 2);
+    expect(mockRecordDiscarded).toHaveBeenCalledWith('user-b', 1);
+  });
+
+  it('records nothing when the prune dropped nothing', async () => {
+    const dao = makeDao([]);
+    const service = makeService(dao);
+    service.setHandler(vi.fn());
+
+    await service.flush();
+
+    expect(dao.prune).toHaveBeenCalled();
+    expect(mockRecordDiscarded).not.toHaveBeenCalled();
   });
 });
 
@@ -153,7 +188,10 @@ describe('SyncOutboxService — live-session flush gate (SR-1.1)', () => {
 
     expect(mockReportAuthError).toHaveBeenCalledWith(authError);
     expect(dao.delete).not.toHaveBeenCalled();
-    expect(dao.markFailed).toHaveBeenCalledWith('row-1', authError.message);
+    expect(dao.markFailed).toHaveBeenCalledWith(
+      'row-1',
+      `${authError.message} (code: AUTH_REQUIRED)`,
+    );
   });
 
   it('leaves non-auth failures to the existing backoff path without touching the banner', async () => {
@@ -166,6 +204,29 @@ describe('SyncOutboxService — live-session flush gate (SR-1.1)', () => {
     expect(mockReportAuthError).toHaveBeenCalledWith(expect.any(Error));
     expect(mockReportAuthError).toHaveReturnedWith(false);
     expect(dao.markFailed).toHaveBeenCalledWith('row-1', 'network drop');
+  });
+});
+
+describe('SyncOutboxService — readable last_error', () => {
+  it('records a plain PostgREST error object as readable text, not "[object Object]"', async () => {
+    const dao = makeDao([row('BOOKMARK')]);
+    const service = makeService(dao);
+    service.setHandler(
+      vi.fn().mockRejectedValue({
+        message:
+          'there is no unique or exclusion constraint matching the ON CONFLICT specification',
+        code: '42P10',
+        details: null,
+        hint: null,
+      }),
+    );
+
+    await service.flush();
+
+    expect(dao.markFailed).toHaveBeenCalledWith(
+      'row-1',
+      'there is no unique or exclusion constraint matching the ON CONFLICT specification (code: 42P10)',
+    );
   });
 });
 
@@ -193,7 +254,7 @@ describe('SyncOutboxService — auth circuit breaker (D4, SR-2.1/4.2)', () => {
 
     // Row kept (never dropped) + retry state preserved via markFailed.
     expect(dao.delete).not.toHaveBeenCalled();
-    expect(dao.markFailed).toHaveBeenCalledWith('row-1', 'RLS denied');
+    expect(dao.markFailed).toHaveBeenCalledWith('row-1', 'RLS denied (code: 42501)');
     expect(service.isBreakerPaused()).toBe(true);
 
     // Next flush while armed: ENTIRE flush skipped — no listReady, no handler.
@@ -483,5 +544,76 @@ describe('SyncOutboxService — BOOK catalog failure status (aggregate, retry un
 
     expect(dao.listReady).not.toHaveBeenCalled();
     expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe('SyncOutboxService — session drops mid-flush (defer)', () => {
+  /** In-memory queue with the DAO's delete/markFailed semantics, so the test reads row state. */
+  function makeQueue(rows: SyncOutboxRow[]) {
+    const stored = rows.map((r) => ({ ...r }));
+    const dao = {
+      listReady: vi.fn(async () => stored.map((r) => ({ ...r }))),
+      delete: vi.fn(async (id: string) => {
+        stored.splice(
+          stored.findIndex((r) => r.id === id),
+          1,
+        );
+      }),
+      markFailed: vi.fn(async (id: string, error: string) => {
+        const r = stored.find((x) => x.id === id)!;
+        r.retryCount += 1;
+        r.lastError = error;
+      }),
+      prune: vi.fn().mockResolvedValue([]),
+    } as unknown as SyncOutboxDao;
+    return { dao, stored };
+  }
+
+  it('keeps every row with retry_count unchanged when the session drops after the gate', async () => {
+    const { dao, stored } = makeQueue([
+      { ...row('BOOKMARK'), id: 'row-1', retryCount: 2 },
+      { ...row('HIGHLIGHT'), id: 'row-2', retryCount: 0 },
+    ]);
+    let live = true;
+    const gate = async () => {
+      const open = live;
+      live = false; // the session drops right after the flush passes its gate
+      return open;
+    };
+    const handler: OutboxHandler = vi.fn(async () => {
+      if (!live) throw new OutboxDeferError('no live session');
+    });
+    const service = makeService(dao, gate);
+    service.setHandler(handler);
+
+    await service.flush();
+
+    expect(stored.map((r) => [r.id, r.retryCount, r.lastError])).toEqual([
+      ['row-1', 2, null],
+      ['row-2', 0, null],
+    ]);
+    expect(dao.delete).not.toHaveBeenCalled();
+    expect(dao.markFailed).not.toHaveBeenCalled();
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(mockReportAuthError).not.toHaveBeenCalled();
+  });
+
+  it('still sends the rows before the drop and keeps the rest', async () => {
+    const { dao, stored } = makeQueue([
+      { ...row('BOOKMARK'), id: 'row-1' },
+      { ...row('BOOKMARK'), id: 'row-2' },
+    ]);
+    let calls = 0;
+    const handler: OutboxHandler = vi.fn(async () => {
+      calls += 1;
+      if (calls > 1) throw new OutboxDeferError('no live session');
+    });
+    const service = makeService(dao);
+    service.setHandler(handler);
+
+    await service.flush();
+
+    expect(stored.map((r) => [r.id, r.retryCount])).toEqual([['row-2', 0]]);
+    expect(dao.markFailed).not.toHaveBeenCalled();
   });
 });

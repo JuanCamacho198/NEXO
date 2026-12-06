@@ -30,8 +30,8 @@ export type DriveError = Error & { code?: SyncErrorCode; retryable?: boolean };
 
 /**
  * Module-level folder-resolution cache shared across ALL GDriveProvider
- * instances (SyncService.gdrive and GoogleDriveStateSync.gdrive are separate
- * instances). Without it, concurrent sync paths (syncBooks + syncState in
+ * instances (SyncService and DriveColdBackupService each hold their own).
+ * Without it, concurrent sync paths (syncBooks + syncState in
  * Promise.all) race to create duplicate Nexo/Books trees on first run.
  */
 let folderIds: string | null = null;
