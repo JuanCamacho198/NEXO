@@ -1,5 +1,7 @@
 package com.nexo.presentation.feature.highlights.utils
 
+import com.nexo.domain.model.ReadingPosition
+
 /**
  * A chapter as the location resolver needs it: its reading-order index, its
  * display title, and its resource href.
@@ -29,8 +31,6 @@ data class ChapterLocation(
  * publication.
  */
 object HighlightLocationResolver {
-    private const val PDF_PAGE_PREFIX = "pdfpage:"
-    private const val READIUM_PREFIX = "readium:"
     private val EPUB_SPINE_REGEX = Regex("/6/(\\d+)")
     private val TOTAL_PROGRESSION_REGEX = Regex("\"totalProgression\"\\s*:\\s*(-?[0-9.eE+]+)")
 
@@ -39,10 +39,9 @@ object HighlightLocationResolver {
      * Returns `null` for any other format.
      */
     fun pdfPageNumber(cfiRange: String): Int? =
-        if (!cfiRange.startsWith(PDF_PAGE_PREFIX)) {
-            null
-        } else {
-            cfiRange.removePrefix(PDF_PAGE_PREFIX).toIntOrNull()
+        when (val position = ReadingPosition.decode(cfiRange)) {
+            is ReadingPosition.PdfPage -> position.pageIndex
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> null
         }
 
     /**
@@ -50,10 +49,9 @@ object HighlightLocationResolver {
      * when the marker is absent or carries no href.
      */
     fun readiumHref(cfiRange: String): String? =
-        if (!cfiRange.startsWith(READIUM_PREFIX)) {
-            null
-        } else {
-            cfiRange.removePrefix(READIUM_PREFIX).trim().takeIf { it.isNotEmpty() }
+        when (val position = ReadingPosition.decode(cfiRange)) {
+            is ReadingPosition.ReadiumHref -> position.href.trim().takeIf { it.isNotEmpty() }
+            is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, null -> null
         }
 
     /**
