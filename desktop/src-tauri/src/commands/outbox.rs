@@ -13,19 +13,94 @@ pub fn addSyncOutboxItem(
     operation: String,
     payload_json: String,
 ) -> Result<String, CommandError> {
-    use uuid::Uuid;
     let repository = lock_repository(&state)?;
-    let conn = repository.connection();
-    let id = Uuid::new_v4().to_string();
+    add_sync_outbox_item_internal(
+        repository.connection(),
+        &entity_type,
+        entity_id.as_deref(),
+        &operation,
+        &payload_json,
+    )
+    .map_err(CommandError::from)
+}
+
+/// Every row records its owner from the payload's `userId`. The drain and the
+/// pending count only see rows by owner, so a row stored without one would sit
+/// in the queue forever: it is refused instead.
+pub fn add_sync_outbox_item_internal(
+    conn: &rusqlite::Connection,
+    entity_type: &str,
+    entity_id: Option<&str>,
+    operation: &str,
+    payload_json: &str,
+) -> Result<String, AppError> {
+    let user_id = payload_owner(payload_json)?;
+    let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     conn.execute(
-        "INSERT INTO sync_outbox (id, entity_type, entity_id, operation, payload_json, created_at, next_retry_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
-        rusqlite::params![id, entity_type, entity_id, operation, payload_json, now],
-    )
-    .map_err(|e| CommandError::from(AppError::Database(e)))?;
+        "INSERT INTO sync_outbox (id, entity_type, entity_id, operation, payload_json, user_id, created_at, next_retry_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        rusqlite::params![id, entity_type, entity_id, operation, payload_json, user_id, now],
+    )?;
     Ok(id)
 }
+
+fn payload_owner(payload_json: &str) -> Result<String, AppError> {
+    let payload: serde_json::Value = serde_json::from_str(payload_json)
+        .map_err(|e| AppError::InvalidInput(format!("payloadJson must be valid JSON: {}", e)))?;
+    payload
+        .get("userId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| {
+            AppError::InvalidInput(
+                "payloadJson must contain a non-empty userId string: a change with no owner can never be sent".to_string(),
+            )
+        })
+}
+
+/// What `adopt_ownerless_outbox_rows` did: rows given their payload's owner, and
+/// rows still ownerless because their payload names nobody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutboxAdoption {
+    pub adopted: usize,
+    pub left: usize,
+}
+
+/// Gives every ownerless row the owner its payload names. Rows written before
+/// inserts recorded the owner were never drained, and the drain's ownerless
+/// report counted each pass as a failed retry; those retries were never real
+/// send attempts, so an adopted row carrying only that marker starts over as a
+/// fresh row. A row whose payload has no `userId` is left untouched.
+/// Idempotent: a second run finds nothing to adopt.
+pub fn adopt_ownerless_outbox_rows(
+    conn: &rusqlite::Connection,
+) -> Result<OutboxAdoption, AppError> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let tx = conn.unchecked_transaction()?;
+    let adopted = tx.execute(
+        "UPDATE sync_outbox
+         SET user_id = json_extract(payload_json, '$.userId'),
+             retry_count = CASE WHEN last_error = ?1 THEN 0 ELSE retry_count END,
+             next_retry_at = CASE WHEN last_error = ?1 THEN ?2 ELSE next_retry_at END,
+             last_error = CASE WHEN last_error = ?1 THEN NULL ELSE last_error END
+         WHERE (user_id IS NULL OR user_id = '')
+           AND json_valid(payload_json)
+           AND json_type(payload_json, '$.userId') = 'text'
+           AND json_extract(payload_json, '$.userId') <> ''",
+        rusqlite::params![OWNERLESS_ROW_ERROR, now],
+    )?;
+    let left: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM sync_outbox WHERE user_id IS NULL OR user_id = ''",
+        [],
+        |row| row.get(0),
+    )?;
+    tx.commit()?;
+    Ok(OutboxAdoption { adopted, left: left as usize })
+}
+
+const OWNERLESS_ROW_ERROR: &str = "outbox row has no owner (payload userId missing); skipped";
 
 /// Transactional UPDATE-else-INSERT that coalesces an outbox row per
 /// (entity_type, entity_id) + payload `userId` (D5, SR-4.1).
@@ -265,12 +340,12 @@ fn report_ownerless_outbox_rows(conn: &rusqlite::Connection, now: &str) -> Resul
     conn.execute(
         "UPDATE sync_outbox
          SET retry_count = retry_count + 1,
-             last_error = 'outbox row has no owner (payload userId missing); skipped',
+             last_error = ?3,
              next_retry_at = ?1
          WHERE (user_id IS NULL OR user_id = '')
            AND next_retry_at <= ?2
            AND retry_count < 50",
-        rusqlite::params![next_retry_at, now],
+        rusqlite::params![next_retry_at, now, OWNERLESS_ROW_ERROR],
     )
     .map_err(|e| format!("Failed to mark ownerless outbox rows: {e}"))?;
     eprintln!("sync_outbox: skipped {} ownerless row(s) with no payload userId", ownerless);
@@ -777,5 +852,118 @@ mod outbox_tests {
 
         assert_eq!(ready_ids_for(&conn, "user-a"), vec!["legacy".to_string()]);
         assert!(ready_ids_for(&conn, "user-b").is_empty());
+    }
+
+    fn stored_owner(conn: &Connection, id: &str) -> Option<String> {
+        conn.query_row("SELECT user_id FROM sync_outbox WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn plain_insert_stores_the_payload_owner() {
+        let conn = outbox_connection();
+        let id = add_sync_outbox_item_internal(
+            &conn,
+            "BOOKMARK",
+            Some("bm-1"),
+            "UPSERT",
+            r#"{"userId":"user-a","bookId":"book-1","updatedAt":"2026-12-05T10:00:00Z"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(stored_owner(&conn, &id).as_deref(), Some("user-a"));
+        assert_eq!(ready_ids_for(&conn, "user-a"), vec![id]);
+        assert_eq!(count_sync_outbox_pending_for_user(&conn, "user-a").unwrap(), 1);
+    }
+
+    #[test]
+    fn plain_insert_without_an_owner_is_refused() {
+        let conn = outbox_connection();
+        for payload in [r#"{"title":"Book"}"#, r#"{"userId":""}"#, r#"{"userId":42}"#, "not json"] {
+            let result =
+                add_sync_outbox_item_internal(&conn, "BOOK", Some("book-1"), "UPSERT", payload);
+            assert!(result.is_err(), "payload {payload} must be refused");
+        }
+        assert_eq!(count_rows(&conn), 0, "a refused insert must store nothing");
+    }
+
+    fn insert_ownerless(conn: &Connection, id: &str, payload: &str, retries: i32) {
+        conn.execute(
+            "INSERT INTO sync_outbox (id, entity_type, entity_id, operation, payload_json, retry_count, last_error, created_at, next_retry_at)
+             VALUES (?1, 'BOOKMARK', ?1, 'UPSERT', ?2, ?3, ?4, '2026-11-30T12:00:00Z', '2999-01-01T00:00:00Z')",
+            rusqlite::params![id, payload, retries, OWNERLESS_ROW_ERROR],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn adoption_takes_the_owner_from_the_payload_and_skips_rows_without_one() {
+        let conn = outbox_connection();
+        insert_ownerless(&conn, "has-owner", r#"{"userId":"user-a","bookId":"b"}"#, 50);
+        insert_ownerless(&conn, "no-owner", r#"{"title":"Book"}"#, 50);
+        insert_ownerless(&conn, "empty-owner", r#"{"userId":""}"#, 3);
+
+        let result = adopt_ownerless_outbox_rows(&conn).unwrap();
+
+        assert_eq!(result, OutboxAdoption { adopted: 1, left: 2 });
+        assert_eq!(stored_owner(&conn, "has-owner").as_deref(), Some("user-a"));
+        let (retry, last_error): (i32, Option<String>) = conn
+            .query_row(
+                "SELECT retry_count, last_error FROM sync_outbox WHERE id = 'has-owner'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((retry, last_error), (0, None), "ownerless skips were never real send attempts");
+
+        let untouched: (Option<String>, i32, String) = conn
+            .query_row(
+                "SELECT user_id, retry_count, next_retry_at FROM sync_outbox WHERE id = 'no-owner'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(untouched, (None, 50, "2999-01-01T00:00:00Z".to_string()));
+
+        assert_eq!(
+            adopt_ownerless_outbox_rows(&conn).unwrap(),
+            OutboxAdoption { adopted: 0, left: 2 },
+            "a second run must be a no-op"
+        );
+    }
+
+    #[test]
+    fn adopted_row_appears_in_the_ready_list() {
+        let conn = outbox_connection();
+        insert_ownerless(&conn, "stuck", r#"{"userId":"user-a","bookId":"b"}"#, 50);
+        assert!(ready_ids_for(&conn, "user-a").is_empty());
+
+        adopt_ownerless_outbox_rows(&conn).unwrap();
+
+        assert_eq!(ready_ids_for(&conn, "user-a"), vec!["stuck".to_string()]);
+        assert!(ready_ids_for(&conn, "user-b").is_empty());
+    }
+
+    /// Adoption keeps a real failure history: only the ownerless marker's
+    /// counted skips are cleared.
+    #[test]
+    fn adoption_keeps_real_retry_state() {
+        let conn = outbox_connection();
+        conn.execute(
+            "INSERT INTO sync_outbox (id, entity_type, entity_id, operation, payload_json, retry_count, last_error, created_at, next_retry_at)
+             VALUES ('failed', 'BOOKMARK', 'failed', 'UPSERT', '{\"userId\":\"user-a\"}', 7, 'HTTP 500', '2026-11-30T12:00:00Z', '2999-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        adopt_ownerless_outbox_rows(&conn).unwrap();
+
+        let row: (Option<String>, i32, Option<String>) = conn
+            .query_row(
+                "SELECT user_id, retry_count, last_error FROM sync_outbox WHERE id = 'failed'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (Some("user-a".to_string()), 7, Some("HTTP 500".to_string())));
     }
 }

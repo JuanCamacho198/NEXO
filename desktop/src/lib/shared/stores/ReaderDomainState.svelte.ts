@@ -296,6 +296,8 @@ class ReaderDomainState {
     try {
       const saved = await this.viewerPort.saveReadingSession(payload);
       void this.onStatsRefreshNeeded?.(bookId);
+      // The outbox refuses a change with no owner: a signed-out session stays local.
+      if (!authState.userId) return;
       const outboxPayload = {
         id: saved.id,
         bookId,
@@ -303,7 +305,7 @@ class ReaderDomainState {
         endedAt: event.endedAt,
         durationMinutes: saved.durationMinutes,
         date: saved.date,
-        userId: authState.userId ?? '',
+        userId: authState.userId,
         updatedAtEpochMillis: saved.updatedAtEpochMillis,
         startPercentage: event.startPercentage,
         endPercentage: event.endPercentage,
