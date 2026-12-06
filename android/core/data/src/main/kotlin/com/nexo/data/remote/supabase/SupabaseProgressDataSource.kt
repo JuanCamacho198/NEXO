@@ -120,11 +120,19 @@ class SupabaseProgressDataSource {
 
     // ─── Bookmarks ───────────────────────────────────────────────
 
+    /**
+     * Upserts on the primary key, like highlights. The only other unique index,
+     * `idx_bm_active (user_id, book_id, coalesce(cfi_location, '')) WHERE deleted_at IS NULL`,
+     * is partial and on an expression, so Postgres cannot infer it from
+     * `user_id, book_id, cfi_location` and rejects every such upsert (42P10).
+     * Two devices bookmarking the same spot under different ids still hit that
+     * index (23505, HTTP 409), which the outbox treats as a rejection.
+     */
     suspend fun upsertBookmark(bookmark: BookmarkRow): BookmarkRow {
         // Empty response body = successful write (see decodeSingleOrNullTolerant).
         return postgrest["bookmarks"]
             .upsert(bookmark) {
-                onConflict = "user_id, book_id, cfi_location"
+                onConflict = "id"
                 headers.append("Prefer", "return=representation")
             }.decodeSingleOrNullTolerant<BookmarkRow>()
             ?: bookmark
