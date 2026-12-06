@@ -162,6 +162,40 @@ function ensureValidJson(json: string): void {
   }
 }
 
+const errorField = (value: unknown): string | null => {
+  if (typeof value === 'number') return String(value);
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+/**
+ * Readable text for a row's `last_error`. Supabase/PostgREST errors arrive as
+ * plain `{ message, code, details, hint }` objects, which `String()` turns into
+ * "[object Object]" — so all four are spelled out.
+ */
+export function describeOutboxError(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (typeof error !== 'object' || error === null) return String(error);
+  const fields = error as { message?: unknown; code?: unknown; details?: unknown; hint?: unknown };
+  const message = errorField(fields.message);
+  const extras = (['code', 'details', 'hint'] as const)
+    .map((key) => [key, errorField(fields[key])] as const)
+    .filter(([, value]) => value !== null)
+    .map(([key, value]) => `${key}: ${value}`);
+  if (message === null && extras.length === 0) {
+    try {
+      const json = JSON.stringify(error);
+      if (json && json !== '{}') return json;
+    } catch {
+      // Circular or otherwise unserialisable: fall through.
+    }
+    return String(error);
+  }
+  const head = message ?? (error instanceof Error ? error.name : 'Error');
+  return extras.length > 0 ? `${head} (${extras.join('; ')})` : head;
+}
+
 /**
  * Auth-class failure detection (D4, R2): the outbox circuit breaker pauses on
  * these and only these failures. A PostgrestError with HTTP status 400 (RLS

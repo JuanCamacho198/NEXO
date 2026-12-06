@@ -366,9 +366,13 @@ export class SupabaseProgressSync {
   // ─── Bookmarks ────────────────────────────────────────────────
 
   /**
-   * Upsert a single bookmark row.
-   * ON CONFLICT(user_id, book_id, COALESCE(cfi_location,'')) DO UPDATE
-   * but only for rows WHERE deleted_at IS NULL.
+   * Upsert a single bookmark row, ON CONFLICT(id) like highlights.
+   *
+   * The arbiter must be `id`: the only other unique index,
+   * `idx_bm_active (user_id, book_id, coalesce(cfi_location, '')) WHERE
+   * deleted_at IS NULL`, is partial and on an expression, so Postgres cannot
+   * infer it from `user_id, book_id, cfi_location` and rejects every such
+   * upsert (42P10).
    */
   async upsertBookmark(bookmark: SupabaseBookmarkRow): Promise<void> {
     if (this.isGated()) return;
@@ -384,7 +388,7 @@ export class SupabaseProgressSync {
     };
 
     const { error } = await this.supabase.from('bookmarks').upsert(payload, {
-      onConflict: 'user_id, book_id, cfi_location',
+      onConflict: 'id',
       ignoreDuplicates: false,
     });
 
@@ -852,7 +856,7 @@ export class SupabaseProgressSync {
           updated_at: b.updatedAt,
         })),
         {
-          onConflict: 'user_id, book_id, cfi_location',
+          onConflict: 'id',
           ignoreDuplicates: false,
         },
       );

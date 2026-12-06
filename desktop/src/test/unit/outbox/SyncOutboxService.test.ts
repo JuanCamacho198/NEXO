@@ -188,7 +188,10 @@ describe('SyncOutboxService — live-session flush gate (SR-1.1)', () => {
 
     expect(mockReportAuthError).toHaveBeenCalledWith(authError);
     expect(dao.delete).not.toHaveBeenCalled();
-    expect(dao.markFailed).toHaveBeenCalledWith('row-1', authError.message);
+    expect(dao.markFailed).toHaveBeenCalledWith(
+      'row-1',
+      `${authError.message} (code: AUTH_REQUIRED)`,
+    );
   });
 
   it('leaves non-auth failures to the existing backoff path without touching the banner', async () => {
@@ -201,6 +204,29 @@ describe('SyncOutboxService — live-session flush gate (SR-1.1)', () => {
     expect(mockReportAuthError).toHaveBeenCalledWith(expect.any(Error));
     expect(mockReportAuthError).toHaveReturnedWith(false);
     expect(dao.markFailed).toHaveBeenCalledWith('row-1', 'network drop');
+  });
+});
+
+describe('SyncOutboxService — readable last_error', () => {
+  it('records a plain PostgREST error object as readable text, not "[object Object]"', async () => {
+    const dao = makeDao([row('BOOKMARK')]);
+    const service = makeService(dao);
+    service.setHandler(
+      vi.fn().mockRejectedValue({
+        message:
+          'there is no unique or exclusion constraint matching the ON CONFLICT specification',
+        code: '42P10',
+        details: null,
+        hint: null,
+      }),
+    );
+
+    await service.flush();
+
+    expect(dao.markFailed).toHaveBeenCalledWith(
+      'row-1',
+      'there is no unique or exclusion constraint matching the ON CONFLICT specification (code: 42P10)',
+    );
   });
 });
 
@@ -228,7 +254,7 @@ describe('SyncOutboxService — auth circuit breaker (D4, SR-2.1/4.2)', () => {
 
     // Row kept (never dropped) + retry state preserved via markFailed.
     expect(dao.delete).not.toHaveBeenCalled();
-    expect(dao.markFailed).toHaveBeenCalledWith('row-1', 'RLS denied');
+    expect(dao.markFailed).toHaveBeenCalledWith('row-1', 'RLS denied (code: 42501)');
     expect(service.isBreakerPaused()).toBe(true);
 
     // Next flush while armed: ENTIRE flush skipped — no listReady, no handler.
