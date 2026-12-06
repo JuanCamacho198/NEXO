@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.8.0](https://github.com/JuanCamacho198/NEXO/compare/android-v0.7.2...android-v0.8.0) (2026-12-06)
+
+
+### Features
+
+* **discover:** change both topic shelves every three days ([5fd596e](https://github.com/JuanCamacho198/NEXO/commit/5fd596e24bd064d1464abf364951506312ebd6ff))
+* **discover:** show only books whose cover actually loaded on a shelf ([74b3a6b](https://github.com/JuanCamacho198/NEXO/commit/74b3a6b8fcafebff8aa774152acac0d14843b07f))
+* **nav:** draw Discover as a compass instead of a magnifier ([97a9c0c](https://github.com/JuanCamacho198/NEXO/commit/97a9c0c7228537b1530062061a070645f3976e06))
+* **notifications:** send the daily reading reminder onboarding promised ([7ae22fb](https://github.com/JuanCamacho198/NEXO/commit/7ae22fb5cfaeb31764661e61b03d6353d4cb6367))
+* **pdf:** mark saved dictionary words on rendered PDF pages ([9dc27a1](https://github.com/JuanCamacho198/NEXO/commit/9dc27a10fcfb2e6bf1f4d258f5f448f74362893e))
+* **reader:** expose saved dictionary words and mark style to the readers ([9affa49](https://github.com/JuanCamacho198/NEXO/commit/9affa496cb0ade457e50828cecb432ed91a9cd14))
+* **reader:** mark saved dictionary words in EPUB text ([dab5003](https://github.com/JuanCamacho198/NEXO/commit/dab50037122676f621781f39a8693ec4354de707))
+* **reader:** mark saved dictionary words in the Android EPUB and PDF readers ([d844316](https://github.com/JuanCamacho198/NEXO/commit/d8443167730f99c31c23e2539ba66236b5a8f3e3))
+* **settings:** choose how saved dictionary words are marked while reading ([619df84](https://github.com/JuanCamacho198/NEXO/commit/619df8414b1b47f688c4d1c6e9fb4860a791840a))
+* **streak:** a flame that says where today stands, and a sheet behind it ([4e36c42](https://github.com/JuanCamacho198/NEXO/commit/4e36c426412cc34d367fdf65a87b09d5f9870392))
+* **sync:** count and show changes Android had to discard ([4bbc519](https://github.com/JuanCamacho198/NEXO/commit/4bbc5193508fe4c44738187cc7cac59648a4dcd8))
+* **sync:** show Android's real sync status on the Sync screen ([a73206f](https://github.com/JuanCamacho198/NEXO/commit/a73206fbead3a9a39ce54aafce38c23bed2e1003))
+* **sync:** warn on Android when the device clock is off ([3cb4284](https://github.com/JuanCamacho198/NEXO/commit/3cb428446bb85448b4ebd7af3fba1a2026afae0b))
+* **ui:** one header for every tab, with the same avatar and reading streak ([6db61c2](https://github.com/JuanCamacho198/NEXO/commit/6db61c24f797a2eeae88d702615a73ab34a58ef2))
+* **update:** announce Android updates without blocking, and show the install ([29c4c97](https://github.com/JuanCamacho198/NEXO/commit/29c4c97ae4f3240024ddf1041f4b269f68f798f5))
+* **update:** turn GitHub release notes into highlights a reader can read ([4fac7b5](https://github.com/JuanCamacho198/NEXO/commit/4fac7b5bb12ac11efe7b537ce72ee20f5dbc1280))
+
+
+### Bug Fixes
+
+* **android:** route the library's import button through the shared import launcher ([72a23f9](https://github.com/JuanCamacho198/NEXO/commit/72a23f95b604fb19502f2542d733cb7620dfac08))
+* **auth:** give Supabase requests 30 seconds before timing out ([13d179e](https://github.com/JuanCamacho198/NEXO/commit/13d179e0e3e2f9b9d7d90c6c61f3defec45b4d79))
+* **auth:** renew Android's session when the server says it expired ([c614b43](https://github.com/JuanCamacho198/NEXO/commit/c614b432c4ad8da47dad4c6e4809c9683927f1a9))
+* **auth:** show friendly localized sign-in errors and fail requests after 30s ([bb2bee0](https://github.com/JuanCamacho198/NEXO/commit/bb2bee0ef8bd59f9984f461aaccff6868756cb5c))
+* **auth:** show friendly localized sign-in errors instead of raw exceptions ([d46d9f4](https://github.com/JuanCamacho198/NEXO/commit/d46d9f492a8cff8e7a6d033c2b6e20b656967cc3))
+* **home:** keep the hero photo from stretching the short hero ([79108df](https://github.com/JuanCamacho198/NEXO/commit/79108df6e16879456ddd4f417b7256ca83e26a02))
+* **home:** let the hero grow so a large font no longer erases the Explore label ([92b041b](https://github.com/JuanCamacho198/NEXO/commit/92b041b89a9b1dbe41da5e4f152440770d76417f))
+* **pdf:** declare the dictionary marks bridge for the viewer type check ([5df3ea4](https://github.com/JuanCamacho198/NEXO/commit/5df3ea4b9bac095b90bc95e770d20920f63f8469))
+* **pdf:** make saved-word marks match whole words in PDFs ([186408f](https://github.com/JuanCamacho198/NEXO/commit/186408f68f88c24cb3ce3af51e870aa6f75d31d1))
+* **reader:** keep dictionary marks amber in the dark EPUB theme ([a7933d2](https://github.com/JuanCamacho198/NEXO/commit/a7933d29126210bef1f7cff8c5b7114a2130eea4))
+* **reader:** stop dictionary marks from vanishing after 300 matches per chapter ([e37254b](https://github.com/JuanCamacho198/NEXO/commit/e37254b727f6edce5eea8d762a7a0b06e777e5fa))
+* **streak:** count the account's goal days on every device, and keep today alive ([1e1cd67](https://github.com/JuanCamacho198/NEXO/commit/1e1cd67bd99271c2a4febdf3525ca636b4029f7d))
+* **streak:** name the sheet's days in the language the system uses now ([c2b9830](https://github.com/JuanCamacho198/NEXO/commit/c2b9830d6a8956060c3290ac5714c13b5833fd83))
+* **sync:** catch Android up on changes made on other devices ([886c3e8](https://github.com/JuanCamacho198/NEXO/commit/886c3e8edff90dcbde32f3684ac91267ae9e1201))
+* **sync:** don't count Drive uploads that failed offline as failures ([9b50c89](https://github.com/JuanCamacho198/NEXO/commit/9b50c898e87542b0a8075459ce5e1791ecf477af))
+* **sync:** harden sync between Android and desktop ([971c0c7](https://github.com/JuanCamacho198/NEXO/commit/971c0c7a1d29ec6967cc9c4404923b95dab36c15))
+* **sync:** keep Android changes queued while offline instead of dropping them ([1f87aca](https://github.com/JuanCamacho198/NEXO/commit/1f87acaff4ba9659d5b9c675acbf09a3c17c2f6b))
+* **sync:** let Android bookmarks reach the server ([f7b2fdc](https://github.com/JuanCamacho198/NEXO/commit/f7b2fdc1182963bf5fead9991959050337330155))
+* **sync:** let Android sync start again after signing out and back in ([41559fb](https://github.com/JuanCamacho198/NEXO/commit/41559fbd78f0b30159e9f8a929ba60842abcb6c4))
+* **sync:** let Android take reading progress from other devices ([e0e8394](https://github.com/JuanCamacho198/NEXO/commit/e0e8394ad04674c5f5abef2c32360a2de298895e))
+* **sync:** move Android's Drive books under old names to the current name ([c78e797](https://github.com/JuanCamacho198/NEXO/commit/c78e7977155d44469bc1e551bfa4be31ed7cd3df))
+* **sync:** read and write PDF bookmark pages the same way on both apps ([3243ce1](https://github.com/JuanCamacho198/NEXO/commit/3243ce1bbf37efdef05139d168bb6c07c0676f83))
+* **sync:** stamp deletes with their time so other devices notice them ([a51619f](https://github.com/JuanCamacho198/NEXO/commit/a51619faedf4c6855f99c49078958e3f974bead0))
+* **sync:** stop waiting for a book that has already arrived ([03b3bb9](https://github.com/JuanCamacho198/NEXO/commit/03b3bb9427fb71c1268a341da7f5ea61f72878e1))
+
+
+### Performance Improvements
+
+* **reader:** paint dictionary marks from the page instead of Readium decorations ([7e757d7](https://github.com/JuanCamacho198/NEXO/commit/7e757d7b93a552a74da2b2bd407e489a4bb4e3d0))
+
 ## [0.3.0](https://github.com/JuanCamacho198/NEXO/compare/android-v0.2.0...android-v0.3.0) (2026-09-17)
 
 

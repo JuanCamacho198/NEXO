@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.9.0](https://github.com/JuanCamacho198/NEXO/compare/desktop-v0.8.2...desktop-v0.9.0) (2026-12-06)
+
+
+### Features
+
+* **dictionary:** add whole-word matcher and mark styles for dictionary words ([f6c21e5](https://github.com/JuanCamacho198/NEXO/commit/f6c21e56473d4024fe7b7ef080dfaf208f668043))
+* **discover:** change both topic shelves every three days ([5fd596e](https://github.com/JuanCamacho198/NEXO/commit/5fd596e24bd064d1464abf364951506312ebd6ff))
+* **reader:** mark dictionary words in EPUB chapters and PDF pages ([ef3209f](https://github.com/JuanCamacho198/NEXO/commit/ef3209f4203484d728c27cd61868ed6209f4fb75))
+* **reader:** mark saved dictionary words in the desktop EPUB and PDF readers ([9ed759e](https://github.com/JuanCamacho198/NEXO/commit/9ed759e7ae55a9957823c8198faf7067ba2cbe51))
+* **settings:** choose how dictionary words are marked while reading ([5300074](https://github.com/JuanCamacho198/NEXO/commit/5300074ce2dd0e183f56947db88dcdb08410fbe0))
+* **streak:** give desktop the three-state flame and the streak dialog ([18e3aba](https://github.com/JuanCamacho198/NEXO/commit/18e3aba88c6d68cd99bf1549b09007b647ea2678))
+* **sync:** count and show changes the desktop had to discard ([24b48e6](https://github.com/JuanCamacho198/NEXO/commit/24b48e6e4197cdf31d14be363f1aebcf396bb53b))
+* **sync:** remember and sync the page you're on in a PDF on the desktop ([42ad26b](https://github.com/JuanCamacho198/NEXO/commit/42ad26b813f51aa35509fb38a2c533d01802f069))
+* **sync:** show the desktop's real sync status ([1541b70](https://github.com/JuanCamacho198/NEXO/commit/1541b705687a11189caccc329dd705257018447b))
+* **sync:** warn on the desktop when the device clock is off ([881f9df](https://github.com/JuanCamacho198/NEXO/commit/881f9df20c77d873052a0bc5666a82f511a9f540))
+* **update:** let desktop announce an update with a way to install it ([2d13f38](https://github.com/JuanCamacho198/NEXO/commit/2d13f381f04c25b42e9f78ecd3c72b3496070db3))
+* **update:** turn GitHub release notes into highlights a reader can read ([4fac7b5](https://github.com/JuanCamacho198/NEXO/commit/4fac7b5bb12ac11efe7b537ce72ee20f5dbc1280))
+
+
+### Bug Fixes
+
+* **desktop:** an EPUB highlight edit pushes the rect_json its create pushed ([189c9d3](https://github.com/JuanCamacho198/NEXO/commit/189c9d38885fa17b5c75415f46b14de0b3215073))
+* **desktop:** disable the EPUB prev/next arrows at the start and end of the book ([622cf2d](https://github.com/JuanCamacho198/NEXO/commit/622cf2d8c87b5442dfdbb611b78d757cb1d6e861))
+* **reader:** draw PDF highlights on the desktop in the same units as Android ([b2b6555](https://github.com/JuanCamacho198/NEXO/commit/b2b65554c72d9c058356f90e6fcf90242e83b42e))
+* **reader:** stop dictionary marks from vanishing after 300 matches per chapter ([da04b2d](https://github.com/JuanCamacho198/NEXO/commit/da04b2d5fcab1518d617653913d7efca5e03127a))
+* **streak:** give desktop the account streak Android shows ([ae7502a](https://github.com/JuanCamacho198/NEXO/commit/ae7502a44070fabfeec3d2ec291265bef7b4f236))
+* **sync:** catch the desktop up on changes made while it was closed ([dc006f9](https://github.com/JuanCamacho198/NEXO/commit/dc006f911df8aca3f2a385b1a115e87b95abe9f8))
+* **sync:** clean PDF highlight shapes on the desktop the way Android does ([4005818](https://github.com/JuanCamacho198/NEXO/commit/40058183e38201f8c83d15429480eff25198853c))
+* **sync:** don't send a PDF back to an older page the first time it syncs ([f1e50a6](https://github.com/JuanCamacho198/NEXO/commit/f1e50a661f6987a8c3881a319e3acbe2a47825a4))
+* **sync:** harden sync between Android and desktop ([971c0c7](https://github.com/JuanCamacho198/NEXO/commit/971c0c7a1d29ec6967cc9c4404923b95dab36c15))
+* **sync:** keep desktop changes queued when the session drops mid-sync ([16bb33d](https://github.com/JuanCamacho198/NEXO/commit/16bb33d12fb802de71df71480073c1e57fdd2af5))
+* **sync:** read and write PDF bookmark pages the same way on both apps ([3243ce1](https://github.com/JuanCamacho198/NEXO/commit/3243ce1bbf37efdef05139d168bb6c07c0676f83))
+* **sync:** read reading positions on the desktop the way Android does ([75b81a1](https://github.com/JuanCamacho198/NEXO/commit/75b81a1b1e347fa2d92b9bd631155fcf13468cc1))
+* **sync:** send desktop bookmark changes and show why a change fails to send ([cf6843f](https://github.com/JuanCamacho198/NEXO/commit/cf6843f594380f3d7e21e8ff31e75b7358f1f9b6))
+* **sync:** stop desktop changes being stuck in the queue without an owner ([71e1489](https://github.com/JuanCamacho198/NEXO/commit/71e14893fa20845bad3bf45375e899feaf040258))
+* **sync:** stop the desktop taking older reading progress over newer ([18e57e3](https://github.com/JuanCamacho198/NEXO/commit/18e57e3dd59bf864a065a1d45626976d3de58bb8))
+
 ## [0.3.0](https://github.com/JuanCamacho198/NEXTPAGE/compare/desktop-v0.2.0...desktop-v0.3.0) (2026-09-17)
 
 
