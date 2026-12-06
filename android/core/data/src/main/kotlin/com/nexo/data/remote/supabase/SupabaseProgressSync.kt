@@ -758,10 +758,9 @@ class SupabaseProgressSync(
             // Backfill: persist corrected if needed (already normalized above)
             readingProgressDao.upsert(
                 com.nexo.data.local.entity.ReadingProgressEntity(
-                    id =
-                        row.id ?: java.util.UUID
-                            .randomUUID()
-                            .toString(),
+                    // Keep the local id: (user_id, book_id) is unique, and Room's upsert
+                    // falls back to an UPDATE by the server id, which matches no row.
+                    id = localProgress?.id ?: row.id ?: UUID.randomUUID().toString(),
                     bookId = row.bookId,
                     cfiLocation = row.cfiLocation,
                     percentage = row.percentage.toFloat(),
