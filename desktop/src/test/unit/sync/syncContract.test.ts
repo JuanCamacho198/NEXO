@@ -146,7 +146,11 @@ describe('sync contract: locator', () => {
 });
 
 describe('sync contract: highlight rect payload', () => {
-  runContract<{ value: unknown }>('highlight-rect.json', ({ value }) => rectJsonToText(value), compareJsonText);
+  runContract<{ value: unknown }>(
+    'highlight-rect.json',
+    ({ value }) => rectJsonToText(value),
+    compareJsonText,
+  );
 });
 
 describe('sync contract: PDF bookmark location', () => {
