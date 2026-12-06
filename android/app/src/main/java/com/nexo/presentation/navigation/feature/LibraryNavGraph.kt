@@ -7,8 +7,11 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
+import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.feature.library.LibraryScreen
 import com.nexo.presentation.navigation.NexoDestination
+import com.nexo.presentation.navigation.importMimeTypes
+import com.nexo.presentation.navigation.rememberImportLauncher
 import com.nexo.presentation.viewmodel.LibraryViewModel
 import com.nexo.ui.components.molecules.TopBarIdentity
 
@@ -17,10 +20,12 @@ import com.nexo.ui.components.molecules.TopBarIdentity
  *
  * Receives host [libraryViewModel] + [topBarIdentity] threading verbatim.
  * onSelectBook write lambda keeps selectedBook* in host rememberSaveable.
+ * The shelf's import buttons use the same [rememberImportLauncher] as Home.
  */
 fun NavGraphBuilder.libraryGraph(
     navController: NavController,
     libraryViewModel: LibraryViewModel,
+    activeUser: ActiveUserProvider,
     driveAuthHelper: GoogleDriveAuthHelper,
     topBarIdentity: TopBarIdentity,
     contentPadding: PaddingValues,
@@ -33,6 +38,7 @@ fun NavGraphBuilder.libraryGraph(
         popEnterTransition = { fadeIn() },
         popExitTransition = { fadeOut() },
     ) {
+        val importLauncher = rememberImportLauncher(libraryViewModel, activeUser)
         LibraryScreen(
             contentPadding = contentPadding,
             viewModel = libraryViewModel,
@@ -45,6 +51,7 @@ fun NavGraphBuilder.libraryGraph(
             onEditBook = { bookId ->
                 navController.navigate("book_edit/$bookId")
             },
+            onImportBook = { importLauncher.launch(importMimeTypes()) },
         )
     }
 }

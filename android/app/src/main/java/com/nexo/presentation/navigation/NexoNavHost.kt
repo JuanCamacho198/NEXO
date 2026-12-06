@@ -532,6 +532,7 @@ fun NexoNavHost(
                         libraryGraph(
                             navController = navController,
                             libraryViewModel = libraryViewModel,
+                            activeUser = activeUserProvider,
                             driveAuthHelper = driveAuthHelper,
                             topBarIdentity = topBarIdentity,
                             contentPadding = innerPadding,

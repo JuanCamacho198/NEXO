@@ -32,12 +32,13 @@ import java.io.File
  * same filename never overwrite each other. When no account is active (signed
  * out, or the anonymous/local session of decision D5) the import is refused
  * before any byte is written to disk, and so is a file whose name and mime
- * type name no supported [BookFormat] (see [importFormatOf]).
+ * type name no supported [BookFormat] (see [planImport]). Every picker in the
+ * app (Home and Library) goes through this launcher.
  *
  * Usage:
  * ```
  * val importLauncher = rememberImportLauncher(libraryViewModel, activeUser)
- * homeGraph(..., onImportBook = { importLauncher.launch(BookFormat.entries.map { it.mimeType }.toTypedArray()) })
+ * homeGraph(..., onImportBook = { importLauncher.launch(importMimeTypes()) })
  * ```
  */
 @Composable
@@ -59,16 +60,7 @@ fun rememberImportLauncher(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri: Uri? ->
             if (uri == null) return@rememberLauncherForActivityResult
-
-            // D5: the anonymous/local path persists nothing. Refuse before the
-            // first filesystem write rather than discovering it mid-import.
             val userId = activeUser.currentUserId()
-            if (userId == null) {
-                android.widget.Toast
-                    .makeText(context, refusedMessage, android.widget.Toast.LENGTH_SHORT)
-                    .show()
-                return@rememberLauncherForActivityResult
-            }
 
             scope.launch {
                 runCatching {
@@ -78,38 +70,31 @@ fun rememberImportLauncher(
                             ?: "imported_book"
                     val mimeType = context.contentResolver.getType(uri)
 
-                    val format = importFormatOf(fileName, mimeType)
-                    if (format == null) {
-                        android.widget.Toast
-                            .makeText(context, unsupportedMessage, android.widget.Toast.LENGTH_SHORT)
-                            .show()
-                        return@runCatching
-                    }
-
-                    val directory =
-                        when (format) {
-                            BookFormat.PDF -> AccountStorageLayout.PDFS_DIR
-                            BookFormat.EPUB -> AccountStorageLayout.EPUBS_DIR
+                    when (val plan = planImport(layout, userId, fileName, mimeType)) {
+                        // D5: the anonymous/local path persists nothing.
+                        ImportPlan.SignedOut -> showToast(context, refusedMessage)
+                        ImportPlan.Unsupported -> showToast(context, unsupportedMessage)
+                        is ImportPlan.Copy -> {
+                            val bookFile = plan.target
+                            bookFile.parentFile?.mkdirs()
+                            withContext(Dispatchers.IO) {
+                                copyInto(context, uri, bookFile)
+                            }
+                            when (plan.format) {
+                                BookFormat.PDF ->
+                                    libraryViewModel.importPdfBook(
+                                        sourcePath = bookFile.absolutePath,
+                                        fallbackTitle = plan.fallbackTitle,
+                                        pdfFile = bookFile,
+                                    )
+                                BookFormat.EPUB ->
+                                    libraryViewModel.importBookFromEpub(
+                                        sourcePath = bookFile.absolutePath,
+                                        fallbackTitle = plan.fallbackTitle,
+                                        inputStreamProvider = { bookFile.inputStream() },
+                                    )
+                            }
                         }
-                    val bookFile = layout.namedFile(directory, userId, fileName)
-                    bookFile.parentFile?.mkdirs()
-                    withContext(Dispatchers.IO) {
-                        copyInto(context, uri, bookFile)
-                    }
-                    val fallbackTitle = fileName.removeSuffix(".${format.extension}")
-                    when (format) {
-                        BookFormat.PDF ->
-                            libraryViewModel.importPdfBook(
-                                sourcePath = bookFile.absolutePath,
-                                fallbackTitle = fallbackTitle,
-                                pdfFile = bookFile,
-                            )
-                        BookFormat.EPUB ->
-                            libraryViewModel.importBookFromEpub(
-                                sourcePath = bookFile.absolutePath,
-                                fallbackTitle = fallbackTitle,
-                                inputStreamProvider = { bookFile.inputStream() },
-                            )
                     }
                 }.onFailure { error ->
                     android.widget.Toast
@@ -126,6 +111,51 @@ fun rememberImportLauncher(
             }
         },
     )
+}
+
+/** What a picked file becomes: refused, rejected, or copied to [Copy.target]. */
+internal sealed interface ImportPlan {
+    data object SignedOut : ImportPlan
+
+    data object Unsupported : ImportPlan
+
+    data class Copy(
+        val format: BookFormat,
+        val target: File,
+        val fallbackTitle: String,
+    ) : ImportPlan
+}
+
+internal fun planImport(
+    layout: AccountStorageLayout,
+    userId: String?,
+    fileName: String,
+    mimeType: String?,
+): ImportPlan {
+    if (userId == null) return ImportPlan.SignedOut
+    val format = importFormatOf(fileName, mimeType) ?: return ImportPlan.Unsupported
+    val directory =
+        when (format) {
+            BookFormat.PDF -> AccountStorageLayout.PDFS_DIR
+            BookFormat.EPUB -> AccountStorageLayout.EPUBS_DIR
+        }
+    return ImportPlan.Copy(
+        format = format,
+        target = layout.namedFile(directory, userId, fileName),
+        fallbackTitle = fileName.removeSuffix(".${format.extension}"),
+    )
+}
+
+/** The picker's mime list: one entry per supported [BookFormat]. */
+fun importMimeTypes(): Array<String> = BookFormat.entries.map { it.mimeType }.toTypedArray()
+
+private fun showToast(
+    context: android.content.Context,
+    message: String,
+) {
+    android.widget.Toast
+        .makeText(context, message, android.widget.Toast.LENGTH_SHORT)
+        .show()
 }
 
 private fun copyInto(
