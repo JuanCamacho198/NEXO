@@ -194,6 +194,25 @@ class SupabaseBookCatalogSyncTest {
             assertEquals(1, pendingItems.first().retryCount)
         }
 
+    @Test
+    fun processOutbox_offlineFailure_keepsRowWithoutCounting() =
+        runBlocking {
+            fakeBookDao.upsert(createSampleBook("book-offline"))
+            fakeOutboxDao.insert(bookOutboxItem("outbox-offline", "book-offline"))
+
+            coEvery { mockDataSource.upsertBook(any()) } throws java.io.IOException("offline")
+
+            repeat(4) {
+                sync.startProcessing()
+                Thread.sleep(300)
+            }
+
+            val pending = fakeOutboxDao.getPendingItems(TEST_USER_ID)
+            assertEquals(1, pending.size)
+            assertEquals(0, pending.single().retryCount)
+            assertEquals(0, fakeOutboxDao.incrementCalls)
+        }
+
     // ─── Background catalog failure status (aggregate, no toast) ─────────
 
     @Test

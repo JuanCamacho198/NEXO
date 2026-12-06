@@ -419,7 +419,7 @@ class DriveColdBackupService(
                 }
             }
         }
-        // 4. bookmarks (unique cfi_location)
+        // 4. bookmarks (upserted by id)
         for (chunk in backup.bookmarks.chunked(CHUNK_SIZE)) {
             for (row in chunk) {
                 if (!belongsToActiveUser(row.userId)) continue

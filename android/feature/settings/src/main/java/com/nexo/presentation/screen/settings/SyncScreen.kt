@@ -1,24 +1,19 @@
 package com.nexo.presentation.screen.settings
 
+import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -28,15 +23,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.feature.settings.R
-import com.nexo.ui.components.molecules.NexoSettingsDivider
 import com.nexo.ui.components.molecules.NexoSettingsIcon
-import com.nexo.ui.components.molecules.NexoSettingsNavRow
-import com.nexo.ui.components.molecules.NexoSettingsSection
 import com.nexo.ui.components.molecules.NexoSettingsSubPage
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
@@ -45,22 +38,17 @@ import com.nexo.ui.theme.nexoColors
 @Composable
 fun SyncScreen(
     onBack: () -> Unit,
+    pendingCount: Int,
+    lastSyncedAtMillis: Long?,
+    discardedCount: Int = 0,
+    clockOffMinutes: Long? = null,
     onViewLogs: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // Resolved in composition: `context.getString` inside a click lambda is what
     // `LocalContextGetResourceValueCall` flags. A Toast fires outside composition,
     // so the string is read here and captured by the lambda instead.
-    val syncNowSuccess = stringResource(R.string.sync_now_success)
     val logViewerLabel = stringResource(R.string.debug_settings_log_viewer)
-    val recentEntries =
-        listOf(
-            R.string.sync_entry_highlights to "14:30",
-            R.string.sync_entry_progress to "14:28",
-            R.string.sync_entry_book to "13:55",
-            R.string.sync_entry_highlights to "12:40",
-            R.string.sync_entry_progress to "11:15",
-        )
 
     NexoSettingsSubPage(
         title = stringResource(R.string.settings_sync_title),
@@ -74,7 +62,6 @@ fun SyncScreen(
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            // Status hero: realtime state on a tinted card, then the two figures.
             Column(
                 modifier =
                     Modifier
@@ -91,81 +78,70 @@ fun SyncScreen(
                 ) {
                     NexoSettingsIcon(icon = NexoIcons.CloudSync)
                     Text(
-                        text = stringResource(R.string.sync_card_realtime_title),
+                        text = stringResource(R.string.sync_card_status_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = colors.textPrimary,
                         modifier = Modifier.weight(1f),
                     )
-                    Row(
-                        modifier =
-                            Modifier
-                                .clip(CircleShape)
-                                .background(colors.accentGreen.copy(alpha = 0.16f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(colors.accentGreen))
-                        Text(
-                            text = stringResource(R.string.sync_realtime_connected),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.accentGreen,
-                        )
+                }
+                SyncFact(label = stringResource(R.string.sync_last_sync_label), value = lastSyncedText(lastSyncedAtMillis))
+                SyncFact(
+                    label = stringResource(R.string.sync_outbox_label),
+                    value = pluralStringResource(R.plurals.sync_outbox_count, pendingCount, pendingCount),
+                )
+                if (discardedCount > 0) {
+                    Text(
+                        text = pluralStringResource(R.plurals.sync_discarded_count, discardedCount, discardedCount),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            if (clockOffMinutes != null) {
+                Text(
+                    text = stringResource(R.string.sync_clock_off_warning, clockOffMinutes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.errorContainer)
+                            .padding(14.dp),
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    if (onViewLogs != null) {
+                        onViewLogs()
+                    } else {
+                        Toast.makeText(context, logViewerLabel, Toast.LENGTH_SHORT).show()
                     }
-                }
-                SyncFact(label = stringResource(R.string.sync_last_sync_label), value = stringResource(R.string.sync_last_sync_value))
-                SyncFact(label = stringResource(R.string.sync_outbox_label), value = stringResource(R.string.sync_outbox_value))
-            }
-
-            NexoSettingsSection(title = stringResource(R.string.sync_recent_title)) {
-                recentEntries.forEachIndexed { index, (labelRes, time) ->
-                    if (index > 0) NexoSettingsDivider()
-                    NexoSettingsNavRow(
-                        label = stringResource(labelRes),
-                        icon = NexoIcons.Sync,
-                        accent = colors.accentGreen,
-                        onClick = null,
-                        value = time,
-                    )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = {
-                        Toast.makeText(context, syncNowSuccess, Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Icon(
-                        imageVector = NexoIcons.Sync,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(R.string.sync_action_sync_now), fontWeight = FontWeight.SemiBold)
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        if (onViewLogs != null) {
-                            onViewLogs()
-                        } else {
-                            Toast.makeText(context, logViewerLabel, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Text(text = stringResource(R.string.sync_action_view_logs), fontWeight = FontWeight.SemiBold)
-                }
+                },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(text = stringResource(R.string.sync_action_view_logs), fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun lastSyncedText(lastSyncedAtMillis: Long?): String {
+    if (lastSyncedAtMillis == null) return stringResource(R.string.sync_last_synced_never)
+    val now = System.currentTimeMillis()
+    // Under a minute, or a marker slightly ahead of this clock, reads as "just now"
+    // rather than "0 minutes ago" / "in 1 minute".
+    return if (now - lastSyncedAtMillis < DateUtils.MINUTE_IN_MILLIS) {
+        stringResource(R.string.sync_last_synced_just_now)
+    } else {
+        DateUtils.getRelativeTimeSpanString(lastSyncedAtMillis, now, DateUtils.MINUTE_IN_MILLIS).toString()
     }
 }
 
@@ -185,7 +161,7 @@ private fun SyncFact(
 @Composable
 private fun SyncScreenDarkPreview() {
     NexoTheme(darkTheme = true) {
-        SyncScreen(onBack = {})
+        SyncScreen(onBack = {}, pendingCount = 2, lastSyncedAtMillis = null, discardedCount = 3, clockOffMinutes = 7)
     }
 }
 
@@ -193,6 +169,6 @@ private fun SyncScreenDarkPreview() {
 @Composable
 private fun SyncScreenLightPreview() {
     NexoTheme(darkTheme = false) {
-        SyncScreen(onBack = {})
+        SyncScreen(onBack = {}, pendingCount = 0, lastSyncedAtMillis = null)
     }
 }

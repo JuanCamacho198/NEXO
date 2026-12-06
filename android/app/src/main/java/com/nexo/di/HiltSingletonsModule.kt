@@ -19,6 +19,7 @@ import com.nexo.data.session.NotificationPreferencesStore
 import com.nexo.data.session.ReadingGoalPreferences
 import com.nexo.data.session.SessionManager
 import com.nexo.data.sync.DictionarySyncService
+import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.notification.AppForegroundSignal
 import com.nexo.domain.notification.NotificationStore
 import com.nexo.domain.notification.NotificationSurfaces
@@ -78,6 +79,8 @@ object HiltSingletonsModule {
         dictionary: DictionarySyncService,
         gate: SessionGate,
         outboxDao: com.nexo.data.local.dao.SyncOutboxDao,
+        foreground: AppForegroundSignal,
+        connectivity: ConnectivityObserver,
     ): SyncOrchestrator =
         createSyncOrchestrator(
             drive = drive,
@@ -86,6 +89,8 @@ object HiltSingletonsModule {
             dictionary = dictionary,
             gate = gate,
             outboxDao = outboxDao,
+            foreground = foreground,
+            connectivity = connectivity,
         )
 
     /** S6: WorkManager-backed outbox drain scheduler (scheduler-only). */
@@ -237,6 +242,8 @@ fun createSyncOrchestrator(
     outboxDao: com.nexo.data.local.dao.SyncOutboxDao,
     dictionary: DictionarySyncService? = null,
     externalScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    foreground: AppForegroundSignal? = null,
+    connectivity: ConnectivityObserver? = null,
 ): SyncOrchestrator =
     SyncOrchestratorImpl(
         drive = drive,
@@ -246,6 +253,8 @@ fun createSyncOrchestrator(
         outboxDao = outboxDao,
         dictionary = dictionary,
         externalScope = externalScope,
+        foreground = foreground,
+        connectivity = connectivity,
     )
 
 /**

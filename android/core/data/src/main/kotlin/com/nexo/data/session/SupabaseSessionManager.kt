@@ -10,9 +10,13 @@ import com.nexo.domain.model.AuthSession
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.user.UserSession
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import java.util.Base64
 
 /**
  * Reads a string value from Supabase user metadata.
@@ -82,7 +86,13 @@ class SupabaseSessionManager(
             return Result.failure(missingSessionError())
         }
 
-        val expiresSoon = current.expiresAt.epochSeconds <= System.currentTimeMillis() / 1000 + REFRESH_WINDOW_SECONDS
+        val expiresSoon =
+            needsRefresh(
+                accessToken = current.accessToken,
+                localExpiresAtSeconds = current.expiresAt.epochSeconds,
+                deviceNowMillis = System.currentTimeMillis(),
+                clockOffsetMillis = SupabaseClientProvider.clockOffset.offsetMillis.value,
+            )
         if (!expiresSoon) {
             DebugLog.info(TAG, "ensureFreshSession: token still valid, no refresh needed")
             return current
@@ -195,5 +205,58 @@ class SupabaseSessionManager(
 
         /** Refresh an access token this many seconds before it actually expires. */
         private const val REFRESH_WINDOW_SECONDS = 60L
+
+        /**
+         * Decides from the token's own `exp` claim, set by the server, against the
+         * server's now (device now minus the measured clock offset). supabase-kt's
+         * `expiresAt` is device-now + `expires_in` at the moment the token arrived,
+         * so a clock corrected after that point leaves it wrong by the correction.
+         * Falls back to [localExpiresAtSeconds] when the token cannot be decoded.
+         */
+        internal fun needsRefresh(
+            accessToken: String,
+            localExpiresAtSeconds: Long,
+            deviceNowMillis: Long,
+            clockOffsetMillis: Long?,
+        ): Boolean {
+            val serverExpiry =
+                jwtExpirySeconds(accessToken)
+                    ?: return localExpiresAtSeconds <= deviceNowMillis / 1000 + REFRESH_WINDOW_SECONDS
+            val serverNowSeconds = (deviceNowMillis - (clockOffsetMillis ?: 0L)) / 1000
+            return serverExpiry <= serverNowSeconds + REFRESH_WINDOW_SECONDS
+        }
+
+        internal fun jwtExpirySeconds(token: String): Long? =
+            runCatching {
+                val payload = token.split('.').takeIf { it.size == 3 }?.get(1) ?: return null
+                val json = String(Base64.getUrlDecoder().decode(payload), Charsets.UTF_8)
+                Json
+                    .parseToJsonElement(json)
+                    .jsonObject["exp"]
+                    ?.jsonPrimitive
+                    ?.longOrNull
+            }.getOrNull()
+
+        /**
+         * Forces one refresh after the server rejected the access token (401 /
+         * "JWT expired"). Returns false when there is no session or the refresh
+         * failed, so the caller keeps its normal failure handling. Realtime picks
+         * the new token up on its own: supabase-kt pushes it to joined channels
+         * when the session status turns Authenticated.
+         */
+        suspend fun refreshRejectedSession(): Boolean {
+            return try {
+                val auth = SupabaseClientProvider.client.auth
+                if (auth.currentSessionOrNull() == null) return false
+                auth.refreshCurrentSession()
+                DebugLog.info(TAG, "refreshRejectedSession: server rejected the token, refreshed")
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DebugLog.warn(TAG, "refreshRejectedSession failed (${e.javaClass.simpleName}: ${e.message})")
+                false
+            }
+        }
     }
 }

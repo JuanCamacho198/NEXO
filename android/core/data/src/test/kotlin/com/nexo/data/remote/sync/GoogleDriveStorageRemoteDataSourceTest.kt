@@ -1,9 +1,12 @@
 package com.nexo.data.remote.sync
 
 import com.google.api.client.http.AbstractInputStreamContent
+import com.google.api.client.http.HttpHeaders
+import com.google.api.client.http.HttpResponseException
 import com.google.api.services.drive.Drive
 import com.google.api.services.drive.model.File
 import com.google.api.services.drive.model.FileList
+import com.nexo.domain.error.AppError
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
@@ -14,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import java.io.OutputStream
+import java.net.UnknownHostException
 
 /** Unit tests for [GoogleDriveStorageRemoteDataSource] (D1 desktop protocol). */
 class GoogleDriveStorageRemoteDataSourceTest {
@@ -133,5 +137,36 @@ class GoogleDriveStorageRemoteDataSourceTest {
             // Exactly TWO folder creates total (one Nexo + one Books), never four.
             verify(exactly = 2) { files.create(any<File>()) }
             verify(exactly = 2) { files.create(match { it.name == "a.epub" || it.name == "b.epub" }, any<AbstractInputStreamContent>()) }
+        }
+
+    private suspend fun uploadFailure(cause: Throwable): AppError {
+        repeat(4) { listResults.add(empty()) }
+        val source = source()
+        val failing = mockk<Drive.Files.Create>()
+        every { failing.setFields(any()) } returns failing
+        every { failing.execute() } throws cause
+        every { files.create(any<File>(), any<AbstractInputStreamContent>()) } returns failing
+        try {
+            source.upload("books/u1/b.pdf", "c".toByteArray())
+        } catch (error: AppError) {
+            return error
+        }
+        throw AssertionError("upload should have failed")
+    }
+
+    @Test fun upload_offline_keepsTheNetworkCauseSoTheOutboxDoesNotCountIt() =
+        runBlocking {
+            val error = uploadFailure(UnknownHostException("www.googleapis.com"))
+            assertEquals(SyncFailureKind.Transient, classifySyncFailure(error))
+        }
+
+    @Test fun upload_serverError_isTransient_andBadRequest_isRejected() =
+        runBlocking {
+            val unavailable = uploadFailure(HttpResponseException.Builder(503, null, HttpHeaders()).build())
+            assertEquals(SyncFailureKind.Transient, classifySyncFailure(unavailable))
+            GoogleDriveStorageRemoteDataSource.__resetGDriveFolderCache()
+            listResults.clear()
+            val badRequest = uploadFailure(HttpResponseException.Builder(400, null, HttpHeaders()).build())
+            assertEquals(SyncFailureKind.Rejected, classifySyncFailure(badRequest))
         }
 }

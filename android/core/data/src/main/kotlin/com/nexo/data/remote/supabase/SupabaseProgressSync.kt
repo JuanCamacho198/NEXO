@@ -22,16 +22,20 @@ import com.nexo.data.sync.LocatorLocations
 import com.nexo.debug.DebugLog
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.decodeRecord
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -59,16 +63,20 @@ class SupabaseProgressSync(
     private val dataSource: SupabaseProgressDataSource = SupabaseProgressDataSource(),
     private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
     /**
-     * OutboxCommit helper (sync-layer-split PR-3). When non-null, the four
-     * `process*Item` methods delegate ack/retry/poison persistence to it via
-     * `commit(item) { applyRemote*() }`. Nullable so legacy callers (e.g. unit
-     * tests using direct DAO fakes) keep working without injection.
+     * OutboxCommit helper (sync-layer-split PR-3). The four `process*Item`
+     * methods delegate ack/retry/poison persistence to it. When null, one is
+     * built over [outboxDao] so every caller gets the same policy.
      */
-    private val outboxCommit: OutboxCommit? = null,
+    outboxCommit: OutboxCommit? = null,
+    private val catchUpCursor: CatchUpCursorStore = InMemoryCatchUpCursorStore(),
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private val outboxCommit: OutboxCommit = outboxCommit ?: OutboxCommit(outboxDao)
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var processJob: Job? = null
     private var realtimeJob: Job? = null
+    private val catchUpLock = Any()
+    private var catchUpInFlight: Deferred<Boolean>? = null
 
     /**
      * Remote progress rows whose book was not yet present locally when the pull
@@ -161,9 +169,8 @@ class SupabaseProgressSync(
         // otherwise the remote value is dropped and the local 0% wins (LWW),
         // wiping the "continue reading" position. Retry briefly with a small
         // delay instead of giving up on the first attempt.
-        val bookReady = bookDao.getBookById(bookId, session.userId) != null
         var attempts = 0
-        while (!bookReady && attempts < PULL_BOOK_READY_MAX_ATTEMPTS) {
+        while (bookDao.getBookById(bookId, session.userId) == null && attempts < PULL_BOOK_READY_MAX_ATTEMPTS) {
             delay(PULL_BOOK_READY_RETRY_DELAY_MS)
             attempts++
         }
@@ -177,6 +184,82 @@ class SupabaseProgressSync(
         }
         // Apply any progress retained while the book was not yet available.
         applyPendingProgressForBook(bookId)?.let { onProgressApplied(it) }
+    }
+
+    /** Fire-and-forget [catchUp] for lifecycle triggers (foreground, network back, realtime reconnect). */
+    fun requestCatchUp() {
+        scope.launch { catchUp() }
+    }
+
+    /**
+     * Pulls every progress, bookmark, highlight and session row changed on other
+     * devices since the last successful catch-up (minus [CATCH_UP_OVERLAP_MS] for
+     * clock skew, soft deletes included) and applies each through the same path
+     * as realtime. Realtime never replays what it missed while disconnected; this
+     * closes that gap.
+     *
+     * One pull at a time: a call while one is running awaits that pull. Pending
+     * local writes are pushed first. The per-user cursor advances to the pull's
+     * start only when every table was fetched and applied. Returns true then.
+     */
+    suspend fun catchUp(): Boolean {
+        val pull =
+            synchronized(catchUpLock) {
+                catchUpInFlight?.takeIf { it.isActive }
+                    ?: scope.async { runCatchUp() }.also { catchUpInFlight = it }
+            }
+        return pull.await()
+    }
+
+    private suspend fun runCatchUp(): Boolean {
+        if (!hasLiveSession()) return false
+        val session = sessionManager.ensureFreshSession().getOrNull() ?: return false
+        val userId = session.userId
+        pushPendingBeforePull()
+        val startedAt = clock()
+        val sinceIso =
+            catchUpCursor.get(userId)?.let {
+                java.time.Instant
+                    .ofEpochMilli(it - CATCH_UP_OVERLAP_MS)
+                    .toString()
+            }
+        return try {
+            val changes = outboxCommit.retryOnceIfSessionRejected { dataSource.fetchChangesSince(userId, sinceIso) }
+            logRowsForMissingBooks(changes, userId)
+            changes.progress.forEach { applyRemoteProgress(it) }
+            changes.bookmarks.forEach { applyRemoteBookmark(it) }
+            changes.highlights.forEach { applyRemoteHighlight(it) }
+            changes.sessions.forEach { applyRemoteSession(it) }
+            catchUpCursor.set(userId, startedAt)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DebugLog.warn(TAG, "sync.catchUpFailed error=${e.message}")
+            false
+        }
+    }
+
+    private suspend fun pushPendingBeforePull() {
+        startProcessing()
+        withTimeoutOrNull(PUSH_BEFORE_PULL_TIMEOUT_MS) { processJob?.join() }
+    }
+
+    private suspend fun logRowsForMissingBooks(
+        changes: SupabaseChangesSince,
+        userId: String,
+    ) {
+        val bookIds =
+            (
+                changes.progress.map { it.bookId } +
+                    changes.bookmarks.map { it.bookId } +
+                    changes.highlights.map { it.bookId } +
+                    changes.sessions.map { it.bookId }
+            ).toSet()
+        val missing = bookIds.count { bookDao.getBookById(it, userId) == null }
+        if (missing > 0) {
+            DebugLog.info(TAG, "sync.catchUpSkipped books=$missing reason=book_not_on_device")
+        }
     }
 
     /**
@@ -206,46 +289,25 @@ class SupabaseProgressSync(
         ).apply { timeZone = TimeZone.getTimeZone("UTC") }
 
     /**
-     * Adapter between per-item processors and [OutboxCommit].
-     *
-     * When [outboxCommit] is wired (production DI), persistence is delegated to
-     * the helper, which centralises the ack / increment / prune policy and
-     * preserves the gated-backoff semantic (the helper returns the typed
-     * outcome; this syncer continues processing remaining items — backoff is
-     * handled at the outer [processOutbox] loop via [hasLiveSession] + gated
-     * retry on the next pass).
-     *
-     * When [outboxCommit] is null (legacy callers, unit tests using a direct
-     * DAO fake), we fall back to the pre-PR-3 inline behaviour: Ok → deleteById,
-     * Retryable → incrementRetryCount + pruneFailedItems(3). This keeps the
-     * existing syncer test suite untouched.
+     * Adapter between per-item processors and [OutboxCommit], which owns the
+     * ack / count / poison policy (offline failures are never counted). Backoff
+     * stays at the outer [processOutbox] loop via [hasLiveSession] + gated retry
+     * on the next pass.
      */
     private suspend fun commitOutbox(
         item: com.nexo.data.local.entity.SyncOutboxEntity,
         apply: suspend () -> ApplyOutcome,
     ) {
-        val helper = outboxCommit
-        if (helper != null) {
-            val outcome = helper.commit(item, apply)
-            if (outcome is CommitOutcome.Poison) {
-                // Genuine, bounded error: the item exhausted its retries and was
-                // pruned. Per-attempt failures stay WARN telemetry (FIX 5); only
-                // this terminal state is error-level.
-                DebugLog.error(
-                    TAG,
-                    "sync.outboxPoisoned entityType=${item.entityType} " +
-                        "entityId=${item.entityId} error=${outcome.cause.message}",
-                )
-            }
-            return
-        }
-        when (val outcome = apply()) {
-            is ApplyOutcome.Ok -> outboxDao.deleteById(item.id, item.userId)
-            is ApplyOutcome.Retryable -> {
-                outboxDao.incrementRetryCount(item.id, item.userId, outcome.cause.message ?: "Unknown error")
-                outboxDao.pruneFailedItems(item.userId, 3)
-            }
-            is ApplyOutcome.Poison -> outboxDao.pruneFailedItems(item.userId, 3)
+        val outcome = outboxCommit.commit(item, apply)
+        if (outcome is CommitOutcome.Poison) {
+            // Genuine, bounded error: the item exhausted its retries and was
+            // pruned. Per-attempt failures stay WARN telemetry (FIX 5); only
+            // this terminal state is error-level.
+            DebugLog.error(
+                TAG,
+                "sync.outboxPoisoned entityType=${item.entityType} " +
+                    "entityId=${item.entityId} error=${outcome.cause.message}",
+            )
         }
     }
 
@@ -293,12 +355,10 @@ class SupabaseProgressSync(
      * (60s) while [processJob] remains active (cancelled by [stop] on logout).
      *
      * The attempt counter is a LOCAL variable in this function and the gated
-     * path NEVER calls [SyncOutboxDao.incrementRetryCount] or
-     * [SyncOutboxDao.pruneFailedItems] — those are only invoked in per-item
-     * catch blocks on actual push exceptions. Therefore `retry_count` stays 0
-     * through any number of gated retries, and no item can be pruned before
-     * 3 recorded REAL failures (pruneFailedItems(3) threshold). Recovery
-     * drains remaining items in order without requiring app restart.
+     * path NEVER touches `retry_count` or drops a row — [OutboxCommit] only
+     * does that after an actual push attempt. Therefore `retry_count` stays 0
+     * through any number of gated retries. Recovery drains remaining items in
+     * order without requiring app restart.
      */
     private suspend fun processOutbox() {
         var gateAttempts = 0
@@ -328,7 +388,7 @@ class SupabaseProgressSync(
         activeUserId.value = authSession.userId
         // Drain only this session's queue: an unscoped drain would pick up
         // another account's parked operations and push them under this user.
-        val pendingItems = outboxDao.getPendingItems(authSession.userId)
+        val pendingItems = outboxCommit.selectPushable(outboxDao.getPendingItems(authSession.userId))
 
         // A4 - sync flush duration: timestamps around the drain loop only
         // (background path; the session-gate backoff loop above is excluded).
@@ -383,6 +443,8 @@ class SupabaseProgressSync(
             try {
                 dataSource.upsertProgress(row)
                 ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ApplyOutcome.Retryable(e)
             }
@@ -426,6 +488,8 @@ class SupabaseProgressSync(
                         )
                     dataSource.upsertBookmark(row)
                     ApplyOutcome.Ok
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     ApplyOutcome.Retryable(e)
                 }
@@ -436,8 +500,13 @@ class SupabaseProgressSync(
         // DELETE: push to Supabase and ack via OutboxCommit.
         commitOutbox(item) {
             try {
-                dataSource.softDeleteBookmark(bookmarkId, userId)
+                val deletedAt =
+                    bookmarkDao.getBookmarkById(bookmarkId, userId)?.deletedAtEpochMillis
+                        ?: System.currentTimeMillis()
+                dataSource.softDeleteBookmark(bookmarkId, userId, deletedAt)
                 ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ApplyOutcome.Retryable(e)
             }
@@ -532,6 +601,8 @@ class SupabaseProgressSync(
                         }
                     }
                     ApplyOutcome.Ok
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     ApplyOutcome.Retryable(e)
                 }
@@ -542,8 +613,13 @@ class SupabaseProgressSync(
         // DELETE: push to Supabase and ack via OutboxCommit.
         commitOutbox(item) {
             try {
-                dataSource.softDeleteHighlight(entityId, userId)
+                val deletedAt =
+                    highlightDao.getHighlightById(entityId, userId)?.deletedAtEpochMillis
+                        ?: System.currentTimeMillis()
+                dataSource.softDeleteHighlight(entityId, userId, deletedAt)
                 ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ApplyOutcome.Retryable(e)
             }
@@ -617,6 +693,9 @@ class SupabaseProgressSync(
                     }
                 }
 
+                // Realtime does not replay what it missed while the socket was down.
+                launch { catchUpOnRealtimeReconnect() }
+
                 // Reading-session changes (REQ-reading-sessions-sync-4, SCEN-sync-6/7)
                 launch {
                     dataSource.subscribeToReadingSessionChanges(session.userId).collect { action ->
@@ -634,6 +713,26 @@ class SupabaseProgressSync(
                     }
                 }
             }
+    }
+
+    private suspend fun catchUpOnRealtimeReconnect() {
+        var connectedOnce = false
+        var dropped = false
+        try {
+            dataSource.realtimeConnected().collect { connected ->
+                if (connected) {
+                    if (dropped) requestCatchUp()
+                    connectedOnce = true
+                    dropped = false
+                } else if (connectedOnce) {
+                    dropped = true
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DebugLog.warn(TAG, "sync.realtimeStatusUnavailable error=${e.message}")
+        }
     }
 
     private suspend fun applyRemoteProgress(row: ReadingProgressRow): Boolean {
@@ -659,10 +758,9 @@ class SupabaseProgressSync(
             // Backfill: persist corrected if needed (already normalized above)
             readingProgressDao.upsert(
                 com.nexo.data.local.entity.ReadingProgressEntity(
-                    id =
-                        row.id ?: java.util.UUID
-                            .randomUUID()
-                            .toString(),
+                    // Keep the local id: (user_id, book_id) is unique, and Room's upsert
+                    // falls back to an UPDATE by the server id, which matches no row.
+                    id = localProgress?.id ?: row.id ?: UUID.randomUUID().toString(),
                     bookId = row.bookId,
                     cfiLocation = row.cfiLocation,
                     percentage = row.percentage.toFloat(),
@@ -838,6 +936,8 @@ class SupabaseProgressSync(
             try {
                 dataSource.upsertReadingSession(row)
                 ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ApplyOutcome.Retryable(e)
             }
@@ -924,5 +1024,9 @@ class SupabaseProgressSync(
         internal const val GATED_BACKOFF_BASE_MS = 5_000L
         internal const val GATED_BACKOFF_CAP_MS = 160_000L
         internal const val GATED_PLATEAU_MS = 60_000L
+
+        /** Re-read this much before the cursor, so a writer with a slow clock is not missed. */
+        internal const val CATCH_UP_OVERLAP_MS = 2 * 60_000L
+        internal const val PUSH_BEFORE_PULL_TIMEOUT_MS = 10_000L
     }
 }

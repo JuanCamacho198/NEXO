@@ -141,6 +141,9 @@
   let scale = $state(DEFAULT_PDF_SCALE);
   let navigationError = $state<string | null>(null);
   let isViewerFocused = $state(false);
+  // True from the first render until the reader moves: only then may a late
+  // `initialPage` (the phone's page, fetched while the PDF loads) still apply.
+  let awaitingFirstMove = $state(false);
 
   const docState = createPdfDocumentState({
     getFilePath: () => filePath,
@@ -245,6 +248,7 @@
     await renderState.cancelActiveRenderTask();
     outlineState.clearOutlineCache();
     navigationError = null;
+    awaitingFirstMove = false;
     scale = DEFAULT_PDF_SCALE;
     const result = await docState.loadPdf();
     if (result.error) {
@@ -266,6 +270,7 @@
     )
       return;
     currentPage = targetPage;
+    awaitingFirstMove = true;
     requestAnimationFrame(view.restore);
     onPageChange?.(targetPage, result.totalPages);
     lastPercent = readProgressPercent(targetPage, result.totalPages);
@@ -280,6 +285,7 @@
     options?: { flash?: boolean },
   ): Promise<boolean> => {
     if (!docState.pdfDoc || !isPageWithinBounds(targetPage, docState.totalPages)) return false;
+    awaitingFirstMove = false;
     selectionState.hideToolbar();
     navigationError = null;
     const navRequestId = renderState.bumpNavigationId();
@@ -427,6 +433,10 @@
       renderState.cleanup();
       document.removeEventListener('selectionchange', handleSelectionChange);
     };
+  });
+  $effect(() => {
+    const wanted = Math.max(1, initialPage || 1);
+    if (awaitingFirstMove && wanted !== currentPage) void navigateToPage(wanted);
   });
   $effect(() => {
     if (filePath && filePath !== docState.lastLoadedFilePath) {

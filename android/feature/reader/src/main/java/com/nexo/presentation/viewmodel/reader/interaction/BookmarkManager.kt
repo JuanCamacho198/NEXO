@@ -15,6 +15,9 @@ import kotlinx.coroutines.launch
 import org.readium.r2.shared.publication.Locator
 import java.util.UUID
 
+/** The synced location of the 0-based PDF [pageIndex]; never negative (contract `bookmark-location.json`). */
+fun pdfBookmarkLocation(pageIndex: Int): String = "pdfpage:${pageIndex.coerceAtLeast(0)}"
+
 /**
  * Bookmark observation and creation (format-sensitive cfi vs pdfpage:).
  */
@@ -83,8 +86,8 @@ internal class BookmarkManager(
         val format = bookFormat
         when (format) {
             "pdf" -> {
-                val cfiLocation = "pdfpage:$currentPdfPage"
-                val titleOrSnippet = "Page ${currentPdfPage + 1}"
+                val cfiLocation = pdfBookmarkLocation(currentPdfPage)
+                val titleOrSnippet = "Page ${currentPdfPage.coerceAtLeast(0) + 1}"
                 createBookmark(bookId, cfiLocation, titleOrSnippet)
             }
             else -> {

@@ -6,11 +6,13 @@ import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.realtime.PostgresAction
+import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -118,11 +120,19 @@ class SupabaseProgressDataSource {
 
     // ─── Bookmarks ───────────────────────────────────────────────
 
+    /**
+     * Upserts on the primary key, like highlights. The only other unique index,
+     * `idx_bm_active (user_id, book_id, coalesce(cfi_location, '')) WHERE deleted_at IS NULL`,
+     * is partial and on an expression, so Postgres cannot infer it from
+     * `user_id, book_id, cfi_location` and rejects every such upsert (42P10).
+     * Two devices bookmarking the same spot under different ids still hit that
+     * index (23505, HTTP 409), which the outbox treats as a rejection.
+     */
     suspend fun upsertBookmark(bookmark: BookmarkRow): BookmarkRow {
         // Empty response body = successful write (see decodeSingleOrNullTolerant).
         return postgrest["bookmarks"]
             .upsert(bookmark) {
-                onConflict = "user_id, book_id, cfi_location"
+                onConflict = "id"
                 headers.append("Prefer", "return=representation")
             }.decodeSingleOrNullTolerant<BookmarkRow>()
             ?: bookmark
@@ -160,18 +170,11 @@ class SupabaseProgressDataSource {
     suspend fun softDeleteBookmark(
         id: String,
         userId: String,
+        deletedAtEpochMillis: Long = System.currentTimeMillis(),
     ) {
         postgrest["bookmarks"]
             .update(
-                mapOf(
-                    "deleted_at" to
-                        java.text
-                            .SimpleDateFormat(
-                                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-                                java.util.Locale.US,
-                            ).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                            .format(java.util.Date()),
-                ),
+                softDeletePatch(deletedAtEpochMillis),
             ) {
                 filter {
                     eq("id", id)
@@ -233,18 +236,11 @@ class SupabaseProgressDataSource {
     suspend fun softDeleteHighlight(
         id: String,
         userId: String,
+        deletedAtEpochMillis: Long = System.currentTimeMillis(),
     ) {
         postgrest["highlights"]
             .update(
-                mapOf(
-                    "deleted_at" to
-                        java.text
-                            .SimpleDateFormat(
-                                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-                                java.util.Locale.US,
-                            ).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                            .format(java.util.Date()),
-                ),
+                softDeletePatch(deletedAtEpochMillis),
             ) {
                 filter {
                     eq("id", id)
@@ -426,6 +422,51 @@ class SupabaseProgressDataSource {
         return flow
     }
 
+    // ─── Catch-up pull ──────────────────────────────────────────
+
+    /**
+     * Every synced row of [userId] changed after [sinceIso] (all rows when
+     * null), soft-deleted rows included, oldest first and paged so a large
+     * backlog is not cut at the server's row cap.
+     */
+    suspend fun fetchChangesSince(
+        userId: String,
+        sinceIso: String?,
+    ): SupabaseChangesSince =
+        SupabaseChangesSince(
+            progress = fetchRowsChangedSince<ReadingProgressRow>("reading_progress", userId, sinceIso),
+            bookmarks = fetchRowsChangedSince<BookmarkRow>("bookmarks", userId, sinceIso),
+            highlights = fetchRowsChangedSince<HighlightRow>("highlights", userId, sinceIso),
+            sessions = fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso),
+        )
+
+    private suspend inline fun <reified T : Any> fetchRowsChangedSince(
+        table: String,
+        userId: String,
+        sinceIso: String?,
+    ): List<T> {
+        val rows = mutableListOf<T>()
+        var from = 0L
+        while (true) {
+            val page =
+                postgrest[table]
+                    .select {
+                        filter {
+                            eq("user_id", userId)
+                            if (sinceIso != null) gt("updated_at", sinceIso)
+                        }
+                        order("updated_at", Order.ASCENDING)
+                        range(from, from + CHANGES_PAGE_SIZE - 1)
+                    }.decodeList<T>()
+            rows += page
+            if (page.size < CHANGES_PAGE_SIZE) return rows
+            from += CHANGES_PAGE_SIZE
+        }
+    }
+
+    /** True while the realtime socket is connected; used to notice reconnects. */
+    fun realtimeConnected(): Flow<Boolean> = realtime.status.map { it == Realtime.Status.CONNECTED }
+
     // ─── Channel cleanup ────────────────────────────────────────
 
     suspend fun unsubscribeAll() {
@@ -436,6 +477,24 @@ class SupabaseProgressDataSource {
         highlightsChannel = null
         sessionsChannel?.unsubscribe()
         sessionsChannel = null
+    }
+
+    internal companion object {
+        const val CHANGES_PAGE_SIZE = 1000L
+
+        /**
+         * A soft delete also moves `updated_at` to the deletion time: other
+         * devices catch up with `updated_at > since`, so a delete that left the
+         * old clock in place would never reach them.
+         */
+        fun softDeletePatch(deletedAtEpochMillis: Long): Map<String, String> {
+            val stamp =
+                java.text
+                    .SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                    .format(java.util.Date(deletedAtEpochMillis))
+            return mapOf("deleted_at" to stamp, "updated_at" to stamp)
+        }
     }
 }
 
@@ -537,6 +596,14 @@ data class TagRow(
  * Represents a row in the `reading_sessions` Supabase table
  * (REQ-reading-sessions-sync-5). Field names mirror the remote DDL exactly.
  */
+
+/** Rows changed since a catch-up cursor, one list per synced table. */
+data class SupabaseChangesSince(
+    val progress: List<ReadingProgressRow>,
+    val bookmarks: List<BookmarkRow>,
+    val highlights: List<HighlightRow>,
+    val sessions: List<ReadingSessionRow>,
+)
 
 /** A `reading_sessions` row reduced to id, reading day and minutes. */
 @Serializable

@@ -30,6 +30,7 @@ import com.nexo.domain.translation.TranslationPolicy
 import com.nexo.domain.translation.TranslationSettings
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.presentation.screen.pdfjs.PdfJsSpike
+import com.nexo.presentation.screen.reader.BookmarkSpots
 import com.nexo.presentation.viewmodel.reader.AnnotationUiState
 import com.nexo.presentation.viewmodel.reader.ChromeUiState
 import com.nexo.presentation.viewmodel.reader.DeviceLocale
@@ -869,10 +870,11 @@ class ReaderViewModel(
      */
     fun onBookmarkSelected(bookmark: Bookmark) {
         val location = bookmark.cfiLocation
-        if (location.startsWith("pdfpage:")) {
-            location.removePrefix("pdfpage:").toIntOrNull()?.let { lifecycleHolder.goToPdfPage(it) }
+        BookmarkSpots.pdfPageIndexOf(location)?.let {
+            lifecycleHolder.goToPdfPage(it)
             return
         }
+        if (location.startsWith("pdfpage:")) return
         val locator = bookmark.locatorJson?.let { CfiMigrator.jsonToLocator(it) }
         if (locator != null) {
             viewModelScope.launch(mainDispatcher) { _navigateToLocator.emit(locator) }

@@ -26,14 +26,32 @@ internal object BookmarkSpots {
     private const val READIUM_PREFIX = "readium:"
     private const val SAME_SPOT_PROGRESSION = 0.002
 
+    private val PDF_PAGE = Regex("""pdfpage:(\d+)""")
+    private val DESKTOP_PAGE = Regex("""page:(\d+)""")
+
     private val POSITION = Regex(""""position"\s*:\s*(\d+)""")
     private val TOTAL_PROGRESSION = Regex(""""totalProgression"\s*:\s*(-?[0-9.]+(?:[eE][-+]?\d+)?)""")
     private val HREF = Regex(""""href"\s*:\s*"((?:\\.|[^"\\])*)"""")
 
+    /**
+     * The 0-based PDF page a bookmark location names, or `null`: `pdfpage:N` is already 0-based,
+     * the desktop's old `page:N` is 1-based. Signs and numbers beyond 32-bit name no page, as on
+     * desktop (`bookmarkLocation.ts`, contract `bookmark-location.json`).
+     */
+    fun pdfPageIndexOf(cfiLocation: String): Int? {
+        PDF_PAGE.matchEntire(cfiLocation)?.let { return it.groupValues[1].toIntOrNull() }
+        return DESKTOP_PAGE
+            .matchEntire(cfiLocation)
+            ?.groupValues
+            ?.get(1)
+            ?.toIntOrNull()
+            ?.takeIf { it >= 1 }
+            ?.minus(1)
+    }
+
     fun spotOf(bookmark: Bookmark): ReadingSpot {
-        if (bookmark.cfiLocation.startsWith(PDF_PREFIX)) {
-            return ReadingSpot(pdfPage = bookmark.cfiLocation.removePrefix(PDF_PREFIX).toIntOrNull())
-        }
+        pdfPageIndexOf(bookmark.cfiLocation)?.let { return ReadingSpot(pdfPage = it) }
+        if (bookmark.cfiLocation.startsWith(PDF_PREFIX)) return ReadingSpot()
         val json = bookmark.locatorJson.orEmpty()
         val href =
             HREF

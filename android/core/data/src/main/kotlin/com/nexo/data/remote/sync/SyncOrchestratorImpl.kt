@@ -5,6 +5,8 @@ import com.nexo.data.remote.supabase.SupabaseBookCatalogSync
 import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.data.sync.DictionarySyncService
 import com.nexo.debug.DebugLog
+import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.notification.AppForegroundSignal
 import com.nexo.domain.sync.SessionEvent
 import com.nexo.domain.sync.SessionGate
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -27,9 +31,11 @@ import kotlinx.coroutines.launch
  *
  * Construction takes the three concrete syncer facades + a [SessionGate] +
  * the shared [SyncOutboxDao] + an external [CoroutineScope]. The orchestrator
- * owns a child scope built with [SupervisorJob] so a single failing per-domain
- * fan-out does not cancel siblings. [stop] finalization cancels the child scope
- * to detach the per-domain subscribers and pendingCount collector.
+ * owns a per-session scope built with [SupervisorJob] so a single failing
+ * per-domain fan-out does not cancel siblings. [stop] cancels that scope to
+ * detach the per-domain subscribers and pendingCount collector; the next
+ * [start] opens a fresh one, so signing out and back in (even as another user)
+ * in the same process resumes sync.
  *
  * Per-domain state fan-in: each facade's state is mapped to a common
  * [DomainState] and combined into [DomainStates]; the pure [reduce] function
@@ -54,9 +60,13 @@ class SyncOrchestratorImpl(
      */
     private val dictionary: DictionarySyncService? = null,
     private val externalScope: CoroutineScope,
+    /** Returning to the foreground triggers a progress catch-up pull. */
+    private val foreground: AppForegroundSignal? = null,
+    /** Network coming back triggers a progress catch-up pull. */
+    private val connectivity: ConnectivityObserver? = null,
 ) : SyncOrchestrator {
-    private val orchestratorScope: CoroutineScope =
-        CoroutineScope(externalScope.coroutineContext + SupervisorJob())
+    @Volatile
+    private var sessionScope: CoroutineScope = newSessionScope()
 
     private val _state = MutableStateFlow<SyncState>(SyncState.Idle)
     override val state: StateFlow<SyncState> = _state.asStateFlow()
@@ -64,7 +74,10 @@ class SyncOrchestratorImpl(
     private val _pendingCount = MutableStateFlow(0)
     override val pendingCount: Flow<Int> = _pendingCount.asStateFlow()
 
+    @Volatile
     private var started: Boolean = false
+
+    @Volatile
     private var stopped: Boolean = false
     private var pendingCountJob: Job? = null
 
@@ -72,19 +85,24 @@ class SyncOrchestratorImpl(
     @Volatile
     private var lastEmittedDepthBucket: Long = -1L
 
-    /**
-     * Subscribe to per-domain state flows + the gate. These subscriptions live
-     * on the orchestrator-owned scope; cancelling that scope in [stop]
-     * finalization detaches them.
-     */
     init {
+        observeDomains(sessionScope)
+    }
+
+    private fun newSessionScope(): CoroutineScope = CoroutineScope(externalScope.coroutineContext + SupervisorJob())
+
+    /**
+     * Subscribe to per-domain state flows + the gate on [scope]. Cancelling
+     * that scope in [stop] detaches them; [start] re-subscribes on a new one.
+     */
+    private fun observeDomains(scope: CoroutineScope) {
         combine(
             drive.syncState.map { mapDrive(it) },
             catalog.state.map { mapCatalog(it) },
             progress.state.map { mapProgress(it) },
         ) { d, c, p -> DomainStates(drive = d, catalog = c, progress = p) }
             .onEach { domains -> recompute(domains) }
-            .launchIn(orchestratorScope)
+            .launchIn(scope)
 
         gate
             .sessionEvents()
@@ -97,19 +115,21 @@ class SyncOrchestratorImpl(
                         recompute(snapshotDomains())
                     }
                 }
-            }.launchIn(orchestratorScope)
+            }.launchIn(scope)
     }
 
     override suspend fun start(userId: String) {
-        if (stopped) {
-            DebugLog.warn(TAG, "start($userId) ignored — orchestrator has been stopped")
-            return
-        }
         if (started) {
             DebugLog.info(TAG, "start($userId) is a no-op — already started")
             return
         }
         started = true
+        if (stopped) {
+            DebugLog.info(TAG, "start($userId) restarting after a previous stop")
+            stopped = false
+            sessionScope = newSessionScope()
+            observeDomains(sessionScope)
+        }
 
         // Drive first (non-fatal: try/catch + WARN, but continue).
         try {
@@ -140,11 +160,16 @@ class SyncOrchestratorImpl(
             DebugLog.warn(TAG, "Progress subscribeToRealtimeChanges threw: ${t.message}")
         }
 
+        // Catch up on what other devices changed while realtime was not listening.
+        progress.requestCatchUp()
+        foreground?.isForeground?.let { catchUpWhenItTurnsTrue(it) }
+        connectivity?.isOnline?.let { catchUpWhenItTurnsTrue(it) }
+
         // Dictionary (FR-09): fire-and-forget pull so a reinstall restores the
         // remote entry set on first sync. Pushes are triggered by repository
         // mutations and stay off this lifecycle.
         dictionary?.let { dictionarySync ->
-            orchestratorScope.launch {
+            sessionScope.launch {
                 try {
                     dictionarySync.pullRemote()
                 } catch (t: Throwable) {
@@ -179,7 +204,15 @@ class SyncOrchestratorImpl(
                             ),
                         )
                     }
-                }.launchIn(orchestratorScope)
+                }.launchIn(sessionScope)
+    }
+
+    private fun catchUpWhenItTurnsTrue(signal: StateFlow<Boolean>) {
+        signal
+            .drop(1)
+            .filter { it }
+            .onEach { progress.requestCatchUp() }
+            .launchIn(sessionScope)
     }
 
     override suspend fun stop() {
@@ -208,12 +241,14 @@ class SyncOrchestratorImpl(
         pendingCountJob?.cancel()
         pendingCountJob = null
         _pendingCount.value = 0
+        lastEmittedDepthBucket = -1L
 
-        // Emit Disabled (terminal until next start).
+        // Detach this session's subscribers before emitting Disabled so a late
+        // domain emission cannot overwrite it; the next start() opens a new scope.
+        sessionScope.cancel()
+
+        // Emit Disabled (until next start).
         _state.value = SyncState.Disabled
-
-        // Finalize: cancel the orchestrator scope to detach per-domain subscribers.
-        orchestratorScope.cancel()
     }
 
     override suspend fun schedulePush() {

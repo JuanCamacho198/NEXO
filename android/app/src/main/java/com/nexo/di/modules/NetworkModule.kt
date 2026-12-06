@@ -45,14 +45,19 @@ import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.drive.InMemoryDriveTokenStore
 import com.nexo.data.remote.drive.KtorAuthApi
 import com.nexo.data.remote.drive.driveOAuthRedirectUri
+import com.nexo.data.remote.supabase.CatchUpCursorStore
+import com.nexo.data.remote.supabase.ClockOffsetTracker
+import com.nexo.data.remote.supabase.SharedPreferencesCatchUpCursorStore
 import com.nexo.data.remote.supabase.SupabaseBookCatalogDataSource
 import com.nexo.data.remote.supabase.SupabaseBookCatalogSync
 import com.nexo.data.remote.supabase.SupabaseClientProvider
 import com.nexo.data.remote.supabase.SupabaseProgressDataSource
 import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.data.remote.sync.DiscardedChangesStore
 import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.data.remote.sync.GoogleDriveSyncService
 import com.nexo.data.remote.sync.OutboxCommit
+import com.nexo.data.remote.sync.SharedPreferencesDiscardedChangesStore
 import com.nexo.data.remote.sync.StorageSyncRemoteDataSource
 import com.nexo.data.remote.sync.SyncService
 import com.nexo.data.repository.SupabaseAuthRepository
@@ -274,6 +279,7 @@ object NetworkModule {
         sessionManager: SessionManager,
         remoteDataSource: StorageSyncRemoteDataSource,
         driveCoordinator: DriveCoordinator,
+        outboxCommit: OutboxCommit,
     ): SyncService =
         GoogleDriveSyncService(
             outboxDao = outboxDao,
@@ -293,6 +299,7 @@ object NetworkModule {
                     message = "Google Drive not authorized. Authorize in Settings → Data & Storage.",
                     component = "SyncService",
                 ),
+            outboxPolicy = outboxCommit,
         )
 
     @Provides
@@ -301,9 +308,31 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun provideClockOffsetTracker(): ClockOffsetTracker = SupabaseClientProvider.clockOffset
+
+    @Provides
+    @Singleton
+    fun provideCatchUpCursorStore(
+        @ApplicationContext context: Context,
+    ): CatchUpCursorStore = SharedPreferencesCatchUpCursorStore(context)
+
+    @Provides
+    @Singleton
+    fun provideDiscardedChangesStore(
+        @ApplicationContext context: Context,
+    ): DiscardedChangesStore = SharedPreferencesDiscardedChangesStore(context)
+
+    @Provides
+    @Singleton
     fun provideOutboxCommit(
         outboxDao: SyncOutboxDao,
-    ): OutboxCommit = OutboxCommit(outboxDao)
+        discarded: DiscardedChangesStore,
+    ): OutboxCommit =
+        OutboxCommit(
+            outboxDao,
+            discarded = discarded,
+            refreshRejectedSession = { SupabaseSessionManager.refreshRejectedSession() },
+        )
 
     @Provides
     @Singleton
@@ -317,6 +346,7 @@ object NetworkModule {
         sessionManager: SessionManager,
         dataSource: SupabaseProgressDataSource,
         outboxCommit: OutboxCommit,
+        catchUpCursor: CatchUpCursorStore,
     ): SupabaseProgressSync =
         SupabaseProgressSync(
             outboxDao = outboxDao,
@@ -328,6 +358,7 @@ object NetworkModule {
             sessionManager = sessionManager,
             dataSource = dataSource,
             outboxCommit = outboxCommit,
+            catchUpCursor = catchUpCursor,
         )
 
     @Provides
