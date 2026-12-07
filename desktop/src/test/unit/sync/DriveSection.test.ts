@@ -67,7 +67,7 @@ describe('DriveSection three states (FR-DD1)', () => {
     expect(screen.queryByText('settings.sync.drive.connect')).toBeNull();
   });
 
-  it('error shows the reason with Retry and recovers to connected', async () => {
+  it('error shows plain copy (never the internal code) with Retry and recovers', async () => {
     driveState.setDriveError('LOOPBACK_UNAVAILABLE');
     mockBeginDriveConnect.mockImplementation(() => {
       driveState.setDriveAuthorized(true);
@@ -75,7 +75,8 @@ describe('DriveSection three states (FR-DD1)', () => {
     });
     render(DriveSection, { props: { t } });
 
-    expect(await screen.findByText('LOOPBACK_UNAVAILABLE')).toBeInTheDocument();
+    expect(await screen.findByText('settings.sync.drive.connectFailed')).toBeInTheDocument();
+    expect(screen.queryByText('LOOPBACK_UNAVAILABLE')).toBeNull();
     const retry = await screen.findByText('error.retry');
     await fireEvent.click(retry.closest('button') ?? retry);
 

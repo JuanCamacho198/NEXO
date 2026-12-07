@@ -21,7 +21,9 @@
   const lastError = $derived(driveState.lastError);
   const showError = $derived(!isAuthorized && !isConnecting && lastError !== null);
   const errorText = $derived(
-    lastError === 'DRIVE_OFFLINE' ? t('settings.sync.drive.offline') : lastError,
+    lastError === 'DRIVE_OFFLINE'
+      ? t('settings.sync.drive.offline')
+      : t('settings.sync.drive.connectFailed'),
   );
 
   $effect(() => {
@@ -33,7 +35,8 @@
     // beginDriveConnect feeds driveState itself; surface failures only —
     // cancel stays silent (Android parity), success flips the section.
     if (result.kind === 'failure') {
-      pushToast('error', result.message || t('settings.sync.drive.connectFailed'));
+      // The technical message is already in the log; the reader gets plain copy.
+      pushToast('error', t('settings.sync.drive.connectFailed'));
     } else if (result.kind === 'success') {
       pushToast('success', t('settings.sync.drive.connected'));
     }

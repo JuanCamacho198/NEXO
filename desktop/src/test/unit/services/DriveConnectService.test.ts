@@ -283,6 +283,18 @@ describe('beginDriveConnect', () => {
     expect(memoryGrant).toBeNull();
   });
 
+  it("ignores sign-in's /callback return and waits for its own", async () => {
+    const pending = beginDriveConnect();
+    await waitForConnectStarted();
+    capturedOnUrlHandler?.('http://127.0.0.1:42813/callback?code=login-code');
+    fireCallback(`code=auth-code&state=${authorizeStateFromOpenUrl()}`);
+    const result = await pending;
+
+    expect(result).toEqual({ kind: 'success', accessToken: 'access-1' });
+    expect(mockExchangeCodeForSession).toHaveBeenCalledTimes(1);
+    expect(mockExchangeCodeForSession).toHaveBeenCalledWith('auth-code');
+  });
+
   it('success exchanges the code through Supabase and persists the grant', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);

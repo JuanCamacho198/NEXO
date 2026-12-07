@@ -365,6 +365,17 @@ export async function isDriveAuthorized(): Promise<boolean> {
   return authorized;
 }
 
+const DRIVE_CALLBACK_PATH = '/';
+
+/** The loopback plugin broadcasts every callback; sign-in's return to `/callback` is not ours. */
+export function isDriveCallback(url: string): boolean {
+  try {
+    return new URL(url).pathname === DRIVE_CALLBACK_PATH;
+  } catch {
+    return false;
+  }
+}
+
 async function runDriveConnect(): Promise<DriveAuthResult> {
   // Offline, the loopback callback can never arrive: the flow would show
   // "Connecting…" forever and leave the buttons disabled. Fail up front with an
@@ -384,12 +395,12 @@ async function runDriveConnect(): Promise<DriveAuthResult> {
       `Failed to start loopback server: ${String(error)}`,
     );
   }
-  const redirectUri = `http://127.0.0.1:${port}/`;
+  const redirectUri = `http://127.0.0.1:${port}${DRIVE_CALLBACK_PATH}`;
 
   const callbackPromise = new Promise<string>((resolve, reject) => {
     let settled = false;
     void onUrl((url) => {
-      if (settled) return;
+      if (settled || !isDriveCallback(url)) return;
       settled = true;
       try {
         // `state` is NOT checked against our own value here: GoTrue generates

@@ -32,6 +32,8 @@ import { isAnonymousSession } from '$lib/shared/services/anonymousSession';
 import { createErrorEvent } from '$lib/shared/events/ErrorEvent';
 import { logger } from '$lib/shared/logger/Logger';
 
+export const SIGN_IN_CALLBACK_PATH = '/callback';
+
 let currentPort: number | null = null;
 let urlUnlisten: (() => void) | null = null;
 
@@ -45,6 +47,9 @@ export async function registerSupabaseCallbackHandler(): Promise<void> {
   urlUnlisten = await onUrl(async (url) => {
     try {
       const parsed = new URL(url);
+      // The loopback plugin broadcasts every callback. Drive connect returns to
+      // `/` with its own one-time code; exchanging it here burns its PKCE flow.
+      if (parsed.pathname !== SIGN_IN_CALLBACK_PATH) return;
 
       // Try PKCE flow first: ?code=... in query params
       const code = parsed.searchParams.get('code');
@@ -161,7 +166,7 @@ export async function signInWithGoogle(): Promise<void> {
   currentPort = port;
 
   const supabase = getSessionClient();
-  const redirectTo = `http://127.0.0.1:${port}/callback`;
+  const redirectTo = `http://127.0.0.1:${port}${SIGN_IN_CALLBACK_PATH}`;
 
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
