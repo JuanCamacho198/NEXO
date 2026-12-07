@@ -202,7 +202,8 @@ fun NexoDownloadOverlay(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(4.dp)),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        // surfaceVariant measured 1.12:1 on the card: the empty track vanished.
+                        trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = TRACK_ALPHA),
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -276,3 +277,5 @@ private fun NexoDownloadOverlayLightPreview() {
         )
     }
 }
+
+private const val TRACK_ALPHA = 0.3f

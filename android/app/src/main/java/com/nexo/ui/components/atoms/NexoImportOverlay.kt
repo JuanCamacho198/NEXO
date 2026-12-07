@@ -245,7 +245,8 @@ private fun StageDots(current: Int) {
                 label = "stageDotWidth",
             )
             val color by animateColorAsState(
-                targetValue = if (index <= current) colors.accentOrange else colors.surfaceVariant,
+                // surfaceVariant measured 1.12:1 on the card, so a pending stage was invisible.
+                targetValue = if (index <= current) colors.accentOrange else colors.textSecondary.copy(alpha = PendingDotAlpha),
                 animationSpec = tween(LabelMs),
                 label = "stageDotColor",
             )
@@ -279,6 +280,7 @@ private fun BookImportState.progressValue(): Float =
 
 private const val STAGE_COUNT = 3
 private const val ScrimAlpha = 0.5f
+private const val PendingDotAlpha = 0.4f
 private const val ScrimFadeInMs = 220
 private const val ScrimFadeOutMs = 260
 private const val ProgressMs = 600
