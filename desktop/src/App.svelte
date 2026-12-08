@@ -34,6 +34,7 @@
   import UpdateDialog from '$lib/features/settings/update/UpdateDialog.svelte';
   import { scheduleAfterFirstPaint } from '$lib/features/settings/update/startupScheduling';
   import { checkSecretProtectionAtStartup } from '$lib/shared/services/secretProtectionNotice';
+  import LaunchSplash from '$lib/features/splash/LaunchSplash.svelte';
 
   // The platform gate that decides whether the custom titlebar renders is
   // resolved inside `titlebarState` at module load, so the first paint is
@@ -189,3 +190,4 @@
     <CommandPalette t={appState.t} />
   </main>
 </div>
+<LaunchSplash appReady={appState.isInitialized} />
