@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Splash background: the brand tile's base warm paper. The launcher icon
-         plate is flat white (drawable/ic_launcher_background.xml), not this
-         colour: the two surfaces meet at the splash handoff, and #FFFAF4 is
-         warm enough to keep the splash from looking like a blank white screen. -->
-    <color name="splash_background">#FFFAF4</color>
+    <!-- Splash background: the dark stage of the launch animation
+         (raw/nexo_splash_*.json, designed on #1A1512). The native splash and
+         the Compose LaunchSplash share it so the handoff between them is seamless. -->
+    <color name="splash_background">#1A1512</color>
 
     <!-- Kept for the adaptive icon's background layer on any surface that still
          resolves a colour instead of the drawable. The drawn plate is white; see

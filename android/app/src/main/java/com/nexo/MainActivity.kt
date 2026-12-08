@@ -8,10 +8,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
@@ -63,12 +68,15 @@ import com.nexo.presentation.navigation.InstallDeepLinkParser
 import com.nexo.presentation.navigation.NexoNavHost
 import com.nexo.presentation.notification.NotificationToastBus
 import com.nexo.presentation.notification.UpdatePromptRequests
+import com.nexo.presentation.screen.LaunchSplash
 import com.nexo.presentation.screen.readium.evictRestoredReadiumNavigatorFragments
 import com.nexo.presentation.screen.readium.installReadiumDummyFragmentFactories
 import com.nexo.presentation.viewmodel.AuthViewModel
 import com.nexo.ui.theme.NexoTheme
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.jan.supabase.auth.handleDeeplinks
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -174,16 +182,16 @@ class MainActivity : AppCompatActivity() {
             handleAuthDeepLink(intent)
         }
 
-        // Native splash (Android 12+ via core-splashscreen): the NEXO logo
-        // renders instantly at launch. Keep it on screen until the auth session
-        // finishes restoring so there is no flash of an empty screen. The
-        // AuthViewModel is shared with the NavHost through the Activity's
-        // ViewModelStore (Hilt scopes both to this Activity = same instance).
-        val splashScreen = installSplashScreen()
+        // Native splash (Android 12+ via core-splashscreen): only the brand
+        // background, shown until the first Compose frame. LaunchSplash then
+        // plays the logo animation on the same colour and stays up until the
+        // auth session finishes restoring. The AuthViewModel is shared with the
+        // NavHost through the Activity's ViewModelStore (Hilt scopes both to
+        // this Activity = same instance); touching it here starts the restore.
+        installSplashScreen()
         val authViewModel: AuthViewModel by viewModels()
-        splashScreen.setKeepOnScreenCondition {
-            authViewModel.uiState.value.isCheckingSession
-        }
+        val authUiState = authViewModel.uiState
+        val initialCheckingSession = authUiState.value.isCheckingSession
 
         // Debug-only: capture pending crash from previous run + ensure the debug
         // crash channel exists.
@@ -218,49 +226,62 @@ class MainActivity : AppCompatActivity() {
                     ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 }
 
+            var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+            val isCheckingSession by remember {
+                authUiState.map { it.isCheckingSession }.distinctUntilChanged()
+            }.collectAsState(initial = initialCheckingSession)
+
             NexoTheme(darkTheme = darkTheme) {
-                NexoNavHost(
-                    installDeepLinkController = installDeepLinkController,
-                    googleDriveAuthHelper = googleDriveAuthHelper,
-                    activeUserProvider = activeUserProvider,
-                    libraryRepository = libraryRepository,
-                    readerRepository = readerRepository,
-                    readingStatsRepository = readingStatsRepository,
-                    readerPreferences = readerPreferences,
-                    dictionaryRepository = dictionaryRepository,
-                    supabaseProgressSync = supabaseProgressSync,
-                    translationRepository = translationRepository,
-                    translationPreferences = translationPreferences,
-                    definitionRepository = definitionRepository,
-                    definitionPreferences = definitionPreferences,
-                    catalogProvider = catalogProvider,
-                    connectivityObserver = connectivityObserver,
-                    downloadAndImportBookUseCase = downloadAndImportBookUseCase,
-                    addonRegistry = addonRegistry,
-                    addonAccessResolver = addonAccessResolver,
-                    syncService = syncService,
-                    notificationStore = notificationStore,
-                    notificationToastBus = notificationToastBus,
-                    notificationRepository = notificationRepository,
-                    getStatisticsUseCase = getStatisticsUseCase,
-                    readingGoalRepository = readingGoalRepository,
-                    readingGoalPreferences = readingGoalPreferences,
-                    storageRepository = storageRepository,
-                    cacheRepository = cacheRepository,
-                    translationHistoryRepository = translationHistoryRepository,
-                    definitionHistoryRepository = definitionHistoryRepository,
-                    notificationPreferencesStore = notificationPreferencesStore,
-                    coverStorage = coverStorage,
-                    checkForUpdatesUseCase = checkForUpdatesUseCase,
-                    updatePrefs = updatePrefs,
-                    updateNetworkGate = updateNetworkGate,
-                    updateDownloader = updateDownloader,
-                    appThemeMode = appThemeMode,
-                    onAppThemeModeChanged = { mode ->
-                        appThemeMode = mode
-                        appThemePrefs.save(mode)
-                    },
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    NexoNavHost(
+                        installDeepLinkController = installDeepLinkController,
+                        googleDriveAuthHelper = googleDriveAuthHelper,
+                        activeUserProvider = activeUserProvider,
+                        libraryRepository = libraryRepository,
+                        readerRepository = readerRepository,
+                        readingStatsRepository = readingStatsRepository,
+                        readerPreferences = readerPreferences,
+                        dictionaryRepository = dictionaryRepository,
+                        supabaseProgressSync = supabaseProgressSync,
+                        translationRepository = translationRepository,
+                        translationPreferences = translationPreferences,
+                        definitionRepository = definitionRepository,
+                        definitionPreferences = definitionPreferences,
+                        catalogProvider = catalogProvider,
+                        connectivityObserver = connectivityObserver,
+                        downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+                        addonRegistry = addonRegistry,
+                        addonAccessResolver = addonAccessResolver,
+                        syncService = syncService,
+                        notificationStore = notificationStore,
+                        notificationToastBus = notificationToastBus,
+                        notificationRepository = notificationRepository,
+                        getStatisticsUseCase = getStatisticsUseCase,
+                        readingGoalRepository = readingGoalRepository,
+                        readingGoalPreferences = readingGoalPreferences,
+                        storageRepository = storageRepository,
+                        cacheRepository = cacheRepository,
+                        translationHistoryRepository = translationHistoryRepository,
+                        definitionHistoryRepository = definitionHistoryRepository,
+                        notificationPreferencesStore = notificationPreferencesStore,
+                        coverStorage = coverStorage,
+                        checkForUpdatesUseCase = checkForUpdatesUseCase,
+                        updatePrefs = updatePrefs,
+                        updateNetworkGate = updateNetworkGate,
+                        updateDownloader = updateDownloader,
+                        appThemeMode = appThemeMode,
+                        onAppThemeModeChanged = { mode ->
+                            appThemeMode = mode
+                            appThemePrefs.save(mode)
+                        },
+                    )
+                    if (showLaunchSplash) {
+                        LaunchSplash(
+                            isAppReady = !isCheckingSession,
+                            onFinished = { showLaunchSplash = false },
+                        )
+                    }
+                }
             }
 
             // A1 - cold start end boundary: one-shot first-frame report

@@ -6,11 +6,12 @@
     </style>
 
     <!-- Native splash screen (Android 12+ via core-splashscreen).
-         Shows the NEXO mark instantly at launch, before Compose starts,
-         then hands off to Theme.Nexo. -->
+         Only the brand background, no icon: the launch animation (LaunchSplash)
+         starts on an empty stage and drops the mark in itself, so an icon here
+         would vanish and reappear. Hands off to Theme.Nexo. -->
     <style name="Theme.Nexo.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_background</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/nexo_splash_mark</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/nexo_splash_blank</item>
         <item name="postSplashScreenTheme">@style/Theme.Nexo</item>
     </style>
 </resources>
