@@ -35,6 +35,8 @@
   import { scheduleAfterFirstPaint } from '$lib/features/settings/update/startupScheduling';
   import { checkSecretProtectionAtStartup } from '$lib/shared/services/secretProtectionNotice';
   import LaunchSplash from '$lib/features/splash/LaunchSplash.svelte';
+  import TourHost from '$lib/features/tours/TourHost.svelte';
+  import { authState } from '$lib/shared/stores/AuthState.svelte';
 
   // The platform gate that decides whether the custom titlebar renders is
   // resolved inside `titlebarState` at module load, so the first paint is
@@ -188,6 +190,15 @@
     <ShortcutHelpModal t={appState.t} />
     <UpdateDialog t={appState.t} />
     <CommandPalette t={appState.t} />
+    <TourHost
+      ready={appState.isInitialized}
+      route={navigationState.route}
+      userId={authState.userId}
+      accountSession={authState.isAuthenticated}
+      locale={settingsState.locale}
+      t={appState.t}
+      onOpenBook={(book) => void appState.startReading(book)}
+    />
   </main>
 </div>
 <LaunchSplash appReady={appState.isInitialized} />

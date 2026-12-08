@@ -1581,4 +1581,21 @@ export const messagesEs: Record<MessageKey, string> = {
     'NEXO ya puede respaldar tu biblioteca en Drive. La app continúa donde lo dejaste.',
   'oauthPage.closeHint': 'Si NEXO no se abre, vuelve a la app; ya puedes cerrar esta pestaña.',
   'oauthPage.openApp': 'Abrir NEXO',
+  tour_next: 'Siguiente',
+  tour_skip: 'Saltar',
+  tour_done: 'Listo',
+  tour_step_of: '{{current}} de {{total}}',
+  tour_library_v1_1_title: 'Empieza tu biblioteca',
+  tour_library_v1_1_body:
+    'Haz clic en «Importar libro» para añadir tus EPUB o PDF, o prueba con un libro gratis.',
+  tour_library_v1_2_title: 'Encuentra libros gratis',
+  tour_library_v1_2_body:
+    'Busca entre miles de clásicos de dominio público y añádelos a tu biblioteca.',
+  tour_sample_book: 'Probar con un libro gratis',
+  tour_sample_book_offline: 'Necesitas conexión para descargar el libro de muestra.',
+  'settings.tours.title': 'Recorridos guiados',
+  'settings.tours.description': 'Las guías breves que explican cada pantalla la primera vez.',
+  'settings.tours.reset': 'Ver recorridos de nuevo',
+  'settings.tours.resetDone':
+    'Los recorridos volverán a salir la próxima vez que llegues a cada pantalla.',
 };

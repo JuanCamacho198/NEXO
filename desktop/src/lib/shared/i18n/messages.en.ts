@@ -1562,6 +1562,21 @@ export const messagesEn = {
     'NEXO can now back up your library to Drive. The app picks up where you left off.',
   'oauthPage.closeHint': 'If NEXO does not open, switch back to the app; you can close this tab.',
   'oauthPage.openApp': 'Open NEXO',
+  tour_next: 'Next',
+  tour_skip: 'Skip',
+  tour_done: 'Done',
+  tour_step_of: '{{current}} of {{total}}',
+  tour_library_v1_1_title: 'Start your library',
+  tour_library_v1_1_body: 'Click "Import book" to add your EPUB or PDF files, or try a free book.',
+  tour_library_v1_2_title: 'Find free books',
+  tour_library_v1_2_body:
+    'Search thousands of public-domain classics and add them to your library.',
+  tour_sample_book: 'Try a free book',
+  tour_sample_book_offline: 'You need a connection to download the sample book.',
+  'settings.tours.title': 'Guided tours',
+  'settings.tours.description': 'The short guides that explain each screen the first time.',
+  'settings.tours.reset': 'Show tours again',
+  'settings.tours.resetDone': 'Tours will show again the next time you reach each screen.',
 } as const;
 
 export type MessageKey = keyof typeof messagesEn;

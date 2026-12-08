@@ -114,6 +114,7 @@
         ? `${t(item.messageKey)} (${t(item.badgeKey)})`
         : t(item.messageKey)}
       aria-current={isActive ? 'page' : undefined}
+      data-tour="nav-{item.id}"
       onclick={item.action}
     >
       <span

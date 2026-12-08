@@ -105,11 +105,12 @@
   );
 </script>
 
-{#snippet importAction(extraClass: string, label: string)}
+{#snippet importAction(extraClass: string, label: string, tourTarget?: string)}
   <button
     type="button"
     class={`inline-flex items-center justify-center gap-2 rounded-full border border-(--color-edge) bg-(--color-home-card) font-semibold text-(--color-brand-text) transition-colors duration-(--duration-fast) ease-(--ease-smooth) hover:border-(--color-brand)/50 hover:bg-(--color-brand-soft) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) active:scale-96 disabled:cursor-not-allowed disabled:opacity-50 ${extraClass}`}
     disabled={isImporting}
+    data-tour={tourTarget}
     onclick={onImportBook}
   >
     {isImporting ? t('shelf.importing') : label}
@@ -137,7 +138,7 @@
         </span>
       </p>
     </div>
-    {@render importAction('h-11 px-5 text-sm', t('shelf.importBook'))}
+    {@render importAction('h-11 px-5 text-sm', t('shelf.importBook'), 'library-import')}
   </header>
 
   <section class="rounded-(--radius-lg) border border-(--color-edge) bg-(--color-home-card) p-3">
