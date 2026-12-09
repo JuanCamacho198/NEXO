@@ -389,6 +389,9 @@ const configureLibrary = (books: LibraryBookDto[], sourceBooks?: BookDto[]): voi
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // These scenarios are not about the first-run library tour; its overlay
+  // would take focus from the shelf search.
+  localStorage.setItem('nexo.tours.completed.local', JSON.stringify(['library_v1']));
   // The library singleton persists across tests in this file. Without a
   // reset, a test renders the previous test's books before its own
   // loadLibrary resolves (the empty-state test saw "Progress B").
