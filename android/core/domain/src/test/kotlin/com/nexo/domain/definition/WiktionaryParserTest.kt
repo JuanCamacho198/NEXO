@@ -170,6 +170,35 @@ class WiktionaryParserTest {
         )
     }
 
+    /** Sense lines opening with a language-code template must not print the code. */
+    @Test
+    fun en_sense_templates_do_not_leak_the_language_code() {
+        val wikitext =
+            """
+            ==English==
+            ===Verb===
+            # {{lb|en|transitive}} To [[place]] side by side.
+            # {{plural of|en|house}}
+            # {{senseid|en|Q1}} {{gloss|of a building}} A home.
+            # {{alternative form of|en|colour|nocap=1}}
+            """.trimIndent()
+
+        val texts = WiktionaryParser.definitions(wikitext, "en", "en").map { it.text }
+
+        assertEquals(
+            listOf("To place side by side", "plural of house", "of a building A home", "alternative form of colour"),
+            texts,
+        )
+    }
+
+    @Test
+    fun en_juxtaposition_has_no_language_code_prefix() {
+        val defs = WiktionaryParser.definitions(wikitext("en_juxtaposition.json"), "en", "en")
+
+        assertTrue(defs.isNotEmpty())
+        defs.forEach { assertTrue("leaked code in '${it.text}'", !it.text.startsWith("en ")) }
+    }
+
     // ── Totality ──────────────────────────────────────────────────────────
 
     @Test

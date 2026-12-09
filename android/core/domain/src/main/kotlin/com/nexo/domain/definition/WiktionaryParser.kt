@@ -35,10 +35,10 @@ object WiktionaryParser {
     fun definitions(
         wikitext: String,
         wordLanguage: String,
-        wikiLanguage: String,
+        @Suppress("UNUSED_PARAMETER") wikiLanguage: String,
     ): List<DefinitionItem> =
         if (hasLenguaHeadings(wikitext)) {
-            definitionsEs(wikitext, wordLanguage, wikiLanguage)
+            definitionsEs(wikitext, wordLanguage)
         } else {
             definitionsEn(wikitext, wordLanguage)
         }
@@ -53,7 +53,6 @@ object WiktionaryParser {
     private fun definitionsEs(
         wikitext: String,
         wordLanguage: String,
-        wikiLanguage: String,
     ): List<DefinitionItem> {
         val block = languageBlock(wikitext, wordLanguage) ?: return emptyList()
         val out = mutableListOf<DefinitionItem>()
@@ -77,7 +76,7 @@ object WiktionaryParser {
             if (inDiscardedSection) continue
 
             val raw = senseLine(trimmed) ?: continue
-            val text = clean(raw, wikiLanguage)
+            val text = clean(raw, wordLanguage)
             if (text.isEmpty()) continue
             out += DefinitionItem(text = text, partOfSpeech = partOfSpeech)
         }
@@ -300,20 +299,20 @@ object WiktionaryParser {
     /** Resolve the closed template list, then strip wiki markup. */
     private fun clean(
         text: String,
-        wikiLanguage: String,
+        wordLanguage: String,
     ): String {
-        val resolved = resolveTemplates(text, wikiLanguage)
+        val resolved = resolveTemplates(text, wordLanguage)
         return cleanInline(resolved).trim().trimEnd('.').trim()
     }
 
     /**
      * Walk the string keeping or dropping each `{{...}}` per the two lists.
-     * Unknown templates keep their first positional argument, the least
-     * destructive choice for output the reader will read.
+     * Unknown templates keep their first prose argument, the least destructive
+     * choice for output the reader will read.
      */
     private fun resolveTemplates(
         text: String,
-        @Suppress("UNUSED_PARAMETER") wikiLanguage: String,
+        wordLanguage: String,
     ): String {
         val out = StringBuilder(text.length)
         var i = 0
@@ -330,8 +329,8 @@ object WiktionaryParser {
                 if (name in DROP_WHOLE || name == "lengua") {
                     // dropped entirely
                 } else {
-                    // `plm` and unknown templates alike: keep the first arg.
-                    out.append(firstArg(inner))
+                    // `plm` and unknown templates alike: keep the first prose arg.
+                    out.append(proseArg(inner, name, wordLanguage))
                 }
                 i = end + 2
                 continue
@@ -378,13 +377,30 @@ object WiktionaryParser {
             .trim()
             .lowercase()
 
-    /** First positional argument of a template body, or the empty string. */
-    private fun firstArg(inner: String): String =
-        inner
-            .split('|')
-            .getOrNull(1)
-            ?.trim()
-            .orEmpty()
+    /**
+     * The argument a reader should see, or the empty string.
+     *
+     * en.wiktionary templates open with the word's language code
+     * (`{{plural of|en|house}}`), and keeping that first argument printed "en"
+     * in front of the definition. The code is skipped when prose follows it,
+     * named `key=value` arguments never count, and a form-of template keeps its
+     * name so `{{plural of|en|house}}` still reads "plural of house".
+     */
+    private fun proseArg(
+        inner: String,
+        name: String,
+        wordLanguage: String,
+    ): String {
+        val positional =
+            inner
+                .split('|')
+                .drop(1)
+                .map { it.trim() }
+                .filter { !NAMED_ARG.matches(it) }
+        val skipsCode = positional.size > 1 && positional[0].equals(wordLanguage, ignoreCase = true)
+        val arg = (if (skipsCode) positional.getOrNull(1) else positional.firstOrNull()).orEmpty()
+        return if (skipsCode && name.endsWith(" of") && arg.isNotEmpty()) "$name $arg" else arg
+    }
 
     /** `{{lengua|en}}` → `en` (the joined args after the name), or `null`. */
     private fun templateInner(
@@ -493,6 +509,8 @@ object WiktionaryParser {
 
     private val WHITESPACE = Regex("\\s+")
 
+    private val NAMED_ARG = Regex("^[\\w-]+=.*", RegexOption.DOT_MATCHES_ALL)
+
     /**
      * Templates that are pure noise on a definition line and must vanish with
      * all their arguments: usage labels, synonyms, the sense-context marker,
@@ -525,6 +543,20 @@ object WiktionaryParser {
             "Labernia1866",
             "trad-arriba",
             "trad-abajo",
+            // en.wiktionary sense labels and editor markers: `{{lb|en|transitive}}`
+            // carries only the language code and a register, never the meaning.
+            "lb",
+            "lbl",
+            "label",
+            "tlb",
+            "senseid",
+            "defdate",
+            "rfdef",
+            "rfex",
+            "rfclarify",
+            "attention",
+            "topics",
+            "cln",
         )
 
     /**
