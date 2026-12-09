@@ -71,11 +71,13 @@ fun LibraryScreen(
     onBookSelected: (String, String, String) -> Unit,
     onEditBook: (String) -> Unit,
     onImportBook: () -> Unit,
+    syncChip: SyncChipState? = null,
+    onSyncChipClick: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchedBooks by viewModel.searchedBooks.collectAsStateWithLifecycle()
     val firstDownloadError by viewModel.firstDownloadError.collectAsStateWithLifecycle()
-    LibraryScreenContent(uiState = uiState, searchedBooks = searchedBooks, firstDownloadError = firstDownloadError, contentPadding = contentPadding, driveAuthHelper = driveAuthHelper, identity = identity, onBookSelected = onBookSelected, onEditBook = onEditBook, onRefresh = viewModel::onPullToRefresh, onSearchToggle = viewModel::onToggleSearch, onSearchQueryChange = viewModel::onSearchQueryChanged, onFilterToggle = viewModel::onToggleFilterSheet, onStatusFilterChanged = viewModel::onStatusFilterChanged, onSortByChanged = viewModel::onSortByChanged, onViewToggle = viewModel::onToggleView, onRequestDeleteBook = viewModel::requestDeleteBook, onMarkCompleted = viewModel::onMenuMarkCompleted, onMarkPlanToRead = viewModel::onMenuMarkPlanToRead, onShare = viewModel::onMenuShare, onDownload = viewModel::downloadBook, onDismissDownloadError = viewModel::dismissDownloadError, onDismissDelete = viewModel::dismissDeleteDialog, onConfirmDelete = viewModel::confirmDeleteBook, onConfirmLocalOnly = viewModel::confirmDeleteLocalOnly, onConfirmLocalAndDrive = viewModel::confirmDeleteLocalAndDrive, onFormatSelected = viewModel::onFilterFormatChanged, onImportBook = onImportBook)
+    LibraryScreenContent(uiState = uiState, searchedBooks = searchedBooks, firstDownloadError = firstDownloadError, contentPadding = contentPadding, driveAuthHelper = driveAuthHelper, identity = identity, onBookSelected = onBookSelected, onEditBook = onEditBook, onRefresh = viewModel::onPullToRefresh, onSearchToggle = viewModel::onToggleSearch, onSearchQueryChange = viewModel::onSearchQueryChanged, onFilterToggle = viewModel::onToggleFilterSheet, onStatusFilterChanged = viewModel::onStatusFilterChanged, onSortByChanged = viewModel::onSortByChanged, onViewToggle = viewModel::onToggleView, onRequestDeleteBook = viewModel::requestDeleteBook, onMarkCompleted = viewModel::onMenuMarkCompleted, onMarkPlanToRead = viewModel::onMenuMarkPlanToRead, onShare = viewModel::onMenuShare, onDownload = viewModel::downloadBook, onDismissDownloadError = viewModel::dismissDownloadError, onDismissDelete = viewModel::dismissDeleteDialog, onConfirmDelete = viewModel::confirmDeleteBook, onConfirmLocalOnly = viewModel::confirmDeleteLocalOnly, onConfirmLocalAndDrive = viewModel::confirmDeleteLocalAndDrive, onFormatSelected = viewModel::onFilterFormatChanged, onImportBook = onImportBook, syncChip = syncChip, onSyncChipClick = onSyncChipClick)
 }
 
 @Composable
@@ -107,6 +109,8 @@ fun LibraryScreenContent(
     onConfirmLocalAndDrive: () -> Unit,
     onFormatSelected: (String) -> Unit,
     onImportBook: () -> Unit,
+    syncChip: SyncChipState? = null,
+    onSyncChipClick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var showDriveConnectDialog by remember { mutableStateOf(false) }
@@ -136,7 +140,7 @@ fun LibraryScreenContent(
     Box(modifier = Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = uiState.isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
-                LibraryToolbar(showSearch = uiState.showSearch, onSearchToggle = onSearchToggle, searchQuery = uiState.searchQuery, onSearchQueryChange = onSearchQueryChange, onFilterToggle = onFilterToggle, statusFilter = uiState.statusFilter, onStatusFilterChanged = onStatusFilterChanged, sortBy = uiState.sortBy, onSortByChanged = onSortByChanged, isGridView = uiState.isGridView, onViewToggle = onViewToggle, identity = identity, syncError = uiState.syncError, isSyncing = uiState.isSyncing)
+                LibraryToolbar(showSearch = uiState.showSearch, onSearchToggle = onSearchToggle, searchQuery = uiState.searchQuery, onSearchQueryChange = onSearchQueryChange, onFilterToggle = onFilterToggle, statusFilter = uiState.statusFilter, onStatusFilterChanged = onStatusFilterChanged, sortBy = uiState.sortBy, onSortByChanged = onSortByChanged, isGridView = uiState.isGridView, onViewToggle = onViewToggle, identity = identity, syncError = uiState.syncError, isSyncing = uiState.isSyncing, syncChip = syncChip, onSyncChipClick = onSyncChipClick)
                 BookGridSection(
                     books = searchedBooks,
                     readingMinutesByBook = uiState.readingMinutesByBook,

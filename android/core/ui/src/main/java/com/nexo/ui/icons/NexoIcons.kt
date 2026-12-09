@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
@@ -543,6 +544,9 @@ object NexoIcons {
 
     /** Cloud with sync arrows. Source: `Icons.Rounded.CloudSync`. */
     val CloudSync = Icons.Rounded.CloudSync
+
+    /** Cloud with a slash: no connection. Source: `Icons.Rounded.CloudOff`. */
+    val CloudOff = Icons.Rounded.CloudOff
 
     /** "Aa" text glyph. Source: `Icons.Rounded.TextFields`. */
     val TextAa = Icons.Rounded.TextFields

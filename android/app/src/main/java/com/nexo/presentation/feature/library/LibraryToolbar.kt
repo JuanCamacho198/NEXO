@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.presentation.feature.library.LibrarySyncStatus
+import com.nexo.presentation.feature.library.SyncChipState
 import com.nexo.ui.components.molecules.LibraryHeader
 import com.nexo.ui.components.molecules.SortControlRow
 import com.nexo.ui.components.molecules.StatusChipRow
@@ -30,6 +31,8 @@ fun LibraryToolbar(
     identity: TopBarIdentity = TopBarIdentity(),
     syncError: String? = null,
     isSyncing: Boolean = false,
+    syncChip: SyncChipState? = null,
+    onSyncChipClick: () -> Unit = {},
 ) {
     Column {
         LibraryHeader(
@@ -53,7 +56,14 @@ fun LibraryToolbar(
             onSortByChanged = onSortByChanged,
             isGridView = isGridView,
             onViewToggle = onViewToggle,
-            trailingStatus = { LibrarySyncStatus(syncError = syncError, isSyncing = isSyncing) },
+            trailingStatus = {
+                LibrarySyncStatus(
+                    syncError = syncError,
+                    isSyncing = isSyncing,
+                    chip = syncChip,
+                    onChipClick = onSyncChipClick,
+                )
+            },
         )
 
         Spacer(modifier = Modifier.height(16.dp))

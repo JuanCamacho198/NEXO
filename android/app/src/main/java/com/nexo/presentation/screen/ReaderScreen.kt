@@ -68,6 +68,7 @@ fun ReaderScreen(
     bookIdentitySource: String = "snapshot",
     viewModel: ReaderViewModel,
     onNavigateBack: () -> Unit = {},
+    isOffline: Boolean = false,
 ) {
     // SDD reader-uiState-cleanup S6: every read below uses slices; the
     // DebugPanel takes the annotation slice directly, so no uiState collect.
@@ -218,6 +219,7 @@ fun ReaderScreen(
                     onToggleSplitSettings = { viewModel.settingsManager.onToggleSplitSettings() },
                     onToggleToc = { viewModel.lifecycleHolder.onToggleTocSheet() },
                     onToggleDebugPanel = { debugPanelVisible = !debugPanelVisible },
+                    isOffline = isOffline,
                 )
             },
             footer = {

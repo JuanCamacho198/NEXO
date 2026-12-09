@@ -776,4 +776,11 @@
     <string name="widget_streak_book_progress">%1$d%%</string>
     <string name="widget_streak_continue">Keep reading</string>
     <string name="widget_streak_open">Open NEXO</string>
+    <!-- Connection / sync chip (Library header) and reader offline mark -->
+    <string name="sync_chip_offline">Offline</string>
+    <plurals name="sync_chip_offline_pending">
+        <item quantity="one">Offline · %d change to upload</item>
+        <item quantity="other">Offline · %d changes to upload</item>
+    </plurals>
+    <string name="reader_offline_indicator">Offline: your changes are saved and will upload when you reconnect</string>
 </resources>

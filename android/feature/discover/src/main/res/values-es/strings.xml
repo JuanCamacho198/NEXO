@@ -87,4 +87,5 @@
     <string name="access_group_free">Gratis</string>
     <string name="access_group_subscribe">Suscripción</string>
     <string name="google_books_attribution">Con tecnología de Google</string>
+    <string name="discover_offline_go_to_library">Ir a mi biblioteca</string>
 </resources>

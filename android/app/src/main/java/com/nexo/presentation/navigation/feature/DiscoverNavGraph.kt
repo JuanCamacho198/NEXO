@@ -67,6 +67,9 @@ fun NavGraphBuilder.discoverGraph(
             topBarIdentity = topBarIdentity,
             contentHidden = !disclaimerAccepted,
             formatBytes = ::formatFileSize,
+            onGoToLibrary = {
+                navController.navigate(NexoDestination.Library.route) { launchSingleTop = true }
+            },
             onOpenSection = { rail: DiscoverRailState.Loaded, sectionTitle: String ->
                 navController.navigate(
                     DiscoverSectionRoute(

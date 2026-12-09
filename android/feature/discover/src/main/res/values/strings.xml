@@ -87,4 +87,5 @@
     <string name="access_group_free">Free</string>
     <string name="access_group_subscribe">Subscribe</string>
     <string name="google_books_attribution">Powered by Google</string>
+    <string name="discover_offline_go_to_library">Go to my library</string>
 </resources>

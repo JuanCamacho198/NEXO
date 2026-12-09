@@ -572,6 +572,7 @@ fun NexoNavHost(
                                 selectedBookFilePath = path
                                 selectedBookFormat = format
                             },
+                            onSettingsInitialRoute = { route -> settingsInitialRoute = route },
                         )
 
                         readerGraph(
@@ -581,6 +582,7 @@ fun NexoNavHost(
                             selectedBookFilePath = selectedBookFilePath,
                             selectedBookFormat = selectedBookFormat,
                             contentPadding = innerPadding,
+                            connectivityObserver = connectivityObserver,
                         )
 
                         composable(

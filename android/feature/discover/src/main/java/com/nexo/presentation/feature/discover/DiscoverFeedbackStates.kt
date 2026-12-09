@@ -99,11 +99,15 @@ fun DiscoverErrorState(
     )
 }
 
-/** OFFLINE state: pre-emptive connectivity failure with a retry action. */
+/**
+ * OFFLINE state: pre-emptive connectivity failure with a retry action and, when
+ * [onGoToLibrary] is given, a way back to the bookshelf that still works offline.
+ */
 @Composable
 fun DiscoverOfflineState(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     DiscoverFeedbackState(
@@ -113,6 +117,7 @@ fun DiscoverOfflineState(
         body = stringResource(R.string.discover_offline_body),
         onRetry = onRetry,
         modifier = modifier,
+        onGoToLibrary = onGoToLibrary,
     )
 }
 
@@ -124,6 +129,7 @@ private fun DiscoverFeedbackState(
     body: String,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     Column(
         modifier =
@@ -145,6 +151,15 @@ private fun DiscoverFeedbackState(
             modifier = Modifier.width(160.dp),
         ) {
             Text(text = stringResource(R.string.discover_retry))
+        }
+        if (onGoToLibrary != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            NexoButton(
+                onClick = onGoToLibrary,
+                variant = NexoButtonVariant.OUTLINED,
+            ) {
+                Text(text = stringResource(R.string.discover_offline_go_to_library))
+            }
         }
     }
 }

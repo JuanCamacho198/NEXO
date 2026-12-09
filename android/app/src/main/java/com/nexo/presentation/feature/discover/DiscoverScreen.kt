@@ -71,6 +71,7 @@ fun DiscoverScreen(
     onOpenSection: (DiscoverRailState.Loaded, String) -> Unit = { _, _ -> },
     formatBytes: (Long) -> String = { "$it B" },
     contentHidden: Boolean = false,
+    onGoToLibrary: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val trendingChips = trendingChips()
@@ -159,7 +160,7 @@ fun DiscoverScreen(
                                 sourceName = legalEmptySourceName(uiState),
                             )
                         DiscoverStatus.ERROR -> DiscoverErrorState(onRetry = viewModel::retry)
-                        DiscoverStatus.OFFLINE -> DiscoverOfflineState(onRetry = viewModel::retry)
+                        DiscoverStatus.OFFLINE -> DiscoverOfflineState(onRetry = viewModel::retry, onGoToLibrary = onGoToLibrary)
                         DiscoverStatus.LOADED, DiscoverStatus.LOADING_MORE ->
                             DiscoverResultsGrid(
                                 books = uiState.visibleBooks,

@@ -55,6 +55,7 @@ import com.nexo.presentation.viewmodel.ReaderViewModelFactory
 import com.nexo.presentation.viewmodel.SettingsDevicesViewModel
 import com.nexo.presentation.viewmodel.StatisticsViewModel
 import com.nexo.presentation.viewmodel.StorageViewModel
+import com.nexo.presentation.viewmodel.SyncChipViewModel
 import com.nexo.presentation.viewmodel.SyncStatusViewModel
 import com.nexo.presentation.viewmodel.UpdateViewModel
 import kotlinx.coroutines.Dispatchers
@@ -410,3 +411,7 @@ internal fun rememberSettingsDevicesViewModel(userId: String?): SettingsDevicesV
  */
 @Composable
 internal fun rememberSyncStatusViewModel(): SyncStatusViewModel = hiltViewModel()
+
+/** Resolves the Library header's connection/sync chip [SyncChipViewModel]. */
+@Composable
+internal fun rememberSyncChipViewModel(): SyncChipViewModel = hiltViewModel()

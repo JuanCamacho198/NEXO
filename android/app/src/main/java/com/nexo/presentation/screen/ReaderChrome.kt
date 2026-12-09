@@ -168,6 +168,10 @@ private val HEADER_BUTTON_SIZE = 44.dp
 /** Glyph size inside [HEADER_BUTTON_SIZE]: large enough that the 1.8 outline stroke stays crisp. */
 private val HEADER_ICON_SIZE = 22.dp
 
+/** The offline mark is a quiet status, not an action: smaller and dimmer than the buttons. */
+private val OFFLINE_ICON_SIZE = 18.dp
+private const val OFFLINE_ICON_ALPHA = 0.45f
+
 @Composable
 fun ReaderHeader(
     chapters: List<BookChapter>,
@@ -179,6 +183,7 @@ fun ReaderHeader(
     onToggleSplitSettings: () -> Unit = {},
     onToggleToc: () -> Unit = {},
     onToggleDebugPanel: () -> Unit = {},
+    isOffline: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -191,11 +196,22 @@ fun ReaderHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        HeaderActionButton(
-            icon = NexoIcons.ReaderBack,
-            contentDescription = stringResource(R.string.reader_back),
-            onClick = onNavigateBack,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HeaderActionButton(
+                icon = NexoIcons.ReaderBack,
+                contentDescription = stringResource(R.string.reader_back),
+                onClick = onNavigateBack,
+            )
+            // Lives inside the header, so it hides with the chrome and never sits over the page.
+            if (isOffline) {
+                Icon(
+                    imageVector = NexoIcons.CloudOff,
+                    contentDescription = stringResource(R.string.reader_offline_indicator),
+                    tint = HEADER_FG.copy(alpha = OFFLINE_ICON_ALPHA),
+                    modifier = Modifier.padding(start = 4.dp).size(OFFLINE_ICON_SIZE),
+                )
+            }
+        }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             HeaderActionButton(
