@@ -7,6 +7,8 @@ export type ConnectionMonitorDeps = {
   probe: () => Promise<boolean>;
   /** Resets the request-outcome flags once the probe reaches the backend. */
   clearSources: () => void;
+  fastIntervalMs?: number;
+  fastWindowMs?: number;
   intervalMs?: number;
   events?: WindowEvents | null;
 };
@@ -20,27 +22,34 @@ export type ConnectionMonitor = {
   stop(): void;
 };
 
+export const RECONNECT_PROBE_FAST_INTERVAL_MS = 5_000;
+export const RECONNECT_PROBE_FAST_WINDOW_MS = 120_000;
 export const RECONNECT_PROBE_INTERVAL_MS = 15_000;
 
 /**
  * "Offline" from the outcome of real requests, classified by
  * `isNetworkFailure`, the window `offline` event, and lookups that could not
  * reach their service (`reportUnreachable`). Not `navigator.onLine`
- * alone: the webview can report online while requests cannot get out.
+ * alone: the webview can report online while requests cannot get out, and
+ * the window `online` event may never fire.
  *
- * Only while offline, a cheap reachability probe runs every 15 s and on the
- * window `online` event; the first answer flips back to online at once
- * instead of waiting for the next queued change to upload.
+ * Only while offline, a cheap reachability probe runs every 5 s for the first
+ * 2 minutes, then every 15 s, and on the window `online` event; the first
+ * answer flips back to online at once instead of waiting for the next queued
+ * change to upload.
  */
 export function createConnectionMonitor({
   sourcesOffline,
   probe,
   clearSources,
+  fastIntervalMs = RECONNECT_PROBE_FAST_INTERVAL_MS,
+  fastWindowMs = RECONNECT_PROBE_FAST_WINDOW_MS,
   intervalMs = RECONNECT_PROBE_INTERVAL_MS,
   events = typeof window !== 'undefined' ? window : null,
 }: ConnectionMonitorDeps): ConnectionMonitor {
   let knownOffline = $state(false);
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let offlineSince = 0;
   let probing = false;
   let started = false;
   let stopEffect: (() => void) | null = null;
@@ -65,12 +74,22 @@ export function createConnectionMonitor({
     reconnected?.();
   }
 
+  function scheduleProbe(): void {
+    const delay = Date.now() - offlineSince < fastWindowMs ? fastIntervalMs : intervalMs;
+    timer = setTimeout(() => {
+      scheduleProbe();
+      void probeNow();
+    }, delay);
+  }
+
   function armProbe(): void {
-    if (timer === null) timer = setInterval(() => void probeNow(), intervalMs);
+    if (timer !== null) return;
+    offlineSince = Date.now();
+    scheduleProbe();
   }
 
   function disarmProbe(): void {
-    if (timer !== null) clearInterval(timer);
+    if (timer !== null) clearTimeout(timer);
     timer = null;
   }
 

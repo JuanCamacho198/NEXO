@@ -14,6 +14,8 @@ function setup(probeResult = true) {
     sourcesOffline: () => sources.down,
     probe,
     clearSources,
+    fastIntervalMs: 5_000,
+    fastWindowMs: 120_000,
     intervalMs: 15_000,
     events: events as unknown as Window,
   });
@@ -39,12 +41,12 @@ describe('createConnectionMonitor', () => {
     stop();
   });
 
-  it('probes every 15 s while offline and flips online on the first answer', async () => {
+  it('probes 5 s after going offline and flips online on the first answer', async () => {
     const { probe, clearSources, onReconnected, monitor, goOffline, stop } = setup();
     goOffline();
     expect(monitor.offline).toBe(true);
 
-    await vi.advanceTimersByTimeAsync(14_999);
+    await vi.advanceTimersByTimeAsync(4_999);
     expect(probe).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
 
@@ -55,11 +57,42 @@ describe('createConnectionMonitor', () => {
     stop();
   });
 
+  it('probes every 5 s for the first 2 minutes offline, then backs off to 15 s', async () => {
+    const { probe, monitor, goOffline, stop } = setup(false);
+    goOffline();
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(probe).toHaveBeenCalledTimes(24);
+
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(probe).toHaveBeenCalledTimes(24);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(probe).toHaveBeenCalledTimes(25);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(probe).toHaveBeenCalledTimes(26);
+    expect(monitor.offline).toBe(true);
+    stop();
+  });
+
+  it('a new offline spell starts again with the fast probe', async () => {
+    const { probe, sources, goOffline, stop } = setup(false);
+    goOffline();
+    await vi.advanceTimersByTimeAsync(180_000);
+    sources.down = false;
+    flushSync();
+    probe.mockClear();
+
+    goOffline();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(probe).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it('keeps probing while the backend stays unreachable, and stops once back online', async () => {
     const { probe, sources, onReconnected, monitor, goOffline, stop } = setup(false);
     goOffline();
 
-    await vi.advanceTimersByTimeAsync(45_000);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(probe).toHaveBeenCalledTimes(3);
     expect(onReconnected).not.toHaveBeenCalled();
     expect(monitor.offline).toBe(true);
@@ -76,7 +109,7 @@ describe('createConnectionMonitor', () => {
     probe.mockRejectedValue(new TypeError('Failed to fetch'));
     goOffline();
 
-    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(5_000);
 
     expect(monitor.offline).toBe(true);
     stop();

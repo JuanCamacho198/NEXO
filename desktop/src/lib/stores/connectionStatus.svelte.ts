@@ -3,7 +3,7 @@ import { createConnectionMonitor } from './connectionMonitor.svelte';
 import { outboxStatus } from '$lib/shared/outbox/outboxStatus.svelte';
 import { getSupabaseAnonKey, getSupabaseUrl } from '$lib/services/supabase';
 
-const PROBE_TIMEOUT_MS = 5_000;
+const PROBE_TIMEOUT_MS = 3_000;
 
 /** Any HTTP answer from the auth health endpoint means the backend is reachable. */
 async function probeSupabase(): Promise<boolean> {
