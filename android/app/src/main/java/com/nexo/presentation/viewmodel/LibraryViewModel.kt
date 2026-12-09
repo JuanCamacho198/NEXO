@@ -373,6 +373,7 @@ class LibraryViewModel
                 onLoadingDone = {
                     mutableUiState.update { it.copy(isDownloadableLoading = false) }
                 },
+                remoteChanges = catalogSync.remoteCatalogChanges,
             )
 
         init {
@@ -668,7 +669,7 @@ class LibraryViewModel
          */
         fun onPullToRefresh() {
             mutableUiState.update { it.copy(isRefreshing = true) }
-            // Reconciliation now lives in SyncService.bootstrap; nothing VM-local to do.
+            catalogPollingHolder.refresh()
             viewModelScope.launch(mainDispatcher) {
                 val result = syncService.schedulePull()
                 if (result.isFailure) {
@@ -682,7 +683,6 @@ class LibraryViewModel
 
         companion object {
             private const val TAG = "LibraryViewModel"
-            private const val CATALOG_POLL_INTERVAL_MS = 30_000L
             private const val DOWNLOAD_REMOVAL_DELAY_MS = 2_000L
         }
     }

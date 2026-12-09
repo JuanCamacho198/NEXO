@@ -434,35 +434,52 @@ class SupabaseProgressDataSource {
         sinceIso: String?,
     ): SupabaseChangesSince =
         SupabaseChangesSince(
-            progress = fetchRowsChangedSince<ReadingProgressRow>("reading_progress", userId, sinceIso),
-            bookmarks = fetchRowsChangedSince<BookmarkRow>("bookmarks", userId, sinceIso),
-            highlights = fetchRowsChangedSince<HighlightRow>("highlights", userId, sinceIso),
-            sessions = fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso),
+            progress =
+                fetchRowsChangedSince<ReadingProgressRow>("reading_progress", userId, sinceIso) {
+                    KeysetCursor(it.updatedAt, it.id.orEmpty())
+                },
+            bookmarks =
+                fetchRowsChangedSince<BookmarkRow>("bookmarks", userId, sinceIso) {
+                    KeysetCursor(it.updatedAt, it.id.orEmpty())
+                },
+            highlights =
+                fetchRowsChangedSince<HighlightRow>("highlights", userId, sinceIso) {
+                    KeysetCursor(it.updatedAt, it.id.orEmpty())
+                },
+            sessions =
+                fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso) {
+                    KeysetCursor(it.updatedAt, it.id)
+                },
         )
 
     private suspend inline fun <reified T : Any> fetchRowsChangedSince(
         table: String,
         userId: String,
         sinceIso: String?,
-    ): List<T> {
-        val rows = mutableListOf<T>()
-        var from = 0L
-        while (true) {
-            val page =
-                postgrest[table]
-                    .select {
-                        filter {
-                            eq("user_id", userId)
-                            if (sinceIso != null) gt("updated_at", sinceIso)
+        noinline cursorOf: (T) -> KeysetCursor,
+    ): List<T> =
+        collectKeysetPages(CHANGES_PAGE_SIZE.toInt(), cursorOf) { cursor ->
+            postgrest[table]
+                .select {
+                    filter {
+                        eq("user_id", userId)
+                        if (sinceIso != null) gt("updated_at", sinceIso)
+                        if (cursor != null) {
+                            val updatedAt = keysetTimestamp(cursor.updatedAt)
+                            or {
+                                gt("updated_at", updatedAt)
+                                and {
+                                    eq("updated_at", updatedAt)
+                                    gt("id", cursor.id)
+                                }
+                            }
                         }
-                        order("updated_at", Order.ASCENDING)
-                        range(from, from + CHANGES_PAGE_SIZE - 1)
-                    }.decodeList<T>()
-            rows += page
-            if (page.size < CHANGES_PAGE_SIZE) return rows
-            from += CHANGES_PAGE_SIZE
+                    }
+                    order("updated_at", Order.ASCENDING)
+                    order("id", Order.ASCENDING)
+                    limit(CHANGES_PAGE_SIZE)
+                }.decodeList<T>()
         }
-    }
 
     /** True while the realtime socket is connected; used to notice reconnects. */
     fun realtimeConnected(): Flow<Boolean> = realtime.status.map { it == Realtime.Status.CONNECTED }

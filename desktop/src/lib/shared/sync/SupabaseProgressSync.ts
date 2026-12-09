@@ -17,6 +17,7 @@ import {
   toHighlightRectJson,
   type HighlightRectJson,
 } from '$lib/shared/sync/highlightRectPayload';
+import { collectKeysetPages, keysetAfterFilter } from '$lib/shared/sync/keysetPaging';
 
 export interface SupabaseProgressRow {
   id?: string;
@@ -175,20 +176,27 @@ export class SupabaseProgressSync {
     table: string,
     since: string,
   ): Promise<Record<string, unknown>[]> {
-    const rows: Record<string, unknown>[] = [];
-    for (let from = 0; ; from += CHANGES_PAGE_SIZE) {
-      const { data, error } = await this.supabase
-        .from(table)
-        .select('*')
-        .eq('user_id', this.userId)
-        .gt('updated_at', since)
-        .order('updated_at', { ascending: true })
-        .range(from, from + CHANGES_PAGE_SIZE - 1);
-      if (error) throw error;
-      const page = (data ?? []) as Record<string, unknown>[];
-      rows.push(...page);
-      if (page.length < CHANGES_PAGE_SIZE) return rows;
-    }
+    return collectKeysetPages(
+      CHANGES_PAGE_SIZE,
+      (row: Record<string, unknown>) => ({
+        updatedAt: String(row.updated_at ?? ''),
+        id: String(row.id ?? ''),
+      }),
+      async (cursor) => {
+        let query = this.supabase
+          .from(table)
+          .select('*')
+          .eq('user_id', this.userId)
+          .gt('updated_at', since);
+        if (cursor) query = query.or(keysetAfterFilter(cursor));
+        const { data, error } = await query
+          .order('updated_at', { ascending: true })
+          .order('id', { ascending: true })
+          .limit(CHANGES_PAGE_SIZE);
+        if (error) throw error;
+        return (data ?? []) as Record<string, unknown>[];
+      },
+    );
   }
 
   /**

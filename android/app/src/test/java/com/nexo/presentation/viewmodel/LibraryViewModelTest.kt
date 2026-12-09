@@ -22,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -530,11 +531,12 @@ class LibraryViewModelTest {
      *
      * First call to [getDownloadableBooks] returns an empty list (init-block poll).
      * Subsequent calls throw [CancellationException] to silently terminate
-     * the `while(true)` polling loop — otherwise `advanceUntilIdle()` would loop
-     * forever advancing past the 30s delay.
+     * the polling loop — otherwise `advanceUntilIdle()` would loop forever
+     * advancing past the safety-net interval.
      */
     private fun catalogSync(): SupabaseBookCatalogSync {
         val sync = mockk<SupabaseBookCatalogSync>(relaxed = false)
+        every { sync.remoteCatalogChanges } returns MutableSharedFlow()
         var callCount = 0
         coEvery { sync.getDownloadableBooks() } answers {
             callCount++
