@@ -755,4 +755,24 @@
     <string name="tour_library_v1_2_body">Search thousands of public-domain classics and add them to your library.</string>
     <string name="tour_sample_book_cta">Try a free book</string>
     <string name="tour_sample_book_offline">You need a connection to download the sample book.</string>
+
+    <!-- Home-screen streak widget -->
+    <string name="widget_streak_label">Reading streak</string>
+    <string name="widget_streak_description">Your streak, today\'s goal and the book you are reading.</string>
+    <string name="widget_streak_mascot_description">NEXO mascot</string>
+    <string name="widget_streak_badge">🔥 %1$d</string>
+    <plurals name="widget_streak_kept">
+        <item quantity="one">%1$d-day streak! 🔥</item>
+        <item quantity="other">%1$d-day streak! 🔥</item>
+    </plurals>
+    <plurals name="widget_streak_minutes_left">
+        <item quantity="one">%1$d min left today</item>
+        <item quantity="other">%1$d min left today</item>
+    </plurals>
+    <string name="widget_streak_at_risk">Your streak is in danger!</string>
+    <string name="widget_streak_start">Start your streak today</string>
+    <string name="widget_streak_today_progress">%1$d / %2$d min today</string>
+    <string name="widget_streak_book_progress">%1$d%%</string>
+    <string name="widget_streak_continue">Keep reading</string>
+    <string name="widget_streak_open">Open NEXO</string>
 </resources>

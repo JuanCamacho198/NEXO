@@ -756,4 +756,26 @@
     <string name="tour_library_v1_2_body">Busca entre miles de clásicos de dominio público y añádelos a tu biblioteca.</string>
     <string name="tour_sample_book_cta">Probar con un libro gratis</string>
     <string name="tour_sample_book_offline">Necesitas conexión para descargar el libro de muestra.</string>
+
+    <!-- Widget de racha en la pantalla de inicio -->
+    <string name="widget_streak_label">Racha de lectura</string>
+    <string name="widget_streak_description">Tu racha, la meta de hoy y el libro que estás leyendo.</string>
+    <string name="widget_streak_mascot_description">Mascota de NEXO</string>
+    <string name="widget_streak_badge">🔥 %1$d</string>
+    <plurals name="widget_streak_kept">
+        <item quantity="one">¡Racha de %1$d día! 🔥</item>
+        <item quantity="many">¡Racha de %1$d días! 🔥</item>
+        <item quantity="other">¡Racha de %1$d días! 🔥</item>
+    </plurals>
+    <plurals name="widget_streak_minutes_left">
+        <item quantity="one">Te falta %1$d min hoy</item>
+        <item quantity="many">Te faltan %1$d min hoy</item>
+        <item quantity="other">Te faltan %1$d min hoy</item>
+    </plurals>
+    <string name="widget_streak_at_risk">¡Tu racha está en peligro!</string>
+    <string name="widget_streak_start">Empieza tu racha hoy</string>
+    <string name="widget_streak_today_progress">%1$d / %2$d min hoy</string>
+    <string name="widget_streak_book_progress">%1$d %%</string>
+    <string name="widget_streak_continue">Seguir leyendo</string>
+    <string name="widget_streak_open">Abrir NEXO</string>
 </resources>
