@@ -759,6 +759,7 @@
         text: data.text,
         sourceLang: resolution.source,
         targetLang: resolution.target,
+        cacheOnly: connectionStatus.offline,
       });
       return settleTranslation(
         {
@@ -880,6 +881,7 @@
       text: data.text,
       readerLang: resolveDefinitionLanguage(preferences?.definitionLanguage, settingsState.locale),
       wordLang: normalizeLanguageTag(activeReadingBook?.language),
+      cacheOnly: connectionStatus.offline,
     });
     return settleDefinition(result, connectionStatus);
   }

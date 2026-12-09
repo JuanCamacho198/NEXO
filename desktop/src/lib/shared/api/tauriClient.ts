@@ -1575,6 +1575,7 @@ export const translateSelection = async (payload: {
   text: string;
   sourceLang: string;
   targetLang: string;
+  cacheOnly?: boolean;
 }): Promise<string> => {
   try {
     return await invoke<string>('translateSelection', payload);
@@ -1600,6 +1601,7 @@ export const defineSelection = async (payload: {
   text: string;
   readerLang: string;
   wordLang: string | null;
+  cacheOnly?: boolean;
 }): Promise<DefinitionResult> => {
   try {
     return await invoke<DefinitionResult>('defineSelection', payload);

@@ -66,6 +66,10 @@ export interface DictionaryLookupPort {
    * carries no language (the backend then skips the native step and assumes
    * `en`; see `SourceLanguage` in `commands/define.rs`).
    *
+   * `cacheOnly` answers from the saved lookups alone: a miss resolves at once
+   * as the `offline` empty result, without consulting any source. For when the
+   * app already knows it is offline.
+   *
    * Resolves with an empty `definitions` array when no source has anything.
    * Rejects only on a transport/storage failure.
    */
@@ -73,5 +77,6 @@ export interface DictionaryLookupPort {
     text: string;
     readerLang: string;
     wordLang: string | null;
+    cacheOnly?: boolean;
   }): Promise<DefinitionResult>;
 }

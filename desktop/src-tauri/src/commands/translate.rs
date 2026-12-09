@@ -335,6 +335,7 @@ pub async fn translateSelection(
     text: String,
     sourceLang: String,
     targetLang: String,
+    cacheOnly: Option<bool>,
 ) -> Result<String, CommandError> {
     let user_id = state.active_user.require_user_id();
 
@@ -345,6 +346,11 @@ pub async fn translateSelection(
         repository.read_cached_translation(&user_id, &sourceLang, &targetLang, &text)
     } {
         return Ok(cached);
+    }
+    // The app already knows it is offline: answer the miss at once instead of
+    // waiting for the request to time out.
+    if cacheOnly.unwrap_or(false) {
+        return Err(CommandError::coded(ERR_NETWORK, "offline and not saved yet".to_string()));
     }
 
     let translated = request_translation(&translate_client(), &text, &sourceLang, &targetLang)

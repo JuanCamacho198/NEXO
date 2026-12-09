@@ -29,8 +29,17 @@ export interface TranslationPort {
    * translatable (too short, no letters, a URL/email), when the service
    * echoes the original, returns an HTML entity, exhausts its quota, or is
    * unreachable. Callers must show "no translation" rather than the original.
+   *
+   * `cacheOnly` answers from the saved translations alone: a miss rejects as
+   * `TRANSLATE_NETWORK` at once, without a request. For when the app already
+   * knows it is offline.
    */
-  translate(input: { text: string; sourceLang: string; targetLang: string }): Promise<string>;
+  translate(input: {
+    text: string;
+    sourceLang: string;
+    targetLang: string;
+    cacheOnly?: boolean;
+  }): Promise<string>;
 
   /**
    * The active account's saved language pair, or `null` when none was ever

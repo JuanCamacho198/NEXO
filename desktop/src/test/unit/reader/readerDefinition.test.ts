@@ -13,7 +13,7 @@
  * backend. The viewer is the capture mock the reader tests already use.
  */
 import { render, screen, fireEvent } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryBookDto } from '$lib/shared/types/library';
 import type { TranslationPort } from '$lib/shared/ports/TranslationPort';
 import { MockDictionaryLookupAdapter } from '$lib/shared/ports/adapters/mock/MockDictionaryLookupAdapter';
@@ -89,6 +89,9 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   listTagsForHighlight: vi.fn().mockResolvedValue([]),
   addCoalescedSyncOutboxItem: vi.fn(),
 }));
+
+const connection = vi.hoisted(() => ({ offline: false, reportUnreachable: vi.fn() }));
+vi.mock('$lib/stores/connectionStatus.svelte', () => ({ connectionStatus: connection }));
 
 const { resetCaptureSelection } = await import('../../mocks/MockCaptureViewer.svelte');
 
@@ -301,5 +304,68 @@ describe('ReaderWorkspace — the definition panel through the toolbar', () => {
     await selectAndDefine();
 
     expect(await screen.findByText('reader.definitionNoResult')).toBeTruthy();
+  });
+});
+
+describe('ReaderWorkspace — an unsaved word while the app knows it is offline', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetCaptureSelection();
+    connection.offline = true;
+  });
+  afterEach(() => {
+    connection.offline = false;
+  });
+
+  it('asks for the saved definition only and shows the offline message', async () => {
+    const port = new MockDictionaryLookupAdapter();
+    port.setResponse('Abyss', {
+      word: 'Abyss',
+      definitions: [],
+      source: null,
+      attribution: 'Wiktionary, CC BY-SA 4.0 (https://www.wiktionary.org/)',
+      offline: true,
+    });
+    renderReader(makeBook({ language: 'en' }), port);
+
+    await selectAndDefine();
+
+    expect(port.calls).toHaveLength(1);
+    expect(port.calls[0].cacheOnly).toBe(true);
+    expect(await screen.findByText('reader.definitionOfflineMiss')).toBeTruthy();
+  });
+
+  it('asks for the saved translation only and shows the offline message', async () => {
+    const translate = vi
+      .fn()
+      .mockRejectedValue(new Error('TRANSLATE_NETWORK: offline and not saved yet'));
+    const translationPort = {
+      getPreferences: vi.fn().mockResolvedValue({
+        sourceLanguage: 'en',
+        targetLanguage: 'es',
+        definitionLanguage: null,
+        updatedAt: '2026-01-01T00:00:00Z',
+      }),
+      getBookSourceLanguage: vi.fn().mockResolvedValue(null),
+      translate,
+    } as unknown as TranslationPort;
+    renderReader(makeBook({ language: 'en' }), new MockDictionaryLookupAdapter(), translationPort);
+
+    await fireEvent.click(await screen.findByTestId('mock-capture-select'));
+    await fireEvent.click(await screen.findByRole('button', { name: 'reader.translate' }));
+
+    expect(await screen.findByText('reader.translationOfflineMiss')).toBeTruthy();
+    expect(translate).toHaveBeenCalledTimes(1);
+    expect(translate.mock.calls[0][0]).toMatchObject({ cacheOnly: true });
+  });
+
+  it('still reaches the network while online', async () => {
+    connection.offline = false;
+    const port = new MockDictionaryLookupAdapter();
+    renderReader(makeBook({ language: 'en' }), port);
+
+    await selectAndDefine();
+
+    expect(port.calls[0].cacheOnly).toBe(false);
   });
 });

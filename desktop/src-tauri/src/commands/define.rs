@@ -527,6 +527,7 @@ pub async fn defineSelection(
     text: String,
     readerLang: String,
     wordLang: Option<String>,
+    cacheOnly: Option<bool>,
 ) -> Result<DefinitionResult, CommandError> {
     let word = text.trim();
     if word.is_empty() {
@@ -555,6 +556,11 @@ pub async fn defineSelection(
     };
     if let Some(stored) = cached {
         return Ok(from_stored(stored));
+    }
+    // The app already knows it is offline: answer the miss at once instead of
+    // waiting for every source to time out.
+    if cacheOnly.unwrap_or(false) {
+        return Ok(DefinitionResult::unreachable(word));
     }
 
     let result = run_cascade(
