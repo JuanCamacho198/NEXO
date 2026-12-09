@@ -15,11 +15,13 @@ import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.components.atoms.NexoEmptyState
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoDimens
+import com.nexo.ui.tour.TourTargetIds
+import com.nexo.ui.tour.tourTarget
 
 @Composable
 fun EmptyShelfPlaceholder(
     isImporting: Boolean,
     onImportClick: () -> Unit,
 ) {
-    NexoEmptyState(icon = NexoIcons.LibraryBooks, title = stringResource(R.string.library_empty), subtitle = stringResource(R.string.library_import_formats), modifier = Modifier.fillMaxWidth().padding(horizontal = NexoDimens.spacingMd, vertical = NexoDimens.spacingLg), action = { NexoButton(onClick = onImportClick, enabled = !isImporting, variant = NexoButtonVariant.OUTLINED, border = BorderStroke(width = 1.dp, color = MaterialTheme.colorScheme.primary)) { Text(text = stringResource(R.string.library_import_book)) } })
+    NexoEmptyState(icon = NexoIcons.LibraryBooks, title = stringResource(R.string.library_empty), subtitle = stringResource(R.string.library_import_formats), modifier = Modifier.fillMaxWidth().padding(horizontal = NexoDimens.spacingMd, vertical = NexoDimens.spacingLg), action = { NexoButton(onClick = onImportClick, modifier = Modifier.tourTarget(TourTargetIds.IMPORT_BOOK), enabled = !isImporting, variant = NexoButtonVariant.OUTLINED, border = BorderStroke(width = 1.dp, color = MaterialTheme.colorScheme.primary)) { Text(text = stringResource(R.string.library_import_book)) } })
 }

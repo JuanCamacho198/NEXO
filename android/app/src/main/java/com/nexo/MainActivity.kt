@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
@@ -26,6 +28,7 @@ import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.data.remote.sync.SyncService
 import com.nexo.data.repository.NotificationRepository
 import com.nexo.data.repository.ReadingGoalRepository
+import com.nexo.data.repository.TourRepository
 import com.nexo.data.session.AppThemePreferences
 import com.nexo.data.session.DefinitionPreferences
 import com.nexo.data.session.NotificationPreferencesStore
@@ -73,10 +76,14 @@ import com.nexo.presentation.screen.readium.evictRestoredReadiumNavigatorFragmen
 import com.nexo.presentation.screen.readium.installReadiumDummyFragmentFactories
 import com.nexo.presentation.viewmodel.AuthViewModel
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.tour.LocalShowToursAgain
+import com.nexo.ui.tour.LocalTourTargets
+import com.nexo.ui.tour.TourTargets
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.jan.supabase.auth.handleDeeplinks
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -130,6 +137,8 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var readingGoalRepository: ReadingGoalRepository
 
     @Inject lateinit var readingGoalPreferences: ReadingGoalPreferences
+
+    @Inject lateinit var tourRepository: TourRepository
 
     @Inject lateinit var storageRepository: StorageRepository
 
@@ -231,50 +240,62 @@ class MainActivity : AppCompatActivity() {
                 authUiState.map { it.isCheckingSession }.distinctUntilChanged()
             }.collectAsState(initial = initialCheckingSession)
 
+            val tourTargets = remember { TourTargets() }
+            val showToursAgain: () -> Unit = {
+                lifecycleScope.launch { tourRepository.reset(activeUserProvider.currentUserId()) }
+            }
+
             NexoTheme(darkTheme = darkTheme) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    NexoNavHost(
-                        installDeepLinkController = installDeepLinkController,
-                        googleDriveAuthHelper = googleDriveAuthHelper,
-                        activeUserProvider = activeUserProvider,
-                        libraryRepository = libraryRepository,
-                        readerRepository = readerRepository,
-                        readingStatsRepository = readingStatsRepository,
-                        readerPreferences = readerPreferences,
-                        dictionaryRepository = dictionaryRepository,
-                        supabaseProgressSync = supabaseProgressSync,
-                        translationRepository = translationRepository,
-                        translationPreferences = translationPreferences,
-                        definitionRepository = definitionRepository,
-                        definitionPreferences = definitionPreferences,
-                        catalogProvider = catalogProvider,
-                        connectivityObserver = connectivityObserver,
-                        downloadAndImportBookUseCase = downloadAndImportBookUseCase,
-                        addonRegistry = addonRegistry,
-                        addonAccessResolver = addonAccessResolver,
-                        syncService = syncService,
-                        notificationStore = notificationStore,
-                        notificationToastBus = notificationToastBus,
-                        notificationRepository = notificationRepository,
-                        getStatisticsUseCase = getStatisticsUseCase,
-                        readingGoalRepository = readingGoalRepository,
-                        readingGoalPreferences = readingGoalPreferences,
-                        storageRepository = storageRepository,
-                        cacheRepository = cacheRepository,
-                        translationHistoryRepository = translationHistoryRepository,
-                        definitionHistoryRepository = definitionHistoryRepository,
-                        notificationPreferencesStore = notificationPreferencesStore,
-                        coverStorage = coverStorage,
-                        checkForUpdatesUseCase = checkForUpdatesUseCase,
-                        updatePrefs = updatePrefs,
-                        updateNetworkGate = updateNetworkGate,
-                        updateDownloader = updateDownloader,
-                        appThemeMode = appThemeMode,
-                        onAppThemeModeChanged = { mode ->
-                            appThemeMode = mode
-                            appThemePrefs.save(mode)
-                        },
-                    )
+                    CompositionLocalProvider(
+                        LocalTourTargets provides tourTargets,
+                        LocalShowToursAgain provides showToursAgain,
+                    ) {
+                        NexoNavHost(
+                            installDeepLinkController = installDeepLinkController,
+                            googleDriveAuthHelper = googleDriveAuthHelper,
+                            activeUserProvider = activeUserProvider,
+                            libraryRepository = libraryRepository,
+                            readerRepository = readerRepository,
+                            readingStatsRepository = readingStatsRepository,
+                            readerPreferences = readerPreferences,
+                            dictionaryRepository = dictionaryRepository,
+                            supabaseProgressSync = supabaseProgressSync,
+                            translationRepository = translationRepository,
+                            translationPreferences = translationPreferences,
+                            definitionRepository = definitionRepository,
+                            definitionPreferences = definitionPreferences,
+                            catalogProvider = catalogProvider,
+                            connectivityObserver = connectivityObserver,
+                            downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+                            addonRegistry = addonRegistry,
+                            addonAccessResolver = addonAccessResolver,
+                            syncService = syncService,
+                            notificationStore = notificationStore,
+                            notificationToastBus = notificationToastBus,
+                            notificationRepository = notificationRepository,
+                            getStatisticsUseCase = getStatisticsUseCase,
+                            readingGoalRepository = readingGoalRepository,
+                            readingGoalPreferences = readingGoalPreferences,
+                            storageRepository = storageRepository,
+                            cacheRepository = cacheRepository,
+                            translationHistoryRepository = translationHistoryRepository,
+                            definitionHistoryRepository = definitionHistoryRepository,
+                            notificationPreferencesStore = notificationPreferencesStore,
+                            coverStorage = coverStorage,
+                            checkForUpdatesUseCase = checkForUpdatesUseCase,
+                            updatePrefs = updatePrefs,
+                            updateNetworkGate = updateNetworkGate,
+                            updateDownloader = updateDownloader,
+                            appThemeMode = appThemeMode,
+                            onAppThemeModeChanged = { mode ->
+                                appThemeMode = mode
+                                appThemePrefs.save(mode)
+                            },
+                            tourRepository = tourRepository,
+                            toursEnabled = !showLaunchSplash,
+                        )
+                    }
                     if (showLaunchSplash) {
                         LaunchSplash(
                             isAppReady = !isCheckingSession,

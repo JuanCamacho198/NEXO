@@ -185,10 +185,13 @@ object SentryMetrics {
      */
     val DISCOVER_ATTR_KEYS: Set<String> = setOf("provider", "code", "surface", "cached")
 
+    /** Guided-tour counters (docs/guided-tours.md ▸ Métricas): tour id, 1-based step, platform. */
+    val TOUR_ATTR_KEYS: Set<String> = setOf("tour", "step", "platform")
+
     private fun requireAttrKeys(tags: Map<String, String>) {
-        require(tags.keys.all { it in DISCOVER_ATTR_KEYS }) {
-            "Discover metrics carry bounded attrs only " +
-                "{provider, code, surface, cached}; got ${tags.keys}"
+        require(tags.keys.all { it in DISCOVER_ATTR_KEYS } || tags.keys.all { it in TOUR_ATTR_KEYS }) {
+            "Metrics carry bounded attrs only: Discover {provider, code, surface, cached} " +
+                "or tours {tour, step, platform}; got ${tags.keys}"
         }
     }
 

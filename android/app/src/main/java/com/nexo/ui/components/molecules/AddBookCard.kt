@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.tour.TourTargetIds
+import com.nexo.ui.tour.tourTarget
 
 /**
  * Card in the library grid/list that starts the "import a book" flow: a dashed,
@@ -53,6 +55,7 @@ fun AddBookCard(
     val shape = RoundedCornerShape(if (isGridView) 12.dp else 16.dp)
     val base =
         modifier
+            .tourTarget(TourTargetIds.IMPORT_BOOK)
             .fillMaxWidth()
             // Same 2:3 shape as a grid cover, so the card sits in the shelf as one
             // more book; a slim row in the list view.

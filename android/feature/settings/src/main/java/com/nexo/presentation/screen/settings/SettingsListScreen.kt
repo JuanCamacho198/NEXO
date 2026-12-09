@@ -93,8 +93,10 @@ fun SettingsListScreen(
     onNavigateToStorage: () -> Unit = onNavigateToDataStorage,
     onNavigateToSync: () -> Unit = {},
     onNavigateToAddons: () -> Unit = {},
+    onShowToursAgain: (() -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val toursResetText = stringResource(R.string.settings_tours_reset_done)
     val langPrefs = androidx.compose.runtime.remember { AppLanguagePreferences(context = context) }
 
     // FR-AD1: the persisted toggle is the sole authority for debug tools.
@@ -239,7 +241,21 @@ fun SettingsListScreen(
                             icon = NexoIcons.Info,
                             onClick = onNavigateToAbout,
                         ),
-                    ),
+                    ) +
+                        listOfNotNull(
+                            onShowToursAgain?.let { reset ->
+                                SettingsRow(
+                                    labelRes = R.string.settings_show_tours_again,
+                                    icon = NexoIcons.Lightbulb,
+                                    onClick = {
+                                        reset()
+                                        android.widget.Toast
+                                            .makeText(context, toursResetText, android.widget.Toast.LENGTH_SHORT)
+                                            .show()
+                                    },
+                                )
+                            },
+                        ),
             ),
         )
 

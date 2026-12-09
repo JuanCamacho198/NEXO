@@ -744,4 +744,15 @@
     <string name="notifications_reminder_daily">Read %1$s min today to reach your reading goal.</string>
     <string name="notifications_reminder_streak">Your %1$s-day streak ends at midnight. Read %2$s min to keep it.</string>
     <string name="notifications_update_available">NEXO %1$s is available. Tap to see what\'s new.</string>
+    <!-- Guided tours (docs/guided-tours.md) -->
+    <string name="tour_step_of">%1$d of %2$d</string>
+    <string name="tour_next">Next</string>
+    <string name="tour_skip">Skip</string>
+    <string name="tour_done">Done</string>
+    <string name="tour_library_v1_1_title">Start your library</string>
+    <string name="tour_library_v1_1_body">Tap \"Import book\" to add your EPUB or PDF files, or try a free book.</string>
+    <string name="tour_library_v1_2_title">Find free books</string>
+    <string name="tour_library_v1_2_body">Search thousands of public-domain classics and add them to your library.</string>
+    <string name="tour_sample_book_cta">Try a free book</string>
+    <string name="tour_sample_book_offline">You need a connection to download the sample book.</string>
 </resources>

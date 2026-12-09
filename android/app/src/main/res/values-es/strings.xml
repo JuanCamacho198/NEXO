@@ -745,4 +745,15 @@
     <string name="notifications_reminder_daily">Lee %1$s min hoy para cumplir tu meta de lectura.</string>
     <string name="notifications_reminder_streak">Tu racha de %1$s días termina a medianoche. Lee %2$s min para mantenerla.</string>
     <string name="notifications_update_available">NEXO %1$s está disponible. Toca para ver las novedades.</string>
+    <!-- Recorridos guiados (docs/guided-tours.md) -->
+    <string name="tour_step_of">%1$d de %2$d</string>
+    <string name="tour_next">Siguiente</string>
+    <string name="tour_skip">Saltar</string>
+    <string name="tour_done">Listo</string>
+    <string name="tour_library_v1_1_title">Empieza tu biblioteca</string>
+    <string name="tour_library_v1_1_body">Toca «Importar libro» para añadir tus EPUB o PDF, o prueba con un libro gratis.</string>
+    <string name="tour_library_v1_2_title">Encuentra libros gratis</string>
+    <string name="tour_library_v1_2_body">Busca entre miles de clásicos de dominio público y añádelos a tu biblioteca.</string>
+    <string name="tour_sample_book_cta">Probar con un libro gratis</string>
+    <string name="tour_sample_book_offline">Necesitas conexión para descargar el libro de muestra.</string>
 </resources>

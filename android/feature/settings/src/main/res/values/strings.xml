@@ -323,4 +323,6 @@
     <string name="settings_dictionary_marks_box">Box</string>
     <string name="settings_dictionary_marks_underline">Underline</string>
     <string name="settings_dictionary_marks_off">Off</string>
+    <string name="settings_show_tours_again">Show tours again</string>
+    <string name="settings_tours_reset_done">Tours will show again next time.</string>
 </resources>

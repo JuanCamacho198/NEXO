@@ -69,6 +69,7 @@ import com.nexo.presentation.viewmodel.UpdateViewModel
 import com.nexo.ui.components.molecules.DEFINITION_LANGUAGE_OPTIONS
 import com.nexo.ui.components.molecules.definitionLanguageName
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.tour.LocalShowToursAgain
 import kotlinx.coroutines.launch
 
 @Composable
@@ -255,6 +256,7 @@ private fun SettingsScreenContent(
                         nestedNavController.navigate(NexoDestination.SettingsSync.route)
                     },
                     onNavigateToAddons = onNavigateToAddons,
+                    onShowToursAgain = LocalShowToursAgain.current,
                 )
             }
 

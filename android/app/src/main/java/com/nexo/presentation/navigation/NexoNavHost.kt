@@ -39,6 +39,7 @@ import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.data.remote.sync.SyncService
 import com.nexo.data.repository.NotificationRepository
 import com.nexo.data.repository.ReadingGoalRepository
+import com.nexo.data.repository.TourRepository
 import com.nexo.data.session.DefinitionPreferences
 import com.nexo.data.session.DriveConnectPromptPrefs
 import com.nexo.data.session.NotificationPreferencesStore
@@ -84,10 +85,15 @@ import com.nexo.presentation.notification.NotificationToastBus
 import com.nexo.presentation.notification.UpdatePromptRequests
 import com.nexo.presentation.screen.StatisticsScreen
 import com.nexo.presentation.screen.settings.UpdateDialogHost
+import com.nexo.presentation.tour.LibraryTourHost
+import com.nexo.presentation.tour.SampleBookLauncher
 import com.nexo.ui.components.atoms.NexoSnackbar
 import com.nexo.ui.components.molecules.BottomNavItem
 import com.nexo.ui.components.molecules.NexoBottomNavBar
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.tour.LocalTourTargets
+import com.nexo.ui.tour.TourTargetIds
+import com.nexo.ui.tour.tourTarget
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -160,6 +166,8 @@ fun NexoNavHost(
     updateDownloader: UpdateDownloader,
     appThemeMode: com.nexo.domain.model.ThemeMode = com.nexo.domain.model.ThemeMode.SYSTEM,
     onAppThemeModeChanged: (com.nexo.domain.model.ThemeMode) -> Unit = {},
+    tourRepository: TourRepository? = null,
+    toursEnabled: Boolean = true,
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -441,6 +449,9 @@ fun NexoNavHost(
                                         homeRoute = NexoDestination.Home.route,
                                     )
                                 },
+                                tabModifier = { route ->
+                                    if (route == NexoDestination.Discover.route) Modifier.tourTarget(TourTargetIds.DISCOVER_TAB) else Modifier
+                                },
                             )
                         }
                     }
@@ -674,6 +685,28 @@ fun NexoNavHost(
                         onDismiss = { showDebugSheet = false },
                     )
                 }
+            }
+            val tourTargets = LocalTourTargets.current
+            if (tourRepository != null && tourTargets != null) {
+                val tourRoute =
+                    navController
+                        .currentBackStackEntryAsState()
+                        .value
+                        ?.destination
+                        ?.route
+                LibraryTourHost(
+                    enabled = toursEnabled && isAuthenticated && tourRoute == NexoDestination.Library.route,
+                    userId = activeUserId,
+                    repository = tourRepository,
+                    targets = tourTargets,
+                    sampleBooks = remember { SampleBookLauncher(downloadAndImportBookUseCase, libraryRepository) },
+                    onOpenBook = { book ->
+                        selectedBookId = book.id
+                        selectedBookFilePath = book.filePath
+                        selectedBookFormat = book.format
+                        navController.navigate(ReaderRoute(book.id, book.filePath, book.format)) { launchSingleTop = true }
+                    },
+                )
             }
         }
     }

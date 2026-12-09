@@ -85,6 +85,7 @@ fun NexoBottomNavBar(
     currentRoute: String?,
     onTabSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
+    tabModifier: (route: String) -> Modifier = { Modifier },
 ) {
     val hairline = nexoColors.borderSubtle
     Surface(
@@ -119,7 +120,7 @@ fun NexoBottomNavBar(
                 NexoBottomNavTab(
                     item = dest,
                     isSelected = isSelected,
-                    modifier = Modifier.weight(1f).testTag(navTag),
+                    modifier = Modifier.weight(1f).testTag(navTag).then(tabModifier(dest.route)),
                     onClick = { onTabSelected(dest.route) },
                 )
             }
