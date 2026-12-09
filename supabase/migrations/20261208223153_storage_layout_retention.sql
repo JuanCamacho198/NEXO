@@ -1,4 +1,3 @@
--- 20261002000001_storage_layout_retention.sql
 -- FR-14 retention for Supabase. Soft-deleted rows older than 30 days are
 -- pruned by this function; live rows (`deleted_at IS NULL`) are never touched.
 --
