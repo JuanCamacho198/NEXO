@@ -2,6 +2,7 @@ package com.nexo.presentation.feature.library
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -64,6 +65,6 @@ private fun SyncChipPill(
     SyncStatusPill(
         dotColor = dotColor,
         label = label,
-        modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
+        modifier = Modifier.minimumInteractiveComponentSize().clickable(role = Role.Button, onClick = onClick),
     )
 }
