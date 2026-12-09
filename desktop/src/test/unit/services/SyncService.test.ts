@@ -189,6 +189,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   // Defaults
   mockIsSignedIn.mockReturnValue(false);
   mockHasLiveSession.mockReturnValue(true);
@@ -919,5 +920,21 @@ describe('SyncService — highlight geometry (D3B-T3)', () => {
     // Legacy PDF row: no geometry available → NULL. Never `{left:0,right:0,…}`.
     expect(rows.find((r) => r.id === 'hl-legacy')?.rectJson).toBeNull();
     expect(JSON.stringify(rows)).not.toContain('"right"');
+  });
+
+  it('the one-time import runs once per account, not on every app launch', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+    mockHasLiveSession.mockReturnValue(true);
+    mockListBooks.mockResolvedValue([makeLocalBook('book-pdf', 'PDF', '/tmp/book.pdf')]);
+    mockListHighlights.mockResolvedValue([highlightDto({ id: 'hl-1', rectJson: null })]);
+    mockListTagsForHighlight.mockResolvedValue([]);
+
+    for (let launch = 0; launch < 3; launch++) {
+      vi.resetModules();
+      const { SyncService: LaunchedSyncService } = await import('$lib/shared/services/SyncService');
+      await LaunchedSyncService.syncMetadata();
+    }
+
+    expect(mockImportHighlightsFromDrive).toHaveBeenCalledTimes(1);
   });
 });

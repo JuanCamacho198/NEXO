@@ -753,6 +753,13 @@ export class SyncService {
     )
       return;
     if (!authState.userId) return;
+    // The in-memory flag resets on every launch; without the persisted marker each
+    // start re-upserted every local highlight with `updated_at = createdAt`.
+    const importDoneKey = `sync.supabaseImportDone.${authState.userId}`;
+    if (localStorage.getItem(importDoneKey) === '1') {
+      this.supabaseImportDone = true;
+      return;
+    }
     // D1: re-verify the live session once for silent drops (DA-1.2).
     if (!(await recheckLiveSession())) return;
 
@@ -882,6 +889,7 @@ export class SyncService {
       }
 
       this.supabaseImportDone = true;
+      localStorage.setItem(importDoneKey, '1');
     } catch (e) {
       logger.error(
         'Failed to import data to Supabase:',
