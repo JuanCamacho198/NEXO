@@ -858,4 +858,33 @@ class AppDatabaseMigrationTest {
         }
         db.close()
     }
+
+    @Test
+    fun `migration 38 to 39 adds last_used_at to both lookup caches, backfilled from created_at`() {
+        val dbPath =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext
+                .getDatabasePath("migration-38-39")
+                .absolutePath
+        helper.createDatabase(dbPath, 38).use { db ->
+            db.execSQL(
+                "INSERT INTO definition_cache (`key`, user_id, word, word_normalized, word_language, " +
+                    "reader_language, payload, created_at) " +
+                    "VALUES ('k1', 'user-a', 'House', 'house', 'en', 'es', '{}', 1234)",
+            )
+            db.execSQL(
+                "INSERT INTO translation_cache (id, user_id, original_text, word_normalized, lang_pair, " +
+                    "translated_text, created_at) VALUES ('t1', 'user-a', 'Hola', 'hola', 'es|en', 'Hello', 5678)",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(dbPath, 39, true, AppDatabaseMigrations.MIGRATION_38_39)
+
+        assertTrue(columnNames(db, "definition_cache").contains("last_used_at"))
+        assertTrue(columnNames(db, "translation_cache").contains("last_used_at"))
+        assertEquals(1234L, query(db, "SELECT last_used_at FROM definition_cache WHERE `key` = 'k1'"))
+        assertEquals(5678L, query(db, "SELECT last_used_at FROM translation_cache WHERE id = 't1'"))
+        db.close()
+    }
 }

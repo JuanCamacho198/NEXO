@@ -1239,6 +1239,26 @@ object AppDatabaseMigrations {
             }
         }
 
+    /**
+     * Least-recently-used retention for the two lookup caches (offline
+     * dictionary and translation): a `last_used_at` column on each, backfilled
+     * from `created_at` so existing rows keep their order, plus the
+     * `(user_id, last_used_at)` index the sweep sorts on. Additive, no rebuild.
+     */
+    val MIGRATION_38_39 =
+        object : Migration(38, 39) {
+            override fun migrate(connection: SQLiteConnection) {
+                for (table in listOf("definition_cache", "translation_cache")) {
+                    connection.execSQL("ALTER TABLE $table ADD COLUMN last_used_at INTEGER NOT NULL DEFAULT 0")
+                    connection.execSQL("UPDATE $table SET last_used_at = created_at")
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_${table}_user_id_last_used_at " +
+                            "ON $table(user_id, last_used_at)",
+                    )
+                }
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1278,5 +1298,6 @@ object AppDatabaseMigrations {
             MIGRATION_35_36,
             MIGRATION_36_37,
             MIGRATION_37_38,
+            MIGRATION_38_39,
         )
 }

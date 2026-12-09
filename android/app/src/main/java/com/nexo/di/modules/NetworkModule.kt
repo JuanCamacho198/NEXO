@@ -712,11 +712,13 @@ object NetworkModule {
         client: com.nexo.data.remote.translation.MyMemoryTranslationClient,
         cacheDao: com.nexo.data.local.dao.TranslationCacheDao,
         activeUserProvider: ActiveUserProvider,
+        connectivityObserver: com.nexo.domain.connectivity.ConnectivityObserver,
     ): com.nexo.domain.repository.TranslationRepository =
         com.nexo.data.repository.RoomTranslationRepository(
             client = client,
             cacheDao = cacheDao,
             activeUser = activeUserProvider,
+            connectivity = connectivityObserver,
         )
 
     @Provides
@@ -762,6 +764,7 @@ object NetworkModule {
         translationClient: com.nexo.data.remote.translation.MyMemoryTranslationClient,
         definitionCacheDao: com.nexo.data.local.dao.DefinitionCacheDao,
         activeUserProvider: ActiveUserProvider,
+        connectivityObserver: com.nexo.domain.connectivity.ConnectivityObserver,
     ): com.nexo.domain.repository.DefinitionRepository =
         com.nexo.data.repository.CachedDefinitionRepository(
             delegate =
@@ -771,6 +774,7 @@ object NetworkModule {
                 ),
             cacheDao = definitionCacheDao,
             activeUser = activeUserProvider,
+            connectivity = connectivityObserver,
         )
 
     @Provides

@@ -57,6 +57,12 @@ class RoomTranslationHistoryRepositoryTest {
             rows["${entry.userId}::${entry.langPair}::${entry.wordNormalized}"] = entry
         }
 
+        override suspend fun touch(
+            userId: String,
+            id: String,
+            nowMillis: Long,
+        ) = Unit
+
         override suspend fun deleteOldestBeyond(
             userId: String,
             keep: Int,

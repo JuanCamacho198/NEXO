@@ -276,6 +276,47 @@ class TranslationManagerTest {
             )
         }
 
+    @Test
+    fun `offline with nothing saved is the offline state, not an error`() =
+        runTest {
+            val offline =
+                object : TranslationRepository {
+                    override suspend fun translate(
+                        text: String,
+                        sourceLanguage: String,
+                        targetLanguage: String,
+                        allowNetwork: Boolean,
+                    ): TranslationOutcome = TranslationOutcome.Offline
+                }
+
+            val store = store("El extranjero")
+            manager(store, offline).onTranslate("es", "en")
+
+            assertEquals(TranslationPanelState.Offline(), store.value.translationPanelState)
+        }
+
+    @Test
+    fun `a saved translation served offline carries the offline mark`() =
+        runTest {
+            val saved =
+                object : TranslationRepository {
+                    override suspend fun translate(
+                        text: String,
+                        sourceLanguage: String,
+                        targetLanguage: String,
+                        allowNetwork: Boolean,
+                    ): TranslationOutcome = TranslationOutcome.Translated("The stranger", fromCache = true, savedOffline = true)
+                }
+
+            val store = store("El extranjero")
+            manager(store, saved).onTranslate("es", "en")
+
+            assertEquals(
+                TranslationPanelState.Result("The stranger", savedOffline = true),
+                store.value.translationPanelState,
+            )
+        }
+
     // ── A language change re-runs the SAME selection (invariant 7) ────────
     //
     // The bar's whole point: changing a language is not a new selection. The

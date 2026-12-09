@@ -169,6 +169,7 @@ fun AnchoredDefinitionPanel(
                 }
                 is DefinitionPanelState.Failure ->
                     LookupMessage(stringResource(R.string.definition_service_failed), isError = true, detail = state.message)
+                is DefinitionPanelState.Offline -> LookupMessage(stringResource(R.string.definition_offline_not_saved))
             }
         }
         when (state) {
@@ -253,6 +254,7 @@ private fun DefinitionLanguageSelector(
 private fun DefinitionResultBody(result: DefinitionResult) {
     SelectionContainer {
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (result.savedOffline) SavedOfflineLabel()
             if (result.source == DefinitionSource.Translated) {
                 Text(
                     text = stringResource(R.string.definition_translated_mark),

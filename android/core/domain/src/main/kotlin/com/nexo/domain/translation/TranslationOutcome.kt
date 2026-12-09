@@ -5,9 +5,11 @@ package com.nexo.domain.translation
  * UI never sees transport types.
  */
 sealed interface TranslationOutcome {
+    /** [savedOffline]: read from the saved lookups while the device was offline. */
     data class Translated(
         val text: String,
         val fromCache: Boolean,
+        val savedOffline: Boolean = false,
     ) : TranslationOutcome
 
     /** The upstream answered but echoed the source (no real translation). */

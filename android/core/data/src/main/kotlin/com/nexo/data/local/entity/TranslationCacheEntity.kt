@@ -25,12 +25,19 @@ import androidx.room.PrimaryKey
  *
  * `word_normalized` mirrors the dictionary convention (trim + lowercase) so a
  * selection differing only in case resolves to the same row.
+ *
+ * ## Least-recently-used retention
+ *
+ * [lastUsedAtEpochMillis] is stamped on every write and every hit, and the
+ * retention sweep keeps the most recently USED rows: a word the reader keeps
+ * coming back to survives, however long ago it was first looked up.
  */
 @Entity(
     tableName = "translation_cache",
     indices = [
         Index(value = ["user_id", "lang_pair", "word_normalized"]),
         Index(value = ["user_id", "created_at"]),
+        Index(value = ["user_id", "last_used_at"]),
     ],
 )
 data class TranslationCacheEntity(
@@ -48,4 +55,6 @@ data class TranslationCacheEntity(
     val translatedText: String,
     @ColumnInfo(name = "created_at")
     val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "last_used_at", defaultValue = "0")
+    val lastUsedAtEpochMillis: Long = createdAtEpochMillis,
 )

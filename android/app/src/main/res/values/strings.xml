@@ -141,6 +141,9 @@
     <string name="definition_loading">Looking up…</string>
     <string name="definition_no_definition">No definition found for this word.</string>
     <string name="definition_service_failed">The dictionary service failed.</string>
+    <string name="definition_offline_not_saved">Offline: this word isn\'t saved yet. Look it up again when you\'re back online.</string>
+    <string name="translation_offline_not_saved">Offline: this phrase isn\'t saved yet. Look it up again when you\'re back online.</string>
+    <string name="reader_lookup_saved_offline">Saved offline</string>
     <string name="definition_translated_mark">Translated automatically — may be inaccurate.</string>
     <string name="definition_word_language">Word language: %1$s</string>
     <string name="definition_word_language_unknown">Word language: unknown</string>

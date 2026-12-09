@@ -139,6 +139,9 @@
     <string name="definition_loading">Buscando…</string>
     <string name="definition_no_definition">No se encontró definición para esta palabra.</string>
     <string name="definition_service_failed">El servicio de diccionario falló.</string>
+    <string name="definition_offline_not_saved">Sin conexión: esta palabra aún no está guardada. Búscala de nuevo cuando vuelvas a conectarte.</string>
+    <string name="translation_offline_not_saved">Sin conexión: esta frase aún no está guardada. Búscala de nuevo cuando vuelvas a conectarte.</string>
+    <string name="reader_lookup_saved_offline">Guardado sin conexión</string>
     <string name="definition_translated_mark">Traducido automáticamente — puede ser impreciso.</string>
     <string name="definition_word_language">Idioma de la palabra: %1$s</string>
     <string name="definition_word_language_unknown">Idioma de la palabra: desconocido</string>

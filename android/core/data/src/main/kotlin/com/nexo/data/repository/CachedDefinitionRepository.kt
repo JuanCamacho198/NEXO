@@ -4,6 +4,8 @@ import com.nexo.data.local.DefinitionCacheKey
 import com.nexo.data.local.DictionaryNormalizer
 import com.nexo.data.local.dao.DefinitionCacheDao
 import com.nexo.data.local.entity.DefinitionCacheEntity
+import com.nexo.domain.connectivity.AlwaysOnlineConnectivityObserver
+import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.definition.DefinitionRequest
 import com.nexo.domain.definition.DefinitionResult
 import com.nexo.domain.repository.DefinitionRepository
@@ -35,6 +37,17 @@ import kotlinx.coroutines.withContext
  *   rule lives with the DTO it protects rather than being re-decided here.
  * - **A failure.** Same reason: the service was down, the word was not absent.
  *
+ * ## Offline
+ *
+ * The cache is read before the network, so a hit while [connectivity] reports
+ * offline is marked [DefinitionResult.savedOffline] for the panel's "Saved
+ * offline" label. A miss while offline reaches the cascade, which reports
+ * [com.nexo.domain.definition.DefinitionErrorCode.NETWORK]; the panel turns that
+ * into the "not saved yet" message.
+ *
+ * Retention is least-recently-used: a hit refreshes the row's `last_used_at`
+ * and every write sweeps the account down to [MAX_CACHED_DEFINITIONS_PER_USER].
+ *
  * ## The personal dictionary is untouched
  *
  * This decorator only reads and writes `definition_cache`. It never touches
@@ -49,6 +62,7 @@ class CachedDefinitionRepository(
     private val delegate: DefinitionRepository,
     private val cacheDao: DefinitionCacheDao,
     private val activeUser: ActiveUserProvider,
+    private val connectivity: ConnectivityObserver = AlwaysOnlineConnectivityObserver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) : DefinitionRepository {
@@ -67,7 +81,7 @@ class CachedDefinitionRepository(
             }
 
         if (owner != null && key != null) {
-            cachedOrNull(owner, key)?.let { return it }
+            cachedOrNull(owner, key)?.let { return it.copy(savedOffline = !connectivity.current()) }
         }
 
         val fresh = delegate.define(request)
@@ -82,7 +96,7 @@ class CachedDefinitionRepository(
 
     /**
      * Caps the cache for the active account at [MAX_CACHED_DEFINITIONS_PER_USER]
-     * rows, oldest first. A row limit rather than a day-based cutoff, matching
+     * rows, least recently used first. A row limit rather than a day-based cutoff, matching
      * the translation cache: a predictable ceiling on disk, not a punishment for
      * a heavy week.
      *
@@ -91,9 +105,13 @@ class CachedDefinitionRepository(
     suspend fun pruneCache(): Int =
         withContext(ioDispatcher) {
             val owner = activeUser.currentUserId() ?: return@withContext 0
-            if (cacheDao.count(owner) <= MAX_CACHED_DEFINITIONS_PER_USER) return@withContext 0
-            cacheDao.deleteOldestBeyond(owner, MAX_CACHED_DEFINITIONS_PER_USER)
+            prune(owner)
         }
+
+    private suspend fun prune(owner: String): Int {
+        if (cacheDao.count(owner) <= MAX_CACHED_DEFINITIONS_PER_USER) return 0
+        return cacheDao.deleteOldestBeyond(owner, MAX_CACHED_DEFINITIONS_PER_USER)
+    }
 
     private suspend fun cachedOrNull(
         owner: String,
@@ -103,7 +121,9 @@ class CachedDefinitionRepository(
             val row = cacheDao.get(owner, key) ?: return@withContext null
             // A corrupt payload reads as a MISS, not an error: the cascade
             // repairs it on the next lookup.
-            DefinitionCacheCodec.decode(row.payload)
+            val decoded = DefinitionCacheCodec.decode(row.payload) ?: return@withContext null
+            cacheDao.touch(owner, key, nowMillis())
+            decoded
         }
 
     private suspend fun store(
@@ -127,15 +147,16 @@ class CachedDefinitionRepository(
                 createdAtEpochMillis = nowMillis(),
             ),
         )
+        prune(owner)
     }
 
     companion object {
         /**
-         * Per-account ceiling for the definition cache. Mirroring the
-         * translation cache's 500: far below anything that shows up as disk use,
-         * while leaving the common case — a reader re-selecting words within a
-         * book — entirely cached.
+         * Per-account ceiling for the definition cache, shared with desktop and
+         * the translation cache. Each row is a few hundred bytes, so 5,000 is
+         * about a megabyte, and it is what makes the dictionary useful offline:
+         * every word a reader has looked up across many books stays available.
          */
-        const val MAX_CACHED_DEFINITIONS_PER_USER = 500
+        const val MAX_CACHED_DEFINITIONS_PER_USER = 5_000
     }
 }

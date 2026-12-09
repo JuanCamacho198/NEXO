@@ -28,9 +28,17 @@ interface DefinitionCacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entry: DefinitionCacheEntity)
 
+    /** Marks a hit as just used, so the retention sweep keeps it. */
+    @Query("UPDATE definition_cache SET last_used_at = :nowMillis WHERE user_id = :userId AND key = :key")
+    suspend fun touch(
+        userId: String,
+        key: String,
+        nowMillis: Long,
+    )
+
     /**
-     * Bounded retention for one owner: keeps the [keep] newest rows and deletes
-     * the rest, oldest first. A row limit rather than a day-based cutoff, so a
+     * Bounded retention for one owner: keeps the [keep] most recently used rows
+     * and deletes the rest. Ties on `last_used_at` fall back to write order. A row limit rather than a day-based cutoff, so a
      * predictable ceiling on disk does not evict the history of a reader who is
      * heavy one week and idle the next.
      *
@@ -39,7 +47,7 @@ interface DefinitionCacheDao {
      */
     @Query(
         "DELETE FROM definition_cache WHERE user_id = :userId AND key NOT IN (" +
-            "SELECT key FROM definition_cache WHERE user_id = :userId ORDER BY `created_at` DESC LIMIT :keep)",
+            "SELECT key FROM definition_cache WHERE user_id = :userId ORDER BY `last_used_at` DESC, `created_at` DESC LIMIT :keep)",
     )
     suspend fun deleteOldestBeyond(
         userId: String,

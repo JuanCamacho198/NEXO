@@ -40,9 +40,11 @@ sealed interface TranslationPanelState {
         override val languages: TranslationLanguageSelection = TranslationLanguageSelection.EMPTY,
     ) : TranslationPanelState
 
+    /** [savedOffline]: served from the saved lookups while offline; the panel says so. */
     data class Result(
         val translated: String,
         override val languages: TranslationLanguageSelection = TranslationLanguageSelection.EMPTY,
+        val savedOffline: Boolean = false,
     ) : TranslationPanelState
 
     /**
@@ -73,6 +75,11 @@ sealed interface TranslationPanelState {
 
     data class Error(
         val message: String,
+        override val languages: TranslationLanguageSelection = TranslationLanguageSelection.EMPTY,
+    ) : TranslationPanelState
+
+    /** Offline and this phrase is not among the saved lookups. Not an error. */
+    data class Offline(
         override val languages: TranslationLanguageSelection = TranslationLanguageSelection.EMPTY,
     ) : TranslationPanelState
 }

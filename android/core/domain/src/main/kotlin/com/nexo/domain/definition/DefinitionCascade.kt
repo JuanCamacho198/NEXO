@@ -1,5 +1,6 @@
 package com.nexo.domain.definition
 
+import com.nexo.domain.model.WiktionaryErrorCode
 import com.nexo.domain.model.WiktionaryFetch
 
 /**
@@ -79,6 +80,7 @@ class DefinitionCascade(
         // Step 1 — the reader's-language wiki, native gloss. Skipped when the
         // word's language is unknown.
         var nativeFailed = false
+        var unreachable = false
         if (wordLanguage.known) {
             when (val fetch = nativeSource.fetch(word, reader)) {
                 is WiktionaryFetch.Success -> {
@@ -89,7 +91,10 @@ class DefinitionCascade(
                     }
                 }
                 WiktionaryFetch.MissingPage -> Unit
-                is WiktionaryFetch.Failure -> nativeFailed = true
+                is WiktionaryFetch.Failure -> {
+                    nativeFailed = true
+                    unreachable = unreachable || fetch.code == WiktionaryErrorCode.NETWORK
+                }
             }
         }
 
@@ -102,6 +107,7 @@ class DefinitionCascade(
                 WiktionaryFetch.MissingPage -> emptyList()
                 is WiktionaryFetch.Failure -> {
                     englishFailed = true
+                    unreachable = unreachable || fetch.code == WiktionaryErrorCode.NETWORK
                     emptyList()
                 }
             }
@@ -143,6 +149,8 @@ class DefinitionCascade(
 
         // At least one source failed. If NOTHING was reachable, that is a service
         // failure and must not be presented as "the word has no definition".
+        // NETWORK only when a source could not be reached at all: an HTTP or parse
+        // error means the device is online and the service is what failed.
         return DefinitionResult(
             word = word,
             definitions = emptyList(),
@@ -151,10 +159,11 @@ class DefinitionCascade(
             readerLanguage = reader,
             wordLanguageKnown = wordLanguage.known,
             failure =
-                DefinitionFailure(
-                    code = DefinitionErrorCode.NETWORK,
-                    message = "no source could be reached",
-                ),
+                if (unreachable) {
+                    DefinitionFailure(DefinitionErrorCode.NETWORK, "no source could be reached")
+                } else {
+                    DefinitionFailure(DefinitionErrorCode.HTTP_ERROR, "no source answered usably")
+                },
         )
     }
 

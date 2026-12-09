@@ -205,6 +205,20 @@ class DefinitionCascadeTest {
             assertTrue(result.attribution.contains("CC BY-SA"))
         }
 
+    /** Reachable but erroring wikis are a service failure, not "offline". */
+    @Test
+    fun sources_answering_with_errors_are_not_reported_as_unreachable() =
+        runTest {
+            val result =
+                cascade(
+                    Recorder(),
+                    native = { _, _ -> WiktionaryFetch.Failure(WiktionaryErrorCode.HTTP_ERROR, "HTTP 503") },
+                    english = { _, _ -> WiktionaryFetch.MissingPage },
+                ).define(request("house"))
+
+            assertEquals(DefinitionErrorCode.HTTP_ERROR, result.failure?.code)
+        }
+
     /** A transport failure in step 1 does not abort: step 2/3 still deliver. */
     @Test
     fun a_failed_source_is_skipped_not_fatal() =

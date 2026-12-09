@@ -31,9 +31,17 @@ interface TranslationCacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entry: TranslationCacheEntity)
 
+    /** Marks a hit as just used, so the retention sweep keeps it. */
+    @Query("UPDATE translation_cache SET last_used_at = :nowMillis WHERE user_id = :userId AND id = :id")
+    suspend fun touch(
+        userId: String,
+        id: String,
+        nowMillis: Long,
+    )
+
     /**
-     * Bounded retention for one owner: keeps the [keep] newest rows and deletes
-     * the rest. Used by the row-limit sweep (T4 of
+     * Bounded retention for one owner: keeps the [keep] most recently used rows
+     * and deletes the rest (ties fall back to write order). Used by the row-limit sweep (T4 of
      * `translation-guards-and-cache-pruning`), which caps disk use predictably
      * instead of by calendar age — a day-based cutoff punishes the occasional
      * heavy reader, a row limit does not.
@@ -43,7 +51,7 @@ interface TranslationCacheDao {
      */
     @Query(
         "DELETE FROM translation_cache WHERE user_id = :userId AND id NOT IN (" +
-            "SELECT id FROM translation_cache WHERE user_id = :userId ORDER BY `created_at` DESC LIMIT :keep)",
+            "SELECT id FROM translation_cache WHERE user_id = :userId ORDER BY `last_used_at` DESC, `created_at` DESC LIMIT :keep)",
     )
     suspend fun deleteOldestBeyond(
         userId: String,

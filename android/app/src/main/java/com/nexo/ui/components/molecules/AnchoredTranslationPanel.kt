@@ -2,6 +2,7 @@ package com.nexo.ui.components.molecules
 
 import android.content.ClipData
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -78,16 +79,23 @@ fun AnchoredTranslationPanel(
                 is TranslationPanelState.Loading, TranslationPanelState.Idle ->
                     LookupSkeleton(stringResource(R.string.translation_loading))
                 is TranslationPanelState.Result ->
-                    SelectionContainer {
-                        Text(
-                            text = state.translated,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif),
-                            color = ReaderSheetColors.TextPrimary,
-                        )
+                    Column {
+                        if (state.savedOffline) {
+                            SavedOfflineLabel()
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        SelectionContainer {
+                            Text(
+                                text = state.translated,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif),
+                                color = ReaderSheetColors.TextPrimary,
+                            )
+                        }
                     }
                 is TranslationPanelState.NoTranslation ->
                     LookupMessage(stringResource(noTranslationMessage(state.reason)))
                 is TranslationPanelState.Error -> LookupMessage(state.message, isError = true)
+                is TranslationPanelState.Offline -> LookupMessage(stringResource(R.string.translation_offline_not_saved))
             }
         }
         if (state is TranslationPanelState.Result) {
