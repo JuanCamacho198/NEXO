@@ -28,8 +28,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -87,6 +91,12 @@ class SupabaseBookCatalogSync(
 
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
+
+    private val _remoteCatalogChanges =
+        MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Fires on every `user_books` realtime insert/update, including rows not on this device. */
+    val remoteCatalogChanges: SharedFlow<Unit> = _remoteCatalogChanges.asSharedFlow()
 
     sealed class State {
         data object Idle : State()
@@ -342,6 +352,7 @@ class SupabaseBookCatalogSync(
                         -> {
                             val row = action.decodeRecord<UserBookRow>()
                             applyRemoteBook(row)
+                            _remoteCatalogChanges.tryEmit(Unit)
                         }
                         is PostgresAction.Delete,
                         is PostgresAction.Select,

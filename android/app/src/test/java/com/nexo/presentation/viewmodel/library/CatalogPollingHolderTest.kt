@@ -6,6 +6,9 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -24,6 +27,7 @@ class CatalogPollingHolderTest {
         fastLists: MutableList<List<UserBookRow>>,
         enrichedLists: MutableList<List<UserBookRow>>,
         loadingDoneCount: MutableList<Int>,
+        remoteChanges: Flow<Unit> = emptyFlow(),
     ): CatalogPollingHolder =
         CatalogPollingHolder(
             catalogSync = catalogSync,
@@ -31,6 +35,20 @@ class CatalogPollingHolderTest {
             onFastList = { fastLists.add(it) },
             onEnriched = { enrichedLists.add(it) },
             onLoadingDone = { loadingDoneCount.add(1) },
+            remoteChanges = remoteChanges,
+        )
+
+    private fun sizedBook(): UserBookRow =
+        UserBookRow(
+            id = "1",
+            userId = "user-1",
+            title = "A",
+            author = null,
+            format = "epub",
+            importedAt = "2026-01-01T00:00:00.000Z",
+            fileSize = 100L,
+            coverUrl = null,
+            updatedAt = "2026-01-01T00:00:00.000Z",
         )
 
     @Test
@@ -79,7 +97,7 @@ class CatalogPollingHolderTest {
         }
 
     @Test
-    fun tickAfter30s_emitsAgain() =
+    fun idleMinutes_withoutTrigger_doNotRefetchCatalog() =
         runTest {
             val testDispatcher = StandardTestDispatcher(testScheduler)
             val catalogSync = mockk<SupabaseBookCatalogSync>(relaxed = false)
@@ -105,17 +123,13 @@ class CatalogPollingHolderTest {
             holder.start(this)
 
             runCurrent()
-            testScheduler.advanceTimeBy(1)
-            runCurrent()
             assertEquals(1, fast.size)
 
-            // advance 30s to trigger next poll
-            advanceTimeBy(30_000)
-            runCurrent()
-            testScheduler.advanceTimeBy(1)
+            advanceTimeBy(CatalogPollingHolder.SAFETY_NET_INTERVAL_MS - 1)
             runCurrent()
 
-            assertEquals(2, fast.size)
+            assertEquals(1, fast.size)
+            coVerify(exactly = 1) { catalogSync.getDownloadableBooks() }
 
             holder.stop()
             runCurrent()
@@ -190,6 +204,53 @@ class CatalogPollingHolderTest {
             assertEquals(1, fast.size)
             assertEquals(0, enriched.size)
             coVerify(exactly = 0) { catalogSync.enrichFileSizes(any(), any()) }
+
+            holder.stop()
+            runCurrent()
+        }
+
+    @Test
+    fun remoteCatalogChange_refetchesOnce() =
+        runTest {
+            val catalogSync = mockk<SupabaseBookCatalogSync>(relaxed = false)
+            coEvery { catalogSync.getDownloadableBooks() } returns Result.success(listOf(sizedBook()))
+            val changes = MutableSharedFlow<Unit>()
+            val fast = mutableListOf<List<UserBookRow>>()
+
+            val holder =
+                createHolder(catalogSync, StandardTestDispatcher(testScheduler), fast, mutableListOf(), mutableListOf(), changes)
+            holder.start(this)
+            runCurrent()
+
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(2, fast.size)
+            holder.stop()
+            runCurrent()
+        }
+
+    @Test
+    fun refreshDuringLoad_isNotLost_andSafetyNetRefetches() =
+        runTest {
+            val catalogSync = mockk<SupabaseBookCatalogSync>(relaxed = false)
+            val fast = mutableListOf<List<UserBookRow>>()
+            lateinit var holder: CatalogPollingHolder
+            var calls = 0
+            coEvery { catalogSync.getDownloadableBooks() } coAnswers {
+                calls++
+                if (calls == 1) holder.refresh()
+                Result.success(listOf(sizedBook()))
+            }
+
+            holder = createHolder(catalogSync, StandardTestDispatcher(testScheduler), fast, mutableListOf(), mutableListOf())
+            holder.start(this)
+            runCurrent()
+            assertEquals(2, fast.size)
+
+            advanceTimeBy(CatalogPollingHolder.SAFETY_NET_INTERVAL_MS)
+            runCurrent()
+            assertEquals(3, fast.size)
 
             holder.stop()
             runCurrent()
