@@ -248,6 +248,7 @@ fun NexoNavHost(
                 navController.navigateToSettingsTab(homeRoute = NexoDestination.Home.route)
             },
             onOpenStreak = { showStreakSheet = true },
+            fallbackAvatarUrl = homeUiState.avatarUrl,
         )
 
     var showDebugSheet by remember { mutableStateOf(false) }
