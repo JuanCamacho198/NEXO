@@ -145,6 +145,8 @@
       offline();
       return;
     }
+    // The tour has already closed; without this the download runs silently.
+    pushToast('info', t('discover.downloading'));
     try {
       await discoverState.startDownloadUrl(book, book.downloadUrl ?? '');
     } catch {
