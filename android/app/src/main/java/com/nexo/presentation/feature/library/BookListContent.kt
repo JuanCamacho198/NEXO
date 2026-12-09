@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
@@ -14,6 +15,8 @@ import com.nexo.domain.model.Book
 import com.nexo.ui.components.molecules.AddBookCard
 import com.nexo.ui.motion.staggeredEnter
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.tour.TourRevealer
+import com.nexo.ui.tour.TourTargetIds
 
 /**
  * List view: ONE shared [LazyColumn] where the empty placeholder (when the
@@ -36,7 +39,16 @@ fun BookList(
     footerContent: (@Composable () -> Unit)? = null,
     entrance: () -> Float = { 1f },
 ) {
+    val listState = rememberLazyListState()
+    if (books.isNotEmpty()) {
+        TourRevealer(TourTargetIds.IMPORT_BOOK) {
+            val info = listState.layoutInfo
+            val card = info.visibleItemsInfo.firstOrNull { it.key == ADD_BOOK_KEY }
+            if (card == null || card.offset + card.size > info.viewportEndOffset) listState.animateScrollToItem(books.size)
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier =
             Modifier
                 .fillMaxSize()
@@ -67,7 +79,7 @@ fun BookList(
         // has books. When the shelf is empty, the empty-state placeholder
         // provides the import button instead, so the card is hidden.
         if (books.isNotEmpty()) {
-            item(key = "add_book", contentType = { "add" }) {
+            item(key = ADD_BOOK_KEY, contentType = { "add" }) {
                 AddBookCard(onImportClick = onImportClick, isGridView = false, modifier = Modifier.animateItem().staggeredEnter(entrance, books.size))
             }
         }

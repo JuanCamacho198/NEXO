@@ -114,8 +114,10 @@ fun LibraryTourHost(
     LaunchedEffect(enabled, synced, userId) {
         if (!enabled || !synced || state?.finished == false || repository.isCompleted(userId, LibraryTour.id)) return@LaunchedEffect
         delay(START_DELAY_MS)
+        val firstTarget = LibraryTour.steps.first().targetId
         withTimeoutOrNull(TARGET_WAIT_MS) {
-            snapshotFlow { targets.boundsOf(LibraryTour.steps.first().targetId) }.first { it != null }
+            targets.reveal(firstTarget)
+            snapshotFlow { targets.boundsOf(firstTarget) }.first { it != null }
         }
         state = TourState(LibraryTour)
     }

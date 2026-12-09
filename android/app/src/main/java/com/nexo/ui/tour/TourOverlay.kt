@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -78,6 +79,45 @@ class TourTargets {
 
     internal fun remove(id: String) {
         bounds.remove(id)
+    }
+
+    private val revealers = mutableMapOf<String, suspend () -> Unit>()
+
+    /** Scrolls anchor [id] into view through the container that registered it with [TourRevealer]. */
+    suspend fun reveal(id: String) {
+        revealers[id]?.invoke()
+    }
+
+    internal fun putRevealer(
+        id: String,
+        reveal: suspend () -> Unit,
+    ) {
+        revealers[id] = reveal
+    }
+
+    internal fun removeRevealer(
+        id: String,
+        reveal: suspend () -> Unit,
+    ) {
+        if (revealers[id] === reveal) revealers.remove(id)
+    }
+}
+
+/**
+ * Lets a lazy container bring anchor [id] on screen before a tour points at it: an item
+ * scrolled out of a lazy list is not composed, so it has no bounds to highlight.
+ */
+@Composable
+fun TourRevealer(
+    id: String,
+    reveal: suspend () -> Unit,
+) {
+    val targets = LocalTourTargets.current ?: return
+    val latest by rememberUpdatedState(reveal)
+    DisposableEffect(targets, id) {
+        val revealer: suspend () -> Unit = { latest() }
+        targets.putRevealer(id, revealer)
+        onDispose { targets.removeRevealer(id, revealer) }
     }
 }
 

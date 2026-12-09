@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
@@ -20,6 +21,8 @@ import com.nexo.ui.layout.rememberGridColumnCount
 import com.nexo.ui.motion.rememberEntranceProgress
 import com.nexo.ui.motion.staggeredEnter
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.tour.TourRevealer
+import com.nexo.ui.tour.TourTargetIds
 
 @Composable
 fun BookGridSection(
@@ -79,6 +82,8 @@ fun BookGridSection(
 
 private const val ViewSwitchMs = 220
 
+internal const val ADD_BOOK_KEY = "add_book"
+
 /**
  * Grid view: ONE shared [LazyVerticalStaggeredGrid] where the empty placeholder
  * (when the shelf is empty) and the Disponibles section (footer) are full-span
@@ -102,7 +107,16 @@ fun BookGrid(
     footerContent: (@Composable () -> Unit)? = null,
     entrance: () -> Float = { 1f },
 ) {
+    val gridState = rememberLazyStaggeredGridState()
+    if (books.isNotEmpty()) {
+        TourRevealer(TourTargetIds.IMPORT_BOOK) {
+            val info = gridState.layoutInfo
+            val card = info.visibleItemsInfo.firstOrNull { it.key == ADD_BOOK_KEY }
+            if (card == null || card.offset.y + card.size.height > info.viewportEndOffset) gridState.animateScrollToItem(books.size)
+        }
+    }
     LazyVerticalStaggeredGrid(
+        state = gridState,
         // 2 on every phone width (unchanged); 3 on a 600dp+ window and 4 from
         // 840dp, so a tablet spends its width on books instead of widening cards.
         columns = StaggeredGridCells.Fixed(rememberGridColumnCount()),
@@ -137,7 +151,7 @@ fun BookGrid(
         // has books. When the shelf is empty, the empty-state placeholder
         // provides the import button instead, so the card is hidden.
         if (books.isNotEmpty()) {
-            item(key = "add_book", contentType = { "add" }) {
+            item(key = ADD_BOOK_KEY, contentType = { "add" }) {
                 AddBookCard(onImportClick = onImportClick, modifier = Modifier.animateItem().staggeredEnter(entrance, books.size))
             }
         }
