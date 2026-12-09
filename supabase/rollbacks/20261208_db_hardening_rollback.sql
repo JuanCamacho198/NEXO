@@ -81,3 +81,6 @@ CREATE UNIQUE INDEX user_preferences_pkey ON public.user_preferences USING btree
 
 -- Unschedule daily prune (20261209133901_schedule_prune_soft_deleted):
 -- select cron.unschedule('prune-soft-deleted');
+
+-- user_books_rating (20261209232941) reverse:
+-- alter table public.user_books drop column rating, drop column rating_updated_at;
