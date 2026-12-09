@@ -267,6 +267,10 @@ private fun SettingsScreenContent(
                 SettingsAccountScreen(
                     authSession = authSession,
                     onLogout = onLogout,
+                    // Re-read on every visit, so returning from Data & storage after
+                    // authorizing shows the new state.
+                    isDriveConnected = driveAuthHelper?.isAuthorized() == true,
+                    onConnectDrive = { nestedNavController.navigate(NexoDestination.SettingsDataStorage.route) },
                     // When Account is the start destination, popBackStack returns
                     // false (no List in the stack) — fall back to the Settings list
                     // so the back arrow never gets stuck.

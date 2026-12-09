@@ -47,6 +47,8 @@ fun SettingsAccountScreen(
     authSession: AuthSession?,
     onLogout: () -> Unit,
     onBack: () -> Unit,
+    isDriveConnected: Boolean = true,
+    onConnectDrive: () -> Unit = {},
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -109,10 +111,17 @@ fun SettingsAccountScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     AssistChip(
-                        onClick = {},
+                        onClick = { if (!isDriveConnected) onConnectDrive() },
                         label = {
                             Text(
-                                text = stringResource(R.string.settings_account_connected_drive),
+                                text =
+                                    stringResource(
+                                        if (isDriveConnected) {
+                                            R.string.settings_account_connected_drive
+                                        } else {
+                                            R.string.settings_account_drive_not_connected
+                                        },
+                                    ),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
                             )
                         },
@@ -124,11 +133,19 @@ fun SettingsAccountScreen(
                             )
                         },
                         colors =
-                            AssistChipDefaults.assistChipColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                leadingIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
+                            if (isDriveConnected) {
+                                AssistChipDefaults.assistChipColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    leadingIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            } else {
+                                AssistChipDefaults.assistChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    leadingIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
                         border = null,
                     )
                 }

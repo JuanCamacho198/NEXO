@@ -67,6 +67,7 @@
     <string name="settings_about_title">About</string>
     <string name="settings_about_version">Version %1$s</string>
     <string name="settings_account_connected_drive">Connected Drive</string>
+    <string name="settings_account_drive_not_connected">Drive not connected · Connect</string>
     <string name="settings_account_export_data">Export my data</string>
     <string name="settings_account_export_success">Data exported</string>
     <string name="settings_account_section">Account</string>

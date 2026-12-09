@@ -88,6 +88,7 @@
     <string name="settings_about_title">Acerca de</string>
     <string name="settings_about_version">Versión %1$s</string>
     <string name="settings_account_connected_drive">Conectado Drive</string>
+    <string name="settings_account_drive_not_connected">Drive sin conectar · Conectar</string>
     <string name="settings_account_export_data">Exportar mis datos</string>
     <string name="settings_account_export_success">Datos exportados</string>
     <string name="settings_account_section">Cuenta</string>
