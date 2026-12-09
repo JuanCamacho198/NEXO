@@ -232,6 +232,13 @@
         <item quantity="one">%d cambio no se pudo enviar y se descartó</item>
         <item quantity="other">%d cambios no se pudieron enviar y se descartaron</item>
     </plurals>
+    <plurals name="sync_drive_books_waiting">
+        <item quantity="one">%d libro esperando para subir a Google Drive</item>
+        <item quantity="many">%d libros esperando para subir a Google Drive</item>
+        <item quantity="other">%d libros esperando para subir a Google Drive</item>
+    </plurals>
+    <string name="sync_drive_not_connected">Google Drive no está conectado, así que aún no pueden subirse. Tu progreso y tus subrayados se siguen sincronizando.</string>
+    <string name="sync_drive_connect">Conectar Google Drive</string>
     <string name="sync_clock_off_warning">El reloj de tu dispositivo tiene un desfase de %1$d min; la sincronización podría conservar la versión equivocada. Activa la hora automática.</string>
     <string name="update_available_body">La versión %1$s está disponible.</string>
     <string name="update_available_title">Actualización disponible</string>

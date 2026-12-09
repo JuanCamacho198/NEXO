@@ -148,11 +148,18 @@ class GoogleDriveSyncService(
         // reaches the cloud, and it used to fail with NO log at all. The pending
         // count is included so a parked outbox is traceable to its cause and to
         // how many rows it is holding back.
-        val pending = runCatching { outboxDao.getPendingItems(activeUserId).size }.getOrDefault(-1)
+        // activeUserId is only set once bootstrap passes this very gate, so with
+        // Drive unauthorized it is still "" and the count read 0. The session owner
+        // is the account whose book uploads are actually waiting.
+        val pending =
+            runCatching {
+                val owner = sessionManager.getCurrentSession().getOrNull()?.userId ?: activeUserId
+                outboxDao.observePendingBookUploadCount(owner).first()
+            }.getOrDefault(-1)
         DebugLog.warn(
             COMPONENT,
             "$caller skipped: Drive unauthorized (${disabledError.code}); " +
-                "token refresh failed, $pending outbox item(s) stay parked",
+                "token refresh failed, $pending book upload(s) stay parked",
         )
         state.value = DriveSyncState.Disabled
         return disabledError

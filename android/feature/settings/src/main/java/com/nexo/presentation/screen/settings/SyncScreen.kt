@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -43,6 +44,9 @@ fun SyncScreen(
     discardedCount: Int = 0,
     clockOffMinutes: Long? = null,
     onViewLogs: (() -> Unit)? = null,
+    driveUploadsWaiting: Int = 0,
+    isDriveConnected: Boolean = true,
+    onConnectDrive: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // Resolved in composition: `context.getString` inside a click lambda is what
@@ -99,6 +103,14 @@ fun SyncScreen(
                 }
             }
 
+            if (driveUploadsWaiting > 0) {
+                DriveUploadsWarning(
+                    waiting = driveUploadsWaiting,
+                    isDriveConnected = isDriveConnected,
+                    onConnectDrive = onConnectDrive,
+                )
+            }
+
             if (clockOffMinutes != null) {
                 Text(
                     text = stringResource(R.string.sync_clock_off_warning, clockOffMinutes),
@@ -128,6 +140,44 @@ fun SyncScreen(
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun DriveUploadsWarning(
+    waiting: Int,
+    isDriveConnected: Boolean,
+    onConnectDrive: () -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer)
+                .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = pluralStringResource(R.plurals.sync_drive_books_waiting, waiting, waiting),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        if (!isDriveConnected) {
+            Text(
+                text = stringResource(R.string.sync_drive_not_connected),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Button(
+                onClick = onConnectDrive,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(text = stringResource(R.string.sync_drive_connect), fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

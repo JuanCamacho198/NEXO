@@ -211,6 +211,12 @@
         <item quantity="one">%d change could not be sent and was discarded</item>
         <item quantity="other">%d changes could not be sent and were discarded</item>
     </plurals>
+    <plurals name="sync_drive_books_waiting">
+        <item quantity="one">%d book waiting to upload to Google Drive</item>
+        <item quantity="other">%d books waiting to upload to Google Drive</item>
+    </plurals>
+    <string name="sync_drive_not_connected">Google Drive isn\'t connected, so they can\'t upload yet. Your progress and highlights still sync.</string>
+    <string name="sync_drive_connect">Connect Google Drive</string>
     <string name="sync_clock_off_warning">Your device clock is %1$d min off; sync may keep the wrong version. Set the time automatically.</string>
     <string name="update_available_body">Version %1$s is available.</string>
     <string name="update_available_title">Update available</string>

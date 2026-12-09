@@ -381,6 +381,9 @@ private fun SettingsScreenContent(
                     onViewLogs = {
                         onNavigateToLogViewer()
                     },
+                    driveUploadsWaiting = syncStatus.driveUploadsWaiting,
+                    isDriveConnected = driveAuthHelper?.isAuthorized() == true,
+                    onConnectDrive = { nestedNavController.navigate(NexoDestination.SettingsDataStorage.route) },
                 )
             }
 

@@ -31,11 +31,13 @@ class SyncStatusViewModelTest {
     private fun outboxRow(
         id: String,
         userId: String,
+        entityType: String = "HIGHLIGHT",
+        operation: String = "UPSERT",
     ) = SyncOutboxEntity(
         id = id,
-        entityType = "HIGHLIGHT",
+        entityType = entityType,
         entityId = id,
-        operation = "UPSERT",
+        operation = operation,
         payloadJson = "{}",
         createdAtEpochMillis = 0L,
         userId = userId,
@@ -62,6 +64,22 @@ class SyncStatusViewModelTest {
                 SyncStatusUiState(pendingCount = 2, lastSyncedAtMillis = LAST_PULL, discardedCount = 1),
                 viewModel.uiState.value,
             )
+        }
+
+    @Test
+    fun bookFilesWaitingForDriveAreReportedApartFromTheChanges() =
+        runTest {
+            repeat(8) { outboxDao.insert(outboxRow("book$it", USER, entityType = "BOOK", operation = "CREATE")) }
+            outboxDao.insert(outboxRow("hl", USER))
+            outboxDao.insert(outboxRow("theirs", OTHER_USER, entityType = "BOOK", operation = "CREATE"))
+            activeUser.set(USER)
+
+            val viewModel = SyncStatusViewModel(activeUser, outboxDao, cursor, discarded, clockOffset)
+            viewModel.uiState.launchIn(backgroundScope)
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.pendingCount)
+            assertEquals(8, viewModel.uiState.value.driveUploadsWaiting)
         }
 
     @Test
