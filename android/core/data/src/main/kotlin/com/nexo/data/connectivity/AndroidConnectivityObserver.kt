@@ -33,23 +33,44 @@ class AndroidConnectivityObserver(
 
     override val isOnline: StateFlow<Boolean> = online.asStateFlow()
 
+    private val lock = Any()
+    private var networks = NetworkSet<Network>()
+
+    // Callbacks never query ConnectivityManager: inside onLost the active network can
+    // still be the one being lost, which kept the state "online" after Wi-Fi and data
+    // were turned off. Each callback carries what it needs, and the set decides.
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
+            // Not published: onCapabilitiesChanged always follows (API 26+), and
+            // publishing an unvalidated entry first would flash the seed to offline.
             override fun onAvailable(network: Network) {
-                online.value = true
+                synchronized(lock) { networks = networks.onAvailable(network) }
             }
 
             override fun onLost(network: Network) {
-                online.value = connectivityManager?.isCurrentlyOnline() ?: false
+                publish { it.onLost(network) }
             }
 
             override fun onCapabilitiesChanged(
                 network: Network,
                 capabilities: NetworkCapabilities,
             ) {
-                online.value = capabilities.hasInternet()
+                publish {
+                    it.onCapabilitiesChanged(
+                        network = network,
+                        hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                        isValidated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    )
+                }
             }
         }
+
+    private fun publish(transition: (NetworkSet<Network>) -> NetworkSet<Network>) {
+        synchronized(lock) {
+            networks = transition(networks)
+            online.value = networks.isOnline
+        }
+    }
 
     init {
         connectivityManager?.let { manager ->
