@@ -84,3 +84,9 @@ CREATE UNIQUE INDEX user_preferences_pkey ON public.user_preferences USING btree
 
 -- user_books_rating (20261209232941) reverse:
 -- alter table public.user_books drop column rating, drop column rating_updated_at;
+
+-- book_status_favorite_collections (20261209234139) reverse:
+-- drop table public.collection_books;
+-- drop table public.collections;
+-- alter table public.user_books drop column reading_status, drop column reading_status_updated_at, drop column is_favorite, drop column favorite_updated_at;
+-- Then restore prune_soft_deleted from 20261208223153_storage_layout_retention.sql (drop the two collection deletes).
