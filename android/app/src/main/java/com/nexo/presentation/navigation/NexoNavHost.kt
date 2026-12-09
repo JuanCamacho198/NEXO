@@ -95,6 +95,7 @@ import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.tour.LocalTourTargets
 import com.nexo.ui.tour.TourTargetIds
 import com.nexo.ui.tour.tourTarget
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -418,15 +419,19 @@ fun NexoNavHost(
 
     // A widget tap on a book opens it in the reader once the home graph is up;
     // a book that no longer exists just leaves the app open.
-    val pendingWidgetBookId by OpenBookRequests.pending.collectAsStateWithLifecycle()
+    // The request is collected, not used as an effect key: consume() clears it,
+    // and a key change cancelled this effect while getBookById was suspended, so
+    // most taps landed on Home.
     val homeGraphReady =
         startDestination == NexoDestination.Home.route &&
             navController.currentBackStackEntryAsState().value != null
-    LaunchedEffect(pendingWidgetBookId, homeGraphReady, activeUserId) {
+    LaunchedEffect(homeGraphReady, activeUserId) {
         val userId = activeUserId
-        if (pendingWidgetBookId == null || !homeGraphReady || userId == null) return@LaunchedEffect
-        val bookId = OpenBookRequests.consume() ?: return@LaunchedEffect
-        libraryRepository.getBookById(bookId, userId)?.let(openBookInReader)
+        if (!homeGraphReady || userId == null) return@LaunchedEffect
+        OpenBookRequests.pending.filterNotNull().collect {
+            val bookId = OpenBookRequests.consume() ?: return@collect
+            libraryRepository.getBookById(bookId, userId)?.let(openBookInReader)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
