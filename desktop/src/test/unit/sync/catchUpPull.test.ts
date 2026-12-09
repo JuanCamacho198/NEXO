@@ -44,8 +44,9 @@ function makeClient() {
         gt(table, column, value);
         return chain;
       },
+      or: () => chain,
       order: () => chain,
-      range: () => Promise.resolve(tables[table] ?? { data: [], error: null }),
+      limit: () => Promise.resolve(tables[table] ?? { data: [], error: null }),
     };
     return chain;
   });
