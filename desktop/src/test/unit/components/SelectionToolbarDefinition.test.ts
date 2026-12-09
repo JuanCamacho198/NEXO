@@ -27,6 +27,11 @@ const t = (key: string, params?: Record<string, string | number>) => {
     'reader.definitionUnavailable': 'The dictionary could not be reached.',
     'reader.definitionTranslated': 'Machine-translated definition',
     'reader.dismissDefinition': 'Close definition',
+    'reader.lookupSavedOffline': 'Saved offline',
+    'reader.definitionOfflineMiss':
+      "Offline: this word isn't saved yet. Look it up again when you're back online.",
+    'reader.translationOfflineMiss':
+      "Offline: this phrase isn't saved yet. Look it up again when you're back online.",
     'error.somethingWrong': 'Something went wrong',
   };
   let value = translations[key] ?? key;
@@ -370,6 +375,81 @@ describe('SelectionToolbar — empty result and failure are different truths', (
 
     expect(queryByText('The dictionary could not be reached.')).toBeTruthy();
     expect(queryByText('No definition found for this selection.')).toBeNull();
+  });
+
+  it('offline with the word not saved: the friendly offline copy, not an error', async () => {
+    const { getByLabelText, queryByText } = render(SelectionToolbar, {
+      ...baseProps(),
+      selectedText: 'house',
+      selectionData: makeSelectionData({ text: 'house' }),
+      onDefine: async () => ({ ...result('house', null, []), offline: true }),
+    });
+
+    await fireEvent.click(getByLabelText('Define'));
+
+    expect(
+      queryByText("Offline: this word isn't saved yet. Look it up again when you're back online."),
+    ).toBeTruthy();
+    expect(queryByText('No definition found for this selection.')).toBeNull();
+    expect(queryByText('The dictionary could not be reached.')).toBeNull();
+  });
+
+  it('offline with the word saved: the definition with the saved-offline label', async () => {
+    const { getByLabelText, queryByText } = render(SelectionToolbar, {
+      ...baseProps(),
+      selectedText: 'house',
+      selectionData: makeSelectionData({ text: 'house' }),
+      onDefine: async () => ({ ...nativeResult(), savedOffline: true }),
+    });
+
+    await fireEvent.click(getByLabelText('Define'));
+
+    expect(queryByText('A building for living in.')).toBeTruthy();
+    expect(queryByText('Saved offline')).toBeTruthy();
+  });
+
+  it('online definitions carry no saved-offline label', async () => {
+    const { getByLabelText, queryByText } = render(SelectionToolbar, {
+      ...baseProps(),
+      selectedText: 'house',
+      selectionData: makeSelectionData({ text: 'house' }),
+      onDefine: async () => nativeResult(),
+    });
+
+    await fireEvent.click(getByLabelText('Define'));
+
+    expect(queryByText('A building for living in.')).toBeTruthy();
+    expect(queryByText('Saved offline')).toBeNull();
+  });
+
+  it('offline translation: friendly copy on a miss, label on a saved phrase', async () => {
+    const miss = render(SelectionToolbar, {
+      ...baseProps(),
+      onTranslate: async (): Promise<TranslationOutcome> => ({ status: 'offline' }),
+    });
+    await fireEvent.click(miss.getByLabelText('Translate'));
+    expect(
+      miss.queryByText(
+        "Offline: this phrase isn't saved yet. Look it up again when you're back online.",
+      ),
+    ).toBeTruthy();
+    expect(miss.queryByText('Translation service unavailable')).toBeNull();
+    miss.unmount();
+
+    const hit = render(SelectionToolbar, {
+      ...baseProps(),
+      onTranslate: async (): Promise<TranslationOutcome> => ({
+        status: 'ok',
+        text: 'Translated',
+        source: 'en',
+        target: 'es',
+        sourceOrigin: 'book',
+        savedOffline: true,
+      }),
+    });
+    await fireEvent.click(hit.getByLabelText('Translate'));
+    expect(hit.queryByText('Translated')).toBeTruthy();
+    expect(hit.queryByText('Saved offline')).toBeTruthy();
   });
 
   it('closes the definition panel from its dismiss button', async () => {

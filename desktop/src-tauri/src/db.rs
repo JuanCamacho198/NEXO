@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 29] = [
+const MIGRATIONS: [(&str, &str); 30] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -53,6 +53,7 @@ const MIGRATIONS: [(&str, &str); 29] = [
     ),
     ("0028_backfill_book_language", include_str!("../migrations/0028_backfill_book_language.sql")),
     ("0029_highlight_rect_json", include_str!("../migrations/0029_highlight_rect_json.sql")),
+    ("0030_lookup_cache_lru", include_str!("../migrations/0030_lookup_cache_lru.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -102,6 +103,8 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
                         && has_column(&tx, "sync_outbox", "user_id")?)
                     || (name == "0029_highlight_rect_json"
                         && has_column(&tx, "highlights", "rect_json")?)
+                    || (name == "0030_lookup_cache_lru"
+                        && has_column(&tx, "translation_cache", "last_used_at")?)
                     // 0014/0019 are all-or-nothing batches of ADD COLUMN statements, so the
                     // last column is the completion marker: SQLite applies a batch with
                     // execute_batch atomically, so either every column landed or none did.
@@ -1170,10 +1173,13 @@ mod tests {
             "0029 must be registered in MIGRATIONS"
         );
 
-        let (name, sql) = MIGRATIONS[MIGRATIONS.len() - 1];
-        assert_eq!(name, "0029_highlight_rect_json", "0029 must be the last migration");
+        let index = MIGRATIONS
+            .iter()
+            .position(|(name, _)| *name == "0029_highlight_rect_json")
+            .expect("0029 registered");
+        let (_, sql) = MIGRATIONS[index];
 
-        let connection = migrate_prefix_in_memory(MIGRATIONS.len() - 1);
+        let connection = migrate_prefix_in_memory(index);
         assert!(
             !has_column(&connection, "highlights", "rect_json").unwrap(),
             "the prefix must predate 0029"
@@ -1219,6 +1225,49 @@ mod tests {
                 [],
             )
             .expect("rect_json must be nullable");
+    }
+
+    /// 0030 is additive over cached lookups: every existing row survives and
+    /// starts its LRU clock at the time it was cached.
+    #[test]
+    fn test_lookup_cache_lru_migration_backfills_last_used_at() {
+        let (name, sql) = MIGRATIONS[MIGRATIONS.len() - 1];
+        assert_eq!(name, "0030_lookup_cache_lru", "0030 must be the last migration");
+
+        let connection = migrate_prefix_in_memory(MIGRATIONS.len() - 1);
+        connection
+            .execute(
+                "INSERT INTO definition_cache (user_id, cache_key, word, created_at)
+                 VALUES ('u', 'k', 'casa', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .expect("seed a definition");
+        connection
+            .execute(
+                "INSERT INTO translation_cache
+                   (user_id, cache_key, source_language, target_language, original_text,
+                    translated_text, created_at)
+                 VALUES ('u', 'k', 'es', 'en', 'hola', 'hello', '2026-02-01T00:00:00Z')",
+                [],
+            )
+            .expect("seed a translation");
+
+        connection.execute_batch(sql).expect("the additive migration applies");
+
+        let used: String = connection
+            .query_row("SELECT last_used_at FROM definition_cache WHERE cache_key = 'k'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(used, "2026-01-01T00:00:00Z");
+        let used: String = connection
+            .query_row(
+                "SELECT last_used_at FROM translation_cache WHERE cache_key = 'k'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(used, "2026-02-01T00:00:00Z");
     }
 
     /// The migration must be registered and its body must apply cleanly, so the

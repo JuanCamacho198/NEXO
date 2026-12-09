@@ -931,6 +931,11 @@ export const messagesEn = {
   'reader.definitionNoResult': 'No definition found for this selection.',
   'reader.definitionUnavailable': 'The dictionary could not be reached.',
   'reader.definitionTranslated': 'Machine-translated definition',
+  'reader.lookupSavedOffline': 'Saved offline',
+  'reader.definitionOfflineMiss':
+    "Offline: this word isn't saved yet. Look it up again when you're back online.",
+  'reader.translationOfflineMiss':
+    "Offline: this phrase isn't saved yet. Look it up again when you're back online.",
   'reader.dismissDefinition': 'Close definition',
   'reader.defineOnlyWords': 'Define works on a word or a short phrase',
   'reader.nota': 'Note',

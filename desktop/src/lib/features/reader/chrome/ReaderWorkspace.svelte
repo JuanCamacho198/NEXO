@@ -34,6 +34,7 @@
   import { resolveTranslationSourceWithDetection } from '$lib/shared/services/translation/translationLanguageResolution';
   import { resolveDefinitionLanguage } from '$lib/shared/services/translation/definitionLanguage';
   import { translationFailureOutcome } from '$lib/shared/services/translation/translationOutcome';
+  import { settleDefinition, settleTranslation } from '../highlight/lookupOffline';
   import { normalizeLanguageTag } from '$lib/shared/services/translation/translationLanguages';
   import { settingsState } from '$lib/shared/stores/SettingsDomainState.svelte';
   import HighlightContextMenu from '../highlight/HighlightContextMenu.svelte';
@@ -759,15 +760,18 @@
         sourceLang: resolution.source,
         targetLang: resolution.target,
       });
-      return {
-        status: 'ok',
-        text,
-        source: resolution.source,
-        target: resolution.target,
-        sourceOrigin: resolution.sourceOrigin,
-      };
+      return settleTranslation(
+        {
+          status: 'ok',
+          text,
+          source: resolution.source,
+          target: resolution.target,
+          sourceOrigin: resolution.sourceOrigin,
+        },
+        connectionStatus,
+      );
     } catch (error) {
-      return translationFailureOutcome(error);
+      return settleTranslation(translationFailureOutcome(error), connectionStatus);
     }
   }
 
@@ -872,11 +876,12 @@
     // throws synchronously would otherwise take the whole definition down with
     // it, and a preference lookup is never a reason to refuse to define a word.
     const preferences = await readDefinitionPreferences();
-    return dictionaryLookupPort.define({
+    const result = await dictionaryLookupPort.define({
       text: data.text,
       readerLang: resolveDefinitionLanguage(preferences?.definitionLanguage, settingsState.locale),
       wordLang: normalizeLanguageTag(activeReadingBook?.language),
     });
+    return settleDefinition(result, connectionStatus);
   }
   async function readDefinitionPreferences(): Promise<TranslationPreferencesDto | null> {
     try {

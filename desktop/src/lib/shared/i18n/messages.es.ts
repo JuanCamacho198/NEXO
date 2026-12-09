@@ -1382,6 +1382,11 @@ export const messagesEs: Record<MessageKey, string> = {
   'reader.definitionNoResult': 'No se encontró ninguna definición para esta selección.',
   'reader.definitionUnavailable': 'No se pudo contactar con el diccionario.',
   'reader.definitionTranslated': 'Definición traducida automáticamente',
+  'reader.lookupSavedOffline': 'Guardado sin conexión',
+  'reader.definitionOfflineMiss':
+    'Sin conexión: esta palabra aún no está guardada. Búscala de nuevo cuando vuelvas a conectarte.',
+  'reader.translationOfflineMiss':
+    'Sin conexión: esta frase aún no está guardada. Búscala de nuevo cuando vuelvas a conectarte.',
   'reader.dismissDefinition': 'Cerrar definición',
   'reader.defineOnlyWords': 'Definir funciona con una palabra o una expresión corta',
   'reader.nota': 'Nota',

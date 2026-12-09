@@ -1,6 +1,7 @@
 <script lang="ts">
   import { slide } from 'svelte/transition';
   import BookOpenText from 'lucide-svelte/icons/book-open-text';
+  import CloudOff from 'lucide-svelte/icons/cloud-off';
   import Languages from 'lucide-svelte/icons/languages';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   import X from 'lucide-svelte/icons/x';
@@ -119,11 +120,18 @@
           {t('reader.translating')}
         </p>
       {:else if lookup.translation?.status === 'ok'}
+        {#if lookup.translation.savedOffline}
+          {@render savedOfflineChip()}
+        {/if}
         <p class="text-[0.9375rem] leading-relaxed wrap-break-word">
           {lookup.translation.text}
         </p>
       {:else if lookup.translation?.status === 'no-result'}
         <p class="text-xs text-(--color-text-auxiliary)">{t('reader.translationNoResult')}</p>
+      {:else if lookup.translation?.status === 'offline'}
+        <p class="text-xs leading-relaxed text-(--color-text-auxiliary)">
+          {t('reader.translationOfflineMiss')}
+        </p>
       {:else if lookup.translation?.status === 'unavailable'}
         <p class="text-xs text-(--color-text-auxiliary)">{t('reader.translationUnavailable')}</p>
       {:else if lookup.translation?.status === 'refused'}
@@ -160,9 +168,16 @@
       {:else if lookup.definitionFailed}
         <p class="text-xs text-(--color-text-auxiliary)">{t('reader.definitionUnavailable')}</p>
       {:else if lookup.definition}
-        {#if lookup.definition.definitions.length === 0}
+        {#if lookup.definition.definitions.length === 0 && lookup.definition.offline}
+          <p class="text-xs leading-relaxed text-(--color-text-auxiliary)">
+            {t('reader.definitionOfflineMiss')}
+          </p>
+        {:else if lookup.definition.definitions.length === 0}
           <p class="text-xs text-(--color-text-auxiliary)">{t('reader.definitionNoResult')}</p>
         {:else}
+          {#if lookup.definition.savedOffline}
+            {@render savedOfflineChip()}
+          {/if}
           {#if lookup.definition.source === 'translated'}
             <p
               class="mb-2 inline-flex rounded-full bg-white/8 px-2 py-0.5 text-[0.6875rem] text-(--color-text-auxiliary)"
@@ -199,3 +214,12 @@
     {/if}
   </div>
 </div>
+
+{#snippet savedOfflineChip()}
+  <p
+    class="mr-1.5 mb-2 inline-flex items-center gap-1 rounded-full bg-white/8 px-2 py-0.5 text-[0.6875rem] text-(--color-text-auxiliary)"
+  >
+    <CloudOff size={11} strokeWidth={2} aria-hidden="true" />
+    {t('reader.lookupSavedOffline')}
+  </p>
+{/snippet}

@@ -44,6 +44,16 @@ export interface DefinitionResult {
    * cannot be trusted to reconstruct it.
    */
   attribution: string;
+  /**
+   * True on an empty result where a source could not be reached: the device
+   * is offline and this word is not saved yet. Not "no definition".
+   */
+  offline?: boolean;
+  /**
+   * Set by the reader, not the backend: answered while the app is offline, so
+   * it came from the saved lookups (cache hits never touch the network).
+   */
+  savedOffline?: boolean;
 }
 
 export interface DictionaryLookupPort {

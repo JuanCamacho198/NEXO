@@ -136,9 +136,19 @@ export interface TranslationPort {
  * source never resolved — there is no provenance for a side that does not exist.
  */
 export type TranslationOutcome =
-  | { status: 'ok'; text: string; source: string; target: string; sourceOrigin: SourceOrigin }
+  | {
+      status: 'ok';
+      text: string;
+      source: string;
+      target: string;
+      sourceOrigin: SourceOrigin;
+      /** Answered while the app is offline, so it came from the saved lookups. */
+      savedOffline?: boolean;
+    }
   | { status: 'no-result' }
   | { status: 'unavailable' }
+  /** The service could not be reached and this phrase is not saved yet. */
+  | { status: 'offline' }
   | {
       status: 'refused';
       reason: NoTranslationReason;

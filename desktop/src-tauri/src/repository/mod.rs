@@ -9,6 +9,7 @@ pub mod dictionary;
 pub mod files;
 pub mod highlights;
 pub mod library;
+pub mod lookup_cache;
 pub mod metrics;
 pub mod notifications;
 pub mod progress;
@@ -832,6 +833,9 @@ pub(crate) mod tests {
             .unwrap();
         connection
             .execute_batch(include_str!("../../migrations/0029_highlight_rect_json.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0030_lookup_cache_lru.sql"))
             .unwrap();
     }
 
