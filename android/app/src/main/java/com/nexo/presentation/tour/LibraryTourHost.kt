@@ -21,6 +21,7 @@ import com.nexo.data.repository.TourRepository
 import com.nexo.debug.SentryMetrics
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.ui.components.atoms.NexoDownloadOverlay
@@ -71,19 +72,35 @@ private fun sampleBook(
     isPublicDomain = true,
 )
 
-/** Reuses the catalog download path; returns the book to open, or null when it failed. */
+sealed interface SampleBookOutcome {
+    data class Opened(
+        val book: Book,
+    ) : SampleBookOutcome
+
+    /** The download could not reach the network. */
+    data object Offline : SampleBookOutcome
+
+    /** Anything else: an upstream error, an unreadable EPUB, an unresolved duplicate. */
+    data object Failed : SampleBookOutcome
+}
+
+internal fun sampleBookOutcome(state: DownloadImportState): SampleBookOutcome =
+    when (state) {
+        is DownloadImportState.Success -> SampleBookOutcome.Opened(state.book)
+        is DownloadImportState.Duplicate -> state.existing?.let(SampleBookOutcome::Opened) ?: SampleBookOutcome.Failed
+        is DownloadImportState.Failure ->
+            if (state.error == CatalogErrorCode.NETWORK_ERROR) SampleBookOutcome.Offline else SampleBookOutcome.Failed
+        else -> SampleBookOutcome.Failed
+    }
+
+/** Reuses the catalog download path. */
 class SampleBookLauncher(
     private val download: DownloadAndImportBookUseCase,
 ) {
     suspend fun import(
         userId: String,
         book: CatalogBook,
-    ): Book? =
-        when (val outcome = download(userId, book).last()) {
-            is DownloadImportState.Success -> outcome.book
-            is DownloadImportState.Duplicate -> outcome.existing
-            else -> null
-        }
+    ): SampleBookOutcome = sampleBookOutcome(download(userId, book).last())
 }
 
 /**
@@ -138,6 +155,7 @@ fun LibraryTourHost(
     }
 
     val offlineText = stringResource(R.string.tour_sample_book_offline)
+    val failedText = stringResource(R.string.tour_sample_book_failed)
     val language = LocalConfiguration.current.locales[0].language
     val sampleAction =
         userId?.let { owner ->
@@ -146,9 +164,13 @@ fun LibraryTourHost(
                 val book = sampleBookFor(language)
                 downloadingTitle = book.title
                 scope.launch {
-                    val opened = sampleBooks.import(owner, book)
+                    val outcome = sampleBooks.import(owner, book)
                     downloadingTitle = null
-                    if (opened != null) onOpenBook(opened) else Toast.makeText(context, offlineText, Toast.LENGTH_LONG).show()
+                    when (outcome) {
+                        is SampleBookOutcome.Opened -> onOpenBook(outcome.book)
+                        SampleBookOutcome.Offline -> Toast.makeText(context, offlineText, Toast.LENGTH_LONG).show()
+                        SampleBookOutcome.Failed -> Toast.makeText(context, failedText, Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }

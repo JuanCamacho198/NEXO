@@ -756,6 +756,7 @@
     <string name="tour_library_v1_2_body">Busca entre miles de clásicos de dominio público y añádelos a tu biblioteca.</string>
     <string name="tour_sample_book_cta">Probar con un libro gratis</string>
     <string name="tour_sample_book_offline">Necesitas conexión para descargar el libro de muestra.</string>
+    <string name="tour_sample_book_failed">No se pudo abrir el libro de muestra. Inténtalo más tarde.</string>
 
     <!-- Widget de racha en la pantalla de inicio -->
     <string name="widget_streak_label">Racha de lectura</string>

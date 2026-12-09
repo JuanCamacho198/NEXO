@@ -755,6 +755,7 @@
     <string name="tour_library_v1_2_body">Search thousands of public-domain classics and add them to your library.</string>
     <string name="tour_sample_book_cta">Try a free book</string>
     <string name="tour_sample_book_offline">You need a connection to download the sample book.</string>
+    <string name="tour_sample_book_failed">Couldn\'t open the sample book. Try again later.</string>
 
     <!-- Home-screen streak widget -->
     <string name="widget_streak_label">Reading streak</string>
