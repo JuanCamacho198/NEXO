@@ -40,6 +40,7 @@ interface StreakWidgetEntryPoint {
 }
 
 data class WidgetBook(
+    val id: String,
     val title: String,
     val progressPercent: Int,
     val cover: Bitmap?,
@@ -114,6 +115,7 @@ object StreakWidgetData {
                 .maxByOrNull { it.progressUpdatedAtEpochMillis ?: it.updatedAtEpochMillis }
                 ?: return null
         return WidgetBook(
+            id = book.id,
             title = book.title,
             progressPercent = book.progressPercentage.toInt().coerceIn(0, 100),
             cover = loadCover(context, book),

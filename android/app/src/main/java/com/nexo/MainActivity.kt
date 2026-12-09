@@ -69,6 +69,7 @@ import com.nexo.presentation.navigation.DeepLinkSchemes
 import com.nexo.presentation.navigation.InstallDeepLinkController
 import com.nexo.presentation.navigation.InstallDeepLinkParser
 import com.nexo.presentation.navigation.NexoNavHost
+import com.nexo.presentation.navigation.OpenBookRequests
 import com.nexo.presentation.notification.NotificationToastBus
 import com.nexo.presentation.notification.UpdatePromptRequests
 import com.nexo.presentation.screen.LaunchSplash
@@ -370,10 +371,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** An update notification's tap opens the update sheet once the UI is up. */
+    /**
+     * An update notification's tap opens the update sheet, a widget tap on a
+     * book opens that book, once the UI is up.
+     */
     private fun routeNotificationTap(intent: Intent?) {
         val source = intent?.getStringExtra(UpdatePromptRequests.EXTRA_NOTIFICATION_SOURCE)
         if (source == NotificationSource.UPDATE.name) UpdatePromptRequests.request()
+        OpenBookRequests.request(intent?.getStringExtra(OpenBookRequests.EXTRA_BOOK_ID))
     }
 
     /**

@@ -52,6 +52,7 @@ import com.nexo.data.update.UpdateDownloader
 import com.nexo.debug.DebugPrefs
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.notification.NotificationStore
 import com.nexo.domain.repository.CacheRepository
@@ -180,6 +181,12 @@ fun NexoNavHost(
     var selectedBookId by rememberSaveable { mutableStateOf("") }
     var selectedBookFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedBookFormat by rememberSaveable { mutableStateOf(BookFormat.EPUB.id) }
+    val openBookInReader: (Book) -> Unit = { book ->
+        selectedBookId = book.id
+        selectedBookFilePath = book.filePath
+        selectedBookFormat = book.format
+        navController.navigate(ReaderRoute(book.id, book.filePath, book.format)) { launchSingleTop = true }
+    }
 
     // One-shot deep-link target for the nested Settings NavHost (e.g. account).
     // Consumed on first composition so a later bottom-nav Settings tap doesn't
@@ -408,6 +415,19 @@ fun NexoNavHost(
         isCheckingSession = isCheckingSession,
         isAuthenticated = isAuthenticated,
     )
+
+    // A widget tap on a book opens it in the reader once the home graph is up;
+    // a book that no longer exists just leaves the app open.
+    val pendingWidgetBookId by OpenBookRequests.pending.collectAsStateWithLifecycle()
+    val homeGraphReady =
+        startDestination == NexoDestination.Home.route &&
+            navController.currentBackStackEntryAsState().value != null
+    LaunchedEffect(pendingWidgetBookId, homeGraphReady, activeUserId) {
+        val userId = activeUserId
+        if (pendingWidgetBookId == null || !homeGraphReady || userId == null) return@LaunchedEffect
+        val bookId = OpenBookRequests.consume() ?: return@LaunchedEffect
+        libraryRepository.getBookById(bookId, userId)?.let(openBookInReader)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (isCheckingSession || startDestination == null) {
@@ -700,12 +720,7 @@ fun NexoNavHost(
                     repository = tourRepository,
                     targets = tourTargets,
                     sampleBooks = remember { SampleBookLauncher(downloadAndImportBookUseCase) },
-                    onOpenBook = { book ->
-                        selectedBookId = book.id
-                        selectedBookFilePath = book.filePath
-                        selectedBookFormat = book.format
-                        navController.navigate(ReaderRoute(book.id, book.filePath, book.format)) { launchSingleTop = true }
-                    },
+                    onOpenBook = openBookInReader,
                 )
             }
         }

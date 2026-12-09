@@ -12,6 +12,9 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -42,6 +45,7 @@ import androidx.glance.unit.ColorProvider
 import androidx.work.ExistingWorkPolicy
 import com.nexo.MainActivity
 import com.nexo.R
+import com.nexo.presentation.navigation.OpenBookRequests
 
 class StreakWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = StreakWidget()
@@ -131,22 +135,24 @@ private fun MediumLayout(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = GlanceModifier.width(if (tall) 104.dp else 80.dp).fillMaxHeight(),
+            modifier = GlanceModifier.width(if (tall) 120.dp else 80.dp).fillMaxHeight(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Mascot(snapshot.state.mood, GlanceModifier.defaultWeight().fillMaxWidth())
-            Spacer(GlanceModifier.height(4.dp))
+            Spacer(GlanceModifier.height(if (tall) 2.dp else 4.dp))
             StreakBadge(snapshot.streakDays)
         }
-        Spacer(GlanceModifier.width(12.dp))
+        Spacer(GlanceModifier.width(if (tall) 8.dp else 12.dp))
+        // Weighted gaps share the spare height evenly instead of pooling it
+        // above the book row.
         Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
             Text(
                 text = headline(snapshot.state.message),
                 maxLines = if (tall) 2 else 1,
                 style = TextStyle(color = WidgetColors.text, fontSize = 15.sp, fontWeight = FontWeight.Bold),
             )
-            Spacer(GlanceModifier.height(6.dp))
+            Spacer(GlanceModifier.defaultWeight())
             GoalProgress(snapshot)
             Spacer(GlanceModifier.defaultWeight())
             BookRow(snapshot.book, tall)
@@ -206,7 +212,11 @@ private fun BookRow(
     tall: Boolean,
 ) {
     val context = LocalContext.current
-    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val open = book?.let { openBookAction(it.id) } ?: actionStartActivity<MainActivity>()
+    Row(
+        modifier = GlanceModifier.fillMaxWidth().clickable(open),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (book != null) {
             book.cover?.let { cover ->
                 Image(
@@ -240,7 +250,7 @@ private fun BookRow(
                 GlanceModifier
                     .background(ImageProvider(R.drawable.widget_streak_pill))
                     .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .clickable(actionStartActivity<MainActivity>()),
+                    .clickable(open),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -251,6 +261,10 @@ private fun BookRow(
         }
     }
 }
+
+private val BookIdKey = ActionParameters.Key<String>(OpenBookRequests.EXTRA_BOOK_ID)
+
+private fun openBookAction(bookId: String): Action = actionStartActivity<MainActivity>(actionParametersOf(BookIdKey to bookId))
 
 @Composable
 private fun headline(message: StreakMessage): String {
