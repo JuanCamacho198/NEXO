@@ -8,15 +8,24 @@
   let {
     t,
     onRetry,
+    onGoToLibrary,
   }: {
     t: Translate;
     onRetry: () => void;
+    onGoToLibrary?: () => void;
   } = $props();
 </script>
 
 <div role="alert" class="flex max-w-2xl flex-col items-start gap-3 {panelClass} p-5">
   <p class="m-0 text-sm text-(--color-text-muted)">{t('discover.offline')}</p>
-  <Button variant="secondary" size="sm" onclick={onRetry}>
-    {t('discover.retry')}
-  </Button>
+  <div class="flex flex-wrap items-center gap-2">
+    <Button variant="secondary" size="sm" onclick={onRetry}>
+      {t('discover.retry')}
+    </Button>
+    {#if onGoToLibrary}
+      <Button variant="ghost" size="sm" onclick={onGoToLibrary}>
+        {t('discover.goToLibrary')}
+      </Button>
+    {/if}
+  </div>
 </div>

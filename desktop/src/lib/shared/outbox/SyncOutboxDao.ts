@@ -9,6 +9,7 @@
  * Backed by specific Tauri commands (no generic SQL bridge).
  */
 import { invoke } from '$lib/shared/api/invokeWrapper';
+import { emitOutboxChanged } from './outboxEvents';
 
 export interface SyncOutboxRow {
   id: string;
@@ -39,12 +40,14 @@ export class SyncOutboxDao {
     payloadJson: string,
   ): Promise<string> {
     ensureValidJson(payloadJson);
-    return invoke<string>('addSyncOutboxItem', {
+    const id = await invoke<string>('addSyncOutboxItem', {
       entityType,
       entityId,
       operation,
       payloadJson,
     });
+    emitOutboxChanged();
+    return id;
   }
 
   /**
@@ -62,12 +65,14 @@ export class SyncOutboxDao {
     payloadJson: string,
   ): Promise<string> {
     ensureValidJson(payloadJson);
-    return invoke<string>('addCoalescedSyncOutboxItem', {
+    const id = await invoke<string>('addCoalescedSyncOutboxItem', {
       entityType,
       entityId,
       operation,
       payloadJson,
     });
+    emitOutboxChanged();
+    return id;
   }
 
   /** READING_PROGRESS coalesced by bookId — keep latest per (user, book). */
@@ -138,6 +143,7 @@ export class SyncOutboxDao {
    */
   async delete(id: string): Promise<void> {
     await invoke('deleteSyncOutboxItem', { id });
+    emitOutboxChanged();
   }
 
   /**

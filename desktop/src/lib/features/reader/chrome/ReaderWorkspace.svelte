@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { connectionStatus } from '$lib/stores/connectionStatus.svelte';
   import { tick, untrack } from 'svelte';
   import PdfViewer from '../viewer-pdf/PdfViewer.svelte';
   import EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
@@ -1031,6 +1032,7 @@
     {showTextSettings}
     {isFullscreen}
     visible={isFullscreen ? chrome.chromeVisible : true}
+    isOffline={connectionStatus.offline}
     {t}
     {onBackToHome}
     onToggleToc={toggleTocPanel}

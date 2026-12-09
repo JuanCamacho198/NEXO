@@ -36,7 +36,12 @@
     atDepthCap: boolean;
   };
 
-  let { t, onOpenBook }: { t: Translate; onOpenBook?: (book: ReaderBook) => void } = $props();
+  let {
+    t,
+    onOpenBook,
+    onGoToLibrary,
+  }: { t: Translate; onOpenBook?: (book: ReaderBook) => void; onGoToLibrary?: () => void } =
+    $props();
 
   /** Live source count for the hero pill (`En línea · N fuentes`). */
   let sourceCount = $state(0);
@@ -308,7 +313,7 @@
       {/if}
     </div>
   {:else if showOffline}
-    <DiscoverOfflineState {t} onRetry={retryRails} />
+    <DiscoverOfflineState {t} onRetry={retryRails} {onGoToLibrary} />
   {:else}
     <DiscoverSourceRow
       {t}

@@ -212,6 +212,7 @@
                 books={libraryState.books}
                 isImporting={bulkImportState.isImporting}
                 t={appState.t}
+                onOpenSyncStatus={() => navigationState.navigateToSync()}
                 onImportBook={() => bulkImportState.handleImportFile()}
                 onOpenBook={(book: Parameters<typeof appState.startReading>[0]) => {
                   void appState.startReading(book);
@@ -247,6 +248,7 @@
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
               <DiscoverScreen
                 t={appState.t}
+                onGoToLibrary={() => navigationState.navigateToLibrary()}
                 onOpenBook={(book) => void appState.startReading(book)}
               />
             </div>

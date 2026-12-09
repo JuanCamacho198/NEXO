@@ -10,6 +10,7 @@
   import ShelfGrid from './ShelfGrid.svelte';
   import ShelfList from './ShelfList.svelte';
   import ShelfDownloadsSection from './ShelfDownloadsSection.svelte';
+  import SyncStatusChip from './SyncStatusChip.svelte';
   import { useLibraryShelf } from '$lib/features/library/useLibraryShelf.svelte';
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
   import {
@@ -40,6 +41,7 @@
     onEdit?: (book: ShelfBook) => void;
     onRemoveBook?: (book: ShelfBook) => void;
     onDownloaded?: () => void;
+    onOpenSyncStatus?: () => void;
   };
 
   let {
@@ -56,6 +58,7 @@
     onEdit,
     onRemoveBook,
     onDownloaded,
+    onOpenSyncStatus,
   }: Props = $props();
 
   const shelf = useLibraryShelf(() => books);
@@ -138,7 +141,10 @@
         </span>
       </p>
     </div>
-    {@render importAction('h-11 px-5 text-sm', t('shelf.importBook'), 'library-import')}
+    <div class="flex items-center gap-3">
+      <SyncStatusChip {t} {onOpenSyncStatus} />
+      {@render importAction('h-11 px-5 text-sm', t('shelf.importBook'), 'library-import')}
+    </div>
   </header>
 
   <section class="rounded-(--radius-lg) border border-(--color-edge) bg-(--color-home-card) p-3">

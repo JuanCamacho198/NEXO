@@ -38,16 +38,7 @@
     if (downloadableCatalog.error || downloadableCatalog.books.some((b) => b.id === bookId)) return;
     onDownloaded?.();
   }
-
-  const offlineChipClass =
-    'inline-flex shrink-0 items-center gap-2 rounded-full border border-(--color-edge) bg-(--color-surface-subtle) px-3 py-1.5 text-xs font-medium text-(--color-text-muted)';
 </script>
-
-{#if downloadableCatalog.offline && downloadableCatalog.books.length === 0}
-  <div class="mt-6 flex" data-testid="shelf-downloads-offline">
-    <span role="status" class={offlineChipClass}>{t('discover.offlineLabel')}</span>
-  </div>
-{/if}
 
 {#if downloadableCatalog.loadError && downloadableCatalog.books.length === 0}
   <!--
@@ -102,9 +93,6 @@
           {downloadableCatalog.count}
         </span>
       </h2>
-      {#if downloadableCatalog.offline}
-        <span role="status" class={offlineChipClass}>{t('discover.offlineLabel')}</span>
-      {/if}
     </header>
 
     {#if downloadableCatalog.offline}
