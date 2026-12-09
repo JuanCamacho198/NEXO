@@ -181,6 +181,26 @@ describe('downloadableCatalog — loadAvailableFromDrive (REQ-01)', () => {
     expect(downloadableCatalog.loadError).toBeNull();
   });
 
+  it('an offline listing failure is a calm offline state, not an error banner', async () => {
+    mockGDriveList.mockRejectedValue(new Error('Drive token refresh failed: Failed to fetch'));
+
+    await loadAvailableFromDrive();
+
+    expect(downloadableCatalog.offline).toBe(true);
+    expect(downloadableCatalog.loadError).toBeNull();
+    expect(downloadableCatalog.error).toBeNull();
+  });
+
+  it('a successful listing clears the offline state', async () => {
+    mockGDriveList.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await loadAvailableFromDrive();
+    mockGDriveList.mockResolvedValue(['book-1.epub']);
+
+    await loadAvailableFromDrive();
+
+    expect(downloadableCatalog.offline).toBe(false);
+  });
+
   it('dedupes the same book arriving from two roots (and a collided twin name)', async () => {
     // Two `Nexo*` roots unioned: `shared.epub` appears in both, and the lost
     // side of a same-name upload race carries Drive's ` (1)` suffix.

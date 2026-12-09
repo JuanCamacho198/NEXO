@@ -28,6 +28,7 @@ import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { importRecoveredBook } from '$lib/shared/recovery/desktopRecoveryImport';
 import { extractEpubMetadataFromBytes } from '$lib/shared/services/epubImportMetadata';
 import { logger } from '$lib/shared/logger/Logger';
+import { isNetworkFailure } from '$lib/shared/services/networkFailure';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
@@ -67,6 +68,8 @@ let downloadErrorMsg: string | null = $state(null);
  * no books, while "not connected" is the ordinary state and must stay quiet.
  */
 let loadErrorMsg: string | null = $state(null);
+/** The last listing could not reach the network: a calm state, never an error banner. */
+let listingOffline: boolean = $state(false);
 
 /**
  * One-time "Connect Google Drive?" pre-prompt request (login-drive-separation).
@@ -164,11 +167,22 @@ async function loadFromCatalogOnly(): Promise<void> {
     downloadableBooks = listCatalogOnlyBooks(rows, new Set(localBooks.map((b) => b.id)));
     listedFromCatalog = true;
     loadErrorMsg = null;
+    listingOffline = false;
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Failed to load cloud books';
+    if (isNetworkFailure(e)) {
+      markListingOffline(message);
+      return;
+    }
     loadErrorMsg = message;
     logger.error('downloadableCatalog: catalog listing failed', { message }, 'sync');
   }
+}
+
+function markListingOffline(message: string): void {
+  listingOffline = true;
+  loadErrorMsg = null;
+  logger.warn('downloadableCatalog: listing skipped, offline', { message }, 'sync');
 }
 
 /** Continue the download that was waiting on the Drive offer, if any. */
@@ -264,6 +278,7 @@ export async function loadAvailableFromDrive(): Promise<void> {
       }
       downloadableBooks = available;
       loadErrorMsg = null;
+      listingOffline = false;
       // The contract's governing rule: a failure must be findable. This path
       // used to fail in absolute silence — the diagnosis below records every
       // count that decides the outcome, so "why is the shelf empty" is
@@ -283,8 +298,12 @@ export async function loadAvailableFromDrive(): Promise<void> {
         'sync',
       );
     } catch (e) {
-      reportAuthError(e);
       const message = e instanceof Error ? e.message : 'Failed to load books from Drive';
+      if (isNetworkFailure(e)) {
+        markListingOffline(message);
+        return;
+      }
+      reportAuthError(e);
       downloadErrorMsg = message;
       // A genuine listing failure, not the ordinary "not connected" state: this
       // is what the empty shelf renders so the reader is told WHY it is empty.
@@ -469,6 +488,10 @@ export const downloadableCatalog = {
   /** A listing failure only — what the empty shelf shows. Never the "not connected" copy. */
   get loadError(): string | null {
     return loadErrorMsg;
+  },
+  /** True when the last listing failed only because the network is unreachable. */
+  get offline(): boolean {
+    return listingOffline;
   },
   get drivePromptPending(): boolean {
     return drivePromptPending;

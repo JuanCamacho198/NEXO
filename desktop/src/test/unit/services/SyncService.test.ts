@@ -8,6 +8,10 @@ import {
   clearCatalogSyncStatus,
 } from '$lib/shared/stores/catalogSyncStatus.svelte';
 import { toastQueue } from '$lib/shared/stores/ToastQueue.svelte';
+import {
+  clearNotifications,
+  notificationCenter,
+} from '$lib/shared/stores/notificationCenter.svelte';
 import { OutboxDeferError } from '$lib/shared/outbox/OutboxDeferError';
 
 // ---- Mock control variables (set before each test) ----
@@ -310,6 +314,28 @@ describe('SyncService — auth gate', () => {
     await SyncService.syncMetadata();
 
     expect(mockReportAuthError).toHaveBeenCalledWith(authErr);
+  });
+
+  it('an offline Drive failure raises no sync-failure notification', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+    clearNotifications();
+    mockGDriveList.mockRejectedValue(new Error('Drive token refresh failed: Failed to fetch'));
+
+    await SyncService.syncMetadata();
+
+    const keys = notificationCenter.items.map((n) => n.i18nKey);
+    expect(keys).not.toContain('notifications.kind.syncFailure');
+  });
+
+  it('a non-network sync failure still raises the sync-failure notification', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+    clearNotifications();
+    mockGDriveList.mockRejectedValue(new Error('Drive token refresh failed: 500'));
+
+    await SyncService.syncMetadata();
+
+    const keys = notificationCenter.items.map((n) => n.i18nKey);
+    expect(keys).toContain('notifications.kind.syncFailure');
   });
 
   it('outbox handler defers rows without a live session (SR-1: kept queued, no request)', async () => {

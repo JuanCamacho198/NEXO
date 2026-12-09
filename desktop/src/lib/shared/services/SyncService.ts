@@ -38,6 +38,7 @@ import {
   recordCatalogSyncSuccess,
 } from '$lib/shared/stores/catalogSyncStatus.svelte';
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
+import { isNetworkFailure } from './networkFailure';
 import { SyncOutboxService, defaultSyncOutboxSessionGate } from '../outbox/SyncOutboxService';
 import { SyncOutboxDao } from '../outbox/SyncOutboxDao';
 import { OutboxDeferError } from '../outbox/OutboxDeferError';
@@ -716,6 +717,15 @@ export class SyncService {
         return undefined;
       })
       .catch((error: unknown) => {
+        if (isNetworkFailure(error)) {
+          // Offline is a state, not a failure: no toast and no tray entry per run.
+          logger.warn(
+            'Startup metadata sync skipped: offline',
+            { error: error instanceof Error ? error.message : String(error) },
+            'sync',
+          );
+          return;
+        }
         notify({
           source: 'sync',
           severity: 'error',
