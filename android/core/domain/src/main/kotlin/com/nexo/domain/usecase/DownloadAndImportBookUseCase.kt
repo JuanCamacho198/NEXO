@@ -37,9 +37,10 @@ sealed interface DownloadImportState {
         val book: Book,
     ) : DownloadImportState
 
-    /** The book already exists in the library; no download was performed. */
+    /** The book already exists in the library; [existing] is that book when it could be resolved. */
     data class Duplicate(
         val message: String,
+        val existing: Book? = null,
     ) : DownloadImportState
 
     /** [error] is the downloader's typed code, or `null` for import failures. */
@@ -90,7 +91,7 @@ class DownloadAndImportBookUseCase(
                     libraryRepository.findBookByTitleAndAuthor(book.title, book.authors.firstOrNull(), userId)
                 }
             if (existing != null) {
-                send(DownloadImportState.Duplicate(DUPLICATE_MESSAGE))
+                send(DownloadImportState.Duplicate(DUPLICATE_MESSAGE, existing))
                 return@channelFlow
             }
 
@@ -140,7 +141,11 @@ class DownloadAndImportBookUseCase(
                     },
                     onFailure = { error ->
                         if (error is DuplicateBookException) {
-                            send(DownloadImportState.Duplicate(DUPLICATE_MESSAGE))
+                            val owned = error.existingBookId?.let { id -> withContext(ioDispatcher) { libraryRepository.getBookById(id, userId) } }
+                            // Identical bytes at the path the owned book already points to: deleting
+                            // them in `finally` would leave that book without its file.
+                            if (owned?.filePath == finalFile.path) committed = true
+                            send(DownloadImportState.Duplicate(DUPLICATE_MESSAGE, owned))
                         } else {
                             send(DownloadImportState.Failure(null))
                         }

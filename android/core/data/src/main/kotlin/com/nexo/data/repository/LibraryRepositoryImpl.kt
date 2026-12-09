@@ -157,9 +157,8 @@ class LibraryRepositoryImpl(
             // Duplicate rule: identical bytes already imported are not imported
             // twice. Surfaced as DuplicateBookException so the caller can render a
             // neutral "already in library" outcome instead of a failure.
-            if (contentHash != null && bookDao.observeAllBooks(userId).first().any { it.contentHash == contentHash }) {
-                throw DuplicateBookException()
-            }
+            val existing = contentHash?.let { hash -> bookDao.observeAllBooks(userId).first().firstOrNull { it.contentHash == hash } }
+            if (existing != null) throw DuplicateBookException(existingBookId = existing.id)
             bookDao.upsert(book.toEntity(userId).copy(contentHash = contentHash))
             queueBookOutboxEntry(bookId, userId)
             book

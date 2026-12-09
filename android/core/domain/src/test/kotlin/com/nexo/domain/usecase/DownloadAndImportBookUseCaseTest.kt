@@ -5,6 +5,7 @@ import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
 import com.nexo.domain.model.CatalogFileSource
+import com.nexo.domain.model.DriveFilename
 import com.nexo.domain.model.DuplicateBookException
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.testutil.TEST_BUILTIN_GUTENDEX
@@ -208,6 +209,38 @@ class DownloadAndImportBookUseCaseTest {
 
             assertTrue(states.last() is DownloadImportState.Duplicate)
             assertTrue(states.none { it is DownloadImportState.Failure })
+        }
+
+    @Test
+    fun importTimeDuplicate_returnsOwnedBook_andKeepsTheFileItPointsTo() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val libraryFile = File(File(File(tempDir.parentFile, "books"), TEST_USER_ID), "${DriveFilename.canonicalStem(catalogBook().id)}.epub")
+            val owned = importedBook().copy(filePath = libraryFile.path)
+            val repo = mockk<LibraryRepository>()
+            coEvery { repo.findBookByTitleAndAuthor(any(), any(), any()) } returns null
+            coEvery { repo.getBookById("book-1", TEST_USER_ID) } returns owned
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+            coEvery { importUseCase.invoke(any(), any(), any()) } returns Result.failure(DuplicateBookException(existingBookId = "book-1"))
+
+            val states = useCase(FakeDownloader(), importUseCase, repo, tempDir, dispatcher)(TEST_USER_ID, catalogBook()).toList()
+
+            assertEquals(owned, (states.last() as DownloadImportState.Duplicate).existing)
+            assertTrue(libraryFile.exists())
+        }
+
+    @Test
+    fun duplicatePreCheck_returnsOwnedBook() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val repo = mockk<LibraryRepository>()
+            coEvery { repo.findBookByTitleAndAuthor(any(), any(), any()) } returns importedBook()
+            val tempDir = tempFolder.newFolder("catalog")
+
+            val states = useCase(FakeDownloader(), mockk(), repo, tempDir, dispatcher)(TEST_USER_ID, catalogBook()).toList()
+
+            assertEquals(importedBook(), (states.last() as DownloadImportState.Duplicate).existing)
         }
 
     @Test

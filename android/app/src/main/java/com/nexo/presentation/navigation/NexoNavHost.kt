@@ -699,7 +699,7 @@ fun NexoNavHost(
                     userId = activeUserId,
                     repository = tourRepository,
                     targets = tourTargets,
-                    sampleBooks = remember { SampleBookLauncher(downloadAndImportBookUseCase, libraryRepository) },
+                    sampleBooks = remember { SampleBookLauncher(downloadAndImportBookUseCase) },
                     onOpenBook = { book ->
                         selectedBookId = book.id
                         selectedBookFilePath = book.filePath

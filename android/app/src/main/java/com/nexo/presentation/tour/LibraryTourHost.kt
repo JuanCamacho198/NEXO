@@ -21,7 +21,6 @@ import com.nexo.data.repository.TourRepository
 import com.nexo.debug.SentryMetrics
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.CatalogBook
-import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.ui.components.atoms.NexoDownloadOverlay
@@ -75,7 +74,6 @@ private fun sampleBook(
 /** Reuses the catalog download path; returns the book to open, or null when it failed. */
 class SampleBookLauncher(
     private val download: DownloadAndImportBookUseCase,
-    private val library: LibraryRepository,
 ) {
     suspend fun import(
         userId: String,
@@ -83,7 +81,7 @@ class SampleBookLauncher(
     ): Book? =
         when (val outcome = download(userId, book).last()) {
             is DownloadImportState.Success -> outcome.book
-            is DownloadImportState.Duplicate -> library.findBookByTitleAndAuthor(book.title, book.authors.firstOrNull(), userId)
+            is DownloadImportState.Duplicate -> outcome.existing
             else -> null
         }
 }

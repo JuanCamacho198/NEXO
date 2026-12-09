@@ -8,4 +8,5 @@ package com.nexo.domain.model
  */
 class DuplicateBookException(
     message: String = "Book already in the library",
+    val existingBookId: String? = null,
 ) : Exception(message)
