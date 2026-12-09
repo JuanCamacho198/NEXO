@@ -951,6 +951,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'shelf.availableDevices': 'Disponibles desde otros dispositivos',
   'shelf.downloading': 'Descargando...',
   'shelf.download': 'Descargar',
+  'shelf.downloadNeedsConnection': 'Necesitas conexión para descargarlo',
   'shelf.downloadSuccess': 'Descarga completada',
   'shelf.fromDevice': 'Desde {{device}}',
   'shelf.unknownAuthor': 'Autor desconocido',

@@ -23,6 +23,12 @@
     void downloadableCatalog.loadAvailableFromDrive();
   });
 
+  $effect(() => {
+    const relist = (): void => void downloadableCatalog.loadAvailableFromDrive();
+    window.addEventListener('online', relist);
+    return () => window.removeEventListener('online', relist);
+  });
+
   async function handleDownload(bookId: string): Promise<void> {
     try {
       await downloadBook(bookId);
@@ -100,6 +106,12 @@
         <span role="status" class={offlineChipClass}>{t('discover.offlineLabel')}</span>
       {/if}
     </header>
+
+    {#if downloadableCatalog.offline}
+      <p class="-mt-1 mb-3 text-xs text-(--color-text-muted)">
+        {t('shelf.downloadNeedsConnection')}
+      </p>
+    {/if}
 
     {#if downloadableCatalog.error && !downloadErrorDismissed}
       <div
@@ -197,6 +209,10 @@
                   variant="accent"
                   size="sm"
                   class="rounded-xl whitespace-nowrap"
+                  disabled={downloadableCatalog.offline}
+                  title={downloadableCatalog.offline
+                    ? t('shelf.downloadNeedsConnection')
+                    : undefined}
                   onclick={() => handleDownload(row.id)}
                 >
                   {t('shelf.download')}

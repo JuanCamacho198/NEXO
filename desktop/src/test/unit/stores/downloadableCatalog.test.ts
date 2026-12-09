@@ -655,3 +655,85 @@ describe('downloadableCatalog — cloud books before Drive is connected', () => 
     expect(downloadableCatalog.error).toMatch(/not in your Google Drive/);
   });
 });
+
+describe('downloadableCatalog — cloud books stay listed offline', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthUserId.value = 'user-123';
+    clearDownloadableBooks();
+    downloadableCatalog.clearDownloadError();
+    localStorage.clear();
+    mockIsDriveAuthorized.mockResolvedValue(true);
+    mockCatalogFetchCatalog.mockResolvedValue([]);
+    mockListLibraryBooks.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    mockAuthUserId.value = null;
+    localStorage.clear();
+  });
+
+  it('a cold offline start returns the last listing, marked offline', async () => {
+    mockGDriveList.mockResolvedValue(['book-1.epub', 'book-2.pdf']);
+    await loadAvailableFromDrive();
+    clearDownloadableBooks();
+
+    mockGDriveList.mockRejectedValue(new Error('Drive token refresh failed: Failed to fetch'));
+    await loadAvailableFromDrive();
+
+    expect(downloadableCatalog.books.map((b) => b.id)).toEqual(['book-1', 'book-2']);
+    expect(downloadableCatalog.offline).toBe(true);
+    expect(downloadableCatalog.loadError).toBeNull();
+  });
+
+  it('drops cached books that are already in the local library', async () => {
+    mockGDriveList.mockResolvedValue(['book-1.epub', 'book-2.pdf']);
+    await loadAvailableFromDrive();
+    clearDownloadableBooks();
+    mockListLibraryBooks.mockResolvedValue([{ id: 'book-1' }]);
+
+    mockGDriveList.mockRejectedValue(new TypeError('Failed to fetch'));
+    await loadAvailableFromDrive();
+
+    expect(downloadableCatalog.books.map((b) => b.id)).toEqual(['book-2']);
+  });
+
+  it('keeps each account to its own cached listing', async () => {
+    mockGDriveList.mockResolvedValue(['book-1.epub']);
+    await loadAvailableFromDrive();
+    clearDownloadableBooks();
+
+    mockAuthUserId.value = 'user-other';
+    mockGDriveList.mockRejectedValue(new TypeError('Failed to fetch'));
+    await loadAvailableFromDrive();
+
+    expect(downloadableCatalog.books).toEqual([]);
+    expect(downloadableCatalog.offline).toBe(true);
+  });
+
+  it('caches the catalog-only listing too (Drive not connected)', async () => {
+    mockIsDriveAuthorized.mockResolvedValue(false);
+    mockCatalogFetchCatalog.mockResolvedValue([catalogRow('cloud-1')]);
+    await loadAvailableFromDrive();
+    clearDownloadableBooks();
+
+    mockCatalogFetchCatalog.mockRejectedValue(new TypeError('Failed to fetch'));
+    await loadAvailableFromDrive();
+
+    expect(downloadableCatalog.books.map((b) => b.id)).toEqual(['cloud-1']);
+    expect(downloadableCatalog.offline).toBe(true);
+  });
+
+  it('a real listing failure does not fall back to the cache', async () => {
+    mockGDriveList.mockResolvedValue(['book-1.epub']);
+    await loadAvailableFromDrive();
+    clearDownloadableBooks();
+
+    mockGDriveList.mockRejectedValue(new Error('GDrive List Failed: boom'));
+    await loadAvailableFromDrive();
+
+    expect(downloadableCatalog.books).toEqual([]);
+    expect(downloadableCatalog.offline).toBe(false);
+    expect(downloadableCatalog.loadError).toContain('boom');
+  });
+});

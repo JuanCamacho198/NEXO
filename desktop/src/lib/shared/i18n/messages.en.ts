@@ -1074,6 +1074,7 @@ export const messagesEn = {
   'shelf.availableDevices': 'Available from other devices',
   'shelf.downloading': 'Downloading...',
   'shelf.download': 'Download',
+  'shelf.downloadNeedsConnection': 'You need a connection to download it',
   'shelf.downloadSuccess': 'Downloaded successfully',
   'shelf.fromDevice': 'From {{device}}',
   'shelf.unknownAuthor': 'Unknown author',

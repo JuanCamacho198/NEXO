@@ -23,6 +23,7 @@ import {
 } from '$lib/shared/services/driveConnectPromptGate';
 import { parseCanonicalBookName } from '$lib/shared/protocol/DriveCatalogContract';
 import { listCatalogOnlyBooks } from './cloudCatalogListing';
+import { readCachedListing, saveCachedListing } from './downloadableCatalogCache';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { importRecoveredBook } from '$lib/shared/recovery/desktopRecoveryImport';
@@ -168,10 +169,11 @@ async function loadFromCatalogOnly(): Promise<void> {
     listedFromCatalog = true;
     loadErrorMsg = null;
     listingOffline = false;
+    saveCachedListing(userId, downloadableBooks);
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Failed to load cloud books';
     if (isNetworkFailure(e)) {
-      markListingOffline(message);
+      await markListingOffline(message);
       return;
     }
     loadErrorMsg = message;
@@ -179,10 +181,30 @@ async function loadFromCatalogOnly(): Promise<void> {
   }
 }
 
-function markListingOffline(message: string): void {
+/**
+ * Offline: keep what this session already listed, or fall back to the account's
+ * last successful listing so cloud books stay visible (download disabled).
+ */
+async function markListingOffline(message: string): Promise<void> {
   listingOffline = true;
   loadErrorMsg = null;
-  logger.warn('downloadableCatalog: listing skipped, offline', { message }, 'sync');
+  if (downloadableBooks.length === 0) {
+    const cached = readCachedListing(authState.userId);
+    if (cached && cached.length > 0) {
+      const localIds = await libraryPort
+        .listLibraryBooks()
+        .then((books) => new Set(books.map((b) => b.id)))
+        .catch(() => new Set<string>());
+      downloadableBooks = cached.filter((b) => !localIds.has(b.id));
+      // Names may be stale: the next online download re-lists Drive first.
+      listedFromCatalog = true;
+    }
+  }
+  logger.warn(
+    'downloadableCatalog: listing skipped, offline',
+    { message, shown: downloadableBooks.length },
+    'sync',
+  );
 }
 
 /** Continue the download that was waiting on the Drive offer, if any. */
@@ -279,6 +301,7 @@ export async function loadAvailableFromDrive(): Promise<void> {
       downloadableBooks = available;
       loadErrorMsg = null;
       listingOffline = false;
+      saveCachedListing(userId, available);
       // The contract's governing rule: a failure must be findable. This path
       // used to fail in absolute silence — the diagnosis below records every
       // count that decides the outcome, so "why is the shelf empty" is
@@ -300,7 +323,7 @@ export async function loadAvailableFromDrive(): Promise<void> {
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Failed to load books from Drive';
       if (isNetworkFailure(e)) {
-        markListingOffline(message);
+        await markListingOffline(message);
         return;
       }
       reportAuthError(e);
