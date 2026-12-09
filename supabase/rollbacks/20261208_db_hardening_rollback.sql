@@ -78,3 +78,6 @@ CREATE UNIQUE INDEX user_preferences_pkey ON public.user_preferences USING btree
 -- rls_auto_enable(): postgres=X/postgres service_role=X/postgres
 -- reading_progress had NO foreign key; public.prune_soft_deleted did not exist.
 -- highlights before: total 5648 kB, indexes 5448 kB, 190 rows.
+
+-- Unschedule daily prune (20261209133901_schedule_prune_soft_deleted):
+-- select cron.unschedule('prune-soft-deleted');
