@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -178,7 +179,9 @@ private fun SettingsScreenContent(
     val dictionaryViewModel = rememberDictionaryViewModel(dictionaryRepository, activeUser)
     val storageViewModel = rememberStorageViewModel(storageRepository, cacheRepository, libraryRepository, activeUser)
 
-    val start = initialRoute ?: NexoDestination.SettingsList.route
+    // Captured once: consuming the deep link nulls initialRoute, and a NavHost whose
+    // startDestination changes rebuilds its graph and drops back to the list.
+    val start = rememberSaveable { initialRoute ?: NexoDestination.SettingsList.route }
 
     // One-shot: consume the deep-link after the NavHost first composes so a
     // later bottom-nav Settings tap uses the default start route instead.
