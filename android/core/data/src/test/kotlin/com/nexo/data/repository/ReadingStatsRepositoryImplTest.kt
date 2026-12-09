@@ -424,6 +424,10 @@ class ReadingStatsRepositoryImplTest {
 
         override fun observePendingCount(userId: String): Flow<Int> = MutableStateFlow(items.count { it.userId == userId })
 
+        override fun observePendingDataChangeCount(userId: String): Flow<Int> = observePendingCount(userId)
+
+        override fun observePendingBookUploadCount(userId: String): Flow<Int> = MutableStateFlow(0)
+
         override suspend fun getByTypeAndEntityId(
             type: String,
             entityId: String,

@@ -561,6 +561,12 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
 
     override fun observePendingCount(userId: String): Flow<Int> = state.map { items.count { it.userId == userId } }
 
+    override fun observePendingDataChangeCount(userId: String): Flow<Int> = state.map { items.count { it.userId == userId && !it.isBookUpload() } }
+
+    override fun observePendingBookUploadCount(userId: String): Flow<Int> = state.map { items.count { it.userId == userId && it.isBookUpload() } }
+
+    private fun SyncOutboxEntity.isBookUpload() = entityType == "BOOK" && operation == "CREATE"
+
     override suspend fun getByTypeAndEntityId(
         type: String,
         entityId: String,

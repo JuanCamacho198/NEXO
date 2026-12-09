@@ -39,11 +39,13 @@ class SyncChipViewModelTest {
     private fun outboxRow(
         id: String,
         userId: String,
+        entityType: String = "HIGHLIGHT",
+        operation: String = "UPSERT",
     ) = SyncOutboxEntity(
         id = id,
-        entityType = "HIGHLIGHT",
+        entityType = entityType,
         entityId = id,
-        operation = "UPSERT",
+        operation = operation,
         payloadJson = "{}",
         createdAtEpochMillis = 0L,
         userId = userId,
@@ -72,6 +74,21 @@ class SyncChipViewModelTest {
             advanceUntilIdle()
 
             assertEquals(SyncChipState.OfflinePending(2), viewModel.chip.value)
+        }
+
+    @Test
+    fun bookFilesWaitingForDriveAreNotCountedAsChanges() =
+        runTest {
+            repeat(8) { outboxDao.insert(outboxRow("book$it", USER, entityType = "BOOK", operation = "CREATE")) }
+            outboxDao.insert(outboxRow("hl", USER))
+            activeUser.set(USER)
+            val viewModel = viewModel()
+
+            connectivity.setOnline(false)
+            advanceUntilIdle()
+
+            assertEquals(SyncChipState.OfflinePending(1), viewModel.chip.value)
+            assertEquals(9, outboxDao.items.size)
         }
 
     @Test

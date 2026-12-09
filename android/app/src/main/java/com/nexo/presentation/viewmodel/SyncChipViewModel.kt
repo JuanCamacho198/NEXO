@@ -37,7 +37,7 @@ class SyncChipViewModel
     ) : ViewModel() {
         private val pendingCount =
             activeUser.userId.flatMapLatest { userId ->
-                if (userId.isNullOrBlank()) flowOf(0) else outboxDao.observePendingCount(userId)
+                if (userId.isNullOrBlank()) flowOf(0) else outboxDao.observePendingDataChangeCount(userId)
             }
 
         val chip: StateFlow<SyncChipState?> =
