@@ -7,11 +7,8 @@
   import { resolveAccess, type CatalogBook } from '$lib/shared/services/catalog';
   import type { DiscoverDetailStatus, DiscoverDownloadState } from './DiscoverDomainState.svelte';
   import DiscoverAccessSection from './DiscoverAccessSection.svelte';
-  import {
-    discoverDescription,
-    discoverExternalLink,
-    discoverFormatLabels,
-  } from './discoverDetailFormat';
+  import BookSynopsis from '$lib/shared/ui/books/BookSynopsis.svelte';
+  import { discoverExternalLink, discoverFormatLabels } from './discoverDetailFormat';
   import { providerLabel } from './discoverProviderLabel';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -31,8 +28,7 @@
     onRetryDetail = () => {},
     inLibrary = false,
     onOpenBook = () => {},
-    measureOverflow = (element: HTMLElement): boolean =>
-      element.scrollHeight > element.clientHeight,
+    measureOverflow,
   }: {
     detail: CatalogBook | null;
     detailStatus: DiscoverDetailStatus;
@@ -50,16 +46,9 @@
     inLibrary?: boolean;
     /** Opens the library book in the reader (the in-library affordance). */
     onOpenBook?: () => void;
-    /**
-     * Overflow probe for the description clamp. Injectable because jsdom does
-     * not lay out (a real `scrollHeight`/`clientHeight` reading is always 0
-     * there), so tests can drive both directions deterministically.
-     */
+    /** Overflow probe forwarded to the synopsis clamp (jsdom does not lay out). */
     measureOverflow?: (element: HTMLElement) => boolean;
   } = $props();
-
-  /** Stable id linking the description region to its "show more" toggle. */
-  const DESCRIPTION_ID = 'discover-description';
 
   /** Modal facade (mirrors ShelfDetailModal): `bind:open` + reset-on-close. */
   // svelte-ignore state_referenced_locally
@@ -92,42 +81,6 @@
   const showCover = $derived(
     detail !== null && detail.coverUrl !== null && detail.coverUrl !== undefined && !coverFailed,
   );
-  const description = $derived(detail ? discoverDescription(detail) : undefined);
-
-  /** Rendered description paragraph; measured to decide whether to clamp. */
-  let descriptionEl = $state<HTMLParagraphElement | undefined>();
-  let descriptionExpanded = $state(false);
-  let descriptionOverflows = $state(false);
-
-  // A different book starts collapsed, and the collapsed paragraph is measured
-  // again from scratch.
-  $effect(() => {
-    void detail?.id;
-    descriptionExpanded = false;
-    descriptionOverflows = false;
-  });
-
-  // Measure only while collapsed: an expanded paragraph can never report
-  // overflow, so its last collapsed reading is kept on screen (the "show less"
-  // toggle stays available). Recomputed whenever the text or element changes.
-  //
-  // A single reading at mount is not enough: the dialog is still opening and
-  // laying out, so the paragraph measured 0×0 and the toggle never appeared
-  // under a visibly cut description. A ResizeObserver reads it again once it
-  // has its real size (and whenever the dialog resizes).
-  $effect(() => {
-    const element = descriptionEl;
-    void description;
-    if (!element || descriptionExpanded) return;
-    descriptionOverflows = measureOverflow(element);
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (!descriptionExpanded) descriptionOverflows = measureOverflow(element);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  });
-
   const formatLabels = $derived(detail?.formats ? discoverFormatLabels(detail.formats) : []);
   const externalLink = $derived(detail ? discoverExternalLink(detail) : null);
   const externalLabel = $derived(
@@ -337,35 +290,7 @@
         </div>
       </div>
 
-      {#if description !== undefined}
-        <div class="mt-6 border-t border-(--color-edge) pt-5">
-          <p
-            id={DESCRIPTION_ID}
-            bind:this={descriptionEl}
-            class="text-sm leading-relaxed text-(--color-secondary) {!descriptionExpanded &&
-            descriptionOverflows
-              ? 'mask-b-from-45%'
-              : ''}"
-            class:max-h-20={!descriptionExpanded}
-            class:overflow-hidden={!descriptionExpanded}
-          >
-            {description}
-          </p>
-          {#if descriptionOverflows}
-            <button
-              type="button"
-              class="mt-2 text-sm font-semibold text-(--color-brand-text) underline-offset-4 hover:underline"
-              aria-expanded={descriptionExpanded}
-              aria-controls={DESCRIPTION_ID}
-              onclick={() => (descriptionExpanded = !descriptionExpanded)}
-            >
-              {descriptionExpanded
-                ? t('discover.descriptionShowLess')
-                : t('discover.descriptionShowMore')}
-            </button>
-          {/if}
-        </div>
-      {/if}
+      <BookSynopsis text={detail.description} {t} id="discover-description" {measureOverflow} />
       {#if access !== null}
         <DiscoverAccessSection {access} {t} />
       {/if}
