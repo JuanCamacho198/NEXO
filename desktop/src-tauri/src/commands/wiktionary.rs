@@ -78,6 +78,20 @@ const DROP_WHOLE: &[&str] = &[
     "Labernia1866",
     "trad-arriba",
     "trad-abajo",
+    // en.wiktionary sense labels and editor markers: `{{lb|en|transitive}}`
+    // carries only the language code and a register, never the meaning.
+    "lb",
+    "lbl",
+    "label",
+    "tlb",
+    "senseid",
+    "defdate",
+    "rfdef",
+    "rfex",
+    "rfclarify",
+    "attention",
+    "topics",
+    "cln",
 ];
 
 /// Subsection headings inside an `en.wiktionary` language block that are never
@@ -182,9 +196,9 @@ pub fn extract_wikitext(page_json: &str) -> Option<String> {
 /// lines, or when the input is not wikitext. It never returns an error: "no
 /// definition" is a normal outcome that the reader renders as such and the
 /// cascade uses to fall through.
-pub fn definitions(wikitext: &str, word_lang: &str, wiki_lang: &str) -> Vec<Definition> {
+pub fn definitions(wikitext: &str, word_lang: &str, _wiki_lang: &str) -> Vec<Definition> {
     if has_lengua_headings(wikitext) {
-        definitions_es(wikitext, word_lang, wiki_lang)
+        definitions_es(wikitext, word_lang)
     } else {
         definitions_en(wikitext, word_lang)
     }
@@ -203,7 +217,7 @@ fn has_lengua_headings(wikitext: &str) -> bool {
 
 /// The `es.wiktionary` shape: `== {{lengua|XX}} ==` blocks, `;N:` senses, POS
 /// in the `=== {{sustantivo}} ===` heading.
-fn definitions_es(wikitext: &str, word_lang: &str, wiki_lang: &str) -> Vec<Definition> {
+fn definitions_es(wikitext: &str, word_lang: &str) -> Vec<Definition> {
     let Some(block) = language_block(wikitext, word_lang) else {
         return Vec::new();
     };
@@ -233,7 +247,7 @@ fn definitions_es(wikitext: &str, word_lang: &str, wiki_lang: &str) -> Vec<Defin
         let Some(raw) = sense_line(trimmed) else {
             continue;
         };
-        let text = clean(raw, wiki_lang);
+        let text = clean(raw, word_lang);
         if text.is_empty() {
             continue;
         }
@@ -250,8 +264,8 @@ fn definitions_es(wikitext: &str, word_lang: &str, wiki_lang: &str) -> Vec<Defin
 /// of the parent sense (the cascade shows the gloss, not the tree), and `#*`
 /// quotations / `#:` examples are evidence, not meaning — a parser that took
 /// them would return a Coleridge quotation as the definition of
-/// `juxtaposition`. The label template `{{lb|en|grammar}}` is dropped by the
-/// existing closed-list rules, leaving the prose.
+/// `juxtaposition`. Label templates (`{{lb|en|grammar}}`) are in `DROP_WHOLE`,
+/// and form-of templates skip their leading language code (see `prose_arg`).
 ///
 /// `word_lang` selects the `==English==` / `==French==` block on the same page
 /// exactly as the es cutter selects `{{lengua|}}`.
@@ -530,15 +544,15 @@ fn sense_line(line: &str) -> Option<&str> {
 }
 
 /// Resolve the closed template list on a sense line, then strip wiki markup.
-fn clean(text: &str, wiki_lang: &str) -> String {
-    let resolved = resolve_templates(text, wiki_lang);
+fn clean(text: &str, word_lang: &str) -> String {
+    let resolved = resolve_templates(text, word_lang);
     clean_inline(&resolved).trim().trim_end_matches('.').trim().to_string()
 }
 
 /// Walk the string, keeping or dropping each `{{...}}` per the two lists.
-/// Unknown templates keep their first positional argument, which is the least
+/// Unknown templates keep their first prose argument, which is the least
 /// destructive choice for output the user will read.
-fn resolve_templates(text: &str, wiki_lang: &str) -> String {
+fn resolve_templates(text: &str, word_lang: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
 
@@ -556,10 +570,10 @@ fn resolve_templates(text: &str, wiki_lang: &str) -> String {
                     } else if name == "lengua" {
                         // never a definition, drop
                     } else {
-                        // `plm` and unknown templates alike: keep first arg.
-                        // Reduces to empty when there is no positional arg,
-                        // which is the measured `{{plm}}.` case on `casa`(it).
-                        out.push_str(first_arg(inner));
+                        // `plm` and unknown templates alike: keep the first
+                        // prose arg. Reduces to empty when there is no
+                        // positional arg, the measured `{{plm}}.` case on `casa`(it).
+                        out.push_str(&prose_arg(inner, &name, word_lang));
                     }
                     i = end + 2;
                     continue;
@@ -576,7 +590,6 @@ fn resolve_templates(text: &str, wiki_lang: &str) -> String {
         i += ch.len_utf8();
     }
 
-    let _ = wiki_lang;
     out
 }
 
@@ -609,9 +622,29 @@ fn template_name(inner: &str) -> String {
     first.split('=').next().unwrap_or("").trim().to_lowercase()
 }
 
-/// First positional argument of a template body, or the empty string.
-fn first_arg(inner: &str) -> &str {
-    inner.split('|').nth(1).unwrap_or("").trim()
+/// The argument a reader should see, or the empty string.
+///
+/// en.wiktionary templates open with the word's language code
+/// (`{{plural of|en|house}}`), and keeping that first argument printed "en" in
+/// front of the definition. The code is skipped when prose follows it, named
+/// `key=value` arguments never count, and a form-of template keeps its name so
+/// `{{plural of|en|house}}` still reads "plural of house".
+fn prose_arg(inner: &str, name: &str, word_lang: &str) -> String {
+    let positional: Vec<&str> =
+        inner.split('|').skip(1).map(str::trim).filter(|arg| !is_named_arg(arg)).collect();
+    let skips_code = positional.len() > 1 && positional[0].eq_ignore_ascii_case(word_lang);
+    let arg = if skips_code { positional[1] } else { positional.first().copied().unwrap_or("") };
+    if skips_code && name.ends_with(" of") && !arg.is_empty() {
+        format!("{name} {arg}")
+    } else {
+        arg.to_string()
+    }
+}
+
+fn is_named_arg(arg: &str) -> bool {
+    arg.split_once('=').is_some_and(|(key, _)| {
+        !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    })
 }
 
 /// `{{lengua|en}}` → `en` (the joined args after the name), or `None`.
@@ -912,5 +945,40 @@ mod wiktionary_tests {
         assert!(es
             .iter()
             .any(|d| d.text.contains("edificación") || d.text.contains("edificacion")));
+    }
+
+    /// Sense lines opening with a language-code template must not print the code.
+    #[test]
+    fn en_sense_templates_do_not_leak_the_language_code() {
+        let wikitext = "==English==\n\
+                        ===Verb===\n\
+                        # {{lb|en|transitive}} To [[place]] side by side.\n\
+                        # {{plural of|en|house}}\n\
+                        # {{senseid|en|Q1}} {{gloss|of a building}} A home.\n\
+                        # {{alternative form of|en|colour|nocap=1}}\n";
+
+        let texts: Vec<String> =
+            definitions(wikitext, "en", "en").into_iter().map(|d| d.text).collect();
+
+        assert_eq!(
+            texts,
+            vec![
+                "To place side by side",
+                "plural of house",
+                "of a building A home",
+                "alternative form of colour",
+            ]
+        );
+    }
+
+    #[test]
+    fn en_juxtaposition_has_no_language_code_prefix() {
+        let wt = extract_wikitext(EN_JUXTAPOSITION).unwrap();
+        let defs = definitions(&wt, "en", "en");
+
+        assert!(!defs.is_empty());
+        for d in &defs {
+            assert!(!d.text.starts_with("en "), "leaked code in {:?}", d.text);
+        }
     }
 }
