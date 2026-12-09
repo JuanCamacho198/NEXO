@@ -1,7 +1,7 @@
 package com.nexo.presentation.screen
 
 import androidx.annotation.RawRes
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,21 +85,26 @@ fun LaunchSplash(
     }
 
     val visible = !shouldDismissSplash(animationDone, isAppReady)
-    val alpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(SPLASH_FADE_OUT_MS),
-        label = "launchSplashAlpha",
-        finishedListener = { if (it == 0f) onFinished() },
-    )
+    val alpha = remember { Animatable(1f) }
+    val currentOnFinished by rememberUpdatedState(onFinished)
+    LaunchedEffect(visible) {
+        if (visible) {
+            alpha.snapTo(1f)
+        } else {
+            alpha.animateTo(0f, tween(SPLASH_FADE_OUT_MS))
+            currentOnFinished()
+        }
+    }
 
     val appName = stringResource(R.string.app_name)
     Box(
         modifier =
             modifier
                 .fillMaxSize()
-                .graphicsLayer { this.alpha = alpha }
+                .graphicsLayer { this.alpha = alpha.value }
                 .background(colorResource(R.color.splash_background))
                 .clickable(
+                    enabled = visible,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                 ) { skipped = true }
