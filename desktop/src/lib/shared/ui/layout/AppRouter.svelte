@@ -17,6 +17,8 @@
     routeShowsShell,
   } from '$lib/shared/ui/layout/routeLayout';
   import { titlebarState } from '$lib/stores/titlebarState.svelte';
+  import { connectionStatus } from '$lib/stores/connectionStatus.svelte';
+  import { SyncService } from '$lib/shared/services/SyncService';
   import { fly } from 'svelte/transition';
 
   import { ContinueReadingSection, AppSidebar } from '$lib/shared/ui';
@@ -46,6 +48,9 @@
   $effect(() => {
     if (navigationState.route !== 'reader') appState.endReadingSession();
   });
+  $effect(() =>
+    connectionStatus.start(() => void SyncService.flushThenCatchUp().catch(() => undefined)),
+  );
   $effect(() => {
     const onVisibility = (): void => {
       if (document.visibilityState === 'hidden') appState.endReadingSession();

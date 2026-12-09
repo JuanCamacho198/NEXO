@@ -72,6 +72,7 @@
     "src/test/unit/components/useHighlights.test.ts",
     "src/test/unit/components/useImmersiveChrome.test.ts",
     "src/test/unit/components/useReaderZoom.test.ts",
+    "src/test/unit/connectionMonitor.test.svelte.ts",
     "src/test/unit/debug/debugIpcStatsGating.test.ts",
     "src/test/unit/debug/debugPanelMountGating.test.ts",
     "src/test/unit/dev/browserTauriShim.test.ts",

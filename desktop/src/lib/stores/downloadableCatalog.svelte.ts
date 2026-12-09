@@ -142,6 +142,11 @@ export function clearLoadError(): void {
   loadErrorMsg = null;
 }
 
+/** The backend answered again: stop showing the listing as offline. */
+export function clearOffline(): void {
+  listingOffline = false;
+}
+
 // ─── Drive Listing (REQ-01) ───────────────────────────────────────────
 
 /** Module-level in-flight guard: concurrent mounts/refreshes share one listing. */
@@ -527,6 +532,7 @@ export const downloadableCatalog = {
   setDownloadError,
   clearDownloadError,
   clearLoadError,
+  clearOffline,
   isDrivePromptPending,
   clearDrivePrompt,
   declineDrivePrompt,
