@@ -509,6 +509,8 @@ dependencies {
     // above; both must run on assemble.
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.hilt.work)
+    // Home-screen streak widget.
+    implementation(libs.androidx.glance.appwidget)
     ksp(libs.androidx.hilt.compiler)
     androidTestImplementation(libs.room.testing)
     // Shared Android-free test fixtures (MainDispatcherRule, account fixtures).

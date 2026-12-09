@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Brand flame gradient for the widget's streak badge and call to action. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="999dp" />
+    <gradient
+        android:angle="0"
+        android:centerColor="#F7781A"
+        android:endColor="#FF2D0F"
+        android:startColor="#FFA620"
+        android:type="linear" />
+</shape>

@@ -100,6 +100,9 @@ class NexoApplication :
     @Inject
     lateinit var bookDao: BookDao
 
+    @Inject
+    lateinit var appForegroundSignal: com.nexo.domain.notification.AppForegroundSignal
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
@@ -251,6 +254,9 @@ class NexoApplication :
                 )
             }
         }
+
+        com.nexo.presentation.widget.StreakWidgetRefresh
+            .install(this, supabaseWarmupScope, appForegroundSignal)
     }
 
     override fun newImageLoader(context: Context): ImageLoader = CoilModule.imageLoader(context)

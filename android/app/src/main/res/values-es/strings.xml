@@ -745,4 +745,26 @@
     <string name="notifications_reminder_daily">Lee %1$s min hoy para cumplir tu meta de lectura.</string>
     <string name="notifications_reminder_streak">Tu racha de %1$s días termina a medianoche. Lee %2$s min para mantenerla.</string>
     <string name="notifications_update_available">NEXO %1$s está disponible. Toca para ver las novedades.</string>
+
+    <!-- Widget de racha en la pantalla de inicio -->
+    <string name="widget_streak_label">Racha de lectura</string>
+    <string name="widget_streak_description">Tu racha, la meta de hoy y el libro que estás leyendo.</string>
+    <string name="widget_streak_mascot_description">Mascota de NEXO</string>
+    <string name="widget_streak_badge">🔥 %1$d</string>
+    <plurals name="widget_streak_kept">
+        <item quantity="one">¡Racha de %1$d día! 🔥</item>
+        <item quantity="many">¡Racha de %1$d días! 🔥</item>
+        <item quantity="other">¡Racha de %1$d días! 🔥</item>
+    </plurals>
+    <plurals name="widget_streak_minutes_left">
+        <item quantity="one">Te falta %1$d min hoy</item>
+        <item quantity="many">Te faltan %1$d min hoy</item>
+        <item quantity="other">Te faltan %1$d min hoy</item>
+    </plurals>
+    <string name="widget_streak_at_risk">¡Tu racha está en peligro!</string>
+    <string name="widget_streak_start">Empieza tu racha hoy</string>
+    <string name="widget_streak_today_progress">%1$d / %2$d min hoy</string>
+    <string name="widget_streak_book_progress">%1$d %%</string>
+    <string name="widget_streak_continue">Seguir leyendo</string>
+    <string name="widget_streak_open">Abrir NEXO</string>
 </resources>

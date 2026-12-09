@@ -73,6 +73,9 @@ hiltNavigationCompose = "1.2.0"
 # the existing 1.8.1 pin wins with zero transitive drift (Room 2.8.4 also wins
 # over its 2.6.1 floor). No periodic worker is used — see OutboxDrainScheduler.
 work = "2.10.5"
+# Jetpack Glance (home-screen streak widget). Its floors (work 2.7.1, compose
+# runtime 1.7.8) sit below this module's pins, so nothing is upgraded.
+glance = "1.2.0"
 # androidx.hilt extensions (hilt-work + its KSP hilt-compiler). Pinned to 1.3.0,
 # NOT the latest 1.4.0: 1.4.0 depends on hilt-android 2.59 (this module is on
 # 2.57.1 — Hilt >= 2.59 requires AGP 9), while 1.3.0 depends on hilt-android
@@ -136,6 +139,7 @@ androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchm
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 # WorkManager — scheduler-only (one-shot unique drain work on write + app start).
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
+androidx-glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
 
 # compose group
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
