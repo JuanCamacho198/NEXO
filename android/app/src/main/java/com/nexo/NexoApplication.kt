@@ -103,6 +103,12 @@ class NexoApplication :
     @Inject
     lateinit var appForegroundSignal: com.nexo.domain.notification.AppForegroundSignal
 
+    @Inject
+    lateinit var appDatabase: com.nexo.data.local.AppDatabase
+
+    @Inject
+    lateinit var activeUserProvider: com.nexo.domain.session.ActiveUserProvider
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
 
@@ -257,6 +263,10 @@ class NexoApplication :
 
         com.nexo.presentation.widget.StreakWidgetRefresh
             .install(this, supabaseWarmupScope, appForegroundSignal)
+
+        com.nexo.data.local
+            .OrphanBookAdoption(appDatabase.orphanBookDao(), activeUserProvider)
+            .install(supabaseWarmupScope)
     }
 
     override fun newImageLoader(context: Context): ImageLoader = CoilModule.imageLoader(context)

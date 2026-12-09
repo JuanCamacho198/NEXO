@@ -11,6 +11,7 @@ import com.nexo.data.local.dao.DictionaryWordDao
 import com.nexo.data.local.dao.DiscoverCacheDao
 import com.nexo.data.local.dao.HighlightDao
 import com.nexo.data.local.dao.NotificationDao
+import com.nexo.data.local.dao.OrphanBookDao
 import com.nexo.data.local.dao.ReadingProgressDao
 import com.nexo.data.local.dao.ReadingSessionDao
 import com.nexo.data.local.dao.ReadingStatsDao
@@ -84,4 +85,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun definitionCacheDao(): DefinitionCacheDao
 
     abstract fun retentionDao(): RetentionDao
+
+    abstract fun orphanBookDao(): OrphanBookDao
 }
