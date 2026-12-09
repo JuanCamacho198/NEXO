@@ -245,7 +245,7 @@ fun NexoNavHost(
             streak = homeUiState.streak,
             onOpenAccount = {
                 settingsInitialRoute = NexoDestination.SettingsAccount.route
-                navController.navigate(NexoDestination.Settings.route) { launchSingleTop = true }
+                navController.navigateToSettingsTab(homeRoute = NexoDestination.Home.route)
             },
             onOpenStreak = { showStreakSheet = true },
         )
@@ -617,9 +617,7 @@ fun NexoNavHost(
                                 authSession = authState.currentSession,
                                 onOpenAccount = {
                                     settingsInitialRoute = NexoDestination.SettingsAccount.route
-                                    navController.navigate(NexoDestination.Settings.route) {
-                                        launchSingleTop = true
-                                    }
+                                    navController.navigateToSettingsTab(homeRoute = NexoDestination.Home.route)
                                 },
                             )
                         }
@@ -644,7 +642,7 @@ fun NexoNavHost(
                             dictionaryRepository = dictionaryRepository,
                             driveAuthHelper = driveAuthHelper,
                             currentSession = authState.currentSession,
-                            settingsInitialRoute = settingsInitialRoute,
+                            settingsInitialRoute = { settingsInitialRoute },
                             onSettingsInitialRouteConsumed = { settingsInitialRoute = null },
                             appThemeMode = appThemeMode,
                             onAppThemeModeChanged = onAppThemeModeChanged,

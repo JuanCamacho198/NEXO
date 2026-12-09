@@ -13,6 +13,7 @@ import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.feature.library.LibraryScreen
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.navigation.importMimeTypes
+import com.nexo.presentation.navigation.navigateToSettingsTab
 import com.nexo.presentation.navigation.rememberImportLauncher
 import com.nexo.presentation.navigation.rememberSyncChipViewModel
 import com.nexo.presentation.viewmodel.LibraryViewModel
@@ -60,7 +61,7 @@ fun NavGraphBuilder.libraryGraph(
             syncChip = syncChip,
             onSyncChipClick = {
                 onSettingsInitialRoute(NexoDestination.SettingsSync.route)
-                navController.navigate(NexoDestination.Settings.route) { launchSingleTop = true }
+                navController.navigateToSettingsTab(homeRoute = NexoDestination.Home.route)
             },
         )
     }

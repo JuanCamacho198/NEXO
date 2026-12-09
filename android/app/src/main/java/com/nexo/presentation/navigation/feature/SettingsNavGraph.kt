@@ -50,6 +50,9 @@ import com.nexo.presentation.viewmodel.UpdateViewModel
  * Feature NavGraph for Settings + LogViewer.
  *
  * Threads currentSession, settingsInitialRoute, appThemeMode verbatim.
+ * [settingsInitialRoute] is a provider, not a value: NavHost builds this graph
+ * once, so a plain String would freeze at whatever it was then (null) and every
+ * later deep link (sync chip, account) would open the Settings root.
  * Builders receive host VMs, never call viewModel() inside composable.
  * Preserves all route strings, popUpTo inclusive, and theme callbacks.
  */
@@ -73,7 +76,7 @@ fun NavGraphBuilder.settingsGraph(
     dictionaryRepository: DictionaryRepository,
     driveAuthHelper: GoogleDriveAuthHelper,
     currentSession: AuthSession?,
-    settingsInitialRoute: String?,
+    settingsInitialRoute: () -> String?,
     onSettingsInitialRouteConsumed: () -> Unit,
     appThemeMode: ThemeMode,
     onAppThemeModeChanged: (ThemeMode) -> Unit,
@@ -90,7 +93,7 @@ fun NavGraphBuilder.settingsGraph(
         SettingsScreen(
             contentPadding = contentPadding,
             authSession = currentSession,
-            initialRoute = settingsInitialRoute,
+            initialRoute = settingsInitialRoute(),
             onInitialRouteConsumed = onSettingsInitialRouteConsumed,
             appThemeMode = appThemeMode,
             onAppThemeModeChanged = onAppThemeModeChanged,
