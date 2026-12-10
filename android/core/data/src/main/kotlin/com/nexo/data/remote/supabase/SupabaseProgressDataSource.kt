@@ -450,7 +450,54 @@ class SupabaseProgressDataSource {
                 fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso) {
                     KeysetCursor(it.updatedAt, it.id)
                 },
+            userBooks =
+                fetchRowsChangedSince<UserBookStateRow>("user_books", userId, sinceIso) {
+                    KeysetCursor(it.updatedAt, it.id)
+                },
         )
+
+    /**
+     * One field of one book, last-write-wins on its own stamp: the update only matches a
+     * row whose stamp is null or older, so a stale push never replaces a newer value from
+     * another device. Throws when the book is not in the catalog yet.
+     */
+    suspend fun pushBookState(
+        userId: String,
+        push: UserBookStatePush,
+    ) {
+        val stampColumn = push.field.stampColumn
+        val updated =
+            postgrest["user_books"]
+                .update(
+                    userBookStatePatch(
+                        push,
+                        java.time.Instant
+                            .now()
+                            .toString(),
+                    ),
+                ) {
+                    select(Columns.list("id"))
+                    filter {
+                        eq("user_id", userId)
+                        eq("id", push.bookId)
+                        or {
+                            exact(stampColumn, null)
+                            lt(stampColumn, push.updatedAt)
+                        }
+                    }
+                }.data
+        if (updated.trim() != "[]") return
+        val existing =
+            postgrest["user_books"]
+                .select(Columns.list("id")) {
+                    filter {
+                        eq("user_id", userId)
+                        eq("id", push.bookId)
+                    }
+                    limit(1)
+                }.data
+        check(existing.trim() != "[]") { "Book ${push.bookId} is not in the catalog yet" }
+    }
 
     private suspend inline fun <reified T : Any> fetchRowsChangedSince(
         table: String,
@@ -620,6 +667,7 @@ data class SupabaseChangesSince(
     val bookmarks: List<BookmarkRow>,
     val highlights: List<HighlightRow>,
     val sessions: List<ReadingSessionRow>,
+    val userBooks: List<UserBookStateRow> = emptyList(),
 )
 
 /** A `reading_sessions` row reduced to id, reading day and minutes. */

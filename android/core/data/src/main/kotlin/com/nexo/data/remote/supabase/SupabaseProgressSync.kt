@@ -231,6 +231,7 @@ class SupabaseProgressSync(
             changes.bookmarks.forEach { applyRemoteBookmark(it) }
             changes.highlights.forEach { applyRemoteHighlight(it) }
             changes.sessions.forEach { applyRemoteSession(it) }
+            changes.userBooks.forEach { applyRemoteUserBookState(it, userId) }
             catchUpCursor.set(userId, startedAt)
             true
         } catch (e: CancellationException) {
@@ -402,6 +403,7 @@ class SupabaseProgressSync(
                 SyncEntityType.BOOKMARK.name -> processBookmarkItem(item, authSession.userId)
                 SyncEntityType.HIGHLIGHT.name -> processHighlightItem(item, authSession.userId)
                 SyncEntityType.READING_SESSION.name -> processSessionItem(item, authSession.userId)
+                SyncEntityType.BOOK_STATE.name -> processBookStateItem(item, authSession.userId)
             }
         }
 
@@ -419,6 +421,53 @@ class SupabaseProgressSync(
                 ),
             )
         }
+    }
+
+    private suspend fun processBookStateItem(
+        item: com.nexo.data.local.entity.SyncOutboxEntity,
+        userId: String,
+    ) {
+        if (!hasLiveSession()) return
+        val push =
+            runCatching {
+                val json = org.json.JSONObject(item.payloadJson)
+                UserBookStatePush(
+                    bookId = json.getString("bookId"),
+                    field = requireNotNull(UserBookStateField.fromWire(json.getString("field"))),
+                    value = if (json.isNull("value")) null else json.get("value"),
+                    updatedAt = json.getString("updatedAt"),
+                )
+            }.getOrNull()
+        if (push == null) {
+            commitOutbox(item) { ApplyOutcome.Ok }
+            return
+        }
+        val localBook = bookDao.getBookById(push.bookId, userId)
+        if (localBook == null) {
+            commitOutbox(item) { ApplyOutcome.Ok }
+            return
+        }
+        // Same rule as the catalog push: a book with no cloud file has no catalog row to update yet.
+        if (localBook.remotePath.isNullOrBlank()) return
+        commitOutbox(item) {
+            try {
+                dataSource.pushBookState(userId, push)
+                ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ApplyOutcome.Retryable(e)
+            }
+        }
+    }
+
+    internal suspend fun applyRemoteUserBookState(
+        row: UserBookStateRow,
+        userId: String,
+    ) {
+        val local = bookDao.getBookById(row.id, userId) ?: return
+        val merged = local.mergeRemoteUserState(row)
+        if (merged != local) bookDao.upsert(merged)
     }
 
     private suspend fun processProgressItem(
