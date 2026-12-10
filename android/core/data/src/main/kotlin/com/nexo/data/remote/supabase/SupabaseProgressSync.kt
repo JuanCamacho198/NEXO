@@ -71,6 +71,7 @@ class SupabaseProgressSync(
     outboxCommit: OutboxCommit? = null,
     private val catchUpCursor: CatchUpCursorStore = InMemoryCatchUpCursorStore(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val collectionSync: CollectionSync? = null,
 ) {
     private val outboxCommit: OutboxCommit = outboxCommit ?: OutboxCommit(outboxDao)
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -232,6 +233,7 @@ class SupabaseProgressSync(
             changes.highlights.forEach { applyRemoteHighlight(it) }
             changes.sessions.forEach { applyRemoteSession(it) }
             changes.userBooks.forEach { applyRemoteUserBookState(it, userId) }
+            outboxCommit.retryOnceIfSessionRejected { collectionSync?.pull(userId, sinceIso) }
             catchUpCursor.set(userId, startedAt)
             true
         } catch (e: CancellationException) {
@@ -404,6 +406,7 @@ class SupabaseProgressSync(
                 SyncEntityType.HIGHLIGHT.name -> processHighlightItem(item, authSession.userId)
                 SyncEntityType.READING_SESSION.name -> processSessionItem(item, authSession.userId)
                 SyncEntityType.BOOK_STATE.name -> processBookStateItem(item, authSession.userId)
+                SyncEntityType.COLLECTION.name, SyncEntityType.COLLECTION_BOOK.name -> processCollectionItem(item, authSession.userId)
             }
         }
 
@@ -452,6 +455,28 @@ class SupabaseProgressSync(
         commitOutbox(item) {
             try {
                 dataSource.pushBookState(userId, push)
+                ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ApplyOutcome.Retryable(e)
+            }
+        }
+    }
+
+    private suspend fun processCollectionItem(
+        item: com.nexo.data.local.entity.SyncOutboxEntity,
+        userId: String,
+    ) {
+        if (!hasLiveSession()) return
+        val sync = collectionSync
+        if (sync == null) {
+            commitOutbox(item) { ApplyOutcome.Ok }
+            return
+        }
+        commitOutbox(item) {
+            try {
+                sync.push(item, userId)
                 ApplyOutcome.Ok
             } catch (e: CancellationException) {
                 throw e

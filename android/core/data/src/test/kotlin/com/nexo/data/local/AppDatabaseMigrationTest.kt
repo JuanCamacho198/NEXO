@@ -941,4 +941,30 @@ class AppDatabaseMigrationTest {
         }
         db.close()
     }
+
+    @Test
+    fun `migration 40 to 41 creates empty collections and collection_books tables`() {
+        val dbPath =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext
+                .getDatabasePath("migration-40-41")
+                .absolutePath
+        helper.createDatabase(dbPath, 40).close()
+
+        val db = helper.runMigrationsAndValidate(dbPath, 41, true, AppDatabaseMigrations.MIGRATION_40_41)
+
+        assertEquals(
+            listOf("id", "user_id", "name", "color", "created_at", "updated_at", "deleted_at"),
+            columnNames(db, "collections"),
+        )
+        assertEquals(
+            listOf("collection_id", "book_id", "user_id", "added_at", "updated_at", "deleted_at"),
+            columnNames(db, "collection_books"),
+        )
+        db.execSQL("INSERT INTO collections (id, user_id, name, created_at, updated_at) VALUES ('c1', 'u', 'A', 1, 1)")
+        db.execSQL("INSERT INTO collection_books (collection_id, book_id, user_id, added_at, updated_at) VALUES ('c1', 'b1', 'u', 1, 1)")
+        assertEquals(1L, query(db, "SELECT COUNT(*) FROM collection_books"))
+        db.close()
+    }
 }

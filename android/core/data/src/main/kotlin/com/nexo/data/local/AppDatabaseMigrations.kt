@@ -1305,6 +1305,24 @@ object AppDatabaseMigrations {
             }
         }
 
+    val MIGRATION_40_41 =
+        object : Migration(40, 41) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `collections` (`id` TEXT NOT NULL, `user_id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`color` TEXT, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, `deleted_at` INTEGER, PRIMARY KEY(`id`))",
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_collections_user_id_deleted_at` ON `collections` (`user_id`, `deleted_at`)")
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `collection_books` (`collection_id` TEXT NOT NULL, `book_id` TEXT NOT NULL, " +
+                        "`user_id` TEXT NOT NULL, `added_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, `deleted_at` INTEGER, " +
+                        "PRIMARY KEY(`collection_id`, `book_id`))",
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_books_book_id` ON `collection_books` (`book_id`)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_books_user_id` ON `collection_books` (`user_id`)")
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1346,5 +1364,6 @@ object AppDatabaseMigrations {
             MIGRATION_37_38,
             MIGRATION_38_39,
             MIGRATION_39_40,
+            MIGRATION_40_41,
         )
 }

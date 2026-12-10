@@ -47,4 +47,6 @@ enum class SyncEntityType {
     BOOKMARK,
     READING_SESSION,
     BOOK_STATE,
+    COLLECTION,
+    COLLECTION_BOOK,
 }

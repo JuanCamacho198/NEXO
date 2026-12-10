@@ -106,6 +106,19 @@ object RepositoryModule {
 
     @Provides
     @Singleton
+    fun provideCollectionRepository(
+        collectionDao: com.nexo.data.local.dao.CollectionDao,
+        outboxDao: SyncOutboxDao,
+        drainScheduler: OutboxDrainScheduler,
+    ): com.nexo.domain.repository.CollectionRepository =
+        com.nexo.data.repository.CollectionRepositoryImpl(
+            collectionDao = collectionDao,
+            outboxDao = outboxDao,
+            drainScheduler = drainScheduler,
+        )
+
+    @Provides
+    @Singleton
     fun provideReaderRepository(
         readingProgressDao: ReadingProgressDao,
         highlightDao: HighlightDao,

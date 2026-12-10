@@ -347,6 +347,7 @@ object NetworkModule {
         dataSource: SupabaseProgressDataSource,
         outboxCommit: OutboxCommit,
         catchUpCursor: CatchUpCursorStore,
+        collectionDao: com.nexo.data.local.dao.CollectionDao,
     ): SupabaseProgressSync =
         SupabaseProgressSync(
             outboxDao = outboxDao,
@@ -359,6 +360,9 @@ object NetworkModule {
             dataSource = dataSource,
             outboxCommit = outboxCommit,
             catchUpCursor = catchUpCursor,
+            collectionSync =
+                com.nexo.data.remote.supabase
+                    .CollectionSync(collectionDao),
         )
 
     @Provides
