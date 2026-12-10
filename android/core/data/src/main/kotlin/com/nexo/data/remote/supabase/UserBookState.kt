@@ -96,3 +96,12 @@ fun BookEntity.mergeRemoteUserState(remote: UserBookStateRow): BookEntity {
 }
 
 internal fun isoStamp(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).toString()
+
+/** A timestamp as a quoted PostgREST filter value, so a `+00:00` offset is not decoded as a space. */
+internal fun quotedFilterValue(value: String): String = "\"" + value.replace("\"", "") + "\""
+
+/** The `or` group of the guarded update: stamp null or older than [stamp]. */
+internal fun guardedStampFilter(
+    stampColumn: String,
+    stamp: String,
+): String = "($stampColumn.is.null,$stampColumn.lt.${quotedFilterValue(stamp)})"

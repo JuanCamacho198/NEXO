@@ -1,5 +1,6 @@
 package com.nexo.data.remote.supabase
 
+import android.util.Log
 import io.github.jan.supabase.annotations.SupabaseExperimental
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
@@ -482,11 +483,12 @@ class SupabaseProgressDataSource {
                         eq("id", push.bookId)
                         or {
                             exact(stampColumn, null)
-                            lt(stampColumn, push.updatedAt)
+                            filter(stampColumn, FilterOperator.LT, quotedFilterValue(push.updatedAt))
                         }
                     }
                 }.data
         if (updated.trim() != "[]") return
+        runCatching { Log.d(TAG, "Guarded ${push.field.wire} update matched 0 rows for ${push.bookId}; stale stamp or missing book") }
         val existing =
             postgrest["user_books"]
                 .select(Columns.list("id")) {
@@ -545,6 +547,7 @@ class SupabaseProgressDataSource {
 
     internal companion object {
         const val CHANGES_PAGE_SIZE = 1000L
+        private const val TAG = "SupabaseProgress"
 
         /**
          * A soft delete also moves `updated_at` to the deletion time: other

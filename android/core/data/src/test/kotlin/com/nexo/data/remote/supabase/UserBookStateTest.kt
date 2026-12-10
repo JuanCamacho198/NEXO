@@ -117,4 +117,12 @@ class UserBookStateTest {
         val text = userBookStatePatch(UserBookStatePush("b1", UserBookStateField.STATUS, "to_read", t1), t2)
         assertEquals(JsonPrimitive("to_read"), text["reading_status"])
     }
+
+    @Test
+    fun `guarded filter quotes the stamp so an offset survives`() {
+        assertEquals(
+            "(rating_updated_at.is.null,rating_updated_at.lt.\"2026-12-10T10:00:00+00:00\")",
+            guardedStampFilter("rating_updated_at", "2026-12-10T10:00:00+00:00"),
+        )
+    }
 }
