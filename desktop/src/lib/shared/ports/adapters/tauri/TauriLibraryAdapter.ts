@@ -8,6 +8,7 @@ import type {
   UpsertBookCoverInput,
   ScanFolderResult,
 } from '$lib/shared/types';
+import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
 import * as tauriClient from '$lib/shared/api/tauriClient';
 
 export class TauriLibraryAdapter implements LibraryPort {
@@ -40,19 +41,19 @@ export class TauriLibraryAdapter implements LibraryPort {
   }
 
   createCollection(payload: CreateCollectionInput): Promise<CollectionDto> {
-    return tauriClient.createCollection(payload);
+    return bookUserState.createCollection(payload.name, payload.color);
   }
 
   deleteCollection(id: number): Promise<void> {
-    return tauriClient.deleteCollection(id);
+    return bookUserState.deleteCollection(id);
   }
 
   addBookToCollection(payload: BookCollectionInput): Promise<void> {
-    return tauriClient.addBookToCollection(payload);
+    return bookUserState.addBookToCollection(payload.bookId, payload.collectionId);
   }
 
   removeBookFromCollection(payload: BookCollectionInput): Promise<void> {
-    return tauriClient.removeBookFromCollection(payload);
+    return bookUserState.removeBookFromCollection(payload.bookId, payload.collectionId);
   }
 
   getBookCollections(bookId: string): Promise<CollectionDto[]> {

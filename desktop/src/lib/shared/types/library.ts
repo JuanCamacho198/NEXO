@@ -88,6 +88,8 @@ export type CollectionDto = {
   color: string | null;
   isSystem: boolean;
   createdAt: string;
+  remoteId?: string | null;
+  updatedAt?: string | null;
 };
 
 export type CreateCollectionInput = {
@@ -98,6 +100,7 @@ export type CreateCollectionInput = {
 export type BookCollectionInput = {
   bookId: string;
   collectionId: number;
+  updatedAt?: string;
 };
 
 export type ActivityPoint = {

@@ -113,6 +113,15 @@ const { tauriClientMock, pickFileMock, pickFolderMock, importBookMock } = vi.hoi
 
 vi.mock('$lib/shared/api/tauriClient', () => tauriClientMock);
 
+vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
+  bookUserState: {
+    addBookToCollection: (bookId: string, collectionId: number) =>
+      tauriClientMock.addBookToCollection({ bookId, collectionId }),
+    removeBookFromCollection: (bookId: string, collectionId: number) =>
+      tauriClientMock.removeBookFromCollection({ bookId, collectionId }),
+  },
+}));
+
 // AppState.init() calls SyncService.setupOutboxProcessor() at boot; without a
 // mock the real outbox processor fires invoke('listSyncOutboxReady') in jsdom
 // and produces an unhandled rejection.

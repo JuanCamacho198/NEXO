@@ -1,0 +1,232 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const invokeMock = vi.fn();
+vi.mock('$lib/shared/api/invokeWrapper', () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+vi.mock('$lib/shared/stores/AuthState.svelte', () => ({ authState: { userId: 'u1' } }));
+
+import { BookUserStateService } from '$lib/shared/services/BookUserStateService.svelte';
+import { backfillUserState, pullUserState } from '$lib/shared/sync/userStatePull';
+import { compositeKeysetAfterFilter } from '$lib/shared/sync/keysetPaging';
+import type { CollectionDto } from '$lib/shared/types';
+
+const T = '2026-12-10T10:00:00.000Z';
+const UUID = '11111111-1111-4111-8111-111111111111';
+
+const userCollection: CollectionDto = {
+  id: 7,
+  name: 'Lista',
+  color: null,
+  isSystem: false,
+  createdAt: T,
+  remoteId: UUID,
+  updatedAt: T,
+};
+const favorites: CollectionDto = {
+  id: 1,
+  name: 'Favoritos',
+  color: null,
+  isSystem: true,
+  createdAt: T,
+  remoteId: null,
+  updatedAt: T,
+};
+
+function setup(userId: string | null = 'u1') {
+  const addCoalesced = vi.fn().mockResolvedValue('row');
+  const service = new BookUserStateService({
+    dao: { addCoalesced },
+    userId: () => userId,
+    now: () => T,
+  });
+  const enqueued = () =>
+    addCoalesced.mock.calls.map(([type, id, op, json]) => ({
+      type,
+      id,
+      op,
+      payload: JSON.parse(json as string) as Record<string, unknown>,
+    }));
+  return { service, addCoalesced, enqueued };
+}
+
+beforeEach(() => {
+  invokeMock.mockReset();
+  invokeMock.mockImplementation(async (cmd: string) => {
+    if (cmd === 'listCollections') return [favorites, userCollection];
+    if (cmd === 'createCollection') return userCollection;
+    if (cmd === 'updateCollection') return { ...userCollection, name: 'Nueva' };
+    return null;
+  });
+});
+
+describe('BookUserStateService outbox enqueue', () => {
+  it('setRating writes locally with the stamp and enqueues only the rating field', async () => {
+    const { service, enqueued } = setup();
+    await service.setRating('b1', 4);
+    expect(invokeMock).toHaveBeenCalledWith('setBookRating', {
+      bookId: 'b1',
+      rating: 4,
+      updatedAt: T,
+    });
+    expect(enqueued()).toEqual([
+      {
+        type: 'BOOK_USER_STATE',
+        id: 'b1:rating',
+        op: 'UPSERT',
+        payload: { userId: 'u1', bookId: 'b1', field: 'rating', value: 4, updatedAt: T },
+      },
+    ]);
+  });
+
+  it('setRating(null) enqueues a clear', async () => {
+    const { service, enqueued } = setup();
+    await service.setRating('b1', null);
+    expect(enqueued()[0].payload.value).toBeNull();
+  });
+
+  it('setStatus enqueues readingStatus, null meaning automatic', async () => {
+    const { service, enqueued } = setup();
+    await service.setStatus('b1', 'completed');
+    await service.setStatus('b1', null);
+    expect(enqueued().map((e) => [e.id, e.payload.value])).toEqual([
+      ['b1:readingStatus', 'completed'],
+      ['b1:readingStatus', null],
+    ]);
+  });
+
+  it('setFavorite enqueues the favorite field', async () => {
+    const { service, enqueued } = setup();
+    await service.setFavorite('b1', true);
+    expect(enqueued()[0]).toMatchObject({ id: 'b1:favorite', payload: { value: true } });
+  });
+
+  it('saves locally but queues nothing when signed out', async () => {
+    const { service, addCoalesced } = setup(null);
+    await service.setRating('b1', 5);
+    expect(invokeMock).toHaveBeenCalledWith('setBookRating', expect.anything());
+    expect(addCoalesced).not.toHaveBeenCalled();
+  });
+
+  it('create, rename and delete collection enqueue by remote uuid; delete is a soft delete', async () => {
+    const { service, enqueued } = setup();
+    await service.createCollection('Lista');
+    await service.renameCollection(7, 'Nueva');
+    await service.deleteCollection(7);
+    const rows = enqueued();
+    expect(rows.map((r) => r.id)).toEqual([UUID, UUID, UUID]);
+    expect(rows.every((r) => r.type === 'COLLECTION' && r.op === 'UPSERT')).toBe(true);
+    expect(rows[0].payload.deletedAt).toBeNull();
+    expect(rows[1].payload.name).toBe('Nueva');
+    expect(rows[2].payload.deletedAt).toBe(T);
+  });
+
+  it('add and remove a book enqueue a membership with a soft-delete stamp on removal', async () => {
+    const { service, enqueued } = setup();
+    await service.addBookToCollection('b1', 7);
+    await service.removeBookFromCollection('b1', 7);
+    expect(invokeMock).toHaveBeenCalledWith('addBookToCollection', {
+      payload: { bookId: 'b1', collectionId: 7, updatedAt: T },
+    });
+    const [added, removed] = enqueued();
+    expect(added).toMatchObject({
+      type: 'COLLECTION_BOOK',
+      id: `${UUID}:b1`,
+      payload: { collectionId: UUID, bookId: 'b1', deletedAt: null },
+    });
+    expect(removed.payload.deletedAt).toBe(T);
+  });
+
+  it('membership of the Favoritos collection syncs as the favorite field, not as a collection', async () => {
+    const { service, enqueued } = setup();
+    await service.addBookToCollection('b1', 1);
+    await service.removeBookFromCollection('b1', 1);
+    expect(enqueued().map((e) => [e.type, e.id, e.payload.value])).toEqual([
+      ['BOOK_USER_STATE', 'b1:favorite', true],
+      ['BOOK_USER_STATE', 'b1:favorite', false],
+    ]);
+  });
+});
+
+describe('pullUserState', () => {
+  it('hands remote rows to the local merge and refreshes', async () => {
+    const books = [
+      {
+        bookId: 'b1',
+        rating: 3,
+        ratingUpdatedAt: T,
+        readingStatus: null,
+        readingStatusUpdatedAt: null,
+        isFavorite: null,
+        favoriteUpdatedAt: null,
+      },
+    ];
+    const collections = [
+      { remoteId: UUID, name: 'Lista', color: null, createdAt: T, updatedAt: T, deletedAt: T },
+    ];
+    await pullUserState('u1', T, {
+      fetchChangesSince: async () => ({ books, collections, memberships: [] }),
+    });
+    expect(invokeMock).toHaveBeenCalledWith('applyRemoteBookUserStates', { rows: books });
+    expect(invokeMock).toHaveBeenCalledWith('applyRemoteCollections', {
+      collections,
+      memberships: [],
+    });
+  });
+
+  it('does nothing when gated or when nothing changed', async () => {
+    await pullUserState('u1', T, { fetchChangesSince: async () => null });
+    await pullUserState('u1', T, {
+      fetchChangesSince: async () => ({ books: [], collections: [], memberships: [] }),
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('backfillUserState', () => {
+  it('queues stamped local state once per user', async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'listStampedBookUserStates')
+        return [
+          {
+            bookId: 'b1',
+            rating: null,
+            ratingUpdatedAt: null,
+            readingStatus: null,
+            readingStatusUpdatedAt: null,
+            isFavorite: true,
+            favoriteUpdatedAt: T,
+          },
+        ];
+      if (cmd === 'listCollections') return [favorites, userCollection];
+      if (cmd === 'listCollectionMemberships')
+        return [{ collectionRemoteId: UUID, bookId: 'b1', updatedAt: T }];
+      return undefined;
+    });
+    const addCoalesced = vi.fn().mockResolvedValue('r');
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    expect(await backfillUserState('u1', { addCoalesced }, storage)).toBe(3);
+    expect(addCoalesced.mock.calls.map((c) => c[0])).toEqual([
+      'BOOK_USER_STATE',
+      'COLLECTION',
+      'COLLECTION_BOOK',
+    ]);
+    expect(await backfillUserState('u1', { addCoalesced }, storage)).toBe(0);
+  });
+});
+
+describe('compositeKeysetAfterFilter', () => {
+  it('breaks ties on both key columns', () => {
+    const filter = compositeKeysetAfterFilter(
+      { updatedAt: T, id: `${UUID}|book|1` },
+      'collection_id',
+      'user_book_id',
+    );
+    expect(filter).toContain(`collection_id.eq."${UUID}",user_book_id.gt."book|1"`);
+    expect(filter.startsWith(`updated_at.gt."${T}"`)).toBe(true);
+  });
+});
