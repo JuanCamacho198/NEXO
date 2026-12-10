@@ -56,6 +56,15 @@ class ZipEpubParserService : EpubParserService {
             )
         }
 
+    /** Reading-order entries as ZIP paths, in spine order; empty when the package cannot be read. */
+    fun readSpineHrefs(zipBytes: ByteArray): List<String> =
+        runCatching {
+            val rootFilePath = readRootFilePath(zipBytes) ?: return emptyList()
+            val packageDocument = readZipEntryBytes(zipBytes, rootFilePath) ?: return emptyList()
+            val parsed = parsePackageDocument(packageDocument)
+            parsed.spineItemRefs.mapNotNull { idref -> parsed.manifestById[idref]?.let { resolvePath(rootFilePath, it) } }
+        }.getOrDefault(emptyList())
+
     private fun readRootFilePath(zipBytes: ByteArray): String? {
         val containerXml = readZipEntryBytes(zipBytes, CONTAINER_XML_PATH) ?: return null
         val document = parseXml(containerXml)

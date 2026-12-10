@@ -28,6 +28,7 @@ class BookDetailViewModelTest {
     private val library = mockk<LibraryRepository>(relaxed = true)
     private val collections = mockk<CollectionRepository>(relaxed = true)
     private val memberIds = MutableStateFlow(setOf("c1"))
+    private var spine: List<String> = emptyList()
     private val reading = BookCollection(id = "c1", name = "Reading list")
     private val other = BookCollection(id = "c2", name = "Favorites")
 
@@ -52,7 +53,8 @@ class BookDetailViewModelTest {
     private fun progress(
         percentage: Float,
         page: Int? = null,
-    ) = ReadingProgress("p", "b1", "cfi", percentage, page, 5_000L)
+        locator: String? = null,
+    ) = ReadingProgress("p", "b1", "cfi", percentage, page, 5_000L, locator)
 
     private fun viewModel(
         book: Book,
@@ -64,7 +66,7 @@ class BookDetailViewModelTest {
         every { library.observeReadingTimeByBook(TEST_USER_ID) } returns flowOf(minutes?.let { mapOf("b1" to it) } ?: emptyMap())
         every { collections.observeCollections(TEST_USER_ID) } returns flowOf(listOf(reading, other))
         every { collections.observeCollectionIdsForBook("b1", TEST_USER_ID) } returns memberIds
-        return BookDetailViewModel("b1", library, collections, activeUserProviderFor())
+        return BookDetailViewModel("b1", library, collections, activeUserProviderFor(), spineHrefs = { spine })
     }
 
     @Test
@@ -77,7 +79,7 @@ class BookDetailViewModelTest {
     fun partialProgressWithChaptersAndTime() {
         val block = viewModel(book(), progress(40f), minutes = 135L).uiState.value.progressBlock as ProgressBlockState.Started
         assertEquals(40, block.percent)
-        assertEquals(4, block.chapter)
+        assertNull(block.chapter)
         assertEquals(10, block.chapterCount)
         assertEquals(135L, block.minutesRead)
         assertEquals(5_000L, block.lastReadEpochMillis)
@@ -101,7 +103,8 @@ class BookDetailViewModelTest {
 
     @Test
     fun finishedBookIsAtLastChapter() {
-        val block = viewModel(book(), progress(100f)).uiState.value.progressBlock as ProgressBlockState.Started
+        spine = (1..10).map { "OEBPS/ch$it.xhtml" }
+        val block = viewModel(book(), progress(100f, locator = """{"href":"OEBPS/ch10.xhtml"}""")).uiState.value.progressBlock as ProgressBlockState.Started
         assertEquals(100, block.percent)
         assertEquals(10, block.chapter)
     }
@@ -136,5 +139,41 @@ class BookDetailViewModelTest {
         assertFalse(vm.uiState.value.removed)
         vm.removeFromLibrary()
         assertTrue(vm.uiState.value.removed)
+    }
+
+    private fun tenChapters() = (1..10).map { "OEBPS/ch$it.xhtml" }
+
+    @Test
+    fun resolvedLocatorGivesRealChapter() {
+        spine = tenChapters()
+        val locator = """{"href":"OEBPS/ch7.xhtml","type":"application/xhtml+xml"}"""
+        val block = viewModel(book(), progress(40f, locator = locator)).uiState.value.progressBlock as ProgressBlockState.Started
+        assertEquals(7, block.chapter)
+        assertEquals(10, block.chapterCount)
+    }
+
+    @Test
+    fun fragmentHrefIsIgnored() {
+        spine = tenChapters()
+        val locator = """{"href":"OEBPS\/ch3.xhtml#sec-2"}"""
+        val block = viewModel(book(), progress(40f, locator = locator)).uiState.value.progressBlock as ProgressBlockState.Started
+        assertEquals(3, block.chapter)
+    }
+
+    @Test
+    fun unresolvableLocatorKeepsTotalOnly() {
+        spine = tenChapters()
+        val locator = """{"href":"OEBPS/missing.xhtml"}"""
+        val block = viewModel(book(), progress(40f, locator = locator)).uiState.value.progressBlock as ProgressBlockState.Started
+        assertNull(block.chapter)
+        assertEquals(10, block.chapterCount)
+    }
+
+    @Test
+    fun spineSizeMismatchDoesNotGuess() {
+        spine = tenChapters().take(9)
+        val locator = """{"href":"OEBPS/ch2.xhtml"}"""
+        val block = viewModel(book(), progress(40f, locator = locator)).uiState.value.progressBlock as ProgressBlockState.Started
+        assertNull(block.chapter)
     }
 }

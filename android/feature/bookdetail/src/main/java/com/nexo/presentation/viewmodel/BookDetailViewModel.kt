@@ -36,7 +36,10 @@ class BookDetailViewModel(
     private val libraryRepository: LibraryRepository,
     private val collectionRepository: CollectionRepository,
     private val activeUser: ActiveUserProvider,
+    private val spineHrefs: suspend (Book) -> List<String> = ::readEpubSpineHrefs,
 ) : ViewModel() {
+    private var cachedSpine: List<String>? = null
+
     private val _uiState = MutableStateFlow(BookDetailUiState())
     val uiState: StateFlow<BookDetailUiState> = _uiState.asStateFlow()
 
@@ -59,7 +62,7 @@ class BookDetailViewModel(
                                 if (book == null) {
                                     ProgressBlockState.NotStarted
                                 } else {
-                                    progressBlockState(book, progress, timeByBook[bookId])
+                                    progressBlockState(book, progress, timeByBook[bookId], currentChapter(book, progress))
                                 },
                             allCollections = collections,
                             memberOf = memberOf,
@@ -71,6 +74,16 @@ class BookDetailViewModel(
                     _uiState.value = state
                 }
         }
+    }
+
+    private suspend fun currentChapter(
+        book: Book,
+        progress: ReadingProgress?,
+    ): Int? {
+        val locator = progress?.locatorJson?.takeIf { it.isNotBlank() } ?: return null
+        val total = book.chapterCount?.takeIf { it > 0 } ?: return null
+        val spine = cachedSpine ?: spineHrefs(book).also { cachedSpine = it }
+        return if (spine.size == total) chapterNumberFor(spine, locator) else null
     }
 
     fun updateRating(rating: Int?) {

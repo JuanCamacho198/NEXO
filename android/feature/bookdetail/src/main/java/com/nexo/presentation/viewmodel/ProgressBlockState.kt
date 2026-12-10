@@ -23,6 +23,7 @@ fun progressBlockState(
     book: Book,
     progress: ReadingProgress?,
     minutesRead: Long?,
+    currentChapter: Int? = null,
 ): ProgressBlockState {
     val percentage = (progress?.percentage ?: book.progressPercentage).coerceIn(0f, 100f)
     if (percentage <= 0f) return ProgressBlockState.NotStarted
@@ -31,7 +32,7 @@ fun progressBlockState(
     val pages = book.totalPages?.takeIf { isPdf && it > 0 }
     return ProgressBlockState.Started(
         percent = percentage.roundToInt(),
-        chapter = chapters?.let { (percentage / 100f * it).roundToInt().coerceIn(1, it) },
+        chapter = currentChapter?.takeIf { chapters != null && it in 1..chapters },
         chapterCount = chapters,
         page =
             pages?.let {

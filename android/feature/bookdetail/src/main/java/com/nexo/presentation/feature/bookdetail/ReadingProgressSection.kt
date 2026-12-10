@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -100,8 +101,14 @@ private fun StartedProgress(state: ProgressBlockState.Started) {
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (state.chapter != null && state.chapterCount != null) {
-                ProgressLine(stringResource(R.string.book_detail_chapter_x_of_y, state.chapter, state.chapterCount))
+            if (state.chapterCount != null) {
+                ProgressLine(
+                    if (state.chapter != null) {
+                        stringResource(R.string.book_detail_chapter_x_of_y, state.chapter, state.chapterCount)
+                    } else {
+                        pluralStringResource(R.plurals.book_detail_chapters_total, state.chapterCount, state.chapterCount)
+                    },
+                )
             }
             if (state.page != null && state.totalPages != null) {
                 ProgressLine(stringResource(R.string.book_detail_page_x_of_y, state.page, state.totalPages))
