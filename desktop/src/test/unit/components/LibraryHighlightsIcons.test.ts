@@ -142,18 +142,18 @@ describe('library and highlights icon migration', () => {
     render(ShelfDetailModal, {
       open: true,
       book: { ...SHELF_BOOK, publicationDate: '2020-05-01' },
-      collections: [],
       t,
       onClose: noop,
       onStartReading: noop,
       onEdit: noop,
       onStatusChange: noop,
       onToggleFavorite: noop,
+      onRemove: noop,
     });
 
     const dialog = await waitFor(() => screen.getByRole('dialog'));
-    // Five rating stars, the favorite heart, two `clock` sites (reading label + minutes read), `info`, the two
-    // `calendar` sites (published + added) and the footer `edit` glyph.
+    // Five rating stars, the favorite heart, the add-to-collection plus and the footer edit,
+    // folder and remove glyphs.
     expect(glyphs(dialog)).toEqual([
       'lucide-star',
       'lucide-star',
@@ -161,12 +161,10 @@ describe('library and highlights icon migration', () => {
       'lucide-star',
       'lucide-star',
       'lucide-heart',
-      'lucide-clock',
-      'lucide-clock',
-      'lucide-info',
-      'lucide-calendar',
-      'lucide-calendar',
+      'lucide-plus',
       'lucide-square-pen',
+      'lucide-folder-open',
+      'lucide-trash-2',
     ]);
     for (const icon of dialog.querySelectorAll('svg.lucide-icon:not(.lucide-star)')) {
       expectGlyphContract(icon, '14');

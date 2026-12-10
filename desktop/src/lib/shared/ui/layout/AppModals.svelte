@@ -130,7 +130,6 @@
 <ShelfDetailModal
   bind:open={shelfDetailsOpen}
   book={shelfDetailsBook}
-  collections={libraryState.collections}
   t={appState.t}
   onClose={() => navigationState.closeShelfDetails()}
   onStartReading={(b) => {
@@ -144,6 +143,9 @@
       s as 'to_read' | 'reading' | 'completed',
     )}
   onToggleFavorite={(b) => libraryState.handleToggleFavorite(b as unknown as ReaderBook)}
+  onRemove={(b) => {
+    libraryState.pendingRemoveBook = b as unknown as ReaderBook;
+  }}
 />
 
 <FinishPrompt t={appState.t} />

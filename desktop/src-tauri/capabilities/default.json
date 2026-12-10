@@ -38,6 +38,8 @@
       ]
     },
 
+    "opener:allow-reveal-item-in-dir",
+
     "process:allow-restart",
     "updater:default",
     "os:allow-os-type",

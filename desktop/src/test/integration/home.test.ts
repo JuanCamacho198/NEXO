@@ -116,6 +116,8 @@ vi.mock('$lib/shared/api/tauriClient', () => tauriClientMock);
 vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
   bookUserState: {
     states: {},
+    collections: [],
+    refreshCollections: async () => [],
     loadState: async () => null,
     setStatus: async () => undefined,
     addBookToCollection: (bookId: string, collectionId: number) =>
@@ -509,7 +511,9 @@ describe('App desktop home redesign QA scenarios', () => {
     await user.click(shelfButtons[0]);
     expect(await screen.findByRole('dialog', { name: 'Shelf A' })).toBeInTheDocument();
     const dialog = screen.getByRole('dialog', { name: 'Shelf A' });
-    await user.click(within(dialog).getByRole('button', { name: 'Read' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: /shelf.startReading|shelf.continueReading/ }),
+    );
 
     expect(await screen.findByRole('button', { name: 'reader.biblioteca' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Shelf A' })).not.toBeInTheDocument();
@@ -574,7 +578,9 @@ describe('App desktop home redesign QA scenarios', () => {
     const homeShelfButtons = screen.getAllByRole('button', { name: /Shelf A/i });
     await user.click(homeShelfButtons[0]);
     const shelfDialog = await screen.findByRole('dialog', { name: 'Shelf A' });
-    await user.click(within(shelfDialog).getByRole('button', { name: 'Read' }));
+    await user.click(
+      within(shelfDialog).getByRole('button', { name: /shelf.startReading|shelf.continueReading/ }),
+    );
     expect(await screen.findByRole('button', { name: 'reader.biblioteca' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'reader.biblioteca' }));
