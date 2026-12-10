@@ -307,6 +307,66 @@ class SupabaseProgressSyncTest {
             coVerify(inverse = true) { mockDataSource.upsertReadingSession(any()) }
         }
 
+    private fun bookStateOutboxItem(bookId: String = "book-1"): SyncOutboxEntity =
+        SyncOutboxEntity(
+            id = "outbox-state",
+            entityType = SyncEntityType.BOOK_STATE.name,
+            entityId = "$bookId:rating",
+            operation = SyncOperation.UPDATE.name,
+            payloadJson =
+                JSONObject()
+                    .put("bookId", bookId)
+                    .put("field", "rating")
+                    .put("value", 4)
+                    .put("updatedAt", "2026-08-13T12:00:00.000Z")
+                    .toString(),
+            createdAtEpochMillis = 100L,
+            userId = TEST_USER_ID,
+        )
+
+    @Test
+    fun processOutbox_bookState_pushesEvenWhenBookHasNoDriveFile() =
+        runBlocking {
+            fakeBookDao.upsert(createSampleBook("book-1").copy(remotePath = null))
+            fakeOutboxDao.insert(bookStateOutboxItem())
+            coEvery { mockDataSource.pushBookState(any(), any()) } returns Unit
+
+            sync.startProcessing()
+            Thread.sleep(500)
+
+            coVerify { mockDataSource.pushBookState("test-user", match { it.bookId == "book-1" }) }
+            assertEquals(0, fakeOutboxDao.getPendingItems(TEST_USER_ID).size)
+        }
+
+    @Test
+    fun processOutbox_bookState_rowMissingOnServerStaysQueued() =
+        runBlocking {
+            fakeBookDao.upsert(createSampleBook("book-1").copy(remotePath = null))
+            fakeOutboxDao.insert(bookStateOutboxItem())
+            coEvery { mockDataSource.pushBookState(any(), any()) } throws IllegalStateException("Book book-1 is not in the catalog yet")
+
+            sync.startProcessing()
+            Thread.sleep(500)
+
+            assertEquals(1, fakeOutboxDao.getPendingItems(TEST_USER_ID).size)
+        }
+
+    @Test
+    fun processOutbox_bookState_newerServerStampIsDropped() =
+        runBlocking {
+            fakeBookDao.upsert(createSampleBook("book-1").copy(remotePath = null))
+            fakeOutboxDao.insert(bookStateOutboxItem())
+            // The data source returns normally when the guarded update matched 0 rows but the row exists.
+            coEvery { mockDataSource.pushBookState(any(), any()) } returns Unit
+
+            sync.startProcessing()
+            Thread.sleep(500)
+
+            coVerify(exactly = 1) { mockDataSource.pushBookState(any(), any()) }
+            assertEquals(0, fakeOutboxDao.getPendingItems(TEST_USER_ID).size)
+            assertEquals(0, fakeOutboxDao.incrementCalls)
+        }
+
     // ─── Realtime apply (SCEN-sync-6/7) ───────────────────────────
 
     @Test

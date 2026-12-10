@@ -450,8 +450,7 @@ class SupabaseProgressSync(
             commitOutbox(item) { ApplyOutcome.Ok }
             return
         }
-        // Same rule as the catalog push: a book with no cloud file has no catalog row to update yet.
-        if (localBook.remotePath.isNullOrBlank()) return
+        // Not gated on Drive: the push throws when the server row is missing, which keeps the item queued.
         commitOutbox(item) {
             try {
                 dataSource.pushBookState(userId, push)

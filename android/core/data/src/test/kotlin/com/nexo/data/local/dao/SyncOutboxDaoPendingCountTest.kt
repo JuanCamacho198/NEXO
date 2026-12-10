@@ -76,6 +76,17 @@ class SyncOutboxDaoPendingCountTest {
         }
 
     @Test
+    fun bookStateAndCollectionChangesCountAsPendingChanges() =
+        runBlocking {
+            dao.insert(row("rating", "BOOK_STATE", "UPDATE"))
+            dao.insert(row("col", "COLLECTION", "UPSERT"))
+            dao.insert(row("member", "COLLECTION_BOOK", "UPSERT"))
+
+            assertEquals(3, dao.observePendingDataChangeCount(USER).first())
+            assertEquals(0, dao.observePendingBookUploadCount(USER).first())
+        }
+
+    @Test
     fun countsAreScopedToTheAccount() =
         runBlocking {
             dao.insert(row("mine", "BOOK", "CREATE"))
