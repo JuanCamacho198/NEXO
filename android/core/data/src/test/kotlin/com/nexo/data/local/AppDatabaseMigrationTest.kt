@@ -901,8 +901,11 @@ class AppDatabaseMigrationTest {
                 "INSERT INTO books (id, title, file_path, format, updated_at, reading_state, state_version, " +
                     "remote_lifecycle, remote_catalog_version, user_id, user_rating, status, remote_path) VALUES "
             // Chosen by the user: explicit status plus a rating, already in the cloud catalog.
-            db.execSQL(insert + "('b-done', 'A', '/a.epub', 'epub', 1796896800000, 'reading', 0, 'imported', 0, 'u', 4, 'completed', 'drive/a')")
+            db.execSQL(insert + "('b-done', 'A', '/a.epub', 'epub', 1796896800000, 'reading', 0, 'imported', 0, 'u', 8, 'completed', 'drive/a')")
             db.execSQL(insert + "('b-plan', 'B', '/b.epub', 'epub', 1796896800000, 'to_read', 0, 'imported', 0, 'u', NULL, 'plan_to_read', NULL)")
+            for ((id, rating) in listOf("r0" to "0", "r1" to "1", "r9" to "9", "r10" to "10", "rn" to "NULL")) {
+                db.execSQL(insert + "('$id', '$id', '/$id.epub', 'epub', 1796896800000, 'to_read', 0, 'imported', 0, 'u', $rating, NULL, 'drive/$id')")
+            }
             // Only progress-derived reading_state, nothing chosen: must stay automatic.
             db.execSQL(insert + "('b-auto', 'C', '/c.epub', 'epub', 1796896800000, 'completed', 0, 'imported', 0, 'u', NULL, NULL, 'drive/c')")
         }
@@ -918,10 +921,18 @@ class AppDatabaseMigrationTest {
             assertEquals(listOf("to_read", "1796896800000", null, "0", null, null), rows.getValue("b-plan"))
             assertEquals(listOf(null, null, null, "0", null, null), rows.getValue("b-auto"))
         }
+        db.query("SELECT id, user_rating FROM books WHERE id IN ('b-done','r0','r1','r9','r10','rn') ORDER BY id").use { c ->
+            val stored = mutableMapOf<String, Long?>()
+            while (c.moveToNext()) stored[c.getString(0)] = if (c.isNull(1)) null else c.getLong(1)
+            assertEquals(mapOf("b-done" to 4L, "r0" to null, "r1" to 1L, "r9" to 5L, "r10" to 5L, "rn" to null), stored)
+        }
         db.query("SELECT entity_id, payload FROM sync_outbox WHERE entity_type = 'BOOK_STATE' ORDER BY entity_id").use { c ->
             val queued = mutableMapOf<String, String>()
             while (c.moveToNext()) queued[c.getString(0)] = c.getString(1)
-            assertEquals(setOf("b-done:rating", "b-done:readingStatus"), queued.keys)
+            assertEquals(setOf("b-done:rating", "b-done:readingStatus", "r1:rating", "r9:rating", "r10:rating"), queued.keys)
+            assertTrue(queued.getValue("r1:rating").contains("\"value\":1,"))
+            assertTrue(queued.getValue("r9:rating").contains("\"value\":5,"))
+            assertTrue(queued.getValue("r10:rating").contains("\"value\":5,"))
             assertEquals(
                 """{"bookId":"b-done","field":"rating","value":4,"updatedAt":"2026-12-10T10:00:00.000Z"}""",
                 queued.getValue("b-done:rating"),
