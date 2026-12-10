@@ -1,8 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CLOCK_WARN_THRESHOLD_MS,
   clockOffsetMinutes,
   clockOffsetMs,
+  correctedNowIso,
+  correctedNowMs,
+  serverOffsetMs,
+  CLOCK_OFFSET_STORAGE_KEY,
   createClockTrackingFetch,
   isClockOff,
   parseHttpDate,
@@ -14,7 +18,16 @@ const SERVER_DATE = 'Sat, 05 Dec 2026 14:26:44 GMT';
 const SERVER_MS = Date.UTC(2026, 11, 5, 14, 26, 44);
 
 describe('clock offset', () => {
-  beforeEach(() => resetClockOffsetForTest());
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+    });
+    resetClockOffsetForTest();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it('parses the HTTP Date header and rejects junk', () => {
     expect(parseHttpDate(SERVER_DATE)).toBe(SERVER_MS);
@@ -33,6 +46,7 @@ describe('clock offset', () => {
     recordServerDate(SERVER_DATE, SERVER_MS + 5 * 60_000);
     expect(clockOffsetMs()).toBe(5 * 60_000);
 
+    resetClockOffsetForTest();
     recordServerDate(SERVER_DATE, SERVER_MS - 3 * 60_000);
     expect(clockOffsetMs()).toBe(-3 * 60_000);
   });
@@ -66,5 +80,59 @@ describe('clock offset', () => {
     const tracked = createClockTrackingFetch(vi.fn().mockResolvedValue(new Response('ok')));
     await tracked('https://example.test');
     expect(clockOffsetMs()).toBeNull();
+  });
+
+  it('uses the midpoint of the round trip as the device time of the server reading', () => {
+    recordServerDate(SERVER_DATE, SERVER_MS + 600, SERVER_MS - 400);
+    expect(clockOffsetMs()).toBe(100);
+    expect(serverOffsetMs()).toBe(-100);
+  });
+
+  it('ignores samples whose round trip exceeds five seconds', () => {
+    recordServerDate(SERVER_DATE, SERVER_MS + 6000, SERVER_MS);
+    expect(clockOffsetMs()).toBeNull();
+  });
+
+  it('smooths with the median of the last five samples', () => {
+    for (const skew of [1000, 1000, 1000, 90_000, 1000])
+      recordServerDate(SERVER_DATE, SERVER_MS + skew);
+    expect(clockOffsetMs()).toBe(1000);
+    for (const skew of [2000, 2000, 2000]) recordServerDate(SERVER_DATE, SERVER_MS + skew);
+    expect(clockOffsetMs()).toBe(2000);
+  });
+
+  it('keeps the last estimate across a restart', async () => {
+    recordServerDate(SERVER_DATE, SERVER_MS - 5 * 60_000);
+    expect(localStorage.getItem(CLOCK_OFFSET_STORAGE_KEY)).not.toBeNull();
+    vi.resetModules();
+    const fresh = await import('$lib/shared/stores/clockOffset.svelte');
+    expect(fresh.clockOffsetMs()).toBe(-5 * 60_000);
+    expect(fresh.serverOffsetMs()).toBe(5 * 60_000);
+  });
+
+  it('stamps with device time plus the server offset', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(SERVER_MS - 5 * 60_000);
+      recordServerDate(SERVER_DATE, SERVER_MS - 5 * 60_000);
+      expect(correctedNowMs()).toBe(SERVER_MS);
+      expect(correctedNowIso()).toBe(new Date(SERVER_MS).toISOString());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a device 5 minutes behind that edits after another device still wins', () => {
+    vi.useFakeTimers();
+    try {
+      const otherDeviceStamp = SERVER_MS;
+      vi.setSystemTime(SERVER_MS + 60_000 - 5 * 60_000);
+      recordServerDate(SERVER_DATE, SERVER_MS - 5 * 60_000);
+      const behindUncorrected = new Date(Date.now()).toISOString();
+      expect(Date.parse(behindUncorrected)).toBeLessThan(otherDeviceStamp);
+      expect(Date.parse(correctedNowIso())).toBeGreaterThan(otherDeviceStamp);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

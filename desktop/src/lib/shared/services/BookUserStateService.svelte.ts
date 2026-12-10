@@ -1,4 +1,5 @@
 import { invoke } from '$lib/shared/api/invokeWrapper';
+import { correctedNowIso } from '$lib/shared/stores/clockOffset.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
 import { normalizeRating } from '$lib/shared/utils/rating';
@@ -41,7 +42,7 @@ export class BookUserStateService {
     private readonly deps: UserStateDeps = {
       dao: new SyncOutboxDao(),
       userId: () => authState.userId,
-      now: () => new Date().toISOString(),
+      now: correctedNowIso,
     },
   ) {}
 
