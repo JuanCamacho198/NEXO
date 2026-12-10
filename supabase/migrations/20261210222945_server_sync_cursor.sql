@@ -1,4 +1,4 @@
--- PROPOSED, NOT APPLIED. `updated_at` is written by each client and also drives last-write-wins,
+-- `updated_at` is written by each client and also drives last-write-wins,
 -- so it cannot be a pull cursor: a device with a slow clock (or a delayed push) writes rows below
 -- every other device's pull marker. `synced_at` is assigned by the server on every write.
 -- Clients keep `updated_at` for LWW and switch their pull cursor to `synced_at` afterwards.
@@ -8,7 +8,9 @@ alter table public.collection_books add column if not exists synced_at timestamp
 alter table public.user_books add column if not exists synced_at timestamptz not null default now();
 
 create or replace function public.set_synced_at() returns trigger
-language plpgsql as $$
+language plpgsql
+set search_path = ''
+as $$
 begin
   new.synced_at := clock_timestamp();
   return new;
