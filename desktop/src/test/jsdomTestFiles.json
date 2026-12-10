@@ -166,6 +166,8 @@
     "src/test/unit/sync/DriveSection.test.ts",
     "src/test/unit/sync/SyncView.test.ts",
     "src/test/unit/sync/continuityFixture.golden.test.ts",
+    "src/test/unit/components/StarRating.test.ts",
+    "src/test/unit/stores/FinishPromptState.test.ts",
     "src/test/unit/ui/AddonInstallConfirmDialog.test.ts",
     "src/test/unit/ui/FeedbackDialog.test.ts"
   ]
