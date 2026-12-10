@@ -32,7 +32,7 @@ export async function enqueueBookMetadataPush(
     JSON.stringify({
       userId,
       ...metadata,
-      ...(options.fillOnly ? { fillOnly: true } : {}),
+      fillOnly: options.fillOnly === true,
       updatedAt: deps.now(),
     }),
   );

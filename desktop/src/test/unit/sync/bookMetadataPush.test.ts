@@ -29,6 +29,7 @@ describe('enqueueBookMetadataPush', () => {
       description: 'x',
       publisher: null,
       tags: ['a'],
+      fillOnly: false,
       updatedAt: '2026-12-10T10:00:00.000Z',
     });
   });
