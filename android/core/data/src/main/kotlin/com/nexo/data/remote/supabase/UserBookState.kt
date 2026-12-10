@@ -95,6 +95,16 @@ fun BookEntity.mergeRemoteUserState(remote: UserBookStateRow): BookEntity {
     return merged
 }
 
+/** True only when the server holds a strictly newer stamp, the sole reason a guarded update may match nothing and still be dropped. */
+internal fun serverStampIsNewer(
+    serverStamp: String?,
+    pushStamp: String,
+): Boolean {
+    val server = stampMillis(serverStamp) ?: return false
+    val push = stampMillis(pushStamp) ?: return false
+    return server >= push
+}
+
 internal fun isoStamp(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).toString()
 
 /** A timestamp as a quoted PostgREST filter value, so a `+00:00` offset is not decoded as a space. */

@@ -207,10 +207,13 @@ class SyncOrchestratorImpl(
                 }.launchIn(sessionScope)
     }
 
+    private val catchUpDebouncer = CatchUpDebouncer()
+
     private fun catchUpWhenItTurnsTrue(signal: StateFlow<Boolean>) {
         signal
             .drop(1)
             .filter { it }
+            .filter { catchUpDebouncer.tryAcquire() }
             .onEach { progress.requestCatchUp() }
             .launchIn(sessionScope)
     }

@@ -224,17 +224,17 @@ class GoogleDriveSyncService(
                 SyncEntityType.HIGHLIGHT.name,
                 SyncEntityType.BOOKMARK.name,
                 SyncEntityType.READING_SESSION.name,
+                SyncEntityType.BOOK_STATE.name,
+                SyncEntityType.COLLECTION.name,
+                SyncEntityType.COLLECTION_BOOK.name,
                 -> {
-                    // PR4: Drive is cold only — Supabase owns all hot state
-                    // (progress/highlights/bookmarks/sessions via PostgREST onConflict
-                    // + single Realtime supervisor). Leave these outbox rows for
-                    // SupabaseProgressSync; never consume them here (prevents empty
-                    // payload replay and silent session loss).
+                    // Drive is cold only — Supabase owns all hot state. Leave these rows for
+                    // SupabaseProgressSync; consuming them here silently lost rating/status/
+                    // favorite/collection writes whenever Drive was authorized and online.
                     continue
                 }
                 else -> {
-                    // Unknown types are silently skipped and removed
-                    outboxDao.deleteById(item.id, session.userId)
+                    DebugLog.warn(COMPONENT, "schedulePush: leaving unknown outbox type ${item.entityType} untouched")
                 }
             }
         }

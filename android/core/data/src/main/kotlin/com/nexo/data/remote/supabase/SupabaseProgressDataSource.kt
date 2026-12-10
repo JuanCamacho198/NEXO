@@ -488,10 +488,10 @@ class SupabaseProgressDataSource {
                     }
                 }.data
         if (updated.trim() != "[]") return
-        runCatching { Log.d(TAG, "Guarded ${push.field.wire} update matched 0 rows for ${push.bookId}; stale stamp or missing book") }
+        runCatching { Log.w(TAG, "Guarded ${push.field.wire} update matched 0 rows for ${push.bookId}; reading the server stamp") }
         val existing =
             postgrest["user_books"]
-                .select(Columns.list("id")) {
+                .select(Columns.list("id", stampColumn)) {
                     filter {
                         eq("user_id", userId)
                         eq("id", push.bookId)
@@ -499,6 +499,19 @@ class SupabaseProgressDataSource {
                     limit(1)
                 }.data
         check(existing.trim() != "[]") { "Book ${push.bookId} is not in the catalog yet" }
+        val serverStamp =
+            kotlinx.serialization.json.Json
+                .parseToJsonElement(existing)
+                .let { it as? kotlinx.serialization.json.JsonArray }
+                ?.firstOrNull()
+                ?.let { it as? kotlinx.serialization.json.JsonObject }
+                ?.get(stampColumn)
+                ?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+                ?.takeUnless { it is kotlinx.serialization.json.JsonNull }
+                ?.content
+        check(serverStampIsNewer(serverStamp, push.updatedAt)) {
+            "Guarded ${push.field.wire} update for ${push.bookId} matched 0 rows but the server stamp ($serverStamp) is not newer than ${push.updatedAt}"
+        }
     }
 
     private suspend inline fun <reified T : Any> fetchRowsChangedSince(
