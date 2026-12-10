@@ -1264,7 +1264,7 @@ object AppDatabaseMigrations {
      * its own last-write-wins stamp. A manual status exists only where the user
      * chose one: the old explicit `status` column maps across (and is cleared);
      * `reading_state` is progress-derived, so it never becomes a manual choice.
-     * Half-unit ratings (0..10) are converted to whole stars (1..5, half rounding up).
+     * Ratings stay in half-units (1..10); 0 or negative means unrated and becomes NULL.
      * Existing ratings and manual statuses of books already in the cloud catalog
      * are queued once so the other devices see them; remote stamps still arbitrate.
      */
@@ -1276,10 +1276,7 @@ object AppDatabaseMigrations {
                 connection.execSQL("ALTER TABLE books ADD COLUMN reading_status_updated_at INTEGER")
                 connection.execSQL("ALTER TABLE books ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0")
                 connection.execSQL("ALTER TABLE books ADD COLUMN favorite_updated_at INTEGER")
-                connection.execSQL(
-                    "UPDATE books SET user_rating = CASE WHEN user_rating IS NULL OR user_rating <= 0 THEN NULL " +
-                        "ELSE (user_rating + 1) / 2 END",
-                )
+                connection.execSQL("UPDATE books SET user_rating = NULL WHERE user_rating <= 0")
                 connection.execSQL("UPDATE books SET rating_updated_at = updated_at WHERE user_rating IS NOT NULL")
                 connection.execSQL(
                     "UPDATE books SET reading_status = CASE status " +
@@ -1293,7 +1290,7 @@ object AppDatabaseMigrations {
                 connection.execSQL(
                     "INSERT OR IGNORE INTO sync_outbox (id, entity_type, entity_id, operation, payload, created_at, retry_count, user_id) " +
                         "SELECT 'outbox-mig40-' || id || '-rating', 'BOOK_STATE', id || ':rating', 'UPDATE', " +
-                        "'{\"bookId\":\"' || id || '\",\"field\":\"rating\",\"value\":' || user_rating || ',\"updatedAt\":\"' || $stamp || '\"}', " +
+                        "'{\"bookId\":\"' || id || '\",\"field\":\"rating\",\"value\":' || (user_rating / 2.0) || ',\"updatedAt\":\"' || $stamp || '\"}', " +
                         "updated_at, 0, user_id FROM books WHERE user_rating IS NOT NULL AND $queueable",
                 )
                 connection.execSQL(
