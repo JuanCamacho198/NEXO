@@ -113,6 +113,8 @@
     <string name="settings_drive_cold_export">Export to Drive</string>
     <string name="settings_drive_cold_export_error">Cold backup export failed</string>
     <string name="settings_drive_cold_export_success">Cold backup exported to Drive</string>
+    <string name="settings_drive_cold_needs_authorization">Authorize Google Drive above to enable backups.</string>
+    <string name="settings_drive_cold_needs_sign_in">Sign in to your account to use backups.</string>
     <string name="settings_drive_cold_exporting">Exporting…</string>
     <string name="settings_drive_cold_import">Import from Drive</string>
     <string name="settings_drive_cold_import_error">Cold backup import failed</string>

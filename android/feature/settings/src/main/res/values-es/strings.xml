@@ -134,6 +134,8 @@
     <string name="settings_drive_cold_export">Exportar a Drive</string>
     <string name="settings_drive_cold_export_error">Falló la exportación del respaldo frío</string>
     <string name="settings_drive_cold_export_success">Respaldo frío exportado a Drive</string>
+    <string name="settings_drive_cold_needs_authorization">Autorizá Google Drive arriba para habilitar los respaldos.</string>
+    <string name="settings_drive_cold_needs_sign_in">Iniciá sesión en tu cuenta para usar los respaldos.</string>
     <string name="settings_drive_cold_exporting">Exportando…</string>
     <string name="settings_drive_cold_import">Importar desde Drive</string>
     <string name="settings_drive_cold_import_error">Falló la importación del respaldo frío</string>

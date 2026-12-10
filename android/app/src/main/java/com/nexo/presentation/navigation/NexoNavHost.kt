@@ -36,6 +36,7 @@ import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.data.remote.sync.SyncService
 import com.nexo.data.repository.NotificationRepository
 import com.nexo.data.repository.ReadingGoalRepository
@@ -159,6 +160,7 @@ fun NexoNavHost(
     readingGoalRepository: ReadingGoalRepository,
     readingGoalPreferences: ReadingGoalPreferences,
     storageRepository: StorageRepository,
+    driveColdBackupService: DriveColdBackupService,
     cacheRepository: CacheRepository,
     translationHistoryRepository: TranslationHistoryRepository,
     definitionHistoryRepository: DefinitionHistoryRepository,
@@ -633,6 +635,7 @@ fun NexoNavHost(
                             readingGoalRepository = readingGoalRepository,
                             notificationPreferencesStore = notificationPreferencesStore,
                             storageRepository = storageRepository,
+                            driveColdBackupService = driveColdBackupService,
                             cacheRepository = cacheRepository,
                             libraryRepository = libraryRepository,
                             activeUserProvider = activeUserProvider,

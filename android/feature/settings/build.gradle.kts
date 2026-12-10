@@ -288,5 +288,6 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.testing.mockk)
     testImplementation(libs.testing.robolectric)
 }

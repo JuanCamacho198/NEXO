@@ -30,6 +30,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.nexo.BuildConfig
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
+import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.data.session.AccountProfilePreferences
 import com.nexo.data.session.NotificationPreferencesStore
 import com.nexo.data.session.ReadingGoalPreferences
@@ -97,6 +98,7 @@ fun SettingsScreen(
     readingGoalRepository: com.nexo.data.repository.ReadingGoalRepository? = null,
     notificationPreferencesStore: NotificationPreferencesStore? = null,
     storageRepository: StorageRepository? = null,
+    driveColdBackupService: DriveColdBackupService? = null,
     cacheRepository: CacheRepository? = null,
     libraryRepository: LibraryRepository? = null,
     updateViewModel: UpdateViewModel? = null,
@@ -128,6 +130,7 @@ fun SettingsScreen(
         readingGoalRepository = readingGoalRepository,
         notificationPreferencesStore = notificationPreferencesStore,
         storageRepository = storageRepository,
+        driveColdBackupService = driveColdBackupService,
         cacheRepository = cacheRepository,
         libraryRepository = libraryRepository,
         updateViewModel = updateViewModel,
@@ -164,6 +167,7 @@ private fun SettingsScreenContent(
     readingGoalRepository: com.nexo.data.repository.ReadingGoalRepository? = null,
     notificationPreferencesStore: NotificationPreferencesStore? = null,
     storageRepository: StorageRepository? = null,
+    driveColdBackupService: DriveColdBackupService? = null,
     cacheRepository: CacheRepository? = null,
     libraryRepository: LibraryRepository? = null,
     updateViewModel: UpdateViewModel? = null,
@@ -353,6 +357,8 @@ private fun SettingsScreenContent(
                     onNavigateToStorage = {
                         nestedNavController.navigate(NexoDestination.SettingsStorage.route)
                     },
+                    driveColdBackupService = driveColdBackupService,
+                    userId = authSession?.userId,
                 )
             }
 

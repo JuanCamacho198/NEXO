@@ -25,6 +25,7 @@ import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.supabase.SupabaseClientProvider
 import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.data.remote.sync.SyncService
 import com.nexo.data.repository.NotificationRepository
 import com.nexo.data.repository.ReadingGoalRepository
@@ -144,6 +145,8 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var tourRepository: TourRepository
 
     @Inject lateinit var storageRepository: StorageRepository
+
+    @Inject lateinit var driveColdBackupService: DriveColdBackupService
 
     @Inject lateinit var cacheRepository: CacheRepository
 
@@ -282,6 +285,7 @@ class MainActivity : AppCompatActivity() {
                             readingGoalRepository = readingGoalRepository,
                             readingGoalPreferences = readingGoalPreferences,
                             storageRepository = storageRepository,
+                            driveColdBackupService = driveColdBackupService,
                             cacheRepository = cacheRepository,
                             translationHistoryRepository = translationHistoryRepository,
                             definitionHistoryRepository = definitionHistoryRepository,

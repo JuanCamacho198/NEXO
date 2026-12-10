@@ -17,6 +17,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
+import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.data.repository.ReadingGoalRepository
 import com.nexo.data.session.DefinitionPreferences
 import com.nexo.data.session.NotificationPreferencesStore
@@ -63,6 +64,7 @@ fun NavGraphBuilder.settingsGraph(
     readingGoalRepository: ReadingGoalRepository,
     notificationPreferencesStore: NotificationPreferencesStore,
     storageRepository: StorageRepository,
+    driveColdBackupService: DriveColdBackupService,
     cacheRepository: CacheRepository,
     libraryRepository: LibraryRepository,
     activeUserProvider: ActiveUserProvider,
@@ -153,6 +155,7 @@ fun NavGraphBuilder.settingsGraph(
             readingGoalRepository = readingGoalRepository,
             notificationPreferencesStore = notificationPreferencesStore,
             storageRepository = storageRepository,
+            driveColdBackupService = driveColdBackupService,
             cacheRepository = cacheRepository,
             libraryRepository = libraryRepository,
             activeUser = activeUserProvider,
