@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.ReadingProgress
+import com.nexo.domain.model.ReadingStatus
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,6 +54,18 @@ class BookDetailViewModel(
     fun updateRating(rating: Int?) {
         viewModelScope.launch {
             libraryRepository.setRating(bookId, activeUser.requireUserId(), rating)
+        }
+    }
+
+    fun updateStatus(status: ReadingStatus?) {
+        viewModelScope.launch {
+            libraryRepository.setStatus(bookId, activeUser.requireUserId(), status)
+        }
+    }
+
+    fun updateFavorite(favorite: Boolean) {
+        viewModelScope.launch {
+            libraryRepository.setFavorite(bookId, activeUser.requireUserId(), favorite)
         }
     }
 

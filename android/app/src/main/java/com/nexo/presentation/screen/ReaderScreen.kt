@@ -35,11 +35,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.BuildConfig
 import com.nexo.R
+import com.nexo.data.session.FinishPromptPreferences
 import com.nexo.debug.DebugLog
 import com.nexo.debug.DebugPanel
 import com.nexo.debug.DebugPrefs
 import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.shouldShowFinishPrompt
 import com.nexo.presentation.screen.reader.BookmarkSpots
+import com.nexo.presentation.screen.reader.FinishRatingPrompt
 import com.nexo.presentation.screen.reader.ReaderScreenContentHost
 import com.nexo.presentation.screen.reader.ReaderScreenEffects
 import com.nexo.presentation.screen.reader.ReaderScreenOverlaysHost
@@ -153,6 +156,17 @@ fun ReaderScreen(
     val inspectHighlightsHtmlTrigger = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     val logWebViewTreeTrigger = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val finishPromptPreferences = remember { FinishPromptPreferences(context) }
+    var finishPromptBookId by remember { mutableStateOf<String?>(null) }
+    var finishPromptRating by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(sessionUiState.progressPercent, sessionUiState.selectedBookId) {
+        val bookId = sessionUiState.selectedBookId ?: return@LaunchedEffect
+        if (shouldShowFinishPrompt(sessionUiState.progressPercent, finishPromptPreferences.wasPrompted(bookId))) {
+            finishPromptPreferences.markPrompted(bookId)
+            finishPromptRating = null
+            finishPromptBookId = bookId
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.uiEvent.collect { event ->
@@ -362,6 +376,22 @@ fun ReaderScreen(
                 },
                 onInspectHighlightsHtml = { inspectHighlightsHtmlTrigger.tryEmit(Unit) },
                 onLogWebViewTree = { logWebViewTreeTrigger.tryEmit(Unit) },
+            )
+        }
+
+        if (finishPromptBookId != null) {
+            FinishRatingPrompt(
+                rating = finishPromptRating,
+                onRatingChanged = {
+                    finishPromptRating = it
+                    viewModel.rateCurrentBook(it)
+                },
+                onDismiss = { finishPromptBookId = null },
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 72.dp),
             )
         }
 

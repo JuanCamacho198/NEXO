@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatAlignJustify
@@ -529,6 +530,9 @@ object NexoIcons {
 
     /** Favorite — heart glyph for the Romance genre chip. Source: `Icons.Rounded.Favorite`. */
     val Favorite = Icons.Rounded.Favorite
+
+    /** Outlined heart (not a favorite). Source: `Icons.Rounded.FavoriteBorder`. */
+    val FavoriteBorder = Icons.Rounded.FavoriteBorder
 
     /** AutoAwesome — sparkle glyph for the Science fiction genre chip. Source: `Icons.Rounded.AutoAwesome`. */
     val AutoAwesome = Icons.Rounded.AutoAwesome

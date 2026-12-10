@@ -42,6 +42,7 @@ import com.nexo.domain.metadata.parseChipList
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.ReadingProgress
+import com.nexo.domain.model.ReadingStatus
 import com.nexo.feature.bookdetail.R
 import com.nexo.presentation.viewmodel.BookDetailViewModel
 import com.nexo.ui.components.BookSynopsis
@@ -161,6 +162,8 @@ fun BookDetailScreen(
                         book = book,
                         progress = state.readingProgress,
                         onRatingChanged = { viewModel.updateRating(it) },
+                        onStatusChanged = { viewModel.updateStatus(it) },
+                        onFavoriteChanged = { viewModel.updateFavorite(it) },
                         onContinueReading = onContinueReading,
                         topInset = topInset,
                     )
@@ -211,6 +214,8 @@ internal fun BookDetailContent(
     onRatingChanged: (Int?) -> Unit,
     onContinueReading: (String, String?, String) -> Unit,
     topInset: Dp = 0.dp,
+    onStatusChanged: (ReadingStatus?) -> Unit = {},
+    onFavoriteChanged: (Boolean) -> Unit = {},
 ) {
     val entrance = rememberEntranceProgress()
     Column(
@@ -225,6 +230,15 @@ internal fun BookDetailContent(
             onRatingChanged = onRatingChanged,
             onContinueReading = onContinueReading,
             topInset = topInset,
+        )
+
+        BookStatusRow(
+            manualStatus = book.manualStatus,
+            progressPercentage = progress?.percentage ?: book.progressPercentage,
+            isFavorite = book.isFavorite,
+            onStatusChanged = onStatusChanged,
+            onFavoriteChanged = onFavoriteChanged,
+            modifier = Modifier.padding(top = 8.dp),
         )
 
         Column(

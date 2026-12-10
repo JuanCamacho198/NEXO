@@ -42,8 +42,6 @@
     <string name="book_card_remove_from_library">Remove from library</string>
     <!-- Book detail -->
     <string name="book_detail_estimated_pages">\u2248%1$d</string>
-    <string name="book_detail_rating_star_full">%1$d stars</string>
-    <string name="book_detail_rating_star_half">%1$.1f stars</string>
     <string name="book_download">Download</string>
     <string name="book_downloading">Downloading…</string>
     <!-- Navigation errors -->
@@ -377,8 +375,8 @@
     <!-- Library -->
     <string name="library_menu_edit_metadata">Edit Metadata</string>
     <!-- Library Context Menu -->
-    <string name="library_menu_mark_completed">Mark as read</string>
-    <string name="library_menu_mark_plan_to_read">Plan to Read</string>
+    <string name="library_menu_mark_completed">Mark as finished</string>
+    <string name="library_menu_mark_plan_to_read">Mark as to read</string>
     <string name="library_menu_remove">Remove from Library</string>
     <string name="library_menu_share">Share file</string>
     <string name="library_remove_cancel">Cancel</string>
@@ -399,8 +397,8 @@
     <!-- Library snackbars -->
     <string name="library_snackbar_book_deleted">Deleted "%1$s"</string>
     <!-- Library Snackbars -->
-    <string name="library_snackbar_marked_completed">Marked as read</string>
-    <string name="library_snackbar_marked_plan_to_read">Marked as Plan to Read</string>
+    <string name="library_snackbar_marked_completed">Marked as finished</string>
+    <string name="library_snackbar_marked_plan_to_read">Marked as to read</string>
     <string name="library_snackbar_metadata_saved">Metadata updated</string>
     <string name="library_snackbar_status_failed">Couldn\'t update status</string>
     <string name="library_sort_author">Author</string>
@@ -408,11 +406,11 @@
     <string name="library_sort_label">Sort by:</string>
     <string name="library_sort_last_read">Last read</string>
     <string name="library_sort_title">Title</string>
-    <string name="library_status_completed">Completed</string>
+    <string name="library_status_completed">Finished</string>
     <string name="library_status_in_progress">%1$d min</string>
     <string name="library_tab_all">All</string>
-    <string name="library_tab_completed">Completed</string>
-    <string name="library_tab_pending">Pending</string>
+    <string name="library_tab_completed">Finished</string>
+    <string name="library_tab_pending">To read</string>
     <string name="library_tab_reading">Reading</string>
     <string name="library_view_grid">Grid view</string>
     <string name="library_view_list">List view</string>
@@ -786,4 +784,7 @@
         <item quantity="other">Offline · %d changes to upload</item>
     </plurals>
     <string name="reader_offline_indicator">Offline: your changes are saved and will upload when you reconnect</string>
+    <string name="reader_finish_prompt">Finished it? Rate it</string>
+    <string name="reader_finish_dismiss">Dismiss</string>
+    <string name="book_detail_rating_state">%1$d of 5 stars</string>
 </resources>

@@ -40,8 +40,6 @@
     <string name="book_card_progress">Progreso de lectura: %1$d por ciento</string>
     <string name="book_card_remove_from_library">Eliminar de estantería</string>
     <string name="book_detail_estimated_pages">≈%1$d</string>
-    <string name="book_detail_rating_star_full">%1$d estrellas</string>
-    <string name="book_detail_rating_star_half">%1$.1f estrellas</string>
     <string name="book_download">Descargar</string>
     <string name="book_downloading">Descargando…</string>
     <!-- Navigation errors -->
@@ -373,8 +371,8 @@
     <!-- Library -->
     <string name="library_menu_edit_metadata">Editar metadatos</string>
     <!-- Library Context Menu -->
-    <string name="library_menu_mark_completed">Marcar como leído</string>
-    <string name="library_menu_mark_plan_to_read">Planeo leer</string>
+    <string name="library_menu_mark_completed">Marcar como terminado</string>
+    <string name="library_menu_mark_plan_to_read">Marcar como por leer</string>
     <string name="library_menu_remove">Quitar de la biblioteca</string>
     <string name="library_menu_share">Compartir archivo</string>
     <string name="library_remove_cancel">Cancelar</string>
@@ -395,8 +393,8 @@
     <!-- Library snackbars -->
     <string name="library_snackbar_book_deleted">Se eliminó "%1$s"</string>
     <!-- Library Snackbars -->
-    <string name="library_snackbar_marked_completed">Marcado como leído</string>
-    <string name="library_snackbar_marked_plan_to_read">Marcado como Planeo leer</string>
+    <string name="library_snackbar_marked_completed">Marcado como terminado</string>
+    <string name="library_snackbar_marked_plan_to_read">Marcado como por leer</string>
     <string name="library_snackbar_metadata_saved">Metadatos actualizados</string>
     <string name="library_snackbar_status_failed">No se pudo actualizar el estado</string>
     <string name="library_sort_author">Autor</string>
@@ -404,11 +402,11 @@
     <string name="library_sort_label">Ordenar por:</string>
     <string name="library_sort_last_read">Última lectura</string>
     <string name="library_sort_title">Título</string>
-    <string name="library_status_completed">Completado</string>
+    <string name="library_status_completed">Terminado</string>
     <string name="library_status_in_progress">%1$d min</string>
     <string name="library_tab_all">Todos</string>
-    <string name="library_tab_completed">Completados</string>
-    <string name="library_tab_pending">Pendientes</string>
+    <string name="library_tab_completed">Terminado</string>
+    <string name="library_tab_pending">Por leer</string>
     <string name="library_tab_reading">Leyendo</string>
     <string name="library_view_grid">Vista de cuadrícula</string>
     <string name="library_view_list">Vista de lista</string>
@@ -790,4 +788,7 @@
         <item quantity="other">Sin conexión · %d cambios por subir</item>
     </plurals>
     <string name="reader_offline_indicator">Sin conexión: tus cambios se guardan y se subirán al reconectar</string>
+    <string name="reader_finish_prompt">¿Lo terminaste? Califícalo</string>
+    <string name="reader_finish_dismiss">Cerrar</string>
+    <string name="book_detail_rating_state">%1$d de 5 estrellas</string>
 </resources>

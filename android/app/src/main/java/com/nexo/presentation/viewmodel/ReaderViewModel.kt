@@ -356,6 +356,11 @@ class ReaderViewModel(
         )
     }
 
+    fun rateCurrentBook(rating: Int?) {
+        val bookId = sessionUiState.value.selectedBookId ?: return
+        viewModelScope.launch { libraryRepository?.setRating(bookId, activeUser.requireUserId(), rating) }
+    }
+
     // ── Book Loading ──────────────────────────────────────────────────
 
     // Slice 4 (SDD reader-facade-split, T5): the navigateToCfiAfterLoad
