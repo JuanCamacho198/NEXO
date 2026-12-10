@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +66,7 @@ private const val BackdropAlpha = 0.55f
 /** The cover rises in from slightly smaller, once per visit to this book. */
 private const val CoverStartScale = 0.9f
 private const val CoverEnterMs = 520
+private const val MAX_RATING = 5
 
 /**
  * Book detail hero: the book's own cover, blurred, as the backdrop; the cover
@@ -235,19 +238,24 @@ private fun RatingRow(
                 onRatingChanged = onRatingChanged,
                 stateDescriptionFormat = stringResource(R.string.book_detail_rating_state),
             )
-            if (rating != null) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = colors.surface,
-                    contentColor = colors.textPrimary,
-                ) {
-                    Text(
-                        text = stringResource(R.string.book_detail_rating_value, rating),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
+            // Always laid out so the stars never shift when the first rating makes the badge appear.
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = colors.surface,
+                contentColor = colors.textPrimary,
+                modifier =
+                    if (rating != null) {
+                        Modifier
+                    } else {
+                        Modifier.alpha(0f).clearAndSetSemantics { }
+                    },
+            ) {
+                Text(
+                    text = stringResource(R.string.book_detail_rating_value, rating ?: MAX_RATING),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
         }
         Text(
