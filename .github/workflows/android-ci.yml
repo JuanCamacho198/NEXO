@@ -514,10 +514,20 @@ jobs:
         # AVD would otherwise hold. The precompile has OOMed in this job before
         # (hiltAggregateDepsDebug pulls the whole app plus androidTest graph),
         # and raising it globally would fight the emulator later.
+        #
+        # Run 48420768175 still died with OutOfMemoryError in
+        # :app:compileDebugJavaWithJavac (right after compileDebugKotlin). javac
+        # and the Kotlin daemon were both resident: Gradle 3072 + metaspace 1024
+        # + Kotlin daemon 1536 (job-level JAVA_OPTS) = ~5.6 GB of heap ceilings,
+        # and the Kotlin daemon kept its heap while javac needed the Gradle heap.
+        # `in-process` removes the separate daemon: Kotlin compiles inside the
+        # Gradle JVM, so that 1536 MB goes into the Gradle heap instead
+        # (4608 + 1024 metaspace = ~5.6 GB, same total, no idle daemon), with
+        # ~1.4 GB left for the OS. Safe only because the emulator is not running.
         env:
           GRADLE_OPTS: >-
-            -Dorg.gradle.jvmargs=-Xmx3072m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1024m
-        run: ./gradlew --build-cache --max-workers=2 -Dorg.gradle.vfs.watch=false :app:assembleDebug :app:assembleDebugAndroidTest
+            -Dorg.gradle.jvmargs=-Xmx4608m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1024m
+        run: ./gradlew --build-cache --max-workers=2 -Dorg.gradle.vfs.watch=false -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest
 
       - name: Run instrumented tests on the emulator
         # `-no-snapshot-save` loads the cached snapshot read-only: a test run
