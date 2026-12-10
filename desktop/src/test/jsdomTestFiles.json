@@ -63,6 +63,7 @@
     "src/test/unit/components/ShelfActionMenu.test.ts",
     "src/test/unit/components/ShelfDetailEditEntry.test.ts",
     "src/test/unit/components/ShelfDetailLayout.test.ts",
+    "src/test/unit/components/ShelfDetailStatus.test.ts",
     "src/test/unit/components/ShortcutHelpModal.test.ts",
     "src/test/unit/components/ShortcutList.test.ts",
     "src/test/unit/components/StatsChart.test.ts",

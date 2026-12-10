@@ -186,7 +186,7 @@ class LibraryDomainState {
   }
   async handleStatusChange(
     book: ReaderBook,
-    status: 'to_read' | 'reading' | 'completed',
+    status: 'to_read' | 'reading' | 'completed' | null,
   ): Promise<void> {
     try {
       await bookUserState.setStatus(book.id, status);

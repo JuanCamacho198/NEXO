@@ -33,7 +33,7 @@
     onStartReading: (book: LibraryBookDto) => void | Promise<void>;
     /** Opens the shared metadata editor (EditMetadataModal) over this view. */
     onEdit: (book: LibraryBookDto) => void;
-    onStatusChange: (book: LibraryBookDto, status: string) => void | Promise<void>;
+    onStatusChange: (book: LibraryBookDto, status: string | null) => void | Promise<void>;
     onToggleFavorite: (book: LibraryBookDto) => void | Promise<void>;
     onRemove: (book: LibraryBookDto) => void;
   };
@@ -188,9 +188,10 @@
                     : 'bg-(--color-brand) text-white'
                   : 'text-(--color-text-muted) hover:text-(--color-primary)'}"
                 onclick={() => {
-                  if (!active || effective.automatic) {
-                    void onStatusChange(shelfDetail, option.value);
-                  }
+                  void onStatusChange(
+                    shelfDetail,
+                    active && !effective.automatic ? null : option.value,
+                  );
                 }}>{t(option.key as MessageKey)}</button
               >
             {/each}

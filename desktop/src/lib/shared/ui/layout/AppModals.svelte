@@ -140,7 +140,7 @@
   onStatusChange={(b, s) =>
     libraryState.handleStatusChange(
       b as unknown as ReaderBook,
-      s as 'to_read' | 'reading' | 'completed',
+      s as 'to_read' | 'reading' | 'completed' | null,
     )}
   onToggleFavorite={(b) => libraryState.handleToggleFavorite(b as unknown as ReaderBook)}
   onRemove={(b) => {
