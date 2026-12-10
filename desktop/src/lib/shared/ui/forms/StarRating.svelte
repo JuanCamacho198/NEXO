@@ -46,7 +46,12 @@
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    const step: Record<string, number> = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 };
+    const step: Record<string, number> = {
+      ArrowRight: 1,
+      ArrowUp: 1,
+      ArrowLeft: -1,
+      ArrowDown: -1,
+    };
     if (event.key in step) {
       event.preventDefault();
       draft = Math.max(0, Math.min(MAX, current + step[event.key]));

@@ -25,7 +25,9 @@
     }),
   );
   const label = $derived(
-    chip ? t(chip.labelKey, chip.kind === 'offline' && chip.count ? { count: chip.count } : {}) : '',
+    chip
+      ? t(chip.labelKey, chip.kind === 'offline' && chip.count ? { count: chip.count } : {})
+      : '',
   );
 
   const chipClass =
