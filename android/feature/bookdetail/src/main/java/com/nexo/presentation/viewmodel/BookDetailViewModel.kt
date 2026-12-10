@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookCollection
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.model.ReadingStatus
+import com.nexo.domain.repository.CollectionRepository
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,13 +21,20 @@ import kotlinx.coroutines.launch
 data class BookDetailUiState(
     val book: Book? = null,
     val readingProgress: ReadingProgress? = null,
+    val progressBlock: ProgressBlockState = ProgressBlockState.NotStarted,
+    val allCollections: List<BookCollection> = emptyList(),
+    val memberOf: Set<String> = emptySet(),
     val isLoading: Boolean = true,
-)
+    val removed: Boolean = false,
+) {
+    val bookCollections: List<BookCollection> get() = allCollections.filter { it.id in memberOf }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BookDetailViewModel(
     private val bookId: String,
     private val libraryRepository: LibraryRepository,
+    private val collectionRepository: CollectionRepository,
     private val activeUser: ActiveUserProvider,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(BookDetailUiState())
@@ -36,15 +45,28 @@ class BookDetailViewModel(
             activeUser.userId
                 .flatMapLatest { userId ->
                     val id = userId.orEmpty()
-                    libraryRepository
-                        .observeBookById(bookId, id)
-                        .combine(libraryRepository.observeProgressForBook(bookId, id)) { book, progress ->
-                            BookDetailUiState(
-                                book = book,
-                                readingProgress = progress,
-                                isLoading = false,
-                            )
-                        }
+                    combine(
+                        libraryRepository.observeBookById(bookId, id),
+                        libraryRepository.observeProgressForBook(bookId, id),
+                        libraryRepository.observeReadingTimeByBook(id),
+                        collectionRepository.observeCollections(id),
+                        collectionRepository.observeCollectionIdsForBook(bookId, id),
+                    ) { book, progress, timeByBook, collections, memberOf ->
+                        BookDetailUiState(
+                            book = book,
+                            readingProgress = progress,
+                            progressBlock =
+                                if (book == null) {
+                                    ProgressBlockState.NotStarted
+                                } else {
+                                    progressBlockState(book, progress, timeByBook[bookId])
+                                },
+                            allCollections = collections,
+                            memberOf = memberOf,
+                            isLoading = false,
+                            removed = _uiState.value.removed,
+                        )
+                    }
                 }.collect { state ->
                     _uiState.value = state
                 }
@@ -69,25 +91,42 @@ class BookDetailViewModel(
         }
     }
 
-    fun getCurrentPageDisplay(): String {
-        val progress = _uiState.value.readingProgress
-        val book = _uiState.value.book
-        val page = progress?.currentPage
-        val total = book?.totalPages
-        return when {
-            page != null && total != null -> "Page $page / $total"
-            page != null -> "Page $page"
-            total != null -> "0 / $total"
-            else -> "-- / --"
+    fun toggleCollection(
+        collection: BookCollection,
+        add: Boolean,
+    ) {
+        viewModelScope.launch {
+            val userId = activeUser.requireUserId()
+            if (add) {
+                collectionRepository.addBook(collection.id, bookId, userId)
+            } else {
+                collectionRepository.removeBook(collection.id, bookId, userId)
+            }
+        }
+    }
+
+    fun createCollection(name: String) {
+        viewModelScope.launch {
+            val userId = activeUser.requireUserId()
+            collectionRepository.create(name, null, userId)?.let { collectionRepository.addBook(it, bookId, userId) }
+        }
+    }
+
+    fun removeFromLibrary() {
+        viewModelScope.launch {
+            libraryRepository
+                .deleteBookLocalOnly(bookId, activeUser.requireUserId())
+                .onSuccess { _uiState.value = _uiState.value.copy(removed = true) }
         }
     }
 
     class Factory(
         private val bookId: String,
         private val libraryRepository: LibraryRepository,
+        private val collectionRepository: CollectionRepository,
         private val activeUser: ActiveUserProvider,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = BookDetailViewModel(bookId, libraryRepository, activeUser) as T
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = BookDetailViewModel(bookId, libraryRepository, collectionRepository, activeUser) as T
     }
 }

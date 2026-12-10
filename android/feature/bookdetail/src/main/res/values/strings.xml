@@ -31,6 +31,18 @@
     <string name="book_detail_rating_value">%1$d/5</string>
     <string name="book_detail_share_content_description">Share book</string>
     <string name="book_detail_start_reading">Start Reading</string>
+    <string name="book_detail_not_started">You haven\'t started yet</string>
+    <string name="book_detail_page_x_of_y">Page %1$d of %2$d</string>
+    <string name="book_detail_time_read_minutes">%1$d min read</string>
+    <string name="book_detail_time_read_hours">%1$d h %2$d min read</string>
+    <string name="book_detail_last_read">Last read %1$s</string>
+    <string name="book_detail_collections">Collections</string>
+    <string name="book_detail_add_to_collection">Add to collection</string>
+    <string name="book_detail_action_share">Share file</string>
+    <string name="book_detail_action_remove">Remove from library</string>
+    <string name="book_detail_remove_title">Remove from library?</string>
+    <string name="book_detail_remove_message">\"%1$s\" will be removed from this device\'s library.</string>
+    <string name="book_detail_remove_confirm">Remove</string>
     <string name="edit_metadata_tags">Tags</string>
     <string name="library_author_unknown">Unknown author</string>
 

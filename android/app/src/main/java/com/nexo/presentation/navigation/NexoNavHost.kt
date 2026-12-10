@@ -56,6 +56,7 @@ import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.notification.NotificationStore
 import com.nexo.domain.repository.CacheRepository
+import com.nexo.domain.repository.CollectionRepository
 import com.nexo.domain.repository.DefinitionHistoryRepository
 import com.nexo.domain.repository.DefinitionRepository
 import com.nexo.domain.repository.DictionaryRepository
@@ -135,6 +136,7 @@ fun NexoNavHost(
     googleDriveAuthHelper: GoogleDriveAuthHelper,
     activeUserProvider: ActiveUserProvider,
     libraryRepository: LibraryRepository,
+    collectionRepository: CollectionRepository,
     readerRepository: ReaderRepository,
     readingStatsRepository: ReadingStatsRepository,
     readerPreferences: ReaderPreferences,
@@ -546,6 +548,7 @@ fun NexoNavHost(
                         bookDetailGraph(
                             navController = navController,
                             libraryRepository = libraryRepository,
+                            collectionRepository = collectionRepository,
                             activeUserProvider = activeUserProvider,
                             coverStorage = coverStorage,
                             readerViewModel = readerViewModel,

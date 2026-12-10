@@ -97,6 +97,8 @@ class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var libraryRepository: LibraryRepository
 
+    @Inject lateinit var collectionRepository: com.nexo.domain.repository.CollectionRepository
+
     @Inject lateinit var readerRepository: ReaderRepository
 
     @Inject lateinit var readingStatsRepository: ReadingStatsRepository
@@ -257,6 +259,7 @@ class MainActivity : AppCompatActivity() {
                             googleDriveAuthHelper = googleDriveAuthHelper,
                             activeUserProvider = activeUserProvider,
                             libraryRepository = libraryRepository,
+                            collectionRepository = collectionRepository,
                             readerRepository = readerRepository,
                             readingStatsRepository = readingStatsRepository,
                             readerPreferences = readerPreferences,

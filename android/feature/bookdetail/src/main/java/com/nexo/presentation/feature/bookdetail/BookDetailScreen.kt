@@ -16,13 +16,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,17 +40,18 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.domain.metadata.parseChipList
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookCollection
 import com.nexo.domain.model.BookFormat
-import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.model.ReadingStatus
 import com.nexo.feature.bookdetail.R
 import com.nexo.presentation.viewmodel.BookDetailViewModel
+import com.nexo.presentation.viewmodel.ProgressBlockState
+import com.nexo.presentation.viewmodel.progressBlockState
 import com.nexo.ui.components.BookSynopsis
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
+import com.nexo.ui.components.molecules.AddToCollectionSheet
 import com.nexo.ui.components.molecules.GenreChipsDisplay
-import com.nexo.ui.components.molecules.NexoDropdownMenu
-import com.nexo.ui.components.molecules.NexoDropdownMenuItem
 import com.nexo.ui.components.molecules.TagChipsDisplay
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.motion.rememberEntranceProgress
@@ -70,7 +71,9 @@ fun BookDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    var showActionsMenu by remember { mutableStateOf(false) }
+    var showCollectionSheet by remember { mutableStateOf(false) }
+    var showRemoveDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(state.removed) { if (state.removed) onNavigateBack() }
     // Transparent over the hero backdrop; fills with the page colour once the
     // content scrolls under it, so the actions never sit on top of text.
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -90,35 +93,6 @@ fun BookDetailScreen(
                             imageVector = NexoIcons.ArrowBack,
                             contentDescription = stringResource(R.string.reader_cancel),
                         )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { state.book?.let { shareBookFile(context, it) } }) {
-                        Icon(
-                            imageVector = NexoIcons.Share,
-                            contentDescription = stringResource(R.string.book_detail_share_content_description),
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { showActionsMenu = true }) {
-                            Icon(
-                                imageVector = NexoIcons.MoreVert,
-                                contentDescription = stringResource(R.string.book_detail_more_content_description),
-                            )
-                        }
-                        NexoDropdownMenu(
-                            expanded = showActionsMenu,
-                            onDismissRequest = { showActionsMenu = false },
-                        ) {
-                            NexoDropdownMenuItem(
-                                text = stringResource(R.string.library_menu_edit_metadata),
-                                icon = NexoIcons.Pencil,
-                                onClick = {
-                                    showActionsMenu = false
-                                    onEditBook()
-                                },
-                            )
-                        }
                     }
                 },
                 colors =
@@ -160,13 +134,37 @@ fun BookDetailScreen(
                 else -> {
                     BookDetailContent(
                         book = book,
-                        progress = state.readingProgress,
+                        progress = state.progressBlock,
+                        collections = state.bookCollections,
+                        onAddToCollection = { showCollectionSheet = true },
+                        onShare = { shareBookFile(context, book) },
+                        onEdit = onEditBook,
+                        onRemove = { showRemoveDialog = true },
                         onRatingChanged = { viewModel.updateRating(it) },
                         onStatusChanged = { viewModel.updateStatus(it) },
                         onFavoriteChanged = { viewModel.updateFavorite(it) },
                         onContinueReading = onContinueReading,
                         topInset = topInset,
                     )
+                    if (showCollectionSheet) {
+                        AddToCollectionSheet(
+                            collections = state.allCollections,
+                            memberOf = state.memberOf,
+                            onToggle = viewModel::toggleCollection,
+                            onCreate = viewModel::createCollection,
+                            onDismiss = { showCollectionSheet = false },
+                        )
+                    }
+                    if (showRemoveDialog) {
+                        RemoveBookDialog(
+                            title = book.title,
+                            onConfirm = {
+                                showRemoveDialog = false
+                                viewModel.removeFromLibrary()
+                            },
+                            onDismiss = { showRemoveDialog = false },
+                        )
+                    }
                 }
             }
         }
@@ -210,9 +208,14 @@ private fun shareBookFile(
 @Composable
 internal fun BookDetailContent(
     book: Book,
-    progress: ReadingProgress?,
+    progress: ProgressBlockState,
     onRatingChanged: (Int?) -> Unit,
     onContinueReading: (String, String?, String) -> Unit,
+    collections: List<BookCollection> = emptyList(),
+    onAddToCollection: () -> Unit = {},
+    onShare: () -> Unit = {},
+    onEdit: () -> Unit = {},
+    onRemove: () -> Unit = {},
     topInset: Dp = 0.dp,
     onStatusChanged: (ReadingStatus?) -> Unit = {},
     onFavoriteChanged: (Boolean) -> Unit = {},
@@ -234,7 +237,7 @@ internal fun BookDetailContent(
 
         BookStatusRow(
             manualStatus = book.manualStatus,
-            progressPercentage = progress?.percentage ?: book.progressPercentage,
+            progressPercentage = (progress as? ProgressBlockState.Started)?.percent?.toFloat() ?: 0f,
             isFavorite = book.isFavorite,
             onStatusChanged = onStatusChanged,
             onFavoriteChanged = onFavoriteChanged,
@@ -245,14 +248,10 @@ internal fun BookDetailContent(
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            // Only an existing section may take a slot: an empty Box would still
-            // claim a 28dp gap in the arrangement and double the spacing.
-            val percentage = progress?.percentage ?: book.progressPercentage
-            if (percentage > 0f) {
-                Box(modifier = Modifier.staggeredEnter(entrance, 1)) { ReadingProgressSection(progress = progress, book = book) }
-            }
+            Box(modifier = Modifier.staggeredEnter(entrance, 1)) { ReadingProgressSection(state = progress) }
+            BookSynopsis(text = book.description)
+            BookCollectionsSection(collections = collections, onAdd = onAddToCollection)
             Box(modifier = Modifier.staggeredEnter(entrance, 2)) { BookMetadataGrid(book = book) }
-            Box(modifier = Modifier.staggeredEnter(entrance, 3)) { BookSynopsis(text = book.description) }
             val genres = parseChipList(book.genre)
             if (genres.isNotEmpty()) {
                 DetailChipsSection(title = stringResource(R.string.book_detail_genres)) {
@@ -271,6 +270,7 @@ internal fun BookDetailContent(
                     )
                 }
             }
+            BookActionsSection(onEdit = onEdit, onShare = onShare, onRemove = onRemove)
             Spacer(modifier = Modifier.height(80.dp))
         }
     }
@@ -296,7 +296,7 @@ private fun BookDetailScreenLightPreview() {
 private fun BookDetailScreenPreviewContent() {
     BookDetailContent(
         book = previewBook,
-        progress = previewProgress,
+        progress = progressBlockState(previewBook, previewProgress, 135L),
         onRatingChanged = {},
         onContinueReading = { _, _, _ -> },
     )

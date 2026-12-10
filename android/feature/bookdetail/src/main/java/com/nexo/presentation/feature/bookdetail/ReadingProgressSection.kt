@@ -1,5 +1,6 @@
 package com.nexo.presentation.feature.bookdetail
 
+import android.text.format.DateUtils
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -24,26 +25,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.nexo.domain.model.Book
-import com.nexo.domain.model.ReadingProgress
 import com.nexo.feature.bookdetail.R
+import com.nexo.presentation.viewmodel.ProgressBlockState
 import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.theme.NexoDimens
 import com.nexo.ui.theme.nexoColors
-import kotlin.math.roundToInt
+
+private const val FillDurationMs = 900
+private const val FillDelayMs = 250
+private const val MinutesPerHour = 60L
 
 @Composable
-internal fun ReadingProgressSection(
-    progress: ReadingProgress?,
-    book: Book,
-) {
-    val percentage = progress?.percentage ?: book.progressPercentage
-    // An unopened book has no progress to report; "0% · 0 / 208 pages" is noise.
-    if (percentage <= 0f) return
+internal fun ReadingProgressSection(state: ProgressBlockState) {
+    val colors = nexoColors
+    when (state) {
+        ProgressBlockState.NotStarted ->
+            Text(
+                text = stringResource(R.string.book_detail_not_started),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+            )
+        is ProgressBlockState.Started -> StartedProgress(state)
+    }
+}
 
+@Composable
+private fun StartedProgress(state: ProgressBlockState.Started) {
     val colors = nexoColors
     var fillTarget by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(percentage) { fillTarget = (percentage / 100f).coerceIn(0f, 1f) }
+    LaunchedEffect(state.percent) { fillTarget = (state.percent / 100f).coerceIn(0f, 1f) }
     val fill by animateFloatAsState(
         targetValue = fillTarget,
         animationSpec = tween(FillDurationMs, delayMillis = FillDelayMs, easing = FastOutSlowInEasing),
@@ -90,57 +100,39 @@ internal fun ReadingProgressSection(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (book.chapterCount != null || book.totalPages != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    book.chapterCount?.let { chapters ->
-                        Text(
-                            text =
-                                stringResource(
-                                    R.string.book_detail_chapter_x_of_y,
-                                    estimatedChapter(percentage, chapters),
-                                    chapters,
-                                ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                        )
+            if (state.chapter != null && state.chapterCount != null) {
+                ProgressLine(stringResource(R.string.book_detail_chapter_x_of_y, state.chapter, state.chapterCount))
+            }
+            if (state.page != null && state.totalPages != null) {
+                ProgressLine(stringResource(R.string.book_detail_page_x_of_y, state.page, state.totalPages))
+            }
+            state.minutesRead?.let { ProgressLine(timeReadText(it)) }
+            state.lastReadEpochMillis?.let { lastRead ->
+                val relative =
+                    remember(lastRead) {
+                        DateUtils
+                            .getRelativeTimeSpanString(lastRead, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                            .toString()
                     }
-                    book.totalPages?.let { total ->
-                        Text(
-                            text =
-                                stringResource(
-                                    R.string.book_detail_pages_of,
-                                    estimatedCurrentPage(progress, total),
-                                    total,
-                                ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary,
-                        )
-                    }
-                }
+                ProgressLine(stringResource(R.string.book_detail_last_read, relative))
             }
         }
     }
 }
 
-/** Estimated current chapter from progress %, clamped to the chapter count. */
-private const val FillDurationMs = 900
-private const val FillDelayMs = 250
+@Composable
+private fun timeReadText(minutes: Long): String =
+    if (minutes < MinutesPerHour) {
+        stringResource(R.string.book_detail_time_read_minutes, minutes.toInt())
+    } else {
+        stringResource(R.string.book_detail_time_read_hours, (minutes / MinutesPerHour).toInt(), (minutes % MinutesPerHour).toInt())
+    }
 
-private fun estimatedChapter(
-    percentage: Float,
-    chapterCount: Int,
-): Int = (percentage / 100f * chapterCount).roundToInt().coerceIn(1, chapterCount)
-
-/** Real current page when the reader reports one; else estimated from progress %. */
-private fun estimatedCurrentPage(
-    progress: ReadingProgress?,
-    totalPages: Int,
-): Int {
-    progress?.currentPage?.takeIf { it > 0 }?.let { return it }
-    val percentage = progress?.percentage ?: 0f
-    return (percentage / 100f * totalPages).roundToInt().coerceIn(0, totalPages)
+@Composable
+private fun ProgressLine(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = nexoColors.textSecondary,
+    )
 }

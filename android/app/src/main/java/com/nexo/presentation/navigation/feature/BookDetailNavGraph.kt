@@ -11,6 +11,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.nexo.data.storage.CoverStorage
+import com.nexo.domain.repository.CollectionRepository
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.feature.bookdetail.BookDetailScreen
@@ -33,6 +34,7 @@ import com.nexo.presentation.viewmodel.ReaderViewModel
 fun NavGraphBuilder.bookDetailGraph(
     navController: NavController,
     libraryRepository: LibraryRepository,
+    collectionRepository: CollectionRepository,
     activeUserProvider: ActiveUserProvider,
     coverStorage: CoverStorage,
     readerViewModel: ReaderViewModel,
@@ -52,6 +54,7 @@ fun NavGraphBuilder.bookDetailGraph(
             rememberBookDetailViewModel(
                 bookId = bookId,
                 libraryRepository = libraryRepository,
+                collectionRepository = collectionRepository,
                 activeUser = activeUserProvider,
             )
         BookDetailScreen(

@@ -22,6 +22,7 @@ import com.nexo.data.update.UpdateDownloader
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.repository.CacheRepository
+import com.nexo.domain.repository.CollectionRepository
 import com.nexo.domain.repository.DefinitionRepository
 import com.nexo.domain.repository.DictionaryRepository
 import com.nexo.domain.repository.LibraryRepository
@@ -234,10 +235,11 @@ internal fun rememberDiscoverSectionViewModel(
 internal fun rememberBookDetailViewModel(
     bookId: String,
     libraryRepository: LibraryRepository,
+    collectionRepository: CollectionRepository,
     activeUser: ActiveUserProvider,
 ): BookDetailViewModel =
     viewModel(
-        factory = BookDetailViewModel.Factory(bookId, libraryRepository, activeUser),
+        factory = BookDetailViewModel.Factory(bookId, libraryRepository, collectionRepository, activeUser),
     )
 
 /**
