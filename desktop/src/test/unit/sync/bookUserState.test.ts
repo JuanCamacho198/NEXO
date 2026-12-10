@@ -10,7 +10,12 @@ import {
   BookUserStateService,
   bookUserState,
 } from '$lib/shared/services/BookUserStateService.svelte';
-import { backfillUserState, pullUserState } from '$lib/shared/sync/userStatePull';
+import {
+  USER_STATE_PULL_OVERLAP_MS,
+  backfillUserState,
+  pullUserState,
+  userStatePullSince,
+} from '$lib/shared/sync/userStatePull';
 import { compositeKeysetAfterFilter } from '$lib/shared/sync/keysetPaging';
 import type { CollectionDto } from '$lib/shared/types';
 
@@ -224,6 +229,26 @@ describe('pullUserState', () => {
     });
     expect(bookUserState.states['b1']?.rating).toBe(4);
     expect(bookUserState.collections).toEqual([favorites, userCollection]);
+  });
+
+  it('re-reads a window wider than the shared marker so a slow-clock row is not skipped', async () => {
+    const markerJustNow = new Date(Date.now() - 60_000).toISOString();
+    const asks: string[] = [];
+    await pullUserState('u1', markerJustNow, {
+      fetchChangesSince: async (since: string) => {
+        asks.push(since);
+        return null;
+      },
+    });
+    const asked = Date.parse(asks[0]);
+    expect(Date.now() - asked).toBeGreaterThanOrEqual(USER_STATE_PULL_OVERLAP_MS - 1000);
+  });
+
+  it('keeps an older marker and the first full pull as they are', () => {
+    const now = Date.parse('2026-12-10T12:00:00.000Z');
+    expect(userStatePullSince('2026-12-10T08:00:00.000Z', now)).toBe('2026-12-10T08:00:00.000Z');
+    expect(userStatePullSince(new Date(0).toISOString(), now)).toBe(new Date(0).toISOString());
+    expect(userStatePullSince('2026-12-10T11:59:00.000Z', now)).toBe('2026-12-10T11:45:00.000Z');
   });
 
   it('does nothing when gated or when nothing changed', async () => {

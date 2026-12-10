@@ -13,6 +13,20 @@ import type { CollectionDto } from '$lib/shared/types';
 const backfillKey = (userId: string): string => `sync.userStateBackfill.${userId}`;
 
 /**
+ * `updated_at` on these tables is stamped by the writing device's clock, so a row from a phone
+ * whose clock runs behind (or whose push was delayed) lands below the shared pull marker and the
+ * keyset filter never returns it. Re-reading a wider window is cheap and the local merge is
+ * per-row last-write-wins, hence idempotent.
+ */
+export const USER_STATE_PULL_OVERLAP_MS = 15 * 60 * 1000;
+
+export function userStatePullSince(since: string, now: number = Date.now()): string {
+  const floor = now - USER_STATE_PULL_OVERLAP_MS;
+  const requested = Date.parse(since);
+  return Number.isNaN(requested) || requested <= floor ? since : new Date(floor).toISOString();
+}
+
+/**
  * Applies remote rating / status / favorite / collections changed since `since`. Merging is done
  * by the local store per field (newer remote stamp wins), so a pull never overwrites a newer local
  * edit. Throws on a failed fetch so the caller keeps its pull marker where it was.
@@ -22,7 +36,7 @@ export async function pullUserState(
   since: string,
   sync: Pick<SupabaseUserStateSync, 'fetchChangesSince'> = new SupabaseUserStateSync(userId),
 ): Promise<void> {
-  const changes = await sync.fetchChangesSince(since);
+  const changes = await sync.fetchChangesSince(userStatePullSince(since));
   if (!changes) return;
   const touchesBooks = changes.books.some(
     (b) => b.ratingUpdatedAt || b.readingStatusUpdatedAt || b.favoriteUpdatedAt,
