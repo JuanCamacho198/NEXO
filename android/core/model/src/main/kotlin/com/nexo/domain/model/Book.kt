@@ -13,6 +13,7 @@ data class Book(
     val totalPages: Int? = null,
     val chapterCount: Int? = null,
     val description: String? = null,
+    /** Half-units 1..10 (10 = 5 stars, 9 = 4.5); null when unrated. */
     val userRating: Int? = null,
     /** User-chosen status; null means automatic (derive with [resolveReadingStatus]). */
     val manualStatus: ReadingStatus? = null,

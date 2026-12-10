@@ -16,13 +16,23 @@ import java.time.OffsetDateTime
 data class UserBookStateRow(
     val id: String,
     @SerialName("updated_at") val updatedAt: String,
-    val rating: Int? = null,
+    val rating: Double? = null,
     @SerialName("rating_updated_at") val ratingUpdatedAt: String? = null,
     @SerialName("reading_status") val readingStatus: String? = null,
     @SerialName("reading_status_updated_at") val readingStatusUpdatedAt: String? = null,
     @SerialName("is_favorite") val isFavorite: Boolean? = null,
     @SerialName("favorite_updated_at") val favoriteUpdatedAt: String? = null,
 )
+
+/** Server stars (0.5..5 in 0.5 steps, any JSON spelling) to local half-units 1..10; anything else is unrated. */
+fun halfUnitsFromStars(stars: Double?): Int? {
+    if (stars == null || stars.isNaN()) return null
+    val halves = Math.round(stars * 2).toInt()
+    return halves.takeIf { it in 1..10 }
+}
+
+/** Local half-units 1..10 to the server's star value. */
+fun starsFromHalfUnits(halfUnits: Int): Double = halfUnits / 2.0
 
 /** Outbox field names, shared with the desktop wire contract. */
 enum class UserBookStateField(
@@ -78,7 +88,7 @@ fun BookEntity.mergeRemoteUserState(remote: UserBookStateRow): BookEntity {
     var merged = this
     val ratingAt = stampMillis(remote.ratingUpdatedAt)
     if (ratingAt != null && ratingAt > (ratingUpdatedAtEpochMillis ?: Long.MIN_VALUE)) {
-        merged = merged.copy(userRating = remote.rating?.takeIf { it in 1..5 }, ratingUpdatedAtEpochMillis = ratingAt)
+        merged = merged.copy(userRating = halfUnitsFromStars(remote.rating), ratingUpdatedAtEpochMillis = ratingAt)
     }
     val statusAt = stampMillis(remote.readingStatusUpdatedAt)
     if (statusAt != null && statusAt > (readingStatusUpdatedAtEpochMillis ?: Long.MIN_VALUE)) {

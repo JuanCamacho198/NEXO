@@ -47,11 +47,11 @@ interface LibraryRepository {
         userId: String,
     ): Result<Unit>
 
-    /** Null clears the rating; stamped now and queued for sync. */
+    /** [halfUnits] is 1..10 (10 = 5 stars); null clears the rating. Stamped now and queued for sync. */
     suspend fun setRating(
         bookId: String,
         userId: String,
-        rating: Int?,
+        halfUnits: Int?,
     )
 
     /** Null returns the book to automatic status (see `resolveReadingStatus`). */

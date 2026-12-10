@@ -50,6 +50,7 @@ import com.nexo.ui.components.atoms.CoverThumbnail
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.components.atoms.StarRating
+import com.nexo.ui.components.atoms.formatStars
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoDimens
 import com.nexo.ui.theme.nexoColors
@@ -66,7 +67,7 @@ private const val BackdropAlpha = 0.55f
 /** The cover rises in from slightly smaller, once per visit to this book. */
 private const val CoverStartScale = 0.9f
 private const val CoverEnterMs = 520
-private const val MAX_RATING = 5
+private const val MAX_RATING_HALF_UNITS = 10
 
 /**
  * Book detail hero: the book's own cover, blurred, as the backdrop; the cover
@@ -251,7 +252,7 @@ private fun RatingRow(
                     },
             ) {
                 Text(
-                    text = stringResource(R.string.book_detail_rating_value, rating ?: MAX_RATING),
+                    text = stringResource(R.string.book_detail_rating_value, formatStars(rating ?: MAX_RATING_HALF_UNITS)),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

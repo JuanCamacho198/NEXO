@@ -5,6 +5,7 @@ import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOperation
 import com.nexo.data.local.entity.SyncOutboxEntity
+import com.nexo.data.remote.supabase.starsFromHalfUnits
 import com.nexo.domain.model.ReadingStatus
 import com.nexo.domain.model.releaseManualToRead
 import com.nexo.domain.sync.OutboxDrainScheduler
@@ -38,13 +39,13 @@ internal class BookUserStateWriter(
     suspend fun setRating(
         bookId: String,
         userId: String,
-        rating: Int?,
+        halfUnits: Int?,
     ) {
-        require(rating == null || rating in MIN_RATING..MAX_RATING) { "rating must be 1..5 or null" }
+        require(halfUnits == null || halfUnits in MIN_RATING..MAX_RATING) { "rating must be 1..10 half-units or null" }
         val book = bookDao.getBookById(bookId, userId) ?: return
         val stamp = nextStamp(book.ratingUpdatedAtEpochMillis)
-        bookDao.upsert(book.copy(userRating = rating, ratingUpdatedAtEpochMillis = stamp))
-        enqueue(userId, bookId, BookStateField.RATING, rating, stamp)
+        bookDao.upsert(book.copy(userRating = halfUnits, ratingUpdatedAtEpochMillis = stamp))
+        enqueue(userId, bookId, BookStateField.RATING, halfUnits?.let(::starsFromHalfUnits), stamp)
     }
 
     suspend fun setStatus(
@@ -106,7 +107,7 @@ internal class BookUserStateWriter(
 
     private companion object {
         const val MIN_RATING = 1
-        const val MAX_RATING = 5
+        const val MAX_RATING = 10
     }
 }
 

@@ -50,39 +50,57 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val MAX_STARS = 5
+internal const val MAX_HALF_UNITS = MAX_STARS * 2
 internal const val STAR_STAGGER_MS = 40L
 private const val POP_UP_MS = 40
 private const val POP_SCALE = 1.25f
 private const val PRESSED_ROW_SCALE = 1.15f
+private const val SLIDER_STEPS = MAX_HALF_UNITS - 1
 
-/** Tapping the star that already holds the rating clears it. */
+internal enum class StarFill { EMPTY, HALF, FULL }
+
+/** Tapping the position that already holds the rating clears it. */
 internal fun ratingAfterTap(
     current: Int?,
     tapped: Int,
 ): Int? = if (current == tapped) null else tapped
 
-/** The star (1..5) under horizontal position [x] of a row [width] pixels wide. */
-internal fun starAtPosition(
+/**
+ * Half-units (1..10) under horizontal position [x] of a row [width] pixels wide: the left half
+ * of star N is `2N - 1` (N - 0.5 stars), the right half is `2N` (N stars).
+ */
+internal fun halfUnitsAtPosition(
     x: Float,
     width: Float,
-): Int = if (width <= 0f) 1 else ((x / width * MAX_STARS).toInt() + 1).coerceIn(1, MAX_STARS)
+): Int = if (width <= 0f) 1 else ((x / width * MAX_HALF_UNITS).toInt() + 1).coerceIn(1, MAX_HALF_UNITS)
 
 /** Value committed when the finger lifts: a plain tap toggles, a drag keeps where it ended. */
 internal fun ratingOnRelease(
     current: Int?,
     dragged: Boolean,
-    pressedStar: Int,
-    endStar: Int,
-): Int? = if (dragged) endStar else ratingAfterTap(current, pressedStar)
+    pressed: Int,
+    end: Int,
+): Int? = if (dragged) end else ratingAfterTap(current, pressed)
 
-internal fun isStarFilled(
-    shown: Int,
+internal fun starFillAt(
+    shownHalfUnits: Int,
     starIndex: Int,
-): Boolean = starIndex <= shown
+): StarFill =
+    when {
+        starIndex * 2 <= shownHalfUnits -> StarFill.FULL
+        starIndex * 2 - 1 == shownHalfUnits -> StarFill.HALF
+        else -> StarFill.EMPTY
+    }
 
 internal fun starDelayMs(starIndex: Int): Long = (starIndex - 1) * STAR_STAGGER_MS
 
-private fun slideTo(value: Float): Int = value.roundToInt().coerceIn(0, MAX_STARS)
+private fun slideTo(stars: Float): Int = (stars * 2).roundToInt().coerceIn(0, MAX_HALF_UNITS)
+
+/** "4,5" / "4.5" with the locale's separator; whole values drop the decimal ("4"). */
+fun formatStars(
+    halfUnits: Int,
+    locale: Locale = Locale.getDefault(),
+): String = if (halfUnits % 2 == 0) (halfUnits / 2).toString() else String.format(locale, "%.1f", halfUnits / 2.0)
 
 @Composable
 private fun rememberAnimationsEnabled(): Boolean {
@@ -93,11 +111,12 @@ private fun rememberAnimationsEnabled(): Boolean {
 }
 
 /**
- * Five whole-star rating. [rating] is 1..5 or null (unrated). Tapping star N sets N and
- * tapping the current value clears it; pressing and dragging scrubs the value and commits on
- * release. Exposed as a slider for accessibility; display-only when [onRatingChanged] is null.
+ * Five-star rating in half steps. [rating] is half-units 1..10 (10 = 5 stars) or null (unrated).
+ * The left half of star N sets N - 0.5, the right half sets N; tapping the current value clears
+ * it; pressing and dragging scrubs in 0.5 steps and commits on release. Exposed as a slider for
+ * accessibility; display-only when [onRatingChanged] is null.
  *
- * @param stateDescriptionFormat Spoken value, with the rating (0 when unrated) as `%1$d`.
+ * @param stateDescriptionFormat Spoken value, with the stars (0 when unrated) as `%1$s`.
  */
 @Composable
 fun StarRating(
@@ -105,7 +124,7 @@ fun StarRating(
     onRatingChanged: ((Int?) -> Unit)? = null,
     modifier: Modifier = Modifier,
     size: Dp = 28.dp,
-    stateDescriptionFormat: String = "%1\$d of 5 stars",
+    stateDescriptionFormat: String = "%1\$s of 5 stars",
 ) {
     val animationsEnabled = rememberAnimationsEnabled()
     val haptics = LocalHapticFeedback.current
@@ -127,9 +146,10 @@ fun StarRating(
         } else {
             sequencePending = false
             displayCount = 0
-            for (star in 1..target) {
+            val lastStar = (target + 1) / 2
+            for (star in 1..lastStar) {
                 delay(if (star == 1) 0L else STAR_STAGGER_MS)
-                displayCount = star
+                displayCount = minOf(star * 2, target)
                 launch {
                     val scale = scales[star - 1]
                     scale.animateTo(POP_SCALE, tween(POP_UP_MS))
@@ -155,8 +175,8 @@ fun StarRating(
                     val down = awaitFirstDown()
                     pressed = true
                     val width = this.size.width.toFloat()
-                    val pressedStar = starAtPosition(down.position.x, width)
-                    var endStar = pressedStar
+                    val pressedValue = halfUnitsAtPosition(down.position.x, width)
+                    var endValue = pressedValue
                     var dragged = false
                     var released = false
                     while (true) {
@@ -167,19 +187,19 @@ fun StarRating(
                         }
                         if (!dragged && abs(change.position.x - down.position.x) > touchSlop) dragged = true
                         if (dragged) {
-                            val star = starAtPosition(change.position.x, width)
-                            if (star != dragValue) {
-                                dragValue = star
+                            val value = halfUnitsAtPosition(change.position.x, width)
+                            if (value != dragValue) {
+                                dragValue = value
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                            endStar = star
+                            endValue = value
                             change.consume()
                         }
                     }
                     pressed = false
                     dragValue = null
                     if (released) {
-                        val next = ratingOnRelease(currentRating, dragged, pressedStar, endStar)
+                        val next = ratingOnRelease(currentRating, dragged, pressedValue, endValue)
                         sequencePending = !dragged
                         if (dragged) displayCount = next ?: 0
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -192,8 +212,8 @@ fun StarRating(
     val semanticsModifier =
         Modifier.semantics(mergeDescendants = true) {
             val value = rating ?: 0
-            progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), 0f..MAX_STARS.toFloat(), MAX_STARS - 1)
-            stateDescription = String.format(Locale.getDefault(), stateDescriptionFormat, value)
+            progressBarRangeInfo = ProgressBarRangeInfo(value / 2f, 0f..MAX_STARS.toFloat(), SLIDER_STEPS)
+            stateDescription = String.format(Locale.getDefault(), stateDescriptionFormat, formatStars(value))
             if (onRatingChanged != null) {
                 setProgress { requested ->
                     val next = slideTo(requested).takeIf { it > 0 }
@@ -215,7 +235,7 @@ fun StarRating(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         (1..MAX_STARS).forEach { starIndex ->
-            val filled = isStarFilled(shown, starIndex)
+            val fill = starFillAt(shown, starIndex)
             Box(
                 modifier =
                     Modifier
@@ -228,9 +248,14 @@ fun StarRating(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (filled) NexoIcons.Star else NexoIcons.StarBorder,
+                    imageVector =
+                        when (fill) {
+                            StarFill.FULL -> NexoIcons.Star
+                            StarFill.HALF -> NexoIcons.StarHalf
+                            StarFill.EMPTY -> NexoIcons.StarBorder
+                        },
                     contentDescription = null,
-                    tint = if (filled) AccentYellow else MaterialTheme.colorScheme.outline,
+                    tint = if (fill == StarFill.EMPTY) MaterialTheme.colorScheme.outline else AccentYellow,
                     modifier = Modifier.size(size),
                 )
             }
@@ -245,9 +270,9 @@ fun StarRating(
 private fun StarRatingDarkPreview() {
     NexoTheme(darkTheme = true) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            StarRating(rating = 4, onRatingChanged = {})
+            StarRating(rating = 9, onRatingChanged = {})
             StarRating(rating = null, onRatingChanged = {})
-            StarRating(rating = 5)
+            StarRating(rating = 10)
         }
     }
 }
@@ -257,7 +282,7 @@ private fun StarRatingDarkPreview() {
 private fun StarRatingLightPreview() {
     NexoTheme(darkTheme = false) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            StarRating(rating = 3, onRatingChanged = {})
+            StarRating(rating = 5, onRatingChanged = {})
             StarRating(rating = null, onRatingChanged = {})
         }
     }

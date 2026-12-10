@@ -1,6 +1,7 @@
 package com.nexo.data.remote.supabase
 
 import com.nexo.data.local.entity.BookEntity
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -41,7 +42,7 @@ class UserBookStateTest {
     )
 
     private fun remote(
-        rating: Int? = null,
+        rating: Double? = null,
         ratingAt: String? = null,
         status: String? = null,
         statusAt: String? = null,
@@ -52,20 +53,20 @@ class UserBookStateTest {
     @Test
     fun `older remote stamp is ignored`() {
         val local = book()
-        val merged = local.mergeRemoteUserState(remote(rating = 5, ratingAt = t0, status = "reading", statusAt = t0, favorite = true, favoriteAt = t0))
+        val merged = local.mergeRemoteUserState(remote(rating = 5.0, ratingAt = t0, status = "reading", statusAt = t0, favorite = true, favoriteAt = t0))
         assertSame(local, merged)
     }
 
     @Test
     fun `equal remote stamp is ignored`() {
         val local = book()
-        assertSame(local, local.mergeRemoteUserState(remote(rating = 5, ratingAt = t1)))
+        assertSame(local, local.mergeRemoteUserState(remote(rating = 5.0, ratingAt = t1)))
     }
 
     @Test
     fun `newer remote stamp is applied`() {
-        val merged = book().mergeRemoteUserState(remote(rating = 5, ratingAt = t2, favorite = true, favoriteAt = t2, status = "to_read", statusAt = t2))
-        assertEquals(5, merged.userRating)
+        val merged = book().mergeRemoteUserState(remote(rating = 5.0, ratingAt = t2, favorite = true, favoriteAt = t2, status = "to_read", statusAt = t2))
+        assertEquals(10, merged.userRating)
         assertEquals(ms2, merged.ratingUpdatedAtEpochMillis)
         assertEquals("to_read", merged.readingStatus)
         assertEquals(true, merged.isFavorite)
@@ -82,8 +83,8 @@ class UserBookStateTest {
     @Test
     fun `rating change does not touch status or favorite`() {
         val local = book(favorite = true)
-        val merged = local.mergeRemoteUserState(remote(rating = 1, ratingAt = t2, status = "reading", statusAt = t0))
-        assertEquals(1, merged.userRating)
+        val merged = local.mergeRemoteUserState(remote(rating = 1.0, ratingAt = t2, status = "reading", statusAt = t0))
+        assertEquals(2, merged.userRating)
         assertEquals("completed", merged.readingStatus)
         assertEquals(ms1, merged.readingStatusUpdatedAtEpochMillis)
         assertEquals(true, merged.isFavorite)
@@ -92,15 +93,15 @@ class UserBookStateTest {
     @Test
     fun `unstamped remote field is ignored and stamped remote beats unstamped local`() {
         val local = book(rating = 2, ratingAt = null)
-        val merged = local.mergeRemoteUserState(remote(rating = 4, ratingAt = t0, status = "reading", statusAt = null))
-        assertEquals(4, merged.userRating)
+        val merged = local.mergeRemoteUserState(remote(rating = 4.0, ratingAt = t0, status = "reading", statusAt = null))
+        assertEquals(8, merged.userRating)
         assertEquals("completed", merged.readingStatus)
     }
 
     @Test
     fun `push patch carries value, stamp and updated_at`() {
-        val patch = userBookStatePatch(UserBookStatePush("b1", UserBookStateField.RATING, 4, t1), t2)
-        assertEquals(JsonPrimitive(4), patch["rating"])
+        val patch = userBookStatePatch(UserBookStatePush("b1", UserBookStateField.RATING, 4.5, t1), t2)
+        assertEquals(JsonPrimitive(4.5), patch["rating"])
         assertEquals(JsonPrimitive(t1), patch["rating_updated_at"])
         assertEquals(JsonPrimitive(t2), patch["updated_at"])
         assertEquals(3, patch.size)
@@ -124,5 +125,41 @@ class UserBookStateTest {
             "(rating_updated_at.is.null,rating_updated_at.lt.\"2026-12-10T10:00:00+00:00\")",
             guardedStampFilter("rating_updated_at", "2026-12-10T10:00:00+00:00"),
         )
+    }
+
+    @Test
+    fun `wire stars convert to half-units from any JSON spelling`() {
+        val json = Json { ignoreUnknownKeys = true }
+
+        fun parse(raw: String) = halfUnitsFromStars(json.decodeFromString<UserBookStateRow>("""{"id":"b","updated_at":"$t1","rating":$raw}""").rating)
+        assertEquals(6, parse("3"))
+        assertEquals(6, parse("3.0"))
+        assertEquals(9, parse("4.5"))
+        assertEquals(1, parse("0.5"))
+        assertEquals(10, parse("5"))
+        assertNull(parse("null"))
+    }
+
+    @Test
+    fun `out-of-range wire ratings are rejected`() {
+        assertNull(halfUnitsFromStars(0.0))
+        assertNull(halfUnitsFromStars(-1.0))
+        assertNull(halfUnitsFromStars(5.5))
+        assertNull(halfUnitsFromStars(6.0))
+        assertNull(halfUnitsFromStars(null))
+    }
+
+    @Test
+    fun `half-units become stars on the wire`() {
+        assertEquals(0.5, starsFromHalfUnits(1), 0.0)
+        assertEquals(4.0, starsFromHalfUnits(8), 0.0)
+        assertEquals(4.5, starsFromHalfUnits(9), 0.0)
+        assertEquals(5.0, starsFromHalfUnits(10), 0.0)
+    }
+
+    @Test
+    fun `remote half star applies as half-units`() {
+        val merged = book().mergeRemoteUserState(remote(rating = 4.5, ratingAt = t2))
+        assertEquals(9, merged.userRating)
     }
 }

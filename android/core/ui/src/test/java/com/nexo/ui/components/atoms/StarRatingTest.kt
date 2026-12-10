@@ -1,55 +1,76 @@
 package com.nexo.ui.components.atoms
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class StarRatingTest {
     @Test
-    fun tap_setsTheTappedStar() {
-        assertEquals(3, ratingAfterTap(null, 3))
-        assertEquals(2, ratingAfterTap(5, 2))
+    fun tap_setsTheTappedValue() {
+        assertEquals(7, ratingAfterTap(null, 7))
+        assertEquals(4, ratingAfterTap(10, 4))
     }
 
     @Test
     fun tap_onTheCurrentValue_clears() {
-        assertNull(ratingAfterTap(4, 4))
+        assertNull(ratingAfterTap(9, 9))
     }
 
     @Test
-    fun starAtPosition_mapsFifthsOfTheRow() {
-        assertEquals(1, starAtPosition(0f, 500f))
-        assertEquals(1, starAtPosition(99f, 500f))
-        assertEquals(2, starAtPosition(100f, 500f))
-        assertEquals(5, starAtPosition(499f, 500f))
+    fun position_leftHalfOfStarIsHalfStar_rightHalfIsWhole() {
+        // 500px row, 100px per star: star 3 spans 200..300.
+        assertEquals(5, halfUnitsAtPosition(210f, 500f))
+        assertEquals(6, halfUnitsAtPosition(260f, 500f))
+        assertEquals(1, halfUnitsAtPosition(0f, 500f))
+        assertEquals(2, halfUnitsAtPosition(50f, 500f))
+        assertEquals(9, halfUnitsAtPosition(410f, 500f))
+        assertEquals(10, halfUnitsAtPosition(499f, 500f))
     }
 
     @Test
-    fun starAtPosition_clampsOutsideTheRow() {
-        assertEquals(1, starAtPosition(-40f, 500f))
-        assertEquals(5, starAtPosition(900f, 500f))
-        assertEquals(1, starAtPosition(10f, 0f))
+    fun position_clampsOutsideTheRow() {
+        assertEquals(1, halfUnitsAtPosition(-40f, 500f))
+        assertEquals(10, halfUnitsAtPosition(900f, 500f))
+        assertEquals(1, halfUnitsAtPosition(10f, 0f))
+    }
+
+    @Test
+    fun drag_scrubsInHalfStepsAcrossTheRow() {
+        val sweep = listOf(30f, 70f, 130f, 170f, 330f, 470f).map { halfUnitsAtPosition(it, 500f) }
+        assertEquals(listOf(1, 2, 3, 4, 7, 10), sweep)
     }
 
     @Test
     fun release_withoutDrag_toggles() {
-        assertEquals(3, ratingOnRelease(null, dragged = false, pressedStar = 3, endStar = 3))
-        assertNull(ratingOnRelease(3, dragged = false, pressedStar = 3, endStar = 3))
+        assertEquals(5, ratingOnRelease(null, dragged = false, pressed = 5, end = 5))
+        assertNull(ratingOnRelease(5, dragged = false, pressed = 5, end = 5))
     }
 
     @Test
     fun release_afterDrag_commitsWhereTheFingerEnded() {
-        assertEquals(5, ratingOnRelease(5, dragged = true, pressedStar = 2, endStar = 5))
-        assertEquals(4, ratingOnRelease(null, dragged = true, pressedStar = 1, endStar = 4))
+        assertEquals(9, ratingOnRelease(10, dragged = true, pressed = 4, end = 9))
+        assertEquals(7, ratingOnRelease(null, dragged = true, pressed = 1, end = 7))
     }
 
     @Test
-    fun fill_isFirstNStars() {
-        assertTrue(isStarFilled(3, 3))
-        assertFalse(isStarFilled(3, 4))
-        assertFalse(isStarFilled(0, 1))
+    fun fill_wholeAndHalfStars() {
+        assertEquals(StarFill.FULL, starFillAt(9, 4))
+        assertEquals(StarFill.HALF, starFillAt(9, 5))
+        assertEquals(StarFill.EMPTY, starFillAt(8, 5))
+        assertEquals(StarFill.FULL, starFillAt(8, 4))
+        assertEquals(StarFill.HALF, starFillAt(1, 1))
+        assertEquals(StarFill.EMPTY, starFillAt(0, 1))
+    }
+
+    @Test
+    fun badge_usesTheLocaleDecimalSeparator() {
+        assertEquals("4,5", formatStars(9, Locale("es")))
+        assertEquals("4.5", formatStars(9, Locale.ENGLISH))
+        assertEquals("4", formatStars(8, Locale("es")))
+        assertEquals("0,5", formatStars(1, Locale("es")))
+        assertEquals("5", formatStars(10, Locale.ENGLISH))
     }
 
     @Test

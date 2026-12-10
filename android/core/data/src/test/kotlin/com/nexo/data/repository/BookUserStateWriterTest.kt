@@ -39,9 +39,9 @@ class BookUserStateWriterTest {
     fun `setRating stamps locally and queues one BOOK_STATE item`() =
         runBlocking {
             seed()
-            writer.setRating("b1", "u", 4)
+            writer.setRating("b1", "u", 9)
             val book = bookDao.books.getValue("b1")
-            assertEquals(4, book.userRating)
+            assertEquals(9, book.userRating)
             assertEquals(now, book.ratingUpdatedAtEpochMillis)
             val item = outbox.items.single()
             assertEquals(SyncEntityType.BOOK_STATE.name, item.entityType)
@@ -49,8 +49,18 @@ class BookUserStateWriterTest {
             assertEquals("u", item.userId)
             val json = JSONObject(item.payloadJson)
             assertEquals("rating", json.getString("field"))
-            assertEquals(4, json.getInt("value"))
+            assertEquals(4.5, json.getDouble("value"), 0.0)
             assertEquals("2027-01-15T08:00:00Z", json.getString("updatedAt"))
+        }
+
+    @Test
+    fun `setRating rejects values outside 1 to 10 half-units`() =
+        runBlocking {
+            seed()
+            for (bad in listOf(0, 11, -1)) {
+                assertTrue(runCatching { writer.setRating("b1", "u", bad) }.exceptionOrNull() is IllegalArgumentException)
+            }
+            assertTrue(outbox.items.isEmpty())
         }
 
     @Test
