@@ -8,6 +8,7 @@ use crate::models::{
     BookDeleteInput, BookDto, BookFormat, BookImportInput, LibraryBookDto, ScanFolderResultDto,
     ScannedBookFileDto,
 };
+use crate::services::book_metadata::read_descriptive_from_path;
 use chrono::Utc;
 use epub::doc::EpubDoc;
 use rusqlite::{params, OptionalExtension};
@@ -207,6 +208,11 @@ pub fn import_book(
             None => (None, None),
         };
 
+    let descriptive = match BookFormat::parse(&format) {
+        Some(BookFormat::Epub) => read_descriptive_from_path(&dest_path),
+        _ => None,
+    };
+
     let book = BookDto {
         id: Uuid::new_v4().to_string(),
         title,
@@ -242,6 +248,10 @@ pub fn import_book(
                 publication_date,
             ],
         )?;
+
+    if let Some(scanned) = &descriptive {
+        super::book_descriptive::store_scanned_metadata(repo, &book.id, scanned)?;
+    }
 
     // Try sidecar cover first (user-provided image next to the source file)
     let has_sidecar =
@@ -431,7 +441,11 @@ pub fn list_library_books(repo: &LibraryRepository) -> AppResult<Vec<LibraryBook
                 (SELECT MAX(user_deleted) FROM book_covers bc2 WHERE bc2.book_id = b.id) AS cover_user_deleted,
                 brs.status AS reading_status,
                 b.file_path,
-                rp.updated_at AS progress_updated_at
+                rp.updated_at AS progress_updated_at,
+                b.description,
+                b.publisher,
+                b.tags_json,
+                b.chapter_count
          FROM books b
          LEFT JOIN reading_progress rp
            ON rp.book_id = b.id
@@ -479,6 +493,10 @@ pub fn list_library_books(repo: &LibraryRepository) -> AppResult<Vec<LibraryBook
             reading_status: sql_text::text_opt(row, 16)?,
             file_path: sql_text::text(row, 17)?,
             progress_updated_at: sql_text::text_opt(row, 18)?,
+            description: sql_text::text_opt(row, 19)?,
+            publisher: sql_text::text_opt(row, 20)?,
+            tags: super::book_descriptive::parse_tags(&sql_text::text(row, 21)?),
+            chapter_count: row.get(22)?,
         })
     })?;
 

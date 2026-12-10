@@ -165,7 +165,7 @@ describe('pullUserState', () => {
       { remoteId: UUID, name: 'Lista', color: null, createdAt: T, updatedAt: T, deletedAt: T },
     ];
     await pullUserState('u1', T, {
-      fetchChangesSince: async () => ({ books, collections, memberships: [] }),
+      fetchChangesSince: async () => ({ books, bookMetadata: [], collections, memberships: [] }),
     });
     expect(invokeMock).toHaveBeenCalledWith('applyRemoteBookUserStates', { rows: books });
     expect(invokeMock).toHaveBeenCalledWith('applyRemoteCollections', {
@@ -174,10 +174,29 @@ describe('pullUserState', () => {
     });
   });
 
+  it('hands remote synopsis, publisher and tags to the fill-if-empty merge', async () => {
+    const bookMetadata = [{ bookId: 'b1', description: 'd', publisher: 'p', tags: 'a, b' }];
+    await pullUserState('u1', T, {
+      fetchChangesSince: async () => ({
+        books: [],
+        bookMetadata,
+        collections: [],
+        memberships: [],
+      }),
+    });
+    expect(invokeMock).toHaveBeenCalledWith('applyRemoteBookMetadata', { rows: bookMetadata });
+    expect(invokeMock).not.toHaveBeenCalledWith('applyRemoteBookUserStates', expect.anything());
+  });
+
   it('does nothing when gated or when nothing changed', async () => {
     await pullUserState('u1', T, { fetchChangesSince: async () => null });
     await pullUserState('u1', T, {
-      fetchChangesSince: async () => ({ books: [], collections: [], memberships: [] }),
+      fetchChangesSince: async () => ({
+        books: [],
+        bookMetadata: [],
+        collections: [],
+        memberships: [],
+      }),
     });
     expect(invokeMock).not.toHaveBeenCalled();
   });

@@ -43,6 +43,21 @@ export interface RemoteBookUserState {
   favoriteUpdatedAt: string | null;
 }
 
+export interface RemoteBookMetadata {
+  bookId: string;
+  description: string | null;
+  publisher: string | null;
+  tags: string | null;
+}
+
+export interface BookMetadataPush {
+  bookId: string;
+  description: string | null;
+  publisher: string | null;
+  tags: string[];
+  updatedAt: string;
+}
+
 export interface RemoteCollection {
   remoteId: string;
   name: string;
@@ -61,6 +76,7 @@ export interface RemoteCollectionBook {
 
 export interface UserStateChanges {
   books: RemoteBookUserState[];
+  bookMetadata: RemoteBookMetadata[];
   collections: RemoteCollection[];
   memberships: RemoteCollectionBook[];
 }
@@ -115,6 +131,23 @@ export class SupabaseUserStateSync {
       .maybeSingle();
     if (lookupError) throw lookupError;
     if (!existing) throw new Error(`Book ${push.bookId} is not in the catalog yet`);
+  }
+
+  async pushBookMetadata(push: BookMetadataPush): Promise<void> {
+    if (this.isGated()) return;
+    const { data, error } = await this.supabase
+      .from('user_books')
+      .update({
+        description: push.description,
+        publisher: push.publisher,
+        tags: push.tags.length > 0 ? push.tags.join(', ') : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('user_id', this.userId)
+      .eq('id', push.bookId)
+      .select('id');
+    if (error) throw error;
+    if ((data ?? []).length === 0) throw new Error(`Book ${push.bookId} is not in the catalog yet`);
   }
 
   private async remoteStamp(
@@ -184,6 +217,14 @@ export class SupabaseUserStateSync {
         isFavorite: row.is_favorite != null ? Boolean(row.is_favorite) : null,
         favoriteUpdatedAt: str(row.favorite_updated_at),
       })),
+      bookMetadata: books
+        .filter((row) => row.description != null || row.publisher != null || row.tags != null)
+        .map((row) => ({
+          bookId: String(row.id),
+          description: str(row.description),
+          publisher: str(row.publisher),
+          tags: str(row.tags),
+        })),
       collections: collections.map((row) => ({
         remoteId: String(row.id),
         name: String(row.name ?? ''),
@@ -209,7 +250,7 @@ export class SupabaseUserStateSync {
   ): Promise<Record<string, unknown>[]> {
     const select =
       table === 'user_books'
-        ? `${columns}, updated_at, rating, rating_updated_at, reading_status, reading_status_updated_at, is_favorite, favorite_updated_at`
+        ? `${columns}, updated_at, rating, rating_updated_at, reading_status, reading_status_updated_at, is_favorite, favorite_updated_at, description, publisher, tags`
         : '*';
     return collectKeysetPages(
       PAGE_SIZE,

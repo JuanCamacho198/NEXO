@@ -5,6 +5,7 @@
  * Drive is cold Export/Import only (DriveColdBackupService, PR3) — no hot push/pull.
  * LWW: remote.updatedAt > local → remote, tie → recordId lexicographic, version+1 for progress.
  */
+import type { LibraryBookDto } from '$lib/shared/types';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { getSessionClient, hasLiveSession, recheckLiveSession } from '$lib/services/supabase';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
@@ -13,6 +14,7 @@ import { GDriveProvider } from './storage/GDriveProvider';
 import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
 import { SupabaseUserStateSync, type BookStateField } from '../sync/SupabaseUserStateSync';
+import { OUTBOX_BOOK_METADATA } from '../sync/bookMetadataPush';
 import { toHighlightRectJson, type HighlightRectJson } from '../sync/highlightRectPayload';
 import {
   SupabaseBookCatalogSync,
@@ -183,6 +185,17 @@ export class SyncService {
         return;
       }
 
+      if (entityType === OUTBOX_BOOK_METADATA) {
+        await new SupabaseUserStateSync(userId).pushBookMetadata({
+          bookId: entityId,
+          description: nullableText(payload.description),
+          publisher: nullableText(payload.publisher),
+          tags: Array.isArray(payload.tags) ? payload.tags.map(String) : [],
+          updatedAt: String(payload.updatedAt ?? new Date().toISOString()),
+        });
+        return;
+      }
+
       if (entityType === 'COLLECTION') {
         await new SupabaseUserStateSync(userId).pushCollection({
           id: entityId,
@@ -290,9 +303,12 @@ export class SyncService {
 
         // Cover upload: try to read the cover file and upload to Storage
         let coverUrl: string | null = null;
+        let localDescriptive:
+          Pick<LibraryBookDto, 'description' | 'publisher' | 'tags'> | undefined;
         try {
           const allBooks = await this.libraryPort.listLibraryBooks();
           const localBook = allBooks.find((b) => b.id === entityId);
+          localDescriptive = localBook;
           if (localBook?.coverPath) {
             const coverBytes = await this.libraryPort.getFileBytes(localBook.coverPath);
             coverUrl = await bookSync.uploadCover(
@@ -342,7 +358,9 @@ export class SyncService {
           contentHash: contentHash,
           filePath: null,
           coverUrl: coverUrl,
-          description: null,
+          description: localDescriptive?.description ?? null,
+          publisher: localDescriptive?.publisher ?? null,
+          tags: localDescriptive?.tags ?? [],
           totalPages: metadata.totalPages != null ? Number(metadata.totalPages) : null,
           sourceDevice: 'desktop',
           importedAt:
@@ -701,7 +719,9 @@ export class SyncService {
             format: book.format,
             filePath: book.filePath || null,
             coverUrl: coverUrl,
-            description: null,
+            description: book.description ?? null,
+            publisher: book.publisher ?? null,
+            tags: book.tags ?? [],
             totalPages: book.totalPages > 0 ? book.totalPages : null,
             sourceDevice: 'desktop',
             importedAt: book.createdAt,

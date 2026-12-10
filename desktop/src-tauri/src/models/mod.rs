@@ -423,6 +423,11 @@ pub struct LibraryBookDto {
     pub publication_date: Option<String>,
     pub cover_user_deleted: Option<bool>,
     pub reading_status: Option<String>,
+    pub description: Option<String>,
+    pub publisher: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub chapter_count: Option<i64>,
     /// Absolute path to the book file. Empty on sync stubs — placeholder rows
     /// created by the highlights FK guard for books that were never downloaded
     /// here. Consumers treat an empty path as "not a real book".

@@ -31,6 +31,8 @@ export interface SupabaseUserBookRow {
   filePath: string | null;
   coverUrl: string | null;
   description: string | null;
+  publisher?: string | null;
+  tags?: string[];
   totalPages: number | null;
   sourceDevice: string | null;
   importedAt: string;
@@ -199,7 +201,9 @@ export class SupabaseBookCatalogSync {
         content_hash: contentHash,
         file_path: book.filePath ?? null,
         cover_url: book.coverUrl ?? null,
-        description: book.description ?? null,
+        ...(book.description != null ? { description: book.description } : {}),
+        ...(book.publisher != null ? { publisher: book.publisher } : {}),
+        ...(book.tags && book.tags.length > 0 ? { tags: book.tags.join(', ') } : {}),
         total_pages: book.totalPages ?? null,
         source_device: book.sourceDevice ?? null,
         imported_at: book.importedAt,

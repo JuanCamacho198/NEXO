@@ -68,8 +68,11 @@ export type LibraryBookDto = {
   genre?: string | null;
   publicationDate?: string;
   language?: string;
-  /** Not stored locally yet; the detail view hides the synopsis while it is empty. */
   description?: string | null;
+  publisher?: string | null;
+  tags?: string[];
+  /** Linear spine items of an EPUB; null until the book has been scanned. */
+  chapterCount?: number | null;
   coverUserDeleted?: boolean;
   readingStatus?: ReadingStatus | null;
   startedAt?: string | null;

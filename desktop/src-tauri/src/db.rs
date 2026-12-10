@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 31] = [
+const MIGRATIONS: [(&str, &str); 32] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -55,6 +55,10 @@ const MIGRATIONS: [(&str, &str); 31] = [
     ("0029_highlight_rect_json", include_str!("../migrations/0029_highlight_rect_json.sql")),
     ("0030_lookup_cache_lru", include_str!("../migrations/0030_lookup_cache_lru.sql")),
     ("0031_book_user_state_sync", include_str!("../migrations/0031_book_user_state_sync.sql")),
+    (
+        "0032_book_descriptive_metadata",
+        include_str!("../migrations/0032_book_descriptive_metadata.sql"),
+    ),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -108,6 +112,8 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
                         && has_column(&tx, "translation_cache", "last_used_at")?)
                     || (name == "0031_book_user_state_sync"
                         && has_column(&tx, "book_collections", "deleted_at")?)
+                    || (name == "0032_book_descriptive_metadata"
+                        && has_column(&tx, "books", "chapter_count")?)
                     // 0014/0019 are all-or-nothing batches of ADD COLUMN statements, so the
                     // last column is the completion marker: SQLite applies a batch with
                     // execute_batch atomically, so either every column landed or none did.

@@ -14,6 +14,7 @@ import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
 import { loadNotifications } from '$lib/shared/stores/notificationCenter.svelte';
 import { loadNotificationPreferences } from '$lib/shared/services/notificationPreferences';
 import { logger } from '$lib/shared/logger/Logger';
+import { runDescriptiveBackfill } from '$lib/shared/books/descriptiveBackfill';
 import {
   clearPersistedAuth,
   loadPersistedAuth,
@@ -366,6 +367,9 @@ export class AppState {
       this.loadLibrary();
       this.statsDomain.loadStats(undefined, authState.userId ?? '');
     } finally {
+      void runDescriptiveBackfill()
+        .then((filled) => (filled > 0 ? this.loadLibrary() : undefined))
+        .catch(() => {});
       void this.loadDailyGoalForCurrentUser();
       this.statsDomain.syncDailyGoal(this.settings.dailyGoalMinutes);
       try {

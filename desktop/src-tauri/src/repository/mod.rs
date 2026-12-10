@@ -1,6 +1,7 @@
 // TRANSITION FACADE: LibraryRepository remains the stable public API while domain slices are extracted.
 // REMOVE ONLY AFTER VERIFY: remove facade delegation only when parity + serde contract checks are green in verify.
 
+pub mod book_descriptive;
 pub mod book_user_state;
 pub mod bookmarks;
 pub mod collections;
@@ -850,6 +851,9 @@ pub(crate) mod tests {
             .unwrap();
         connection
             .execute_batch(include_str!("../../migrations/0031_book_user_state_sync.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0032_book_descriptive_metadata.sql"))
             .unwrap();
     }
 

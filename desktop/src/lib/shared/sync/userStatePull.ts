@@ -30,6 +30,9 @@ export async function pullUserState(
   if (touchesBooks) {
     await invoke('applyRemoteBookUserStates', { rows: changes.books });
   }
+  if (changes.bookMetadata.length > 0) {
+    await invoke('applyRemoteBookMetadata', { rows: changes.bookMetadata });
+  }
   if (changes.collections.length > 0 || changes.memberships.length > 0) {
     await invoke('applyRemoteCollections', {
       collections: changes.collections,
