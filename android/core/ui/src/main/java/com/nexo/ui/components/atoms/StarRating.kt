@@ -1,6 +1,13 @@
 package com.nexo.ui.components.atoms
 
-import androidx.compose.foundation.gestures.detectTapGestures
+import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,119 +17,220 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.AccentYellow
 import com.nexo.ui.theme.NexoTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/**
- * Fill state of a single star in [StarRating] (design D1, REQ-detail-screen-7).
- */
-enum class StarFill { EMPTY, HALF, FULL }
+internal const val MAX_STARS = 5
+internal const val STAR_STAGGER_MS = 40L
+private const val POP_UP_MS = 40
+private const val POP_SCALE = 1.25f
+private const val PRESSED_ROW_SCALE = 1.15f
 
-/**
- * Resolves how star [starIndex] (1..5) renders for a rating expressed in
- * half-units 0..10 (null = unrated): `rating / 2` full stars, plus one half
- * star when `rating % 2 == 1` (REQ-detail-screen-7).
- *
- * Examples: 9 → stars 1-4 FULL + star 5 HALF; 8 → stars 1-4 FULL, star 5 EMPTY;
- * null → all EMPTY.
- */
-internal fun starFillAt(
-    rating: Int?,
+/** Tapping the star that already holds the rating clears it. */
+internal fun ratingAfterTap(
+    current: Int?,
+    tapped: Int,
+): Int? = if (current == tapped) null else tapped
+
+/** The star (1..5) under horizontal position [x] of a row [width] pixels wide. */
+internal fun starAtPosition(
+    x: Float,
+    width: Float,
+): Int = if (width <= 0f) 1 else ((x / width * MAX_STARS).toInt() + 1).coerceIn(1, MAX_STARS)
+
+/** Value committed when the finger lifts: a plain tap toggles, a drag keeps where it ended. */
+internal fun ratingOnRelease(
+    current: Int?,
+    dragged: Boolean,
+    pressedStar: Int,
+    endStar: Int,
+): Int? = if (dragged) endStar else ratingAfterTap(current, pressedStar)
+
+internal fun isStarFilled(
+    shown: Int,
     starIndex: Int,
-): StarFill {
-    val value = rating ?: return StarFill.EMPTY
-    val fullStars = value / 2
-    return when {
-        starIndex <= fullStars -> StarFill.FULL
-        value % 2 == 1 && starIndex == fullStars + 1 -> StarFill.HALF
-        else -> StarFill.EMPTY
+): Boolean = starIndex <= shown
+
+internal fun starDelayMs(starIndex: Int): Long = (starIndex - 1) * STAR_STAGGER_MS
+
+private fun slideTo(value: Float): Int = value.roundToInt().coerceIn(0, MAX_STARS)
+
+@Composable
+private fun rememberAnimationsEnabled(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
     }
 }
 
 /**
- * Converts a tap position on star [starIndex] to a half-unit rating value
- * (SCEN-rating-half): tapping the LEFT half of a star selects the previous
- * whole-star value (`2 * (i - 1)`), tapping the RIGHT half selects that
- * star's half value (`2 * i - 1`).
+ * Five whole-star rating. [rating] is 1..5 or null (unrated). Tapping star N sets N and
+ * tapping the current value clears it; pressing and dragging scrubs the value and commits on
+ * release. Exposed as a slider for accessibility; display-only when [onRatingChanged] is null.
  *
- * Examples: left half of star 5 → 8 (4.0); right half of star 5 → 9 (4.5);
- * left half of star 1 → 0.
- */
-internal fun ratingValueFromTap(
-    starIndex: Int,
-    isLeftHalf: Boolean,
-): Int = if (isLeftHalf) (starIndex - 1) * 2 else starIndex * 2 - 1
-
-/** Converts half-units to the displayed 0.0..5.0 value (`rating / 2.0`); null stays null. */
-internal fun ratingDisplayValue(rating: Int?): Double? = rating?.let { it / 2.0 }
-
-/**
- * Five-star rating widget with half-star precision (design b3LCZx).
- *
- * [rating] is stored as half-units 0..10 (null = unrated); the widget renders
- * `rating / 2` filled stars plus a half star when `rating % 2 == 1` and shows
- * the rest as outlines. When [onRatingChanged] is null the widget is
- * display-only; otherwise each star is tappable in halves: the left half sets
- * `2 * i - 2`, the right half sets `2 * i - 1` (SCEN-rating-half).
- *
- * @param rating Current rating in half-units (0..10) or null when unrated.
- * @param onRatingChanged Emits the new half-unit value; null for display-only.
- * @param size Side length of each star.
+ * @param stateDescriptionFormat Spoken value, with the rating (0 when unrated) as `%1$d`.
  */
 @Composable
 fun StarRating(
     rating: Int?,
-    onRatingChanged: ((Int) -> Unit)? = null,
+    onRatingChanged: ((Int?) -> Unit)? = null,
     modifier: Modifier = Modifier,
     size: Dp = 28.dp,
-    fullStarContentDescriptionFormat: String = "%1\$d stars",
-    halfStarContentDescriptionFormat: String = "%1\$.1f stars",
+    stateDescriptionFormat: String = "%1\$d of 5 stars",
 ) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        (1..5).forEach { starIndex ->
-            val fill = starFillAt(rating, starIndex)
-            val contentDescription =
-                when (fill) {
-                    StarFill.FULL -> String.format(Locale.getDefault(), fullStarContentDescriptionFormat, starIndex)
-                    StarFill.HALF -> String.format(Locale.getDefault(), halfStarContentDescriptionFormat, starIndex - 0.5f)
-                    StarFill.EMPTY -> null
+    val animationsEnabled = rememberAnimationsEnabled()
+    val haptics = LocalHapticFeedback.current
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val currentRating by rememberUpdatedState(rating)
+    val currentOnChange by rememberUpdatedState(onRatingChanged)
+
+    var displayCount by remember { mutableIntStateOf(rating ?: 0) }
+    var dragValue by remember { mutableStateOf<Int?>(null) }
+    var pressed by remember { mutableStateOf(false) }
+    var sequencePending by remember { mutableStateOf(false) }
+    val scales = remember { List(MAX_STARS) { Animatable(1f) } }
+
+    LaunchedEffect(rating, animationsEnabled) {
+        val target = rating ?: 0
+        if (!animationsEnabled || !sequencePending || target == 0) {
+            sequencePending = false
+            displayCount = target
+        } else {
+            sequencePending = false
+            displayCount = 0
+            for (star in 1..target) {
+                delay(if (star == 1) 0L else STAR_STAGGER_MS)
+                displayCount = star
+                launch {
+                    val scale = scales[star - 1]
+                    scale.animateTo(POP_SCALE, tween(POP_UP_MS))
+                    scale.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh / 2))
                 }
-            val tapModifier =
-                onRatingChanged?.let { callback ->
-                    Modifier.pointerInput(starIndex, size) {
-                        detectTapGestures { offset ->
-                            callback(ratingValueFromTap(starIndex, offset.x < size.toPx() / 2f))
+            }
+        }
+    }
+
+    val rowScale by animateFloatAsState(
+        targetValue = if (pressed && animationsEnabled) PRESSED_ROW_SCALE else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "starRowScale",
+    )
+    val shown = dragValue ?: displayCount
+
+    val gestureModifier =
+        if (onRatingChanged == null) {
+            Modifier
+        } else {
+            Modifier.pointerInput(touchSlop) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    pressed = true
+                    val width = this.size.width.toFloat()
+                    val pressedStar = starAtPosition(down.position.x, width)
+                    var endStar = pressedStar
+                    var dragged = false
+                    var released = false
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            released = true
+                            break
+                        }
+                        if (!dragged && abs(change.position.x - down.position.x) > touchSlop) dragged = true
+                        if (dragged) {
+                            val star = starAtPosition(change.position.x, width)
+                            if (star != dragValue) {
+                                dragValue = star
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            endStar = star
+                            change.consume()
                         }
                     }
-                } ?: Modifier
+                    pressed = false
+                    dragValue = null
+                    if (released) {
+                        val next = ratingOnRelease(currentRating, dragged, pressedStar, endStar)
+                        sequencePending = !dragged
+                        if (dragged) displayCount = next ?: 0
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        currentOnChange?.invoke(next)
+                    }
+                }
+            }
+        }
 
+    val semanticsModifier =
+        Modifier.semantics(mergeDescendants = true) {
+            val value = rating ?: 0
+            progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), 0f..MAX_STARS.toFloat(), MAX_STARS - 1)
+            stateDescription = String.format(Locale.getDefault(), stateDescriptionFormat, value)
+            if (onRatingChanged != null) {
+                setProgress { requested ->
+                    val next = slideTo(requested).takeIf { it > 0 }
+                    sequencePending = false
+                    onRatingChanged(next)
+                    true
+                }
+            }
+        }
+
+    Row(
+        modifier =
+            modifier
+                .then(semanticsModifier)
+                .graphicsLayer {
+                    scaleX = rowScale
+                    scaleY = rowScale
+                }.then(gestureModifier),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        (1..MAX_STARS).forEach { starIndex ->
+            val filled = isStarFilled(shown, starIndex)
             Box(
                 modifier =
                     Modifier
                         .size(size)
-                        .then(tapModifier),
+                        .graphicsLayer {
+                            val scale = scales[starIndex - 1].value
+                            scaleX = scale
+                            scaleY = scale
+                        },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector =
-                        when (fill) {
-                            StarFill.FULL -> NexoIcons.Star
-                            StarFill.HALF -> NexoIcons.StarHalf
-                            StarFill.EMPTY -> NexoIcons.StarBorder
-                        },
-                    contentDescription = contentDescription,
-                    tint = if (fill == StarFill.EMPTY) MaterialTheme.colorScheme.outline else AccentYellow,
+                    imageVector = if (filled) NexoIcons.Star else NexoIcons.StarBorder,
+                    contentDescription = null,
+                    tint = if (filled) AccentYellow else MaterialTheme.colorScheme.outline,
                     modifier = Modifier.size(size),
                 )
             }
@@ -137,10 +245,9 @@ fun StarRating(
 private fun StarRatingDarkPreview() {
     NexoTheme(darkTheme = true) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            StarRating(rating = 9, onRatingChanged = {})
-            StarRating(rating = 8, onRatingChanged = {})
+            StarRating(rating = 4, onRatingChanged = {})
             StarRating(rating = null, onRatingChanged = {})
-            StarRating(rating = 10)
+            StarRating(rating = 5)
         }
     }
 }
@@ -150,7 +257,7 @@ private fun StarRatingDarkPreview() {
 private fun StarRatingLightPreview() {
     NexoTheme(darkTheme = false) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            StarRating(rating = 9, onRatingChanged = {})
+            StarRating(rating = 3, onRatingChanged = {})
             StarRating(rating = null, onRatingChanged = {})
         }
     }

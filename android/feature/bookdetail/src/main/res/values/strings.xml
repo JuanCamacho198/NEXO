@@ -28,7 +28,7 @@
     <string name="book_detail_na">N/A</string>
     <string name="book_detail_pages_of">%1$d / %2$d pages</string>
     <string name="book_detail_progress_label">Progress</string>
-    <string name="book_detail_rating_value">%1$.1f/5</string>
+    <string name="book_detail_rating_value">%1$d/5</string>
     <string name="book_detail_share_content_description">Share book</string>
     <string name="book_detail_start_reading">Start Reading</string>
     <string name="edit_metadata_tags">Tags</string>
@@ -40,6 +40,11 @@
     <string name="library_share_chooser_title">Share book</string>
     <string name="format_percent">%d%%</string>
     <string name="library_cover_content_description">Book cover</string>
-    <string name="book_detail_rating_star_full">%1$d stars</string>
-    <string name="book_detail_rating_star_half">%1$.1f stars</string>
+    <string name="book_detail_rating_state">%1$d of 5 stars</string>
+    <string name="book_detail_status_to_read">To read</string>
+    <string name="book_detail_status_reading">Reading</string>
+    <string name="book_detail_status_finished">Finished</string>
+    <string name="book_detail_status_automatic">Automatic</string>
+    <string name="book_detail_favorite_add">Add to favorites</string>
+    <string name="book_detail_favorite_remove">Remove from favorites</string>
 </resources>

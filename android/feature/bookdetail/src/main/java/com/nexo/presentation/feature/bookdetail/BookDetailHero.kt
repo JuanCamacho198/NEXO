@@ -233,8 +233,7 @@ private fun RatingRow(
             StarRating(
                 rating = rating,
                 onRatingChanged = onRatingChanged,
-                fullStarContentDescriptionFormat = stringResource(R.string.book_detail_rating_star_full),
-                halfStarContentDescriptionFormat = stringResource(R.string.book_detail_rating_star_half),
+                stateDescriptionFormat = stringResource(R.string.book_detail_rating_state),
             )
             if (rating != null) {
                 Surface(
@@ -243,7 +242,7 @@ private fun RatingRow(
                     contentColor = colors.textPrimary,
                 ) {
                     Text(
-                        text = stringResource(R.string.book_detail_rating_value, rating / 2.0),
+                        text = stringResource(R.string.book_detail_rating_value, rating),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

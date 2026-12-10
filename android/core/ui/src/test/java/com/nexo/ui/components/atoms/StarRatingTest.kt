@@ -1,100 +1,61 @@
 package com.nexo.ui.components.atoms
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Tests the pure rating math of [StarRating] (design D1, REQ-detail-screen-7,
- * SCEN-rating-half): fill resolution and tap-half → half-unit conversion.
- */
 class StarRatingTest {
-    // ── starFillAt: display math ───────────────────────────────────────
-
     @Test
-    fun starFillAt_nullRating_isAllEmpty() {
-        (1..5).forEach { star ->
-            assertEquals(StarFill.EMPTY, starFillAt(null, star))
-        }
+    fun tap_setsTheTappedStar() {
+        assertEquals(3, ratingAfterTap(null, 3))
+        assertEquals(2, ratingAfterTap(5, 2))
     }
 
     @Test
-    fun starFillAt_rating9_isFourFullPlusHalf() {
-        (1..4).forEach { star ->
-            assertEquals(StarFill.FULL, starFillAt(9, star))
-        }
-        assertEquals(StarFill.HALF, starFillAt(9, 5))
+    fun tap_onTheCurrentValue_clears() {
+        assertNull(ratingAfterTap(4, 4))
     }
 
     @Test
-    fun starFillAt_rating10_isAllFull() {
-        (1..5).forEach { star ->
-            assertEquals(StarFill.FULL, starFillAt(10, star))
-        }
+    fun starAtPosition_mapsFifthsOfTheRow() {
+        assertEquals(1, starAtPosition(0f, 500f))
+        assertEquals(1, starAtPosition(99f, 500f))
+        assertEquals(2, starAtPosition(100f, 500f))
+        assertEquals(5, starAtPosition(499f, 500f))
     }
 
     @Test
-    fun starFillAt_rating8_star5IsEmpty() {
-        (1..4).forEach { star ->
-            assertEquals(StarFill.FULL, starFillAt(8, star))
-        }
-        assertEquals(StarFill.EMPTY, starFillAt(8, 5))
+    fun starAtPosition_clampsOutsideTheRow() {
+        assertEquals(1, starAtPosition(-40f, 500f))
+        assertEquals(5, starAtPosition(900f, 500f))
+        assertEquals(1, starAtPosition(10f, 0f))
     }
 
     @Test
-    fun starFillAt_rating1_star1IsHalf() {
-        assertEquals(StarFill.HALF, starFillAt(1, 1))
-        (2..5).forEach { star ->
-            assertEquals(StarFill.EMPTY, starFillAt(1, star))
-        }
+    fun release_withoutDrag_toggles() {
+        assertEquals(3, ratingOnRelease(null, dragged = false, pressedStar = 3, endStar = 3))
+        assertNull(ratingOnRelease(3, dragged = false, pressedStar = 3, endStar = 3))
     }
 
     @Test
-    fun starFillAt_rating0_isAllEmpty() {
-        (1..5).forEach { star ->
-            assertEquals(StarFill.EMPTY, starFillAt(0, star))
-        }
-    }
-
-    // ── ratingValueFromTap: tap-half input (SCEN-rating-half) ──────────
-
-    @Test
-    fun ratingValueFromTap_leftHalfOfFifthStar_is8() {
-        assertEquals(8, ratingValueFromTap(5, isLeftHalf = true))
+    fun release_afterDrag_commitsWhereTheFingerEnded() {
+        assertEquals(5, ratingOnRelease(5, dragged = true, pressedStar = 2, endStar = 5))
+        assertEquals(4, ratingOnRelease(null, dragged = true, pressedStar = 1, endStar = 4))
     }
 
     @Test
-    fun ratingValueFromTap_rightHalfOfFifthStar_is9() {
-        assertEquals(9, ratingValueFromTap(5, isLeftHalf = false))
+    fun fill_isFirstNStars() {
+        assertTrue(isStarFilled(3, 3))
+        assertFalse(isStarFilled(3, 4))
+        assertFalse(isStarFilled(0, 1))
     }
 
     @Test
-    fun ratingValueFromTap_firstStarLeftHalf_is0() {
-        assertEquals(0, ratingValueFromTap(1, isLeftHalf = true))
-    }
-
-    @Test
-    fun ratingValueFromTap_firstStarRightHalf_is1() {
-        assertEquals(1, ratingValueFromTap(1, isLeftHalf = false))
-    }
-
-    @Test
-    fun ratingValueFromTap_thirdStar_is4or5() {
-        assertEquals(4, ratingValueFromTap(3, isLeftHalf = true))
-        assertEquals(5, ratingValueFromTap(3, isLeftHalf = false))
-    }
-
-    // ── ratingDisplayValue: half-units → 0.0..5.0 (D1) ─────────────────
-
-    @Test
-    fun ratingDisplayValue_convertsHalfUnitsToDecimal() {
-        assertEquals(4.5, ratingDisplayValue(9)!!, 0.0001)
-        assertEquals(5.0, ratingDisplayValue(10)!!, 0.0001)
-        assertEquals(0.5, ratingDisplayValue(1)!!, 0.0001)
-        assertEquals(0.0, ratingDisplayValue(0)!!, 0.0001)
-    }
-
-    @Test
-    fun ratingDisplayValue_nullRating_staysNull() {
-        assertEquals(null, ratingDisplayValue(null))
+    fun stagger_isFortyMillisecondsPerStarAndFitsTheBudget() {
+        assertEquals(0L, starDelayMs(1))
+        assertEquals(160L, starDelayMs(5))
+        assertTrue(starDelayMs(MAX_STARS) < 200L)
     }
 }
