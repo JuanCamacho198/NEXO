@@ -26,15 +26,6 @@ const mockAuthUserId = vi.hoisted(() => ({ current: null as string | null }));
 
 // ─── Module mocks ───
 
-vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
-  bookUserState: {
-    addBookToCollection: (bookId: string, collectionId: number) =>
-      mockAddBookToCollection({ bookId, collectionId }),
-    removeBookFromCollection: (bookId: string, collectionId: number) =>
-      mockRemoveBookFromCollection({ bookId, collectionId }),
-  },
-}));
-
 vi.mock('$lib/shared/api/tauriClient', () => ({
   listLibraryBooks: mockListLibraryBooks,
   listBooks: mockListBooks,
@@ -181,6 +172,8 @@ function resetLibraryState(): void {
 }
 
 function setupDefaultMocks(): void {
+  mockSetUserStatus.mockReset();
+  mockSetUserStatus.mockResolvedValue(undefined);
   mockListLibraryBooks.mockResolvedValue([]);
   mockListBooks.mockResolvedValue([]);
   mockListCollections.mockResolvedValue([]);
