@@ -23,6 +23,15 @@ export const LANGUAGE_KEY_MAP: Record<string, MessageKey> = {
   hi: 'shelf.langHindi' as MessageKey,
 };
 
+export function formatChapterProgress(
+  book: { currentChapter?: number | null; chapterCount?: number | null },
+  t: Translator,
+): string | null {
+  const { currentChapter: current, chapterCount: total } = book;
+  if (!current || !total || current < 1 || total < 1 || current > total) return null;
+  return t('shelf.chapterOf' as MessageKey, { current, total });
+}
+
 export function formatMinutes(minutes: number, t: Translator): string {
   if (minutes < 1) return t('shelf.lessThanMinute' as MessageKey);
   const h = Math.floor(minutes / 60);

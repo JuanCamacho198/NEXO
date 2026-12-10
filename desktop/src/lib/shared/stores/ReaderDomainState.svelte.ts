@@ -1,3 +1,4 @@
+import { spineChapterFromLocator } from '$lib/features/reader/chrome/spineToToc';
 import type { ReaderBook, ReadingSessionInput, SaveProgressInput } from '$lib/shared/types';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
@@ -185,6 +186,7 @@ class ReaderDomainState {
       bookId,
       cfiLocation: nextLocation,
       percentage: this.percentage,
+      chapterIndex: spineChapterFromLocator(nextLocation),
     };
     try {
       await this.viewerPort.saveProgress(payload);

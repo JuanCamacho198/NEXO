@@ -855,6 +855,9 @@ pub(crate) mod tests {
         connection
             .execute_batch(include_str!("../../migrations/0032_book_descriptive_metadata.sql"))
             .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0033_progress_current_chapter.sql"))
+            .unwrap();
     }
 
     pub(crate) fn new_repository() -> LibraryRepository {

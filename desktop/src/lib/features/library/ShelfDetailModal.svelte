@@ -17,6 +17,7 @@
   import { getSafeProgressPercentage } from '$lib/shared/stores/HomeState';
   import { FAVORITES_COLLECTION_ID } from '$lib/features/library/utils';
   import {
+    formatChapterProgress,
     formatFileSize,
     formatFullDate,
     getLanguageName,
@@ -95,6 +96,7 @@
 {#if book}
   {@const shelfDetail = book}
   {@const genres = splitGenres(shelfDetail.genre)}
+  {@const chapterShown = progressPct > 0 && formatChapterProgress(shelfDetail, t) !== null}
   {@const details = [
     { label: 'shelf.fieldFormat', value: shelfDetail.format.toUpperCase() },
     {
@@ -111,7 +113,7 @@
     {
       label: 'shelf.fieldChapters',
       value:
-        shelfDetail.chapterCount && shelfDetail.chapterCount > 0
+        shelfDetail.chapterCount && shelfDetail.chapterCount > 0 && !chapterShown
           ? String(shelfDetail.chapterCount)
           : '',
     },

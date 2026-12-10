@@ -959,6 +959,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'shelf.fieldPublished': 'Publicado',
   'shelf.fieldPublisher': 'Editorial',
   'shelf.fieldChapters': 'Capítulos',
+  'shelf.chapterOf': 'Capítulo {{current}} de {{total}}',
   'shelf.fieldAdded': 'Agregado',
   'shelf.genres': 'Géneros',
   'shelf.tags': 'Etiquetas',

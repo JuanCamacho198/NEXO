@@ -73,6 +73,8 @@ export type LibraryBookDto = {
   tags?: string[];
   /** Linear spine items of an EPUB; null until the book has been scanned. */
   chapterCount?: number | null;
+  /** 1-based chapter the reader was last on, local only; null when unknown. */
+  currentChapter?: number | null;
   coverUserDeleted?: boolean;
   readingStatus?: ReadingStatus | null;
   startedAt?: string | null;

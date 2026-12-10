@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatMinutes, formatRelativeDate } from '../shelfDetailFormat';
+  import { formatChapterProgress, formatMinutes, formatRelativeDate } from '../shelfDetailFormat';
   import type { LibraryBookDto } from '$lib/shared/types';
   import type { MessageKey } from '$lib/shared/i18n';
 
@@ -9,6 +9,7 @@
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
   };
   let { book, percent, t }: Props = $props();
+  const chapterLabel = $derived(formatChapterProgress(book, t));
 </script>
 
 <section class="space-y-2" aria-label={t('shelf.progress' as MessageKey)}>
@@ -31,6 +32,9 @@
       <span class="text-xs font-medium text-(--color-primary)">{percent}%</span>
     </div>
     <ul class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-(--color-text-muted)">
+      {#if chapterLabel}
+        <li>{chapterLabel}</li>
+      {/if}
       {#if book.totalPages > 0}
         <li>
           {t('shelf.pageOf' as MessageKey, { current: book.currentPage, total: book.totalPages })}

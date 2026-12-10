@@ -1069,6 +1069,7 @@ export const messagesEn = {
   'shelf.noLanguage': 'Unspecified',
   'shelf.progress': 'Progress',
   'shelf.pageOf': 'Page {{current}} of {{total}}',
+  'shelf.chapterOf': 'Chapter {{current}} of {{total}}',
   'shelf.added': 'Added:',
   'shelf.editMetadata': 'Edit metadata',
   'shelf.collections': 'Collections',

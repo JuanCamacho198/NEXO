@@ -491,7 +491,14 @@ describe('ReaderDomainState', () => {
       bookId: 'b1',
       cfiLocation: 'epubcfi(/6/4)',
       percentage: 45,
+      chapterIndex: null,
     });
+  });
+
+  it('handleEpubLocationChange saves the spine chapter with progress', async () => {
+    await readerState.handleEpubLocationChange('b1', 'epubcfi(/6/12!/4/2/1:0)', 45);
+
+    expect(mockSaveProgress).toHaveBeenCalledWith(expect.objectContaining({ bookId: 'b1', chapterIndex: 12 }));
   });
 
   it('handleEpubLocationChange clamps percentage', async () => {

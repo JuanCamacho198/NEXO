@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  formatChapterProgress,
   formatFileSize,
   formatFullDate,
   splitGenres,
@@ -121,5 +122,14 @@ describe('shelfDetailFormat pure helpers', () => {
     expect(src).not.toContain('$state');
     expect(src).not.toContain('$derived');
     expect(src).not.toContain('$effect');
+  });
+
+  it('formatChapterProgress needs both numbers and a position inside the book', () => {
+    expect(formatChapterProgress({ currentChapter: 5, chapterCount: 48 }, t)).toBe(
+      'shelf.chapterOf {"current":5,"total":48}',
+    );
+    expect(formatChapterProgress({ currentChapter: null, chapterCount: 48 }, t)).toBeNull();
+    expect(formatChapterProgress({ currentChapter: 5, chapterCount: null }, t)).toBeNull();
+    expect(formatChapterProgress({ currentChapter: 60, chapterCount: 48 }, t)).toBeNull();
   });
 });

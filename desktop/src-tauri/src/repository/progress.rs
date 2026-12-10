@@ -125,22 +125,24 @@ pub fn save_progress(repo: &LibraryRepository, payload: SaveProgressInput) -> Ap
         Some(id) => {
             repo.connection.execute(
                 "UPDATE reading_progress
-                     SET cfi_location = ?1, percentage = ?2, updated_at = ?3, version = version + 1
+                     SET cfi_location = ?1, percentage = ?2, updated_at = ?3, version = version + 1,
+                         current_chapter = COALESCE(?5, current_chapter)
                      WHERE id = ?4",
-                params![cfi_location, payload.percentage, now, id],
+                params![cfi_location, payload.percentage, now, id, payload.chapter_index],
             )?;
         }
         None => {
             repo.connection.execute(
-                    "INSERT INTO reading_progress (id, book_id, cfi_location, percentage, updated_at, version)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT INTO reading_progress (id, book_id, cfi_location, percentage, updated_at, version, current_chapter)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         Uuid::new_v4().to_string(),
                         &payload.book_id,
                         &cfi_location,
                         payload.percentage,
                         &now,
-                        1
+                        1,
+                        payload.chapter_index
                     ],
                 )?;
         }
@@ -174,7 +176,8 @@ pub fn upsert_progress(repo: &LibraryRepository, progress: ReadingProgressDto) -
         Some(id) => {
             repo.connection.execute(
                 "UPDATE reading_progress
-                 SET cfi_location = ?1, percentage = ?2, updated_at = ?3, version = version + 1
+                 SET cfi_location = ?1, percentage = ?2, updated_at = ?3, version = version + 1,
+                     current_chapter = NULL
                  WHERE id = ?4",
                 params![cfi_location, progress.percentage, &progress.updated_at, id],
             )?;
@@ -828,6 +831,43 @@ mod tests {
     }
 
     #[test]
+    fn save_progress_stores_chapter_and_keeps_it_when_unknown() {
+        let repo = new_repository();
+        insert_book(&repo, "book-1", "C:/book-1.epub");
+        let save = |chapter_index| {
+            repo.save_progress(SaveProgressInput {
+                book_id: "book-1".to_string(),
+                cfi_location: "cfi".to_string(),
+                percentage: 10.0,
+                chapter_index,
+            })
+            .unwrap();
+        };
+        let chapter = || -> Option<i64> {
+            repo.connection
+                .query_row(
+                    "SELECT current_chapter FROM reading_progress WHERE book_id = 'book-1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        save(Some(4));
+        assert_eq!(chapter(), Some(4));
+        save(None);
+        assert_eq!(chapter(), Some(4));
+        repo.upsert_progress(ReadingProgressDto {
+            id: "remote".to_string(),
+            book_id: "book-1".to_string(),
+            cfi_location: "cfi-remote".to_string(),
+            percentage: 50.0,
+            updated_at: "2026-08-18T17:00:00+00:00".to_string(),
+        })
+        .unwrap();
+        assert_eq!(chapter(), None, "a remote position makes the local chapter stale");
+    }
+
+    #[test]
     fn upsert_progress_consolidates_by_active_book_row() {
         let repo = new_repository();
         insert_book(&repo, "book-1", "C:/book-1.epub");
@@ -837,6 +877,7 @@ mod tests {
             book_id: "book-1".to_string(),
             cfi_location: "cfi-local".to_string(),
             percentage: 10.0,
+            chapter_index: None,
         })
         .unwrap();
 
@@ -1206,6 +1247,7 @@ mod tests {
                 book_id: "book-progress-only".to_string(),
                 cfi_location: "cfi-1".to_string(),
                 percentage: 42.0,
+                chapter_index: None,
             })
             .unwrap();
 

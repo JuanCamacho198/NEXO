@@ -351,6 +351,8 @@ pub struct SaveProgressInput {
     pub book_id: String,
     pub cfi_location: String,
     pub percentage: f64,
+    #[serde(default)]
+    pub chapter_index: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -428,6 +430,7 @@ pub struct LibraryBookDto {
     #[serde(default)]
     pub tags: Vec<String>,
     pub chapter_count: Option<i64>,
+    pub current_chapter: Option<i64>,
     /// Absolute path to the book file. Empty on sync stubs — placeholder rows
     /// created by the highlights FK guard for books that were never downloaded
     /// here. Consumers treat an empty path as "not a real book".

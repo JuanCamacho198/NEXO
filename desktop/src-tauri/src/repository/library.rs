@@ -445,7 +445,8 @@ pub fn list_library_books(repo: &LibraryRepository) -> AppResult<Vec<LibraryBook
                 b.description,
                 b.publisher,
                 b.tags_json,
-                b.chapter_count
+                b.chapter_count,
+                rp.current_chapter
          FROM books b
          LEFT JOIN reading_progress rp
            ON rp.book_id = b.id
@@ -497,6 +498,7 @@ pub fn list_library_books(repo: &LibraryRepository) -> AppResult<Vec<LibraryBook
             publisher: sql_text::text_opt(row, 20)?,
             tags: super::book_descriptive::parse_tags(&sql_text::text(row, 21)?),
             chapter_count: row.get(22)?,
+            current_chapter: row.get(23)?,
         })
     })?;
 
