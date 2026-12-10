@@ -44,6 +44,7 @@ import com.nexo.domain.discover.DiscoverDetailStatus
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.feature.discover.R
+import com.nexo.ui.components.BookSynopsis
 import com.nexo.ui.components.atoms.NexoBookCover
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
@@ -223,6 +224,7 @@ private fun DiscoverDetailContent(
     onRetryAccess: () -> Unit,
     formatBytes: (Long) -> String,
 ) {
+    val colors = nexoColors
     val uriHandler = LocalUriHandler.current
     val externalLink = discoverExternalLink(detail)
     val effectiveAccess = accessState ?: remember(detail) { derivedAccess(detail) }
@@ -239,10 +241,7 @@ private fun DiscoverDetailContent(
             DiscoverDetailSubjectSection(subjects = detail.subjects)
         }
 
-        DiscoverDetailParagraph(
-            labelRes = R.string.discover_detail_description_label,
-            body = discoverDescription(detail),
-        )
+        BookSynopsis(text = detail.description, fadeColor = colors.surface)
 
         val formatLabels = discoverFormatLabels(detail.formats)
         if (formatLabels.isNotEmpty()) {
@@ -639,23 +638,6 @@ private fun DiscoverDetailSubjectSection(subjects: List<String>) {
  * for a field the model cannot provide yet.
  */
 @Composable
-private fun DiscoverDetailParagraph(
-    @StringRes labelRes: Int,
-    body: String?,
-) {
-    val colors = nexoColors
-    if (body.isNullOrBlank()) return
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        DiscoverDetailLabel(text = stringResource(labelRes))
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-            color = colors.textSecondary,
-        )
-    }
-}
-
-@Composable
 private fun DiscoverDetailLabel(text: String) {
     val colors = nexoColors
     Text(
@@ -721,9 +703,3 @@ internal fun discoverFormatLabels(formats: Map<String, String>): List<Int> {
         )
     return byMime.filter { formats.containsKey(it.first) }.map { it.second }
 }
-
-/**
- * Description text for the DESCRIPCIÓN block. Null/blank hides the block rather
- * than showing a placeholder paragraph.
- */
-internal fun discoverDescription(book: CatalogBook): String? = book.description?.takeIf { it.isNotBlank() }

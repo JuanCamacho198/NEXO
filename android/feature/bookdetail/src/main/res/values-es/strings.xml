@@ -26,15 +26,11 @@
     <string name="book_detail_more_content_description">Más opciones</string>
     <string name="book_detail_my_rating">Mi calificación</string>
     <string name="book_detail_na">N/D</string>
-    <string name="book_detail_no_synopsis">Sin sinopsis disponible</string>
     <string name="book_detail_pages_of">%1$d / %2$d páginas</string>
     <string name="book_detail_progress_label">Progreso</string>
     <string name="book_detail_rating_value">%1$.1f/5</string>
     <string name="book_detail_share_content_description">Compartir libro</string>
-    <string name="book_detail_show_less">Ver menos</string>
-    <string name="book_detail_show_more_chevron">Ver más</string>
     <string name="book_detail_start_reading">Empezar a leer</string>
-    <string name="book_detail_synopsis">Sinopsis</string>
     <string name="edit_metadata_tags">Etiquetas</string>
     <string name="library_author_unknown">Autor desconocido</string>
 

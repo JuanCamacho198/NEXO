@@ -14,7 +14,6 @@
     <string name="addon_read_resolving">Consultando al complemento…</string>
     <string name="discover_by_authors">por %1$s</string>
     <string name="discover_clear_content_desc">Borrar búsqueda</string>
-    <string name="discover_detail_description_label">DESCRIPCIÓN</string>
     <string name="discover_detail_external_gutenberg">Ver en Project Gutenberg</string>
     <string name="discover_detail_external_openlibrary">Ver en Open Library</string>
     <string name="discover_detail_not_found">Este título ya no está disponible en el catálogo.</string>

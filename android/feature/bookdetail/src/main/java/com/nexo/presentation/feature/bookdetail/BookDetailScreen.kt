@@ -44,6 +44,7 @@ import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.feature.bookdetail.R
 import com.nexo.presentation.viewmodel.BookDetailViewModel
+import com.nexo.ui.components.BookSynopsis
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.components.molecules.GenreChipsDisplay
@@ -237,7 +238,7 @@ internal fun BookDetailContent(
                 Box(modifier = Modifier.staggeredEnter(entrance, 1)) { ReadingProgressSection(progress = progress, book = book) }
             }
             Box(modifier = Modifier.staggeredEnter(entrance, 2)) { BookMetadataGrid(book = book) }
-            Box(modifier = Modifier.staggeredEnter(entrance, 3)) { SynopsisSection(synopsis = book.description) }
+            Box(modifier = Modifier.staggeredEnter(entrance, 3)) { BookSynopsis(text = book.description) }
             val genres = parseChipList(book.genre)
             if (genres.isNotEmpty()) {
                 DetailChipsSection(title = stringResource(R.string.book_detail_genres)) {

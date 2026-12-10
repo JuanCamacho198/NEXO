@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_synopsis_label">Synopsis</string>
+    <string name="book_synopsis_read_more">Read more</string>
+    <string name="book_synopsis_read_less">Read less</string>
+</resources>

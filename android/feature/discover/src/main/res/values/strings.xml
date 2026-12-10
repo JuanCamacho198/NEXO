@@ -14,7 +14,6 @@
     <string name="addon_read_resolving">Asking the addon…</string>
     <string name="discover_by_authors">by %1$s</string>
     <string name="discover_clear_content_desc">Clear search</string>
-    <string name="discover_detail_description_label">DESCRIPTION</string>
     <string name="discover_detail_external_gutenberg">View on Project Gutenberg</string>
     <string name="discover_detail_external_openlibrary">View on Open Library</string>
     <string name="discover_detail_not_found">This title is no longer available in the catalog.</string>
