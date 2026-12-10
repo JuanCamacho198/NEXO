@@ -13,6 +13,7 @@ import { logger } from '$lib/shared/logger/Logger';
 import { GDriveProvider } from './storage/GDriveProvider';
 import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
+import { startCatchUpTriggers } from '../sync/catchUpTriggers';
 import { SupabaseUserStateSync, type BookStateField } from '../sync/SupabaseUserStateSync';
 import { OUTBOX_BOOK_METADATA } from '../sync/bookMetadataPush';
 import { toHighlightRectJson, type HighlightRectJson } from '../sync/highlightRectPayload';
@@ -437,12 +438,10 @@ export class SyncService {
 
   // ─── Auto-sync observability (PR3) ──────────────────────────────────
   private static autoSyncInterval: ReturnType<typeof setInterval> | null = null;
-  private static focusHandler: (() => void) | null = null;
-  private static onlineHandler: (() => void) | null = null;
+  private static stopCatchUpTriggers: (() => void) | null = null;
   private static lastError: string | null = null;
   private static retryAttempt = 0;
   private static retryTimer: ReturnType<typeof setTimeout> | null = null;
-  private static lastFocusAt = 0;
   private static isAutoSyncSetup = false;
   private static healthDao = new SyncOutboxDao();
 
@@ -470,27 +469,11 @@ export class SyncService {
       void this.flushWithGate();
     }, intervalMs);
 
-    // Window focus with 5s debounce
-    this.focusHandler = () => {
-      const now = Date.now();
-      if (now - this.lastFocusAt < 5000) return;
-      this.lastFocusAt = now;
-      if (!hasLiveSession()) return;
-      void this.flushThenCatchUp();
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('focus', this.focusHandler);
-    }
-
-    // Online event
-    this.onlineHandler = () => {
-      if (!hasLiveSession()) return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      void this.flushThenCatchUp();
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', this.onlineHandler);
-    }
+    this.stopCatchUpTriggers = startCatchUpTriggers({
+      run: () => this.flushThenCatchUp(),
+      canRun: () =>
+        hasLiveSession() && !(typeof navigator !== 'undefined' && navigator.onLine === false),
+    });
 
     if (hasLiveSession()) void this.flushThenCatchUp();
   }
@@ -513,14 +496,8 @@ export class SyncService {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
-    if (this.focusHandler && typeof window !== 'undefined') {
-      window.removeEventListener('focus', this.focusHandler);
-    }
-    if (this.onlineHandler && typeof window !== 'undefined') {
-      window.removeEventListener('online', this.onlineHandler);
-    }
-    this.focusHandler = null;
-    this.onlineHandler = null;
+    this.stopCatchUpTriggers?.();
+    this.stopCatchUpTriggers = null;
     this.isAutoSyncSetup = false;
     this.retryAttempt = 0;
   }

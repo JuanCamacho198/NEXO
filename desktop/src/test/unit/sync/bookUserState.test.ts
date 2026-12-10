@@ -6,7 +6,10 @@ vi.mock('$lib/shared/api/invokeWrapper', () => ({
 }));
 vi.mock('$lib/shared/stores/AuthState.svelte', () => ({ authState: { userId: 'u1' } }));
 
-import { BookUserStateService } from '$lib/shared/services/BookUserStateService.svelte';
+import {
+  BookUserStateService,
+  bookUserState,
+} from '$lib/shared/services/BookUserStateService.svelte';
 import { backfillUserState, pullUserState } from '$lib/shared/sync/userStatePull';
 import { compositeKeysetAfterFilter } from '$lib/shared/sync/keysetPaging';
 import type { CollectionDto } from '$lib/shared/types';
@@ -186,6 +189,41 @@ describe('pullUserState', () => {
     });
     expect(invokeMock).toHaveBeenCalledWith('applyRemoteBookMetadata', { rows: bookMetadata });
     expect(invokeMock).not.toHaveBeenCalledWith('applyRemoteBookUserStates', expect.anything());
+  });
+
+  it('a pulled change reaches the reactive store without reopening anything', async () => {
+    const state = (rating: number | null) => ({ bookId: 'b1', rating, isFavorite: false });
+    let current = state(null);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'getBookUserState') return current;
+      if (cmd === 'listCollections') return [favorites, userCollection];
+      return null;
+    });
+    await bookUserState.loadState('b1');
+    expect(bookUserState.states['b1']?.rating).toBeNull();
+
+    current = state(4);
+    const books = [
+      {
+        bookId: 'b1',
+        rating: 4,
+        ratingUpdatedAt: T,
+        readingStatus: null,
+        readingStatusUpdatedAt: null,
+        isFavorite: null,
+        favoriteUpdatedAt: null,
+      },
+    ];
+    await pullUserState('u1', T, {
+      fetchChangesSince: async () => ({
+        books,
+        bookMetadata: [],
+        collections: [],
+        memberships: [],
+      }),
+    });
+    expect(bookUserState.states['b1']?.rating).toBe(4);
+    expect(bookUserState.collections).toEqual([favorites, userCollection]);
   });
 
   it('does nothing when gated or when nothing changed', async () => {
