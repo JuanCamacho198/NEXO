@@ -152,9 +152,15 @@ describe('library and highlights icon migration', () => {
     });
 
     const dialog = await waitFor(() => screen.getByRole('dialog'));
-    // Two `clock` sites (reading label + minutes read), `info`, the two
+    // Five rating stars, the favorite heart, two `clock` sites (reading label + minutes read), `info`, the two
     // `calendar` sites (published + added) and the footer `edit` glyph.
     expect(glyphs(dialog)).toEqual([
+      'lucide-star',
+      'lucide-star',
+      'lucide-star',
+      'lucide-star',
+      'lucide-star',
+      'lucide-heart',
       'lucide-clock',
       'lucide-clock',
       'lucide-info',
@@ -162,7 +168,7 @@ describe('library and highlights icon migration', () => {
       'lucide-calendar',
       'lucide-square-pen',
     ]);
-    for (const icon of dialog.querySelectorAll('svg.lucide-icon')) {
+    for (const icon of dialog.querySelectorAll('svg.lucide-icon:not(.lucide-star)')) {
       expectGlyphContract(icon, '14');
     }
   });

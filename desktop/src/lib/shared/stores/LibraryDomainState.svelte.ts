@@ -17,6 +17,7 @@ import {
 } from './libraryCoverStrategy';
 import { handleRemoveBookFromDrive as removeFlow } from './libraryRemoveFlow';
 import type { BookDto, CollectionDto, LibraryBookDto, ReaderBook } from '$lib/shared/types';
+import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
 type MaybeCommandError = Error & {
   commandError?: { code: string; message: string; recoverable: boolean };
@@ -187,7 +188,7 @@ class LibraryDomainState {
     status: 'to_read' | 'reading' | 'completed',
   ): Promise<void> {
     try {
-      await this.libraryPort.setReadingStatus(book.id, status);
+      await bookUserState.setStatus(book.id, status);
       await this.loadLibrary();
     } catch (e) {
       this.readerError = this.messageFrom(e);

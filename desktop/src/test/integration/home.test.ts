@@ -115,6 +115,9 @@ vi.mock('$lib/shared/api/tauriClient', () => tauriClientMock);
 
 vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
   bookUserState: {
+    states: {},
+    loadState: async () => null,
+    setStatus: async () => undefined,
     addBookToCollection: (bookId: string, collectionId: number) =>
       tauriClientMock.addBookToCollection({ bookId, collectionId }),
     removeBookFromCollection: (bookId: string, collectionId: number) =>

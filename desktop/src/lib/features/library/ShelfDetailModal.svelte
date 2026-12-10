@@ -5,12 +5,14 @@
   import Info from 'lucide-svelte/icons/info';
   import SquarePen from 'lucide-svelte/icons/square-pen';
   import Button from '$lib/shared/ui/forms/Button.svelte';
-  import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
+  import StarRating from '$lib/shared/ui/forms/StarRating.svelte';
+  import Heart from 'lucide-svelte/icons/heart';
+  import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
+  import { effectiveReadingStatus, type ReadingStatus } from '$lib/shared/books/readingStatus';
   import SafeCover from '$lib/features/library/components/SafeCover.svelte';
   import { getSafeProgressPercentage } from '$lib/shared/stores/HomeState';
   import { FAVORITES_COLLECTION_ID } from '$lib/features/library/utils';
   import {
-    getCurrentStatus,
     formatMinutes,
     getCollectionNames,
     formatRelativeDate,
@@ -44,12 +46,30 @@
     onToggleFavorite,
   }: Props = $props();
   const progressPct = $derived(book ? Math.round(getSafeProgressPercentage(book)) : 0);
-  const currentStatus = $derived(getCurrentStatus(book));
-  const STATUS_OPTIONS = $derived([
-    { value: 'reading', label: t('shelf.statusReading' as MessageKey) },
-    { value: 'to_read', label: t('shelf.statusToRead' as MessageKey) },
-    { value: 'completed', label: t('shelf.statusCompleted' as MessageKey) },
-  ]);
+  const userState = $derived(book ? bookUserState.states[book.id] : undefined);
+  const effective = $derived(
+    effectiveReadingStatus(
+      userState ? userState.readingStatus : (book?.readingStatus ?? null),
+      progressPct,
+    ),
+  );
+  const isFavorite = $derived(
+    userState
+      ? userState.isFavorite
+      : Boolean(book?.collectionIds?.includes(FAVORITES_COLLECTION_ID)),
+  );
+  const rating = $derived(userState?.rating ?? null);
+  const STATUS_OPTIONS: Array<{ value: ReadingStatus; key: MessageKey }> = [
+    { value: 'to_read', key: 'shelf.statusToRead' },
+    { value: 'reading', key: 'shelf.statusReading' },
+    { value: 'completed', key: 'shelf.statusCompleted' },
+  ];
+  $effect(() => {
+    if (open && book) void bookUserState.loadState(book.id);
+  });
+  function setRating(next: number | null): void {
+    if (book) void bookUserState.setRating(book.id, next);
+  }
   // Read-only view: editing (fields and cover) lives in the shared EditMetadataModal.
 </script>
 
@@ -89,6 +109,14 @@
         </div>
         <div class="flex-1 min-w-0 divide-y divide-(--color-border)">
           <section class="pb-4">
+            <div class="pb-3">
+              <StarRating
+                value={rating}
+                onChange={setRating}
+                label={t('rating.label' as MessageKey)}
+                valueText={(n) => t('rating.valueText' as MessageKey, { n })}
+              />
+            </div>
             <div class="grid grid-cols-2 gap-x-6 gap-y-2">
               <p class="text-xs text-(--color-text-muted)">
                 <span class="mr-1 font-medium text-(--color-primary)"
@@ -125,53 +153,53 @@
               </p>
             </div>
             <div class="flex flex-wrap items-center gap-2 pt-3">
-              <div class="flex items-center gap-1.5">
-                <span class="text-xs text-(--color-text-muted)"
-                  >{t('shelf.statusLabel' as MessageKey)}</span
-                ><Dropdown
-                  options={STATUS_OPTIONS}
-                  value={currentStatus}
-                  onchange={({ value }) => {
-                    onStatusChange(shelfDetail, value);
-                  }}
-                />
+              <div
+                role="radiogroup"
+                aria-label={t('shelf.statusLabel' as MessageKey)}
+                class="inline-flex rounded-full border border-(--color-border) bg-(--color-surface-subtle) p-0.5"
+              >
+                {#each STATUS_OPTIONS as option (option.value)}
+                  {@const active = effective.status === option.value}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    title={active && effective.automatic
+                      ? t('shelf.statusAutomatic' as MessageKey)
+                      : undefined}
+                    class="rounded-full px-3 py-0.5 text-xs font-medium transition-colors {active
+                      ? effective.automatic
+                        ? 'border border-dashed border-(--color-brand)/50 text-(--color-brand)'
+                        : 'bg-(--color-brand) text-white'
+                      : 'text-(--color-text-muted) hover:text-(--color-primary)'}"
+                    onclick={() => {
+                      if (!active || effective.automatic) {
+                        void onStatusChange(shelfDetail, option.value);
+                      }
+                    }}>{t(option.key as MessageKey)}</button
+                  >
+                {/each}
               </div>
-              {#if shelfDetail.collectionIds}{@const fav =
-                  shelfDetail.collectionIds.includes(FAVORITES_COLLECTION_ID)}<button
-                  type="button"
-                  class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium border transition-colors {fav
-                    ? 'bg-(--color-warning)/15 text-(--color-warning) border-(--color-warning)/25'
-                    : 'bg-(--color-surface-subtle) text-(--color-text-muted) border-(--color-border) hover:border-(--color-warning)/25'}"
-                  onclick={() => void onToggleFavorite(shelfDetail)}
-                  aria-label={fav
-                    ? t('shelf.removeFavorite' as MessageKey)
-                    : t('shelf.markFavorite' as MessageKey)}
-                  ><svg class="h-3.5 w-3.5" viewBox="0 0 24 24" stroke-width="1.5"
-                    >{#if fav}<path
-                        fill="currentColor"
-                        stroke="currentColor"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M11.048 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"
-                      />{:else}<path
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M11.048 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"
-                      />{/if}</svg
-                  >{t('shelf.favorite' as MessageKey)}</button
-                >{/if}{#if shelfDetail.readingStatus === 'completed'}<span
-                  class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium border bg-(--color-success)/10 text-(--color-success) border-(--color-success)/25"
-                  ><svg
-                    class="h-3 w-3"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                    stroke-width="2.5"
-                    ><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg
-                  >{t('shelf.completed' as MessageKey)}</span
-                >{/if}
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium border transition-colors {isFavorite
+                  ? 'bg-(--color-warning)/15 text-(--color-warning) border-(--color-warning)/25'
+                  : 'bg-(--color-surface-subtle) text-(--color-text-muted) border-(--color-border) hover:border-(--color-warning)/25'}"
+                aria-pressed={isFavorite}
+                onclick={async () => {
+                  await onToggleFavorite(shelfDetail);
+                  await bookUserState.loadState(shelfDetail.id);
+                }}
+                aria-label={isFavorite
+                  ? t('shelf.removeFavorite' as MessageKey)
+                  : t('shelf.markFavorite' as MessageKey)}
+                ><Heart
+                  size={14}
+                  strokeWidth={1.8}
+                  fill={isFavorite ? 'currentColor' : 'none'}
+                  aria-hidden="true"
+                />{t('shelf.favorite' as MessageKey)}</button
+              >
             </div>
           </section>
           <section class="space-y-3 py-4">

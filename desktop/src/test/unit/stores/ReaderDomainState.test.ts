@@ -21,6 +21,8 @@ const mockSaveReadingSession = vi.hoisted(() =>
 );
 const mockUpdateBookProgress = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const mockSetReadingStatus = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockBookSetStatus = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockUserStates = vi.hoisted(() => ({}) as Record<string, { readingStatus: string | null }>);
 const mockFetchProgressForBook = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 const mockFetchBookState = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ progress: null, bookmarks: [], highlights: [] }),
@@ -53,6 +55,14 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   upsertRemoteReadingSessions: mockUpsertRemoteReadingSessions,
   getFileBytes: mockGetFileBytes,
   upsertProgress: mockUpsertProgress,
+}));
+
+vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
+  bookUserState: {
+    states: mockUserStates,
+    loadState: vi.fn().mockResolvedValue(null),
+    setStatus: mockBookSetStatus,
+  },
 }));
 
 vi.mock('$lib/shared/stores/AuthState.svelte', () => ({ authState: mockAuthState }));
@@ -445,27 +455,29 @@ describe('ReaderDomainState', () => {
     });
   });
 
-  // ─── startReading — reading-status persistence (DF-01) ───
+  // ─── automatic status: the reader never writes a manual status ───
 
-  it('startReading surfaces a recoverable notice when the reading status cannot be saved', async () => {
-    mockSetReadingStatus.mockRejectedValueOnce(new Error('status write failed'));
-    const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
-
-    await expect(readerState.startReading(book)).resolves.toBeUndefined();
-
-    // The reader still opens — the failure is recoverable, never blocking.
-    expect(readerState.activeReadingBookId).toBe('b1');
-    expect(readerState.readerError).toBeTruthy();
-    expect(mockPushToast).toHaveBeenCalledWith('error', expect.any(String));
+  it('opening a book and reaching 100% write no manual status', async () => {
+    await readerState.startReading(makeBook({ id: 'b1' }));
+    await readerState.handleEpubLocationChange('b1', 'epubcfi(/6/4)', 10);
+    await readerState.handleEpubLocationChange('b1', 'epubcfi(/6/8)', 100);
+    expect(mockSetReadingStatus).not.toHaveBeenCalled();
+    expect(mockBookSetStatus).not.toHaveBeenCalled();
   });
 
-  it('startReading raises no notice when the reading status saves', async () => {
-    mockSetReadingStatus.mockResolvedValueOnce(undefined);
+  it('a manual "to read" is cleared when progress grows', async () => {
+    mockUserStates['b3'] = { readingStatus: 'to_read' };
+    await readerState.handleEpubLocationChange('b3', 'epubcfi(/6/4)', 5);
+    expect(mockBookSetStatus).not.toHaveBeenCalled();
+    await readerState.handleEpubLocationChange('b3', 'epubcfi(/6/6)', 8);
+    await vi.waitFor(() => expect(mockBookSetStatus).toHaveBeenCalledWith('b3', null));
+  });
 
-    await readerState.startReading(makeBook({ id: 'b1' }));
-
-    expect(mockPushToast).not.toHaveBeenCalled();
-    expect(readerState.readerError).toBeNull();
+  it('a manual "completed" stays when the book is reread', async () => {
+    mockUserStates['b2'] = { readingStatus: 'completed' };
+    await readerState.handleEpubLocationChange('b2', 'epubcfi(/6/4)', 5);
+    await readerState.handleEpubLocationChange('b2', 'epubcfi(/6/6)', 20);
+    expect(mockBookSetStatus).not.toHaveBeenCalled();
   });
 
   // ─── handleEpubLocationChange ───
