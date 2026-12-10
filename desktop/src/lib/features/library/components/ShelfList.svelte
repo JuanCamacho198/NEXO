@@ -96,7 +96,7 @@
                 <span
                   class="rounded-full border border-(--color-edge) px-2 py-0.5 text-micro font-semibold uppercase tracking-[0.12em] text-(--color-text-muted)"
                 >
-                  {getStateLabel(book)}
+                  {getStateLabel(book, t)}
                 </span>
               </div>
               <p class="mt-0.5 text-sm text-(--color-text-muted)">

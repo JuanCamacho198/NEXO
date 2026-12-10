@@ -176,7 +176,7 @@
                   shelf.activeFilter = option.key;
                 }}
               >
-                {option.label}
+                {t(option.labelKey)}
               </FilterChip>
             {/each}
           </div>

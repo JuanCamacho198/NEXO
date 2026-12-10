@@ -98,7 +98,7 @@
             <span
               class="pointer-events-none absolute top-2 left-2 rounded-full border border-(--color-edge) bg-(--color-horizon-fade)/85 px-2 py-0.5 text-micro font-semibold uppercase tracking-[0.12em] text-(--color-secondary) backdrop-blur-sm"
             >
-              {getStateLabel(book)}
+              {getStateLabel(book, t)}
             </span>
 
             <div class="absolute top-2 right-2">

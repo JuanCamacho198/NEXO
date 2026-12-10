@@ -8,6 +8,7 @@
   import type { ReaderBook } from '$lib/shared/types';
   import ErrorToast from '$lib/shared/ui/feedback/ErrorToast.svelte';
   import ErrorFallback from '$lib/shared/ui/feedback/ErrorFallback.svelte';
+  import FinishPrompt from '$lib/shared/ui/feedback/FinishPrompt.svelte';
   import ToastHost from '$lib/shared/ui/feedback/ToastHost.svelte';
   import FeedbackDialog from '$lib/shared/ui/feedback/FeedbackDialog.svelte';
   import AddonInstallConfirmDialog from '$lib/shared/ui/addons/AddonInstallConfirmDialog.svelte';
@@ -144,6 +145,8 @@
     )}
   onToggleFavorite={(b) => libraryState.handleToggleFavorite(b as unknown as ReaderBook)}
 />
+
+<FinishPrompt t={appState.t} />
 
 <EditMetadataModal
   book={libraryState.editingBook as import('$lib/shared/types').LibraryBookDto | null}
