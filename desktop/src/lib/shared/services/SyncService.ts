@@ -12,6 +12,7 @@ import { logger } from '$lib/shared/logger/Logger';
 import { GDriveProvider } from './storage/GDriveProvider';
 import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
+import { SupabaseUserStateSync, type BookStateField } from '../sync/SupabaseUserStateSync';
 import { toHighlightRectJson, type HighlightRectJson } from '../sync/highlightRectPayload';
 import {
   SupabaseBookCatalogSync,
@@ -171,6 +172,38 @@ export class SyncService {
 
       const progressSync = new SupabaseProgressSync(userId);
       const payload = JSON.parse(payloadJson) as Record<string, unknown>;
+
+      if (entityType === 'BOOK_USER_STATE') {
+        await new SupabaseUserStateSync(userId).pushBookState({
+          bookId: String(payload.bookId ?? ''),
+          field: String(payload.field) as BookStateField,
+          value: (payload.value ?? null) as number | string | boolean | null,
+          updatedAt: String(payload.updatedAt),
+        });
+        return;
+      }
+
+      if (entityType === 'COLLECTION') {
+        await new SupabaseUserStateSync(userId).pushCollection({
+          id: entityId,
+          name: String(payload.name ?? ''),
+          color: nullableText(payload.color),
+          createdAt: String(payload.createdAt ?? payload.updatedAt),
+          updatedAt: String(payload.updatedAt),
+          deletedAt: nullableText(payload.deletedAt),
+        });
+        return;
+      }
+
+      if (entityType === 'COLLECTION_BOOK') {
+        await new SupabaseUserStateSync(userId).pushCollectionBook({
+          collectionId: String(payload.collectionId ?? ''),
+          bookId: String(payload.bookId ?? ''),
+          updatedAt: String(payload.updatedAt),
+          deletedAt: nullableText(payload.deletedAt),
+        });
+        return;
+      }
 
       if (entityType === 'READING_PROGRESS' && operation === 'UPSERT') {
         await progressSync.upsertProgress({

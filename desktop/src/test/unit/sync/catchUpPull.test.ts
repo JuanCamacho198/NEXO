@@ -29,6 +29,11 @@ vi.mock('$lib/shared/ports/adapters/tauri/TauriViewerAdapter', () => ({
   TauriViewerAdapter: class {},
 }));
 
+vi.mock('$lib/shared/sync/userStatePull', () => ({
+  pullUserState: vi.fn().mockResolvedValue(undefined),
+  backfillUserState: vi.fn().mockResolvedValue(0),
+}));
+
 vi.mock('$lib/shared/logger/Logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

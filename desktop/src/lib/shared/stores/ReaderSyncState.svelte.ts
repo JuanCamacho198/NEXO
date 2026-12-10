@@ -18,6 +18,7 @@ import type {
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { hasLiveSession } from '$lib/services/supabase';
 import { SupabaseProgressSync } from '$lib/shared/sync/SupabaseProgressSync';
+import { backfillUserState, pullUserState } from '$lib/shared/sync/userStatePull';
 import type {
   SupabaseBookmarkRow,
   SupabaseProgressRow,
@@ -405,6 +406,9 @@ export class ReaderSyncState {
           this.refreshStatsFor(bookId);
         }
       }
+
+      await pullUserState(userId, since);
+      await backfillUserState(userId);
 
       writeLastPull(userId, startedAt);
       logger.debug(
