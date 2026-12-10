@@ -424,7 +424,7 @@ pub fn list_library_books(repo: &LibraryRepository) -> AppResult<Vec<LibraryBook
                 COALESCE(CAST(ROUND(rs.total_duration_seconds / 60.0) AS INTEGER), 0) AS minutes_read,
                  b.updated_at,
                  b.created_at,
-                (SELECT GROUP_CONCAT(collection_id, ',') FROM book_collections bc2 WHERE bc2.book_id = b.id AND bc2.collection_id NOT IN (2, 3)) AS collection_ids,
+                (SELECT GROUP_CONCAT(collection_id, ',') FROM book_collections bc2 WHERE bc2.book_id = b.id AND bc2.deleted_at IS NULL AND bc2.collection_id NOT IN (2, 3)) AS collection_ids,
                 b.genre,
                 b.language,
                 b.publication_date,

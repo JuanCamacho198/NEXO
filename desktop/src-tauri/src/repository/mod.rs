@@ -1,6 +1,7 @@
 // TRANSITION FACADE: LibraryRepository remains the stable public API while domain slices are extracted.
 // REMOVE ONLY AFTER VERIFY: remove facade delegation only when parity + serde contract checks are green in verify.
 
+pub mod book_user_state;
 pub mod bookmarks;
 pub mod collections;
 pub mod covers;
@@ -666,20 +667,30 @@ impl LibraryRepository {
         collections::create_collection(self, name, color)
     }
 
-    pub fn delete_collection(&self, id: i64) -> AppResult<()> {
-        collections::delete_collection(self, id)
+    pub fn delete_collection(&self, id: i64, updated_at: Option<&str>) -> AppResult<()> {
+        collections::delete_collection(self, id, updated_at)
     }
 
     pub fn list_collections(&self) -> AppResult<Vec<CollectionDto>> {
         collections::list_collections(self)
     }
 
-    pub fn add_book_to_collection(&self, book_id: &str, collection_id: i64) -> AppResult<()> {
-        collections::add_book_to_collection(self, book_id, collection_id)
+    pub fn add_book_to_collection(
+        &self,
+        book_id: &str,
+        collection_id: i64,
+        updated_at: Option<&str>,
+    ) -> AppResult<()> {
+        collections::add_book_to_collection(self, book_id, collection_id, updated_at)
     }
 
-    pub fn remove_book_from_collection(&self, book_id: &str, collection_id: i64) -> AppResult<()> {
-        collections::remove_book_from_collection(self, book_id, collection_id)
+    pub fn remove_book_from_collection(
+        &self,
+        book_id: &str,
+        collection_id: i64,
+        updated_at: Option<&str>,
+    ) -> AppResult<()> {
+        collections::remove_book_from_collection(self, book_id, collection_id, updated_at)
     }
 
     pub fn get_book_collections(&self, book_id: &str) -> AppResult<Vec<CollectionDto>> {
@@ -836,6 +847,9 @@ pub(crate) mod tests {
             .unwrap();
         connection
             .execute_batch(include_str!("../../migrations/0030_lookup_cache_lru.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0031_book_user_state_sync.sql"))
             .unwrap();
     }
 

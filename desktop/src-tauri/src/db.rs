@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 30] = [
+const MIGRATIONS: [(&str, &str); 31] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -54,6 +54,7 @@ const MIGRATIONS: [(&str, &str); 30] = [
     ("0028_backfill_book_language", include_str!("../migrations/0028_backfill_book_language.sql")),
     ("0029_highlight_rect_json", include_str!("../migrations/0029_highlight_rect_json.sql")),
     ("0030_lookup_cache_lru", include_str!("../migrations/0030_lookup_cache_lru.sql")),
+    ("0031_book_user_state_sync", include_str!("../migrations/0031_book_user_state_sync.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -105,6 +106,8 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
                         && has_column(&tx, "highlights", "rect_json")?)
                     || (name == "0030_lookup_cache_lru"
                         && has_column(&tx, "translation_cache", "last_used_at")?)
+                    || (name == "0031_book_user_state_sync"
+                        && has_column(&tx, "book_collections", "deleted_at")?)
                     // 0014/0019 are all-or-nothing batches of ADD COLUMN statements, so the
                     // last column is the completion marker: SQLite applies a batch with
                     // execute_batch atomically, so either every column landed or none did.
@@ -1231,10 +1234,13 @@ mod tests {
     /// starts its LRU clock at the time it was cached.
     #[test]
     fn test_lookup_cache_lru_migration_backfills_last_used_at() {
-        let (name, sql) = MIGRATIONS[MIGRATIONS.len() - 1];
-        assert_eq!(name, "0030_lookup_cache_lru", "0030 must be the last migration");
+        let index = MIGRATIONS
+            .iter()
+            .position(|(name, _)| *name == "0030_lookup_cache_lru")
+            .expect("0030 must be registered");
+        let (_, sql) = MIGRATIONS[index];
 
-        let connection = migrate_prefix_in_memory(MIGRATIONS.len() - 1);
+        let connection = migrate_prefix_in_memory(index);
         connection
             .execute(
                 "INSERT INTO definition_cache (user_id, cache_key, word, created_at)

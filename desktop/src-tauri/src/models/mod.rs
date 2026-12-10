@@ -829,6 +829,8 @@ pub struct CollectionDto {
     pub color: Option<String>,
     pub is_system: bool,
     pub created_at: String,
+    pub remote_id: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -843,6 +845,8 @@ pub struct CreateCollectionInput {
 pub struct BookCollectionInput {
     pub book_id: String,
     pub collection_id: i64,
+    #[serde(default)]
+    pub updated_at: Option<String>,
 }
 
 #[cfg(test)]
