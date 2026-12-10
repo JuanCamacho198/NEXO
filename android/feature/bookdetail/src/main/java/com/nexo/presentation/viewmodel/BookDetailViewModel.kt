@@ -52,7 +52,7 @@ class BookDetailViewModel(
 
     fun updateRating(rating: Int?) {
         viewModelScope.launch {
-            libraryRepository.updateBookRating(bookId, activeUser.requireUserId(), rating)
+            libraryRepository.setRating(bookId, activeUser.requireUserId(), rating)
         }
     }
 

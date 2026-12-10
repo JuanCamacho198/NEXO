@@ -3,6 +3,7 @@ package com.nexo.domain.repository
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.model.ReadingProgress
+import com.nexo.domain.model.ReadingStatus
 import kotlinx.coroutines.flow.Flow
 import java.io.InputStream
 
@@ -46,16 +47,24 @@ interface LibraryRepository {
         userId: String,
     ): Result<Unit>
 
-    suspend fun updateBookRating(
+    /** Null clears the rating; stamped now and queued for sync. */
+    suspend fun setRating(
         bookId: String,
         userId: String,
         rating: Int?,
     )
 
-    suspend fun updateBookStatus(
+    /** Null returns the book to automatic status (see `resolveReadingStatus`). */
+    suspend fun setStatus(
         bookId: String,
         userId: String,
-        status: String?,
+        status: ReadingStatus?,
+    ): Result<Unit>
+
+    suspend fun setFavorite(
+        bookId: String,
+        userId: String,
+        favorite: Boolean,
     ): Result<Unit>
 
     suspend fun updateBookMetadata(

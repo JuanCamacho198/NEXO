@@ -887,4 +887,47 @@ class AppDatabaseMigrationTest {
         assertEquals(5678L, query(db, "SELECT last_used_at FROM translation_cache WHERE id = 't1'"))
         db.close()
     }
+
+    @Test
+    fun `migration 39 to 40 maps explicit status, stamps ratings and queues them for synced books`() {
+        val dbPath =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext
+                .getDatabasePath("migration-39-40")
+                .absolutePath
+        helper.createDatabase(dbPath, 39).use { db ->
+            val insert =
+                "INSERT INTO books (id, title, file_path, format, updated_at, reading_state, state_version, " +
+                    "remote_lifecycle, remote_catalog_version, user_id, user_rating, status, remote_path) VALUES "
+            // Chosen by the user: explicit status plus a rating, already in the cloud catalog.
+            db.execSQL(insert + "('b-done', 'A', '/a.epub', 'epub', 1796896800000, 'reading', 0, 'imported', 0, 'u', 4, 'completed', 'drive/a')")
+            db.execSQL(insert + "('b-plan', 'B', '/b.epub', 'epub', 1796896800000, 'to_read', 0, 'imported', 0, 'u', NULL, 'plan_to_read', NULL)")
+            // Only progress-derived reading_state, nothing chosen: must stay automatic.
+            db.execSQL(insert + "('b-auto', 'C', '/c.epub', 'epub', 1796896800000, 'completed', 0, 'imported', 0, 'u', NULL, NULL, 'drive/c')")
+        }
+
+        val db = helper.runMigrationsAndValidate(dbPath, 40, true, AppDatabaseMigrations.MIGRATION_39_40)
+
+        db.query("SELECT id, reading_status, reading_status_updated_at, rating_updated_at, is_favorite, favorite_updated_at, status FROM books ORDER BY id").use { c ->
+            val rows = mutableMapOf<String, List<String?>>()
+            while (c.moveToNext()) {
+                rows[c.getString(0)] = (1..6).map { if (c.isNull(it)) null else c.getString(it) }
+            }
+            assertEquals(listOf("completed", "1796896800000", "1796896800000", "0", null, null), rows.getValue("b-done"))
+            assertEquals(listOf("to_read", "1796896800000", null, "0", null, null), rows.getValue("b-plan"))
+            assertEquals(listOf(null, null, null, "0", null, null), rows.getValue("b-auto"))
+        }
+        db.query("SELECT entity_id, payload FROM sync_outbox WHERE entity_type = 'BOOK_STATE' ORDER BY entity_id").use { c ->
+            val queued = mutableMapOf<String, String>()
+            while (c.moveToNext()) queued[c.getString(0)] = c.getString(1)
+            assertEquals(setOf("b-done:rating", "b-done:readingStatus"), queued.keys)
+            assertEquals(
+                """{"bookId":"b-done","field":"rating","value":4,"updatedAt":"2026-12-10T10:00:00.000Z"}""",
+                queued.getValue("b-done:rating"),
+            )
+            assertTrue(queued.getValue("b-done:readingStatus").contains(""""value":"completed""""))
+        }
+        db.close()
+    }
 }

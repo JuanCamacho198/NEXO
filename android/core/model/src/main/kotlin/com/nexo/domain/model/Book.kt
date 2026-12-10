@@ -14,6 +14,9 @@ data class Book(
     val chapterCount: Int? = null,
     val description: String? = null,
     val userRating: Int? = null,
+    /** User-chosen status; null means automatic (derive with [resolveReadingStatus]). */
+    val manualStatus: ReadingStatus? = null,
+    val isFavorite: Boolean = false,
     val updatedAtEpochMillis: Long,
     /** Explicit reading status set by the user; null means derive from reading time. */
     val status: String? = null,
@@ -41,6 +44,37 @@ object BookStatus {
     const val PLAN_TO_READ = "plan_to_read"
     const val READING = "reading"
 }
+
+enum class ReadingStatus(
+    val wire: String,
+) {
+    TO_READ("to_read"),
+    READING("reading"),
+    COMPLETED("completed"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): ReadingStatus? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** Stored manual status wins; otherwise progress 0 is to read, above 0 reading, the end completed. */
+fun resolveReadingStatus(
+    manual: ReadingStatus?,
+    progressPercentage: Float,
+): ReadingStatus =
+    manual ?: when {
+        progressPercentage >= 100f -> ReadingStatus.COMPLETED
+        progressPercentage > 0f -> ReadingStatus.READING
+        else -> ReadingStatus.TO_READ
+    }
+
+/** A manual "to read" is released (back to automatic) once reading progress increases. */
+fun releaseManualToRead(
+    manual: ReadingStatus?,
+    previousPercentage: Float,
+    newPercentage: Float,
+): ReadingStatus? = if (manual == ReadingStatus.TO_READ && newPercentage > previousPercentage) null else manual
 
 object ReadingState {
     const val TO_READ = "to_read"

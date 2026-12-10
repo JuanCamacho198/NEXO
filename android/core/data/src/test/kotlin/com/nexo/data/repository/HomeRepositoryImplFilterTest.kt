@@ -211,7 +211,7 @@ class HomeRepositoryImplFilterTest {
             filePath = "/tmp/$id.epub",
             format = "epub",
             updatedAtEpochMillis = 1_000L,
-            status = status,
+            readingStatus = if (status == BookStatus.PLAN_TO_READ) "to_read" else status,
             readingState = ReadingState.READING,
             userId = TEST_USER_ID,
         )

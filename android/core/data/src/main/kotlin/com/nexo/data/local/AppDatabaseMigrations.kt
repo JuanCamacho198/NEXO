@@ -1259,6 +1259,47 @@ object AppDatabaseMigrations {
             }
         }
 
+    /**
+     * Per-field user state on `books` (rating, manual status, favorite), each with
+     * its own last-write-wins stamp. A manual status exists only where the user
+     * chose one: the old explicit `status` column maps across (and is cleared);
+     * `reading_state` is progress-derived, so it never becomes a manual choice.
+     * Existing ratings and manual statuses of books already in the cloud catalog
+     * are queued once so the other devices see them; remote stamps still arbitrate.
+     */
+    val MIGRATION_39_40 =
+        object : Migration(39, 40) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE books ADD COLUMN rating_updated_at INTEGER")
+                connection.execSQL("ALTER TABLE books ADD COLUMN reading_status TEXT")
+                connection.execSQL("ALTER TABLE books ADD COLUMN reading_status_updated_at INTEGER")
+                connection.execSQL("ALTER TABLE books ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE books ADD COLUMN favorite_updated_at INTEGER")
+                connection.execSQL("UPDATE books SET rating_updated_at = updated_at WHERE user_rating IS NOT NULL")
+                connection.execSQL(
+                    "UPDATE books SET reading_status = CASE status " +
+                        "WHEN 'plan_to_read' THEN 'to_read' WHEN 'completed' THEN 'completed' WHEN 'reading' THEN 'reading' END, " +
+                        "reading_status_updated_at = updated_at " +
+                        "WHERE status IN ('plan_to_read', 'completed', 'reading')",
+                )
+                connection.execSQL("UPDATE books SET status = NULL")
+                val stamp = "strftime('%Y-%m-%dT%H:%M:%fZ', updated_at / 1000.0, 'unixepoch')"
+                val queueable = "deleted_at IS NULL AND user_id <> '' AND remote_path IS NOT NULL AND remote_path <> ''"
+                connection.execSQL(
+                    "INSERT OR IGNORE INTO sync_outbox (id, entity_type, entity_id, operation, payload, created_at, retry_count, user_id) " +
+                        "SELECT 'outbox-mig40-' || id || '-rating', 'BOOK_STATE', id || ':rating', 'UPDATE', " +
+                        "'{\"bookId\":\"' || id || '\",\"field\":\"rating\",\"value\":' || user_rating || ',\"updatedAt\":\"' || $stamp || '\"}', " +
+                        "updated_at, 0, user_id FROM books WHERE user_rating IS NOT NULL AND $queueable",
+                )
+                connection.execSQL(
+                    "INSERT OR IGNORE INTO sync_outbox (id, entity_type, entity_id, operation, payload, created_at, retry_count, user_id) " +
+                        "SELECT 'outbox-mig40-' || id || '-status', 'BOOK_STATE', id || ':readingStatus', 'UPDATE', " +
+                        "'{\"bookId\":\"' || id || '\",\"field\":\"readingStatus\",\"value\":\"' || reading_status || '\",\"updatedAt\":\"' || $stamp || '\"}', " +
+                        "updated_at, 0, user_id FROM books WHERE reading_status IS NOT NULL AND $queueable",
+                )
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1299,5 +1340,6 @@ object AppDatabaseMigrations {
             MIGRATION_36_37,
             MIGRATION_37_38,
             MIGRATION_38_39,
+            MIGRATION_39_40,
         )
 }
