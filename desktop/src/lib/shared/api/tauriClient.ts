@@ -1326,6 +1326,19 @@ export const removeBookFromCollection = async (payload: BookCollectionInput): Pr
   }
 };
 
+export type DescriptiveMetadataInput = {
+  description: string | null;
+  publisher: string | null;
+  tags: string[];
+};
+
+export const updateBookDescriptiveMetadata = async (
+  bookId: string,
+  input: DescriptiveMetadataInput,
+): Promise<void> => {
+  await invoke('updateBookDescriptiveMetadata', { bookId, input });
+};
+
 export const setReadingStatus = async (bookId: string, status: string | null): Promise<void> => {
   await invoke('setReadingStatus', { bookId, status });
 };

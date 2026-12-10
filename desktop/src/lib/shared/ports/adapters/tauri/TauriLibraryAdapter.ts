@@ -32,6 +32,13 @@ export class TauriLibraryAdapter implements LibraryPort {
     return tauriClient.hideBookFromLibrary(bookId);
   }
 
+  updateBookDescriptiveMetadata(
+    bookId: string,
+    input: { description: string | null; publisher: string | null; tags: string[] },
+  ): Promise<void> {
+    return tauriClient.updateBookDescriptiveMetadata(bookId, input);
+  }
+
   setReadingStatus(bookId: string, status: string | null): Promise<void> {
     return tauriClient.setReadingStatus(bookId, status);
   }

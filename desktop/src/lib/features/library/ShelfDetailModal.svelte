@@ -106,7 +106,15 @@
       value: shelfDetail.totalPages > 0 ? String(shelfDetail.totalPages) : '',
     },
     { label: 'shelf.fieldFileSize', value: fileSize },
+    { label: 'shelf.fieldPublisher', value: shelfDetail.publisher?.trim() ?? '' },
     { label: 'shelf.fieldPublished', value: formatFullDate(shelfDetail.publicationDate ?? '') },
+    {
+      label: 'shelf.fieldChapters',
+      value:
+        shelfDetail.chapterCount && shelfDetail.chapterCount > 0
+          ? String(shelfDetail.chapterCount)
+          : '',
+    },
     { label: 'shelf.fieldAdded', value: formatFullDate(shelfDetail.createdAt) },
   ].filter((row) => row.value)}
   <Modal bind:open title={shelfDetail.title} size="xl">
@@ -228,6 +236,17 @@
                 class="rounded-full border border-(--color-border) bg-(--color-surface-subtle) px-2.5 py-0.5 text-xs text-(--color-text-muted)"
               >
                 {genre}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if shelfDetail.tags && shelfDetail.tags.length > 0}
+          <ul class="flex flex-wrap gap-1.5" aria-label={t('shelf.tags' as MessageKey)}>
+            {#each shelfDetail.tags as tag (tag)}
+              <li
+                class="rounded-full border border-(--color-border) bg-(--color-surface-subtle) px-2.5 py-0.5 text-xs text-(--color-text-muted)"
+              >
+                {tag}
               </li>
             {/each}
           </ul>

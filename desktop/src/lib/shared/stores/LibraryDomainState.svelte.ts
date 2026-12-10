@@ -18,6 +18,7 @@ import {
 import { handleRemoveBookFromDrive as removeFlow } from './libraryRemoveFlow';
 import type { BookDto, CollectionDto, LibraryBookDto, ReaderBook } from '$lib/shared/types';
 import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
+import { enqueueBookMetadataPush } from '$lib/shared/sync/bookMetadataPush';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
 type MaybeCommandError = Error & {
   commandError?: { code: string; message: string; recoverable: boolean };
@@ -240,6 +241,13 @@ class LibraryDomainState {
       language,
       publicationDate,
     });
+    const descriptive = {
+      description: (updatedBook.description ?? rb.description ?? '').trim() || null,
+      publisher: (updatedBook.publisher ?? rb.publisher ?? '').trim() || null,
+      tags: updatedBook.tags ?? rb.tags ?? [],
+    };
+    await this.libraryPort.updateBookDescriptiveMetadata(updatedBook.id, descriptive);
+    await enqueueBookMetadataPush(updatedBook.id, descriptive).catch(() => {});
     this.books = this.books.map((b) =>
       b.id === updatedBook.id
         ? {
@@ -249,6 +257,7 @@ class LibraryDomainState {
             genre: normalizedGenre,
             language: language ?? undefined,
             publicationDate: publicationDate ?? undefined,
+            ...descriptive,
           }
         : b,
     );

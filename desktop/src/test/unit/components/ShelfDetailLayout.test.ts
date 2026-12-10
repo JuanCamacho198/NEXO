@@ -95,6 +95,23 @@ describe('ShelfDetailModal layout', () => {
     expect(onStartReading).toHaveBeenCalled();
   });
 
+  it('shows publisher, chapter count and tags when the book has them', async () => {
+    mount({ ...BOOK, publisher: 'Ace Books', chapterCount: 48, tags: ['Clásico', 'Desierto'] });
+    expect(await screen.findByText('Ace Books')).toBeTruthy();
+    expect(screen.getByText('48')).toBeTruthy();
+    const list = screen.getByRole('list', { name: 'shelf.tags' });
+    expect(list.textContent).toContain('Clásico');
+    expect(list.textContent).toContain('Desierto');
+  });
+
+  it('hides publisher, chapters and tags while the book has none', async () => {
+    mount(BOOK);
+    await screen.findByRole('button', { name: 'shelf.startReading' });
+    expect(screen.queryByText('shelf.fieldPublisher')).toBeNull();
+    expect(screen.queryByText('shelf.fieldChapters')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'shelf.tags' })).toBeNull();
+  });
+
   it('keeps the sections in spec order', async () => {
     mount({ ...BOOK, currentPage: 40, totalPages: 400, progressPercentage: 10, description: 'x' });
     await screen.findByRole('button', { name: 'shelf.startReading' }).catch(() => null);

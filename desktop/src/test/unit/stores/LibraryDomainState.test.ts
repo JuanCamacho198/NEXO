@@ -40,6 +40,7 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   listBooks: mockListBooks,
   listCollections: mockListCollections,
   upsertBook: mockUpsertBook,
+  updateBookDescriptiveMetadata: vi.fn(async () => {}),
   upsertBookCover: mockUpsertBookCover,
   deleteBookCover: mockDeleteBookCover,
   hideBookFromLibrary: mockHideBookFromLibrary,

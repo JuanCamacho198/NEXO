@@ -41,6 +41,9 @@
     customGenre: '',
     language: '',
     publicationDate: '',
+    description: '',
+    publisher: '',
+    tags: '',
   };
 
   let draft = $state<MetadataDraft>({ ...EMPTY });
