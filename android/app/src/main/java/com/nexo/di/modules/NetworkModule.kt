@@ -308,7 +308,14 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideClockOffsetTracker(): ClockOffsetTracker = SupabaseClientProvider.clockOffset
+    fun provideClockOffsetTracker(
+        @ApplicationContext context: Context,
+    ): ClockOffsetTracker {
+        val preferences =
+            com.nexo.data.remote.supabase
+                .ClockOffsetPreferences(context)
+        return SupabaseClientProvider.clockOffset.also { it.restore(preferences.load(), preferences) }
+    }
 
     @Provides
     @Singleton

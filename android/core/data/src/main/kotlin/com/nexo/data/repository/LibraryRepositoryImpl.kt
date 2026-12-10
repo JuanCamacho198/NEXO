@@ -70,8 +70,9 @@ class LibraryRepositoryImpl(
      * is requested after a successful book outbox enqueue.
      */
     private val drainScheduler: OutboxDrainScheduler? = null,
+    stampClock: () -> Long = System::currentTimeMillis,
 ) : LibraryRepository {
-    private val userState = BookUserStateWriter(bookDao, outboxDao, drainScheduler)
+    private val userState = BookUserStateWriter(bookDao, outboxDao, drainScheduler, stampClock)
 
     /**
      * Books whose cover backfill has already been attempted this process, so a

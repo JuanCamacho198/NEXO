@@ -37,8 +37,9 @@ class ReaderRepositoryImpl(
      * and a drain is requested after every successful outbox enqueue.
      */
     private val drainScheduler: OutboxDrainScheduler? = null,
+    stampClock: () -> Long = System::currentTimeMillis,
 ) : ReaderRepository {
-    private val userState = BookUserStateWriter(bookDao, outboxDao, drainScheduler)
+    private val userState = BookUserStateWriter(bookDao, outboxDao, drainScheduler, stampClock)
 
     private companion object {
         private const val TAG = "ReaderRepository"

@@ -150,7 +150,7 @@ class SyncStatusViewModelTest {
             assertNull(viewModel.uiState.value.clockWarningMinutes)
 
             deviceNow = SERVER_MILLIS - 7 * 60_000L
-            clockOffset.recordServerDate(SERVER_DATE)
+            repeat(3) { clockOffset.recordServerDate(SERVER_DATE) }
             advanceUntilIdle()
             assertEquals(7L, viewModel.uiState.value.clockWarningMinutes)
         }

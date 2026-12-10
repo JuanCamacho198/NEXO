@@ -84,6 +84,7 @@ object RepositoryModule {
         outboxDao: SyncOutboxDao,
         settleGate: SyncSettleGate,
         drainScheduler: OutboxDrainScheduler,
+        clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
         timings: AppStartTimings,
     ): LibraryRepository {
         val start = System.currentTimeMillis()
@@ -98,6 +99,7 @@ object RepositoryModule {
                 readingProgressDao = readingProgressDao,
                 outboxDao = outboxDao,
                 settleGate = settleGate,
+                stampClock = clockOffset::serverNowMillis,
                 drainScheduler = drainScheduler,
             )
         timings.recordEpubImportInit(System.currentTimeMillis() - start)
@@ -110,11 +112,13 @@ object RepositoryModule {
         collectionDao: com.nexo.data.local.dao.CollectionDao,
         outboxDao: SyncOutboxDao,
         drainScheduler: OutboxDrainScheduler,
+        clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
     ): com.nexo.domain.repository.CollectionRepository =
         com.nexo.data.repository.CollectionRepositoryImpl(
             collectionDao = collectionDao,
             outboxDao = outboxDao,
             drainScheduler = drainScheduler,
+            clock = clockOffset::serverNowMillis,
         )
 
     @Provides
@@ -126,6 +130,7 @@ object RepositoryModule {
         bookDao: BookDao,
         outboxDao: SyncOutboxDao,
         drainScheduler: OutboxDrainScheduler,
+        clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
         timings: AppStartTimings,
     ): ReaderRepository {
         val start = System.currentTimeMillis()
@@ -137,6 +142,7 @@ object RepositoryModule {
                 bookDao = bookDao,
                 outboxDao = outboxDao,
                 drainScheduler = drainScheduler,
+                stampClock = clockOffset::serverNowMillis,
             )
         timings.recordReaderRepoInit(System.currentTimeMillis() - start)
         return repository
