@@ -36,7 +36,7 @@ android {
             Properties().let { props ->
                 val f = rootProject.file("local.properties")
                 if (f.exists()) f.inputStream().use { stream -> props.load(stream) }
-                props.getProperty("GOOGLE_OAUTH_ANDROID_CLIENT_ID").orEmpty()
+                props.getProperty("google.oauth.android.client.id").orEmpty()
             }
         buildConfigField("String", "GOOGLE_OAUTH_ANDROID_CLIENT_ID", "\"$oauthClientId\"")
     }

@@ -37,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.nexo.data.remote.drive.DriveAuthResult
 import com.nexo.data.remote.drive.DriveOAuthSession
 import com.nexo.data.remote.drive.DriveTokenApi
@@ -99,10 +100,16 @@ fun SettingsDataStorageScreen(
 
     // Redirect-driven outcome (browser → MainActivity.onNewIntent → helper.onRedirect):
     // Success → authorized; Failure → actionable toast; Canceled → silent (no toast).
+    LifecycleResumeEffect(driveAuthHelper) {
+        driveAuthorized = driveAuthHelper.isAuthorized()
+        onPauseOrDispose {}
+    }
+
     LaunchedEffect(driveAuthHelper) {
         driveAuthHelper.authResult.collect { result ->
             if (result != null) {
                 isAuthorizing = false
+                driveAuthorized = driveAuthHelper.isAuthorized()
                 when (result) {
                     is DriveAuthResult.Success -> driveAuthorized = true
                     is DriveAuthResult.Failure ->
