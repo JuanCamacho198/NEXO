@@ -791,4 +791,25 @@
     <string name="reader_finish_prompt">¿Lo terminaste? Califícalo</string>
     <string name="reader_finish_dismiss">Cerrar</string>
     <string name="book_detail_rating_state">%1$d de 5 estrellas</string>
+    <string name="library_tab_collections">Colecciones</string>
+    <string name="library_menu_add_to_collection">Añadir a colección</string>
+    <string name="library_collections_empty_title">Aún no tienes colecciones</string>
+    <string name="library_collections_empty_body">Agrupa tus libros en listas como Clásicos o Para el verano.</string>
+    <string name="library_collections_new">Nueva colección</string>
+    <string name="library_collection_empty_body">Esta colección aún no tiene libros. Añádelos desde el menú de un libro.</string>
+    <string name="library_collection_back">Volver a colecciones</string>
+    <string name="library_collection_options">Opciones de la colección</string>
+    <string name="library_collection_rename">Renombrar</string>
+    <string name="library_collection_delete">Eliminar</string>
+    <string name="library_collection_name_hint">Nombre de la colección</string>
+    <string name="library_collection_create_title">Nueva colección</string>
+    <string name="library_collection_create_confirm">Crear</string>
+    <string name="library_collection_rename_title">Renombrar colección</string>
+    <string name="library_collection_rename_confirm">Guardar</string>
+    <string name="library_collection_delete_title">Eliminar colección</string>
+    <string name="library_collection_delete_message">Se eliminará \"%1$s\". Tus libros siguen en la biblioteca.</string>
+    <plurals name="library_collection_book_count">
+        <item quantity="one">%d libro</item>
+        <item quantity="other">%d libros</item>
+    </plurals>
 </resources>

@@ -49,6 +49,7 @@ fun BookContextMenu(
     onMarkPlanToRead: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
+    onAddToCollection: (() -> Unit)? = null,
 ) {
     NexoDropdownMenu(
         expanded = expanded,
@@ -77,6 +78,16 @@ fun BookContextMenu(
                 onClick = {
                     onDismissRequest()
                     onMarkPlanToRead()
+                },
+            )
+        }
+        if (onAddToCollection != null) {
+            NexoDropdownMenuItem(
+                text = stringResource(R.string.library_menu_add_to_collection),
+                icon = NexoIcons.LibraryBooks,
+                onClick = {
+                    onDismissRequest()
+                    onAddToCollection()
                 },
             )
         }

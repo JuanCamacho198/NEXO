@@ -3,4 +3,14 @@
     <string name="book_synopsis_label">Synopsis</string>
     <string name="book_synopsis_read_more">Read more</string>
     <string name="book_synopsis_read_less">Read less</string>
+    <string name="collections_add_title">Add to collection</string>
+    <string name="collections_new">New collection</string>
+    <string name="collections_name_hint">Collection name</string>
+    <string name="collections_create">Create</string>
+    <string name="collections_picker_empty">You have no collections yet. Create the first one below.</string>
+    <string name="collections_in_collection">In this collection</string>
+    <plurals name="collections_book_count">
+        <item quantity="one">%d book</item>
+        <item quantity="other">%d books</item>
+    </plurals>
 </resources>

@@ -787,4 +787,25 @@
     <string name="reader_finish_prompt">Finished it? Rate it</string>
     <string name="reader_finish_dismiss">Dismiss</string>
     <string name="book_detail_rating_state">%1$d of 5 stars</string>
+    <string name="library_tab_collections">Collections</string>
+    <string name="library_menu_add_to_collection">Add to collection</string>
+    <string name="library_collections_empty_title">No collections yet</string>
+    <string name="library_collections_empty_body">Group your books in lists like Classics or Summer reads.</string>
+    <string name="library_collections_new">New collection</string>
+    <string name="library_collection_empty_body">This collection has no books yet. Add them from a book\'s menu.</string>
+    <string name="library_collection_back">Back to collections</string>
+    <string name="library_collection_options">Collection options</string>
+    <string name="library_collection_rename">Rename</string>
+    <string name="library_collection_delete">Delete</string>
+    <string name="library_collection_name_hint">Collection name</string>
+    <string name="library_collection_create_title">New collection</string>
+    <string name="library_collection_create_confirm">Create</string>
+    <string name="library_collection_rename_title">Rename collection</string>
+    <string name="library_collection_rename_confirm">Save</string>
+    <string name="library_collection_delete_title">Delete collection</string>
+    <string name="library_collection_delete_message">\"%1$s\" will be deleted. Your books stay in the library.</string>
+    <plurals name="library_collection_book_count">
+        <item quantity="one">%d book</item>
+        <item quantity="other">%d books</item>
+    </plurals>
 </resources>

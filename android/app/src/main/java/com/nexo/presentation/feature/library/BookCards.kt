@@ -72,6 +72,7 @@ fun BookListCard(
     onMarkCompleted: () -> Unit,
     onMarkPlanToRead: () -> Unit,
     onShare: () -> Unit,
+    onAddToCollection: (() -> Unit)? = null,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -125,6 +126,7 @@ fun BookListCard(
             onMarkPlanToRead = onMarkPlanToRead,
             onShare = onShare,
             onDelete = onDelete,
+            onAddToCollection = onAddToCollection,
         )
     }
 }
@@ -144,6 +146,7 @@ fun BookGridCard(
     onMarkCompleted: () -> Unit,
     onMarkPlanToRead: () -> Unit,
     onShare: () -> Unit,
+    onAddToCollection: (() -> Unit)? = null,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -180,6 +183,7 @@ fun BookGridCard(
                 onMarkPlanToRead = onMarkPlanToRead,
                 onShare = onShare,
                 onDelete = onDelete,
+                onAddToCollection = onAddToCollection,
             )
         }
         Spacer(modifier = Modifier.height(10.dp))

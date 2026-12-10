@@ -42,6 +42,7 @@ import com.nexo.presentation.viewmodel.AddonSettingsViewModel
 import com.nexo.presentation.viewmodel.AuthViewModel
 import com.nexo.presentation.viewmodel.BookDetailViewModel
 import com.nexo.presentation.viewmodel.CoilRailCoverProbe
+import com.nexo.presentation.viewmodel.CollectionsViewModel
 import com.nexo.presentation.viewmodel.DictionaryViewModel
 import com.nexo.presentation.viewmodel.DiscoverViewModel
 import com.nexo.presentation.viewmodel.DiscoverViewModelFactory
@@ -415,3 +416,7 @@ internal fun rememberSyncStatusViewModel(): SyncStatusViewModel = hiltViewModel(
 /** Resolves the Library header's connection/sync chip [SyncChipViewModel]. */
 @Composable
 internal fun rememberSyncChipViewModel(): SyncChipViewModel = hiltViewModel()
+
+/** Resolves the Library's collections [CollectionsViewModel]. */
+@Composable
+internal fun rememberCollectionsViewModel(): CollectionsViewModel = hiltViewModel()
