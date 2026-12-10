@@ -12,31 +12,35 @@ import type { CollectionDto } from '$lib/shared/types';
 
 const backfillKey = (userId: string): string => `sync.userStateBackfill.${userId}`;
 
-/**
- * `updated_at` on these tables is stamped by the writing device's clock, so a row from a phone
- * whose clock runs behind (or whose push was delayed) lands below the shared pull marker and the
- * keyset filter never returns it. Re-reading a wider window is cheap and the local merge is
- * per-row last-write-wins, hence idempotent.
- */
-export const USER_STATE_PULL_OVERLAP_MS = 15 * 60 * 1000;
+export const USER_STATE_PULL_OVERLAP_MS = 5000;
 
-export function userStatePullSince(since: string, now: number = Date.now()): string {
-  const floor = now - USER_STATE_PULL_OVERLAP_MS;
-  const requested = Date.parse(since);
-  return Number.isNaN(requested) || requested <= floor ? since : new Date(floor).toISOString();
+export function userStateCursorKey(userId: string): string {
+  return `sync.userStateCursor.${userId}`;
 }
 
 /**
- * Applies remote rating / status / favorite / collections changed since `since`. Merging is done
- * by the local store per field (newer remote stamp wins), so a pull never overwrites a newer local
- * edit. Throws on a failed fetch so the caller keeps its pull marker where it was.
+ * The marker is the highest server `synced_at` seen, so it is immune to device clocks. A short
+ * overlap covers commit-order skew between concurrent transactions; the local merge is per-row
+ * last-write-wins, hence idempotent. No marker (first run after upgrade) pulls everything.
+ */
+export function userStatePullSince(cursor: string | null): string {
+  const ms = cursor ? Date.parse(cursor) : NaN;
+  if (Number.isNaN(ms)) return new Date(0).toISOString();
+  return new Date(Math.max(0, ms - USER_STATE_PULL_OVERLAP_MS)).toISOString();
+}
+
+/**
+ * Applies remote rating / status / favorite / collections changed since the stored server-time
+ * marker. Merging is done by the local store per field (newer remote stamp wins), so a pull never
+ * overwrites a newer local edit. Throws on a failed fetch so the marker stays where it was.
  */
 export async function pullUserState(
   userId: string,
-  since: string,
   sync: Pick<SupabaseUserStateSync, 'fetchChangesSince'> = new SupabaseUserStateSync(userId),
+  storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage,
 ): Promise<void> {
-  const changes = await sync.fetchChangesSince(userStatePullSince(since));
+  const cursor = storage.getItem(userStateCursorKey(userId));
+  const changes = await sync.fetchChangesSince(userStatePullSince(cursor));
   if (!changes) return;
   const touchesBooks = changes.books.some(
     (b) => b.ratingUpdatedAt || b.readingStatusUpdatedAt || b.favoriteUpdatedAt,
@@ -56,6 +60,7 @@ export async function pullUserState(
   if (touchesBooks || changes.collections.length > 0 || changes.memberships.length > 0) {
     await bookUserState.refreshAll();
   }
+  if (changes.syncedUntil) storage.setItem(userStateCursorKey(userId), changes.syncedUntil);
 }
 
 /** One-time: queue what existed locally before sync was introduced. Remote stamps still arbitrate. */

@@ -14,6 +14,7 @@ import {
   USER_STATE_PULL_OVERLAP_MS,
   backfillUserState,
   pullUserState,
+  userStateCursorKey,
   userStatePullSince,
 } from '$lib/shared/sync/userStatePull';
 import { compositeKeysetAfterFilter } from '$lib/shared/sync/keysetPaging';
@@ -157,6 +158,10 @@ describe('BookUserStateService outbox enqueue', () => {
 });
 
 describe('pullUserState', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', memoryStorage());
+  });
+
   it('hands remote rows to the local merge and refreshes', async () => {
     const books = [
       {
@@ -172,8 +177,12 @@ describe('pullUserState', () => {
     const collections = [
       { remoteId: UUID, name: 'Lista', color: null, createdAt: T, updatedAt: T, deletedAt: T },
     ];
-    await pullUserState('u1', T, {
-      fetchChangesSince: async () => ({ books, bookMetadata: [], collections, memberships: [] }),
+    await pullUserState('u1', {
+      fetchChangesSince: async () => ({
+        ...emptyChanges(null),
+        books,
+        collections,
+      }),
     });
     expect(invokeMock).toHaveBeenCalledWith('applyRemoteBookUserStates', { rows: books });
     expect(invokeMock).toHaveBeenCalledWith('applyRemoteCollections', {
@@ -184,8 +193,9 @@ describe('pullUserState', () => {
 
   it('hands remote synopsis, publisher and tags to the fill-if-empty merge', async () => {
     const bookMetadata = [{ bookId: 'b1', description: 'd', publisher: 'p', tags: 'a, b' }];
-    await pullUserState('u1', T, {
+    await pullUserState('u1', {
       fetchChangesSince: async () => ({
+        syncedUntil: null,
         books: [],
         bookMetadata,
         collections: [],
@@ -219,47 +229,117 @@ describe('pullUserState', () => {
         favoriteUpdatedAt: null,
       },
     ];
-    await pullUserState('u1', T, {
-      fetchChangesSince: async () => ({
-        books,
-        bookMetadata: [],
-        collections: [],
-        memberships: [],
-      }),
+    await pullUserState('u1', {
+      fetchChangesSince: async () => ({ ...emptyChanges(null), books }),
     });
     expect(bookUserState.states['b1']?.rating).toBe(4);
     expect(bookUserState.collections).toEqual([favorites, userCollection]);
   });
 
-  it('re-reads a window wider than the shared marker so a slow-clock row is not skipped', async () => {
-    const markerJustNow = new Date(Date.now() - 60_000).toISOString();
-    const asks: string[] = [];
-    await pullUserState('u1', markerJustNow, {
-      fetchChangesSince: async (since: string) => {
-        asks.push(since);
-        return null;
-      },
-    });
-    const asked = Date.parse(asks[0]);
-    expect(Date.now() - asked).toBeGreaterThanOrEqual(USER_STATE_PULL_OVERLAP_MS - 1000);
+  const memoryStorage = () => {
+    const map = new Map<string, string>();
+    return {
+      map,
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
+    };
+  };
+  const emptyChanges = (syncedUntil: string | null) => ({
+    syncedUntil,
+    books: [],
+    bookMetadata: [],
+    collections: [],
+    memberships: [],
   });
 
-  it('keeps an older marker and the first full pull as they are', () => {
-    const now = Date.parse('2026-12-10T12:00:00.000Z');
-    expect(userStatePullSince('2026-12-10T08:00:00.000Z', now)).toBe('2026-12-10T08:00:00.000Z');
-    expect(userStatePullSince(new Date(0).toISOString(), now)).toBe(new Date(0).toISOString());
-    expect(userStatePullSince('2026-12-10T11:59:00.000Z', now)).toBe('2026-12-10T11:45:00.000Z');
+  it('first run with no marker pulls everything', async () => {
+    const asks: string[] = [];
+    await pullUserState(
+      'u1',
+      {
+        fetchChangesSince: async (since: string) => {
+          asks.push(since);
+          return null;
+        },
+      },
+      memoryStorage(),
+    );
+    expect(asks).toEqual([new Date(0).toISOString()]);
+    expect(userStatePullSince('not a date')).toBe(new Date(0).toISOString());
+  });
+
+  it('stores the server marker from the returned rows, not the local clock', async () => {
+    const storage = memoryStorage();
+    const serverTime = '2031-01-01T00:00:00.123456+00:00';
+    await pullUserState('u1', { fetchChangesSince: async () => emptyChanges(serverTime) }, storage);
+    expect(storage.map.get(userStateCursorKey('u1'))).toBe(serverTime);
+  });
+
+  it('keeps the marker when nothing came back or the fetch fails', async () => {
+    const storage = memoryStorage();
+    storage.setItem(userStateCursorKey('u1'), T);
+    await pullUserState('u1', { fetchChangesSince: async () => emptyChanges(null) }, storage);
+    await pullUserState('u1', { fetchChangesSince: async () => null }, storage);
+    await expect(
+      pullUserState(
+        'u1',
+        {
+          fetchChangesSince: async () => {
+            throw new Error('offline');
+          },
+        },
+        storage,
+      ),
+    ).rejects.toThrow('offline');
+    expect(storage.map.get(userStateCursorKey('u1'))).toBe(T);
+  });
+
+  it('asks from the marker minus a small overlap', async () => {
+    const storage = memoryStorage();
+    storage.setItem(userStateCursorKey('u1'), '2026-12-10T12:00:10.000Z');
+    const asks: string[] = [];
+    await pullUserState(
+      'u1',
+      {
+        fetchChangesSince: async (since: string) => {
+          asks.push(since);
+          return null;
+        },
+      },
+      storage,
+    );
+    expect(USER_STATE_PULL_OVERLAP_MS).toBe(5000);
+    expect(asks).toEqual(['2026-12-10T12:00:05.000Z']);
+  });
+
+  it('re-applying the overlap window is idempotent', async () => {
+    const storage = memoryStorage();
+    const books = [
+      {
+        bookId: 'b1',
+        rating: 3,
+        ratingUpdatedAt: T,
+        readingStatus: null,
+        readingStatusUpdatedAt: null,
+        isFavorite: null,
+        favoriteUpdatedAt: null,
+      },
+    ];
+    const sync = {
+      fetchChangesSince: async () => ({ ...emptyChanges(T), books }),
+    };
+    await pullUserState('u1', sync, storage);
+    await pullUserState('u1', sync, storage);
+    const applies = invokeMock.mock.calls.filter((c) => c[0] === 'applyRemoteBookUserStates');
+    expect(applies).toHaveLength(2);
+    expect(applies[0]).toEqual(applies[1]);
+    expect(storage.map.get(userStateCursorKey('u1'))).toBe(T);
   });
 
   it('does nothing when gated or when nothing changed', async () => {
-    await pullUserState('u1', T, { fetchChangesSince: async () => null });
-    await pullUserState('u1', T, {
-      fetchChangesSince: async () => ({
-        books: [],
-        bookMetadata: [],
-        collections: [],
-        memberships: [],
-      }),
+    await pullUserState('u1', { fetchChangesSince: async () => null });
+    await pullUserState('u1', {
+      fetchChangesSince: async () => emptyChanges(null),
     });
     expect(invokeMock).not.toHaveBeenCalled();
   });

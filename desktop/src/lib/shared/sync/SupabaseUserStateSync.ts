@@ -75,6 +75,8 @@ export interface RemoteCollectionBook {
 }
 
 export interface UserStateChanges {
+  /** Highest server `synced_at` among the rows returned; null when nothing came back. */
+  syncedUntil: string | null;
   books: RemoteBookUserState[];
   bookMetadata: RemoteBookMetadata[];
   collections: RemoteCollection[];
@@ -82,6 +84,20 @@ export interface UserStateChanges {
 }
 
 const PAGE_SIZE = 500;
+
+export function maxSyncedAt(rows: Record<string, unknown>[]): string | null {
+  let best: string | null = null;
+  let bestMs = -Infinity;
+  for (const row of rows) {
+    if (typeof row.synced_at !== 'string') continue;
+    const ms = Date.parse(row.synced_at);
+    if (!Number.isNaN(ms) && ms >= bestMs) {
+      best = row.synced_at;
+      bestMs = ms;
+    }
+  }
+  return best;
+}
 
 const FIELD_COLUMNS: Record<BookStateField, { value: string; stamp: string }> = {
   rating: { value: 'rating', stamp: 'rating_updated_at' },
@@ -232,6 +248,7 @@ export class SupabaseUserStateSync {
       this.fetchMemberships(since),
     ]);
     return {
+      syncedUntil: maxSyncedAt([...books, ...collections, ...memberships]),
       books: books.map((row) => ({
         bookId: String(row.id),
         rating: row.rating != null ? Number(row.rating) : null,
@@ -274,12 +291,12 @@ export class SupabaseUserStateSync {
   ): Promise<Record<string, unknown>[]> {
     const select =
       table === 'user_books'
-        ? `${columns}, updated_at, rating, rating_updated_at, reading_status, reading_status_updated_at, is_favorite, favorite_updated_at, description, publisher, tags`
+        ? `${columns}, updated_at, synced_at, rating, rating_updated_at, reading_status, reading_status_updated_at, is_favorite, favorite_updated_at, description, publisher, tags`
         : '*';
     return collectKeysetPages(
       PAGE_SIZE,
       (row: Record<string, unknown>) => ({
-        updatedAt: String(row.updated_at ?? ''),
+        updatedAt: String(row.synced_at ?? ''),
         id: String(row[idColumn] ?? ''),
       }),
       async (cursor) => {
@@ -287,10 +304,10 @@ export class SupabaseUserStateSync {
           .from(table)
           .select(select)
           .eq('user_id', this.userId)
-          .gt('updated_at', since);
-        if (cursor) query = query.or(keysetAfterFilter(cursor));
+          .gt('synced_at', since);
+        if (cursor) query = query.or(keysetAfterFilter(cursor, 'synced_at'));
         const { data, error } = await query
-          .order('updated_at', { ascending: true })
+          .order('synced_at', { ascending: true })
           .order('id', { ascending: true })
           .limit(PAGE_SIZE);
         if (error) throw error;
@@ -303,7 +320,7 @@ export class SupabaseUserStateSync {
     return collectKeysetPages(
       PAGE_SIZE,
       (row: Record<string, unknown>) => ({
-        updatedAt: String(row.updated_at ?? ''),
+        updatedAt: String(row.synced_at ?? ''),
         id: compositeCursorId(String(row.collection_id), String(row.user_book_id)),
       }),
       async (cursor) => {
@@ -311,12 +328,14 @@ export class SupabaseUserStateSync {
           .from('collection_books')
           .select('*')
           .eq('user_id', this.userId)
-          .gt('updated_at', since);
+          .gt('synced_at', since);
         if (cursor) {
-          query = query.or(compositeKeysetAfterFilter(cursor, 'collection_id', 'user_book_id'));
+          query = query.or(
+            compositeKeysetAfterFilter(cursor, 'collection_id', 'user_book_id', 'synced_at'),
+          );
         }
         const { data, error } = await query
-          .order('updated_at', { ascending: true })
+          .order('synced_at', { ascending: true })
           .order('collection_id', { ascending: true })
           .order('user_book_id', { ascending: true })
           .limit(PAGE_SIZE);

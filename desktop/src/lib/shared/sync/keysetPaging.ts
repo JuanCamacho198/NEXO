@@ -29,10 +29,10 @@ function quotePostgrestValue(value: string): string {
 }
 
 /** PostgREST `or=` body for `(updated_at, id) > cursor`. Microseconds are kept as sent. */
-export function keysetAfterFilter(cursor: KeysetCursor): string {
+export function keysetAfterFilter(cursor: KeysetCursor, column = 'updated_at'): string {
   const updatedAt = quotePostgrestValue(cursor.updatedAt.replace(/\+00:?00$/, 'Z'));
   const id = quotePostgrestValue(cursor.id);
-  return `updated_at.gt.${updatedAt},and(updated_at.eq.${updatedAt},id.gt.${id})`;
+  return `${column}.gt.${updatedAt},and(${column}.eq.${updatedAt},id.gt.${id})`;
 }
 
 const COMPOSITE_SEPARATOR = '|';
@@ -50,14 +50,15 @@ export function compositeKeysetAfterFilter(
   cursor: KeysetCursor,
   columnA: string,
   columnB: string,
+  column = 'updated_at',
 ): string {
   const at = cursor.id.indexOf(COMPOSITE_SEPARATOR);
   const a = quotePostgrestValue(cursor.id.slice(0, at));
   const b = quotePostgrestValue(cursor.id.slice(at + 1));
   const updatedAt = quotePostgrestValue(cursor.updatedAt.replace(/\+00:?00$/, 'Z'));
   return [
-    `updated_at.gt.${updatedAt}`,
-    `and(updated_at.eq.${updatedAt},${columnA}.gt.${a})`,
-    `and(updated_at.eq.${updatedAt},${columnA}.eq.${a},${columnB}.gt.${b})`,
+    `${column}.gt.${updatedAt}`,
+    `and(${column}.eq.${updatedAt},${columnA}.gt.${a})`,
+    `and(${column}.eq.${updatedAt},${columnA}.eq.${a},${columnB}.gt.${b})`,
   ].join(',');
 }

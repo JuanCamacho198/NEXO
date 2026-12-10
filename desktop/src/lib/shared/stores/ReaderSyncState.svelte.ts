@@ -407,7 +407,7 @@ export class ReaderSyncState {
         }
       }
 
-      await pullUserState(userId, since);
+      await pullUserState(userId);
       await backfillUserState(userId);
 
       writeLastPull(userId, startedAt);
