@@ -1,6 +1,7 @@
 import { invoke } from '$lib/shared/api/invokeWrapper';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
+import { normalizeRating } from '$lib/shared/utils/rating';
 import type { CollectionDto } from '$lib/shared/types';
 import type { BookStateField } from '$lib/shared/sync/SupabaseUserStateSync';
 
@@ -79,7 +80,9 @@ export class BookUserStateService {
     return state;
   }
 
-  async setRating(bookId: string, rating: number | null): Promise<void> {
+  async setRating(bookId: string, input: number | null): Promise<void> {
+    const rating = input === null ? null : normalizeRating(input);
+    if (input !== null && rating === null) return;
     const updatedAt = this.deps.now();
     await invoke('setBookRating', { bookId, rating, updatedAt });
     await this.enqueueBookField(bookId, 'rating', rating, updatedAt);

@@ -1,4 +1,5 @@
 import { getSessionClient, hasLiveSession } from '$lib/services/supabase';
+import { normalizeRating } from '$lib/shared/utils/rating';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -249,15 +250,19 @@ export class SupabaseUserStateSync {
     ]);
     return {
       syncedUntil: maxSyncedAt([...books, ...collections, ...memberships]),
-      books: books.map((row) => ({
-        bookId: String(row.id),
-        rating: row.rating != null ? Number(row.rating) : null,
-        ratingUpdatedAt: str(row.rating_updated_at),
-        readingStatus: str(row.reading_status),
-        readingStatusUpdatedAt: str(row.reading_status_updated_at),
-        isFavorite: row.is_favorite != null ? Boolean(row.is_favorite) : null,
-        favoriteUpdatedAt: str(row.favorite_updated_at),
-      })),
+      books: books.map((row) => {
+        const rating = normalizeRating(row.rating);
+        const unusableRating = row.rating != null && rating === null;
+        return {
+          bookId: String(row.id),
+          rating,
+          ratingUpdatedAt: unusableRating ? null : str(row.rating_updated_at),
+          readingStatus: str(row.reading_status),
+          readingStatusUpdatedAt: str(row.reading_status_updated_at),
+          isFavorite: row.is_favorite != null ? Boolean(row.is_favorite) : null,
+          favoriteUpdatedAt: str(row.favorite_updated_at),
+        };
+      }),
       bookMetadata: books
         .filter((row) => row.description != null || row.publisher != null || row.tags != null)
         .map((row) => ({

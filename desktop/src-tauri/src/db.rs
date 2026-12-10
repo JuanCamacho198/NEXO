@@ -63,6 +63,7 @@ const MIGRATIONS: [(&str, &str); 33] = [
         "0033_progress_current_chapter",
         include_str!("../migrations/0033_progress_current_chapter.sql"),
     ),
+    ("0034_half_star_ratings", include_str!("../migrations/0034_half_star_ratings.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {

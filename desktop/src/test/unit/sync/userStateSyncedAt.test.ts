@@ -69,4 +69,24 @@ describe('SupabaseUserStateSync.fetchChangesSince', () => {
       'updated_at',
     );
   });
+
+  it('parses wire ratings 3, "3.0" and 4.5 and drops out-of-range ones with their stamp', async () => {
+    const stamped = (id: string, rating: unknown) => ({
+      ...row(id, '2026-12-10T10:00:00+00:00'),
+      rating,
+      rating_updated_at: '2026-12-10T09:00:00+00:00',
+    });
+    pages['user_books'] = [
+      [stamped('a', 3), stamped('b', '3.0'), stamped('c', 4.5), stamped('d', 6), stamped('e', 0)],
+    ];
+    pages['collections'] = [[]];
+    pages['collection_books'] = [[]];
+    const changes = await new SupabaseUserStateSync('u1').fetchChangesSince('1970-01-01T00:00:00Z');
+    const byId = Object.fromEntries((changes?.books ?? []).map((b) => [b.bookId, b]));
+    expect(byId['a'].rating).toBe(3);
+    expect(byId['b'].rating).toBe(3);
+    expect(byId['c'].rating).toBe(4.5);
+    expect(byId['d']).toMatchObject({ rating: null, ratingUpdatedAt: null });
+    expect(byId['e']).toMatchObject({ rating: null, ratingUpdatedAt: null });
+  });
 });

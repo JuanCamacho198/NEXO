@@ -88,6 +88,22 @@ describe('BookUserStateService outbox enqueue', () => {
     ]);
   });
 
+  it('setRating rounds to the nearest half star and pushes the number', async () => {
+    const { service } = setup();
+    await service.setRating('b1', 4.4);
+    expect(invokeMock).toHaveBeenCalledWith(
+      'setBookRating',
+      expect.objectContaining({ rating: 4.5 }),
+    );
+  });
+
+  it('setRating ignores values outside 0.5-5', async () => {
+    const { service } = setup();
+    await service.setRating('b1', 5.5);
+    await service.setRating('b1', 0);
+    expect(invokeMock).not.toHaveBeenCalledWith('setBookRating', expect.anything());
+  });
+
   it('setRating(null) enqueues a clear', async () => {
     const { service, enqueued } = setup();
     await service.setRating('b1', null);

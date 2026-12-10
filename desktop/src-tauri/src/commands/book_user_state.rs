@@ -8,7 +8,7 @@ use tauri::State;
 pub fn setBookRating(
     state: State<'_, AppState>,
     book_id: String,
-    rating: Option<i64>,
+    rating: Option<f64>,
     updated_at: Option<String>,
 ) -> Result<(), CommandError> {
     let repository = lock_repository(&state)?;

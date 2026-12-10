@@ -12,7 +12,7 @@ pub const FAVORITES_COLLECTION_ID: i64 = 1;
 #[serde(rename_all = "camelCase")]
 pub struct BookUserStateDto {
     pub book_id: String,
-    pub rating: Option<i64>,
+    pub rating: Option<f64>,
     pub rating_updated_at: Option<String>,
     pub reading_status: Option<String>,
     pub reading_status_updated_at: Option<String>,
@@ -24,7 +24,7 @@ pub struct BookUserStateDto {
 #[serde(rename_all = "camelCase")]
 pub struct RemoteBookUserState {
     pub book_id: String,
-    pub rating: Option<i64>,
+    pub rating: Option<f64>,
     pub rating_updated_at: Option<String>,
     pub reading_status: Option<String>,
     pub reading_status_updated_at: Option<String>,
@@ -82,17 +82,26 @@ fn require_book(repo: &LibraryRepository, book_id: &str) -> AppResult<()> {
     Ok(())
 }
 
+fn round_half_star(value: f64) -> Option<f64> {
+    if !value.is_finite() {
+        return None;
+    }
+    let rounded = (value * 2.0).round() / 2.0;
+    (0.5..=5.0).contains(&rounded).then_some(rounded)
+}
+
 pub fn set_rating(
     repo: &LibraryRepository,
     book_id: &str,
-    rating: Option<i64>,
+    rating: Option<f64>,
     updated_at: Option<&str>,
 ) -> AppResult<()> {
-    if let Some(value) = rating {
-        if !(1..=5).contains(&value) {
-            return Err(AppError::InvalidInput("Rating must be between 1 and 5".to_string()));
-        }
-    }
+    let rating = match rating {
+        Some(value) => Some(round_half_star(value).ok_or_else(|| {
+            AppError::InvalidInput("Rating must be between 0.5 and 5".to_string())
+        })?),
+        None => None,
+    };
     require_book(repo, book_id)?;
     let stamp = resolve_stamp(updated_at)?;
     repo.connection.execute(
@@ -192,11 +201,15 @@ pub fn apply_remote_book_user_states(
         };
 
         if let Some(stamp) = remote.rating_updated_at.as_deref() {
-            let valid = remote.rating.is_none_or(|value| (1..=5).contains(&value));
+            let rating = match remote.rating {
+                Some(value) => round_half_star(value),
+                None => None,
+            };
+            let valid = remote.rating.is_none() || rating.is_some();
             if valid && is_newer(stamp, rating_at.as_deref()) {
                 tx.execute(
                     "UPDATE books SET rating = ?1, rating_updated_at = ?2 WHERE id = ?3",
-                    params![remote.rating, normalize_stamp(stamp), remote.book_id],
+                    params![rating, normalize_stamp(stamp), remote.book_id],
                 )?;
                 applied += 1;
             }
@@ -286,9 +299,9 @@ mod tests {
     fn setters_stamp_only_their_own_field() {
         let repo = new_repository();
         insert_book(&repo, "b1", "/b1.epub");
-        set_rating(&repo, "b1", Some(4), Some("2026-12-01T10:00:00Z")).unwrap();
+        set_rating(&repo, "b1", Some(4.5), Some("2026-12-01T10:00:00Z")).unwrap();
         let s = state(&repo, "b1");
-        assert_eq!(s.rating, Some(4));
+        assert_eq!(s.rating, Some(4.5));
         assert!(s.rating_updated_at.is_some());
         assert_eq!(s.reading_status_updated_at, None);
         assert_eq!(s.favorite_updated_at, None);
@@ -298,8 +311,9 @@ mod tests {
     fn rating_out_of_range_is_rejected_and_null_clears() {
         let repo = new_repository();
         insert_book(&repo, "b1", "/b1.epub");
-        assert!(set_rating(&repo, "b1", Some(6), None).is_err());
-        set_rating(&repo, "b1", Some(3), None).unwrap();
+        assert!(set_rating(&repo, "b1", Some(6.0), None).is_err());
+        assert!(set_rating(&repo, "b1", Some(0.0), None).is_err());
+        set_rating(&repo, "b1", Some(3.0), None).unwrap();
         set_rating(&repo, "b1", None, None).unwrap();
         let s = state(&repo, "b1");
         assert_eq!(s.rating, None);
@@ -324,24 +338,24 @@ mod tests {
     fn older_remote_does_not_overwrite_newer_local_but_newer_does() {
         let repo = new_repository();
         insert_book(&repo, "b1", "/b1.epub");
-        set_rating(&repo, "b1", Some(5), Some("2026-12-05T00:00:00Z")).unwrap();
+        set_rating(&repo, "b1", Some(5.0), Some("2026-12-05T00:00:00Z")).unwrap();
 
         let mut older = remote("b1");
-        older.rating = Some(1);
+        older.rating = Some(1.0);
         older.rating_updated_at = Some("2026-12-04T00:00:00+00:00".to_string());
         assert_eq!(apply_remote_book_user_states(&repo, &[older]).unwrap(), 0);
-        assert_eq!(state(&repo, "b1").rating, Some(5));
+        assert_eq!(state(&repo, "b1").rating, Some(5.0));
 
         let mut equal = remote("b1");
-        equal.rating = Some(2);
+        equal.rating = Some(2.0);
         equal.rating_updated_at = Some("2026-12-05T00:00:00.000000+00:00".to_string());
         assert_eq!(apply_remote_book_user_states(&repo, &[equal]).unwrap(), 0);
 
         let mut newer = remote("b1");
-        newer.rating = Some(2);
+        newer.rating = Some(2.0);
         newer.rating_updated_at = Some("2026-12-06T00:00:00.123456+00:00".to_string());
         assert_eq!(apply_remote_book_user_states(&repo, &[newer]).unwrap(), 1);
-        assert_eq!(state(&repo, "b1").rating, Some(2));
+        assert_eq!(state(&repo, "b1").rating, Some(2.0));
     }
 
     #[test]
@@ -353,7 +367,7 @@ mod tests {
         set_favorite(&repo, "b1", true, Some("2026-12-05T00:00:00Z")).unwrap();
 
         let mut row = remote("b1");
-        row.rating = Some(3);
+        row.rating = Some(3.0);
         row.rating_updated_at = Some("2026-12-06T00:00:00Z".to_string());
         row.reading_status = Some("completed".to_string());
         row.reading_status_updated_at = Some("2026-12-01T00:00:00Z".to_string());
@@ -362,7 +376,7 @@ mod tests {
         assert_eq!(apply_remote_book_user_states(&repo, &[row]).unwrap(), 1);
 
         let s = state(&repo, "b1");
-        assert_eq!(s.rating, Some(3));
+        assert_eq!(s.rating, Some(3.0));
         assert_eq!(s.reading_status.as_deref(), Some("reading"));
         assert!(s.is_favorite);
     }
@@ -391,7 +405,7 @@ mod tests {
     fn remote_row_for_unknown_book_is_skipped() {
         let repo = new_repository();
         let mut row = remote("ghost");
-        row.rating = Some(3);
+        row.rating = Some(3.0);
         row.rating_updated_at = Some("2026-12-06T00:00:00Z".to_string());
         assert_eq!(apply_remote_book_user_states(&repo, &[row]).unwrap(), 0);
     }
@@ -401,7 +415,7 @@ mod tests {
         let repo = new_repository();
         insert_book(&repo, "b1", "/b1.epub");
         assert!(list_stamped_book_user_states(&repo).unwrap().is_empty());
-        set_rating(&repo, "b1", Some(2), None).unwrap();
+        set_rating(&repo, "b1", Some(2.0), None).unwrap();
         assert_eq!(list_stamped_book_user_states(&repo).unwrap().len(), 1);
     }
 }
