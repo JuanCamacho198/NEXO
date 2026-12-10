@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
@@ -64,6 +66,8 @@ class SyncOrchestratorImpl(
     private val foreground: AppForegroundSignal? = null,
     /** Network coming back triggers a progress catch-up pull. */
     private val connectivity: ConnectivityObserver? = null,
+    /** Interval of the foreground-only catch-up; 0 disables it. */
+    private val periodicCatchUpMs: Long = 0L,
 ) : SyncOrchestrator {
     @Volatile
     private var sessionScope: CoroutineScope = newSessionScope()
@@ -164,6 +168,7 @@ class SyncOrchestratorImpl(
         progress.requestCatchUp()
         foreground?.isForeground?.let { catchUpWhenItTurnsTrue(it) }
         connectivity?.isOnline?.let { catchUpWhenItTurnsTrue(it) }
+        if (periodicCatchUpMs > 0) foreground?.isForeground?.let { catchUpPeriodicallyWhileTrue(it) }
 
         // Dictionary (FR-09): fire-and-forget pull so a reinstall restores the
         // remote entry set on first sync. Pushes are triggered by repository
@@ -207,15 +212,23 @@ class SyncOrchestratorImpl(
                 }.launchIn(sessionScope)
     }
 
-    private val catchUpDebouncer = CatchUpDebouncer()
-
     private fun catchUpWhenItTurnsTrue(signal: StateFlow<Boolean>) {
         signal
             .drop(1)
             .filter { it }
-            .filter { catchUpDebouncer.tryAcquire() }
             .onEach { progress.requestCatchUp() }
             .launchIn(sessionScope)
+    }
+
+    // SupabaseProgressSync.catchUp joins a pull already in flight, so ticks never overlap.
+    private fun catchUpPeriodicallyWhileTrue(signal: StateFlow<Boolean>) {
+        signal
+            .mapLatest { visible ->
+                while (visible) {
+                    delay(periodicCatchUpMs)
+                    progress.requestCatchUp()
+                }
+            }.launchIn(sessionScope)
     }
 
     override suspend fun stop() {
@@ -290,6 +303,7 @@ class SyncOrchestratorImpl(
 
     companion object {
         private const val TAG = "SyncOrchestratorImpl"
+        const val PERIODIC_CATCH_UP_MS = 60_000L
 
         /**
          * Pure state reducer. Evaluated on every per-domain emission and on

@@ -255,6 +255,7 @@ fun createSyncOrchestrator(
         externalScope = externalScope,
         foreground = foreground,
         connectivity = connectivity,
+        periodicCatchUpMs = SyncOrchestratorImpl.PERIODIC_CATCH_UP_MS,
     )
 
 /**
