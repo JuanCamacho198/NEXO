@@ -12,6 +12,7 @@ export type BookDescriptiveMetadata = {
 export async function enqueueBookMetadataPush(
   bookId: string,
   metadata: BookDescriptiveMetadata,
+  options: { fillOnly?: boolean } = {},
   deps: {
     dao: Pick<SyncOutboxDao, 'addCoalesced'>;
     userId: () => string | null;
@@ -28,6 +29,11 @@ export async function enqueueBookMetadataPush(
     OUTBOX_BOOK_METADATA,
     bookId,
     'UPSERT',
-    JSON.stringify({ userId, ...metadata, updatedAt: deps.now() }),
+    JSON.stringify({
+      userId,
+      ...metadata,
+      ...(options.fillOnly ? { fillOnly: true } : {}),
+      updatedAt: deps.now(),
+    }),
   );
 }

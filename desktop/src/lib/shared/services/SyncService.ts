@@ -186,13 +186,17 @@ export class SyncService {
       }
 
       if (entityType === OUTBOX_BOOK_METADATA) {
-        await new SupabaseUserStateSync(userId).pushBookMetadata({
+        const metadataSync = new SupabaseUserStateSync(userId);
+        const push = {
           bookId: entityId,
           description: nullableText(payload.description),
           publisher: nullableText(payload.publisher),
           tags: Array.isArray(payload.tags) ? payload.tags.map(String) : [],
           updatedAt: String(payload.updatedAt ?? new Date().toISOString()),
-        });
+        };
+        await (payload.fillOnly === true
+          ? metadataSync.fillBookMetadata(push)
+          : metadataSync.pushBookMetadata(push));
         return;
       }
 

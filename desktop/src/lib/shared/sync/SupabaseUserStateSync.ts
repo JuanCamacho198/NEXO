@@ -150,6 +150,30 @@ export class SupabaseUserStateSync {
     if ((data ?? []).length === 0) throw new Error(`Book ${push.bookId} is not in the catalog yet`);
   }
 
+  async fillBookMetadata(push: BookMetadataPush): Promise<void> {
+    if (this.isGated()) return;
+    const { data, error } = await this.supabase
+      .from('user_books')
+      .select('description, publisher, tags')
+      .eq('user_id', this.userId)
+      .eq('id', push.bookId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error(`Book ${push.bookId} is not in the catalog yet`);
+    const empty = (value: unknown): boolean => typeof value !== 'string' || value.trim() === '';
+    const fill: Record<string, string> = {};
+    if (empty(data.description) && push.description?.trim()) fill.description = push.description;
+    if (empty(data.publisher) && push.publisher?.trim()) fill.publisher = push.publisher;
+    if (empty(data.tags) && push.tags.length > 0) fill.tags = push.tags.join(', ');
+    if (Object.keys(fill).length === 0) return;
+    const { error: updateError } = await this.supabase
+      .from('user_books')
+      .update({ ...fill, updated_at: new Date().toISOString() })
+      .eq('user_id', this.userId)
+      .eq('id', push.bookId);
+    if (updateError) throw updateError;
+  }
+
   private async remoteStamp(
     table: 'collections' | 'collection_books',
     match: Record<string, string>,

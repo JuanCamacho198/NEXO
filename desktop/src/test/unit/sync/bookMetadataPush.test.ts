@@ -21,7 +21,7 @@ const deps = (userId: string | null) => {
 describe('enqueueBookMetadataPush', () => {
   it('queues one coalesced upsert with the owner and values', async () => {
     const { addCoalesced, deps: d } = deps('u1');
-    await enqueueBookMetadataPush('b1', { description: 'x', publisher: null, tags: ['a'] }, d);
+    await enqueueBookMetadataPush('b1', { description: 'x', publisher: null, tags: ['a'] }, {}, d);
     const [type, id, op, json] = addCoalesced.mock.calls[0] as string[];
     expect([type, id, op]).toEqual(['BOOK_METADATA', 'b1', 'UPSERT']);
     expect(JSON.parse(json)).toEqual({
@@ -33,9 +33,20 @@ describe('enqueueBookMetadataPush', () => {
     });
   });
 
+  it('marks a backfill push as fill-only', async () => {
+    const { addCoalesced, deps: d } = deps('u1');
+    await enqueueBookMetadataPush(
+      'b1',
+      { description: 'x', publisher: null, tags: [] },
+      { fillOnly: true },
+      d,
+    );
+    expect(JSON.parse((addCoalesced.mock.calls[0] as string[])[3]).fillOnly).toBe(true);
+  });
+
   it('queues nothing when signed out', async () => {
     const { addCoalesced, deps: d } = deps(null);
-    await enqueueBookMetadataPush('b1', { description: null, publisher: null, tags: [] }, d);
+    await enqueueBookMetadataPush('b1', { description: null, publisher: null, tags: [] }, {}, d);
     expect(addCoalesced).not.toHaveBeenCalled();
   });
 });

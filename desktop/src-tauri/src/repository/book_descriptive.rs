@@ -35,6 +35,26 @@ pub struct DescriptiveBackfillBatch {
     pub scanned: usize,
     pub filled: usize,
     pub last_id: Option<String>,
+    pub changed: Vec<BackfilledBook>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackfilledBook {
+    pub book_id: String,
+    pub description: Option<String>,
+    pub publisher: Option<String>,
+    pub tags: Vec<String>,
+}
+
+type DescriptiveRow = (Option<String>, Option<String>, String);
+
+fn read_descriptive_row(repo: &LibraryRepository, book_id: &str) -> AppResult<DescriptiveRow> {
+    Ok(repo.connection.query_row(
+        "SELECT description, publisher, tags_json FROM books WHERE id = ?1",
+        params![book_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?)
 }
 
 pub fn parse_tags(tags_json: &str) -> Vec<String> {
@@ -169,14 +189,25 @@ pub fn backfill_descriptive_batch(
     let candidates = list_backfill_candidates(repo, after_id, limit)?;
     let mut filled = 0;
     let mut last_id = None;
+    let mut changed = Vec::new();
     let scanned = candidates.len();
     for (id, file_path) in candidates {
         if let Some(meta) = read_descriptive_from_path(Path::new(&file_path)) {
+            let before = read_descriptive_row(repo, &id)?;
             filled += store_scanned_metadata(repo, &id, &meta)?;
+            let after = read_descriptive_row(repo, &id)?;
+            if before != after {
+                changed.push(BackfilledBook {
+                    book_id: id.clone(),
+                    description: after.0,
+                    publisher: after.1,
+                    tags: parse_tags(&after.2),
+                });
+            }
         }
         last_id = Some(id);
     }
-    Ok(DescriptiveBackfillBatch { scanned, filled, last_id })
+    Ok(DescriptiveBackfillBatch { scanned, filled, last_id, changed })
 }
 
 #[cfg(test)]
@@ -273,6 +304,15 @@ mod tests {
         let first = backfill_descriptive_batch(&repo, None, 10).unwrap();
         assert_eq!(first.scanned, 2);
         assert_eq!(first.filled, 1);
+        assert_eq!(
+            first.changed,
+            vec![BackfilledBook {
+                book_id: "a".into(),
+                description: Some("<p>Hola</p>".into()),
+                publisher: Some("Mine".into()),
+                tags: vec!["Novela".into()],
+            }]
+        );
         assert_eq!(column(&repo, "a", "description").as_deref(), Some("<p>Hola</p>"));
         assert_eq!(column(&repo, "a", "publisher").as_deref(), Some("Mine"));
         assert_eq!(column(&repo, "a", "tags_json").as_deref(), Some(r#"["Novela"]"#));
@@ -285,5 +325,19 @@ mod tests {
         let second = backfill_descriptive_batch(&repo, None, 10).unwrap();
         assert_eq!(second.scanned, 1, "only the unreadable book is retried");
         assert_eq!(second.filled, 0);
+        assert!(second.changed.is_empty());
+    }
+
+    #[test]
+    fn backfill_reports_nothing_when_the_epub_adds_no_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plain.epub");
+        std::fs::write(&path, epub_with_opf_metadata("")).unwrap();
+        let repo = new_repository();
+        insert_book(&repo, "plain", &path.to_string_lossy());
+
+        let batch = backfill_descriptive_batch(&repo, None, 10).unwrap();
+        assert_eq!(batch.scanned, 1);
+        assert!(batch.changed.is_empty());
     }
 }
