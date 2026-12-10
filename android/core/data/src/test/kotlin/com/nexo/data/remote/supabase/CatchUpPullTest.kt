@@ -202,6 +202,58 @@ class CatchUpPullTest {
             coVerify(exactly = 1) { dataSource.fetchChangesSince(any(), any()) }
         }
 
+    private fun userBook(
+        syncedAt: String,
+        updatedAt: String = "2026-12-01T00:00:00Z",
+    ) = UserBookStateRow(id = "book-1", updatedAt = updatedAt, syncedAt = syncedAt)
+
+    @Test
+    fun userStateFirstRunPullsEverythingByServerTime() =
+        runTest {
+            bookDao.upsert(book("book-1"))
+
+            newSync().catchUp()
+
+            coVerify(exactly = 1) { dataSource.fetchUserBookChanges(TEST_USER_ID, null) }
+        }
+
+    @Test
+    fun userStateMarkerIsTheServerSyncedAtNotTheDeviceClockNorTheClientUpdatedAt() =
+        runTest {
+            bookDao.upsert(book("book-1"))
+            coEvery { dataSource.fetchUserBookChanges(any(), any()) } returns
+                listOf(
+                    userBook(syncedAt = "2026-12-10T22:00:00.250Z", updatedAt = "2026-12-10T21:50:00Z"),
+                    userBook(syncedAt = "2026-12-10T22:05:00.500Z", updatedAt = "2026-12-10T21:40:00Z"),
+                )
+
+            newSync().catchUp()
+
+            assertEquals("2026-12-10T22:05:00.500Z", cursor.getUserStateMarker(TEST_USER_ID))
+        }
+
+    @Test
+    fun userStateNextPullReReadsFiveSecondsBeforeTheMarker() =
+        runTest {
+            cursor.setUserStateMarker(TEST_USER_ID, "2026-12-10T22:05:00.500Z")
+
+            newSync().catchUp()
+
+            coVerify(exactly = 1) { dataSource.fetchUserBookChanges(TEST_USER_ID, "2026-12-10T22:04:55.500Z") }
+        }
+
+    @Test
+    fun userStateMarkerStaysPutWhenNothingChangedAndWhenThePullFails() =
+        runTest {
+            cursor.setUserStateMarker(TEST_USER_ID, "2026-12-10T22:05:00Z")
+            newSync().catchUp()
+            assertEquals("2026-12-10T22:05:00Z", cursor.getUserStateMarker(TEST_USER_ID))
+
+            coEvery { dataSource.fetchUserBookChanges(any(), any()) } throws IllegalStateException("boom")
+            assertFalse(newSync().catchUp())
+            assertEquals("2026-12-10T22:05:00Z", cursor.getUserStateMarker(TEST_USER_ID))
+        }
+
     private fun book(id: String) =
         BookEntity(
             id = id,

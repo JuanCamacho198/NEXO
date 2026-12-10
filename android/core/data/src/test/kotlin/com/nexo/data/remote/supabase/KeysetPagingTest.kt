@@ -69,4 +69,35 @@ class KeysetPagingTest {
         assertEquals("2026-12-08T20:25:46.228103Z", keysetTimestamp("2026-12-08T22:25:46.228103+02:00"))
         assertEquals("not-a-date", keysetTimestamp("not-a-date"))
     }
+
+    @Test
+    fun `keyset by synced_at returns rows a slow client clock wrote below the cursor`() =
+        runTest {
+            val rows =
+                listOf(
+                    Row("2026-12-10T22:00:00Z", "a"),
+                    Row("2026-12-10T22:00:05Z", "slow-clock-row"),
+                    Row("2026-12-10T22:00:05Z", "b"),
+                )
+            val calls = mutableListOf<KeysetCursor?>()
+
+            val result = collectKeysetPages(2, cursorOf, server(rows, 2, calls))
+
+            assertEquals(rows.map { it.id }.sorted(), result.map { it.id }.sorted())
+        }
+
+    @Test
+    fun `marker is the latest server synced_at with its own spelling`() {
+        val marker = maxSyncedAt(listOf("2026-12-10T22:00:00.100+00:00", null, "2026-12-10T22:00:00.900Z", "2026-12-10T21:59:59Z"))
+
+        assertEquals("2026-12-10T22:00:00.900Z", marker)
+        assertEquals(null, maxSyncedAt(listOf(null, "not a date")))
+    }
+
+    @Test
+    fun `no marker means a full pull and a marker re-reads five seconds`() {
+        assertEquals(null, userStatePullSince(null))
+        assertEquals("2026-12-10T22:04:55.500Z", userStatePullSince("2026-12-10T22:05:00.500Z"))
+        assertEquals("1970-01-01T00:00:00Z", userStatePullSince("1970-01-01T00:00:01Z"))
+    }
 }

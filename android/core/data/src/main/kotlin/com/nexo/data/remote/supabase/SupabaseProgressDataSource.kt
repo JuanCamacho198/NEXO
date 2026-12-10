@@ -451,11 +451,16 @@ class SupabaseProgressDataSource {
                 fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso) {
                     KeysetCursor(it.updatedAt, it.id)
                 },
-            userBooks =
-                fetchRowsChangedSince<UserBookStateRow>("user_books", userId, sinceIso) {
-                    KeysetCursor(it.updatedAt, it.id)
-                },
         )
+
+    /** `user_books` rows paged by server `synced_at`; [sinceIso] is a server-time bound, null pulls everything. */
+    suspend fun fetchUserBookChanges(
+        userId: String,
+        sinceIso: String?,
+    ): List<UserBookStateRow> =
+        fetchRowsChangedSince<UserBookStateRow>("user_books", userId, sinceIso, "synced_at") {
+            KeysetCursor(it.syncedAt.orEmpty(), it.id)
+        }
 
     /**
      * One field of one book, last-write-wins on its own stamp: the update only matches a
@@ -518,6 +523,7 @@ class SupabaseProgressDataSource {
         table: String,
         userId: String,
         sinceIso: String?,
+        timeColumn: String = "updated_at",
         noinline cursorOf: (T) -> KeysetCursor,
     ): List<T> =
         collectKeysetPages(CHANGES_PAGE_SIZE.toInt(), cursorOf) { cursor ->
@@ -525,19 +531,19 @@ class SupabaseProgressDataSource {
                 .select {
                     filter {
                         eq("user_id", userId)
-                        if (sinceIso != null) gt("updated_at", sinceIso)
+                        if (sinceIso != null) gt(timeColumn, sinceIso)
                         if (cursor != null) {
-                            val updatedAt = keysetTimestamp(cursor.updatedAt)
+                            val cursorAt = keysetTimestamp(cursor.updatedAt)
                             or {
-                                gt("updated_at", updatedAt)
+                                gt(timeColumn, cursorAt)
                                 and {
-                                    eq("updated_at", updatedAt)
+                                    eq(timeColumn, cursorAt)
                                     gt("id", cursor.id)
                                 }
                             }
                         }
                     }
-                    order("updated_at", Order.ASCENDING)
+                    order(timeColumn, Order.ASCENDING)
                     order("id", Order.ASCENDING)
                     limit(CHANGES_PAGE_SIZE)
                 }.decodeList<T>()
@@ -683,7 +689,6 @@ data class SupabaseChangesSince(
     val bookmarks: List<BookmarkRow>,
     val highlights: List<HighlightRow>,
     val sessions: List<ReadingSessionRow>,
-    val userBooks: List<UserBookStateRow> = emptyList(),
 )
 
 /** A `reading_sessions` row reduced to id, reading day and minutes. */

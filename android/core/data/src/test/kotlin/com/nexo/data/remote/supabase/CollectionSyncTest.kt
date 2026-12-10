@@ -6,6 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.nexo.data.local.AppDatabase
 import com.nexo.data.local.entity.CollectionBookEntity
 import com.nexo.data.local.entity.CollectionEntity
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -156,6 +159,27 @@ class CollectionSyncTest {
             sync.apply(USER, CollectionChanges(emptyList(), listOf(remoteMember("1970-01-01T00:00:03Z"))))
 
             assertNull(db.collectionDao().getMembership("c1", "b1", USER))
+        }
+
+    @Test
+    fun pullReturnsTheLatestServerSyncedAtAndReReadingTheSameRowsIsIdempotent() =
+        runBlocking {
+            val dataSource = mockk<SupabaseCollectionDataSource>()
+            val changes =
+                CollectionChanges(
+                    listOf(remoteCollection(updatedAt = "1970-01-01T00:00:05Z").copy(syncedAt = "2026-12-10T22:00:00.100Z")),
+                    listOf(remoteMember("1970-01-01T00:00:03Z").copy(syncedAt = "2026-12-10T22:00:00.900Z")),
+                )
+            coEvery { dataSource.fetchChangesSince(USER, any()) } returns changes
+            val pulling = CollectionSync(db.collectionDao(), dataSource)
+
+            assertEquals("2026-12-10T22:00:00.900Z", pulling.pull(USER, null))
+            val first = db.collectionDao().getMembership("c1", "b1", USER)
+            assertEquals("2026-12-10T22:00:00.900Z", pulling.pull(USER, "2026-12-10T21:59:55.900Z"))
+
+            assertEquals(first, db.collectionDao().getMembership("c1", "b1", USER))
+            assertEquals("Remote", db.collectionDao().getCollection("c1", USER)!!.name)
+            coVerify { dataSource.fetchChangesSince(USER, "2026-12-10T21:59:55.900Z") }
         }
 
     private companion object {

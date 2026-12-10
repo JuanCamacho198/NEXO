@@ -22,6 +22,7 @@ data class UserBookStateRow(
     @SerialName("reading_status_updated_at") val readingStatusUpdatedAt: String? = null,
     @SerialName("is_favorite") val isFavorite: Boolean? = null,
     @SerialName("favorite_updated_at") val favoriteUpdatedAt: String? = null,
+    @SerialName("synced_at") val syncedAt: String? = null,
 )
 
 /** Server stars (0.5..5 in 0.5 steps, any JSON spelling) to local half-units 1..10; anything else is unrated. */

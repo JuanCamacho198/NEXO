@@ -232,8 +232,11 @@ class SupabaseProgressSync(
             changes.bookmarks.forEach { applyRemoteBookmark(it) }
             changes.highlights.forEach { applyRemoteHighlight(it) }
             changes.sessions.forEach { applyRemoteSession(it) }
-            changes.userBooks.forEach { applyRemoteUserBookState(it, userId) }
-            outboxCommit.retryOnceIfSessionRejected { collectionSync?.pull(userId, sinceIso) }
+            val userStateSince = userStatePullSince(catchUpCursor.getUserStateMarker(userId))
+            val userBooks = outboxCommit.retryOnceIfSessionRejected { dataSource.fetchUserBookChanges(userId, userStateSince) }
+            userBooks.forEach { applyRemoteUserBookState(it, userId) }
+            val collectionsUntil = outboxCommit.retryOnceIfSessionRejected { collectionSync?.pull(userId, userStateSince) }
+            maxSyncedAt(userBooks.map { it.syncedAt } + collectionsUntil)?.let { catchUpCursor.setUserStateMarker(userId, it) }
             catchUpCursor.set(userId, startedAt)
             true
         } catch (e: CancellationException) {

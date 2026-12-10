@@ -106,6 +106,7 @@ data class RemoteCollectionRow(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("deleted_at") val deletedAt: String? = null,
+    @SerialName("synced_at") val syncedAt: String? = null,
 )
 
 @Serializable
@@ -114,6 +115,7 @@ data class RemoteCollectionBookRow(
     @SerialName("user_book_id") val bookId: String,
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("deleted_at") val deletedAt: String? = null,
+    @SerialName("synced_at") val syncedAt: String? = null,
 )
 
 @Serializable

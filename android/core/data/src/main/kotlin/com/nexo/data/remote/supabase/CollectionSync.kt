@@ -29,11 +29,14 @@ class CollectionSync(
         return true
     }
 
+    /** Returns the latest server `synced_at` among the pulled rows, null when nothing came back. */
     suspend fun pull(
         userId: String,
         sinceIso: String?,
-    ) {
-        apply(userId, dataSource.fetchChangesSince(userId, sinceIso))
+    ): String? {
+        val changes = dataSource.fetchChangesSince(userId, sinceIso)
+        apply(userId, changes)
+        return maxSyncedAt(changes.collections.map { it.syncedAt } + changes.memberships.map { it.syncedAt })
     }
 
     internal suspend fun apply(

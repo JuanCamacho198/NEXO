@@ -58,59 +58,60 @@ class SupabaseCollectionDataSource {
         return true
     }
 
+    /** Pages by server `synced_at`, so a device with a slow clock cannot write below another device's marker. */
     suspend fun fetchChangesSince(
         userId: String,
         sinceIso: String?,
     ): CollectionChanges =
         CollectionChanges(
             collections =
-                collectKeysetPages(PAGE_SIZE.toInt(), { KeysetCursor(it.updatedAt, it.id) }) { cursor ->
+                collectKeysetPages(PAGE_SIZE.toInt(), { KeysetCursor(it.syncedAt.orEmpty(), it.id) }) { cursor ->
                     postgrest["collections"]
                         .select {
                             filter {
                                 eq("user_id", userId)
-                                if (sinceIso != null) gt("updated_at", sinceIso)
+                                if (sinceIso != null) gt("synced_at", sinceIso)
                                 if (cursor != null) {
-                                    val updatedAt = keysetTimestamp(cursor.updatedAt)
+                                    val syncedAt = keysetTimestamp(cursor.updatedAt)
                                     or {
-                                        gt("updated_at", updatedAt)
+                                        gt("synced_at", syncedAt)
                                         and {
-                                            eq("updated_at", updatedAt)
+                                            eq("synced_at", syncedAt)
                                             gt("id", cursor.id)
                                         }
                                     }
                                 }
                             }
-                            order("updated_at", Order.ASCENDING)
+                            order("synced_at", Order.ASCENDING)
                             order("id", Order.ASCENDING)
                             limit(PAGE_SIZE)
                         }.decodeList<RemoteCollectionRow>()
                 },
             memberships =
-                collectKeysetPages(PAGE_SIZE.toInt(), { KeysetCursor(it.updatedAt, compositeCursorId(it.collectionId, it.bookId)) }) { cursor ->
+                collectKeysetPages(PAGE_SIZE.toInt(), { KeysetCursor(it.syncedAt.orEmpty(), compositeCursorId(it.collectionId, it.bookId)) }) { cursor ->
                     postgrest["collection_books"]
                         .select {
                             filter {
                                 eq("user_id", userId)
-                                if (sinceIso != null) gt("updated_at", sinceIso)
+                                if (sinceIso != null) gt("synced_at", sinceIso)
                                 if (cursor != null) {
-                                    val updatedAt = keysetTimestamp(cursor.updatedAt)
+                                    val syncedAt = keysetTimestamp(cursor.updatedAt)
                                     val (collectionId, bookId) = splitCompositeCursorId(cursor.id)
                                     or {
-                                        gt("updated_at", updatedAt)
+                                        gt("synced_at", syncedAt)
                                         and {
-                                            eq("updated_at", updatedAt)
+                                            eq("synced_at", syncedAt)
                                             gt("collection_id", collectionId)
                                         }
                                         and {
-                                            eq("updated_at", updatedAt)
+                                            eq("synced_at", syncedAt)
                                             eq("collection_id", collectionId)
                                             gt("user_book_id", bookId)
                                         }
                                     }
                                 }
                             }
-                            order("updated_at", Order.ASCENDING)
+                            order("synced_at", Order.ASCENDING)
                             order("collection_id", Order.ASCENDING)
                             order("user_book_id", Order.ASCENDING)
                             limit(PAGE_SIZE)
