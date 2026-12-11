@@ -246,10 +246,18 @@ class GoogleDriveStorageRemoteDataSource(
     private suspend fun ensureBooksFolder(): String {
         booksFolderId?.let { return it }
         booksFolderDeferred?.let { return it.await() }
-        return coroutineScope {
-            val deferred = async { resolveBooksFolder() }
-            booksFolderDeferred = deferred
-            deferred.await()
+        return try {
+            coroutineScope {
+                val deferred = async { resolveBooksFolder() }
+                booksFolderDeferred = deferred
+                deferred.await()
+            }
+        } catch (failure: Throwable) {
+            // A failed lookup (e.g. 401 with a stale token) must not stay cached:
+            // otherwise every later call rethrows it without touching the network,
+            // even after the token was refreshed or Drive re-authorized.
+            booksFolderDeferred = null
+            throw failure
         }
     }
 
