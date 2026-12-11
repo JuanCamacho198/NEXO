@@ -132,6 +132,7 @@
     <string name="settings_drive_cold_backup_description">Exportá o importá tu biblioteca como respaldo frío a Drive. Solo desde Ajustes — guardar nunca toca Drive.</string>
     <string name="settings_drive_cold_backup_section">Respaldo frío (Drive)</string>
     <string name="settings_drive_cold_export">Exportar a Drive</string>
+    <string name="settings_drive_cold_reconnect">Vuelve a conectar Google Drive</string>
     <string name="settings_drive_cold_export_error">Falló la exportación del respaldo frío</string>
     <string name="settings_drive_cold_export_success">Respaldo frío exportado a Drive</string>
     <string name="settings_drive_cold_needs_authorization">Autorizá Google Drive arriba para habilitar los respaldos.</string>

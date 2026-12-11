@@ -111,6 +111,7 @@
     <string name="settings_drive_cold_backup_description">Export or import your library as a cold backup to Drive. Settings-only — saves never touch Drive.</string>
     <string name="settings_drive_cold_backup_section">Cold Backup (Drive)</string>
     <string name="settings_drive_cold_export">Export to Drive</string>
+    <string name="settings_drive_cold_reconnect">Reconnect Google Drive</string>
     <string name="settings_drive_cold_export_error">Cold backup export failed</string>
     <string name="settings_drive_cold_export_success">Cold backup exported to Drive</string>
     <string name="settings_drive_cold_needs_authorization">Authorize Google Drive above to enable backups.</string>

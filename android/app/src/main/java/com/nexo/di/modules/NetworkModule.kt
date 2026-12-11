@@ -424,6 +424,7 @@ object NetworkModule {
         bookCatalogDataSource: SupabaseBookCatalogDataSource,
         progressDataSource: SupabaseProgressDataSource,
         sessionManager: SessionManager,
+        driveCoordinator: DriveCoordinator,
     ): DriveColdBackupService =
         DriveColdBackupService(
             remoteDataSource = remoteDataSource,
@@ -435,6 +436,7 @@ object NetworkModule {
             bookCatalogDataSource = bookCatalogDataSource,
             progressDataSource = progressDataSource,
             sessionManager = sessionManager,
+            tokenRefresher = { driveCoordinator.refreshAccessToken() },
         )
 
     // ── Catalog ─────────────────────────────────────────────────────────

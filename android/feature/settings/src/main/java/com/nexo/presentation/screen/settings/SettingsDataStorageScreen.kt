@@ -47,6 +47,8 @@ import com.nexo.data.remote.drive.InMemoryDriveTokenStore
 import com.nexo.data.remote.drive.driveOAuthRedirectUri
 import com.nexo.data.remote.sync.CatalogSyncStatus
 import com.nexo.data.remote.sync.DriveColdBackupService
+import com.nexo.domain.error.AppError
+import com.nexo.domain.error.ErrorCategory
 import com.nexo.feature.settings.BuildConfig
 import com.nexo.feature.settings.R
 import com.nexo.ui.components.molecules.NexoSettingsDivider
@@ -82,6 +84,7 @@ fun SettingsDataStorageScreen(
     // where `context.getString` trips `LocalContextGetResourceValueCall`.
     val coldExportSuccess = stringResource(R.string.settings_drive_cold_export_success)
     val coldExportError = stringResource(R.string.settings_drive_cold_export_error)
+    val coldReconnect = stringResource(R.string.settings_drive_cold_reconnect)
     var isAuthorizing by remember { mutableStateOf(false) }
     var driveAuthorized by remember { mutableStateOf(driveAuthHelper.isAuthorized()) }
     var isExporting by remember { mutableStateOf(false) }
@@ -256,10 +259,10 @@ fun SettingsDataStorageScreen(
                                 try {
                                     val result = driveColdBackupService!!.exportColdBackup(userId!!)
                                     val msg =
-                                        if (result.isSuccess) {
-                                            coldExportSuccess
-                                        } else {
-                                            coldExportError
+                                        when {
+                                            result.isSuccess -> coldExportSuccess
+                                            result.exceptionOrNull().isDriveAuthFailure() -> coldReconnect
+                                            else -> coldExportError
                                         }
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 } catch (e: Exception) {
@@ -287,6 +290,7 @@ fun SettingsDataStorageScreen(
                                     val failures = result.getOrNull()?.failures.orEmpty()
                                     val msg =
                                         when {
+                                            result.exceptionOrNull().isDriveAuthFailure() -> coldReconnect
                                             result.isFailure -> importErrorText
                                             failures.isNotEmpty() ->
                                                 String.format(
@@ -395,3 +399,5 @@ private fun SettingsDataStorageScreenLightPreview() {
         )
     }
 }
+
+private fun Throwable?.isDriveAuthFailure(): Boolean = this is AppError && category == ErrorCategory.AUTH

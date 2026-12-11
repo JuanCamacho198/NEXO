@@ -89,8 +89,11 @@ class DriveColdBackupService(
     private val progressDataSource: SupabaseProgressDataSource = SupabaseProgressDataSource(),
     private val sessionManager: SessionManager,
     private val gson: Gson = Gson(),
+    private val tokenRefresher: (suspend () -> Result<String>)? = null,
 ) {
     companion object {
+        const val DRIVE_RECONNECT_REQUIRED = "DRIVE_RECONNECT_REQUIRED"
+
         // Drive-level filename shared with desktop (renamed under the total migration;
         // the Supabase `books/{userId}/` path below reuses the same filename).
         const val COLD_BACKUP_FILE = "nexo_cold_backup.json"
@@ -120,6 +123,29 @@ class DriveColdBackupService(
         val bookmarks: List<BookmarkRow> = emptyList(),
         val sessions: List<ReadingSessionRow> = emptyList(),
     )
+
+    private suspend fun <T> withDriveAuthRetry(call: suspend () -> T): T {
+        val first = runCatching { call() }
+        val error = first.exceptionOrNull() ?: return first.getOrThrow()
+        val refresher = tokenRefresher
+        if (error !is AppError || error.category != ErrorCategory.AUTH || refresher == null) throw error
+        val refreshed = runCatching { refresher() }.getOrElse { Result.failure(it) }
+        if (refreshed.isFailure) throw reconnectRequired()
+        return try {
+            call()
+        } catch (retryError: AppError) {
+            if (retryError.category == ErrorCategory.AUTH) throw reconnectRequired()
+            throw retryError
+        }
+    }
+
+    private fun reconnectRequired() =
+        AppError(
+            category = ErrorCategory.AUTH,
+            code = DRIVE_RECONNECT_REQUIRED,
+            message = "Google Drive authorization expired. Reconnect Drive.",
+            component = "DriveColdBackupService",
+        )
 
     private suspend fun hasLiveSession(): Boolean = sessionManager.getCurrentSession().getOrNull() != null
 
@@ -235,7 +261,7 @@ class DriveColdBackupService(
             val jsonBytes = gson.toJson(backup).toByteArray(Charsets.UTF_8)
             // Reuses GoogleDriveStorageRemoteDataSource upload which sends parents only on create,
             // PATCH without parents (403 fix) — drive.file scope.
-            remoteDataSource.upload(coldBackupPath(userId), jsonBytes)
+            withDriveAuthRetry { remoteDataSource.upload(coldBackupPath(userId), jsonBytes) }
         }
 
     /**
@@ -245,7 +271,7 @@ class DriveColdBackupService(
     suspend fun importColdBackup(userId: String): Result<ImportResult> {
         return runCatching {
             if (!hasLiveSession()) return@runCatching ImportResult(0, 0, 0, 0, 0)
-            val bytes = remoteDataSource.download(coldBackupPath(userId))
+            val bytes = withDriveAuthRetry { remoteDataSource.download(coldBackupPath(userId)) }
             val json = String(bytes, Charsets.UTF_8)
             val backup = gson.fromJson(json, ColdBackupJson::class.java)
             importInFkOrder(backup, userId)
