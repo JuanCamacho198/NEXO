@@ -8,7 +8,15 @@
   import { discoverState } from '$lib/features/discover/DiscoverDomainState.svelte';
   import { openableLibraryBook } from '$lib/features/discover/discoverLibraryMatch';
   import { tourState } from './tourState.svelte';
-  import { LIBRARY_TOUR, TourRun, sampleBookFor } from './tourSteps';
+  import {
+    FIRST_HIGHLIGHT_TIP,
+    LIBRARY_TOUR,
+    READER_TOUR,
+    TourRun,
+    sampleBookFor,
+    type TourDefinition,
+  } from './tourSteps';
+  import { readerTourSignals } from './readerTourSignals.svelte';
   import TourOverlay from './TourOverlay.svelte';
 
   type Props = {
@@ -44,14 +52,35 @@
     });
   });
 
+  // The reader tour wins over the tip: the tip only follows a finished tour.
+  const pendingTour = $derived.by((): TourDefinition | null => {
+    if (run) return run.tour;
+    if (!ready || !tourState.loaded) return null;
+    if (route === 'library') return tourState.isCompleted(LIBRARY_TOUR.id) ? null : LIBRARY_TOUR;
+    if (route !== 'reader' || !readerTourSignals.contentReady) return null;
+    if (!tourState.isCompleted(READER_TOUR.id)) return READER_TOUR;
+    if (readerTourSignals.highlightSaved && !tourState.isCompleted(FIRST_HIGHLIGHT_TIP.id)) {
+      return FIRST_HIGHLIGHT_TIP;
+    }
+    return null;
+  });
+
   const candidate = $derived(
-    ready &&
-      tourState.loaded &&
-      route === 'library' &&
-      (run !== null || !tourState.isCompleted(LIBRARY_TOUR.id)),
+    ready && tourState.loaded && pendingTour !== null && route === pendingTour.route,
   );
 
-  const step = $derived(run ? LIBRARY_TOUR.steps[stepIndex] : LIBRARY_TOUR.steps[0]);
+  const activeTour = $derived(pendingTour ?? LIBRARY_TOUR);
+  const step = $derived(activeTour.steps[stepIndex] ?? activeTour.steps[0]);
+
+  // A tour left half-way (back to the library) starts over next time.
+  $effect(() => {
+    if (run && run.tour.route !== route) {
+      untrack(() => {
+        run = null;
+        stepIndex = 0;
+      });
+    }
+  });
 
   // Pauses while something blocks the screen or the step's anchor is missing,
   // and resumes on the same step once it is clear again.
@@ -97,7 +126,7 @@
   $effect(() => {
     if (visible && !run) {
       untrack(() => {
-        run = new TourRun(LIBRARY_TOUR, (event) => metricsStore.record(event));
+        run = new TourRun(activeTour, (event) => metricsStore.record(event));
         stepIndex = 0;
       });
     }
@@ -165,9 +194,9 @@
     title={t(step.titleKey)}
     body={t(step.bodyKey)}
     {stepIndex}
-    stepCount={LIBRARY_TOUR.steps.length}
-    stepLabel={t('tour_step_of', { current: stepIndex + 1, total: LIBRARY_TOUR.steps.length })}
-    nextLabel={stepIndex === LIBRARY_TOUR.steps.length - 1 ? t('tour_done') : t('tour_next')}
+    stepCount={activeTour.steps.length}
+    stepLabel={t('tour_step_of', { current: stepIndex + 1, total: activeTour.steps.length })}
+    nextLabel={stepIndex === activeTour.steps.length - 1 ? t('tour_done') : t('tour_next')}
     skipLabel={t('tour_skip')}
     extraLabel={step.sampleBook ? t('tour_sample_book') : undefined}
     onExtra={step.sampleBook ? handleSampleBook : undefined}

@@ -1607,6 +1607,18 @@ export const messagesEn = {
   tour_library_v1_2_title: 'Find free books',
   tour_library_v1_2_body:
     'Search thousands of public-domain classics and add them to your library.',
+  tour_reader_v1_1_title: 'Your controls',
+  tour_reader_v1_1_body:
+    'The top and bottom bars hold contents, search and bookmarks. In fullscreen, move the cursor to the edge to show them.',
+  tour_reader_v1_2_title: 'Make it yours',
+  tour_reader_v1_2_body: 'Text size, theme, margins and font.',
+  tour_reader_v1_3_title: 'Highlight, define or translate',
+  tour_reader_v1_3_body: 'Select text to highlight it, look it up or translate it.',
+  tour_reader_v1_4_title: 'Keep your place',
+  tour_reader_v1_4_body: 'Add a bookmark to come back here anytime.',
+  tour_tip_first_highlight_v1_1_title: 'Your first highlight',
+  tour_tip_first_highlight_v1_1_body:
+    'Find it in Highlights with your notes. Click it to change the color or add a note.',
   tour_sample_book: 'Try a free book',
   tour_sample_book_offline: 'You need a connection to download the sample book.',
   'settings.tours.title': 'Guided tours',

@@ -114,6 +114,7 @@
     "src/test/unit/features/addons/addons-screen.test.ts",
     "src/test/unit/features/splash/LaunchSplash.test.ts",
     "src/test/unit/features/tours/TourHost.test.ts",
+    "src/test/unit/features/tours/TourHostReader.test.ts",
     "src/test/unit/features/tours/TourOverlay.test.ts",
     "src/test/unit/feedback/feedbackStore.test.ts",
     "src/test/unit/guards/focusTrapImporters.test.ts",

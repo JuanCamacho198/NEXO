@@ -1627,6 +1627,18 @@ export const messagesEs: Record<MessageKey, string> = {
   tour_library_v1_2_title: 'Encuentra libros gratis',
   tour_library_v1_2_body:
     'Busca entre miles de clásicos de dominio público y añádelos a tu biblioteca.',
+  tour_reader_v1_1_title: 'Tus controles',
+  tour_reader_v1_1_body:
+    'Arriba y abajo tienes el índice, la búsqueda y tus marcadores. En pantalla completa, acerca el cursor al borde para verlos.',
+  tour_reader_v1_2_title: 'Ajusta la lectura',
+  tour_reader_v1_2_body: 'Tamaño de letra, tema, márgenes y tipo de letra.',
+  tour_reader_v1_3_title: 'Subraya, define o traduce',
+  tour_reader_v1_3_body: 'Selecciona texto para subrayarlo, ver su definición o traducirlo.',
+  tour_reader_v1_4_title: 'Guarda tu página',
+  tour_reader_v1_4_body: 'Añade un marcador para volver aquí cuando quieras.',
+  tour_tip_first_highlight_v1_1_title: 'Tu primer subrayado',
+  tour_tip_first_highlight_v1_1_body:
+    'Lo encontrarás en Subrayados junto con tus notas. Haz clic en él para cambiar el color o añadir una nota.',
   tour_sample_book: 'Probar con un libro gratis',
   tour_sample_book_offline: 'Necesitas conexión para descargar el libro de muestra.',
   'settings.tours.title': 'Recorridos guiados',

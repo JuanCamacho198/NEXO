@@ -46,6 +46,7 @@
   import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
   import { createSpineResolver } from './useSpineResolver.svelte';
   import { createHighlights } from './useHighlights.svelte';
+  import { readerTourSignals } from '$lib/features/tours/readerTourSignals.svelte';
   import { createImmersiveChrome } from './useImmersiveChrome.svelte';
   import { createReaderShortcuts } from './useReaderShortcuts.svelte';
   import { createReaderZoom } from './useReaderZoom.svelte';
@@ -541,6 +542,11 @@
   });
   const headerCurrentPage = $derived(nav.headerCurrentPage);
   const headerTotalPages = $derived(nav.headerTotalPages);
+
+  $effect(() => {
+    readerTourSignals.contentReady = headerTotalPages > 0 && !getReaderErrorFn();
+  });
+  $effect(() => () => readerTourSignals.reset());
   // The fullscreen `%` reads the viewer scale (PDF) or viewer zoom (EPUB),
   // never `epub.fontSize` for a PDF. `getScaleOrZoom` subscribes to the
   // viewer's own state, so wheel/keys/dropdown all flow into this readout.
@@ -894,6 +900,7 @@
   }
   async function handleColorSelect(color: string, data: SelectionData): Promise<void> {
     await highlightsState.handleColorSelect(color, data);
+    readerTourSignals.highlightSaved = true;
     // Case 5 (menu must not reopen): the write appends to `persistedHighlights`
     // and re-renders the overlay. The collapse of the frame's selection has to
     // land FIRST, so nothing can re-read it as a live selection while the
@@ -1060,6 +1067,7 @@
       >
         <div
           class="relative bg-white flex flex-col min-h-0 h-full w-full"
+          data-tour="reader-page"
           class:rounded-xl={!isFullscreen}
           class:shadow-lg={!isFullscreen}
         >
@@ -1100,6 +1108,7 @@
         />
         <div
           class="relative overflow-hidden bg-white flex flex-col h-full min-h-0 w-full"
+          data-tour="reader-page"
           class:rounded-xl={!isFullscreen}
           class:shadow-lg={!isFullscreen}
         >

@@ -64,6 +64,7 @@
 <!-- The single top bar. Bookmarks left this row for the bottom bar; row 2 is
   gone entirely, so this is the only header in both modes. -->
 <header
+  data-tour="reader-controls"
   class="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-(--color-edge) bg-(--color-reader-chrome) px-4 transition-transform duration-300 sm:px-8 {isFullscreen
     ? 'fixed inset-x-0 top-0 z-50 h-16'
     : 'h-16'} {barTransform}"
@@ -136,6 +137,7 @@
         aria-label={t('reader.ajustes_texto')}
         title={t('reader.ajustes_texto')}
         aria-pressed={showTextSettings}
+        data-tour="reader-text-settings"
       >
         <ALargeSmall size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
       </button>
