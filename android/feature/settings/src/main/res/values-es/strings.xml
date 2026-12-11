@@ -196,6 +196,7 @@
     <string name="settings_translation_french">Francés</string>
     <string name="settings_translation_german">Alemán</string>
     <string name="settings_translation_history_clear">Borrar historial</string>
+    <string name="settings_translation_history_more">Mostrar más</string>
     <string name="settings_translation_history_empty">Todavía no hay traducciones.</string>
     <string name="settings_translation_history_title">Historial</string>
     <string name="settings_translation_italian">Italiano</string>

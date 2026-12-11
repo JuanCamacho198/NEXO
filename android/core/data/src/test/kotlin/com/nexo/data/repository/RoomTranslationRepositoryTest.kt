@@ -57,7 +57,10 @@ class RoomTranslationRepositoryTest {
 
         override suspend fun count(userId: String): Int = rows.values.count { it.userId == userId }
 
-        override fun history(userId: String): Flow<List<TranslationCacheEntity>> = flowOf(rows.values.filter { it.userId == userId })
+        override fun history(
+            userId: String,
+            limit: Int,
+        ): Flow<List<TranslationCacheEntity>> = flowOf(rows.values.filter { it.userId == userId }.take(limit))
 
         override suspend fun deleteAll(userId: String): Int {
             val before = rows.size

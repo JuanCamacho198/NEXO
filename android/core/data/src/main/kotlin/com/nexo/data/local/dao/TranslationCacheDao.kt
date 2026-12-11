@@ -66,8 +66,11 @@ interface TranslationCacheDao {
      * this; the cache-retention sweep shares the table, so see
      * [TranslationHistoryRepository] for why that is acceptable.
      */
-    @Query("SELECT * FROM translation_cache WHERE user_id = :userId ORDER BY `created_at` DESC")
-    fun history(userId: String): Flow<List<TranslationCacheEntity>>
+    @Query("SELECT * FROM translation_cache WHERE user_id = :userId ORDER BY `created_at` DESC LIMIT :limit")
+    fun history(
+        userId: String,
+        limit: Int,
+    ): Flow<List<TranslationCacheEntity>>
 
     /** The privacy escape hatch: forget every translation this account looked up. */
     @Query("DELETE FROM translation_cache WHERE user_id = :userId")

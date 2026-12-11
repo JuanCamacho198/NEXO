@@ -175,6 +175,7 @@
     <string name="settings_translation_french">French</string>
     <string name="settings_translation_german">German</string>
     <string name="settings_translation_history_clear">Clear history</string>
+    <string name="settings_translation_history_more">Show more</string>
     <string name="settings_translation_history_empty">No translations yet.</string>
     <string name="settings_translation_history_title">History</string>
     <string name="settings_translation_italian">Italian</string>
