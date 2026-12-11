@@ -71,6 +71,7 @@ class SupabaseProgressSync(
     outboxCommit: OutboxCommit? = null,
     private val catchUpCursor: CatchUpCursorStore = InMemoryCatchUpCursorStore(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val stampClock: () -> Long = System::currentTimeMillis,
     private val collectionSync: CollectionSync? = null,
 ) {
     private val outboxCommit: OutboxCommit = outboxCommit ?: OutboxCommit(outboxDao)
@@ -195,9 +196,9 @@ class SupabaseProgressSync(
 
     /**
      * Pulls every progress, bookmark, highlight and session row changed on other
-     * devices since the last successful catch-up (minus [CATCH_UP_OVERLAP_MS] for
-     * clock skew, soft deletes included) and applies each through the same path
-     * as realtime. Realtime never replays what it missed while disconnected; this
+     * devices since the last server `synced_at` marker (minus
+     * [USER_STATE_OVERLAP_MS], soft deletes included) and applies each through the
+     * same path as realtime. Realtime never replays what it missed while disconnected; this
      * closes that gap.
      *
      * One pull at a time: a call while one is running awaits that pull. Pending
@@ -219,12 +220,7 @@ class SupabaseProgressSync(
         val userId = session.userId
         pushPendingBeforePull()
         val startedAt = clock()
-        val sinceIso =
-            catchUpCursor.get(userId)?.let {
-                java.time.Instant
-                    .ofEpochMilli(it - CATCH_UP_OVERLAP_MS)
-                    .toString()
-            }
+        val sinceIso = userStatePullSince(catchUpCursor.getReadingDataMarker(userId))
         return try {
             val changes = outboxCommit.retryOnceIfSessionRejected { dataSource.fetchChangesSince(userId, sinceIso) }
             logRowsForMissingBooks(changes, userId)
@@ -232,6 +228,10 @@ class SupabaseProgressSync(
             changes.bookmarks.forEach { applyRemoteBookmark(it) }
             changes.highlights.forEach { applyRemoteHighlight(it) }
             changes.sessions.forEach { applyRemoteSession(it) }
+            maxSyncedAt(
+                changes.progress.map { it.syncedAt } + changes.bookmarks.map { it.syncedAt } +
+                    changes.highlights.map { it.syncedAt } + changes.sessions.map { it.syncedAt },
+            )?.let { catchUpCursor.setReadingDataMarker(userId, it) }
             val userStateSince = userStatePullSince(catchUpCursor.getUserStateMarker(userId))
             val userBooks = outboxCommit.retryOnceIfSessionRejected { dataSource.fetchUserBookChanges(userId, userStateSince) }
             userBooks.forEach { applyRemoteUserBookState(it, userId) }
@@ -579,7 +579,7 @@ class SupabaseProgressSync(
             try {
                 val deletedAt =
                     bookmarkDao.getBookmarkById(bookmarkId, userId)?.deletedAtEpochMillis
-                        ?: System.currentTimeMillis()
+                        ?: stampClock()
                 dataSource.softDeleteBookmark(bookmarkId, userId, deletedAt)
                 ApplyOutcome.Ok
             } catch (e: CancellationException) {
@@ -671,7 +671,7 @@ class SupabaseProgressSync(
             try {
                 val deletedAt =
                     highlightDao.getHighlightById(entityId, userId)?.deletedAtEpochMillis
-                        ?: System.currentTimeMillis()
+                        ?: stampClock()
                 dataSource.softDeleteHighlight(entityId, userId, deletedAt)
                 ApplyOutcome.Ok
             } catch (e: CancellationException) {
@@ -851,7 +851,7 @@ class SupabaseProgressSync(
                                 try {
                                     dateFormat.parse(row.deletedAt)?.time
                                 } catch (_: Exception) {
-                                    System.currentTimeMillis()
+                                    stampClock()
                                 },
                         ),
                     )
@@ -1081,8 +1081,6 @@ class SupabaseProgressSync(
         internal const val GATED_BACKOFF_CAP_MS = 160_000L
         internal const val GATED_PLATEAU_MS = 60_000L
 
-        /** Re-read this much before the cursor, so a writer with a slow clock is not missed. */
-        internal const val CATCH_UP_OVERLAP_MS = 2 * 60_000L
         internal const val PUSH_BEFORE_PULL_TIMEOUT_MS = 10_000L
 
         private val LEGACY_SPINE_INDEX_RE = Regex("""epubcfi\(/6/(\d+)""")

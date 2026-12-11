@@ -41,7 +41,7 @@ class CrudStateHolder(
         val updated =
             highlight.copy(
                 note = text.ifBlank { null },
-                updatedAtEpochMillis = System.currentTimeMillis(),
+                updatedAtEpochMillis = readerRepository.stampNowMillis(),
             )
         scope.launch { readerRepository.upsertHighlight(updated, activeUser.requireUserId()) }
         highlightToEdit.update { null }
@@ -58,11 +58,8 @@ class CrudStateHolder(
 
     fun confirmDeleteHighlight() {
         val highlight = highlightToDelete.value ?: return
-        val updated =
-            highlight.copy(
-                deletedAtEpochMillis = System.currentTimeMillis(),
-                updatedAtEpochMillis = System.currentTimeMillis(),
-            )
+        val stamp = readerRepository.stampNowMillis()
+        val updated = highlight.copy(deletedAtEpochMillis = stamp, updatedAtEpochMillis = stamp)
         scope.launch {
             readerRepository.upsertHighlight(updated, activeUser.requireUserId())
             uiEvent.emit(UiEvent.ShowSnackbar(stringResolver.get(R.string.highlights_deleted_snackbar)))
@@ -87,7 +84,7 @@ class CrudStateHolder(
         val updated =
             highlight.copy(
                 color = newColor,
-                updatedAtEpochMillis = System.currentTimeMillis(),
+                updatedAtEpochMillis = readerRepository.stampNowMillis(),
             )
         scope.launch {
             readerRepository.upsertHighlight(updated, activeUser.requireUserId())
@@ -115,7 +112,7 @@ class CrudStateHolder(
         val updated =
             highlight.copy(
                 tag = tag.ifBlank { null },
-                updatedAtEpochMillis = System.currentTimeMillis(),
+                updatedAtEpochMillis = readerRepository.stampNowMillis(),
             )
         scope.launch {
             readerRepository.upsertHighlight(updated, activeUser.requireUserId())

@@ -355,6 +355,7 @@ object NetworkModule {
         outboxCommit: OutboxCommit,
         catchUpCursor: CatchUpCursorStore,
         collectionDao: com.nexo.data.local.dao.CollectionDao,
+        clockOffset: ClockOffsetTracker,
     ): SupabaseProgressSync =
         SupabaseProgressSync(
             outboxDao = outboxDao,
@@ -367,6 +368,7 @@ object NetworkModule {
             dataSource = dataSource,
             outboxCommit = outboxCommit,
             catchUpCursor = catchUpCursor,
+            stampClock = clockOffset::serverNowMillis,
             collectionSync =
                 com.nexo.data.remote.supabase
                     .CollectionSync(collectionDao),

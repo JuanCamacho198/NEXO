@@ -66,7 +66,7 @@ internal class BookmarkManager(
                     cfiLocation = cfiLocation,
                     titleOrSnippet = titleOrSnippet,
                     locatorJson = locatorJson,
-                    updatedAtEpochMillis = System.currentTimeMillis(),
+                    updatedAtEpochMillis = readerRepository.stampNowMillis(),
                     deletedAtEpochMillis = null,
                 )
             readerRepository.upsertBookmark(bookmark, activeUser.requireUserId())
@@ -116,7 +116,7 @@ internal class BookmarkManager(
     /** Soft delete, so the removal syncs like any other edit. */
     fun deleteBookmark(bookmarkId: String) {
         val existing = store.value.bookmarks.find { it.id == bookmarkId } ?: return
-        val now = System.currentTimeMillis()
+        val now = readerRepository.stampNowMillis()
         scope.launch(mainDispatcher) {
             readerRepository.upsertBookmark(
                 existing.copy(deletedAtEpochMillis = now, updatedAtEpochMillis = now),

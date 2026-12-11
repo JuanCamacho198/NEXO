@@ -184,6 +184,24 @@ class ReadingStatsRepositoryImplTest {
         }
 
     @Test
+    fun recordReadingSession_stampsUpdatedAtWithTheServerCorrectedClock() =
+        runBlocking {
+            val fakeSessionDao = FakeReadingSessionDao()
+            val serverNow = 1_800_000_000_000L
+            val repository =
+                ReadingStatsRepositoryImpl(
+                    readingStatsDao = FakeReadingStatsDao(),
+                    readingSessionDao = fakeSessionDao,
+                    zoneId = ZoneId.of("UTC"),
+                    stampClock = { serverNow },
+                )
+
+            repository.recordReadingSession(bookId = "book-1", startTimeEpochMillis = 1000L, durationMinutes = 5, userId = "user-42")
+
+            assertEquals(serverNow, fakeSessionDao.insertedSessions.single().updatedAtEpochMillis)
+        }
+
+    @Test
     fun recordReadingSession_nullOutboxDao_recordsLocallyOnly() =
         runBlocking {
             val fakeSessionDao = FakeReadingSessionDao()

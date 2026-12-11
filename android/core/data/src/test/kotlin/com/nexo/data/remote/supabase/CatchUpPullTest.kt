@@ -62,17 +62,93 @@ class CatchUpPullTest {
         )
 
     @Test
-    fun asksForRowsChangedSinceLastPullMinusTheTwoMinuteOverlap() =
+    fun asksForRowsTheServerWroteSinceTheMarkerMinusTheFiveSecondOverlap() =
         runTest {
-            cursor.set(TEST_USER_ID, now - 60_000L)
+            cursor.setReadingDataMarker(TEST_USER_ID, "2026-12-11T10:00:00.500Z")
 
             assertTrue(newSync().catchUp())
 
-            val expectedSince =
-                java.time.Instant
-                    .ofEpochMilli(now - 60_000L - 2 * 60_000L)
-                    .toString()
-            coVerify(exactly = 1) { dataSource.fetchChangesSince(TEST_USER_ID, expectedSince) }
+            coVerify(exactly = 1) { dataSource.fetchChangesSince(TEST_USER_ID, "2026-12-11T09:59:55.500Z") }
+        }
+
+    @Test
+    fun theDeviceClockLastPullNoLongerDrivesTheReadingDataBound() =
+        runTest {
+            cursor.set(TEST_USER_ID, now - 60_000L)
+
+            newSync().catchUp()
+
+            coVerify(exactly = 1) { dataSource.fetchChangesSince(TEST_USER_ID, null) }
+        }
+
+    @Test
+    fun readingDataMarkerIsTheLatestServerSyncedAtNotTheClientUpdatedAt() =
+        runTest {
+            bookDao.upsert(book("book-1"))
+            coEvery { dataSource.fetchChangesSince(any(), any()) } returns
+                noChanges.copy(
+                    progress =
+                        listOf(
+                            ReadingProgressRow(
+                                id = "p-1",
+                                userId = TEST_USER_ID,
+                                bookId = "book-1",
+                                updatedAt = "2026-12-11T12:00:00Z",
+                                syncedAt = "2026-12-11T10:00:00.250Z",
+                            ),
+                        ),
+                    highlights =
+                        listOf(
+                            HighlightRow(
+                                id = "hl-9",
+                                userId = TEST_USER_ID,
+                                bookId = "book-1",
+                                updatedAt = "2020-01-01T00:00:00Z",
+                                syncedAt = "2026-12-11T10:05:00.500Z",
+                            ),
+                        ),
+                )
+
+            newSync().catchUp()
+
+            assertEquals("2026-12-11T10:05:00.500Z", cursor.getReadingDataMarker(TEST_USER_ID))
+        }
+
+    @Test
+    fun aRowWithAnOldUpdatedAtButNewSyncedAtIsStillApplied() =
+        runTest {
+            bookDao.upsert(book("book-1"))
+            coEvery { dataSource.fetchChangesSince(any(), any()) } returns
+                noChanges.copy(
+                    highlights =
+                        listOf(
+                            HighlightRow(
+                                id = "hl-slow",
+                                userId = TEST_USER_ID,
+                                bookId = "book-1",
+                                updatedAt = "2020-01-01T00:00:00.000Z",
+                                syncedAt = "2026-12-11T10:00:00.000Z",
+                            ),
+                        ),
+                )
+            cursor.setReadingDataMarker(TEST_USER_ID, "2026-12-11T09:00:00Z")
+
+            assertTrue(newSync().catchUp())
+
+            assertNotNull(highlightDao.getHighlightById("hl-slow", TEST_USER_ID))
+            assertEquals("2026-12-11T10:00:00.000Z", cursor.getReadingDataMarker(TEST_USER_ID))
+        }
+
+    @Test
+    fun readingDataMarkerStaysPutWhenNothingChangedAndWhenThePullFails() =
+        runTest {
+            cursor.setReadingDataMarker(TEST_USER_ID, "2026-12-11T10:00:00Z")
+            newSync().catchUp()
+            assertEquals("2026-12-11T10:00:00Z", cursor.getReadingDataMarker(TEST_USER_ID))
+
+            coEvery { dataSource.fetchChangesSince(any(), any()) } throws IllegalStateException("boom")
+            assertFalse(newSync().catchUp())
+            assertEquals("2026-12-11T10:00:00Z", cursor.getReadingDataMarker(TEST_USER_ID))
         }
 
     @Test

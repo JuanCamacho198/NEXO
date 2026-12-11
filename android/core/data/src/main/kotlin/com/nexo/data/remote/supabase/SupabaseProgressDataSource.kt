@@ -426,9 +426,9 @@ class SupabaseProgressDataSource {
     // ─── Catch-up pull ──────────────────────────────────────────
 
     /**
-     * Every synced row of [userId] changed after [sinceIso] (all rows when
-     * null), soft-deleted rows included, oldest first and paged so a large
-     * backlog is not cut at the server's row cap.
+     * Every synced row of [userId] the server wrote after [sinceIso] (a server
+     * `synced_at` bound, all rows when null), soft-deleted rows included, oldest
+     * first and paged so a large backlog is not cut at the server's row cap.
      */
     suspend fun fetchChangesSince(
         userId: String,
@@ -436,20 +436,20 @@ class SupabaseProgressDataSource {
     ): SupabaseChangesSince =
         SupabaseChangesSince(
             progress =
-                fetchRowsChangedSince<ReadingProgressRow>("reading_progress", userId, sinceIso) {
-                    KeysetCursor(it.updatedAt, it.id.orEmpty())
+                fetchRowsChangedSince<ReadingProgressRow>("reading_progress", userId, sinceIso, "synced_at") {
+                    KeysetCursor(it.syncedAt.orEmpty(), it.id.orEmpty())
                 },
             bookmarks =
-                fetchRowsChangedSince<BookmarkRow>("bookmarks", userId, sinceIso) {
-                    KeysetCursor(it.updatedAt, it.id.orEmpty())
+                fetchRowsChangedSince<BookmarkRow>("bookmarks", userId, sinceIso, "synced_at") {
+                    KeysetCursor(it.syncedAt.orEmpty(), it.id.orEmpty())
                 },
             highlights =
-                fetchRowsChangedSince<HighlightRow>("highlights", userId, sinceIso) {
-                    KeysetCursor(it.updatedAt, it.id.orEmpty())
+                fetchRowsChangedSince<HighlightRow>("highlights", userId, sinceIso, "synced_at") {
+                    KeysetCursor(it.syncedAt.orEmpty(), it.id.orEmpty())
                 },
             sessions =
-                fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso) {
-                    KeysetCursor(it.updatedAt, it.id)
+                fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso, "synced_at") {
+                    KeysetCursor(it.syncedAt.orEmpty(), it.id)
                 },
         )
 
@@ -603,6 +603,8 @@ data class ReadingProgressRow(
     @SerialName("updated_at")
     val updatedAt: String,
     val version: Int = 1,
+    @SerialName("synced_at")
+    val syncedAt: String? = null,
 )
 
 data class SupabaseBookState(
@@ -631,6 +633,8 @@ data class BookmarkRow(
     val deletedAt: String? = null,
     @SerialName("updated_at")
     val updatedAt: String,
+    @SerialName("synced_at")
+    val syncedAt: String? = null,
 )
 
 /**
@@ -664,6 +668,8 @@ data class HighlightRow(
     val deletedAt: String? = null,
     @SerialName("updated_at")
     val updatedAt: String,
+    @SerialName("synced_at")
+    val syncedAt: String? = null,
 )
 
 /**
@@ -719,4 +725,6 @@ data class ReadingSessionRow(
     val startPercentage: Double? = null,
     @SerialName("end_percentage")
     val endPercentage: Double? = null,
+    @SerialName("synced_at")
+    val syncedAt: String? = null,
 )

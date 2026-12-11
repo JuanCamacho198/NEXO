@@ -34,7 +34,23 @@ class UpdateReadingProgressUseCaseTest {
             assertEquals(TEST_USER_ID, repository.lastUserId)
         }
 
+    @Test
+    fun invoke_stampsProgressAndReadingStateWithTheRepositoryServerClock() =
+        runTest {
+            val repository = FakeReaderRepository().apply { stamp = 1_800_000_000_000L }
+
+            UpdateReadingProgressUseCase(repository)(bookId = "book-1", userId = TEST_USER_ID, cfiLocation = "c", percentage = 10f)
+
+            assertEquals(1_800_000_000_000L, repository.lastUpserted?.updatedAtEpochMillis)
+            assertEquals(1_800_000_000_000L, repository.lastReadingStateStamp)
+        }
+
     private class FakeReaderRepository : ReaderRepository {
+        var stamp: Long? = null
+        var lastReadingStateStamp: Long? = null
+
+        override fun stampNowMillis(): Long = stamp ?: super.stampNowMillis()
+
         var lastUpserted: ReadingProgress? = null
         var lastUserId: String? = null
 
@@ -57,7 +73,7 @@ class UpdateReadingProgressUseCaseTest {
             progressPercent: Float,
             updatedAt: Long,
         ) {
-            // No-op in fake
+            lastReadingStateStamp = updatedAt
         }
 
         override fun observeAllHighlights(userId: String): Flow<List<Highlight>> = MutableStateFlow(emptyList())

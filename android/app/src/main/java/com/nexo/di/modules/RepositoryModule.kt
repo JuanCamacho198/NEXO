@@ -156,6 +156,7 @@ object RepositoryModule {
         outboxDao: SyncOutboxDao,
         drainScheduler: OutboxDrainScheduler,
         progressDataSource: com.nexo.data.remote.supabase.SupabaseProgressDataSource,
+        clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
     ): ReadingStatsRepository =
         ReadingStatsRepositoryImpl(
             readingStatsDao = readingStatsDao,
@@ -163,6 +164,7 @@ object RepositoryModule {
             outboxDao = outboxDao,
             drainScheduler = drainScheduler,
             zoneId = ZoneId.systemDefault(),
+            stampClock = clockOffset::serverNowMillis,
             // The streak is the account's: sum every device's sessions, not just this one's.
             remoteSessionDays =
                 com.nexo.data.sync.CachedRemoteSessionDays(

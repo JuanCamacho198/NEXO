@@ -5,6 +5,9 @@ import com.nexo.data.remote.supabase.ClockOffsetTracker
 import com.nexo.data.remote.supabase.UserBookStateRow
 import com.nexo.data.remote.supabase.mergeRemoteUserState
 import com.nexo.testutil.FakeBookDao
+import com.nexo.testutil.FakeBookmarkDao
+import com.nexo.testutil.FakeHighlightDao
+import com.nexo.testutil.FakeReadingProgressDao
 import com.nexo.testutil.FakeSyncOutboxDao
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -60,4 +63,24 @@ class ClockSkewMergeTest {
             updatedAtEpochMillis = 1L,
             userId = "u",
         )
+
+    @Test
+    fun `reader repository stamps edits with the server timeline when the device is behind`() {
+        val header = "Fri, 15 Jan 2027 08:00:00 GMT"
+        val serverAtSample = ClockOffsetTracker.parseHttpDate(header)!!
+        var deviceClock = serverAtSample - behind
+        val tracker = ClockOffsetTracker(deviceClock = { deviceClock })
+        tracker.recordServerDate(header)
+        deviceClock = serverAtSample - behind + 90_000L
+        val repository =
+            ReaderRepositoryImpl(
+                readingProgressDao = FakeReadingProgressDao(),
+                highlightDao = FakeHighlightDao(),
+                bookmarkDao = FakeBookmarkDao(),
+                bookDao = FakeBookDao(),
+                stampClock = tracker::serverNowMillis,
+            )
+
+        assertEquals(serverAtSample + 90_000L, repository.stampNowMillis())
+    }
 }

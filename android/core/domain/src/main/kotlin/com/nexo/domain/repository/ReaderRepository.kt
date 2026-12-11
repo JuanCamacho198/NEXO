@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
 interface ReaderRepository {
+    /** The last-write-wins stamp for a new edit: device time shifted onto the server timeline. */
+    fun stampNowMillis(): Long = System.currentTimeMillis()
+
     fun observeProgress(
         bookId: String,
         userId: String,
