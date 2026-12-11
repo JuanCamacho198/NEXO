@@ -118,6 +118,8 @@ vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
     states: {},
     collections: [],
     refreshCollections: async () => [],
+    refreshMemberships: async () => undefined,
+    membershipIds: null,
     loadState: async () => null,
     setStatus: async () => undefined,
     addBookToCollection: (bookId: string, collectionId: number) =>
