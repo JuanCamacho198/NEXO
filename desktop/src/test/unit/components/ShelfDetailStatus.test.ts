@@ -6,6 +6,8 @@ const userState = vi.hoisted(() => ({
   collections: [] as Array<{ id: number; name: string; isSystem: boolean }>,
   loadState: vi.fn(async () => null),
   refreshCollections: vi.fn(async () => []),
+  refreshMemberships: vi.fn(async () => {}),
+  membershipIds: {} as Record<string, number[]>,
 }));
 
 vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({ bookUserState: userState }));
