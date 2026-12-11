@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalConfiguration
@@ -118,11 +119,9 @@ fun LibraryTourHost(
     sampleBooks: SampleBookLauncher,
     onOpenBook: (Book) -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var synced by remember(userId) { mutableStateOf(false) }
     var state by remember(userId) { mutableStateOf<TourState?>(null) }
-    var downloadingTitle by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(userId) {
         withTimeoutOrNull(SYNC_TIMEOUT_MS) { repository.sync(userId) }
@@ -154,24 +153,12 @@ fun LibraryTourHost(
         }
     }
 
-    val offlineText = stringResource(R.string.tour_sample_book_offline)
-    val failedText = stringResource(R.string.tour_sample_book_failed)
-    val language = LocalConfiguration.current.locales[0].language
+    val sampleBook = rememberSampleBookOpener(sampleBooks, userId, onOpenBook)
     val sampleAction =
-        userId?.let { owner ->
+        sampleBook.takeIf { userId != null }?.let { opener ->
             TourBubbleAction(stringResource(R.string.tour_sample_book_cta)) {
                 dispatch(TourEvent.SAMPLE_BOOK)
-                val book = sampleBookFor(language)
-                downloadingTitle = book.title
-                scope.launch {
-                    val outcome = sampleBooks.import(owner, book)
-                    downloadingTitle = null
-                    when (outcome) {
-                        is SampleBookOutcome.Opened -> onOpenBook(outcome.book)
-                        SampleBookOutcome.Offline -> Toast.makeText(context, offlineText, Toast.LENGTH_LONG).show()
-                        SampleBookOutcome.Failed -> Toast.makeText(context, failedText, Toast.LENGTH_LONG).show()
-                    }
-                }
+                opener.open()
             }
         }
 
@@ -192,7 +179,48 @@ fun LibraryTourHost(
             onSkip = { dispatch(TourEvent.SKIP) },
         )
     }
-    downloadingTitle?.let { NexoDownloadOverlay(bookTitle = it, coverUrl = null, isCompleted = false, visible = true) }
+    SampleBookDownloadOverlay(sampleBook)
+}
+
+class SampleBookOpener(
+    val downloadingTitle: String?,
+    val open: () -> Unit,
+)
+
+/** Downloads the language-matched sample book and opens it, toasting offline and failure. */
+@Composable
+fun rememberSampleBookOpener(
+    sampleBooks: SampleBookLauncher,
+    userId: String?,
+    onOpenBook: (Book) -> Unit,
+): SampleBookOpener {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var downloadingTitle by remember { mutableStateOf<String?>(null) }
+    val offlineText = stringResource(R.string.tour_sample_book_offline)
+    val failedText = stringResource(R.string.tour_sample_book_failed)
+    val language = LocalConfiguration.current.locales[0].language
+    val currentOnOpenBook by rememberUpdatedState(onOpenBook)
+    return SampleBookOpener(downloadingTitle) {
+        val owner = userId ?: return@SampleBookOpener
+        if (downloadingTitle != null) return@SampleBookOpener
+        val book = sampleBookFor(language)
+        downloadingTitle = book.title
+        scope.launch {
+            val outcome = sampleBooks.import(owner, book)
+            downloadingTitle = null
+            when (outcome) {
+                is SampleBookOutcome.Opened -> currentOnOpenBook(outcome.book)
+                SampleBookOutcome.Offline -> Toast.makeText(context, offlineText, Toast.LENGTH_LONG).show()
+                SampleBookOutcome.Failed -> Toast.makeText(context, failedText, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
+
+@Composable
+fun SampleBookDownloadOverlay(opener: SampleBookOpener) {
+    opener.downloadingTitle?.let { NexoDownloadOverlay(bookTitle = it, coverUrl = null, isCompleted = false, visible = true) }
 }
 
 private const val SYNC_TIMEOUT_MS = 4_000L

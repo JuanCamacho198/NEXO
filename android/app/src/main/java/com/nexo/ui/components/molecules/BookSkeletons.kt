@@ -35,6 +35,9 @@ import com.nexo.ui.theme.NexoDimens
 /** Container alpha matching the real book cards' tinted surface. */
 private const val CONTAINER_ALPHA = 0.3f
 
+/** Height of [ContinueReadingSkeleton]: title bar, gap and one 120dp cover card with its padding. */
+val ContinueReadingSkeletonHeight = 20.dp + NexoDimens.spacingSm + 120.dp + NexoDimens.spacingMd * 2
+
 /** Corner radius matching [BookListCard] / [BookGridCard]. */
 private val CARD_CORNER = 12.dp
 

@@ -89,7 +89,9 @@ import com.nexo.presentation.notification.UpdatePromptRequests
 import com.nexo.presentation.screen.StatisticsScreen
 import com.nexo.presentation.screen.settings.UpdateDialogHost
 import com.nexo.presentation.tour.LibraryTourHost
+import com.nexo.presentation.tour.SampleBookDownloadOverlay
 import com.nexo.presentation.tour.SampleBookLauncher
+import com.nexo.presentation.tour.rememberSampleBookOpener
 import com.nexo.ui.components.atoms.NexoSnackbar
 import com.nexo.ui.components.molecules.BottomNavItem
 import com.nexo.ui.components.molecules.NexoBottomNavBar
@@ -203,6 +205,9 @@ fun NexoNavHost(
         selectedBookFormat = book.format
         navController.navigate(ReaderRoute(book.id, book.filePath, book.format)) { launchSingleTop = true }
     }
+
+    val sampleBookLauncher = remember { SampleBookLauncher(downloadAndImportBookUseCase) }
+    val sampleBookOpener = rememberSampleBookOpener(sampleBookLauncher, activeUserProvider.userId.collectAsStateWithLifecycle().value, openBookInReader)
 
     // One-shot deep-link target for the nested Settings NavHost (e.g. account).
     // Consumed on first composition so a later bottom-nav Settings tap doesn't
@@ -525,6 +530,7 @@ fun NexoNavHost(
                             activeUser = activeUserProvider,
                             notificationHistory = notificationRepository,
                             contentPadding = innerPadding,
+                            onOpenSampleBook = sampleBookOpener.open,
                             onSelectBook = { id, path, format ->
                                 selectedBookId = id
                                 selectedBookFilePath = path
@@ -730,6 +736,7 @@ fun NexoNavHost(
                     )
                 }
             }
+            SampleBookDownloadOverlay(sampleBookOpener)
             val tourTargets = LocalTourTargets.current
             if (tourRepository != null && tourTargets != null) {
                 val tourRoute =
@@ -743,7 +750,7 @@ fun NexoNavHost(
                     userId = activeUserId,
                     repository = tourRepository,
                     targets = tourTargets,
-                    sampleBooks = remember { SampleBookLauncher(downloadAndImportBookUseCase) },
+                    sampleBooks = sampleBookLauncher,
                     onOpenBook = openBookInReader,
                 )
             }

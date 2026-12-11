@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,12 +29,16 @@ import com.nexo.presentation.viewmodel.HomeUiState
 import com.nexo.presentation.viewmodel.HomeViewModel
 import com.nexo.ui.components.atoms.NexoEmptyState
 import com.nexo.ui.components.molecules.ContinueReadingSkeleton
+import com.nexo.ui.components.molecules.ContinueReadingSkeletonHeight
 import com.nexo.ui.components.molecules.NotificationSheet
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.motion.rememberEntranceProgress
 import com.nexo.ui.motion.staggeredEnter
 import com.nexo.ui.theme.NexoDimens
 import com.nexo.ui.theme.NexoTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 /**
  * Render mode for a Home section that owns an empty state.
@@ -43,6 +48,11 @@ import com.nexo.ui.theme.NexoTheme
  * empty state only after loading finished, and its content otherwise.
  */
 internal enum class HomeSectionRenderState { SKELETON, EMPTY, CONTENT }
+
+/** WELCOME replaces the book-dependent sections for a library with no book at all. */
+internal enum class HomeBody { WELCOME, SHELVES }
+
+internal fun homeBody(state: HomeUiState): HomeBody = if (state.isLibraryEmpty) HomeBody.WELCOME else HomeBody.SHELVES
 
 /**
  * Standard horizontal inset for Home sections.
@@ -72,6 +82,26 @@ internal fun homeSectionRenderState(
         else -> HomeSectionRenderState.CONTENT
     }
 
+internal const val SKELETON_DELAY_MILLIS = 400L
+
+internal fun skeletonVisibility(
+    loading: Boolean,
+    delayMillis: Long = SKELETON_DELAY_MILLIS,
+): Flow<Boolean> =
+    flow {
+        emit(false)
+        if (loading) {
+            delay(delayMillis)
+            emit(true)
+        }
+    }
+
+@Composable
+private fun DelayedSkeleton(skeleton: @Composable () -> Unit) {
+    val visible by remember { skeletonVisibility(loading = true) }.collectAsState(initial = false)
+    if (visible) skeleton() else Spacer(modifier = Modifier.fillMaxWidth().height(ContinueReadingSkeletonHeight))
+}
+
 @Composable
 fun HomeScreen(
     contentPadding: PaddingValues,
@@ -86,6 +116,7 @@ fun HomeScreen(
     onBookSelected: (String, String, String) -> Unit,
     onContinueReading: (String, String?, String) -> Unit,
     onImportBook: () -> Unit,
+    onOpenSampleBook: () -> Unit = {},
     notificationGroups: List<com.nexo.domain.notification.NotificationGroup> = emptyList(),
     unreadNotificationCount: Int = 0,
     onOpenNotification: (com.nexo.domain.notification.Notification) -> Unit = {},
@@ -97,7 +128,7 @@ fun HomeScreen(
     onRequestDeleteBook: (Book) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    HomeScreenContent(uiState = uiState, contentPadding = contentPadding, onNavigateToLibrary = onNavigateToLibrary, onNavigateToHighlights = onNavigateToHighlights, onNavigateToSettings = onNavigateToSettings, onOpenAccount = onOpenAccount, onNavigateToStatistics = onNavigateToStatistics, onNavigateToDiscover = onNavigateToDiscover, onNavigateToDriveSetup = onNavigateToDriveSetup, onBookSelected = onBookSelected, onContinueReading = onContinueReading, onImportBook = onImportBook, onSearchQueryChange = viewModel::onSearchQueryChanged, onToggleSearch = viewModel::onToggleSearch, notificationGroups = notificationGroups, unreadNotificationCount = unreadNotificationCount, onOpenNotification = onOpenNotification, onNotificationsOpened = onNotificationsOpened, onEditBook = onEditBook, onMarkCompleted = onMarkCompleted, onMarkPlanToRead = onMarkPlanToRead, onShareBook = onShareBook, onRequestDeleteBook = onRequestDeleteBook)
+    HomeScreenContent(uiState = uiState, contentPadding = contentPadding, onNavigateToLibrary = onNavigateToLibrary, onNavigateToHighlights = onNavigateToHighlights, onNavigateToSettings = onNavigateToSettings, onOpenAccount = onOpenAccount, onNavigateToStatistics = onNavigateToStatistics, onNavigateToDiscover = onNavigateToDiscover, onNavigateToDriveSetup = onNavigateToDriveSetup, onBookSelected = onBookSelected, onContinueReading = onContinueReading, onImportBook = onImportBook, onOpenSampleBook = onOpenSampleBook, onSearchQueryChange = viewModel::onSearchQueryChanged, onToggleSearch = viewModel::onToggleSearch, notificationGroups = notificationGroups, unreadNotificationCount = unreadNotificationCount, onOpenNotification = onOpenNotification, onNotificationsOpened = onNotificationsOpened, onEditBook = onEditBook, onMarkCompleted = onMarkCompleted, onMarkPlanToRead = onMarkPlanToRead, onShareBook = onShareBook, onRequestDeleteBook = onRequestDeleteBook)
 }
 
 @Composable
@@ -114,6 +145,7 @@ fun HomeScreenContent(
     onBookSelected: (String, String, String) -> Unit,
     onContinueReading: (String, String?, String) -> Unit,
     onImportBook: () -> Unit,
+    onOpenSampleBook: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     notificationGroups: List<com.nexo.domain.notification.NotificationGroup> = emptyList(),
@@ -155,7 +187,7 @@ fun HomeScreenContent(
             }
         }
         if (!uiState.showSearch) {
-            if (uiState.isLibraryEmpty) {
+            if (homeBody(uiState) == HomeBody.WELCOME) {
                 // First-session Home: full-bleed hero, then the genre row and the
                 // cloud-sync banner. No "continue reading" carousel and no shelf —
                 // there is nothing in the library to continue or to shelve.
@@ -165,8 +197,9 @@ fun HomeScreenContent(
                         onNotificationsOpened()
                     })
                 }
-                item { HomeGenresSection(modifier = Modifier.staggeredEnter(entrance, 1).padding(horizontal = ScreenHorizontalInset), onBrowseAll = onNavigateToDiscover) }
-                item { HomeSyncBanner(onClick = onNavigateToDriveSetup, modifier = Modifier.staggeredEnter(entrance, 2).padding(horizontal = ScreenHorizontalInset)) }
+                item { HomeWelcomeCard(onImportBook = onImportBook, onOpenSampleBook = onOpenSampleBook, modifier = Modifier.staggeredEnter(entrance, 1).padding(horizontal = ScreenHorizontalInset)) }
+                item { HomeGenresSection(modifier = Modifier.staggeredEnter(entrance, 2).padding(horizontal = ScreenHorizontalInset), onBrowseAll = onNavigateToDiscover) }
+                item { HomeSyncBanner(onClick = onNavigateToDriveSetup, modifier = Modifier.staggeredEnter(entrance, 3).padding(horizontal = ScreenHorizontalInset)) }
             } else {
                 item {
                     CollapsedHomeHeroSection(
@@ -187,7 +220,7 @@ fun HomeScreenContent(
                     // so the card reads as rising out of the photo.
                     Box(modifier = Modifier.offset(y = -HeroOverlap).staggeredEnter(entrance, 1).padding(horizontal = ScreenHorizontalInset)) {
                         if (homeSectionRenderState(uiState.isLoading, uiState.currentBooks.isEmpty()) == HomeSectionRenderState.SKELETON) {
-                            ContinueReadingSkeleton()
+                            DelayedSkeleton { ContinueReadingSkeleton() }
                         } else {
                             ContinueReadingSection(books = uiState.currentBooks, progressPercentByBook = uiState.progressPercentByBook, onViewAll = onNavigateToLibrary, onBookSelected = onBookSelected, onContinueReading = onContinueReading, onEdit = onEditBook, onMarkCompleted = onMarkCompleted, onMarkPlanToRead = onMarkPlanToRead, onShare = onShareBook, onDelete = onRequestDeleteBook)
                         }
@@ -198,7 +231,7 @@ fun HomeScreenContent(
                         if (homeSectionRenderState(uiState.isLoading, uiState.recentBooks.isEmpty()) == HomeSectionRenderState.SKELETON) {
                             // My Bookshelf is a horizontal card row like the carousel, so it
                             // reuses the horizontal card skeleton with the shelf's card count.
-                            ContinueReadingSkeleton(cards = 4)
+                            DelayedSkeleton { ContinueReadingSkeleton(cards = 4) }
                         } else {
                             MyBookshelfSection(books = uiState.recentBooks, onViewAll = onNavigateToLibrary, onBookSelected = onBookSelected)
                         }

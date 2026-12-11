@@ -23,6 +23,11 @@ object HomeTags {
 
     /** Cloud-sync sign-in banner of the first-session Home. */
     const val SYNC_BANNER = "home_sync_banner"
+
+    /** Welcome card of a library with no book yet, and its two actions. */
+    const val WELCOME_CARD = "home_welcome_card"
+    const val WELCOME_IMPORT = "home_welcome_import"
+    const val WELCOME_SAMPLE = "home_welcome_sample"
 }
 
 object NavTags {

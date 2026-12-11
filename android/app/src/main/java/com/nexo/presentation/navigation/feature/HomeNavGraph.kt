@@ -36,6 +36,7 @@ fun NavGraphBuilder.homeGraph(
     onOpenNotification: (com.nexo.domain.notification.Notification) -> Unit,
     onSettingsInitialRoute: (String) -> Unit,
     onOpenStreak: () -> Unit,
+    onOpenSampleBook: () -> Unit = {},
 ) {
     composable(
         route = NexoDestination.Home.route,
@@ -104,6 +105,7 @@ fun NavGraphBuilder.homeGraph(
             onImportBook = {
                 importLauncher.launch(BookFormat.entries.map { it.mimeType }.toTypedArray())
             },
+            onOpenSampleBook = onOpenSampleBook,
             onEditBook = { book ->
                 navController.navigate("book_edit/${book.id}")
             },

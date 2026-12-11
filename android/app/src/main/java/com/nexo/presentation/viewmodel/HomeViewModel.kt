@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -123,11 +124,14 @@ class HomeViewModel
             viewModelScope.launch {
                 val baseCombine =
                     combine(
-                        observeDailyStats(),
+                        // Seeded so the shelves, which are all Home needs to draw, never wait on
+                        // the stats queries; the numbers fill in when they answer.
+                        observeDailyStats().onStart { emit(ReadingStats()) },
                         observeCurrentBooks(),
                         observeRecentBooks(),
                         observeAllBooks(),
                         getStatisticsUseCase()
+                            .onStart { emit(Statistics()) }
                             .catch { e ->
                                 _uiEvent.tryEmit(UiEvent.ShowSnackbar(e.message ?: "Failed to load statistics"))
                                 emit(Statistics())

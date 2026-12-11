@@ -325,6 +325,10 @@
     <string name="home_my_bookshelf_title">My bookshelf</string>
     <string name="home_nexo_title">NEXO</string>
     <string name="home_no_current_book">No current book</string>
+    <string name="home_welcome_title">Start your library</string>
+    <string name="home_welcome_body">Import an ePub or PDF, or try a sample book.</string>
+    <string name="home_welcome_import">Import book</string>
+    <string name="home_welcome_sample">Open sample book</string>
     <string name="home_progress_percent">%1$d%%</string>
     <string name="home_search_results">Results</string>
     <string name="home_sessions">Sessions</string>

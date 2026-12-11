@@ -1,11 +1,19 @@
 package com.nexo.presentation.screen
 
 import com.nexo.domain.model.Book
+import com.nexo.presentation.feature.home.HomeBody
 import com.nexo.presentation.feature.home.HomeSectionRenderState
+import com.nexo.presentation.feature.home.SKELETON_DELAY_MILLIS
+import com.nexo.presentation.feature.home.homeBody
 import com.nexo.presentation.feature.home.homeSectionRenderState
+import com.nexo.presentation.feature.home.skeletonVisibility
 import com.nexo.presentation.viewmodel.HomeUiState
 import com.nexo.testutil.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -222,4 +230,50 @@ class HomeScreenTest {
             homeSectionRenderState(isLoading = false, isEmpty = false),
         )
     }
+
+    @Test
+    fun loadingState_neverYieldsEmptyStateOrWelcome() {
+        val loading = HomeUiState()
+
+        assertEquals(HomeBody.SHELVES, homeBody(loading))
+        assertEquals(HomeSectionRenderState.SKELETON, homeSectionRenderState(loading.isLoading, loading.currentBooks.isEmpty()))
+        assertEquals(HomeSectionRenderState.SKELETON, homeSectionRenderState(loading.isLoading, loading.recentBooks.isEmpty()))
+    }
+
+    @Test
+    fun loadedWithZeroBooks_showsWelcomeInsteadOfEmptySections() {
+        assertEquals(HomeBody.WELCOME, homeBody(HomeUiState(isLoading = false, allBooks = emptyList())))
+    }
+
+    @Test
+    fun loadedWithBooks_showsShelvesNotWelcome() {
+        val book = Book(id = "b1", title = "El gen", author = null, coverPath = null, filePath = "/b.epub", format = "epub", updatedAtEpochMillis = 1L)
+
+        assertEquals(HomeBody.SHELVES, homeBody(HomeUiState(isLoading = false, allBooks = listOf(book))))
+    }
+
+    @Test
+    fun skeletonVisibility_hiddenBeforeThresholdShownAfterWhileLoading() =
+        runTest {
+            var visible = true
+            skeletonVisibility(loading = true).onEach { visible = it }.launchIn(backgroundScope)
+            runCurrent()
+            assertEquals(false, visible)
+            advanceTimeBy(SKELETON_DELAY_MILLIS - 1)
+            runCurrent()
+            assertEquals(false, visible)
+            advanceTimeBy(2)
+            runCurrent()
+            assertEquals(true, visible)
+        }
+
+    @Test
+    fun skeletonVisibility_neverShownWhenNotLoading() =
+        runTest {
+            var visible = false
+            skeletonVisibility(loading = false).onEach { visible = it }.launchIn(backgroundScope)
+            advanceTimeBy(SKELETON_DELAY_MILLIS * 2)
+            runCurrent()
+            assertEquals(false, visible)
+        }
 }
