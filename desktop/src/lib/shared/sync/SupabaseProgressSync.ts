@@ -18,6 +18,7 @@ import {
   type HighlightRectJson,
 } from '$lib/shared/sync/highlightRectPayload';
 import { collectKeysetPages, keysetAfterFilter } from '$lib/shared/sync/keysetPaging';
+import { maxSyncedAt } from '$lib/shared/sync/SupabaseUserStateSync';
 
 export interface SupabaseProgressRow {
   id?: string;
@@ -108,6 +109,8 @@ export interface SupabaseBookState {
 }
 
 export interface SupabaseChangesSince {
+  /** Highest server `synced_at` among the rows returned; null when nothing came back. */
+  syncedUntil: string | null;
   progress: SupabaseProgressRow[];
   bookmarks: SupabaseBookmarkRow[];
   highlights: RemoteHighlightRow[];
@@ -153,7 +156,7 @@ export class SupabaseProgressSync {
   }
 
   /**
-   * Rows of every synced table changed after `since`, soft-deleted rows
+   * Rows of every synced table whose server `synced_at` is after `since`, soft-deleted rows
    * included. Returns null when gated, so the caller keeps its pull marker.
    */
   async fetchChangesSince(since: string): Promise<SupabaseChangesSince | null> {
@@ -165,6 +168,7 @@ export class SupabaseProgressSync {
       this.fetchRowsChangedSince('reading_sessions', since),
     ]);
     return {
+      syncedUntil: maxSyncedAt([...progress, ...bookmarks, ...highlights, ...sessions]),
       progress: progress.map((row) => this.mapRow(row)),
       bookmarks: bookmarks.map((row) => this.mapBookmarkRow(row)),
       highlights: highlights.map((row) => this.mapHighlightPullRow(row)),
@@ -179,7 +183,7 @@ export class SupabaseProgressSync {
     return collectKeysetPages(
       CHANGES_PAGE_SIZE,
       (row: Record<string, unknown>) => ({
-        updatedAt: String(row.updated_at ?? ''),
+        updatedAt: String(row.synced_at ?? ''),
         id: String(row.id ?? ''),
       }),
       async (cursor) => {
@@ -187,10 +191,10 @@ export class SupabaseProgressSync {
           .from(table)
           .select('*')
           .eq('user_id', this.userId)
-          .gt('updated_at', since);
-        if (cursor) query = query.or(keysetAfterFilter(cursor));
+          .gt('synced_at', since);
+        if (cursor) query = query.or(keysetAfterFilter(cursor, 'synced_at'));
         const { data, error } = await query
-          .order('updated_at', { ascending: true })
+          .order('synced_at', { ascending: true })
           .order('id', { ascending: true })
           .limit(CHANGES_PAGE_SIZE);
         if (error) throw error;

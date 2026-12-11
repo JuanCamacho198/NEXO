@@ -1,4 +1,5 @@
 import { spineChapterFromLocator } from '$lib/features/reader/chrome/spineToToc';
+import { correctedNowIso, correctedNowMs } from '$lib/shared/stores/clockOffset.svelte';
 import type { ReaderBook, ReadingSessionInput, SaveProgressInput } from '$lib/shared/types';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
@@ -198,7 +199,7 @@ class ReaderDomainState {
           cfiLocation: nextLocation,
           percentage: this.percentage,
           locatorJson: this.locatorJson,
-          updatedAt: new Date().toISOString(),
+          updatedAt: correctedNowIso(),
         };
         void outboxDao.addCoalesced(
           'READING_PROGRESS',
@@ -261,7 +262,7 @@ class ReaderDomainState {
             cfiLocation: progress.cfiLocation,
             percentage: progress.percentage,
             locatorJson: progress.locatorJson,
-            updatedAt: new Date().toISOString(),
+            updatedAt: correctedNowIso(),
           }),
         );
       }
@@ -316,7 +317,7 @@ class ReaderDomainState {
         durationMinutes: saved.durationMinutes,
         date: saved.date,
         userId: authState.userId,
-        updatedAtEpochMillis: saved.updatedAtEpochMillis,
+        updatedAtEpochMillis: correctedNowMs(),
         startPercentage: event.startPercentage,
         endPercentage: event.endPercentage,
       };

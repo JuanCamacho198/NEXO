@@ -1,4 +1,5 @@
 import { authState } from '$lib/shared/stores/AuthState.svelte';
+import { correctedNowIso } from '$lib/shared/stores/clockOffset.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
 import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
 import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewerAdapter';
@@ -97,7 +98,7 @@ export function createBookmarksState(
             cfiLocation: location?.cfiLocation ?? `page:${pageNumber}`,
             locatorJson: location?.locatorJson ?? null,
             titleSnippet: title ?? null,
-            updatedAt: createdAt,
+            updatedAt: correctedNowIso(),
           }),
         );
       }
@@ -117,7 +118,7 @@ export function createBookmarksState(
     try {
       await viewerPort.deleteBookmark(id);
       if (authState.userId && bookmark) {
-        const updatedAt = new Date().toISOString();
+        const updatedAt = correctedNowIso();
         void outboxDao.add(
           'BOOKMARK',
           id,

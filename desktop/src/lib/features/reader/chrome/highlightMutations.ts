@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { correctedNowIso } from '$lib/shared/stores/clockOffset.svelte';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 import { positionCodec } from '../viewer-shared/readingPosition';
 import { handleError } from '$lib/shared/utils/errors';
@@ -118,7 +119,7 @@ export function createHighlightMutations(
               // geometry instead of a payload with no rect_json at all.
               rectJson,
               locatorJson: readerState.locatorJson,
-              updatedAt: new Date().toISOString(),
+              updatedAt: correctedNowIso(),
             }),
           );
         }
@@ -209,7 +210,7 @@ export function createHighlightMutations(
     });
     const uidDel = getUserId();
     if (uidDel && highlight) {
-      const updatedAt = new Date().toISOString();
+      const updatedAt = correctedNowIso();
       void outbox.add(
         'HIGHLIGHT',
         id,
@@ -256,7 +257,7 @@ export function createHighlightMutations(
           positionCodec(parseBookFormat(book?.format))?.encodeHighlightRects(highlight.rects) ??
           null,
         locatorJson: readerState.locatorJson,
-        updatedAt: new Date().toISOString(),
+        updatedAt: correctedNowIso(),
       }),
     );
   }
