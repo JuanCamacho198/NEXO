@@ -10,6 +10,8 @@ const userState = vi.hoisted(() => ({
   addBookToCollection: vi.fn(async () => {}),
   removeBookFromCollection: vi.fn(async () => {}),
   createCollection: vi.fn(async (name: string) => ({ id: 99, name, isSystem: false })),
+  renameCollection: vi.fn(async () => ({})),
+  deleteCollection: vi.fn(async () => {}),
   setRating: vi.fn(async () => {}),
 }));
 
@@ -153,6 +155,33 @@ describe('ShelfDetailModal layout', () => {
     mount({ ...BOOK, collectionIds: [1, 2] });
     await fireEvent.click(await screen.findByLabelText('shelf.removeFromCollection'));
     expect(userState.removeBookFromCollection).toHaveBeenCalledWith('b1', 2);
+  });
+
+  it('renames a collection with the trimmed name and rejects invalid ones', async () => {
+    mount(BOOK);
+    await fireEvent.click(await screen.findByRole('button', { name: /shelf\.addToCollection/ }));
+    await fireEvent.click(screen.getAllByRole('button', { name: 'shelf.renameCollection' })[0]);
+    const input = screen.getByRole('textbox', { name: 'shelf.renameCollection' });
+    await fireEvent.input(input, { target: { value: '   ' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'shelf.saveCollectionName' }));
+    expect(userState.renameCollection).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    await fireEvent.input(input, { target: { value: '  Fantasía  ' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'shelf.saveCollectionName' }));
+    await waitFor(() => expect(userState.renameCollection).toHaveBeenCalledWith(2, 'Fantasía'));
+  });
+
+  it('deletes a collection only after confirmation and never offers it for Favoritos', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    mount(BOOK);
+    await fireEvent.click(await screen.findByRole('button', { name: /shelf\.addToCollection/ }));
+    expect(screen.getAllByRole('button', { name: 'shelf.deleteCollection' })).toHaveLength(2);
+    await fireEvent.click(screen.getAllByRole('button', { name: 'shelf.deleteCollection' })[0]);
+    expect(userState.deleteCollection).not.toHaveBeenCalled();
+    confirmSpy.mockReturnValueOnce(true);
+    await fireEvent.click(screen.getAllByRole('button', { name: 'shelf.deleteCollection' })[0]);
+    await waitFor(() => expect(userState.deleteCollection).toHaveBeenCalledWith(2));
+    confirmSpy.mockRestore();
   });
 
   it('wires the footer actions', async () => {
