@@ -786,7 +786,7 @@
     <string name="reader_offline_indicator">Offline: your changes are saved and will upload when you reconnect</string>
     <string name="reader_finish_prompt">Finished it? Rate it</string>
     <string name="reader_finish_dismiss">Dismiss</string>
-    <string name="book_detail_rating_state">%1$d of 5 stars</string>
+    <string name="book_detail_rating_state">%1$s of 5 stars</string>
     <string name="library_tab_collections">Collections</string>
     <string name="library_menu_add_to_collection">Add to collection</string>
     <string name="library_collections_empty_title">No collections yet</string>

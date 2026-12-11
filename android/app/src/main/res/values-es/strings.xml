@@ -790,7 +790,7 @@
     <string name="reader_offline_indicator">Sin conexión: tus cambios se guardan y se subirán al reconectar</string>
     <string name="reader_finish_prompt">¿Lo terminaste? Califícalo</string>
     <string name="reader_finish_dismiss">Cerrar</string>
-    <string name="book_detail_rating_state">%1$d de 5 estrellas</string>
+    <string name="book_detail_rating_state">%1$s de 5 estrellas</string>
     <string name="library_tab_collections">Colecciones</string>
     <string name="library_menu_add_to_collection">Añadir a colección</string>
     <string name="library_collections_empty_title">Aún no tienes colecciones</string>

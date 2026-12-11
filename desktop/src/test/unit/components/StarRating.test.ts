@@ -114,4 +114,34 @@ describe('StarRating', () => {
     expect(document.querySelector('[data-badge]')?.textContent).toBe('4.5/5');
     i18n.locale.set('es');
   });
+
+  it('keyboard changes commit once after the debounce', async () => {
+    vi.useFakeTimers();
+    try {
+      const { onChange, slider } = setup(4.5);
+      await fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+      await fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+      expect(onChange).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(450);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith(3.5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('blur flushes a pending keyboard change', async () => {
+    const { onChange, slider } = setup(4.5);
+    await fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    await fireEvent.blur(slider);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(4);
+  });
+
+  it('badge is out of layout flow so stars stay centered', () => {
+    setup(null);
+    const badge = document.querySelector('[data-badge]') as HTMLElement;
+    expect(badge.className).toContain('absolute');
+    expect(screen.getByRole('slider').className).toContain('relative');
+  });
 });

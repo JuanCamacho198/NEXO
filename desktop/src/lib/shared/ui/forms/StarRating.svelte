@@ -36,7 +36,28 @@
   const current = $derived(draft ?? value ?? 0);
   const shown = $derived(hover ?? current);
 
+  const KEY_COMMIT_MS = 400;
+  let commitTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function cancelPending(): void {
+    if (commitTimer) clearTimeout(commitTimer);
+    commitTimer = null;
+  }
+
+  function flushDraft(): void {
+    cancelPending();
+    if (draft === null) return;
+    commit(draft === 0 ? null : draft);
+  }
+
+  function stageDraft(next: number): void {
+    draft = next;
+    cancelPending();
+    commitTimer = setTimeout(flushDraft, KEY_COMMIT_MS);
+  }
+
   function commit(next: number | null): void {
+    cancelPending();
     draft = null;
     popUpTo = next ?? 0;
     if (next && !reducedMotion()) popKey += 1;
@@ -66,17 +87,16 @@
     } as const;
     if (event.key in step) {
       event.preventDefault();
-      draft = stepRating(current, step[event.key]);
+      stageDraft(stepRating(current, step[event.key]));
     } else if (event.key === 'Home') {
       event.preventDefault();
-      draft = 0;
+      stageDraft(0);
     } else if (event.key === 'End') {
       event.preventDefault();
-      draft = MAX;
+      stageDraft(MAX);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      if (draft === null) return;
-      commit(draft === 0 ? null : draft);
+      flushDraft();
     }
   }
 </script>
@@ -89,12 +109,12 @@
   aria-valuemax={MAX}
   aria-valuenow={current}
   aria-valuetext={valueText(formatRating(current, $localeStore))}
-  class="inline-flex items-center gap-0.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
+  class="relative inline-flex items-center gap-0.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
   onclick={onClick}
   onkeydown={onKeydown}
   onmousemove={(e) => (hover = valueFromEvent(e))}
   onmouseleave={() => (hover = null)}
-  onblur={() => (draft = null)}
+  onblur={flushDraft}
 >
   {#key popKey}
     {#each Array.from({ length: MAX }, (_, i) => i + 1) as n (n)}
@@ -123,7 +143,7 @@
   {/key}
   <span
     data-badge
-    class="ml-1.5 inline-block min-w-[5ch] text-xs tabular-nums text-(--color-text-muted)"
+    class="pointer-events-none absolute top-1/2 left-full ml-1.5 -translate-y-1/2 whitespace-nowrap text-xs tabular-nums text-(--color-text-muted)"
     aria-hidden="true">{shown > 0 ? formatRatingBadge(shown, $localeStore) : ''}</span
   >
 </div>
