@@ -55,13 +55,13 @@ class GoogleDriveColdBackupAuthRecoveryTest {
         tokenStore.persist(DriveTokenPair(accessToken = "stale", refreshToken = "r"))
     }
 
-    private fun source(): GoogleDriveStorageRemoteDataSource {
+    private fun source(refresher: (suspend () -> Result<String>)? = null): GoogleDriveStorageRemoteDataSource {
         val initializer =
             HttpRequestInitializer { request ->
                 tokenStore.accessToken()?.let { request.headers.setAuthorization("Bearer $it") }
             }
         val drive = Drive.Builder(transport, GsonFactory.getDefaultInstance(), initializer).setApplicationName("NEXO").build()
-        return GoogleDriveStorageRemoteDataSource(drive)
+        return GoogleDriveStorageRemoteDataSource(drive, tokenRefresher = refresher)
     }
 
     @Test
@@ -84,6 +84,25 @@ class GoogleDriveColdBackupAuthRecoveryTest {
             assertTrue(calls.isNotEmpty())
             assertTrue(calls.all { it.url.startsWith("https://www.googleapis.com/") })
             assertTrue(calls.all { it.authorization == "Bearer fresh" })
+            assertTrue(calls.any { it.url.contains("upload/drive/v3/files") })
+        }
+
+    @Test
+    fun upload_withExpiredToken_refreshesAfterFolderLookup401AndSucceedsOnFirstCall() =
+        runBlocking {
+            var refreshes = 0
+            val source =
+                source {
+                    refreshes++
+                    tokenStore.persist(DriveTokenPair(accessToken = "fresh", refreshToken = "r"))
+                    Result.success("fresh")
+                }
+
+            source.upload(DriveColdBackupService.coldBackupPath("user-1"), "{}".toByteArray())
+
+            assertEquals(1, refreshes)
+            assertEquals("Bearer stale", calls.first().authorization)
+            assertTrue(calls.drop(1).all { it.authorization == "Bearer fresh" })
             assertTrue(calls.any { it.url.contains("upload/drive/v3/files") })
         }
 }

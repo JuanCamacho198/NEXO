@@ -11,10 +11,9 @@ import com.nexo.data.sync.DriveWriteGuard
 import com.nexo.debug.DebugLog
 import com.nexo.domain.error.AppError
 import com.nexo.domain.error.ErrorCategory
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -37,10 +36,44 @@ import java.io.ByteArrayOutputStream
 class GoogleDriveStorageRemoteDataSource(
     private val driveService: Drive,
     private val component: String = COMPONENT,
+    private val tokenRefresher: (suspend () -> Result<String>)? = null,
 ) : StorageSyncRemoteDataSource {
     private val lookups = DriveFileLookup(driveService)
 
     override suspend fun upload(
+        path: String,
+        bytes: ByteArray,
+    ) = withAuthRetry { uploadOnce(path, bytes) }
+
+    override suspend fun readMarker(objectName: String): DriveVersionMarker? = withAuthRetry { readMarkerOnce(objectName) }
+
+    override suspend fun writeBinary(
+        objectName: String,
+        bytes: ByteArray,
+        marker: DriveVersionMarker,
+    ): String = withAuthRetry { writeBinaryOnce(objectName, bytes, marker) }
+
+    override suspend fun download(path: String): ByteArray = withAuthRetry { downloadOnce(path) }
+
+    override suspend fun list(prefix: String): List<String> = withAuthRetry { listOnce(prefix) }
+
+    /**
+     * Every Drive call, folder lookup included, gets one refresh-and-retry on a
+     * 401: an access token that expired while idle must not fail the first call.
+     */
+    private suspend fun <T> withAuthRetry(call: suspend () -> T): T {
+        try {
+            return call()
+        } catch (error: AppError) {
+            val refresher = tokenRefresher
+            if (error.category != ErrorCategory.AUTH || refresher == null) throw error
+            val refreshed = runCatching { refresher() }.getOrElse { Result.failure(it) }
+            if (refreshed.isFailure) throw error
+            return call()
+        }
+    }
+
+    private suspend fun uploadOnce(
         path: String,
         bytes: ByteArray,
     ) {
@@ -91,7 +124,7 @@ class GoogleDriveStorageRemoteDataSource(
      * object's Drive `appProperties`. Returns null when the file or marker is
      * absent; the guard treats that as version 0.
      */
-    override suspend fun readMarker(objectName: String): DriveVersionMarker? =
+    private suspend fun readMarkerOnce(objectName: String): DriveVersionMarker? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val folder = booksFolderIdOrNull() ?: return@runCatching null
@@ -106,7 +139,7 @@ class GoogleDriveStorageRemoteDataSource(
      * FR-08 guard port: write bytes + marker in one `files.update`/create so the
      * binary and its version marker move together.
      */
-    override suspend fun writeBinary(
+    private suspend fun writeBinaryOnce(
         objectName: String,
         bytes: ByteArray,
         marker: DriveVersionMarker,
@@ -144,7 +177,7 @@ class GoogleDriveStorageRemoteDataSource(
             }
         }
 
-    override suspend fun download(path: String): ByteArray =
+    private suspend fun downloadOnce(path: String): ByteArray =
         withContext(Dispatchers.IO) {
             runCatching {
                 val physicalName = path.substringAfterLast('/')
@@ -178,7 +211,7 @@ class GoogleDriveStorageRemoteDataSource(
             }
         }
 
-    override suspend fun list(prefix: String): List<String> {
+    private suspend fun listOnce(prefix: String): List<String> {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val folder = booksFolderIdOrNull() ?: return@runCatching emptyList()
@@ -243,23 +276,7 @@ class GoogleDriveStorageRemoteDataSource(
      * SAME folder instead of creating duplicate trees (DRIVE_DUP_FOLDERS,
      * desktop parity).
      */
-    private suspend fun ensureBooksFolder(): String {
-        booksFolderId?.let { return it }
-        booksFolderDeferred?.let { return it.await() }
-        return try {
-            coroutineScope {
-                val deferred = async { resolveBooksFolder() }
-                booksFolderDeferred = deferred
-                deferred.await()
-            }
-        } catch (failure: Throwable) {
-            // A failed lookup (e.g. 401 with a stale token) must not stay cached:
-            // otherwise every later call rethrows it without touching the network,
-            // even after the token was refreshed or Drive re-authorized.
-            booksFolderDeferred = null
-            throw failure
-        }
-    }
+    private suspend fun ensureBooksFolder(): String = booksFolderLock.withLock { booksFolderId ?: resolveBooksFolder() }
 
     /**
      * Adopt-or-rename the book folder (WU6). Canonical `books` is adopted when
@@ -465,12 +482,11 @@ class GoogleDriveStorageRemoteDataSource(
          * `Nexo/books` trees on first run.
          */
         private var booksFolderId: String? = null
-        private var booksFolderDeferred: Deferred<String>? = null
+        private val booksFolderLock = Mutex()
 
         /** Reset the module-level folder cache (used by tests between cases). */
         fun __resetGDriveFolderCache() {
             booksFolderId = null
-            booksFolderDeferred = null
         }
     }
 }
