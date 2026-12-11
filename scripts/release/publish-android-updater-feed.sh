@@ -73,10 +73,8 @@ for legacy in "${LEGACY[@]}"; do
   echo "Pointed ${legacy}/latest-android.json at ${VERSION}"
 done
 
-# Read it back the way an installed build does: a plain GET of the stable URL.
-served="$(curl -fsSL "https://github.com/${REPO}/releases/download/${STABLE_TAG}/latest-android.json" | jq -r '.version')"
-if [ "${served}" != "${VERSION}" ]; then
-  echo "::error::${STABLE_TAG}/latest-android.json serves ${served}, expected ${VERSION}" >&2
-  exit 1
-fi
+# Read it back: the API copy is authoritative and uncached, the public URL is
+# retried because the CDN lags behind a --clobber upload (see the helper).
+bash "$(dirname "$0")/verify-published-asset.sh" \
+  "${STABLE_TAG}" latest-android.json '.version' "${VERSION}"
 echo "Verified: ${STABLE_TAG} serves Android ${VERSION}"
