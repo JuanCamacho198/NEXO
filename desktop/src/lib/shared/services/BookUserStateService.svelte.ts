@@ -37,6 +37,7 @@ export interface UserStateDeps {
 export class BookUserStateService {
   states = $state<Record<string, BookUserState>>({});
   collections = $state<CollectionDto[]>([]);
+  membershipIds = $state<Record<string, number[]> | null>(null);
 
   constructor(
     private readonly deps: UserStateDeps = {
@@ -109,6 +110,22 @@ export class BookUserStateService {
     return this.collections;
   }
 
+  async refreshMemberships(): Promise<void> {
+    const rows =
+      (await invoke<{ collectionRemoteId: string; bookId: string }[]>(
+        'listCollectionMemberships',
+      )) ?? [];
+    const idByRemote = new Map(
+      this.collections.filter((c) => c.remoteId).map((c) => [c.remoteId as string, c.id]),
+    );
+    const next: Record<string, number[]> = {};
+    for (const row of rows) {
+      const id = idByRemote.get(row.collectionRemoteId);
+      if (id !== undefined) (next[row.bookId] ??= []).push(id);
+    }
+    this.membershipIds = next;
+  }
+
   private async enqueueCollection(
     collection: CollectionDto,
     updatedAt: string,
@@ -169,6 +186,14 @@ export class BookUserStateService {
     const updatedAt = this.deps.now();
     const payload = { bookId, collectionId, updatedAt };
     await invoke(present ? 'addBookToCollection' : 'removeBookFromCollection', { payload });
+    if (this.membershipIds) {
+      const current = this.membershipIds[bookId] ?? [];
+      const without = current.filter((id) => id !== collectionId);
+      this.membershipIds = {
+        ...this.membershipIds,
+        [bookId]: present ? [...without, collectionId] : without,
+      };
+    }
     if (collectionId === FAVORITES_COLLECTION_ID) {
       await this.enqueueBookField(bookId, 'favorite', present, updatedAt);
       return;
@@ -188,6 +213,7 @@ export class BookUserStateService {
   /** Re-reads everything cached after a pull changed local rows. */
   async refreshAll(): Promise<void> {
     await this.refreshCollections();
+    await this.refreshMemberships();
     await Promise.all(Object.keys(this.states).map((id) => this.loadState(id)));
   }
 }

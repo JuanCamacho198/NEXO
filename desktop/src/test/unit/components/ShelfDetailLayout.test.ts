@@ -6,6 +6,7 @@ const userState = vi.hoisted(() => ({
   collections: [] as Array<{ id: number; name: string; isSystem: boolean }>,
   loadState: vi.fn(async () => null),
   refreshCollections: vi.fn(async () => []),
+  refreshMemberships: vi.fn(async () => {}),
   addBookToCollection: vi.fn(async () => {}),
   removeBookFromCollection: vi.fn(async () => {}),
   createCollection: vi.fn(async (name: string) => ({ id: 99, name, isSystem: false })),

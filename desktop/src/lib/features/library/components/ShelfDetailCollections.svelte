@@ -19,7 +19,12 @@
     memberIds = [...initialIds];
     picking = false;
     newName = '';
-    void bookUserState.refreshCollections();
+    void bookUserState.refreshCollections().then(() => bookUserState.refreshMemberships());
+  });
+
+  $effect(() => {
+    const synced = bookUserState.membershipIds?.[bookId];
+    if (bookUserState.membershipIds) memberIds = [...(synced ?? [])];
   });
 
   const userCollections = $derived(bookUserState.collections.filter((c) => !c.isSystem));

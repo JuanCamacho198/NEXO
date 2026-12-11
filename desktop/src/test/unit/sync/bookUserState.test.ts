@@ -408,3 +408,50 @@ describe('compositeKeysetAfterFilter', () => {
     expect(filter.startsWith(`updated_at.gt."${T}"`)).toBe(true);
   });
 });
+
+describe('remote collection with membership in one pull', () => {
+  it('shows the membership for a collection created on another device', async () => {
+    const localCollections: CollectionDto[] = [favorites];
+    const members: { collectionRemoteId: string; bookId: string; updatedAt: string }[] = [];
+    invokeMock.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+      if (cmd === 'applyRemoteCollections') {
+        const { collections, memberships } = args as {
+          collections: { remoteId: string; name: string }[];
+          memberships: { collectionRemoteId: string; bookId: string; updatedAt: string }[];
+        };
+        for (const c of collections)
+          localCollections.push({ ...userCollection, id: 9, name: c.name, remoteId: c.remoteId });
+        for (const m of memberships)
+          if (localCollections.some((c) => c.remoteId === m.collectionRemoteId)) members.push(m);
+        return undefined;
+      }
+      if (cmd === 'listCollections') return localCollections;
+      if (cmd === 'listCollectionMemberships') return members;
+      return undefined;
+    });
+    const sync = {
+      fetchChangesSince: vi.fn().mockResolvedValue({
+        syncedUntil: T,
+        books: [],
+        bookMetadata: [],
+        collections: [
+          {
+            remoteId: UUID,
+            name: 'Prueba sync',
+            color: null,
+            createdAt: T,
+            updatedAt: T,
+            deletedAt: null,
+          },
+        ],
+        memberships: [{ collectionRemoteId: UUID, bookId: 'b1', updatedAt: T, deletedAt: null }],
+      }),
+    };
+    const storage = { getItem: () => null, setItem: vi.fn() };
+
+    await pullUserState('u1', sync, storage);
+
+    expect(bookUserState.collections.map((c) => c.name)).toContain('Prueba sync');
+    expect(bookUserState.membershipIds?.['b1']).toEqual([9]);
+  });
+});
