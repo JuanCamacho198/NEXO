@@ -131,6 +131,17 @@ internal fun resolveStartDestination(
         else -> NexoDestination.Home.route
     }
 
+/**
+ * The goal answer the host acts on: the resolved one, else the local cache only
+ * when it confirms a goal. An empty cache is not evidence of "no goal" (a second
+ * device, a fresh install), so it stays unresolved and the host keeps its spinner
+ * instead of showing the goal step until the remote answers.
+ */
+internal fun effectiveHasDailyGoal(
+    resolved: Boolean?,
+    localHasGoal: Boolean?,
+): Boolean? = resolved ?: localHasGoal.takeIf { it == true }
+
 @Composable
 fun NexoNavHost(
     installDeepLinkController: InstallDeepLinkController,
@@ -409,10 +420,11 @@ fun NexoNavHost(
         remember(dailyGoalVersion, activeUserId) {
             activeUserId?.let { OnboardingGate.hasDailyGoal(readingGoalPreferences) }
         }
-    val effectiveHasDailyGoal = hasDailyGoal ?: localHasDailyGoal
-
     val startDestination =
-        resolveStartDestination(isAuthenticated = isAuthenticated, hasDailyGoal = effectiveHasDailyGoal)
+        resolveStartDestination(
+            isAuthenticated = isAuthenticated,
+            hasDailyGoal = effectiveHasDailyGoal(hasDailyGoal, localHasDailyGoal),
+        )
 
     // ── Password-reset deep link (nextpage://auth/reset-password) ──────
     // Cold-start resolution: if the app was opened from a reset-password
