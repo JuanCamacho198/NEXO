@@ -758,6 +758,16 @@
     <string name="tour_library_v1_1_body">Tap \"Import book\" to add your EPUB or PDF files, or try a free book.</string>
     <string name="tour_library_v1_2_title">Find free books</string>
     <string name="tour_library_v1_2_body">Search thousands of public-domain classics and add them to your library.</string>
+    <string name="tour_reader_v1_1_title">Show the controls</string>
+    <string name="tour_reader_v1_1_body">Tap the middle of the page to show or hide the toolbar.</string>
+    <string name="tour_reader_v1_2_title">Make it yours</string>
+    <string name="tour_reader_v1_2_body">Text size, theme, margins and font.</string>
+    <string name="tour_reader_v1_3_title">Highlight, define or translate</string>
+    <string name="tour_reader_v1_3_body">Press and hold text to highlight it, look it up or translate it.</string>
+    <string name="tour_reader_v1_4_title">Keep your place</string>
+    <string name="tour_reader_v1_4_body">Add a bookmark to come back here anytime.</string>
+    <string name="tour_tip_first_highlight_v1_1_title">Your first highlight</string>
+    <string name="tour_tip_first_highlight_v1_1_body">Find it in Highlights with your notes. Tap it to change the color or add a note.</string>
     <string name="tour_sample_book_cta">Try a free book</string>
     <string name="tour_sample_book_offline">You need a connection to download the sample book.</string>
     <string name="tour_sample_book_failed">Couldn\'t open the sample book. Try again later.</string>

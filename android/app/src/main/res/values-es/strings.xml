@@ -759,6 +759,16 @@
     <string name="tour_library_v1_1_body">Toca «Importar libro» para añadir tus EPUB o PDF, o prueba con un libro gratis.</string>
     <string name="tour_library_v1_2_title">Encuentra libros gratis</string>
     <string name="tour_library_v1_2_body">Busca entre miles de clásicos de dominio público y añádelos a tu biblioteca.</string>
+    <string name="tour_reader_v1_1_title">Muestra los controles</string>
+    <string name="tour_reader_v1_1_body">Toca el centro de la página para mostrar u ocultar la barra.</string>
+    <string name="tour_reader_v1_2_title">Ajusta la lectura</string>
+    <string name="tour_reader_v1_2_body">Tamaño de letra, tema, márgenes y tipo de letra.</string>
+    <string name="tour_reader_v1_3_title">Subraya, define o traduce</string>
+    <string name="tour_reader_v1_3_body">Mantén pulsado el texto para subrayarlo, ver su definición o traducirlo.</string>
+    <string name="tour_reader_v1_4_title">Guarda tu página</string>
+    <string name="tour_reader_v1_4_body">Añade un marcador para volver aquí cuando quieras.</string>
+    <string name="tour_tip_first_highlight_v1_1_title">Tu primer subrayado</string>
+    <string name="tour_tip_first_highlight_v1_1_body">Lo encontrarás en Subrayados junto con tus notas. Tócalo para cambiar el color o añadir una nota.</string>
     <string name="tour_sample_book_cta">Probar con un libro gratis</string>
     <string name="tour_sample_book_offline">Necesitas conexión para descargar el libro de muestra.</string>
     <string name="tour_sample_book_failed">No se pudo abrir el libro de muestra. Inténtalo más tarde.</string>

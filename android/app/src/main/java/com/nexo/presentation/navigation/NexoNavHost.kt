@@ -15,6 +15,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +90,8 @@ import com.nexo.presentation.notification.UpdatePromptRequests
 import com.nexo.presentation.screen.StatisticsScreen
 import com.nexo.presentation.screen.settings.UpdateDialogHost
 import com.nexo.presentation.tour.LibraryTourHost
+import com.nexo.presentation.tour.LocalReaderTourEnvironment
+import com.nexo.presentation.tour.ReaderTourEnvironment
 import com.nexo.presentation.tour.SampleBookDownloadOverlay
 import com.nexo.presentation.tour.SampleBookLauncher
 import com.nexo.presentation.tour.rememberSampleBookOpener
@@ -456,303 +459,309 @@ fun NexoNavHost(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (isCheckingSession || startDestination == null) {
-            // Fallback while the session is being restored, and while the
-            // active account is still unknown (see `startDestination` above).
-            // The native splash screen (MainActivity) normally covers the first
-            // window via setKeepOnScreenCondition; this centered spinner guards
-            // against any gap after the splash dismisses before navigation
-            // settles and before the account id lands.
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        } else {
-            Scaffold(
-                snackbarHost = {
-                    SnackbarHost(hostState = snackbarHostState) { data ->
-                        NexoSnackbar(
-                            snackbarData = data,
-                            dismissContentDescription = stringResource(com.nexo.R.string.action_dismiss_snackbar),
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (isAuthenticated) {
-                        val currentBackStack = navController.currentBackStackEntryAsState().value
-                        val currentRoute = currentBackStack?.destination?.route
-                        if (currentRoute != null && currentRoute in bottomNavRoutes) {
-                            val bottomNavItems =
-                                bottomNavDestinations.map { dest ->
-                                    BottomNavItem(dest.route, dest.labelRes, checkNotNull(dest.icon), dest.selectedIcon ?: checkNotNull(dest.icon))
-                                }
-                            NexoBottomNavBar(
-                                destinations = bottomNavItems,
-                                currentRoute = currentRoute,
-                                onTabSelected = { route ->
-                                    navController.navigateToBottomTab(
-                                        route = route,
-                                        homeRoute = NexoDestination.Home.route,
-                                    )
-                                },
-                                tabModifier = { route ->
-                                    if (route == NexoDestination.Discover.route) Modifier.tourTarget(TourTargetIds.DISCOVER_TAB) else Modifier
-                                },
+    val readerTourEnvironment =
+        remember(tourRepository, activeUserId, toursEnabled, isAuthenticated) {
+            tourRepository?.let { ReaderTourEnvironment(it, activeUserId, toursEnabled && isAuthenticated) }
+        }
+    CompositionLocalProvider(LocalReaderTourEnvironment provides readerTourEnvironment) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (isCheckingSession || startDestination == null) {
+                // Fallback while the session is being restored, and while the
+                // active account is still unknown (see `startDestination` above).
+                // The native splash screen (MainActivity) normally covers the first
+                // window via setKeepOnScreenCondition; this centered spinner guards
+                // against any gap after the splash dismisses before navigation
+                // settles and before the account id lands.
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                Scaffold(
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            NexoSnackbar(
+                                snackbarData = data,
+                                dismissContentDescription = stringResource(com.nexo.R.string.action_dismiss_snackbar),
                             )
                         }
-                    }
-                },
-            ) { innerPadding ->
-                Box(modifier = Modifier.fillMaxSize()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = startDestination,
-                    ) {
-                        authGraph(
+                    },
+                    bottomBar = {
+                        if (isAuthenticated) {
+                            val currentBackStack = navController.currentBackStackEntryAsState().value
+                            val currentRoute = currentBackStack?.destination?.route
+                            if (currentRoute != null && currentRoute in bottomNavRoutes) {
+                                val bottomNavItems =
+                                    bottomNavDestinations.map { dest ->
+                                        BottomNavItem(dest.route, dest.labelRes, checkNotNull(dest.icon), dest.selectedIcon ?: checkNotNull(dest.icon))
+                                    }
+                                NexoBottomNavBar(
+                                    destinations = bottomNavItems,
+                                    currentRoute = currentRoute,
+                                    onTabSelected = { route ->
+                                        navController.navigateToBottomTab(
+                                            route = route,
+                                            homeRoute = NexoDestination.Home.route,
+                                        )
+                                    },
+                                    tabModifier = { route ->
+                                        if (route == NexoDestination.Discover.route) Modifier.tourTarget(TourTargetIds.DISCOVER_TAB) else Modifier
+                                    },
+                                )
+                            }
+                        }
+                    },
+                ) { innerPadding ->
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        NavHost(
                             navController = navController,
-                            authViewModel = authViewModel,
-                            readingGoalRepository = readingGoalRepository,
-                        )
+                            startDestination = startDestination,
+                        ) {
+                            authGraph(
+                                navController = navController,
+                                authViewModel = authViewModel,
+                                readingGoalRepository = readingGoalRepository,
+                            )
 
-                        onboardingGraph(
-                            navController = navController,
-                            readingGoalPreferences = readingGoalPreferences,
-                            readingGoalRepository = readingGoalRepository,
-                            activeUserProvider = activeUserProvider,
-                            onOnboardingCompleted = { dailyGoalVersion++ },
-                        )
+                            onboardingGraph(
+                                navController = navController,
+                                readingGoalPreferences = readingGoalPreferences,
+                                readingGoalRepository = readingGoalRepository,
+                                activeUserProvider = activeUserProvider,
+                                onOnboardingCompleted = { dailyGoalVersion++ },
+                            )
 
-                        homeGraph(
-                            navController = navController,
-                            homeViewModel = homeViewModel,
-                            libraryViewModel = libraryViewModel,
-                            activeUser = activeUserProvider,
-                            notificationHistory = notificationRepository,
-                            contentPadding = innerPadding,
-                            onOpenSampleBook = sampleBookOpener.open,
-                            onSelectBook = { id, path, format ->
-                                selectedBookId = id
-                                selectedBookFilePath = path
-                                selectedBookFormat = format
-                            },
-                            onOpenNotification = { notification ->
-                                resolveNotificationTarget(notification)?.let { destination ->
-                                    when (destination) {
-                                        is ResolvedNotificationTarget.Book -> {
-                                            scope.launch {
-                                                val book = libraryRepository.getBookById(destination.bookId, activeUserProvider.requireUserId())
-                                                if (book != null) {
-                                                    selectedBookId = book.id
-                                                    selectedBookFilePath = book.filePath
-                                                    selectedBookFormat = book.format
-                                                    navController.navigate("book_detail/${book.id}") {
-                                                        launchSingleTop = true
+                            homeGraph(
+                                navController = navController,
+                                homeViewModel = homeViewModel,
+                                libraryViewModel = libraryViewModel,
+                                activeUser = activeUserProvider,
+                                notificationHistory = notificationRepository,
+                                contentPadding = innerPadding,
+                                onOpenSampleBook = sampleBookOpener.open,
+                                onSelectBook = { id, path, format ->
+                                    selectedBookId = id
+                                    selectedBookFilePath = path
+                                    selectedBookFormat = format
+                                },
+                                onOpenNotification = { notification ->
+                                    resolveNotificationTarget(notification)?.let { destination ->
+                                        when (destination) {
+                                            is ResolvedNotificationTarget.Book -> {
+                                                scope.launch {
+                                                    val book = libraryRepository.getBookById(destination.bookId, activeUserProvider.requireUserId())
+                                                    if (book != null) {
+                                                        selectedBookId = book.id
+                                                        selectedBookFilePath = book.filePath
+                                                        selectedBookFormat = book.format
+                                                        navController.navigate("book_detail/${book.id}") {
+                                                            launchSingleTop = true
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
-                                        is ResolvedNotificationTarget.Route -> {
-                                            destination.settingsInitialRoute?.let { settingsInitialRoute = it }
-                                            navController.navigate(destination.rootRoute.route) {
-                                                launchSingleTop = true
+                                            is ResolvedNotificationTarget.Route -> {
+                                                destination.settingsInitialRoute?.let { settingsInitialRoute = it }
+                                                navController.navigate(destination.rootRoute.route) {
+                                                    launchSingleTop = true
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            },
-                            onSettingsInitialRoute = { route -> settingsInitialRoute = route },
-                            onOpenStreak = { showStreakSheet = true },
-                        )
-
-                        bookDetailGraph(
-                            navController = navController,
-                            libraryRepository = libraryRepository,
-                            collectionRepository = collectionRepository,
-                            activeUserProvider = activeUserProvider,
-                            coverStorage = coverStorage,
-                            readerViewModel = readerViewModel,
-                            contentPadding = innerPadding,
-                            onSelectBook = { id, path, format ->
-                                selectedBookId = id
-                                selectedBookFilePath = path
-                                selectedBookFormat = format
-                            },
-                        )
-
-                        discoverGraph(
-                            navController = navController,
-                            contentPadding = innerPadding,
-                            discoverViewModel = discoverViewModel,
-                            catalogProvider = catalogProvider,
-                            topBarIdentity = topBarIdentity,
-                            downloadAndImportBookUseCase = downloadAndImportBookUseCase,
-                        )
-
-                        libraryGraph(
-                            navController = navController,
-                            libraryViewModel = libraryViewModel,
-                            activeUser = activeUserProvider,
-                            driveAuthHelper = driveAuthHelper,
-                            topBarIdentity = topBarIdentity,
-                            contentPadding = innerPadding,
-                            onSelectBook = { id, path, format ->
-                                selectedBookId = id
-                                selectedBookFilePath = path
-                                selectedBookFormat = format
-                            },
-                            onSettingsInitialRoute = { route -> settingsInitialRoute = route },
-                        )
-
-                        readerGraph(
-                            navController = navController,
-                            readerViewModel = readerViewModel,
-                            selectedBookId = selectedBookId,
-                            selectedBookFilePath = selectedBookFilePath,
-                            selectedBookFormat = selectedBookFormat,
-                            contentPadding = innerPadding,
-                            connectivityObserver = connectivityObserver,
-                        )
-
-                        composable(
-                            route = NexoDestination.Highlights.route,
-                            enterTransition = { fadeIn() },
-                            exitTransition = { fadeOut() },
-                            popEnterTransition = { fadeIn() },
-                            popExitTransition = { fadeOut() },
-                        ) {
-                            HighlightsScreen(
-                                contentPadding = innerPadding,
-                                viewModel = highlightsViewModel,
-                                identity = topBarIdentity,
+                                },
+                                onSettingsInitialRoute = { route -> settingsInitialRoute = route },
+                                onOpenStreak = { showStreakSheet = true },
                             )
-                        }
 
-                        composable(
-                            route = NexoDestination.Statistics.route,
-                            enterTransition = { fadeIn() },
-                            exitTransition = { fadeOut() },
-                            popEnterTransition = { fadeIn() },
-                            popExitTransition = { fadeOut() },
-                        ) {
-                            StatisticsScreen(
+                            bookDetailGraph(
+                                navController = navController,
+                                libraryRepository = libraryRepository,
+                                collectionRepository = collectionRepository,
+                                activeUserProvider = activeUserProvider,
+                                coverStorage = coverStorage,
+                                readerViewModel = readerViewModel,
                                 contentPadding = innerPadding,
-                                viewModel = statisticsViewModel,
-                                authSession = authState.currentSession,
-                                onOpenAccount = {
-                                    settingsInitialRoute = NexoDestination.SettingsAccount.route
-                                    navController.navigateToSettingsTab(homeRoute = NexoDestination.Home.route)
+                                onSelectBook = { id, path, format ->
+                                    selectedBookId = id
+                                    selectedBookFilePath = path
+                                    selectedBookFormat = format
                                 },
                             )
+
+                            discoverGraph(
+                                navController = navController,
+                                contentPadding = innerPadding,
+                                discoverViewModel = discoverViewModel,
+                                catalogProvider = catalogProvider,
+                                topBarIdentity = topBarIdentity,
+                                downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+                            )
+
+                            libraryGraph(
+                                navController = navController,
+                                libraryViewModel = libraryViewModel,
+                                activeUser = activeUserProvider,
+                                driveAuthHelper = driveAuthHelper,
+                                topBarIdentity = topBarIdentity,
+                                contentPadding = innerPadding,
+                                onSelectBook = { id, path, format ->
+                                    selectedBookId = id
+                                    selectedBookFilePath = path
+                                    selectedBookFormat = format
+                                },
+                                onSettingsInitialRoute = { route -> settingsInitialRoute = route },
+                            )
+
+                            readerGraph(
+                                navController = navController,
+                                readerViewModel = readerViewModel,
+                                selectedBookId = selectedBookId,
+                                selectedBookFilePath = selectedBookFilePath,
+                                selectedBookFormat = selectedBookFormat,
+                                contentPadding = innerPadding,
+                                connectivityObserver = connectivityObserver,
+                            )
+
+                            composable(
+                                route = NexoDestination.Highlights.route,
+                                enterTransition = { fadeIn() },
+                                exitTransition = { fadeOut() },
+                                popEnterTransition = { fadeIn() },
+                                popExitTransition = { fadeOut() },
+                            ) {
+                                HighlightsScreen(
+                                    contentPadding = innerPadding,
+                                    viewModel = highlightsViewModel,
+                                    identity = topBarIdentity,
+                                )
+                            }
+
+                            composable(
+                                route = NexoDestination.Statistics.route,
+                                enterTransition = { fadeIn() },
+                                exitTransition = { fadeOut() },
+                                popEnterTransition = { fadeIn() },
+                                popExitTransition = { fadeOut() },
+                            ) {
+                                StatisticsScreen(
+                                    contentPadding = innerPadding,
+                                    viewModel = statisticsViewModel,
+                                    authSession = authState.currentSession,
+                                    onOpenAccount = {
+                                        settingsInitialRoute = NexoDestination.SettingsAccount.route
+                                        navController.navigateToSettingsTab(homeRoute = NexoDestination.Home.route)
+                                    },
+                                )
+                            }
+
+                            settingsGraph(
+                                navController = navController,
+                                readerPreferences = readerPreferences,
+                                readingGoalPreferences = readingGoalPreferences,
+                                readingGoalRepository = readingGoalRepository,
+                                notificationPreferencesStore = notificationPreferencesStore,
+                                storageRepository = storageRepository,
+                                driveColdBackupService = driveColdBackupService,
+                                cacheRepository = cacheRepository,
+                                libraryRepository = libraryRepository,
+                                activeUserProvider = activeUserProvider,
+                                translationPreferences = translationPreferences,
+                                translationHistoryRepository = translationHistoryRepository,
+                                definitionHistoryRepository = definitionHistoryRepository,
+                                definitionPreferences = definitionPreferences,
+                                addonRegistry = addonRegistry,
+                                authViewModel = authViewModel,
+                                statisticsViewModel = statisticsViewModel,
+                                dictionaryRepository = dictionaryRepository,
+                                driveAuthHelper = driveAuthHelper,
+                                currentSession = authState.currentSession,
+                                settingsInitialRoute = { settingsInitialRoute },
+                                onSettingsInitialRouteConsumed = { settingsInitialRoute = null },
+                                appThemeMode = appThemeMode,
+                                onAppThemeModeChanged = onAppThemeModeChanged,
+                                contentPadding = innerPadding,
+                                updateViewModel = updateViewModel,
+                            )
                         }
 
-                        settingsGraph(
-                            navController = navController,
-                            readerPreferences = readerPreferences,
-                            readingGoalPreferences = readingGoalPreferences,
-                            readingGoalRepository = readingGoalRepository,
-                            notificationPreferencesStore = notificationPreferencesStore,
-                            storageRepository = storageRepository,
-                            driveColdBackupService = driveColdBackupService,
-                            cacheRepository = cacheRepository,
-                            libraryRepository = libraryRepository,
-                            activeUserProvider = activeUserProvider,
-                            translationPreferences = translationPreferences,
-                            translationHistoryRepository = translationHistoryRepository,
-                            definitionHistoryRepository = definitionHistoryRepository,
-                            definitionPreferences = definitionPreferences,
-                            addonRegistry = addonRegistry,
+                        ImportOverlayHost(libraryViewModel = libraryViewModel)
+                    }
+
+                    // Losing the session (sign-out, or an account removed while the app
+                    // runs) sends the user to the login from HERE, once the session is
+                    // actually null. Callers must not navigate themselves: signOut()
+                    // first stops sync (up to 5s) and only then clears the session, so
+                    // a caller that navigated straight away landed on the login while
+                    // the old session was still set. The login's "already signed in"
+                    // effect then bounced back to Home, and the session cleared under
+                    // it, stranding the user on an empty Home with no bottom bar.
+                    // Changing NavHost's startDestination does not move an existing
+                    // back stack, so the transition needs this explicit navigation.
+                    var wasAuthenticated by remember { mutableStateOf(isAuthenticated) }
+                    LaunchedEffect(isAuthenticated) {
+                        if (wasAuthenticated && !isAuthenticated) {
+                            navController.navigate(NexoDestination.Auth.route) {
+                                popUpTo(0) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                        wasAuthenticated = isAuthenticated
+                    }
+
+                    // DrivePromptHost handles its own dialog; no host-level dialog needed
+
+                    // ── Debug FAB ──────────────────────────────────────────────────
+                    // FR-AD1: the persisted DebugPrefs toggle is the SOLE authority.
+                    // The previous local-user-only conjunct was removed.
+                    val showDebugFab = DebugPrefs.isEnabled(context)
+
+                    if (showDebugFab) {
+                        FloatingActionButton(
+                            onClick = { showDebugSheet = true },
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(16.dp),
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        ) {
+                            Icon(
+                                imageVector = NexoIcons.BugReport,
+                                contentDescription = "Debug",
+                            )
+                        }
+                    }
+
+                    // ── Debug Panel Sheet ──────────────────────────────────────────
+                    if (showDebugSheet) {
+                        // SDD reader-uiState-cleanup S6: panel takes the session slice, not the VM.
+                        val readerSessionUiState by readerViewModel.sessionUiState.collectAsStateWithLifecycle()
+                        DebugPanel(
+                            viewModel = debugViewModel,
                             authViewModel = authViewModel,
-                            statisticsViewModel = statisticsViewModel,
-                            dictionaryRepository = dictionaryRepository,
-                            driveAuthHelper = driveAuthHelper,
-                            currentSession = authState.currentSession,
-                            settingsInitialRoute = { settingsInitialRoute },
-                            onSettingsInitialRouteConsumed = { settingsInitialRoute = null },
-                            appThemeMode = appThemeMode,
-                            onAppThemeModeChanged = onAppThemeModeChanged,
-                            contentPadding = innerPadding,
-                            updateViewModel = updateViewModel,
-                        )
-                    }
-
-                    ImportOverlayHost(libraryViewModel = libraryViewModel)
-                }
-
-                // Losing the session (sign-out, or an account removed while the app
-                // runs) sends the user to the login from HERE, once the session is
-                // actually null. Callers must not navigate themselves: signOut()
-                // first stops sync (up to 5s) and only then clears the session, so
-                // a caller that navigated straight away landed on the login while
-                // the old session was still set. The login's "already signed in"
-                // effect then bounced back to Home, and the session cleared under
-                // it, stranding the user on an empty Home with no bottom bar.
-                // Changing NavHost's startDestination does not move an existing
-                // back stack, so the transition needs this explicit navigation.
-                var wasAuthenticated by remember { mutableStateOf(isAuthenticated) }
-                LaunchedEffect(isAuthenticated) {
-                    if (wasAuthenticated && !isAuthenticated) {
-                        navController.navigate(NexoDestination.Auth.route) {
-                            popUpTo(0) { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    }
-                    wasAuthenticated = isAuthenticated
-                }
-
-                // DrivePromptHost handles its own dialog; no host-level dialog needed
-
-                // ── Debug FAB ──────────────────────────────────────────────────
-                // FR-AD1: the persisted DebugPrefs toggle is the SOLE authority.
-                // The previous local-user-only conjunct was removed.
-                val showDebugFab = DebugPrefs.isEnabled(context)
-
-                if (showDebugFab) {
-                    FloatingActionButton(
-                        onClick = { showDebugSheet = true },
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(16.dp),
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    ) {
-                        Icon(
-                            imageVector = NexoIcons.BugReport,
-                            contentDescription = "Debug",
+                            session = readerSessionUiState,
+                            syncService = syncService,
+                            onDismiss = { showDebugSheet = false },
                         )
                     }
                 }
-
-                // ── Debug Panel Sheet ──────────────────────────────────────────
-                if (showDebugSheet) {
-                    // SDD reader-uiState-cleanup S6: panel takes the session slice, not the VM.
-                    val readerSessionUiState by readerViewModel.sessionUiState.collectAsStateWithLifecycle()
-                    DebugPanel(
-                        viewModel = debugViewModel,
-                        authViewModel = authViewModel,
-                        session = readerSessionUiState,
-                        syncService = syncService,
-                        onDismiss = { showDebugSheet = false },
+                SampleBookDownloadOverlay(sampleBookOpener)
+                val tourTargets = LocalTourTargets.current
+                if (tourRepository != null && tourTargets != null) {
+                    val tourRoute =
+                        navController
+                            .currentBackStackEntryAsState()
+                            .value
+                            ?.destination
+                            ?.route
+                    LibraryTourHost(
+                        enabled = toursEnabled && isAuthenticated && tourRoute == NexoDestination.Library.route,
+                        userId = activeUserId,
+                        repository = tourRepository,
+                        targets = tourTargets,
+                        sampleBooks = sampleBookLauncher,
+                        onOpenBook = openBookInReader,
                     )
                 }
-            }
-            SampleBookDownloadOverlay(sampleBookOpener)
-            val tourTargets = LocalTourTargets.current
-            if (tourRepository != null && tourTargets != null) {
-                val tourRoute =
-                    navController
-                        .currentBackStackEntryAsState()
-                        .value
-                        ?.destination
-                        ?.route
-                LibraryTourHost(
-                    enabled = toursEnabled && isAuthenticated && tourRoute == NexoDestination.Library.route,
-                    userId = activeUserId,
-                    repository = tourRepository,
-                    targets = tourTargets,
-                    sampleBooks = sampleBookLauncher,
-                    onOpenBook = openBookInReader,
-                )
             }
         }
     }

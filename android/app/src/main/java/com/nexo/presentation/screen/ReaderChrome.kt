@@ -45,6 +45,8 @@ import com.nexo.debug.DebugPrefs
 import com.nexo.presentation.viewmodel.reader.BookChapter
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.tour.TourTargetIds
+import com.nexo.ui.tour.tourTarget
 
 // ── Reader Design Colors ──────────────────────────────────────────
 private val READER_BG = Color(0xFF0D1322)
@@ -224,6 +226,7 @@ fun ReaderHeader(
                 icon = NexoIcons.ReaderAppearance,
                 contentDescription = stringResource(R.string.reader_appearance_title),
                 onClick = onToggleSplitSettings,
+                modifier = Modifier.tourTarget(TourTargetIds.READER_APPEARANCE),
             )
 
             // Index / TOC — hidden for books with no chapter list
@@ -239,6 +242,7 @@ fun ReaderHeader(
                 icon = NexoIcons.ReaderHighlighter,
                 contentDescription = stringResource(R.string.reader_highlights_button),
                 onClick = onToggleHighlights,
+                modifier = Modifier.tourTarget(TourTargetIds.READER_HIGHLIGHTS),
             )
 
             // Bookmarks: opens the bookmarks sheet. Filled in the ribbon's
@@ -247,6 +251,7 @@ fun ReaderHeader(
                 icon = NexoIcons.ReaderBookmark,
                 contentDescription = stringResource(R.string.reader_bookmarks_title),
                 onClick = onOpenBookmarks,
+                modifier = Modifier.tourTarget(TourTargetIds.READER_BOOKMARK),
                 animatedIcon = {
                     AnimatedContent(
                         targetState = isPageBookmarked,

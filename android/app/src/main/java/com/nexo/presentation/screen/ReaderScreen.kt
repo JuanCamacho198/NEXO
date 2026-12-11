@@ -8,10 +8,15 @@ import android.content.pm.ActivityInfo
 import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -50,6 +55,8 @@ import com.nexo.presentation.screen.reader.ReadingSpot
 import com.nexo.presentation.screen.reader.chapterLabel
 import com.nexo.presentation.screen.reader.readerSnackbarMessage
 import com.nexo.presentation.screen.reader.rememberReaderSelectionCallbacks
+import com.nexo.presentation.tour.LocalReaderTourEnvironment
+import com.nexo.presentation.tour.ReaderTourHost
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import com.nexo.presentation.viewmodel.reader.ReaderEngine
 import com.nexo.presentation.viewmodel.reader.ReaderSelectionState
@@ -58,6 +65,9 @@ import com.nexo.presentation.viewmodel.reader.readerEngine
 import com.nexo.ui.components.molecules.ReadingProgressBar
 import com.nexo.ui.components.molecules.reader.ReaderNoticeHost
 import com.nexo.ui.components.molecules.reader.ReaderNoticeVisuals
+import com.nexo.ui.tour.LocalTourTargets
+import com.nexo.ui.tour.TourTargetIds
+import com.nexo.ui.tour.tourTarget
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
@@ -151,7 +161,21 @@ fun ReaderScreen(
 
     val chapterFormat = stringResource(R.string.reader_chapter_short_label)
 
-    val selectionCallbacks = rememberReaderSelectionCallbacks(viewModel, context, annotationUiState)
+    val baseSelectionCallbacks = rememberReaderSelectionCallbacks(viewModel, context, annotationUiState)
+    var highlightSaved by remember(selectedBookId) { mutableStateOf(false) }
+    val selectionCallbacks =
+        remember(baseSelectionCallbacks) {
+            baseSelectionCallbacks.copy(
+                onColorSelected = {
+                    highlightSaved = true
+                    baseSelectionCallbacks.onColorSelected(it)
+                },
+            )
+        }
+    var tourActive by remember { mutableStateOf(false) }
+    LaunchedEffect(tourActive) {
+        if (tourActive) controlsVisible = true
+    }
 
     val inspectHighlightsHtmlTrigger = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
     val logWebViewTreeTrigger = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
@@ -206,7 +230,7 @@ fun ReaderScreen(
         bookFormat = bookFormat,
         bookIdentitySource = bookIdentitySource,
         lastInteractionAt = lastInteractionAt,
-        autoHideArmed = autoHideArmed,
+        autoHideArmed = autoHideArmed && !tourActive,
         onLoadRequested = { loadRequested = true },
         currentChapterIndex = sessionUiState.currentChapterIndex,
         currentPdfPage = sessionUiState.currentPdfPage,
@@ -325,6 +349,32 @@ fun ReaderScreen(
             },
         )
 
+        ReaderTourAnchors()
+        val tourEnvironment = LocalReaderTourEnvironment.current
+        val tourTargets = LocalTourTargets.current
+        if (tourEnvironment != null && tourTargets != null) {
+            ReaderTourHost(
+                enabled =
+                    tourEnvironment.enabled &&
+                        !isSelectionActive &&
+                        !appearancePanelOpen &&
+                        !showBookmarksSheet &&
+                        !showGoToPageDialog &&
+                        !showSleepTimerSheet &&
+                        finishPromptBookId == null &&
+                        !annotationUiState.showHighlightsSheet,
+                contentReady =
+                    loadRequested &&
+                        !sessionUiState.isLoading &&
+                        sessionUiState.error == null &&
+                        (sessionUiState.readiumPublication != null || !sessionUiState.bookFilePath.isNullOrBlank()),
+                highlightSaved = highlightSaved,
+                environment = tourEnvironment,
+                targets = tourTargets,
+                onActiveChange = { tourActive = it },
+            )
+        }
+
         if (BuildConfig.DEBUG && DebugPrefs.isEnabled(context)) {
             Surface(
                 modifier =
@@ -406,3 +456,29 @@ fun ReaderScreen(
         )
     }
 }
+
+/** Invisible, touch-transparent boxes over the page that the reader tour points its bubbles at. */
+@Composable
+private fun BoxScope.ReaderTourAnchors() {
+    Box(
+        modifier =
+            Modifier
+                .align(Alignment.Center)
+                .size(TOUR_CENTER_SIZE)
+                .tourTarget(TourTargetIds.READER_PAGE_CENTER),
+    )
+    Box(
+        modifier =
+            Modifier
+                .align(Alignment.Center)
+                .offset(y = TOUR_TEXT_OFFSET)
+                .fillMaxWidth(TOUR_TEXT_WIDTH_FRACTION)
+                .height(TOUR_TEXT_HEIGHT)
+                .tourTarget(TourTargetIds.READER_PAGE_TEXT),
+    )
+}
+
+private val TOUR_CENTER_SIZE = 120.dp
+private val TOUR_TEXT_OFFSET = (-120).dp
+private val TOUR_TEXT_HEIGHT = 120.dp
+private const val TOUR_TEXT_WIDTH_FRACTION = 0.86f
