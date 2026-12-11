@@ -40,6 +40,7 @@ export class BookUserStateService {
   collections = $state<CollectionDto[]>([]);
   membershipIds = $state<Record<string, number[]> | null>(null);
   flushHandler: (() => Promise<void>) | null = null;
+  private flushQueued = false;
 
   constructor(
     private readonly deps: UserStateDeps = {
@@ -62,6 +63,16 @@ export class BookUserStateService {
       'UPSERT',
       JSON.stringify({ userId, ...payload }),
     );
+    this.scheduleFlush();
+  }
+
+  private scheduleFlush(): void {
+    if (this.flushQueued) return;
+    this.flushQueued = true;
+    queueMicrotask(() => {
+      this.flushQueued = false;
+      void (this.deps.flush ?? this.flushHandler)?.().catch(() => {});
+    });
   }
 
   private enqueueBookField(
@@ -90,7 +101,6 @@ export class BookUserStateService {
     const updatedAt = this.deps.now();
     await invoke('setBookRating', { bookId, rating, updatedAt });
     await this.enqueueBookField(bookId, 'rating', rating, updatedAt);
-    void (this.deps.flush ?? this.flushHandler)?.().catch(() => {});
     await this.loadState(bookId);
   }
 

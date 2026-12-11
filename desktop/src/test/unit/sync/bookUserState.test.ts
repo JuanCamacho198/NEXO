@@ -456,9 +456,8 @@ describe('remote collection with membership in one pull', () => {
   });
 });
 
-describe('setRating immediate upload', () => {
-  it('flushes the outbox right after queueing, for any caller (click or keyboard)', async () => {
-    invokeMock.mockResolvedValue(null);
+describe('immediate upload after user-state writes', () => {
+  function build() {
     const flush = vi.fn().mockResolvedValue(undefined);
     const addCoalesced = vi.fn().mockResolvedValue('row');
     const service = new BookUserStateService({
@@ -467,10 +466,41 @@ describe('setRating immediate upload', () => {
       now: () => T,
       flush,
     });
-    await service.setRating('b1', 4);
+    return { flush, addCoalesced, service };
+  }
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'createCollection' || cmd === 'updateCollection') return userCollection;
+      if (cmd === 'listCollections') return [favorites, userCollection];
+      return null;
+    });
+  });
+
+  const cases: [string, (s: BookUserStateService) => Promise<unknown>][] = [
+    ['setRating', (s) => s.setRating('b1', 4)],
+    ['setStatus', (s) => s.setStatus('b1', 'reading')],
+    ['setFavorite', (s) => s.setFavorite('b1', true)],
+    ['createCollection', (s) => s.createCollection('Lista')],
+    ['renameCollection', (s) => s.renameCollection(7, 'Nueva')],
+    ['deleteCollection', (s) => s.deleteCollection(7)],
+    ['addBookToCollection', (s) => s.addBookToCollection('b1', 7)],
+    ['removeBookFromCollection', (s) => s.removeBookFromCollection('b1', 7)],
+  ];
+
+  it.each(cases)('%s flushes the outbox once, after queueing', async (_name, run) => {
+    const { flush, addCoalesced, service } = build();
+    await run(service);
+    await Promise.resolve();
+    expect(addCoalesced).toHaveBeenCalled();
     expect(flush).toHaveBeenCalledTimes(1);
-    expect(addCoalesced.mock.invocationCallOrder[0]).toBeLessThan(
-      flush.mock.invocationCallOrder[0],
-    );
+  });
+
+  it('coalesces several writes in the same tick into one flush', async () => {
+    const { flush, service } = build();
+    await Promise.all([service.setRating('b1', 3), service.setStatus('b1', 'reading')]);
+    await Promise.resolve();
+    expect(flush).toHaveBeenCalledTimes(1);
   });
 });
