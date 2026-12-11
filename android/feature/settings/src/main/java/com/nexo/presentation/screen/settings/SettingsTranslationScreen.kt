@@ -15,9 +15,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -181,7 +183,9 @@ private fun LanguagePicker(
 
 @Composable
 private fun TranslationHistorySection(historyRepository: TranslationHistoryRepository) {
-    val entries by historyRepository.history().collectAsStateWithLifecycle(initialValue = emptyList())
+    var limit by rememberSaveable { mutableIntStateOf(TranslationHistoryRepository.DEFAULT_PAGE_SIZE) }
+    val entries by remember(limit) { historyRepository.history(limit) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
     val colors = nexoColors
 
@@ -220,6 +224,14 @@ private fun TranslationHistorySection(historyRepository: TranslationHistoryRepos
                 entries.forEachIndexed { index, entry ->
                     if (index > 0) NexoSettingsDivider(inset = false)
                     HistoryRow(entry)
+                }
+                if (entries.size >= limit) {
+                    TextButton(
+                        onClick = { limit += TranslationHistoryRepository.DEFAULT_PAGE_SIZE },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(text = stringResource(R.string.settings_translation_history_more))
+                    }
                 }
             }
         }

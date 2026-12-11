@@ -8,7 +8,6 @@ import {
   type DiscoverDownloadState,
 } from '$lib/features/discover/DiscoverDomainState.svelte';
 import {
-  discoverDescription,
   discoverExternalLink,
   discoverFormatLabels,
 } from '$lib/features/discover/discoverDetailFormat';
@@ -145,12 +144,6 @@ describe('discoverDetailFormat pure helpers', () => {
       discoverExternalLink(fakeBook({ id: 'googlebooks:xyz', provider: 'builtin:googlebooks' })),
     ).toBeNull();
     expect(discoverExternalLink(fakeBook({ id: 'curated:x', provider: 'curated' }))).toBeNull();
-  });
-
-  it('blank description hides the block', () => {
-    expect(discoverDescription(fakeBook({ description: undefined }))).toBeUndefined();
-    expect(discoverDescription(fakeBook({ description: '   ' }))).toBeUndefined();
-    expect(discoverDescription(fakeBook({ description: 'A novel.' }))).toBe('A novel.');
   });
 });
 
@@ -309,6 +302,7 @@ describe('DiscoverDetail modal (WU2)', () => {
     expect(screen.queryByText('discover.formats')).not.toBeInTheDocument();
     expect(screen.queryByText('discover.externalGutenberg')).not.toBeInTheDocument();
     expect(screen.queryByText('discover.download')).not.toBeInTheDocument();
+    expect(screen.queryByText('synopsis.title')).not.toBeInTheDocument();
   });
 
   it('renders downloading progress with cancel and terminal states', async () => {
@@ -347,16 +341,26 @@ describe('DiscoverDetail modal (WU2)', () => {
   });
 });
 
-describe('DiscoverDetail description clamp (WU-A)', () => {
-  it('hides the toggle when the description does not overflow', async () => {
+describe('DiscoverDetail synopsis', () => {
+  it('shows catalog HTML as clean paragraphs under the synopsis heading', async () => {
     render(DiscoverDetail, {
-      props: { detail: fakeBook(), detailStatus: 'loaded', t, onDismiss: vi.fn() },
+      props: {
+        detail: fakeBook({
+          description: '<p class="se-long-description">One &amp;mdash; two.</p><p>Three.</p>',
+        }),
+        detailStatus: 'loaded',
+        t,
+        onDismiss: vi.fn(),
+      },
     });
-    expect(await screen.findByText('A classic novel.')).toBeInTheDocument();
-    expect(screen.queryByText('discover.descriptionShowMore')).not.toBeInTheDocument();
+    expect(await screen.findByText('synopsis.title')).toBeInTheDocument();
+    const body = document.getElementById('discover-description');
+    expect(body?.querySelectorAll('p')).toHaveLength(2);
+    expect(body?.textContent).not.toContain('<');
+    expect(screen.getByText('One — two.')).toBeInTheDocument();
   });
 
-  it('shows the toggle when the measurement reports overflow', async () => {
+  it('forwards the overflow probe so the read-more toggle appears', async () => {
     render(DiscoverDetail, {
       props: {
         detail: fakeBook({ description: 'A very long description. '.repeat(50) }),
@@ -366,35 +370,10 @@ describe('DiscoverDetail description clamp (WU-A)', () => {
         measureOverflow: () => true,
       },
     });
-    expect(await screen.findByText('discover.descriptionShowMore')).toBeInTheDocument();
-  });
-
-  it('clamps, then expands on click with aria-expanded and aria-controls', async () => {
-    render(DiscoverDetail, {
-      props: {
-        detail: fakeBook({ description: 'A very long description. '.repeat(50) }),
-        detailStatus: 'loaded',
-        t,
-        onDismiss: vi.fn(),
-        measureOverflow: () => true,
-      },
-    });
-    const toggle = await screen.findByText('discover.descriptionShowMore');
-    const description = document.getElementById('discover-description');
-    expect(description).toHaveClass('max-h-20');
-    expect(description).toHaveClass('overflow-hidden');
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(toggle).toHaveAttribute('aria-controls', 'discover-description');
-
-    await fireEvent.click(toggle);
-
-    expect(screen.getByText('discover.descriptionShowLess')).toHaveAttribute(
-      'aria-expanded',
-      'true',
+    expect(await screen.findByText('synopsis.readMore')).toHaveAttribute(
+      'aria-controls',
+      'discover-description',
     );
-    // Expanded removes the clamp.
-    expect(description).not.toHaveClass('max-h-20');
-    expect(description).not.toHaveClass('overflow-hidden');
   });
 });
 

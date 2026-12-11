@@ -14,13 +14,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 import kotlin.math.abs
 
 data class SyncStatusUiState(
     val pendingCount: Int = 0,
+    /** Books whose file still waits to be uploaded to Drive; not part of [pendingCount]. */
+    val driveUploadsWaiting: Int = 0,
     /** End of the last complete catch-up pull, or null when this account never finished one here. */
     val lastSyncedAtMillis: Long? = null,
     /** Changes dropped from the outbox after the server kept refusing them. */
@@ -59,9 +60,13 @@ class SyncStatusViewModel
                     } else {
                         // The stores are re-read on every outbox change: a sync pass
                         // that drains or prunes the outbox is also when they move.
-                        outboxDao.observePendingCount(userId).map { pending ->
+                        combine(
+                            outboxDao.observePendingDataChangeCount(userId),
+                            outboxDao.observePendingBookUploadCount(userId),
+                        ) { pending, driveUploads ->
                             SyncStatusUiState(
                                 pendingCount = pending,
+                                driveUploadsWaiting = driveUploads,
                                 lastSyncedAtMillis = catchUpCursor.get(userId),
                                 discardedCount = discarded.get(userId),
                             )

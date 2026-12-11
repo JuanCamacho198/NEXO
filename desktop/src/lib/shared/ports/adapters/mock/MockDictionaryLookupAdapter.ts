@@ -20,9 +20,16 @@ import type {
  * rather than a placeholder: a test asserting the license renders must fail if
  * the component drops it, and a fake string would make that assertion vacuous.
  */
+type DefineCall = {
+  text: string;
+  readerLang: string;
+  wordLang: string | null;
+  cacheOnly?: boolean;
+};
+
 export class MockDictionaryLookupAdapter implements DictionaryLookupPort {
   #responses = new Map<string, DefinitionResult | Error>();
-  #calls: Array<{ text: string; readerLang: string; wordLang: string | null }> = [];
+  #calls: DefineCall[] = [];
 
   /** Pins the answer (or the rejection) for the next matching `text`. */
   setResponse(text: string, response: DefinitionResult | Error): void {
@@ -54,7 +61,7 @@ export class MockDictionaryLookupAdapter implements DictionaryLookupPort {
   }
 
   /** Every call received, oldest first — for assertions on wiring. */
-  get calls(): ReadonlyArray<{ text: string; readerLang: string; wordLang: string | null }> {
+  get calls(): ReadonlyArray<DefineCall> {
     return this.#calls;
   }
 
@@ -62,6 +69,7 @@ export class MockDictionaryLookupAdapter implements DictionaryLookupPort {
     text: string;
     readerLang: string;
     wordLang: string | null;
+    cacheOnly?: boolean;
   }): Promise<DefinitionResult> {
     this.#calls.push({ ...input });
     const pinned = this.#responses.get(input.text);

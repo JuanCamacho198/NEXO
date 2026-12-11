@@ -17,12 +17,16 @@
     routeShowsShell,
   } from '$lib/shared/ui/layout/routeLayout';
   import { titlebarState } from '$lib/stores/titlebarState.svelte';
+  import { connectionStatus } from '$lib/stores/connectionStatus.svelte';
+  import { SyncService } from '$lib/shared/services/SyncService';
   import { fly } from 'svelte/transition';
 
   import { ContinueReadingSection, AppSidebar } from '$lib/shared/ui';
   import ShelfSection from '$lib/features/library/ShelfSection.svelte';
   import GradientImportButton from '$lib/features/home/components/GradientImportButton.svelte';
   import { SettingsPanel } from '$lib/features/settings';
+  import HomeWelcome from '$lib/features/home/components/HomeWelcome.svelte';
+  import { openSampleBook } from '$lib/features/tours/openSampleBook';
   import HomeDesktopView from '$lib/features/home/components/HomeDesktopView.svelte';
   import LibraryShelfScreen from '$lib/features/library/components/LibraryShelfScreen.svelte';
   import { ReaderWorkspace } from '$lib/features/reader';
@@ -38,6 +42,13 @@
   // the column starts below it while the sidebar runs to the top edge.
   const clearsFloatingTitlebar = $derived(titlebarState.isCustomTitlebar);
 
+  // Loading is not empty: until the first library read lands, Home shows a
+  // placeholder instead of the "no books" copy.
+  const libraryPending = $derived(
+    libraryState.books.length === 0 && !libraryState.hasLoadedLibrary,
+  );
+  const libraryEmpty = $derived(libraryState.books.length === 0 && libraryState.hasLoadedLibrary);
+
   const contentLayoutClass = $derived(routeLayoutClass(resolveRouteLayout(navigationState.route)));
   const mainUsesPadding = $derived(routeUsesPadding(navigationState.route));
 
@@ -46,6 +57,9 @@
   $effect(() => {
     if (navigationState.route !== 'reader') appState.endReadingSession();
   });
+  $effect(() =>
+    connectionStatus.start(() => void SyncService.flushThenCatchUp().catch(() => undefined)),
+  );
   $effect(() => {
     const onVisibility = (): void => {
       if (document.visibilityState === 'hidden') appState.endReadingSession();
@@ -164,6 +178,7 @@
                 selectedBookTitle={previewBook?.title ?? null}
                 continueCount={libraryState.continueReadingBooks.length}
                 shelfCount={libraryState.myShelfBooks.length}
+                showWelcome={libraryEmpty}
                 statsMinutes={statsState.stats?.totalMinutesRead ?? 0}
                 activeRoute="home"
                 onNavigateHome={() => navigationState.navigateToHome()}
@@ -186,23 +201,51 @@
                   />
                 {/snippet}
 
+                {#snippet welcomeSection()}
+                  <HomeWelcome
+                    t={appState.t}
+                    onImport={() => bulkImportState.openBulkImportModal()}
+                    onOpenSample={() =>
+                      void openSampleBook({
+                        locale: settingsState.locale,
+                        t: appState.t,
+                        onOpenBook: (book) => void appState.startReading(book),
+                      })}
+                  />
+                {/snippet}
+
                 {#snippet continueSection()}
-                  <ContinueReadingSection />
+                  {#if libraryPending}
+                    <div
+                      data-testid="home-loading"
+                      aria-busy="true"
+                      class="h-56 animate-pulse rounded-(--radius-xl) border border-(--color-edge) bg-(--color-surface-subtle)"
+                    ></div>
+                  {:else}
+                    <ContinueReadingSection />
+                  {/if}
                 {/snippet}
 
                 {#snippet shelfSection()}
-                  <ShelfSection
-                    myShelfBooks={libraryState.myShelfBooks}
-                    previewBookId={navigationState.previewBookId}
-                    t={appState.t}
-                    onOpenDetails={(book) => navigationState.openShelfDetails(book.id)}
-                    onStartReading={(book) => void appState.startReading(book)}
-                    onEditBook={(book) => libraryState.handleEditBook(book)}
-                    onRemoveBook={(book) => {
-                      libraryState.pendingRemoveBook = book;
-                    }}
-                    onToggleFavorite={(book) => libraryState.handleToggleFavorite(book)}
-                  />
+                  {#if libraryPending}
+                    <div
+                      aria-busy="true"
+                      class="h-40 animate-pulse rounded-(--radius-xl) border border-(--color-edge) bg-(--color-surface-subtle)"
+                    ></div>
+                  {:else}
+                    <ShelfSection
+                      myShelfBooks={libraryState.myShelfBooks}
+                      previewBookId={navigationState.previewBookId}
+                      t={appState.t}
+                      onOpenDetails={(book) => navigationState.openShelfDetails(book.id)}
+                      onStartReading={(book) => void appState.startReading(book)}
+                      onEditBook={(book) => libraryState.handleEditBook(book)}
+                      onRemoveBook={(book) => {
+                        libraryState.pendingRemoveBook = book;
+                      }}
+                      onToggleFavorite={(book) => libraryState.handleToggleFavorite(book)}
+                    />
+                  {/if}
                 {/snippet}
               </HomeDesktopView>
             </div>
@@ -212,6 +255,7 @@
                 books={libraryState.books}
                 isImporting={bulkImportState.isImporting}
                 t={appState.t}
+                onOpenSyncStatus={() => navigationState.navigateToSync()}
                 onImportBook={() => bulkImportState.handleImportFile()}
                 onOpenBook={(book: Parameters<typeof appState.startReading>[0]) => {
                   void appState.startReading(book);
@@ -247,6 +291,7 @@
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
               <DiscoverScreen
                 t={appState.t}
+                onGoToLibrary={() => navigationState.navigateToLibrary()}
                 onOpenBook={(book) => void appState.startReading(book)}
               />
             </div>

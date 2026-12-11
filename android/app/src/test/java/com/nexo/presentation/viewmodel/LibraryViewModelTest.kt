@@ -426,7 +426,7 @@ class LibraryViewModelTest {
             userId: String,
         ): Flow<com.nexo.domain.model.ReadingProgress?> = MutableStateFlow(null)
 
-        override suspend fun updateBookRating(
+        override suspend fun setRating(
             bookId: String,
             userId: String,
             rating: Int?,
@@ -476,10 +476,16 @@ class LibraryViewModelTest {
             )
         }
 
-        override suspend fun updateBookStatus(
+        override suspend fun setStatus(
             bookId: String,
             userId: String,
-            status: String?,
+            status: com.nexo.domain.model.ReadingStatus?,
+        ): Result<Unit> = Result.success(Unit)
+
+        override suspend fun setFavorite(
+            bookId: String,
+            userId: String,
+            favorite: Boolean,
         ): Result<Unit> = Result.success(Unit)
 
         override suspend fun updateBookMetadata(

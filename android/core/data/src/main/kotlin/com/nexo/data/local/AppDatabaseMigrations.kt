@@ -1239,6 +1239,87 @@ object AppDatabaseMigrations {
             }
         }
 
+    /**
+     * Least-recently-used retention for the two lookup caches (offline
+     * dictionary and translation): a `last_used_at` column on each, backfilled
+     * from `created_at` so existing rows keep their order, plus the
+     * `(user_id, last_used_at)` index the sweep sorts on. Additive, no rebuild.
+     */
+    val MIGRATION_38_39 =
+        object : Migration(38, 39) {
+            override fun migrate(connection: SQLiteConnection) {
+                for (table in listOf("definition_cache", "translation_cache")) {
+                    connection.execSQL("ALTER TABLE $table ADD COLUMN last_used_at INTEGER NOT NULL DEFAULT 0")
+                    connection.execSQL("UPDATE $table SET last_used_at = created_at")
+                    connection.execSQL(
+                        "CREATE INDEX IF NOT EXISTS index_${table}_user_id_last_used_at " +
+                            "ON $table(user_id, last_used_at)",
+                    )
+                }
+            }
+        }
+
+    /**
+     * Per-field user state on `books` (rating, manual status, favorite), each with
+     * its own last-write-wins stamp. A manual status exists only where the user
+     * chose one: the old explicit `status` column maps across (and is cleared);
+     * `reading_state` is progress-derived, so it never becomes a manual choice.
+     * Ratings stay in half-units (1..10); 0 or negative means unrated and becomes NULL.
+     * Existing ratings and manual statuses of books already in the cloud catalog
+     * are queued once so the other devices see them; remote stamps still arbitrate.
+     */
+    val MIGRATION_39_40 =
+        object : Migration(39, 40) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE books ADD COLUMN rating_updated_at INTEGER")
+                connection.execSQL("ALTER TABLE books ADD COLUMN reading_status TEXT")
+                connection.execSQL("ALTER TABLE books ADD COLUMN reading_status_updated_at INTEGER")
+                connection.execSQL("ALTER TABLE books ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE books ADD COLUMN favorite_updated_at INTEGER")
+                connection.execSQL("UPDATE books SET user_rating = NULL WHERE user_rating <= 0")
+                connection.execSQL("UPDATE books SET rating_updated_at = updated_at WHERE user_rating IS NOT NULL")
+                connection.execSQL(
+                    "UPDATE books SET reading_status = CASE status " +
+                        "WHEN 'plan_to_read' THEN 'to_read' WHEN 'completed' THEN 'completed' WHEN 'reading' THEN 'reading' END, " +
+                        "reading_status_updated_at = updated_at " +
+                        "WHERE status IN ('plan_to_read', 'completed', 'reading')",
+                )
+                connection.execSQL("UPDATE books SET status = NULL")
+                val stamp = "strftime('%Y-%m-%dT%H:%M:%fZ', updated_at / 1000.0, 'unixepoch')"
+                val queueable = "deleted_at IS NULL AND user_id <> '' AND remote_path IS NOT NULL AND remote_path <> ''"
+                connection.execSQL(
+                    "INSERT OR IGNORE INTO sync_outbox (id, entity_type, entity_id, operation, payload, created_at, retry_count, user_id) " +
+                        "SELECT 'outbox-mig40-' || id || '-rating', 'BOOK_STATE', id || ':rating', 'UPDATE', " +
+                        "'{\"bookId\":\"' || id || '\",\"field\":\"rating\",\"value\":' || (user_rating / 2.0) || ',\"updatedAt\":\"' || $stamp || '\"}', " +
+                        "updated_at, 0, user_id FROM books WHERE user_rating IS NOT NULL AND $queueable",
+                )
+                connection.execSQL(
+                    "INSERT OR IGNORE INTO sync_outbox (id, entity_type, entity_id, operation, payload, created_at, retry_count, user_id) " +
+                        "SELECT 'outbox-mig40-' || id || '-status', 'BOOK_STATE', id || ':readingStatus', 'UPDATE', " +
+                        "'{\"bookId\":\"' || id || '\",\"field\":\"readingStatus\",\"value\":\"' || reading_status || '\",\"updatedAt\":\"' || $stamp || '\"}', " +
+                        "updated_at, 0, user_id FROM books WHERE reading_status IS NOT NULL AND $queueable",
+                )
+            }
+        }
+
+    val MIGRATION_40_41 =
+        object : Migration(40, 41) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `collections` (`id` TEXT NOT NULL, `user_id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`color` TEXT, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, `deleted_at` INTEGER, PRIMARY KEY(`id`))",
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_collections_user_id_deleted_at` ON `collections` (`user_id`, `deleted_at`)")
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `collection_books` (`collection_id` TEXT NOT NULL, `book_id` TEXT NOT NULL, " +
+                        "`user_id` TEXT NOT NULL, `added_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, `deleted_at` INTEGER, " +
+                        "PRIMARY KEY(`collection_id`, `book_id`))",
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_books_book_id` ON `collection_books` (`book_id`)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_books_user_id` ON `collection_books` (`user_id`)")
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1278,5 +1359,8 @@ object AppDatabaseMigrations {
             MIGRATION_35_36,
             MIGRATION_36_37,
             MIGRATION_37_38,
+            MIGRATION_38_39,
+            MIGRATION_39_40,
+            MIGRATION_40_41,
         )
 }

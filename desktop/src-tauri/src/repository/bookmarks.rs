@@ -1,7 +1,6 @@
 use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
 use crate::models::{BookmarkDto, SaveBookmarkInput};
-use chrono::Utc;
 use rusqlite::params;
 use uuid::Uuid;
 
@@ -38,6 +37,14 @@ pub fn save_bookmark(
     repo: &LibraryRepository,
     payload: SaveBookmarkInput,
 ) -> AppResult<BookmarkDto> {
+    save_bookmark_at(repo, payload, None)
+}
+
+pub fn save_bookmark_at(
+    repo: &LibraryRepository,
+    payload: SaveBookmarkInput,
+    updated_at_ms: Option<i64>,
+) -> AppResult<BookmarkDto> {
     if payload.book_id.trim().is_empty() {
         return Err(AppError::MissingBookId);
     }
@@ -52,7 +59,7 @@ pub fn save_bookmark(
         }
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now = super::stamp_utc(updated_at_ms).to_rfc3339();
     let id = payload
         .id
         .as_deref()
@@ -107,7 +114,15 @@ pub fn save_bookmark(
 }
 
 pub fn delete_bookmark(repo: &LibraryRepository, id: &str) -> AppResult<()> {
-    let now = Utc::now().to_rfc3339();
+    delete_bookmark_at(repo, id, None)
+}
+
+pub fn delete_bookmark_at(
+    repo: &LibraryRepository,
+    id: &str,
+    updated_at_ms: Option<i64>,
+) -> AppResult<()> {
+    let now = super::stamp_utc(updated_at_ms).to_rfc3339();
     repo.connection.execute(
         "UPDATE bookmarks SET deleted_at = ?1, version = version + 1 WHERE id = ?2",
         params![now, id],
@@ -120,6 +135,7 @@ mod tests {
     use super::*;
     use crate::models::SaveBookmarkInput;
     use crate::repository::tests::new_repository;
+    use chrono::{DateTime, Utc};
 
     fn insert_book(repo: &LibraryRepository) {
         let now = Utc::now().to_rfc3339();
@@ -209,6 +225,28 @@ mod tests {
 
         assert_eq!(1, listed.len());
         assert_eq!(9, listed[0].page);
+    }
+
+    #[test]
+    fn provided_stamp_is_stored_and_none_falls_back_to_the_device_clock() {
+        let repo = new_repository();
+        insert_book(&repo);
+        let stamped = SaveBookmarkInput { id: Some("bm-1".to_string()), ..input(None) };
+
+        let saved = save_bookmark_at(&repo, stamped, Some(1_000_000_000_000)).unwrap();
+        assert_eq!("2001-09-09T01:46:40+00:00", saved.updated_at);
+
+        delete_bookmark_at(&repo, "bm-1", Some(2_000_000_000_000)).unwrap();
+        let deleted_at: String = repo
+            .connection
+            .query_row("SELECT deleted_at FROM bookmarks WHERE id = 'bm-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!("2033-05-18T03:33:20+00:00", deleted_at);
+
+        let before = Utc::now();
+        let fallback = save_bookmark_at(&repo, input(None), None).unwrap();
+        let stamp = DateTime::parse_from_rfc3339(&fallback.updated_at).unwrap();
+        assert!(stamp >= before && stamp <= Utc::now());
     }
 
     /// A page-only bookmark (no CFI) must still work and must not invent a locator.

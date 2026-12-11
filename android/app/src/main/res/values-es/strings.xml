@@ -40,8 +40,6 @@
     <string name="book_card_progress">Progreso de lectura: %1$d por ciento</string>
     <string name="book_card_remove_from_library">Eliminar de estantería</string>
     <string name="book_detail_estimated_pages">≈%1$d</string>
-    <string name="book_detail_rating_star_full">%1$d estrellas</string>
-    <string name="book_detail_rating_star_half">%1$.1f estrellas</string>
     <string name="book_download">Descargar</string>
     <string name="book_downloading">Descargando…</string>
     <!-- Navigation errors -->
@@ -139,6 +137,9 @@
     <string name="definition_loading">Buscando…</string>
     <string name="definition_no_definition">No se encontró definición para esta palabra.</string>
     <string name="definition_service_failed">El servicio de diccionario falló.</string>
+    <string name="definition_offline_not_saved">Sin conexión: esta palabra aún no está guardada. Búscala de nuevo cuando vuelvas a conectarte.</string>
+    <string name="translation_offline_not_saved">Sin conexión: esta frase aún no está guardada. Búscala de nuevo cuando vuelvas a conectarte.</string>
+    <string name="reader_lookup_saved_offline">Guardado sin conexión</string>
     <string name="definition_translated_mark">Traducido automáticamente — puede ser impreciso.</string>
     <string name="definition_word_language">Idioma de la palabra: %1$s</string>
     <string name="definition_word_language_unknown">Idioma de la palabra: desconocido</string>
@@ -320,6 +321,10 @@
     <string name="home_my_bookshelf_title">Mi biblioteca</string>
     <string name="home_nexo_title">NEXO</string>
     <string name="home_no_current_book">Sin libro en curso</string>
+    <string name="home_welcome_title">Empieza tu biblioteca</string>
+    <string name="home_welcome_body">Importa un ePub o PDF, o prueba con un libro de muestra.</string>
+    <string name="home_welcome_import">Importar libro</string>
+    <string name="home_welcome_sample">Abrir libro de muestra</string>
     <string name="home_progress_percent">%1$d%%</string>
     <string name="home_search_results">Resultados</string>
     <string name="home_sessions">Sesiones</string>
@@ -370,8 +375,8 @@
     <!-- Library -->
     <string name="library_menu_edit_metadata">Editar metadatos</string>
     <!-- Library Context Menu -->
-    <string name="library_menu_mark_completed">Marcar como leído</string>
-    <string name="library_menu_mark_plan_to_read">Planeo leer</string>
+    <string name="library_menu_mark_completed">Marcar como terminado</string>
+    <string name="library_menu_mark_plan_to_read">Marcar como por leer</string>
     <string name="library_menu_remove">Quitar de la biblioteca</string>
     <string name="library_menu_share">Compartir archivo</string>
     <string name="library_remove_cancel">Cancelar</string>
@@ -392,8 +397,8 @@
     <!-- Library snackbars -->
     <string name="library_snackbar_book_deleted">Se eliminó "%1$s"</string>
     <!-- Library Snackbars -->
-    <string name="library_snackbar_marked_completed">Marcado como leído</string>
-    <string name="library_snackbar_marked_plan_to_read">Marcado como Planeo leer</string>
+    <string name="library_snackbar_marked_completed">Marcado como terminado</string>
+    <string name="library_snackbar_marked_plan_to_read">Marcado como por leer</string>
     <string name="library_snackbar_metadata_saved">Metadatos actualizados</string>
     <string name="library_snackbar_status_failed">No se pudo actualizar el estado</string>
     <string name="library_sort_author">Autor</string>
@@ -401,11 +406,11 @@
     <string name="library_sort_label">Ordenar por:</string>
     <string name="library_sort_last_read">Última lectura</string>
     <string name="library_sort_title">Título</string>
-    <string name="library_status_completed">Completado</string>
+    <string name="library_status_completed">Terminado</string>
     <string name="library_status_in_progress">%1$d min</string>
     <string name="library_tab_all">Todos</string>
-    <string name="library_tab_completed">Completados</string>
-    <string name="library_tab_pending">Pendientes</string>
+    <string name="library_tab_completed">Terminado</string>
+    <string name="library_tab_pending">Por leer</string>
     <string name="library_tab_reading">Leyendo</string>
     <string name="library_view_grid">Vista de cuadrícula</string>
     <string name="library_view_list">Vista de lista</string>
@@ -754,6 +759,16 @@
     <string name="tour_library_v1_1_body">Toca «Importar libro» para añadir tus EPUB o PDF, o prueba con un libro gratis.</string>
     <string name="tour_library_v1_2_title">Encuentra libros gratis</string>
     <string name="tour_library_v1_2_body">Busca entre miles de clásicos de dominio público y añádelos a tu biblioteca.</string>
+    <string name="tour_reader_v1_1_title">Muestra los controles</string>
+    <string name="tour_reader_v1_1_body">Toca el centro de la página para mostrar u ocultar la barra.</string>
+    <string name="tour_reader_v1_2_title">Ajusta la lectura</string>
+    <string name="tour_reader_v1_2_body">Tamaño de letra, tema, márgenes y tipo de letra.</string>
+    <string name="tour_reader_v1_3_title">Subraya, define o traduce</string>
+    <string name="tour_reader_v1_3_body">Mantén pulsado el texto para subrayarlo, ver su definición o traducirlo.</string>
+    <string name="tour_reader_v1_4_title">Guarda tu página</string>
+    <string name="tour_reader_v1_4_body">Añade un marcador para volver aquí cuando quieras.</string>
+    <string name="tour_tip_first_highlight_v1_1_title">Tu primer subrayado</string>
+    <string name="tour_tip_first_highlight_v1_1_body">Lo encontrarás en Subrayados junto con tus notas. Tócalo para cambiar el color o añadir una nota.</string>
     <string name="tour_sample_book_cta">Probar con un libro gratis</string>
     <string name="tour_sample_book_offline">Necesitas conexión para descargar el libro de muestra.</string>
     <string name="tour_sample_book_failed">No se pudo abrir el libro de muestra. Inténtalo más tarde.</string>
@@ -779,4 +794,36 @@
     <string name="widget_streak_book_progress">%1$d %%</string>
     <string name="widget_streak_continue">Seguir leyendo</string>
     <string name="widget_streak_open">Abrir NEXO</string>
+    <!-- Connection / sync chip (Library header) and reader offline mark -->
+    <string name="sync_chip_offline">Sin conexión</string>
+    <plurals name="sync_chip_offline_pending">
+        <item quantity="one">Sin conexión · %d cambio por subir</item>
+        <item quantity="many">Sin conexión · %d cambios por subir</item>
+        <item quantity="other">Sin conexión · %d cambios por subir</item>
+    </plurals>
+    <string name="reader_offline_indicator">Sin conexión: tus cambios se guardan y se subirán al reconectar</string>
+    <string name="reader_finish_prompt">¿Lo terminaste? Califícalo</string>
+    <string name="reader_finish_dismiss">Cerrar</string>
+    <string name="book_detail_rating_state">%1$s de 5 estrellas</string>
+    <string name="library_tab_collections">Colecciones</string>
+    <string name="library_menu_add_to_collection">Añadir a colección</string>
+    <string name="library_collections_empty_title">Aún no tienes colecciones</string>
+    <string name="library_collections_empty_body">Agrupa tus libros en listas como Clásicos o Para el verano.</string>
+    <string name="library_collections_new">Nueva colección</string>
+    <string name="library_collection_empty_body">Esta colección aún no tiene libros. Añádelos desde el menú de un libro.</string>
+    <string name="library_collection_back">Volver a colecciones</string>
+    <string name="library_collection_options">Opciones de la colección</string>
+    <string name="library_collection_rename">Renombrar</string>
+    <string name="library_collection_delete">Eliminar</string>
+    <string name="library_collection_name_hint">Nombre de la colección</string>
+    <string name="library_collection_create_title">Nueva colección</string>
+    <string name="library_collection_create_confirm">Crear</string>
+    <string name="library_collection_rename_title">Renombrar colección</string>
+    <string name="library_collection_rename_confirm">Guardar</string>
+    <string name="library_collection_delete_title">Eliminar colección</string>
+    <string name="library_collection_delete_message">Se eliminará \"%1$s\". Tus libros siguen en la biblioteca.</string>
+    <plurals name="library_collection_book_count">
+        <item quantity="one">%d libro</item>
+        <item quantity="other">%d libros</item>
+    </plurals>
 </resources>

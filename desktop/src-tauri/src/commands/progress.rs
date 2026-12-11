@@ -21,9 +21,10 @@ pub fn getProgress(
 pub fn saveProgress(
     state: State<'_, AppState>,
     payload: SaveProgressInput,
+    updated_at_ms: Option<i64>,
 ) -> Result<(), CommandError> {
     let repository = lock_repository(&state)?;
-    repository.save_progress(payload).map_err(CommandError::from)
+    repository.save_progress_at(payload, updated_at_ms).map_err(CommandError::from)
 }
 
 #[allow(non_snake_case)]
@@ -41,9 +42,10 @@ pub fn upsertProgress(
 pub fn saveReadingSession(
     state: State<'_, AppState>,
     payload: ReadingSessionInput,
+    updated_at_ms: Option<i64>,
 ) -> Result<ReadingSessionSavedDto, CommandError> {
     let repository = lock_repository(&state)?;
-    repository.save_reading_session(payload).map_err(CommandError::from)
+    repository.save_reading_session_at(payload, updated_at_ms).map_err(CommandError::from)
 }
 
 #[allow(non_snake_case)]

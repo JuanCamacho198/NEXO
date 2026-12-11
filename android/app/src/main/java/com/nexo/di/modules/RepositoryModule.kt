@@ -84,6 +84,7 @@ object RepositoryModule {
         outboxDao: SyncOutboxDao,
         settleGate: SyncSettleGate,
         drainScheduler: OutboxDrainScheduler,
+        clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
         timings: AppStartTimings,
     ): LibraryRepository {
         val start = System.currentTimeMillis()
@@ -98,11 +99,27 @@ object RepositoryModule {
                 readingProgressDao = readingProgressDao,
                 outboxDao = outboxDao,
                 settleGate = settleGate,
+                stampClock = clockOffset::serverNowMillis,
                 drainScheduler = drainScheduler,
             )
         timings.recordEpubImportInit(System.currentTimeMillis() - start)
         return repository
     }
+
+    @Provides
+    @Singleton
+    fun provideCollectionRepository(
+        collectionDao: com.nexo.data.local.dao.CollectionDao,
+        outboxDao: SyncOutboxDao,
+        drainScheduler: OutboxDrainScheduler,
+        clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
+    ): com.nexo.domain.repository.CollectionRepository =
+        com.nexo.data.repository.CollectionRepositoryImpl(
+            collectionDao = collectionDao,
+            outboxDao = outboxDao,
+            drainScheduler = drainScheduler,
+            clock = clockOffset::serverNowMillis,
+        )
 
     @Provides
     @Singleton
@@ -113,6 +130,7 @@ object RepositoryModule {
         bookDao: BookDao,
         outboxDao: SyncOutboxDao,
         drainScheduler: OutboxDrainScheduler,
+        clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
         timings: AppStartTimings,
     ): ReaderRepository {
         val start = System.currentTimeMillis()
@@ -124,6 +142,7 @@ object RepositoryModule {
                 bookDao = bookDao,
                 outboxDao = outboxDao,
                 drainScheduler = drainScheduler,
+                stampClock = clockOffset::serverNowMillis,
             )
         timings.recordReaderRepoInit(System.currentTimeMillis() - start)
         return repository
@@ -137,6 +156,7 @@ object RepositoryModule {
         outboxDao: SyncOutboxDao,
         drainScheduler: OutboxDrainScheduler,
         progressDataSource: com.nexo.data.remote.supabase.SupabaseProgressDataSource,
+        clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
     ): ReadingStatsRepository =
         ReadingStatsRepositoryImpl(
             readingStatsDao = readingStatsDao,
@@ -144,6 +164,7 @@ object RepositoryModule {
             outboxDao = outboxDao,
             drainScheduler = drainScheduler,
             zoneId = ZoneId.systemDefault(),
+            stampClock = clockOffset::serverNowMillis,
             // The streak is the account's: sum every device's sessions, not just this one's.
             remoteSessionDays =
                 com.nexo.data.sync.CachedRemoteSessionDays(

@@ -215,7 +215,7 @@ class BookActionStateHolderTest {
             val mockRepository = mockk<LibraryRepository>()
             val mockResolver = FakeStringResolver(mapOf(R.string.library_snackbar_marked_completed to "Marked as completed", R.string.library_snackbar_marked_plan_to_read to "Marked as plan to read"))
 
-            coEvery { mockRepository.updateBookStatus(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { mockRepository.setStatus(any(), any(), any()) } returns Result.success(Unit)
 
             var emittedEvent: UiEvent? = null
             val holder =
@@ -243,7 +243,7 @@ class BookActionStateHolderTest {
             val mockRepository = mockk<LibraryRepository>()
             val mockResolver = FakeStringResolver(mapOf(R.string.library_snackbar_marked_completed to "Marked as completed", R.string.library_snackbar_marked_plan_to_read to "Marked as plan to read"))
 
-            coEvery { mockRepository.updateBookStatus(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { mockRepository.setStatus(any(), any(), any()) } returns Result.success(Unit)
 
             var emittedEvent: UiEvent? = null
             val holder =

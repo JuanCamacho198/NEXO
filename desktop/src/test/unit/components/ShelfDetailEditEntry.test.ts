@@ -35,13 +35,13 @@ describe('metadata editor entry points', () => {
     render(ShelfDetailModal, {
       open: true,
       book: BOOK as LibraryBookDto,
-      collections: [],
       t,
       onClose: noop,
       onStartReading: noop,
       onEdit,
       onStatusChange: noop,
       onToggleFavorite: noop,
+      onRemove: noop,
     });
 
     const edit = await waitFor(() => screen.getByRole('button', { name: /shelf\.editMetadata/ }));

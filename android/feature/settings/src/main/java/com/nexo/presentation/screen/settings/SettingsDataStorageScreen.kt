@@ -37,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.nexo.data.remote.drive.DriveAuthResult
 import com.nexo.data.remote.drive.DriveOAuthSession
 import com.nexo.data.remote.drive.DriveTokenApi
@@ -46,6 +47,8 @@ import com.nexo.data.remote.drive.InMemoryDriveTokenStore
 import com.nexo.data.remote.drive.driveOAuthRedirectUri
 import com.nexo.data.remote.sync.CatalogSyncStatus
 import com.nexo.data.remote.sync.DriveColdBackupService
+import com.nexo.domain.error.AppError
+import com.nexo.domain.error.ErrorCategory
 import com.nexo.feature.settings.BuildConfig
 import com.nexo.feature.settings.R
 import com.nexo.ui.components.molecules.NexoSettingsDivider
@@ -81,12 +84,19 @@ fun SettingsDataStorageScreen(
     // where `context.getString` trips `LocalContextGetResourceValueCall`.
     val coldExportSuccess = stringResource(R.string.settings_drive_cold_export_success)
     val coldExportError = stringResource(R.string.settings_drive_cold_export_error)
+    val coldReconnect = stringResource(R.string.settings_drive_cold_reconnect)
     var isAuthorizing by remember { mutableStateOf(false) }
     var driveAuthorized by remember { mutableStateOf(driveAuthHelper.isAuthorized()) }
     var isExporting by remember { mutableStateOf(false) }
     var isImporting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val coldBackupAvailable = driveColdBackupService != null && userId != null
+    val coldBackupAvailable = driveColdBackupService != null && userId != null && driveAuthorized
+    val coldBackupBlockedReason =
+        when {
+            !driveAuthorized -> stringResource(R.string.settings_drive_cold_needs_authorization)
+            !coldBackupAvailable -> stringResource(R.string.settings_drive_cold_needs_sign_in)
+            else -> null
+        }
     val catalogFailure by CatalogSyncStatus.report.collectAsState()
 
     val oauthErrorText = stringResource(R.string.settings_drive_error_oauth)
@@ -99,10 +109,16 @@ fun SettingsDataStorageScreen(
 
     // Redirect-driven outcome (browser → MainActivity.onNewIntent → helper.onRedirect):
     // Success → authorized; Failure → actionable toast; Canceled → silent (no toast).
+    LifecycleResumeEffect(driveAuthHelper) {
+        driveAuthorized = driveAuthHelper.isAuthorized()
+        onPauseOrDispose {}
+    }
+
     LaunchedEffect(driveAuthHelper) {
         driveAuthHelper.authResult.collect { result ->
             if (result != null) {
                 isAuthorizing = false
+                driveAuthorized = driveAuthHelper.isAuthorized()
                 when (result) {
                     is DriveAuthResult.Success -> driveAuthorized = true
                     is DriveAuthResult.Failure ->
@@ -229,78 +245,84 @@ fun SettingsDataStorageScreen(
             }
 
             // ── Cold Backup Section (PR3) — Settings-only, no hot path ─────────
-            if (driveAuthorized) {
-                NexoSettingsSection(
-                    title = stringResource(R.string.settings_drive_cold_backup_section),
-                    footer = stringResource(R.string.settings_drive_cold_backup_description),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // Export button — writes JSON+bin via GDrive parents-fix, chunk 100 not needed for export
-                        Button(
-                            onClick = {
-                                if (!coldBackupAvailable || isExporting || isImporting) return@Button
-                                scope.launch {
-                                    isExporting = true
-                                    try {
-                                        val result = driveColdBackupService!!.exportColdBackup(userId!!)
-                                        val msg =
-                                            if (result.isSuccess) {
-                                                coldExportSuccess
-                                            } else {
-                                                coldExportError
-                                            }
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                    } catch (e: Exception) {
-                                        Toast.makeText(context, e.message ?: coldExportError, Toast.LENGTH_SHORT).show()
-                                    } finally {
-                                        isExporting = false
-                                    }
+            NexoSettingsSection(
+                title = stringResource(R.string.settings_drive_cold_backup_section),
+                footer = stringResource(R.string.settings_drive_cold_backup_description),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Export button — writes JSON+bin via GDrive parents-fix, chunk 100 not needed for export
+                    Button(
+                        onClick = {
+                            if (!coldBackupAvailable || isExporting || isImporting) return@Button
+                            scope.launch {
+                                isExporting = true
+                                try {
+                                    val result = driveColdBackupService!!.exportColdBackup(userId!!)
+                                    val msg =
+                                        when {
+                                            result.isSuccess -> coldExportSuccess
+                                            result.exceptionOrNull().isDriveAuthFailure() -> coldReconnect
+                                            else -> coldExportError
+                                        }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, e.message ?: coldExportError, Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    isExporting = false
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            enabled = coldBackupAvailable && !isExporting && !isImporting,
-                        ) {
-                            if (isExporting) CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
-                            Icon(imageVector = NexoIcons.Upload, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
-                            Text(text = stringResource(if (isExporting) R.string.settings_drive_cold_exporting else R.string.settings_drive_cold_export), fontWeight = FontWeight.SemiBold)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                if (!coldBackupAvailable || isExporting || isImporting) return@OutlinedButton
-                                scope.launch {
-                                    isImporting = true
-                                    try {
-                                        val result = driveColdBackupService!!.importColdBackup(userId!!)
-                                        val failures = result.getOrNull()?.failures.orEmpty()
-                                        val msg =
-                                            when {
-                                                result.isFailure -> importErrorText
-                                                failures.isNotEmpty() ->
-                                                    String.format(
-                                                        java.util.Locale.getDefault(),
-                                                        importPartialTemplate,
-                                                        failures.size,
-                                                        failures.map { it.error.code }.distinct().joinToString(", "),
-                                                    )
-                                                else -> importSuccessText
-                                            }
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                    } catch (e: Exception) {
-                                        Toast.makeText(context, e.message ?: importErrorText, Toast.LENGTH_SHORT).show()
-                                    } finally {
-                                        isImporting = false
-                                    }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        enabled = coldBackupAvailable && !isExporting && !isImporting,
+                    ) {
+                        if (isExporting) CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
+                        Icon(imageVector = NexoIcons.Upload, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+                        Text(text = stringResource(if (isExporting) R.string.settings_drive_cold_exporting else R.string.settings_drive_cold_export), fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (!coldBackupAvailable || isExporting || isImporting) return@OutlinedButton
+                            scope.launch {
+                                isImporting = true
+                                try {
+                                    val result = driveColdBackupService!!.importColdBackup(userId!!)
+                                    val failures = result.getOrNull()?.failures.orEmpty()
+                                    val msg =
+                                        when {
+                                            result.exceptionOrNull().isDriveAuthFailure() -> coldReconnect
+                                            result.isFailure -> importErrorText
+                                            failures.isNotEmpty() ->
+                                                String.format(
+                                                    java.util.Locale.getDefault(),
+                                                    importPartialTemplate,
+                                                    failures.size,
+                                                    failures.map { it.error.code }.distinct().joinToString(", "),
+                                                )
+                                            else -> importSuccessText
+                                        }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, e.message ?: importErrorText, Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    isImporting = false
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            enabled = coldBackupAvailable && !isExporting && !isImporting,
-                        ) {
-                            if (isImporting) CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
-                            Icon(imageVector = NexoIcons.CloudDownload, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
-                            Text(text = stringResource(if (isImporting) R.string.settings_drive_cold_importing else R.string.settings_drive_cold_import), fontWeight = FontWeight.SemiBold)
-                        }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        enabled = coldBackupAvailable && !isExporting && !isImporting,
+                    ) {
+                        if (isImporting) CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
+                        Icon(imageVector = NexoIcons.CloudDownload, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+                        Text(text = stringResource(if (isImporting) R.string.settings_drive_cold_importing else R.string.settings_drive_cold_import), fontWeight = FontWeight.SemiBold)
+                    }
+                    coldBackupBlockedReason?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -377,3 +399,5 @@ private fun SettingsDataStorageScreenLightPreview() {
         )
     }
 }
+
+private fun Throwable?.isDriveAuthFailure(): Boolean = this is AppError && category == ErrorCategory.AUTH

@@ -96,15 +96,19 @@ private object WidgetColors {
 @Composable
 private fun StreakWidgetContent(snapshot: StreakWidgetSnapshot) {
     val size = LocalSize.current
+    val showsBook = size.width >= StreakWidget.MEDIUM.width
+    // On a device, taps on the book row's cover or title opened the app, i.e.
+    // landed on this root handler, so with a book on screen the root opens it too.
+    val open = if (showsBook) openAction(snapshot.book) else actionStartActivity<MainActivity>()
     Box(
         modifier =
             GlanceModifier
                 .fillMaxSize()
                 .background(WidgetColors.background)
                 .cornerRadius(24.dp)
-                .clickable(actionStartActivity<MainActivity>()),
+                .clickable(open),
     ) {
-        if (size.width < StreakWidget.MEDIUM.width) {
+        if (!showsBook) {
             SmallLayout(snapshot)
         } else {
             MediumLayout(snapshot, tall = size.height >= StreakWidget.MEDIUM_TALL.height)
@@ -212,7 +216,7 @@ private fun BookRow(
     tall: Boolean,
 ) {
     val context = LocalContext.current
-    val open = book?.let { openBookAction(it.id) } ?: actionStartActivity<MainActivity>()
+    val open = openAction(book)
     Row(
         modifier = GlanceModifier.fillMaxWidth().clickable(open),
         verticalAlignment = Alignment.CenterVertically,
@@ -264,7 +268,12 @@ private fun BookRow(
 
 private val BookIdKey = ActionParameters.Key<String>(OpenBookRequests.EXTRA_BOOK_ID)
 
-private fun openBookAction(bookId: String): Action = actionStartActivity<MainActivity>(actionParametersOf(BookIdKey to bookId))
+private fun openAction(book: WidgetBook?): Action =
+    if (book == null) {
+        actionStartActivity<MainActivity>()
+    } else {
+        actionStartActivity<MainActivity>(actionParametersOf(BookIdKey to book.id))
+    }
 
 @Composable
 private fun headline(message: StreakMessage): String {

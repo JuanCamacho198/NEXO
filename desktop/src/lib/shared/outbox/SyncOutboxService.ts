@@ -51,6 +51,8 @@ import { METRIC_NAMES } from '$lib/shared/logger/metricTypes';
 import { bucketDepth, bucketDurationMs } from '$lib/shared/logger/metricBuckets';
 import { logger } from '$lib/shared/logger/Logger';
 import { recordDiscarded } from '$lib/shared/stores/discardedChanges.svelte';
+import { isNetworkFailure } from '$lib/shared/services/networkFailure';
+import { outboxStatus } from './outboxStatus.svelte';
 
 /** Max breaker pause in seconds (D4): pause = min(300, 60·2^(streak−1)). */
 const BREAKER_MAX_PAUSE_SECONDS = 300;
@@ -197,7 +199,10 @@ export class SyncOutboxService {
       // Same skip contract as SR-1.1. Fast path only — the Tauri webview is not
       // known to flip navigator.onLine on network loss, so correctness still
       // rests on the persisted retry/backoff state, never on this guard.
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        outboxStatus.reportReachable(false);
+        return;
+      }
 
       // SR-1.1: no live session → skip the entire flush. Rows keep their retry
       // state; no request fires; no markFailed; no prune.
@@ -234,6 +239,7 @@ export class SyncOutboxService {
       }
 
       if (items.length > 0) {
+        outboxStatus.setFlushing(true);
         // Journey crumb: sync attempted with FIFO queue depth (ids/enums only).
         captureBreadcrumb('action', BREADCRUMB_LABELS.SYNC_TRIGGER, {
           queueDepth: items.length,
@@ -246,6 +252,7 @@ export class SyncOutboxService {
         try {
           await this.handler(item.entityType, item.entityId, item.operation, item.payloadJson);
           await this.dao.delete(item.id);
+          outboxStatus.reportReachable(true);
           if (isBook && item.entityId) recordCatalogSyncSuccess(item.entityId);
         } catch (err) {
           // The session dropped mid-flush: the row stays as it was (no delete,
@@ -255,6 +262,7 @@ export class SyncOutboxService {
             break;
           }
           hadAnyFailure = true;
+          if (isNetworkFailure(err)) outboxStatus.reportReachable(false);
           // BOOK rows feed the background catalog status line (aggregated, not
           // a per-cycle toast); the retry/backoff/breaker behaviour below is
           // unchanged.
@@ -307,6 +315,8 @@ export class SyncOutboxService {
       }
     } finally {
       this.flushing = false;
+      outboxStatus.setFlushing(false);
+      if (gatePassed) void outboxStatus.refresh();
 
       if (gatePassed) {
         const flushElapsed = performance.now() - flushStart;

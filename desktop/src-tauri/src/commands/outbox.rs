@@ -159,18 +159,34 @@ pub fn add_coalesced_sync_outbox_item_internal(
             },
         )?;
 
+    let incoming_fill_only =
+        payload.get("fillOnly").and_then(|v| v.as_bool()).unwrap_or(false) as i64;
+
     let now = chrono::Utc::now().to_rfc3339();
     let tx = conn.unchecked_transaction()?;
 
     // Latest-wins UPDATE: only overwrite when the stored row is not newer.
     // For DICTIONARY_WORD DELETE, we coalesce to latest operation (DELETE wins over UPSERT if newer).
+    // A fill-only payload never replaces a stored user edit; a user edit always replaces a
+    // stored fill-only payload regardless of timestamps.
     let updated = tx.execute(
         "UPDATE sync_outbox
          SET payload_json = ?1, operation = ?2, retry_count = 0, last_error = NULL, next_retry_at = ?3
          WHERE entity_type = ?4 AND entity_id = ?5
            AND user_id = ?6
-           AND json_extract(payload_json, '$.updatedAt') <= ?7",
-        rusqlite::params![payload_json, operation, now, entity_type, entity_id, user_id, updated_at],
+           AND (?8 = 0 OR COALESCE(json_extract(payload_json, '$.fillOnly'), 0) = 1)
+           AND (json_extract(payload_json, '$.updatedAt') <= ?7
+                OR (?8 = 0 AND COALESCE(json_extract(payload_json, '$.fillOnly'), 0) = 1))",
+        rusqlite::params![
+            payload_json,
+            operation,
+            now,
+            entity_type,
+            entity_id,
+            user_id,
+            updated_at,
+            incoming_fill_only
+        ],
     )?;
 
     let id = if updated > 0 {
@@ -466,6 +482,43 @@ mod outbox_tests {
 
     fn count_rows(conn: &Connection) -> i64 {
         conn.query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0)).unwrap()
+    }
+
+    fn metadata_payload(description: &str, fill_only: bool, updated_at: &str) -> String {
+        format!(
+            r#"{{"userId":"u1","description":"{}","fillOnly":{},"updatedAt":"{}"}}"#,
+            description, fill_only, updated_at
+        )
+    }
+
+    fn stored_payload(conn: &Connection) -> String {
+        conn.query_row("SELECT payload_json FROM sync_outbox", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn fill_only_never_replaces_a_stored_user_edit() {
+        let conn = outbox_connection();
+        let edit = metadata_payload("edit", false, "2026-12-10T10:00:00Z");
+        let fill = metadata_payload("fill", true, "2026-12-10T10:00:05Z");
+        add_coalesced_sync_outbox_item_internal(&conn, "BOOK_METADATA", "b1", "UPSERT", &edit)
+            .unwrap();
+        add_coalesced_sync_outbox_item_internal(&conn, "BOOK_METADATA", "b1", "UPSERT", &fill)
+            .unwrap();
+        assert_eq!(count_rows(&conn), 1);
+        assert_eq!(stored_payload(&conn), edit);
+    }
+
+    #[test]
+    fn user_edit_replaces_a_stored_fill_only() {
+        let conn = outbox_connection();
+        let fill = metadata_payload("fill", true, "2026-12-10T10:00:05Z");
+        let edit = metadata_payload("edit", false, "2026-12-10T10:00:00Z");
+        add_coalesced_sync_outbox_item_internal(&conn, "BOOK_METADATA", "b1", "UPSERT", &fill)
+            .unwrap();
+        add_coalesced_sync_outbox_item_internal(&conn, "BOOK_METADATA", "b1", "UPSERT", &edit)
+            .unwrap();
+        assert_eq!(count_rows(&conn), 1);
+        assert_eq!(stored_payload(&conn), edit);
     }
 
     #[test]

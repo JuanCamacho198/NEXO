@@ -84,9 +84,6 @@
     <issue id="VectorRaster" message="Limit vector icons sizes to 200×200 to keep icon drawing fast; see https://developer.android.com/studio/write/vector-asset-studio#when for more" errorLine1="    android:width=&quot;512dp&quot;" errorLine2="                   ~~~~~">
         <location file="src/main/res/drawable/ic_trash.xml" line="2" column="20" />
     </issue>
-    <issue id="VectorRaster" message="Limit vector icons sizes to 200×200 to keep icon drawing fast; see https://developer.android.com/studio/write/vector-asset-studio#when for more" errorLine1="    android:width=&quot;288dp&quot;" errorLine2="                   ~~~~~">
-        <location file="src/main/res/drawable/nexo_splash_mark.xml" line="20" column="20" />
-    </issue>
     <issue id="AndroidGradlePluginVersion" message="A newer version of Gradle than 8.13 is available: 8.14.7" errorLine1="distributionUrl=https\://services.gradle.org/distributions/gradle-8.13-bin.zip" errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location file="$HOME/Documents/PROYECTOS/NEXTPAGE/android/gradle/wrapper/gradle-wrapper.properties" line="3" column="17" />
     </issue>

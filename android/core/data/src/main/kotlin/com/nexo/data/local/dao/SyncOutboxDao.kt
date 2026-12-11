@@ -36,6 +36,18 @@ interface SyncOutboxDao {
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE user_id = :userId")
     fun observePendingCount(userId: String): kotlinx.coroutines.flow.Flow<Int>
 
+    /**
+     * Reading-data changes still queued (progress, highlights, bookmarks, sessions,
+     * book metadata). Excludes `BOOK|CREATE` rows: those are book FILE uploads to
+     * Drive, which wait on Drive authorization, not on the connection.
+     */
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE user_id = :userId AND NOT (entity_type = 'BOOK' AND operation = 'CREATE')")
+    fun observePendingDataChangeCount(userId: String): kotlinx.coroutines.flow.Flow<Int>
+
+    /** Books whose file is still waiting to be uploaded to Drive (`BOOK|CREATE` rows). */
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE user_id = :userId AND entity_type = 'BOOK' AND operation = 'CREATE'")
+    fun observePendingBookUploadCount(userId: String): kotlinx.coroutines.flow.Flow<Int>
+
     @Query("SELECT * FROM sync_outbox WHERE user_id = :userId AND entity_type = :type AND entity_id = :entityId LIMIT 1")
     suspend fun getByTypeAndEntityId(
         type: String,

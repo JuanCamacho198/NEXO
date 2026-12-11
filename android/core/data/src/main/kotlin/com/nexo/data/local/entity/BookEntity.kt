@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.nexo.domain.model.BookStatus
 
 @Entity(
     tableName = "books",
@@ -32,6 +33,16 @@ data class BookEntity(
     val description: String? = null,
     @ColumnInfo(name = "user_rating")
     val userRating: Int? = null,
+    @ColumnInfo(name = "rating_updated_at")
+    val ratingUpdatedAtEpochMillis: Long? = null,
+    @ColumnInfo(name = "reading_status")
+    val readingStatus: String? = null,
+    @ColumnInfo(name = "reading_status_updated_at")
+    val readingStatusUpdatedAtEpochMillis: Long? = null,
+    @ColumnInfo(name = "is_favorite", defaultValue = "0")
+    val isFavorite: Boolean = false,
+    @ColumnInfo(name = "favorite_updated_at")
+    val favoriteUpdatedAtEpochMillis: Long? = null,
     @ColumnInfo(name = "updated_at")
     val updatedAtEpochMillis: Long,
     @ColumnInfo(name = "deleted_at")
@@ -64,3 +75,11 @@ data class BookEntity(
     @ColumnInfo(name = "published_date") val publishedDate: String? = null,
     @ColumnInfo(name = "user_id") val userId: String = "",
 )
+
+fun BookEntity.legacyStatus(): String? =
+    when (readingStatus) {
+        "to_read" -> BookStatus.PLAN_TO_READ
+        "reading" -> BookStatus.READING
+        "completed" -> BookStatus.COMPLETED
+        else -> null
+    }

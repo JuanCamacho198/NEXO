@@ -46,6 +46,7 @@ class ReadingStatsRepositoryImpl(
      * the streak) sums every device of the account; null keeps it local-only.
      */
     private val remoteSessionDays: RemoteSessionDays? = null,
+    private val stampClock: () -> Long = System::currentTimeMillis,
 ) : ReadingStatsRepository {
     override fun observeStats(
         bookId: String,
@@ -133,7 +134,7 @@ class ReadingStatsRepositoryImpl(
         durationMinutes: Int,
         userId: String,
     ) {
-        val now = System.currentTimeMillis()
+        val now = stampClock()
         val date = ReadingDay.readingDayStartMillis(Instant.ofEpochMilli(startTimeEpochMillis), zoneId)
         val id = readingSessionId(userId, bookId, startTimeEpochMillis)
 

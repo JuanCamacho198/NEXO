@@ -308,7 +308,14 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideClockOffsetTracker(): ClockOffsetTracker = SupabaseClientProvider.clockOffset
+    fun provideClockOffsetTracker(
+        @ApplicationContext context: Context,
+    ): ClockOffsetTracker {
+        val preferences =
+            com.nexo.data.remote.supabase
+                .ClockOffsetPreferences(context)
+        return SupabaseClientProvider.clockOffset.also { it.restore(preferences.load(), preferences) }
+    }
 
     @Provides
     @Singleton
@@ -347,6 +354,8 @@ object NetworkModule {
         dataSource: SupabaseProgressDataSource,
         outboxCommit: OutboxCommit,
         catchUpCursor: CatchUpCursorStore,
+        collectionDao: com.nexo.data.local.dao.CollectionDao,
+        clockOffset: ClockOffsetTracker,
     ): SupabaseProgressSync =
         SupabaseProgressSync(
             outboxDao = outboxDao,
@@ -359,6 +368,10 @@ object NetworkModule {
             dataSource = dataSource,
             outboxCommit = outboxCommit,
             catchUpCursor = catchUpCursor,
+            stampClock = clockOffset::serverNowMillis,
+            collectionSync =
+                com.nexo.data.remote.supabase
+                    .CollectionSync(collectionDao),
         )
 
     @Provides
@@ -413,6 +426,7 @@ object NetworkModule {
         bookCatalogDataSource: SupabaseBookCatalogDataSource,
         progressDataSource: SupabaseProgressDataSource,
         sessionManager: SessionManager,
+        driveCoordinator: DriveCoordinator,
     ): DriveColdBackupService =
         DriveColdBackupService(
             remoteDataSource = remoteDataSource,
@@ -424,6 +438,7 @@ object NetworkModule {
             bookCatalogDataSource = bookCatalogDataSource,
             progressDataSource = progressDataSource,
             sessionManager = sessionManager,
+            tokenRefresher = { driveCoordinator.refreshAccessToken() },
         )
 
     // ── Catalog ─────────────────────────────────────────────────────────
@@ -712,11 +727,13 @@ object NetworkModule {
         client: com.nexo.data.remote.translation.MyMemoryTranslationClient,
         cacheDao: com.nexo.data.local.dao.TranslationCacheDao,
         activeUserProvider: ActiveUserProvider,
+        connectivityObserver: com.nexo.domain.connectivity.ConnectivityObserver,
     ): com.nexo.domain.repository.TranslationRepository =
         com.nexo.data.repository.RoomTranslationRepository(
             client = client,
             cacheDao = cacheDao,
             activeUser = activeUserProvider,
+            connectivity = connectivityObserver,
         )
 
     @Provides
@@ -762,6 +779,7 @@ object NetworkModule {
         translationClient: com.nexo.data.remote.translation.MyMemoryTranslationClient,
         definitionCacheDao: com.nexo.data.local.dao.DefinitionCacheDao,
         activeUserProvider: ActiveUserProvider,
+        connectivityObserver: com.nexo.domain.connectivity.ConnectivityObserver,
     ): com.nexo.domain.repository.DefinitionRepository =
         com.nexo.data.repository.CachedDefinitionRepository(
             delegate =
@@ -771,6 +789,7 @@ object NetworkModule {
                 ),
             cacheDao = definitionCacheDao,
             activeUser = activeUserProvider,
+            connectivity = connectivityObserver,
         )
 
     @Provides

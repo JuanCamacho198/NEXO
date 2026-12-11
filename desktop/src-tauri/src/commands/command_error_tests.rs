@@ -134,7 +134,7 @@ fn a_poisoned_repository_lock_does_not_flatten_the_error() {
 #[test]
 fn deleting_a_missing_collection_reports_not_found() {
     let repository = crate::repository::tests::new_repository_for_tests();
-    let error = crate::repository::collections::delete_collection(&repository, 9_999)
+    let error = crate::repository::collections::delete_collection(&repository, 9_999, None)
         .expect_err("missing collection must fail");
 
     assert!(matches!(error, AppError::NotFound(_)), "{error:?}");
@@ -178,7 +178,7 @@ fn a_domain_code_travels_as_data_not_as_message_text() {
 fn deleting_a_system_collection_is_refused_with_a_reason() {
     let repository = crate::repository::tests::new_repository_for_tests();
     // Migration 0006 seeds `Favoritos`, `Leyendo`, `Leídos` with is_system = 1.
-    let error = crate::repository::collections::delete_collection(&repository, 1)
+    let error = crate::repository::collections::delete_collection(&repository, 1, None)
         .expect_err("system collection must not be deletable");
 
     assert!(matches!(error, AppError::InvalidInput(_)), "{error:?}");

@@ -29,6 +29,11 @@ vi.mock('$lib/shared/ports/adapters/tauri/TauriViewerAdapter', () => ({
   TauriViewerAdapter: class {},
 }));
 
+vi.mock('$lib/shared/sync/userStatePull', () => ({
+  pullUserState: vi.fn().mockResolvedValue(undefined),
+  backfillUserState: vi.fn().mockResolvedValue(0),
+}));
+
 vi.mock('$lib/shared/logger/Logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -118,35 +123,73 @@ afterEach(() => {
 });
 
 describe('catch-up pull', () => {
-  it('asks every table for rows changed since lastPull minus the 2-minute overlap', async () => {
+  it('asks every table for rows synced since the stored server cursor minus the overlap', async () => {
+    const { readingDataCursorKey, CATCH_UP_OVERLAP_MS } = mod;
+    storage.set(readingDataCursorKey('u1'), '2026-12-04T09:00:00.000Z');
+    const { state } = makeState();
+
+    await state.catchUp();
+
+    const expectedSince = new Date(
+      Date.parse('2026-12-04T09:00:00.000Z') - CATCH_UP_OVERLAP_MS,
+    ).toISOString();
+    expect(client.gt.mock.calls).toEqual(
+      expect.arrayContaining([
+        ['reading_progress', 'synced_at', expectedSince],
+        ['bookmarks', 'synced_at', expectedSince],
+        ['highlights', 'synced_at', expectedSince],
+        ['reading_sessions', 'synced_at', expectedSince],
+      ]),
+    );
+    expect(client.gt).toHaveBeenCalledTimes(4);
+  });
+
+  it('ignores the device-clock lastPull and pulls everything on the first run after upgrade', async () => {
     const { lastPullKey } = mod;
     storage.set(lastPullKey('u1'), '2026-12-04T09:00:00.000Z');
     const { state } = makeState();
 
     await state.catchUp();
 
-    const expectedSince = '2026-12-04T08:58:00.000Z';
-    expect(client.gt.mock.calls).toEqual(
-      expect.arrayContaining([
-        ['reading_progress', 'updated_at', expectedSince],
-        ['bookmarks', 'updated_at', expectedSince],
-        ['highlights', 'updated_at', expectedSince],
-        ['reading_sessions', 'updated_at', expectedSince],
-      ]),
+    expect(client.gt).toHaveBeenCalledWith(
+      'reading_progress',
+      'synced_at',
+      new Date(0).toISOString(),
     );
-    expect(client.gt).toHaveBeenCalledTimes(4);
   });
 
-  it('pulls everything the first time, when no lastPull is stored', async () => {
+  it('stores the highest server synced_at as the cursor, even when updated_at is older', async () => {
+    const { readingDataCursorKey } = mod;
+    tables.bookmarks = {
+      data: [
+        {
+          id: 'bm1',
+          user_id: 'u1',
+          book_id: 'book-1',
+          cfi_location: 'c',
+          updated_at: '2020-01-01T00:00:00.000Z',
+          synced_at: '2026-12-04T09:59:00.000Z',
+        },
+      ],
+      error: null,
+    };
+    const { state, viewerPort } = makeState();
+
+    await state.catchUp();
+
+    expect(viewerPort.saveBookmark).toHaveBeenCalled();
+    expect(storage.get(readingDataCursorKey('u1'))).toBe('2026-12-04T09:59:00.000Z');
+  });
+
+  it('keeps the cursor when a table fails to fetch', async () => {
+    const { readingDataCursorKey } = mod;
+    storage.set(readingDataCursorKey('u1'), '2026-12-04T09:00:00.000Z');
+    tables.bookmarks = { data: null, error: new Error('boom') };
     const { state } = makeState();
 
     await state.catchUp();
 
-    expect(client.gt).toHaveBeenCalledWith(
-      'reading_progress',
-      'updated_at',
-      new Date(0).toISOString(),
-    );
+    expect(storage.get(readingDataCursorKey('u1'))).toBe('2026-12-04T09:00:00.000Z');
   });
 
   it('applies pulled rows through the realtime apply path, soft deletes included', async () => {

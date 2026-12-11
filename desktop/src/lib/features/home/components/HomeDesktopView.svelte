@@ -23,6 +23,8 @@
     navbarActions?: Snippet;
     continueSection?: Snippet;
     shelfSection?: Snippet;
+    welcomeSection?: Snippet;
+    showWelcome?: boolean;
     continueCount?: number;
     shelfCount?: number;
     statsMinutes?: number;
@@ -37,8 +39,12 @@
     navbarActions,
     continueSection,
     shelfSection,
+    welcomeSection,
+    showWelcome = false,
     onNavigateLibrary,
   }: Props = $props();
+
+  const welcoming = $derived(showWelcome && welcomeSection !== undefined);
 
   onMount(() => {
     void statsState.loadStreak(undefined, authState.userId ?? '');
@@ -51,7 +57,7 @@
   <section class="relative" aria-labelledby="home-active-reading-heading">
     <h2 id="home-active-reading-heading" class="sr-only">{t('home.activeReading')}</h2>
 
-    {#if navbarActions}
+    {#if navbarActions && !welcoming}
       <!-- Shares the heading row of "continue reading", top-right. -->
       <div class="absolute top-0 right-0 z-10 flex items-center">
         {@render navbarActions()}
@@ -59,7 +65,9 @@
     {/if}
 
     <div class="min-w-0">
-      {#if continueSection}
+      {#if welcoming && welcomeSection}
+        {@render welcomeSection()}
+      {:else if continueSection}
         {@render continueSection()}
       {:else}
         <p class="text-sm text-(--color-text-muted)">{t('home.continueReadingPlaceholder')}</p>
@@ -77,7 +85,9 @@
     />
   </div>
 
-  <div class="mt-10">
-    <HomeMainContent {t} {shelfSection} {onNavigateLibrary} />
-  </div>
+  {#if !welcoming}
+    <div class="mt-10">
+      <HomeMainContent {t} {shelfSection} {onNavigateLibrary} />
+    </div>
+  {/if}
 </div>

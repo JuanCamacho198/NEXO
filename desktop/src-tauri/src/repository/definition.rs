@@ -25,7 +25,12 @@ use crate::models::{
     DefinitionCacheEntryDto, DefinitionItemDto, LibraryDefinitionResult, LibraryDefinitionSource,
 };
 
+use super::lookup_cache::{self, normalize_lookup_text, LookupTable, LOOKUP_CACHE_MAX_ROWS};
 use super::LibraryRepository;
+
+/// Rows of definition cache one account may keep; the least recently read go
+/// first (migration 0030).
+pub const DEFINITION_CACHE_MAX_ROWS: i64 = LOOKUP_CACHE_MAX_ROWS;
 
 /// Longest word the cache will store. Mirrors the shape of
 /// `MAX_TRANSLATION_TEXT_LEN` in `repository/translation.rs` rather than the
@@ -173,11 +178,12 @@ pub fn read_cached_definition(
     let Some(owner) = cache_owner(user_id) else {
         return Ok(None);
     };
-    if word.trim().is_empty() {
+    let word = normalize_lookup_text(word);
+    if word.is_empty() {
         return Ok(None);
     }
 
-    let key = definition_cache_key(owner, reader_language, word_language, word);
+    let key = definition_cache_key(owner, reader_language, word_language, &word);
     let hit: Option<(String, String, String, String)> = repo
         .connection
         .prepare(
@@ -202,6 +208,8 @@ pub fn read_cached_definition(
         Ok(parsed) => parsed,
         Err(_) => return Ok(None),
     };
+
+    lookup_cache::touch(&repo.connection, LookupTable::Definition, owner, &key);
 
     Ok(Some(LibraryDefinitionResult {
         word: stored_word,
@@ -245,7 +253,8 @@ pub fn cache_definition(
         return Ok(false);
     }
 
-    validate_word(word)?;
+    let word = normalize_lookup_text(word);
+    validate_word(&word)?;
     validate_language_tag("readerLanguage", reader_language)?;
     validate_language_tag("wordLanguage", word_language)?;
 
@@ -258,19 +267,20 @@ pub fn cache_definition(
         )));
     }
 
-    let key = definition_cache_key(owner, reader_language, word_language, word);
-    let now = chrono::Utc::now().to_rfc3339();
+    let key = definition_cache_key(owner, reader_language, word_language, &word);
+    let now = lookup_cache::now();
 
     repo.connection.execute(
         "INSERT INTO definition_cache
            (user_id, cache_key, word, word_language, reader_language,
-            definitions, source, attribution, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            definitions, source, attribution, created_at, last_used_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
          ON CONFLICT(user_id, cache_key) DO UPDATE SET
            definitions = excluded.definitions,
            source = excluded.source,
            attribution = excluded.attribution,
-           created_at = excluded.created_at",
+           created_at = excluded.created_at,
+           last_used_at = excluded.last_used_at",
         params![
             owner,
             key,
@@ -283,6 +293,14 @@ pub fn cache_definition(
             now
         ],
     )?;
+
+    // A prune failure is housekeeping, not a failed write: the row IS cached.
+    let _ = lookup_cache::prune(
+        &repo.connection,
+        LookupTable::Definition,
+        owner,
+        DEFINITION_CACHE_MAX_ROWS,
+    );
 
     Ok(true)
 }
@@ -703,5 +721,65 @@ mod tests {
                 .unwrap();
             assert_eq!(present.as_deref(), Some(column), "definition_cache.{column} is missing");
         }
+    }
+
+    fn definition_rows(repo: &LibraryRepository, owner: &str) -> i64 {
+        repo.connection
+            .query_row(
+                "SELECT COUNT(*) FROM definition_cache WHERE user_id = ?1",
+                params![owner],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    /// Writes past the cap keep the account at the cap; the read entry survives
+    /// while the never-read oldest one goes (LRU, migration 0030).
+    #[test]
+    fn writing_past_the_cap_evicts_the_least_recently_read_word() {
+        let repo = new_repository();
+        for word in ["uno", "dos", "tres"] {
+            cache_definition(&repo, OWNER, word, "es", "es", &native_result(word, "x")).unwrap();
+        }
+        repo.connection
+            .execute(
+                "UPDATE definition_cache SET last_used_at = CASE word
+                   WHEN 'uno' THEN '2020-01-01' WHEN 'dos' THEN '2020-01-02' ELSE '2020-01-03' END",
+                [],
+            )
+            .unwrap();
+        assert!(read_cached_definition(&repo, OWNER, "uno", "es", "es").unwrap().is_some());
+
+        let removed =
+            lookup_cache::prune(&repo.connection, LookupTable::Definition, OWNER, 2).unwrap();
+
+        assert_eq!(removed, 1);
+        assert_eq!(definition_rows(&repo, OWNER), 2);
+        assert!(read_cached_definition(&repo, OWNER, "uno", "es", "es").unwrap().is_some());
+        assert_eq!(read_cached_definition(&repo, OWNER, "dos", "es", "es").unwrap(), None);
+        assert!(read_cached_definition(&repo, OWNER, "tres", "es", "es").unwrap().is_some());
+    }
+
+    #[test]
+    fn the_write_path_enforces_the_cap() {
+        assert_eq!(DEFINITION_CACHE_MAX_ROWS, 5_000);
+        let repo = new_repository();
+        for index in 0..=DEFINITION_CACHE_MAX_ROWS {
+            let word = format!("w{index}");
+            cache_definition(&repo, OWNER, &word, "es", "es", &native_result(&word, "x")).unwrap();
+        }
+
+        assert_eq!(definition_rows(&repo, OWNER), DEFINITION_CACHE_MAX_ROWS);
+        assert_eq!(read_cached_definition(&repo, OWNER, "w0", "es", "es").unwrap(), None);
+        assert!(read_cached_definition(&repo, OWNER, "w5000", "es", "es").unwrap().is_some());
+    }
+
+    #[test]
+    fn surrounding_and_repeated_whitespace_is_the_same_word() {
+        let repo = new_repository();
+        cache_definition(&repo, OWNER, " casa\n", "es", "es", &native_result("casa", "x")).unwrap();
+
+        assert!(read_cached_definition(&repo, OWNER, "casa", "es", "es").unwrap().is_some());
+        assert!(read_cached_definition(&repo, OWNER, "  casa ", "es", "es").unwrap().is_some());
     }
 }

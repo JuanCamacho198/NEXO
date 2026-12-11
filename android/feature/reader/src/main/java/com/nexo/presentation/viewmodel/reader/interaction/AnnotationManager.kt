@@ -54,7 +54,7 @@ internal class AnnotationManager(
     fun onSaveNote(text: String) {
         val activeId = selectionManager.activeHighlightId() ?: return
         val existing = store.value.highlights.find { it.id == activeId } ?: return
-        val updated = existing.copy(note = text.ifBlank { null }, updatedAtEpochMillis = System.currentTimeMillis())
+        val updated = existing.copy(note = text.ifBlank { null }, updatedAtEpochMillis = readerRepository.stampNowMillis())
         scope.launch(mainDispatcher) { readerRepository.upsertHighlight(updated, activeUser.requireUserId()) }
         selectionManager.coordinator = SelectionCoordinator.MenuClosed()
         store.update {
@@ -86,7 +86,7 @@ internal class AnnotationManager(
                 val pdfAnchor = selection.pdfAnchor
                 val highlight =
                     if (pdfAnchor != null) {
-                        pdfHighlight(bookId = bookId, anchor = pdfAnchor, text = text)
+                        pdfHighlight(bookId = bookId, anchor = pdfAnchor, text = text, updatedAtEpochMillis = readerRepository.stampNowMillis())
                     } else {
                         val locatorJson = selection.locator?.let { CfiMigrator.locatorToJson(it) }
                         val cfiRange =
@@ -105,7 +105,7 @@ internal class AnnotationManager(
                             textContent = text,
                             note = null,
                             color = HighlightColor.YELLOW.hex,
-                            updatedAtEpochMillis = System.currentTimeMillis(),
+                            updatedAtEpochMillis = readerRepository.stampNowMillis(),
                             deletedAtEpochMillis = null,
                             locatorJson = locatorJson,
                         )
@@ -166,7 +166,7 @@ internal class AnnotationManager(
     fun onSaveTag(text: String) {
         val activeId = selectionManager.activeHighlightId() ?: return
         val existing = store.value.highlights.find { it.id == activeId } ?: return
-        val updated = existing.copy(tag = text.ifBlank { null }, updatedAtEpochMillis = System.currentTimeMillis())
+        val updated = existing.copy(tag = text.ifBlank { null }, updatedAtEpochMillis = readerRepository.stampNowMillis())
         scope.launch(mainDispatcher) { readerRepository.upsertHighlight(updated, activeUser.requireUserId()) }
         selectionManager.dismissMenuAndClearSelection()
     }

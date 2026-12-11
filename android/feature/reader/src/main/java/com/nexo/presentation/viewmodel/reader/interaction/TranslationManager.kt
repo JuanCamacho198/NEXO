@@ -122,7 +122,11 @@ internal class TranslationManager(
                 val state =
                     when (val outcome = repo.translate(text, sourceLanguage, targetLanguage)) {
                         is TranslationOutcome.Translated ->
-                            TranslationPanelState.Result(translated = outcome.text, languages = languages)
+                            TranslationPanelState.Result(
+                                translated = outcome.text,
+                                languages = languages,
+                                savedOffline = outcome.savedOffline,
+                            )
                         // The service answered with nothing usable (the `francés` →
                         // `francés` echo). NOT a pair collision — the pair resolved
                         // fine, so this is the genuinely missing translation and
@@ -132,11 +136,7 @@ internal class TranslationManager(
                                 reason = NoTranslationReason.UNKNOWN_SOURCE,
                                 languages = languages,
                             )
-                        TranslationOutcome.Offline ->
-                            TranslationPanelState.Error(
-                                message = appContext.getString(R.string.translation_offline),
-                                languages = languages,
-                            )
+                        TranslationOutcome.Offline -> TranslationPanelState.Offline(languages)
                         is TranslationOutcome.Error ->
                             TranslationPanelState.Error(message = outcome.message, languages = languages)
                     }

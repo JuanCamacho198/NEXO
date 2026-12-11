@@ -42,8 +42,6 @@
     <string name="book_card_remove_from_library">Remove from library</string>
     <!-- Book detail -->
     <string name="book_detail_estimated_pages">\u2248%1$d</string>
-    <string name="book_detail_rating_star_full">%1$d stars</string>
-    <string name="book_detail_rating_star_half">%1$.1f stars</string>
     <string name="book_download">Download</string>
     <string name="book_downloading">Downloading…</string>
     <!-- Navigation errors -->
@@ -141,6 +139,9 @@
     <string name="definition_loading">Looking up…</string>
     <string name="definition_no_definition">No definition found for this word.</string>
     <string name="definition_service_failed">The dictionary service failed.</string>
+    <string name="definition_offline_not_saved">Offline: this word isn\'t saved yet. Look it up again when you\'re back online.</string>
+    <string name="translation_offline_not_saved">Offline: this phrase isn\'t saved yet. Look it up again when you\'re back online.</string>
+    <string name="reader_lookup_saved_offline">Saved offline</string>
     <string name="definition_translated_mark">Translated automatically — may be inaccurate.</string>
     <string name="definition_word_language">Word language: %1$s</string>
     <string name="definition_word_language_unknown">Word language: unknown</string>
@@ -324,6 +325,10 @@
     <string name="home_my_bookshelf_title">My bookshelf</string>
     <string name="home_nexo_title">NEXO</string>
     <string name="home_no_current_book">No current book</string>
+    <string name="home_welcome_title">Start your library</string>
+    <string name="home_welcome_body">Import an ePub or PDF, or try a sample book.</string>
+    <string name="home_welcome_import">Import book</string>
+    <string name="home_welcome_sample">Open sample book</string>
     <string name="home_progress_percent">%1$d%%</string>
     <string name="home_search_results">Results</string>
     <string name="home_sessions">Sessions</string>
@@ -374,8 +379,8 @@
     <!-- Library -->
     <string name="library_menu_edit_metadata">Edit Metadata</string>
     <!-- Library Context Menu -->
-    <string name="library_menu_mark_completed">Mark as read</string>
-    <string name="library_menu_mark_plan_to_read">Plan to Read</string>
+    <string name="library_menu_mark_completed">Mark as finished</string>
+    <string name="library_menu_mark_plan_to_read">Mark as to read</string>
     <string name="library_menu_remove">Remove from Library</string>
     <string name="library_menu_share">Share file</string>
     <string name="library_remove_cancel">Cancel</string>
@@ -396,8 +401,8 @@
     <!-- Library snackbars -->
     <string name="library_snackbar_book_deleted">Deleted "%1$s"</string>
     <!-- Library Snackbars -->
-    <string name="library_snackbar_marked_completed">Marked as read</string>
-    <string name="library_snackbar_marked_plan_to_read">Marked as Plan to Read</string>
+    <string name="library_snackbar_marked_completed">Marked as finished</string>
+    <string name="library_snackbar_marked_plan_to_read">Marked as to read</string>
     <string name="library_snackbar_metadata_saved">Metadata updated</string>
     <string name="library_snackbar_status_failed">Couldn\'t update status</string>
     <string name="library_sort_author">Author</string>
@@ -405,11 +410,11 @@
     <string name="library_sort_label">Sort by:</string>
     <string name="library_sort_last_read">Last read</string>
     <string name="library_sort_title">Title</string>
-    <string name="library_status_completed">Completed</string>
+    <string name="library_status_completed">Finished</string>
     <string name="library_status_in_progress">%1$d min</string>
     <string name="library_tab_all">All</string>
-    <string name="library_tab_completed">Completed</string>
-    <string name="library_tab_pending">Pending</string>
+    <string name="library_tab_completed">Finished</string>
+    <string name="library_tab_pending">To read</string>
     <string name="library_tab_reading">Reading</string>
     <string name="library_view_grid">Grid view</string>
     <string name="library_view_list">List view</string>
@@ -753,6 +758,16 @@
     <string name="tour_library_v1_1_body">Tap \"Import book\" to add your EPUB or PDF files, or try a free book.</string>
     <string name="tour_library_v1_2_title">Find free books</string>
     <string name="tour_library_v1_2_body">Search thousands of public-domain classics and add them to your library.</string>
+    <string name="tour_reader_v1_1_title">Show the controls</string>
+    <string name="tour_reader_v1_1_body">Tap the middle of the page to show or hide the toolbar.</string>
+    <string name="tour_reader_v1_2_title">Make it yours</string>
+    <string name="tour_reader_v1_2_body">Text size, theme, margins and font.</string>
+    <string name="tour_reader_v1_3_title">Highlight, define or translate</string>
+    <string name="tour_reader_v1_3_body">Press and hold text to highlight it, look it up or translate it.</string>
+    <string name="tour_reader_v1_4_title">Keep your place</string>
+    <string name="tour_reader_v1_4_body">Add a bookmark to come back here anytime.</string>
+    <string name="tour_tip_first_highlight_v1_1_title">Your first highlight</string>
+    <string name="tour_tip_first_highlight_v1_1_body">Find it in Highlights with your notes. Tap it to change the color or add a note.</string>
     <string name="tour_sample_book_cta">Try a free book</string>
     <string name="tour_sample_book_offline">You need a connection to download the sample book.</string>
     <string name="tour_sample_book_failed">Couldn\'t open the sample book. Try again later.</string>
@@ -776,4 +791,35 @@
     <string name="widget_streak_book_progress">%1$d%%</string>
     <string name="widget_streak_continue">Keep reading</string>
     <string name="widget_streak_open">Open NEXO</string>
+    <!-- Connection / sync chip (Library header) and reader offline mark -->
+    <string name="sync_chip_offline">Offline</string>
+    <plurals name="sync_chip_offline_pending">
+        <item quantity="one">Offline · %d change to upload</item>
+        <item quantity="other">Offline · %d changes to upload</item>
+    </plurals>
+    <string name="reader_offline_indicator">Offline: your changes are saved and will upload when you reconnect</string>
+    <string name="reader_finish_prompt">Finished it? Rate it</string>
+    <string name="reader_finish_dismiss">Dismiss</string>
+    <string name="book_detail_rating_state">%1$s of 5 stars</string>
+    <string name="library_tab_collections">Collections</string>
+    <string name="library_menu_add_to_collection">Add to collection</string>
+    <string name="library_collections_empty_title">No collections yet</string>
+    <string name="library_collections_empty_body">Group your books in lists like Classics or Summer reads.</string>
+    <string name="library_collections_new">New collection</string>
+    <string name="library_collection_empty_body">This collection has no books yet. Add them from a book\'s menu.</string>
+    <string name="library_collection_back">Back to collections</string>
+    <string name="library_collection_options">Collection options</string>
+    <string name="library_collection_rename">Rename</string>
+    <string name="library_collection_delete">Delete</string>
+    <string name="library_collection_name_hint">Collection name</string>
+    <string name="library_collection_create_title">New collection</string>
+    <string name="library_collection_create_confirm">Create</string>
+    <string name="library_collection_rename_title">Rename collection</string>
+    <string name="library_collection_rename_confirm">Save</string>
+    <string name="library_collection_delete_title">Delete collection</string>
+    <string name="library_collection_delete_message">\"%1$s\" will be deleted. Your books stay in the library.</string>
+    <plurals name="library_collection_book_count">
+        <item quantity="one">%d book</item>
+        <item quantity="other">%d books</item>
+    </plurals>
 </resources>

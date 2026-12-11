@@ -104,13 +104,21 @@ pub fn get_progress(
 }
 
 pub fn save_progress(repo: &LibraryRepository, payload: SaveProgressInput) -> AppResult<()> {
+    save_progress_at(repo, payload, None)
+}
+
+pub fn save_progress_at(
+    repo: &LibraryRepository,
+    payload: SaveProgressInput,
+    updated_at_ms: Option<i64>,
+) -> AppResult<()> {
     if payload.book_id.trim().is_empty() {
         return Err(AppError::MissingBookId);
     }
 
     let cfi_location = normalize_cfi_or_json(&payload.cfi_location);
 
-    let now = Utc::now().to_rfc3339();
+    let now = super::stamp_utc(updated_at_ms).to_rfc3339();
 
     let existing_id: Option<String> = repo
         .connection
@@ -125,22 +133,24 @@ pub fn save_progress(repo: &LibraryRepository, payload: SaveProgressInput) -> Ap
         Some(id) => {
             repo.connection.execute(
                 "UPDATE reading_progress
-                     SET cfi_location = ?1, percentage = ?2, updated_at = ?3, version = version + 1
+                     SET cfi_location = ?1, percentage = ?2, updated_at = ?3, version = version + 1,
+                         current_chapter = COALESCE(?5, current_chapter)
                      WHERE id = ?4",
-                params![cfi_location, payload.percentage, now, id],
+                params![cfi_location, payload.percentage, now, id, payload.chapter_index],
             )?;
         }
         None => {
             repo.connection.execute(
-                    "INSERT INTO reading_progress (id, book_id, cfi_location, percentage, updated_at, version)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT INTO reading_progress (id, book_id, cfi_location, percentage, updated_at, version, current_chapter)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         Uuid::new_v4().to_string(),
                         &payload.book_id,
                         &cfi_location,
                         payload.percentage,
                         &now,
-                        1
+                        1,
+                        payload.chapter_index
                     ],
                 )?;
         }
@@ -174,7 +184,8 @@ pub fn upsert_progress(repo: &LibraryRepository, progress: ReadingProgressDto) -
         Some(id) => {
             repo.connection.execute(
                 "UPDATE reading_progress
-                 SET cfi_location = ?1, percentage = ?2, updated_at = ?3, version = version + 1
+                 SET cfi_location = ?1, percentage = ?2, updated_at = ?3, version = version + 1,
+                     current_chapter = NULL
                  WHERE id = ?4",
                 params![cfi_location, progress.percentage, &progress.updated_at, id],
             )?;
@@ -207,6 +218,14 @@ pub fn upsert_progress(repo: &LibraryRepository, progress: ReadingProgressDto) -
 pub fn save_reading_session(
     repo: &LibraryRepository,
     session: ReadingSessionInput,
+) -> AppResult<ReadingSessionSavedDto> {
+    save_reading_session_at(repo, session, None)
+}
+
+pub fn save_reading_session_at(
+    repo: &LibraryRepository,
+    session: ReadingSessionInput,
+    updated_at_ms: Option<i64>,
 ) -> AppResult<ReadingSessionSavedDto> {
     let book_id = session.book_id.trim();
     if book_id.is_empty() {
@@ -267,7 +286,7 @@ pub fn save_reading_session(
         .or_else(|| zone_offset_minutes_from_rfc3339(&session.started_at))
         .unwrap_or(0);
     let date = reading_day_timestamp(started_utc, zone_offset_minutes);
-    let updated_at_epoch_millis = Utc::now().timestamp_millis();
+    let updated_at_epoch_millis = super::stamp_utc(updated_at_ms).timestamp_millis();
 
     repo.connection.execute(
             "INSERT OR REPLACE INTO reading_sessions (id, book_id, started_at, ended_at, duration_seconds, start_percentage, end_percentage, created_at, user_id, date, updated_at_epoch_millis)
@@ -828,6 +847,84 @@ mod tests {
     }
 
     #[test]
+    fn provided_stamp_is_stored_verbatim_and_none_falls_back_to_the_device_clock() {
+        let repo = new_repository();
+        insert_book(&repo, "book-1", "C:/book-1.epub");
+        let input = || SaveProgressInput {
+            book_id: "book-1".to_string(),
+            cfi_location: "cfi".to_string(),
+            percentage: 10.0,
+            chapter_index: None,
+        };
+        let stored = || -> String {
+            repo.connection
+                .query_row(
+                    "SELECT updated_at FROM reading_progress WHERE book_id = 'book-1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+
+        repo.save_progress_at(input(), Some(1_000_000_000_000)).unwrap();
+        assert_eq!(stored(), "2001-09-09T01:46:40+00:00");
+
+        let before = Utc::now();
+        repo.save_progress_at(input(), None).unwrap();
+        let stamp = DateTime::parse_from_rfc3339(&stored()).unwrap();
+        assert!(stamp >= before && stamp <= Utc::now());
+
+        let session = |at| {
+            repo.save_reading_session_at(
+                session_input("u1", "book-1", "2026-08-13T10:00:00Z", 120),
+                at,
+            )
+            .unwrap()
+            .updated_at_epoch_millis
+        };
+        assert_eq!(session(Some(1_000_000_000_000)), 1_000_000_000_000);
+        let before_ms = Utc::now().timestamp_millis();
+        assert!(session(None) >= before_ms);
+    }
+
+    #[test]
+    fn save_progress_stores_chapter_and_keeps_it_when_unknown() {
+        let repo = new_repository();
+        insert_book(&repo, "book-1", "C:/book-1.epub");
+        let save = |chapter_index| {
+            repo.save_progress(SaveProgressInput {
+                book_id: "book-1".to_string(),
+                cfi_location: "cfi".to_string(),
+                percentage: 10.0,
+                chapter_index,
+            })
+            .unwrap();
+        };
+        let chapter = || -> Option<i64> {
+            repo.connection
+                .query_row(
+                    "SELECT current_chapter FROM reading_progress WHERE book_id = 'book-1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        save(Some(4));
+        assert_eq!(chapter(), Some(4));
+        save(None);
+        assert_eq!(chapter(), Some(4));
+        repo.upsert_progress(ReadingProgressDto {
+            id: "remote".to_string(),
+            book_id: "book-1".to_string(),
+            cfi_location: "cfi-remote".to_string(),
+            percentage: 50.0,
+            updated_at: "2026-08-18T17:00:00+00:00".to_string(),
+        })
+        .unwrap();
+        assert_eq!(chapter(), None, "a remote position makes the local chapter stale");
+    }
+
+    #[test]
     fn upsert_progress_consolidates_by_active_book_row() {
         let repo = new_repository();
         insert_book(&repo, "book-1", "C:/book-1.epub");
@@ -837,6 +934,7 @@ mod tests {
             book_id: "book-1".to_string(),
             cfi_location: "cfi-local".to_string(),
             percentage: 10.0,
+            chapter_index: None,
         })
         .unwrap();
 
@@ -1206,6 +1304,7 @@ mod tests {
                 book_id: "book-progress-only".to_string(),
                 cfi_location: "cfi-1".to_string(),
                 percentage: 42.0,
+                chapter_index: None,
             })
             .unwrap();
 

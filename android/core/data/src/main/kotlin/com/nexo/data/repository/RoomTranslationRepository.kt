@@ -5,6 +5,8 @@ import com.nexo.data.local.dao.TranslationCacheDao
 import com.nexo.data.local.entity.TranslationCacheEntity
 import com.nexo.data.remote.translation.MyMemoryTranslationClient
 import com.nexo.data.remote.translation.TranslationResult
+import com.nexo.domain.connectivity.AlwaysOnlineConnectivityObserver
+import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.repository.TranslationRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.translation.CachedTranslation
@@ -30,6 +32,14 @@ import java.util.UUID
  * An anonymous translation still works — it just is not remembered, and it
  * cannot observe another account's cached lookups.
  *
+ * ## Offline
+ *
+ * A hit while [connectivity] reports offline is marked
+ * [TranslationOutcome.Translated.savedOffline]; a miss that cannot reach
+ * MyMemory is [TranslationOutcome.Offline]. A hit refreshes the row's
+ * `last_used_at`, and every write sweeps the account down to
+ * [MAX_CACHED_TRANSLATIONS_PER_USER], least recently used first.
+ *
  * Room I/O runs on [ioDispatcher]; the network call inherits the caller's
  * context. The repository never throws.
  */
@@ -37,6 +47,7 @@ class RoomTranslationRepository(
     private val client: MyMemoryTranslationClient,
     private val cacheDao: TranslationCacheDao,
     private val activeUser: ActiveUserProvider,
+    private val connectivity: ConnectivityObserver = AlwaysOnlineConnectivityObserver,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) : TranslationRepository {
@@ -54,7 +65,11 @@ class RoomTranslationRepository(
 
         if (owner != null) {
             cachedOrNull(owner, langPair, normalizedKey, trimmed)?.let {
-                return TranslationOutcome.Translated(text = it, fromCache = true)
+                return TranslationOutcome.Translated(
+                    text = it,
+                    fromCache = true,
+                    savedOffline = !connectivity.current(),
+                )
             }
         }
 
@@ -81,18 +96,21 @@ class RoomTranslationRepository(
     ): String? =
         withContext(ioDispatcher) {
             val row = cacheDao.get(userId, langPair, normalizedKey)
-            TranslationPolicy.cachedTranslationOrNull(
-                cached =
-                    row?.let {
-                        CachedTranslation(
-                            original = it.originalText,
-                            langPair = it.langPair,
-                            translated = it.translatedText,
-                        )
-                    },
-                text = original,
-                langPair = langPair,
-            )
+            val translated =
+                TranslationPolicy.cachedTranslationOrNull(
+                    cached =
+                        row?.let {
+                            CachedTranslation(
+                                original = it.originalText,
+                                langPair = it.langPair,
+                                translated = it.translatedText,
+                            )
+                        },
+                    text = original,
+                    langPair = langPair,
+                )
+            if (row != null && translated != null) cacheDao.touch(userId, row.id, nowMillis())
+            translated
         }
 
     private suspend fun store(
@@ -113,11 +131,12 @@ class RoomTranslationRepository(
                 createdAtEpochMillis = nowMillis(),
             ),
         )
+        prune(userId)
     }
 
     /**
      * Caps the cache for the active account at
-     * [MAX_CACHED_TRANSLATIONS_PER_USER] rows, oldest first.
+     * [MAX_CACHED_TRANSLATIONS_PER_USER] rows, least recently used first.
      *
      * A row limit rather than a day-based cutoff (decision D2): the point is a
      * predictable ceiling on disk, and a cutoff would evict the whole history
@@ -130,18 +149,21 @@ class RoomTranslationRepository(
     override suspend fun pruneCache(): Int =
         withContext(ioDispatcher) {
             val owner = activeUser.currentUserId() ?: return@withContext 0
-            if (cacheDao.count(owner) <= MAX_CACHED_TRANSLATIONS_PER_USER) return@withContext 0
-            cacheDao.deleteOldestBeyond(owner, MAX_CACHED_TRANSLATIONS_PER_USER)
+            prune(owner)
         }
+
+    private suspend fun prune(owner: String): Int {
+        if (cacheDao.count(owner) <= MAX_CACHED_TRANSLATIONS_PER_USER) return 0
+        return cacheDao.deleteOldestBeyond(owner, MAX_CACHED_TRANSLATIONS_PER_USER)
+    }
 
     companion object {
         /**
-         * Per-account ceiling for the translation cache. 500 rows is roughly
-         * the size of a long novel's worth of repeated lookups and stays far
-         * below anything that would show up as disk use, while leaving the
-         * common case — a reader re-selecting words within a book — entirely
-         * cached.
+         * Per-account ceiling for the translation cache, shared with desktop and
+         * the definition cache. A row is a phrase and its translation, so 5,000
+         * stays around a megabyte while keeping what a reader has translated
+         * across many books available offline.
          */
-        const val MAX_CACHED_TRANSLATIONS_PER_USER = 500
+        const val MAX_CACHED_TRANSLATIONS_PER_USER = 5_000
     }
 }

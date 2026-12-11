@@ -11,6 +11,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.supabase.SupabaseClientProvider
 import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.data.remote.sync.SyncService
 import com.nexo.data.repository.NotificationRepository
 import com.nexo.data.repository.ReadingGoalRepository
@@ -76,6 +78,7 @@ import com.nexo.presentation.screen.LaunchSplash
 import com.nexo.presentation.screen.readium.evictRestoredReadiumNavigatorFragments
 import com.nexo.presentation.screen.readium.installReadiumDummyFragmentFactories
 import com.nexo.presentation.viewmodel.AuthViewModel
+import com.nexo.presentation.viewmodel.HomeViewModel
 import com.nexo.ui.theme.NexoTheme
 import com.nexo.ui.tour.LocalShowToursAgain
 import com.nexo.ui.tour.LocalTourTargets
@@ -83,9 +86,14 @@ import com.nexo.ui.tour.TourTargets
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.jan.supabase.auth.handleDeeplinks
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
+
+private const val HOME_SETTLE_CAP_MS = 300L
+private const val ACCOUNT_ID_CAP_MS = 5_000L
 
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
@@ -96,6 +104,8 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var activeUserProvider: ActiveUserProvider
 
     @Inject lateinit var libraryRepository: LibraryRepository
+
+    @Inject lateinit var collectionRepository: com.nexo.domain.repository.CollectionRepository
 
     @Inject lateinit var readerRepository: ReaderRepository
 
@@ -142,6 +152,8 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var tourRepository: TourRepository
 
     @Inject lateinit var storageRepository: StorageRepository
+
+    @Inject lateinit var driveColdBackupService: DriveColdBackupService
 
     @Inject lateinit var cacheRepository: CacheRepository
 
@@ -202,6 +214,9 @@ class MainActivity : AppCompatActivity() {
         val authViewModel: AuthViewModel by viewModels()
         val authUiState = authViewModel.uiState
         val initialCheckingSession = authUiState.value.isCheckingSession
+        // Same Activity-scoped instance the NavHost receives; creating it here starts
+        // the local shelf queries while the splash plays.
+        val homeViewModel: HomeViewModel by viewModels()
 
         // Debug-only: capture pending crash from previous run + ensure the debug
         // crash channel exists.
@@ -241,6 +256,24 @@ class MainActivity : AppCompatActivity() {
                 authUiState.map { it.isCheckingSession }.distinctUntilChanged()
             }.collectAsState(initial = initialCheckingSession)
 
+            // Home's local shelves come from Room, so they land within a few
+            // milliseconds of the account id. The 300 ms cap starts once the id is
+            // published (the first composition can block the main thread for longer
+            // than that), and it keeps the splash from waiting on anything else.
+            var homeSettled by remember { mutableStateOf(false) }
+            LaunchedEffect(isCheckingSession) {
+                if (!isCheckingSession) {
+                    if (authUiState.value.currentSession
+                            ?.userId
+                            ?.let { !ActiveUserProvider.isLocalUserId(it) } == true
+                    ) {
+                        withTimeoutOrNull(ACCOUNT_ID_CAP_MS) { activeUserProvider.userId.first { it != null } }
+                        withTimeoutOrNull(HOME_SETTLE_CAP_MS) { homeViewModel.uiState.first { !it.isLoading } }
+                    }
+                    homeSettled = true
+                }
+            }
+
             val tourTargets = remember { TourTargets() }
             val showToursAgain: () -> Unit = {
                 lifecycleScope.launch { tourRepository.reset(activeUserProvider.currentUserId()) }
@@ -257,6 +290,7 @@ class MainActivity : AppCompatActivity() {
                             googleDriveAuthHelper = googleDriveAuthHelper,
                             activeUserProvider = activeUserProvider,
                             libraryRepository = libraryRepository,
+                            collectionRepository = collectionRepository,
                             readerRepository = readerRepository,
                             readingStatsRepository = readingStatsRepository,
                             readerPreferences = readerPreferences,
@@ -279,6 +313,7 @@ class MainActivity : AppCompatActivity() {
                             readingGoalRepository = readingGoalRepository,
                             readingGoalPreferences = readingGoalPreferences,
                             storageRepository = storageRepository,
+                            driveColdBackupService = driveColdBackupService,
                             cacheRepository = cacheRepository,
                             translationHistoryRepository = translationHistoryRepository,
                             definitionHistoryRepository = definitionHistoryRepository,
@@ -299,7 +334,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (showLaunchSplash) {
                         LaunchSplash(
-                            isAppReady = !isCheckingSession,
+                            isAppReady = !isCheckingSession && homeSettled,
                             onFinished = { showLaunchSplash = false },
                         )
                     }

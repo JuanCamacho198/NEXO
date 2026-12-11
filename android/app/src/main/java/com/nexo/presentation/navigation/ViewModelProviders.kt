@@ -22,6 +22,7 @@ import com.nexo.data.update.UpdateDownloader
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.repository.CacheRepository
+import com.nexo.domain.repository.CollectionRepository
 import com.nexo.domain.repository.DefinitionRepository
 import com.nexo.domain.repository.DictionaryRepository
 import com.nexo.domain.repository.LibraryRepository
@@ -42,6 +43,7 @@ import com.nexo.presentation.viewmodel.AddonSettingsViewModel
 import com.nexo.presentation.viewmodel.AuthViewModel
 import com.nexo.presentation.viewmodel.BookDetailViewModel
 import com.nexo.presentation.viewmodel.CoilRailCoverProbe
+import com.nexo.presentation.viewmodel.CollectionsViewModel
 import com.nexo.presentation.viewmodel.DictionaryViewModel
 import com.nexo.presentation.viewmodel.DiscoverViewModel
 import com.nexo.presentation.viewmodel.DiscoverViewModelFactory
@@ -55,6 +57,7 @@ import com.nexo.presentation.viewmodel.ReaderViewModelFactory
 import com.nexo.presentation.viewmodel.SettingsDevicesViewModel
 import com.nexo.presentation.viewmodel.StatisticsViewModel
 import com.nexo.presentation.viewmodel.StorageViewModel
+import com.nexo.presentation.viewmodel.SyncChipViewModel
 import com.nexo.presentation.viewmodel.SyncStatusViewModel
 import com.nexo.presentation.viewmodel.UpdateViewModel
 import kotlinx.coroutines.Dispatchers
@@ -232,10 +235,11 @@ internal fun rememberDiscoverSectionViewModel(
 internal fun rememberBookDetailViewModel(
     bookId: String,
     libraryRepository: LibraryRepository,
+    collectionRepository: CollectionRepository,
     activeUser: ActiveUserProvider,
 ): BookDetailViewModel =
     viewModel(
-        factory = BookDetailViewModel.Factory(bookId, libraryRepository, activeUser),
+        factory = BookDetailViewModel.Factory(bookId, libraryRepository, collectionRepository, activeUser),
     )
 
 /**
@@ -410,3 +414,11 @@ internal fun rememberSettingsDevicesViewModel(userId: String?): SettingsDevicesV
  */
 @Composable
 internal fun rememberSyncStatusViewModel(): SyncStatusViewModel = hiltViewModel()
+
+/** Resolves the Library header's connection/sync chip [SyncChipViewModel]. */
+@Composable
+internal fun rememberSyncChipViewModel(): SyncChipViewModel = hiltViewModel()
+
+/** Resolves the Library's collections [CollectionsViewModel]. */
+@Composable
+internal fun rememberCollectionsViewModel(): CollectionsViewModel = hiltViewModel()

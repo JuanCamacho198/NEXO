@@ -3,6 +3,7 @@ package com.nexo.data.repository
 import com.nexo.data.local.DefinitionCacheKey
 import com.nexo.data.local.dao.DefinitionCacheDao
 import com.nexo.data.local.entity.DefinitionCacheEntity
+import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.definition.DefinitionErrorCode
 import com.nexo.domain.definition.DefinitionFailure
 import com.nexo.domain.definition.DefinitionItem
@@ -13,10 +14,13 @@ import com.nexo.domain.definition.WordLanguage
 import com.nexo.domain.repository.DefinitionRepository
 import com.nexo.domain.session.ActiveUserProvider
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,11 +40,22 @@ class CachedDefinitionRepositoryTest {
             rows["${entry.userId}::${entry.key}"] = entry
         }
 
+        override suspend fun touch(
+            userId: String,
+            key: String,
+            nowMillis: Long,
+        ) {
+            rows["$userId::$key"]?.let { rows["$userId::$key"] = it.copy(lastUsedAtEpochMillis = nowMillis) }
+        }
+
         override suspend fun deleteOldestBeyond(
             userId: String,
             keep: Int,
         ): Int {
-            val owned = rows.values.filter { it.userId == userId }.sortedByDescending { it.createdAtEpochMillis }
+            val owned =
+                rows.values
+                    .filter { it.userId == userId }
+                    .sortedWith(compareByDescending<DefinitionCacheEntity> { it.lastUsedAtEpochMillis }.thenByDescending { it.createdAtEpochMillis })
             val doomed = owned.drop(keep)
             rows.entries.removeAll { (_, row) -> doomed.any { it.key == row.key } }
             return doomed.size
@@ -104,16 +119,111 @@ class CachedDefinitionRepositoryTest {
         readerLanguage = readerLanguage,
     )
 
+    private class FakeConnectivity(
+        online: Boolean,
+    ) : ConnectivityObserver {
+        override val isOnline: StateFlow<Boolean> = MutableStateFlow(online)
+
+        override fun current(): Boolean = isOnline.value
+    }
+
+    private val networkFailure =
+        DefinitionResult(
+            word = "house",
+            definitions = emptyList(),
+            source = null,
+            wordLanguage = "en",
+            readerLanguage = "es",
+            failure = DefinitionFailure(DefinitionErrorCode.NETWORK, "no source could be reached"),
+        )
+
     private fun kotlinx.coroutines.test.TestScope.repo(
         dao: FakeDao,
         delegate: FakeDelegate,
         activeUser: ActiveUserProvider = activeUser(),
+        online: Boolean = true,
+        now: () -> Long = { 0L },
     ) = CachedDefinitionRepository(
         delegate = delegate,
         cacheDao = dao,
         activeUser = activeUser,
+        connectivity = FakeConnectivity(online),
         ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+        nowMillis = now,
     )
+
+    @Test
+    fun `offline with the word saved serves it marked saved offline`() =
+        runTest {
+            val dao = FakeDao()
+            val delegate = FakeDelegate(result())
+            repo(dao, delegate).define(request())
+            delegate.result = networkFailure
+
+            val offline = repo(dao, delegate, online = false).define(request())
+
+            assertTrue(offline.savedOffline)
+            assertNull(offline.failure)
+            assertEquals(listOf(DefinitionItem("casa", "sustantivo")), offline.definitions)
+            assertEquals(1, delegate.calls)
+        }
+
+    @Test
+    fun `online a saved word is served without the offline mark and marked as just used`() =
+        runTest {
+            val dao = FakeDao()
+            var clock = 1L
+            val repo = repo(dao, FakeDelegate(result()), now = { clock++ })
+            repo.define(request())
+
+            assertFalse(repo.define(request()).savedOffline)
+            val row = dao.rows.values.single()
+            assertTrue(row.lastUsedAtEpochMillis > row.createdAtEpochMillis)
+        }
+
+    @Test
+    fun `offline with the word not saved reports the network failure and stores nothing`() =
+        runTest {
+            val dao = FakeDao()
+            val delegate = FakeDelegate(networkFailure)
+
+            val outcome = repo(dao, delegate, online = false).define(request())
+
+            assertEquals(DefinitionErrorCode.NETWORK, outcome.failure?.code)
+            assertFalse(outcome.savedOffline)
+            assertEquals(0, dao.puts)
+        }
+
+    @Test
+    fun `the cap evicts the least recently used word, not the oldest`() =
+        runTest {
+            val dao = FakeDao()
+            var clock = 0L
+            val owner = "user-a"
+            repeat(CachedDefinitionRepository.MAX_CACHED_DEFINITIONS_PER_USER) { index ->
+                val key = "seed-$index"
+                dao.rows["$owner::$key"] =
+                    DefinitionCacheEntity(
+                        key = key,
+                        userId = owner,
+                        word = "w$index",
+                        wordNormalized = "w$index",
+                        wordLanguage = "en",
+                        readerLanguage = "es",
+                        payload = "{}",
+                        createdAtEpochMillis = index + 1L,
+                    )
+            }
+            clock = 10_000L
+            // The very first row is the oldest; using it makes it the newest.
+            dao.touch(owner, "seed-0", clock++)
+
+            repo(dao, FakeDelegate(result()), now = { clock++ }).define(request())
+
+            assertEquals(CachedDefinitionRepository.MAX_CACHED_DEFINITIONS_PER_USER, dao.rows.size)
+            assertTrue("the used row survives", dao.rows.containsKey("$owner::seed-0"))
+            assertFalse("the least recently used row goes", dao.rows.containsKey("$owner::seed-1"))
+        }
 
     @Test
     fun `a second identical lookup touches no source`() =

@@ -137,4 +137,36 @@
       </p>
     {/if}
   </div>
+  <div>
+    {@render fieldLabel('edit-publisher', 'library.editMetadata.publisherLabel')}
+    <input
+      id="edit-publisher"
+      type="text"
+      bind:value={draft.publisher}
+      {disabled}
+      class="{inputClass} {borderFor(false)}"
+    />
+  </div>
+
+  <div>
+    {@render fieldLabel('edit-tags', 'library.editMetadata.tagsLabel')}
+    <input
+      id="edit-tags"
+      type="text"
+      bind:value={draft.tags}
+      {disabled}
+      placeholder={t('library.editMetadata.tagsPlaceholder')}
+      class="{inputClass} {borderFor(false)}"
+    />
+  </div>
+
+  <div>
+    {@render fieldLabel('edit-description', 'library.editMetadata.descriptionLabel')}
+    <textarea
+      id="edit-description"
+      rows="5"
+      bind:value={draft.description}
+      {disabled}
+      class="{inputClass} {borderFor(false)} resize-y"></textarea>
+  </div>
 </div>

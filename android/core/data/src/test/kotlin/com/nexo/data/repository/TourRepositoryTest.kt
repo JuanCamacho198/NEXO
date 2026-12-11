@@ -53,6 +53,20 @@ class TourRepositoryTest {
         }
 
     @Test
+    fun markCompleted_readerAndTip_persistIndependentlyOfLibrary() =
+        runTest {
+            coEvery { remote.markCompleted(READER) } returns setOf(READER)
+            coEvery { remote.markCompleted(TIP) } returns setOf(READER, TIP)
+
+            repository.markCompleted(USER, READER)
+            repository.markCompleted(USER, TIP)
+
+            assertTrue(repository.isCompleted(USER, READER))
+            assertTrue(repository.isCompleted(USER, TIP))
+            assertFalse(repository.isCompleted(USER, LIBRARY))
+        }
+
+    @Test
     fun markCompleted_remoteFails_keepsLocalAndQueuesPendingOp() =
         runTest {
             coEvery { remote.markCompleted(any()) } throws IOException("offline")
@@ -145,5 +159,6 @@ class TourRepositoryTest {
         const val USER = "8f1c2a8e-0000-4000-8000-000000000001"
         const val LIBRARY = "library_v1"
         const val READER = "reader_v1"
+        const val TIP = "tip_first_highlight_v1"
     }
 }

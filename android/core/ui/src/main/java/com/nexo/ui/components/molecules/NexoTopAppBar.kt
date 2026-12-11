@@ -1,6 +1,7 @@
 package com.nexo.ui.components.molecules
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -53,6 +55,7 @@ private val TopLevelBarSubtitleVerticalPadding = 12.dp
 
 /** Diameter of the avatar and of every trailing icon target in the bar. */
 private val BarAvatarSize = NexoDimens.topBarAvatarSize
+private val MinAvatarTouchTarget = 48.dp
 
 /** Diameter of trailing icon buttons in the top-level bar. */
 private val BarActionSize = 40.dp
@@ -181,27 +184,44 @@ fun NexoTopAppBar(
         ) {
             when (variant) {
                 TopLevelVariant.Home ->
-                    if (userInitial.isNullOrBlank()) {
+                    if (userInitial.isNullOrBlank() && avatarImageUrl.isNullOrBlank()) {
                         // Neutral placeholder: signed out (or session unresolved).
+                        // Still opens the account when a handler is given, like
+                        // the real avatar does.
                         Box(
                             modifier =
                                 Modifier
-                                    .size(BarAvatarSize)
-                                    .clip(CircleShape)
-                                    .background(colors.surfaceVariant),
+                                    .then(
+                                        if (onAvatarClick != null) {
+                                            Modifier
+                                                .size(MinAvatarTouchTarget)
+                                                .clickable(role = Role.Button, onClick = onAvatarClick)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = NexoIcons.Person,
-                                contentDescription = avatarContentDescription,
-                                modifier = Modifier.size(20.dp),
-                                tint = colors.textSecondary,
-                            )
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(BarAvatarSize)
+                                        .clip(CircleShape)
+                                        .background(colors.surfaceVariant),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = NexoIcons.Person,
+                                    contentDescription = avatarContentDescription,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = colors.textSecondary,
+                                )
+                            }
                         }
                     } else {
                         NexoAvatar(
                             imageUrl = avatarImageUrl,
-                            initials = userInitial,
+                            initials = userInitial.orEmpty(),
                             size = BarAvatarSize,
                             onClick = onAvatarClick,
                             contentDescription = avatarContentDescription,

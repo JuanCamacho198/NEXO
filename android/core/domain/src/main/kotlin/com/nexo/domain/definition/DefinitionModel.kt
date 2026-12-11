@@ -60,6 +60,8 @@ data class DefinitionItem(
  * @property wordLanguageKnown false when the word's language was unknown and
  *   the cascade assumed `en`; the panel says so instead of hiding it.
  * @property attribution always [WIKTIONARY_ATTRIBUTION], on every branch.
+ * @property savedOffline the result was read from this device's saved lookups
+ *   while the device was offline; the panel labels it so. Never persisted.
  */
 data class DefinitionResult(
     val word: String,
@@ -70,6 +72,7 @@ data class DefinitionResult(
     val readerLanguage: String,
     val wordLanguageKnown: Boolean = true,
     val failure: DefinitionFailure? = null,
+    val savedOffline: Boolean = false,
 ) {
     /** True when every source missed honestly — not the same as [failure]. */
     val isEmpty: Boolean get() = definitions.isEmpty() && failure == null

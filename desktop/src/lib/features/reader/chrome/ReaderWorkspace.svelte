@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { connectionStatus } from '$lib/stores/connectionStatus.svelte';
   import { tick, untrack } from 'svelte';
   import PdfViewer from '../viewer-pdf/PdfViewer.svelte';
   import EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
@@ -33,6 +34,7 @@
   import { resolveTranslationSourceWithDetection } from '$lib/shared/services/translation/translationLanguageResolution';
   import { resolveDefinitionLanguage } from '$lib/shared/services/translation/definitionLanguage';
   import { translationFailureOutcome } from '$lib/shared/services/translation/translationOutcome';
+  import { settleDefinition, settleTranslation } from '../highlight/lookupOffline';
   import { normalizeLanguageTag } from '$lib/shared/services/translation/translationLanguages';
   import { settingsState } from '$lib/shared/stores/SettingsDomainState.svelte';
   import HighlightContextMenu from '../highlight/HighlightContextMenu.svelte';
@@ -44,6 +46,7 @@
   import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
   import { createSpineResolver } from './useSpineResolver.svelte';
   import { createHighlights } from './useHighlights.svelte';
+  import { readerTourSignals } from '$lib/features/tours/readerTourSignals.svelte';
   import { createImmersiveChrome } from './useImmersiveChrome.svelte';
   import { createReaderShortcuts } from './useReaderShortcuts.svelte';
   import { createReaderZoom } from './useReaderZoom.svelte';
@@ -539,6 +542,11 @@
   });
   const headerCurrentPage = $derived(nav.headerCurrentPage);
   const headerTotalPages = $derived(nav.headerTotalPages);
+
+  $effect(() => {
+    readerTourSignals.contentReady = headerTotalPages > 0 && !getReaderErrorFn();
+  });
+  $effect(() => () => readerTourSignals.reset());
   // The fullscreen `%` reads the viewer scale (PDF) or viewer zoom (EPUB),
   // never `epub.fontSize` for a PDF. `getScaleOrZoom` subscribes to the
   // viewer's own state, so wheel/keys/dropdown all flow into this readout.
@@ -757,16 +765,20 @@
         text: data.text,
         sourceLang: resolution.source,
         targetLang: resolution.target,
+        cacheOnly: connectionStatus.offline,
       });
-      return {
-        status: 'ok',
-        text,
-        source: resolution.source,
-        target: resolution.target,
-        sourceOrigin: resolution.sourceOrigin,
-      };
+      return settleTranslation(
+        {
+          status: 'ok',
+          text,
+          source: resolution.source,
+          target: resolution.target,
+          sourceOrigin: resolution.sourceOrigin,
+        },
+        connectionStatus,
+      );
     } catch (error) {
-      return translationFailureOutcome(error);
+      return settleTranslation(translationFailureOutcome(error), connectionStatus);
     }
   }
 
@@ -871,11 +883,13 @@
     // throws synchronously would otherwise take the whole definition down with
     // it, and a preference lookup is never a reason to refuse to define a word.
     const preferences = await readDefinitionPreferences();
-    return dictionaryLookupPort.define({
+    const result = await dictionaryLookupPort.define({
       text: data.text,
       readerLang: resolveDefinitionLanguage(preferences?.definitionLanguage, settingsState.locale),
       wordLang: normalizeLanguageTag(activeReadingBook?.language),
+      cacheOnly: connectionStatus.offline,
     });
+    return settleDefinition(result, connectionStatus);
   }
   async function readDefinitionPreferences(): Promise<TranslationPreferencesDto | null> {
     try {
@@ -886,6 +900,7 @@
   }
   async function handleColorSelect(color: string, data: SelectionData): Promise<void> {
     await highlightsState.handleColorSelect(color, data);
+    readerTourSignals.highlightSaved = true;
     // Case 5 (menu must not reopen): the write appends to `persistedHighlights`
     // and re-renders the overlay. The collapse of the frame's selection has to
     // land FIRST, so nothing can re-read it as a live selection while the
@@ -1031,6 +1046,7 @@
     {showTextSettings}
     {isFullscreen}
     visible={isFullscreen ? chrome.chromeVisible : true}
+    isOffline={connectionStatus.offline}
     {t}
     {onBackToHome}
     onToggleToc={toggleTocPanel}
@@ -1051,6 +1067,7 @@
       >
         <div
           class="relative bg-white flex flex-col min-h-0 h-full w-full"
+          data-tour="reader-page"
           class:rounded-xl={!isFullscreen}
           class:shadow-lg={!isFullscreen}
         >
@@ -1091,6 +1108,7 @@
         />
         <div
           class="relative overflow-hidden bg-white flex flex-col h-full min-h-0 w-full"
+          data-tour="reader-page"
           class:rounded-xl={!isFullscreen}
           class:shadow-lg={!isFullscreen}
         >

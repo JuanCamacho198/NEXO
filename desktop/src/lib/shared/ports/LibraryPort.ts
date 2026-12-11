@@ -36,6 +36,10 @@ export interface LibraryPort {
   scanFolder(path: string): Promise<ScanFolderResult>;
   upsertBook(book: UpsertBookInput): Promise<void>;
   hideBook(bookId: string): Promise<void>;
+  updateBookDescriptiveMetadata(
+    bookId: string,
+    input: { description: string | null; publisher: string | null; tags: string[] },
+  ): Promise<void>;
   setReadingStatus(bookId: string, status: string | null): Promise<void>;
   listCollections(): Promise<CollectionDto[]>;
   createCollection(payload: CreateCollectionInput): Promise<CollectionDto>;

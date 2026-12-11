@@ -7,6 +7,7 @@ use crate::models::{
     BookTranslationSourceDto, TranslationCacheEntryDto, TranslationPreferencesDto,
 };
 
+use super::lookup_cache::{self, normalize_lookup_text, LookupTable, LOOKUP_CACHE_MAX_ROWS};
 use super::LibraryRepository;
 
 /// Longest selection the reader will hand to the translator. Mirrors
@@ -23,17 +24,13 @@ const MAX_LANGUAGE_TAG_LEN: usize = 16;
 /// history is a list in the UI, not an export, so this is a display bound.
 const TRANSLATION_HISTORY_LIMIT: i64 = 200;
 
-/// Rows of translation cache one account may keep. Android uses 500, and this
-/// mirrors it deliberately rather than inventing a second number: the two
-/// platforms share the reader, so a user who translates on both should see the
-/// same history depth, not two.
-///
-/// 500 is also the right *shape* for this table. The history view shows at most
-/// `TRANSLATION_HISTORY_LIMIT` (200) rows, so the cap stays comfortably above
-/// what the UI can even display while still bounding an otherwise unbounded
-/// growth: at the 2000-char reader maximum a full cache is a few hundred KB,
-/// not a file that grows for the life of the install.
-pub const TRANSLATION_CACHE_MAX_ROWS: i64 = 500;
+/// Rows of translation cache one account may keep, the same bound as the
+/// definition cache and as Android. The cache is what answers offline, so it is
+/// sized for a reader's vocabulary rather than for the history view (which
+/// shows at most `TRANSLATION_HISTORY_LIMIT` rows); the least recently read go
+/// first (migration 0030). At the 2000-char selection maximum a full cache stays
+/// a few MB.
+pub const TRANSLATION_CACHE_MAX_ROWS: i64 = LOOKUP_CACHE_MAX_ROWS;
 
 /// The canonical pre-image of the cache key: `owner|source|target|text`, pipe
 /// separated, no quoting, in that exact order.
@@ -438,11 +435,12 @@ pub fn read_cached_translation(
     let Some(owner) = cache_owner(user_id) else {
         return Ok(None);
     };
-    if original_text.trim().is_empty() {
+    let original_text = normalize_lookup_text(original_text);
+    if original_text.is_empty() {
         return Ok(None);
     }
 
-    let key = translation_cache_key(owner, source_language, target_language, original_text);
+    let key = translation_cache_key(owner, source_language, target_language, &original_text);
     let hit: Option<String> = repo
         .connection
         .prepare(
@@ -454,7 +452,11 @@ pub fn read_cached_translation(
         .query_row(params![owner, key], |row| row.get(0))
         .optional()?;
 
-    Ok(hit.filter(|text| !text.is_empty()))
+    let hit = hit.filter(|text| !text.is_empty());
+    if hit.is_some() {
+        lookup_cache::touch(&repo.connection, LookupTable::Translation, owner, &key);
+    }
+    Ok(hit)
 }
 
 /// Write one successful translation for one account.
@@ -482,6 +484,8 @@ pub fn cache_translation(
         return Ok(false);
     };
 
+    let original_text = normalize_lookup_text(original_text);
+    let original_text = original_text.as_str();
     validate_text("text", original_text)?;
     validate_text("translation", translated_text)?;
     validate_language_tag("sourceLanguage", source_language)?;
@@ -490,15 +494,17 @@ pub fn cache_translation(
     let key = translation_cache_key(owner, source_language, target_language, original_text);
     let source = source_language.trim().to_ascii_lowercase();
     let target = target_language.trim().to_ascii_lowercase();
-    let now = Utc::now().to_rfc3339();
+    let now = lookup_cache::now();
 
     repo.connection.execute(
         "INSERT INTO translation_cache
-           (user_id, cache_key, source_language, target_language, original_text, translated_text, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+           (user_id, cache_key, source_language, target_language, original_text, translated_text,
+            created_at, last_used_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
          ON CONFLICT(user_id, cache_key) DO UPDATE SET
            translated_text = excluded.translated_text,
-           created_at = excluded.created_at",
+           created_at = excluded.created_at,
+           last_used_at = excluded.last_used_at",
         params![owner, key, source, target, original_text, translated_text, now],
     )?;
 
@@ -515,17 +521,15 @@ pub fn cache_translation(
     Ok(true)
 }
 
-/// Keep at most `max_rows` entries for one account, dropping the oldest.
+/// Keep at most `max_rows` entries for one account, dropping the least recently
+/// used (see `lookup_cache::prune`).
 ///
 /// Returns how many rows were removed. `0` is the ordinary answer: below the
 /// cap there is nothing to do, and with no active owner there is no account
 /// whose rows could be swept (option A — see [`cache_owner`]).
 ///
 /// This is a storage rule and lives in the repository next to the writes, so
-/// every write path inherits it; a caller cannot forget to call it. The order
-/// is `created_at DESC, cache_key DESC` — exactly the shape of
-/// `idx_translation_cache_user_created` — so the sweep is an index walk with no
-/// sort, and two rows written in the same millisecond still order stably.
+/// every write path inherits it; a caller cannot forget to call it.
 ///
 /// The `user_id = ?1` predicate is not an optimisation: it is the isolation
 /// contract. Pruning one account must never remove a row of another, and the
@@ -545,22 +549,7 @@ pub fn prune_translation_cache(
         ));
     }
 
-    // `LIMIT -1 OFFSET n` is SQLite's "everything past the first n": the
-    // subquery keeps the newest `max_rows` keys and the DELETE removes the rest
-    // by their composite key, so only this owner's rows are ever candidates.
-    let removed = repo.connection.execute(
-        "DELETE FROM translation_cache
-         WHERE user_id = ?1
-           AND cache_key IN (
-             SELECT cache_key FROM translation_cache
-             WHERE user_id = ?1
-             ORDER BY created_at DESC, cache_key DESC
-             LIMIT -1 OFFSET ?2
-           )",
-        params![owner, max_rows],
-    )?;
-
-    Ok(removed as i64)
+    lookup_cache::prune(&repo.connection, LookupTable::Translation, owner, max_rows)
 }
 
 /// The account's translation history, newest first — the cache table itself.
@@ -1360,6 +1349,39 @@ mod tests {
             .unwrap()
     }
 
+    /// LRU, not FIFO: a row read since it was written outlives newer rows that
+    /// were never read again.
+    #[test]
+    fn pruning_evicts_the_least_recently_read_row() {
+        let repo = new_repository();
+        seed_cache(&repo, OWNER, 3);
+        repo.connection
+            .execute("UPDATE translation_cache SET last_used_at = created_at", [])
+            .unwrap();
+
+        assert!(read_cached_translation(&repo, OWNER, "es", "en", "text-0").unwrap().is_some());
+        let removed = prune_translation_cache(&repo, OWNER, 2).unwrap();
+
+        assert_eq!(removed, 1);
+        assert!(read_cached_translation(&repo, OWNER, "es", "en", "text-0").unwrap().is_some());
+        assert_eq!(read_cached_translation(&repo, OWNER, "es", "en", "text-1").unwrap(), None);
+        assert!(read_cached_translation(&repo, OWNER, "es", "en", "text-2").unwrap().is_some());
+    }
+
+    /// Whitespace differences in a selection are the same phrase.
+    #[test]
+    fn a_selection_differing_only_in_whitespace_hits_the_same_entry() {
+        let repo = new_repository();
+        cache_translation(&repo, OWNER, "es", "en", "la casa\n azul", "the blue house").unwrap();
+
+        assert_eq!(
+            read_cached_translation(&repo, OWNER, "es", "en", "  la casa azul ")
+                .unwrap()
+                .as_deref(),
+            Some("the blue house")
+        );
+    }
+
     /// Below the cap the sweep is a no-op — the common case must not churn.
     #[test]
     fn pruning_below_the_cap_deletes_nothing() {
@@ -1426,10 +1448,10 @@ mod tests {
         seed_cache(&repo, "user-1", 600);
         seed_cache(&repo, "user-2", 600);
 
-        let removed = prune_translation_cache(&repo, "user-1", TRANSLATION_CACHE_MAX_ROWS).unwrap();
+        let removed = prune_translation_cache(&repo, "user-1", 500).unwrap();
 
         assert_eq!(removed, 100);
-        assert_eq!(cache_rows(&repo, "user-1"), TRANSLATION_CACHE_MAX_ROWS);
+        assert_eq!(cache_rows(&repo, "user-1"), 500);
         assert_eq!(cache_rows(&repo, "user-2"), 600, "user-2 must be untouched");
 
         // A row of user-2 that user-1 would have pruned is still readable.

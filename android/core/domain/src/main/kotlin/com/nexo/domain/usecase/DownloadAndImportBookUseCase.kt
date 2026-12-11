@@ -79,6 +79,11 @@ class DownloadAndImportBookUseCase(
         channelFlow {
             send(DownloadImportState.Idle)
 
+            if (userId.isBlank()) {
+                send(DownloadImportState.Failure(CatalogErrorCode.UNAVAILABLE_DOWNLOAD))
+                return@channelFlow
+            }
+
             val url = book.downloadUrl
             if (url.isNullOrBlank()) {
                 send(DownloadImportState.Failure(CatalogErrorCode.UNAVAILABLE_DOWNLOAD))

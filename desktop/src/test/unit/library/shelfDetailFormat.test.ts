@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
-  getCurrentStatus,
+  formatChapterProgress,
+  formatFileSize,
+  formatFullDate,
+  splitGenres,
   formatMinutes,
   getCollectionNames,
   formatRelativeDate,
@@ -9,7 +12,7 @@ import {
   LANGUAGE_KEY_MAP,
 } from '$lib/features/library/shelfDetailFormat';
 import type { MessageKey } from '$lib/shared/i18n';
-import type { CollectionDto, LibraryBookDto } from '$lib/shared/types';
+import type { CollectionDto } from '$lib/shared/types';
 
 const t = (key: MessageKey, params?: Record<string, string | number>): string => {
   if (params) return `${key} ${JSON.stringify(params)}`;
@@ -23,12 +26,23 @@ describe('shelfDetailFormat pure helpers', () => {
     expect(LANGUAGE_KEY_MAP.vi).toBe('shelf.langVietnamese');
   });
 
-  it('getCurrentStatus determinism', () => {
-    expect(getCurrentStatus(null)).toBe('reading');
-    expect(getCurrentStatus({ readingStatus: 'completed' } as LibraryBookDto)).toBe('completed');
-    expect(getCurrentStatus({ readingStatus: 'to_read' } as LibraryBookDto)).toBe('to_read');
-    expect(getCurrentStatus({ readingStatus: 'reading' } as LibraryBookDto)).toBe('reading');
-    expect(getCurrentStatus({ readingStatus: null } as unknown as LibraryBookDto)).toBe('reading');
+  it('formatFileSize scales units and hides unknown sizes', () => {
+    expect(formatFileSize(0)).toBe('');
+    expect(formatFileSize(512)).toBe('512 B');
+    expect(formatFileSize(2048)).toBe('2.0 KB');
+    expect(formatFileSize(5 * 1024 * 1024)).toBe('5.0 MB');
+  });
+
+  it('splitGenres splits on separators and drops blanks', () => {
+    expect(splitGenres(null)).toEqual([]);
+    expect(splitGenres('Fiction, Fantasy ; ')).toEqual(['Fiction', 'Fantasy']);
+  });
+
+  it('formatFullDate keeps a year-month precision when no day is known', () => {
+    expect(formatFullDate('')).toBe('');
+    expect(formatFullDate('not a date')).toBe('not a date');
+    expect(formatFullDate('2020-03-15')).toContain('15');
+    expect(formatFullDate('2020-03')).not.toContain('15');
   });
 
   it('formatMinutes branches <1min/h+m/h/m', () => {
@@ -108,5 +122,14 @@ describe('shelfDetailFormat pure helpers', () => {
     expect(src).not.toContain('$state');
     expect(src).not.toContain('$derived');
     expect(src).not.toContain('$effect');
+  });
+
+  it('formatChapterProgress needs both numbers and a position inside the book', () => {
+    expect(formatChapterProgress({ currentChapter: 5, chapterCount: 48 }, t)).toBe(
+      'shelf.chapterOf {"current":5,"total":48}',
+    );
+    expect(formatChapterProgress({ currentChapter: null, chapterCount: 48 }, t)).toBeNull();
+    expect(formatChapterProgress({ currentChapter: 5, chapterCount: null }, t)).toBeNull();
+    expect(formatChapterProgress({ currentChapter: 60, chapterCount: 48 }, t)).toBeNull();
   });
 });

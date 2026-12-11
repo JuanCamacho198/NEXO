@@ -88,6 +88,7 @@
     <string name="settings_about_title">Acerca de</string>
     <string name="settings_about_version">Versión %1$s</string>
     <string name="settings_account_connected_drive">Conectado Drive</string>
+    <string name="settings_account_drive_not_connected">Drive sin conectar · Conectar</string>
     <string name="settings_account_export_data">Exportar mis datos</string>
     <string name="settings_account_export_success">Datos exportados</string>
     <string name="settings_account_section">Cuenta</string>
@@ -131,8 +132,11 @@
     <string name="settings_drive_cold_backup_description">Exportá o importá tu biblioteca como respaldo frío a Drive. Solo desde Ajustes — guardar nunca toca Drive.</string>
     <string name="settings_drive_cold_backup_section">Respaldo frío (Drive)</string>
     <string name="settings_drive_cold_export">Exportar a Drive</string>
+    <string name="settings_drive_cold_reconnect">Vuelve a conectar Google Drive</string>
     <string name="settings_drive_cold_export_error">Falló la exportación del respaldo frío</string>
     <string name="settings_drive_cold_export_success">Respaldo frío exportado a Drive</string>
+    <string name="settings_drive_cold_needs_authorization">Autorizá Google Drive arriba para habilitar los respaldos.</string>
+    <string name="settings_drive_cold_needs_sign_in">Iniciá sesión en tu cuenta para usar los respaldos.</string>
     <string name="settings_drive_cold_exporting">Exportando…</string>
     <string name="settings_drive_cold_import">Importar desde Drive</string>
     <string name="settings_drive_cold_import_error">Falló la importación del respaldo frío</string>
@@ -192,6 +196,7 @@
     <string name="settings_translation_french">Francés</string>
     <string name="settings_translation_german">Alemán</string>
     <string name="settings_translation_history_clear">Borrar historial</string>
+    <string name="settings_translation_history_more">Mostrar más</string>
     <string name="settings_translation_history_empty">Todavía no hay traducciones.</string>
     <string name="settings_translation_history_title">Historial</string>
     <string name="settings_translation_italian">Italiano</string>
@@ -231,6 +236,13 @@
         <item quantity="one">%d cambio no se pudo enviar y se descartó</item>
         <item quantity="other">%d cambios no se pudieron enviar y se descartaron</item>
     </plurals>
+    <plurals name="sync_drive_books_waiting">
+        <item quantity="one">%d libro esperando para subir a Google Drive</item>
+        <item quantity="many">%d libros esperando para subir a Google Drive</item>
+        <item quantity="other">%d libros esperando para subir a Google Drive</item>
+    </plurals>
+    <string name="sync_drive_not_connected">Google Drive no está conectado, así que aún no pueden subirse. Tu progreso y tus subrayados se siguen sincronizando.</string>
+    <string name="sync_drive_connect">Conectar Google Drive</string>
     <string name="sync_clock_off_warning">El reloj de tu dispositivo tiene un desfase de %1$d min; la sincronización podría conservar la versión equivocada. Activa la hora automática.</string>
     <string name="update_available_body">La versión %1$s está disponible.</string>
     <string name="update_available_title">Actualización disponible</string>

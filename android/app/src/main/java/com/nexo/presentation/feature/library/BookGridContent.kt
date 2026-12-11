@@ -37,6 +37,7 @@ fun BookGridSection(
     onMarkCompleted: (Book) -> Unit,
     onMarkPlanToRead: (Book) -> Unit,
     onShare: (Book) -> Unit,
+    onAddToCollection: ((Book) -> Unit)? = null,
     emptyContent: (@Composable () -> Unit)? = null,
     footerContent: (@Composable () -> Unit)? = null,
 ) {
@@ -56,6 +57,7 @@ fun BookGridSection(
                 onMarkCompleted = onMarkCompleted,
                 onMarkPlanToRead = onMarkPlanToRead,
                 onShare = onShare,
+                onAddToCollection = onAddToCollection,
                 emptyContent = emptyContent,
                 footerContent = footerContent,
                 entrance = entrance,
@@ -72,6 +74,7 @@ fun BookGridSection(
                 onMarkCompleted = onMarkCompleted,
                 onMarkPlanToRead = onMarkPlanToRead,
                 onShare = onShare,
+                onAddToCollection = onAddToCollection,
                 emptyContent = emptyContent,
                 footerContent = footerContent,
                 entrance = entrance,
@@ -103,6 +106,7 @@ fun BookGrid(
     onMarkCompleted: (Book) -> Unit,
     onMarkPlanToRead: (Book) -> Unit,
     onShare: (Book) -> Unit,
+    onAddToCollection: ((Book) -> Unit)? = null,
     emptyContent: (@Composable () -> Unit)? = null,
     footerContent: (@Composable () -> Unit)? = null,
     entrance: () -> Float = { 1f },
@@ -145,6 +149,7 @@ fun BookGrid(
                 onMarkCompleted = { onMarkCompleted(book) },
                 onMarkPlanToRead = { onMarkPlanToRead(book) },
                 onShare = { onShare(book) },
+                onAddToCollection = onAddToCollection?.let { add -> { add(book) } },
             )
         }
         // The add-book card is the primary import affordance when the shelf

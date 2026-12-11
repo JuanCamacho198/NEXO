@@ -9,6 +9,7 @@ export class TauriDictionaryLookupAdapter implements DictionaryLookupPort {
     text: string;
     readerLang: string;
     wordLang: string | null;
+    cacheOnly?: boolean;
   }): Promise<DefinitionResult> {
     return tauriClient.defineSelection(input);
   }

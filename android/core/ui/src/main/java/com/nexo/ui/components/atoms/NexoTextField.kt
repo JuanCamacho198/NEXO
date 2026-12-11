@@ -2,6 +2,8 @@ package com.nexo.ui.components.atoms
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +90,8 @@ fun NexoTextField(
     readOnly: Boolean = false,
     shape: Shape? = null,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
     val isError = !errorMessage.isNullOrBlank()
 
@@ -146,6 +150,8 @@ fun NexoTextField(
                 hint?.let { { Text(it) } }
             },
         visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
         shape = shape ?: OutlinedTextFieldDefaults.shape,
         colors =
             OutlinedTextFieldDefaults.colors(

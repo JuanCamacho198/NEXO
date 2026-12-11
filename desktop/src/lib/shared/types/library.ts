@@ -68,6 +68,13 @@ export type LibraryBookDto = {
   genre?: string | null;
   publicationDate?: string;
   language?: string;
+  description?: string | null;
+  publisher?: string | null;
+  tags?: string[];
+  /** Linear spine items of an EPUB; null until the book has been scanned. */
+  chapterCount?: number | null;
+  /** 1-based chapter the reader was last on, local only; null when unknown. */
+  currentChapter?: number | null;
   coverUserDeleted?: boolean;
   readingStatus?: ReadingStatus | null;
   startedAt?: string | null;
@@ -88,6 +95,8 @@ export type CollectionDto = {
   color: string | null;
   isSystem: boolean;
   createdAt: string;
+  remoteId?: string | null;
+  updatedAt?: string | null;
 };
 
 export type CreateCollectionInput = {
@@ -98,6 +107,7 @@ export type CreateCollectionInput = {
 export type BookCollectionInput = {
   bookId: string;
   collectionId: number;
+  updatedAt?: string;
 };
 
 export type ActivityPoint = {

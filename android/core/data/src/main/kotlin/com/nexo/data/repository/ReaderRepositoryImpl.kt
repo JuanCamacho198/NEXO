@@ -37,7 +37,12 @@ class ReaderRepositoryImpl(
      * and a drain is requested after every successful outbox enqueue.
      */
     private val drainScheduler: OutboxDrainScheduler? = null,
+    private val stampClock: () -> Long = System::currentTimeMillis,
 ) : ReaderRepository {
+    override fun stampNowMillis(): Long = stampClock()
+
+    private val userState = BookUserStateWriter(bookDao, outboxDao, drainScheduler, stampClock)
+
     private companion object {
         private const val TAG = "ReaderRepository"
     }
@@ -62,7 +67,9 @@ class ReaderRepositoryImpl(
             Log.w(TAG, "Progress dropped, not saved: book ${progress.bookId} is not in local books for user $userId")
             return
         }
+        val previousPercentage = readingProgressDao.getProgressForBook(progress.bookId, userId)?.percentage ?: 0f
         readingProgressDao.upsert(progress.toEntity(userId))
+        userState.onProgressIncreased(progress.bookId, userId, previousPercentage, progress.percentage)
         val payload = buildProgressPayload(progress)
         ensureValidJson(payload)
         val dao = outboxDao ?: return

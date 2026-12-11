@@ -125,11 +125,46 @@ class DefinitionManagerTest {
                         it.readerLanguage,
                         definitions = emptyList(),
                         source = null,
-                        failure = DefinitionFailure(DefinitionErrorCode.NETWORK, "boom"),
+                        failure = DefinitionFailure(DefinitionErrorCode.HTTP_ERROR, "boom"),
                     )
                 },
             ).onDefine("es", WordLanguage.known("en"))
             assertTrue(failedStore.value.definitionPanelState is DefinitionPanelState.Failure)
+        }
+
+    @Test
+    fun `an unreachable network with nothing saved is the offline state, not a service failure`() =
+        runTest {
+            val store = store("house")
+            manager(
+                store,
+                ScriptedRepo {
+                    result(
+                        it.word,
+                        it.readerLanguage,
+                        definitions = emptyList(),
+                        source = null,
+                        failure = DefinitionFailure(DefinitionErrorCode.NETWORK, "no source could be reached"),
+                    )
+                },
+            ).onDefine("es", WordLanguage.known("en"))
+
+            assertEquals(
+                DefinitionPanelState.Offline(wordLanguage = "en", wordLanguageKnown = true),
+                store.value.definitionPanelState,
+            )
+        }
+
+    @Test
+    fun `a saved definition served offline keeps its offline mark in the panel`() =
+        runTest {
+            val store = store("house")
+            manager(store, ScriptedRepo { result(it.word, it.readerLanguage).copy(savedOffline = true) })
+                .onDefine("es", WordLanguage.known("en"))
+
+            val state = store.value.definitionPanelState
+            assertTrue(state is DefinitionPanelState.Result)
+            assertTrue((state as DefinitionPanelState.Result).result.savedOffline)
         }
 
     @Test

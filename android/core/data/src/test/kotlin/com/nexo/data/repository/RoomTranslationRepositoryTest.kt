@@ -5,9 +5,12 @@ import com.nexo.data.local.entity.TranslationCacheEntity
 import com.nexo.data.remote.translation.MyMemoryTranslationClient
 import com.nexo.data.remote.translation.TranslationHttpResponse
 import com.nexo.data.remote.translation.TranslationHttpTransport
+import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.translation.TranslationOutcome
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -30,11 +33,23 @@ class RoomTranslationRepositoryTest {
             rows["${entry.userId}::${entry.langPair}::${entry.wordNormalized}"] = entry
         }
 
+        override suspend fun touch(
+            userId: String,
+            id: String,
+            nowMillis: Long,
+        ) {
+            val entry = rows.entries.firstOrNull { it.value.userId == userId && it.value.id == id } ?: return
+            entry.setValue(entry.value.copy(lastUsedAtEpochMillis = nowMillis))
+        }
+
         override suspend fun deleteOldestBeyond(
             userId: String,
             keep: Int,
         ): Int {
-            val owned = rows.values.filter { it.userId == userId }.sortedByDescending { it.createdAtEpochMillis }
+            val owned =
+                rows.values
+                    .filter { it.userId == userId }
+                    .sortedWith(compareByDescending<TranslationCacheEntity> { it.lastUsedAtEpochMillis }.thenByDescending { it.createdAtEpochMillis })
             val doomed = owned.drop(keep)
             rows.entries.removeAll { (_, row) -> doomed.any { it.id == row.id } }
             return doomed.size
@@ -42,7 +57,10 @@ class RoomTranslationRepositoryTest {
 
         override suspend fun count(userId: String): Int = rows.values.count { it.userId == userId }
 
-        override fun history(userId: String): Flow<List<TranslationCacheEntity>> = flowOf(rows.values.filter { it.userId == userId })
+        override fun history(
+            userId: String,
+            limit: Int,
+        ): Flow<List<TranslationCacheEntity>> = flowOf(rows.values.filter { it.userId == userId }.take(limit))
 
         override suspend fun deleteAll(userId: String): Int {
             val before = rows.size
@@ -67,6 +85,70 @@ class RoomTranslationRepositoryTest {
     }
 
     private fun activeUser(userId: String? = "user-a"): ActiveUserProvider = ActiveUserProvider().apply { set(userId) }
+
+    private val offline =
+        object : ConnectivityObserver {
+            override val isOnline: StateFlow<Boolean> = MutableStateFlow(false)
+
+            override fun current(): Boolean = false
+        }
+
+    private val unreachable =
+        object : TranslationHttpTransport {
+            override suspend fun get(url: String): TranslationHttpResponse = throw java.io.IOException("down")
+        }
+
+    @Test
+    fun `offline with the phrase saved serves it marked saved offline and as just used`() =
+        runTest {
+            val dao = FakeDao()
+            dao.rows["user-a::es|en::frances"] =
+                TranslationCacheEntity(
+                    id = "1",
+                    userId = "user-a",
+                    originalText = "francés",
+                    wordNormalized = "frances",
+                    langPair = "es|en",
+                    translatedText = "French",
+                    createdAtEpochMillis = 0,
+                )
+            val repo =
+                RoomTranslationRepository(
+                    client = MyMemoryTranslationClient(unreachable),
+                    cacheDao = dao,
+                    activeUser = activeUser(),
+                    connectivity = offline,
+                    ioDispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler),
+                    nowMillis = { 42L },
+                )
+
+            val outcome = repo.translate("francés", "es", "en")
+
+            assertEquals(TranslationOutcome.Translated("French", fromCache = true, savedOffline = true), outcome)
+            assertEquals(
+                42L,
+                dao.rows.values
+                    .single()
+                    .lastUsedAtEpochMillis,
+            )
+        }
+
+    @Test
+    fun `offline with the phrase not saved is the offline outcome`() =
+        runTest {
+            val dao = FakeDao()
+            val repo =
+                RoomTranslationRepository(
+                    client = MyMemoryTranslationClient(unreachable),
+                    cacheDao = dao,
+                    activeUser = activeUser(),
+                    connectivity = offline,
+                    ioDispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler),
+                )
+
+            assertEquals(TranslationOutcome.Offline, repo.translate("hola", "es", "en"))
+            assertEquals(0, dao.puts)
+        }
 
     private fun kotlinx.coroutines.test.TestScope.repo(
         dao: FakeDao,

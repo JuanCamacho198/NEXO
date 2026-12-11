@@ -50,7 +50,7 @@ class DriveCoordinator(
                 .Builder(transport, jsonFactory, credentialInitializer)
                 .setApplicationName("NEXO")
                 .build()
-        return GoogleDriveStorageRemoteDataSource(driveService)
+        return GoogleDriveStorageRemoteDataSource(driveService, tokenRefresher = { refreshAccessToken() })
     }
 
     /**

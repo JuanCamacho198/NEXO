@@ -1,100 +1,82 @@
 package com.nexo.ui.components.atoms
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
-/**
- * Tests the pure rating math of [StarRating] (design D1, REQ-detail-screen-7,
- * SCEN-rating-half): fill resolution and tap-half → half-unit conversion.
- */
 class StarRatingTest {
-    // ── starFillAt: display math ───────────────────────────────────────
-
     @Test
-    fun starFillAt_nullRating_isAllEmpty() {
-        (1..5).forEach { star ->
-            assertEquals(StarFill.EMPTY, starFillAt(null, star))
-        }
+    fun tap_setsTheTappedValue() {
+        assertEquals(7, ratingAfterTap(null, 7))
+        assertEquals(4, ratingAfterTap(10, 4))
     }
 
     @Test
-    fun starFillAt_rating9_isFourFullPlusHalf() {
-        (1..4).forEach { star ->
-            assertEquals(StarFill.FULL, starFillAt(9, star))
-        }
+    fun tap_onTheCurrentValue_clears() {
+        assertNull(ratingAfterTap(9, 9))
+    }
+
+    @Test
+    fun position_leftHalfOfStarIsHalfStar_rightHalfIsWhole() {
+        // 500px row, 100px per star: star 3 spans 200..300.
+        assertEquals(5, halfUnitsAtPosition(210f, 500f))
+        assertEquals(6, halfUnitsAtPosition(260f, 500f))
+        assertEquals(1, halfUnitsAtPosition(0f, 500f))
+        assertEquals(2, halfUnitsAtPosition(50f, 500f))
+        assertEquals(9, halfUnitsAtPosition(410f, 500f))
+        assertEquals(10, halfUnitsAtPosition(499f, 500f))
+    }
+
+    @Test
+    fun position_clampsOutsideTheRow() {
+        assertEquals(1, halfUnitsAtPosition(-40f, 500f))
+        assertEquals(10, halfUnitsAtPosition(900f, 500f))
+        assertEquals(1, halfUnitsAtPosition(10f, 0f))
+    }
+
+    @Test
+    fun drag_scrubsInHalfStepsAcrossTheRow() {
+        val sweep = listOf(30f, 70f, 130f, 170f, 330f, 470f).map { halfUnitsAtPosition(it, 500f) }
+        assertEquals(listOf(1, 2, 3, 4, 7, 10), sweep)
+    }
+
+    @Test
+    fun release_withoutDrag_toggles() {
+        assertEquals(5, ratingOnRelease(null, dragged = false, pressed = 5, end = 5))
+        assertNull(ratingOnRelease(5, dragged = false, pressed = 5, end = 5))
+    }
+
+    @Test
+    fun release_afterDrag_commitsWhereTheFingerEnded() {
+        assertEquals(9, ratingOnRelease(10, dragged = true, pressed = 4, end = 9))
+        assertEquals(7, ratingOnRelease(null, dragged = true, pressed = 1, end = 7))
+    }
+
+    @Test
+    fun fill_wholeAndHalfStars() {
+        assertEquals(StarFill.FULL, starFillAt(9, 4))
         assertEquals(StarFill.HALF, starFillAt(9, 5))
-    }
-
-    @Test
-    fun starFillAt_rating10_isAllFull() {
-        (1..5).forEach { star ->
-            assertEquals(StarFill.FULL, starFillAt(10, star))
-        }
-    }
-
-    @Test
-    fun starFillAt_rating8_star5IsEmpty() {
-        (1..4).forEach { star ->
-            assertEquals(StarFill.FULL, starFillAt(8, star))
-        }
         assertEquals(StarFill.EMPTY, starFillAt(8, 5))
-    }
-
-    @Test
-    fun starFillAt_rating1_star1IsHalf() {
+        assertEquals(StarFill.FULL, starFillAt(8, 4))
         assertEquals(StarFill.HALF, starFillAt(1, 1))
-        (2..5).forEach { star ->
-            assertEquals(StarFill.EMPTY, starFillAt(1, star))
-        }
+        assertEquals(StarFill.EMPTY, starFillAt(0, 1))
     }
 
     @Test
-    fun starFillAt_rating0_isAllEmpty() {
-        (1..5).forEach { star ->
-            assertEquals(StarFill.EMPTY, starFillAt(0, star))
-        }
-    }
-
-    // ── ratingValueFromTap: tap-half input (SCEN-rating-half) ──────────
-
-    @Test
-    fun ratingValueFromTap_leftHalfOfFifthStar_is8() {
-        assertEquals(8, ratingValueFromTap(5, isLeftHalf = true))
+    fun badge_usesTheLocaleDecimalSeparator() {
+        assertEquals("4,5", formatStars(9, Locale("es")))
+        assertEquals("4.5", formatStars(9, Locale.ENGLISH))
+        assertEquals("4", formatStars(8, Locale("es")))
+        assertEquals("0,5", formatStars(1, Locale("es")))
+        assertEquals("5", formatStars(10, Locale.ENGLISH))
     }
 
     @Test
-    fun ratingValueFromTap_rightHalfOfFifthStar_is9() {
-        assertEquals(9, ratingValueFromTap(5, isLeftHalf = false))
-    }
-
-    @Test
-    fun ratingValueFromTap_firstStarLeftHalf_is0() {
-        assertEquals(0, ratingValueFromTap(1, isLeftHalf = true))
-    }
-
-    @Test
-    fun ratingValueFromTap_firstStarRightHalf_is1() {
-        assertEquals(1, ratingValueFromTap(1, isLeftHalf = false))
-    }
-
-    @Test
-    fun ratingValueFromTap_thirdStar_is4or5() {
-        assertEquals(4, ratingValueFromTap(3, isLeftHalf = true))
-        assertEquals(5, ratingValueFromTap(3, isLeftHalf = false))
-    }
-
-    // ── ratingDisplayValue: half-units → 0.0..5.0 (D1) ─────────────────
-
-    @Test
-    fun ratingDisplayValue_convertsHalfUnitsToDecimal() {
-        assertEquals(4.5, ratingDisplayValue(9)!!, 0.0001)
-        assertEquals(5.0, ratingDisplayValue(10)!!, 0.0001)
-        assertEquals(0.5, ratingDisplayValue(1)!!, 0.0001)
-        assertEquals(0.0, ratingDisplayValue(0)!!, 0.0001)
-    }
-
-    @Test
-    fun ratingDisplayValue_nullRating_staysNull() {
-        assertEquals(null, ratingDisplayValue(null))
+    fun stagger_isFortyMillisecondsPerStarAndFitsTheBudget() {
+        assertEquals(0L, starDelayMs(1))
+        assertEquals(160L, starDelayMs(5))
+        assertTrue(starDelayMs(MAX_STARS) < 200L)
     }
 }

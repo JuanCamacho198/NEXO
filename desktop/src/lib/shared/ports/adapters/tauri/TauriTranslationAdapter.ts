@@ -7,7 +7,12 @@ import type {
 import * as tauriClient from '$lib/shared/api/tauriClient';
 
 export class TauriTranslationAdapter implements TranslationPort {
-  translate(input: { text: string; sourceLang: string; targetLang: string }): Promise<string> {
+  translate(input: {
+    text: string;
+    sourceLang: string;
+    targetLang: string;
+    cacheOnly?: boolean;
+  }): Promise<string> {
     return tauriClient.translateSelection(input);
   }
 

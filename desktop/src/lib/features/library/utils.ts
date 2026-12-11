@@ -1,4 +1,5 @@
 import type { LibraryBookDto } from '$lib/shared/types';
+import type { MessageKey } from '$lib/shared/i18n';
 import {
   getSafeProgressPercentage as getCanonicalProgress,
   hasBookFile,
@@ -74,12 +75,12 @@ export type ShelfFilter = 'all' | 'reading' | 'pending' | 'completed' | 'favorit
 export type ShelfSort = 'date_added' | 'last_read' | 'progress' | 'title' | 'author' | 'file_size';
 export type ShelfView = 'grid' | 'list';
 
-export const FILTER_OPTIONS: Array<{ key: ShelfFilter; label: string }> = [
-  { key: 'all', label: 'Todos' },
-  { key: 'reading', label: 'Leyendo' },
-  { key: 'pending', label: 'Pendientes' },
-  { key: 'completed', label: 'Completados' },
-  { key: 'favorites', label: 'Favoritos' },
+export const FILTER_OPTIONS: Array<{ key: ShelfFilter; labelKey: MessageKey }> = [
+  { key: 'all', labelKey: 'shelf.filterAll' },
+  { key: 'reading', labelKey: 'shelf.statusReading' },
+  { key: 'pending', labelKey: 'shelf.statusToRead' },
+  { key: 'completed', labelKey: 'shelf.statusCompleted' },
+  { key: 'favorites', labelKey: 'shelf.filterFavorites' },
 ];
 
 export const SORT_OPTIONS: Array<{ key: ShelfSort; label: string }> = [
@@ -95,12 +96,12 @@ export function getSafeProgressPercentage(book: LibraryBookDto): number {
 
 export const FAVORITES_COLLECTION_ID = 1;
 
-export function getStateLabel(book: ShelfBook): string {
+export function getStateLabel(book: ShelfBook, t: (key: MessageKey) => string): string {
   const progress = getSafeProgressPercentage(book);
-  if (book.readingStatus === 'completed' || progress >= 100) return 'Completado';
-  if (progress > 0) return 'En lectura';
-  if (book.collectionIds?.includes(FAVORITES_COLLECTION_ID)) return 'Favorito';
-  return 'Pendiente';
+  if (book.readingStatus === 'completed' || progress >= 100) return t('shelf.statusCompleted');
+  if (progress > 0) return t('shelf.statusReading');
+  if (book.collectionIds?.includes(FAVORITES_COLLECTION_ID)) return t('shelf.favorite');
+  return t('shelf.statusToRead');
 }
 
 export function getTimestamp(book: ShelfBook): number {

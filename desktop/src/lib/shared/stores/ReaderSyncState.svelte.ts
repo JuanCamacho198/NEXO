@@ -18,6 +18,7 @@ import type {
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { hasLiveSession } from '$lib/services/supabase';
 import { SupabaseProgressSync } from '$lib/shared/sync/SupabaseProgressSync';
+import { backfillUserState, pullUserState } from '$lib/shared/sync/userStatePull';
 import type {
   SupabaseBookmarkRow,
   SupabaseProgressRow,
@@ -33,8 +34,8 @@ function progressRecord(bookId: string, updatedAtEpochMillis: number): Versioned
   return { recordId: bookId, updatedAtEpochMillis, deletedAtEpochMillis: null };
 }
 
-/** Tolerates clock skew between this device, the phone and the server. */
-export const CATCH_UP_OVERLAP_MS = 2 * 60 * 1000;
+/** Covers commit-order skew between concurrent server transactions; `synced_at` is server time. */
+export const CATCH_UP_OVERLAP_MS = 5000;
 const PULL_CHUNK_SIZE = 500;
 
 export function lastPullKey(userId: string): string {
@@ -46,6 +47,26 @@ export function readLastPull(userId: string): string | null {
     return localStorage.getItem(lastPullKey(userId));
   } catch {
     return null;
+  }
+}
+
+export function readingDataCursorKey(userId: string): string {
+  return `sync.readingDataCursor.${userId}`;
+}
+
+function readCursor(userId: string): string | null {
+  try {
+    return localStorage.getItem(readingDataCursorKey(userId));
+  } catch {
+    return null;
+  }
+}
+
+function writeCursor(userId: string, value: string): void {
+  try {
+    localStorage.setItem(readingDataCursorKey(userId), value);
+  } catch {
+    // best-effort: the next catch-up simply pulls a wider window
   }
 }
 
@@ -373,10 +394,11 @@ export class ReaderSyncState {
 
   private async runCatchUp(userId: string): Promise<void> {
     const startedAt = new Date().toISOString();
-    const lastPull = readLastPull(userId);
-    const since = lastPull
-      ? new Date(Date.parse(lastPull) - CATCH_UP_OVERLAP_MS).toISOString()
-      : new Date(0).toISOString();
+    const cursor = readCursor(userId);
+    const cursorMs = cursor ? Date.parse(cursor) : NaN;
+    const since = Number.isNaN(cursorMs)
+      ? new Date(0).toISOString()
+      : new Date(Math.max(0, cursorMs - CATCH_UP_OVERLAP_MS)).toISOString();
     try {
       const changes = await new SupabaseProgressSync(userId).fetchChangesSince(since);
       if (!changes) return;
@@ -406,6 +428,10 @@ export class ReaderSyncState {
         }
       }
 
+      await pullUserState(userId);
+      await backfillUserState(userId);
+
+      if (changes.syncedUntil) writeCursor(userId, changes.syncedUntil);
       writeLastPull(userId, startedAt);
       logger.debug(
         '[catch-up] pulled',

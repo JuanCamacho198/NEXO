@@ -42,6 +42,7 @@ private val LibraryStatusTabs =
         FilterTab("reading", R.string.library_tab_reading),
         FilterTab("pending", R.string.library_tab_pending),
         FilterTab("completed", R.string.library_tab_completed),
+        FilterTab("collections", R.string.library_tab_collections),
     )
 
 /**

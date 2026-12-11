@@ -6,11 +6,13 @@ import androidx.room.TypeConverters
 import com.nexo.data.local.dao.AddonDao
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.BookmarkDao
+import com.nexo.data.local.dao.CollectionDao
 import com.nexo.data.local.dao.DefinitionCacheDao
 import com.nexo.data.local.dao.DictionaryWordDao
 import com.nexo.data.local.dao.DiscoverCacheDao
 import com.nexo.data.local.dao.HighlightDao
 import com.nexo.data.local.dao.NotificationDao
+import com.nexo.data.local.dao.OrphanBookDao
 import com.nexo.data.local.dao.ReadingProgressDao
 import com.nexo.data.local.dao.ReadingSessionDao
 import com.nexo.data.local.dao.ReadingStatsDao
@@ -21,6 +23,8 @@ import com.nexo.data.local.dao.TranslationCacheDao
 import com.nexo.data.local.entity.AddonEntity
 import com.nexo.data.local.entity.BookEntity
 import com.nexo.data.local.entity.BookmarkEntity
+import com.nexo.data.local.entity.CollectionBookEntity
+import com.nexo.data.local.entity.CollectionEntity
 import com.nexo.data.local.entity.DefinitionCacheEntity
 import com.nexo.data.local.entity.DictionaryWordEntity
 import com.nexo.data.local.entity.DiscoverCacheEntity
@@ -49,8 +53,10 @@ import com.nexo.data.local.entity.TranslationCacheEntity
         NotificationEntity::class,
         TranslationCacheEntity::class,
         DefinitionCacheEntity::class,
+        CollectionEntity::class,
+        CollectionBookEntity::class,
     ],
-    version = 38,
+    version = 41,
     exportSchema = true,
 )
 @TypeConverters(NotificationConverters::class)
@@ -84,4 +90,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun definitionCacheDao(): DefinitionCacheDao
 
     abstract fun retentionDao(): RetentionDao
+
+    abstract fun orphanBookDao(): OrphanBookDao
+
+    abstract fun collectionDao(): CollectionDao
 }

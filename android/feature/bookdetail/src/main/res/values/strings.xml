@@ -14,6 +14,10 @@
     <!-- Owned here: no reference outside :feature:bookdetail. -->
 
     <string name="book_detail_chapter_x_of_y">Chapter %1$d of %2$d</string>
+    <plurals name="book_detail_chapters_total">
+        <item quantity="one">%1$d chapter</item>
+        <item quantity="other">%1$d chapters</item>
+    </plurals>
     <string name="book_detail_continue_reading">Continue Reading</string>
     <string name="book_detail_error_not_found">Book not found</string>
     <string name="book_detail_genres">Genres</string>
@@ -26,15 +30,23 @@
     <string name="book_detail_more_content_description">More options</string>
     <string name="book_detail_my_rating">My rating</string>
     <string name="book_detail_na">N/A</string>
-    <string name="book_detail_no_synopsis">No synopsis available</string>
     <string name="book_detail_pages_of">%1$d / %2$d pages</string>
     <string name="book_detail_progress_label">Progress</string>
-    <string name="book_detail_rating_value">%1$.1f/5</string>
+    <string name="book_detail_rating_value">%1$s/5</string>
     <string name="book_detail_share_content_description">Share book</string>
-    <string name="book_detail_show_less">Show less</string>
-    <string name="book_detail_show_more_chevron">Show more</string>
     <string name="book_detail_start_reading">Start Reading</string>
-    <string name="book_detail_synopsis">Synopsis</string>
+    <string name="book_detail_not_started">You haven\'t started yet</string>
+    <string name="book_detail_page_x_of_y">Page %1$d of %2$d</string>
+    <string name="book_detail_time_read_minutes">%1$d min read</string>
+    <string name="book_detail_time_read_hours">%1$d h %2$d min read</string>
+    <string name="book_detail_last_read">Last read %1$s</string>
+    <string name="book_detail_collections">Collections</string>
+    <string name="book_detail_add_to_collection">Add to collection</string>
+    <string name="book_detail_action_share">Share file</string>
+    <string name="book_detail_action_remove">Remove from library</string>
+    <string name="book_detail_remove_title">Remove from library?</string>
+    <string name="book_detail_remove_message">\"%1$s\" will be removed from this device\'s library.</string>
+    <string name="book_detail_remove_confirm">Remove</string>
     <string name="edit_metadata_tags">Tags</string>
     <string name="library_author_unknown">Unknown author</string>
 
@@ -44,6 +56,11 @@
     <string name="library_share_chooser_title">Share book</string>
     <string name="format_percent">%d%%</string>
     <string name="library_cover_content_description">Book cover</string>
-    <string name="book_detail_rating_star_full">%1$d stars</string>
-    <string name="book_detail_rating_star_half">%1$.1f stars</string>
+    <string name="book_detail_rating_state">%1$s of 5 stars</string>
+    <string name="book_detail_status_to_read">To read</string>
+    <string name="book_detail_status_reading">Reading</string>
+    <string name="book_detail_status_finished">Finished</string>
+    <string name="book_detail_status_automatic">Automatic</string>
+    <string name="book_detail_favorite_add">Add to favorites</string>
+    <string name="book_detail_favorite_remove">Remove from favorites</string>
 </resources>

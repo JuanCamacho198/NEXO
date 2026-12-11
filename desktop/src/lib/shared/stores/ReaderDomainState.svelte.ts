@@ -1,7 +1,6 @@
-import { get } from 'svelte/store';
+import { spineChapterFromLocator } from '$lib/features/reader/chrome/spineToToc';
+import { correctedNowIso, correctedNowMs } from '$lib/shared/stores/clockOffset.svelte';
 import type { ReaderBook, ReadingSessionInput, SaveProgressInput } from '$lib/shared/types';
-import { i18n } from '$lib/shared/i18n';
-import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
 import { SupabaseProgressSync } from '$lib/shared/sync/SupabaseProgressSync';
@@ -18,6 +17,8 @@ import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibra
 import { createPdfDocument } from '$lib/features/reader/viewer-pdf/pdfStreaming';
 import { logger } from '$lib/shared/logger/Logger';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
+import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
+import { finishPrompt } from '$lib/shared/stores/FinishPromptState.svelte';
 import {
   fileNameOf,
   pdfLocalProgress,
@@ -87,15 +88,6 @@ class ReaderDomainState {
   async startReading(book: ReaderBook): Promise<void> {
     const epoch = ++this.openEpoch;
     this.activeReadingBookId = book.id;
-    try {
-      await this.libraryPort.setReadingStatus(book.id, 'reading');
-    } catch {
-      // Recoverable: the reader still opens. Surface the unsaved status instead of
-      // silently showing the book under "Continuar leyendo" with nothing persisted.
-      const message = i18n.t(get(i18n.locale), 'reader.readingStatusNotSaved');
-      this.readerError = message;
-      pushToast('error', message);
-    }
     const format = parseBookFormat(book.format);
     if (format === 'pdf') {
       void createPdfDocument(book.filePath).catch(() => {});
@@ -195,13 +187,11 @@ class ReaderDomainState {
       bookId,
       cfiLocation: nextLocation,
       percentage: this.percentage,
+      chapterIndex: spineChapterFromLocator(nextLocation),
     };
     try {
       await this.viewerPort.saveProgress(payload);
-      await this.libraryPort.setReadingStatus(
-        bookId,
-        this.percentage >= 100 ? 'completed' : 'reading',
-      );
+      void this.onReadingProgress(bookId, this.percentage);
       if (authState.userId) {
         const outboxPayload = {
           userId: authState.userId,
@@ -209,7 +199,7 @@ class ReaderDomainState {
           cfiLocation: nextLocation,
           percentage: this.percentage,
           locatorJson: this.locatorJson,
-          updatedAt: new Date().toISOString(),
+          updatedAt: correctedNowIso(),
         };
         void outboxDao.addCoalesced(
           'READING_PROGRESS',
@@ -222,8 +212,28 @@ class ReaderDomainState {
     void this.onStatsRefreshNeeded?.(bookId);
   }
 
+  private baselineProgress = new Map<string, number>();
+  private manualToReadChecked = new Set<string>();
+
+  /** Status stays derived from progress; only a manual "to read" is released once progress grows. */
+  private async onReadingProgress(bookId: string, percentage: number): Promise<void> {
+    finishPrompt.onProgress(bookId, percentage);
+    const baseline = this.baselineProgress.get(bookId);
+    if (baseline === undefined) {
+      this.baselineProgress.set(bookId, percentage);
+      return;
+    }
+    if (percentage <= baseline || this.manualToReadChecked.has(bookId)) return;
+    this.manualToReadChecked.add(bookId);
+    try {
+      const state = bookUserState.states[bookId] ?? (await bookUserState.loadState(bookId));
+      if (state?.readingStatus === 'to_read') await bookUserState.setStatus(bookId, null);
+    } catch {}
+  }
+
   async handlePdfPageChange(bookId: string, page: number, total: number): Promise<void> {
     this.onPageChangeCallback?.(bookId, page, total);
+    if (total > 0) void this.onReadingProgress(bookId, (page / total) * 100);
     try {
       await this.libraryPort.updateBookProgress(bookId, page);
     } catch {}
@@ -252,7 +262,7 @@ class ReaderDomainState {
             cfiLocation: progress.cfiLocation,
             percentage: progress.percentage,
             locatorJson: progress.locatorJson,
-            updatedAt: new Date().toISOString(),
+            updatedAt: correctedNowIso(),
           }),
         );
       }
@@ -307,7 +317,7 @@ class ReaderDomainState {
         durationMinutes: saved.durationMinutes,
         date: saved.date,
         userId: authState.userId,
-        updatedAtEpochMillis: saved.updatedAtEpochMillis,
+        updatedAtEpochMillis: correctedNowMs(),
         startPercentage: event.startPercentage,
         endPercentage: event.endPercentage,
       };

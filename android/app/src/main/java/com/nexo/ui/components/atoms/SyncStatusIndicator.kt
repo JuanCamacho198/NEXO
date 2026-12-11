@@ -59,8 +59,16 @@ fun SyncStatusIndicator(
             is DriveSyncState.Error -> Color(0xFFF87171) to R.string.sync_status_error
             is DriveSyncState.AuthorizationNeeded -> Color(0xFFFBBF24) to R.string.sync_status_authorization_needed
         }
-    val label = stringResource(labelRes)
+    SyncStatusPill(dotColor = dotColor, label = stringResource(labelRes), modifier = modifier)
+}
 
+/** The pill [SyncStatusIndicator] draws, for callers that supply their own dot colour and label. */
+@Composable
+fun SyncStatusPill(
+    dotColor: Color,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier =
             modifier

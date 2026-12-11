@@ -4,7 +4,7 @@ import com.nexo.R
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
-import com.nexo.domain.model.BookStatus
+import com.nexo.domain.model.ReadingStatus
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.util.StringResolver
@@ -115,21 +115,21 @@ class BookActionStateHolder(
 
     /** Mark a book as completed. Emits snackbar. */
     fun onMenuMarkCompleted(book: Book) {
-        updateBookStatus(book, BookStatus.COMPLETED, R.string.library_snackbar_marked_completed)
+        updateBookStatus(book, ReadingStatus.COMPLETED, R.string.library_snackbar_marked_completed)
     }
 
     /** Mark a book as plan-to-read. Emits snackbar. */
     fun onMenuMarkPlanToRead(book: Book) {
-        updateBookStatus(book, BookStatus.PLAN_TO_READ, R.string.library_snackbar_marked_plan_to_read)
+        updateBookStatus(book, ReadingStatus.TO_READ, R.string.library_snackbar_marked_plan_to_read)
     }
 
     private fun updateBookStatus(
         book: Book,
-        status: String,
+        status: ReadingStatus,
         successMessageRes: Int,
     ) {
         scope.launch(mainDispatcher) {
-            val result = libraryRepository.updateBookStatus(book.id, activeUser.requireUserId(), status)
+            val result = libraryRepository.setStatus(book.id, activeUser.requireUserId(), status)
             result.fold(
                 onSuccess = {
                     onUiEvent(UiEvent.ShowSnackbar(stringResolver.get(successMessageRes)))

@@ -63,13 +63,3 @@ export function discoverExternalLink(book: CatalogBook): DiscoverExternalLink | 
   }
   return null;
 }
-
-/**
- * Description text for the detail block. Null/blank hides the block rather
- * than showing a placeholder paragraph.
- */
-export function discoverDescription(book: CatalogBook): string | undefined {
-  const text = book.description;
-  if (text === null || text === undefined || text.trim() === '') return undefined;
-  return text;
-}

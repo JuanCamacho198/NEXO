@@ -52,6 +52,7 @@ fun BookContextMenuTrigger(
     onMarkPlanToRead: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
+    onAddToCollection: (() -> Unit)? = null,
 ) {
     var showMenu by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
@@ -75,6 +76,7 @@ fun BookContextMenuTrigger(
             onMarkPlanToRead = onMarkPlanToRead,
             onShare = onShare,
             onDelete = onDelete,
+            onAddToCollection = onAddToCollection,
         )
     }
 }

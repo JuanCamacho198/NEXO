@@ -47,6 +47,9 @@ class RoomTranslationHistoryRepositoryTest {
         /** Every `userId` passed to [history], in call order. Empty means the DAO was never queried. */
         val historyQueries = mutableListOf<String>()
 
+        /** Every `limit` passed to [history], in call order. */
+        val historyLimits = mutableListOf<Int>()
+
         override suspend fun get(
             userId: String,
             langPair: String,
@@ -56,6 +59,12 @@ class RoomTranslationHistoryRepositoryTest {
         override suspend fun put(entry: TranslationCacheEntity) {
             rows["${entry.userId}::${entry.langPair}::${entry.wordNormalized}"] = entry
         }
+
+        override suspend fun touch(
+            userId: String,
+            id: String,
+            nowMillis: Long,
+        ) = Unit
 
         override suspend fun deleteOldestBeyond(
             userId: String,
@@ -69,9 +78,18 @@ class RoomTranslationHistoryRepositoryTest {
 
         override suspend fun count(userId: String): Int = rows.values.count { it.userId == userId }
 
-        override fun history(userId: String): Flow<List<TranslationCacheEntity>> {
+        override fun history(
+            userId: String,
+            limit: Int,
+        ): Flow<List<TranslationCacheEntity>> {
             historyQueries += userId
-            return flowOf(rows.values.filter { it.userId == userId })
+            historyLimits += limit
+            return flowOf(
+                rows.values
+                    .filter { it.userId == userId }
+                    .sortedByDescending { it.createdAtEpochMillis }
+                    .take(limit),
+            )
         }
 
         override suspend fun deleteAll(userId: String): Int {
@@ -285,5 +303,48 @@ class RoomTranslationHistoryRepositoryTest {
                 emptyList<String>(),
                 dao.historyQueries,
             )
+        }
+
+    // ── H5: history is paged by a row limit ──────────────────────────
+
+    @Test
+    fun `history asks the dao for only the requested page`() =
+        runTest {
+            val dao = FakeDao()
+            seedRows(dao, "user-a", 120)
+            val repo = RoomTranslationHistoryRepository(dao, activeUser("user-a"))
+
+            val firstPage = repo.history().first()
+
+            assertEquals(50, firstPage.size)
+            assertEquals(listOf(50), dao.historyLimits)
+            assertEquals("user-a-seed-119", firstPage.first().id)
+        }
+
+    @Test
+    fun `raising the limit loads the next page without repeating or skipping rows`() =
+        runTest {
+            val dao = FakeDao()
+            seedRows(dao, "user-a", 120)
+            val repo = RoomTranslationHistoryRepository(dao, activeUser("user-a"))
+
+            val first = repo.history(50).first()
+            val second = repo.history(100).first()
+
+            assertEquals(100, second.size)
+            assertEquals(first.map { it.id }, second.take(50).map { it.id })
+        }
+
+    @Test
+    fun `a non-positive limit never reaches the dao as unbounded`() =
+        runTest {
+            val dao = FakeDao()
+            seedRows(dao, "user-a", 3)
+            val repo = RoomTranslationHistoryRepository(dao, activeUser("user-a"))
+
+            repo.history(0).first()
+            repo.history(-1).first()
+
+            assertEquals(listOf(1, 1), dao.historyLimits)
         }
 }

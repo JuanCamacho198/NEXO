@@ -1,6 +1,8 @@
 // TRANSITION FACADE: LibraryRepository remains the stable public API while domain slices are extracted.
 // REMOVE ONLY AFTER VERIFY: remove facade delegation only when parity + serde contract checks are green in verify.
 
+pub mod book_descriptive;
+pub mod book_user_state;
 pub mod bookmarks;
 pub mod collections;
 pub mod covers;
@@ -9,6 +11,7 @@ pub mod dictionary;
 pub mod files;
 pub mod highlights;
 pub mod library;
+pub mod lookup_cache;
 pub mod metrics;
 pub mod notifications;
 pub mod progress;
@@ -64,6 +67,12 @@ pub(crate) struct PendingHighlight {
 /// books cannot grow without bound. The oldest entries are dropped first, and
 /// the next pull re-defers them.
 const MAX_PENDING_HIGHLIGHTS: usize = 5_000;
+
+pub(crate) fn stamp_utc(updated_at_ms: Option<i64>) -> chrono::DateTime<chrono::Utc> {
+    updated_at_ms
+        .and_then(|ms| chrono::TimeZone::timestamp_millis_opt(&chrono::Utc, ms).single())
+        .unwrap_or_else(chrono::Utc::now)
+}
 
 pub struct LibraryRepository {
     connection: Connection,
@@ -476,6 +485,14 @@ impl LibraryRepository {
         progress::save_progress(self, payload)
     }
 
+    pub fn save_progress_at(
+        &self,
+        payload: SaveProgressInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<()> {
+        progress::save_progress_at(self, payload, updated_at_ms)
+    }
+
     pub fn upsert_progress(&self, progress: ReadingProgressDto) -> AppResult<()> {
         progress::upsert_progress(self, progress)
     }
@@ -489,6 +506,14 @@ impl LibraryRepository {
         session: ReadingSessionInput,
     ) -> AppResult<ReadingSessionSavedDto> {
         progress::save_reading_session(self, session)
+    }
+
+    pub fn save_reading_session_at(
+        &self,
+        session: ReadingSessionInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<ReadingSessionSavedDto> {
+        progress::save_reading_session_at(self, session, updated_at_ms)
     }
 
     pub fn get_reading_stats(
@@ -566,12 +591,32 @@ impl LibraryRepository {
         highlights::save_highlight(self, payload)
     }
 
+    pub fn save_highlight_at(
+        &self,
+        payload: SaveHighlightInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<HighlightDto> {
+        highlights::save_highlight_at(self, payload, updated_at_ms)
+    }
+
     pub fn update_highlight(&self, input: UpdateHighlightInput) -> AppResult<HighlightDto> {
         highlights::update_highlight(self, input)
     }
 
+    pub fn update_highlight_at(
+        &self,
+        input: UpdateHighlightInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<HighlightDto> {
+        highlights::update_highlight_at(self, input, updated_at_ms)
+    }
+
     pub fn delete_highlight(&self, id: &str) -> AppResult<()> {
         highlights::delete_highlight(self, id)
+    }
+
+    pub fn delete_highlight_at(&self, id: &str, updated_at_ms: Option<i64>) -> AppResult<()> {
+        highlights::delete_highlight_at(self, id, updated_at_ms)
     }
 
     pub fn upsert_remote_highlights(
@@ -657,28 +702,50 @@ impl LibraryRepository {
         bookmarks::save_bookmark(self, payload)
     }
 
+    pub fn save_bookmark_at(
+        &self,
+        payload: SaveBookmarkInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<BookmarkDto> {
+        bookmarks::save_bookmark_at(self, payload, updated_at_ms)
+    }
+
     pub fn delete_bookmark(&self, id: &str) -> AppResult<()> {
         bookmarks::delete_bookmark(self, id)
+    }
+
+    pub fn delete_bookmark_at(&self, id: &str, updated_at_ms: Option<i64>) -> AppResult<()> {
+        bookmarks::delete_bookmark_at(self, id, updated_at_ms)
     }
 
     pub fn create_collection(&self, name: &str, color: Option<&str>) -> AppResult<CollectionDto> {
         collections::create_collection(self, name, color)
     }
 
-    pub fn delete_collection(&self, id: i64) -> AppResult<()> {
-        collections::delete_collection(self, id)
+    pub fn delete_collection(&self, id: i64, updated_at: Option<&str>) -> AppResult<()> {
+        collections::delete_collection(self, id, updated_at)
     }
 
     pub fn list_collections(&self) -> AppResult<Vec<CollectionDto>> {
         collections::list_collections(self)
     }
 
-    pub fn add_book_to_collection(&self, book_id: &str, collection_id: i64) -> AppResult<()> {
-        collections::add_book_to_collection(self, book_id, collection_id)
+    pub fn add_book_to_collection(
+        &self,
+        book_id: &str,
+        collection_id: i64,
+        updated_at: Option<&str>,
+    ) -> AppResult<()> {
+        collections::add_book_to_collection(self, book_id, collection_id, updated_at)
     }
 
-    pub fn remove_book_from_collection(&self, book_id: &str, collection_id: i64) -> AppResult<()> {
-        collections::remove_book_from_collection(self, book_id, collection_id)
+    pub fn remove_book_from_collection(
+        &self,
+        book_id: &str,
+        collection_id: i64,
+        updated_at: Option<&str>,
+    ) -> AppResult<()> {
+        collections::remove_book_from_collection(self, book_id, collection_id, updated_at)
     }
 
     pub fn get_book_collections(&self, book_id: &str) -> AppResult<Vec<CollectionDto>> {
@@ -832,6 +899,18 @@ pub(crate) mod tests {
             .unwrap();
         connection
             .execute_batch(include_str!("../../migrations/0029_highlight_rect_json.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0030_lookup_cache_lru.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0031_book_user_state_sync.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0032_book_descriptive_metadata.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0033_progress_current_chapter.sql"))
             .unwrap();
     }
 

@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 import { createPdfDocument } from '$lib/features/reader/viewer-pdf/pdfStreaming';
 import type { ReaderBook } from '$lib/shared/types';
+import { recordServerDate, resetClockOffsetForTest } from '$lib/shared/stores/clockOffset.svelte';
 
 // ─── Hoisted mock factories ───
 
@@ -21,6 +22,8 @@ const mockSaveReadingSession = vi.hoisted(() =>
 );
 const mockUpdateBookProgress = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const mockSetReadingStatus = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockBookSetStatus = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockUserStates = vi.hoisted(() => ({}) as Record<string, { readingStatus: string | null }>);
 const mockFetchProgressForBook = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 const mockFetchBookState = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ progress: null, bookmarks: [], highlights: [] }),
@@ -53,6 +56,14 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   upsertRemoteReadingSessions: mockUpsertRemoteReadingSessions,
   getFileBytes: mockGetFileBytes,
   upsertProgress: mockUpsertProgress,
+}));
+
+vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
+  bookUserState: {
+    states: mockUserStates,
+    loadState: vi.fn().mockResolvedValue(null),
+    setStatus: mockBookSetStatus,
+  },
 }));
 
 vi.mock('$lib/shared/stores/AuthState.svelte', () => ({ authState: mockAuthState }));
@@ -435,6 +446,30 @@ describe('ReaderDomainState', () => {
     });
   });
 
+  it('stamps queued progress and sessions with the server-corrected clock', async () => {
+    mockAuthState.userId = 'user-1';
+    const now = Date.now();
+    recordServerDate(new Date(now - 3_600_000).toUTCString(), now, now);
+    try {
+      await readerState.startReading(pdfBook(1));
+      await readerState.handlePdfPageChange('p1', 1, 10);
+      const progress = JSON.parse(mockOutboxAddCoalesced.mock.calls.at(-1)![3] as string);
+      expect(Math.abs(Date.parse(progress.updatedAt) - (now - 3_600_000))).toBeLessThan(5000);
+
+      await readerState.handlePdfSessionProgress('p1', {
+        startedAt: new Date(now - 120000).toISOString(),
+        endedAt: new Date(now).toISOString(),
+        durationSeconds: 120,
+        startPercentage: 10,
+        endPercentage: 15,
+      });
+      const session = JSON.parse(mockOutboxAdd.mock.calls.at(-1)![3] as string);
+      expect(Math.abs(session.updatedAtEpochMillis - (now - 3_600_000))).toBeLessThan(5000);
+    } finally {
+      resetClockOffsetForTest();
+    }
+  });
+
   it('the last PDF page saves as 100%', async () => {
     await readerState.startReading(pdfBook(1));
     await readerState.handlePdfPageChange('p1', 10, 10);
@@ -445,27 +480,29 @@ describe('ReaderDomainState', () => {
     });
   });
 
-  // ─── startReading — reading-status persistence (DF-01) ───
+  // ─── automatic status: the reader never writes a manual status ───
 
-  it('startReading surfaces a recoverable notice when the reading status cannot be saved', async () => {
-    mockSetReadingStatus.mockRejectedValueOnce(new Error('status write failed'));
-    const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
-
-    await expect(readerState.startReading(book)).resolves.toBeUndefined();
-
-    // The reader still opens — the failure is recoverable, never blocking.
-    expect(readerState.activeReadingBookId).toBe('b1');
-    expect(readerState.readerError).toBeTruthy();
-    expect(mockPushToast).toHaveBeenCalledWith('error', expect.any(String));
+  it('opening a book and reaching 100% write no manual status', async () => {
+    await readerState.startReading(makeBook({ id: 'b1' }));
+    await readerState.handleEpubLocationChange('b1', 'epubcfi(/6/4)', 10);
+    await readerState.handleEpubLocationChange('b1', 'epubcfi(/6/8)', 100);
+    expect(mockSetReadingStatus).not.toHaveBeenCalled();
+    expect(mockBookSetStatus).not.toHaveBeenCalled();
   });
 
-  it('startReading raises no notice when the reading status saves', async () => {
-    mockSetReadingStatus.mockResolvedValueOnce(undefined);
+  it('a manual "to read" is cleared when progress grows', async () => {
+    mockUserStates['b3'] = { readingStatus: 'to_read' };
+    await readerState.handleEpubLocationChange('b3', 'epubcfi(/6/4)', 5);
+    expect(mockBookSetStatus).not.toHaveBeenCalled();
+    await readerState.handleEpubLocationChange('b3', 'epubcfi(/6/6)', 8);
+    await vi.waitFor(() => expect(mockBookSetStatus).toHaveBeenCalledWith('b3', null));
+  });
 
-    await readerState.startReading(makeBook({ id: 'b1' }));
-
-    expect(mockPushToast).not.toHaveBeenCalled();
-    expect(readerState.readerError).toBeNull();
+  it('a manual "completed" stays when the book is reread', async () => {
+    mockUserStates['b2'] = { readingStatus: 'completed' };
+    await readerState.handleEpubLocationChange('b2', 'epubcfi(/6/4)', 5);
+    await readerState.handleEpubLocationChange('b2', 'epubcfi(/6/6)', 20);
+    expect(mockBookSetStatus).not.toHaveBeenCalled();
   });
 
   // ─── handleEpubLocationChange ───
@@ -479,7 +516,16 @@ describe('ReaderDomainState', () => {
       bookId: 'b1',
       cfiLocation: 'epubcfi(/6/4)',
       percentage: 45,
+      chapterIndex: null,
     });
+  });
+
+  it('handleEpubLocationChange saves the spine chapter with progress', async () => {
+    await readerState.handleEpubLocationChange('b1', 'epubcfi(/6/12!/4/2/1:0)', 45);
+
+    expect(mockSaveProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ bookId: 'b1', chapterIndex: 12 }),
+    );
   });
 
   it('handleEpubLocationChange clamps percentage', async () => {
@@ -640,6 +686,8 @@ describe('ReaderDomainState', () => {
   });
 
   it('enqueues the exact READING_SESSION payload via plain add(), never addCoalesced (SCEN-push-1)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1786615200000);
     mockAuthState.userId = 'user-1';
     const startedAt = new Date(Date.now() - 120000).toISOString();
     const endedAt = new Date().toISOString();
@@ -677,6 +725,7 @@ describe('ReaderDomainState', () => {
       startPercentage: 10,
       endPercentage: 30,
     });
+    vi.useRealTimers();
   });
 
   it('local row survives enqueue failure — save precedes enqueue, throw swallowed (SCEN-push-5)', async () => {

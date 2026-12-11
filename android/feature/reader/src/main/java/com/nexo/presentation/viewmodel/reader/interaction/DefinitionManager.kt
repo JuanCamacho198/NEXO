@@ -3,6 +3,7 @@ package com.nexo.presentation.viewmodel.reader.interaction
 import android.content.Context
 import androidx.annotation.VisibleForTesting
 import com.nexo.domain.definition.DefinableSelection
+import com.nexo.domain.definition.DefinitionErrorCode
 import com.nexo.domain.definition.DefinitionRequest
 import com.nexo.domain.definition.DefinitionResult
 import com.nexo.domain.definition.WordLanguage
@@ -186,12 +187,18 @@ internal class DefinitionManager(
  * Maps the repository's result onto the panel state, keeping the two failure
  * truths apart: a [DefinitionResult.failure] is a service failure, an empty
  * `definitions` with no failure is the honest "no definition" (ODD invariant 2).
+ * An unreachable network with nothing saved for the word is [DefinitionPanelState.Offline].
  */
 private fun DefinitionResult.toPanelState(): DefinitionPanelState {
     // Local val: `failure` is a property declared in :core:domain, so the
     // cross-module boundary blocks the implicit smart cast after the null check.
     val currentFailure = failure
     return when {
+        currentFailure?.code == DefinitionErrorCode.NETWORK ->
+            DefinitionPanelState.Offline(
+                wordLanguage = wordLanguage,
+                wordLanguageKnown = wordLanguageKnown,
+            )
         currentFailure != null ->
             DefinitionPanelState.Failure(
                 message = currentFailure.message,

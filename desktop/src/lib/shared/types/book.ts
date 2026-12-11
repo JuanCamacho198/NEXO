@@ -24,6 +24,7 @@ export type SaveProgressInput = {
   bookId: string;
   cfiLocation: string;
   percentage: number;
+  chapterIndex?: number | null;
 };
 
 export type HighlightDto = {

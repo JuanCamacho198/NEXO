@@ -49,6 +49,7 @@ describe('bookmark IPC shape', () => {
         cfiLocation: null,
         locatorJson: null,
       },
+      updatedAtMs: expect.any(Number),
     });
   });
 

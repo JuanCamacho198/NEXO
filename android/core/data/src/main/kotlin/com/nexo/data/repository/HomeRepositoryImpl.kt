@@ -3,9 +3,11 @@ package com.nexo.data.repository
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.ReadingProgressDao
 import com.nexo.data.local.dao.ReadingSessionDao
+import com.nexo.data.local.entity.legacyStatus
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.ReadingDay
 import com.nexo.domain.model.ReadingStats
+import com.nexo.domain.model.ReadingStatus
 import com.nexo.domain.model.isActiveReadingCandidate
 import com.nexo.domain.repository.HomeRepository
 import kotlinx.coroutines.flow.Flow
@@ -119,7 +121,9 @@ class HomeRepositoryImpl(
             totalPages = totalPages,
             userRating = userRating,
             updatedAtEpochMillis = updatedAtEpochMillis,
-            status = status,
+            status = legacyStatus(),
+            manualStatus = ReadingStatus.fromWire(readingStatus),
+            isFavorite = isFavorite,
             readingState = readingState,
             startedAtEpochMillis = startedAtEpochMillis,
             completedAtEpochMillis = completedAtEpochMillis,
@@ -141,7 +145,9 @@ class HomeRepositoryImpl(
             totalPages = totalPages,
             userRating = userRating,
             updatedAtEpochMillis = updatedAtEpochMillis,
-            status = status,
+            status = legacyStatus(),
+            manualStatus = ReadingStatus.fromWire(readingStatus),
+            isFavorite = isFavorite,
             readingState = readingState,
             startedAtEpochMillis = startedAtEpochMillis,
             completedAtEpochMillis = completedAtEpochMillis,

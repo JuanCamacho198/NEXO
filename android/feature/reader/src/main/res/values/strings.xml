@@ -25,7 +25,6 @@
     <string name="reader_selection_no_text">No text selected</string>
     <string name="reader_snackbar_save_error">Couldn\'t save. Try again.</string>
     <string name="translation_no_result">No translation available for this text.</string>
-    <string name="translation_offline">Translation needs a connection.</string>
 
     <!-- Duplicated from :app: non-reader code still resolves these. -->
     <string name="book_not_found">Book not found</string>

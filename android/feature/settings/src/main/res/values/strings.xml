@@ -67,6 +67,7 @@
     <string name="settings_about_title">About</string>
     <string name="settings_about_version">Version %1$s</string>
     <string name="settings_account_connected_drive">Connected Drive</string>
+    <string name="settings_account_drive_not_connected">Drive not connected · Connect</string>
     <string name="settings_account_export_data">Export my data</string>
     <string name="settings_account_export_success">Data exported</string>
     <string name="settings_account_section">Account</string>
@@ -110,8 +111,11 @@
     <string name="settings_drive_cold_backup_description">Export or import your library as a cold backup to Drive. Settings-only — saves never touch Drive.</string>
     <string name="settings_drive_cold_backup_section">Cold Backup (Drive)</string>
     <string name="settings_drive_cold_export">Export to Drive</string>
+    <string name="settings_drive_cold_reconnect">Reconnect Google Drive</string>
     <string name="settings_drive_cold_export_error">Cold backup export failed</string>
     <string name="settings_drive_cold_export_success">Cold backup exported to Drive</string>
+    <string name="settings_drive_cold_needs_authorization">Authorize Google Drive above to enable backups.</string>
+    <string name="settings_drive_cold_needs_sign_in">Sign in to your account to use backups.</string>
     <string name="settings_drive_cold_exporting">Exporting…</string>
     <string name="settings_drive_cold_import">Import from Drive</string>
     <string name="settings_drive_cold_import_error">Cold backup import failed</string>
@@ -171,6 +175,7 @@
     <string name="settings_translation_french">French</string>
     <string name="settings_translation_german">German</string>
     <string name="settings_translation_history_clear">Clear history</string>
+    <string name="settings_translation_history_more">Show more</string>
     <string name="settings_translation_history_empty">No translations yet.</string>
     <string name="settings_translation_history_title">History</string>
     <string name="settings_translation_italian">Italian</string>
@@ -210,6 +215,12 @@
         <item quantity="one">%d change could not be sent and was discarded</item>
         <item quantity="other">%d changes could not be sent and were discarded</item>
     </plurals>
+    <plurals name="sync_drive_books_waiting">
+        <item quantity="one">%d book waiting to upload to Google Drive</item>
+        <item quantity="other">%d books waiting to upload to Google Drive</item>
+    </plurals>
+    <string name="sync_drive_not_connected">Google Drive isn\'t connected, so they can\'t upload yet. Your progress and highlights still sync.</string>
+    <string name="sync_drive_connect">Connect Google Drive</string>
     <string name="sync_clock_off_warning">Your device clock is %1$d min off; sync may keep the wrong version. Set the time automatically.</string>
     <string name="update_available_body">Version %1$s is available.</string>
     <string name="update_available_title">Update available</string>

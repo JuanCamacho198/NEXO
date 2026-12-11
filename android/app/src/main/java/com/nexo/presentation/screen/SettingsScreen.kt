@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -29,8 +30,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.nexo.BuildConfig
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
+import com.nexo.data.remote.sync.DriveColdBackupService
+import com.nexo.data.session.AccountProfilePreferences
 import com.nexo.data.session.NotificationPreferencesStore
 import com.nexo.data.session.ReadingGoalPreferences
+import com.nexo.data.session.withCachedProfile
 import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.HighlightColor
 import com.nexo.domain.model.ThemeMode
@@ -94,6 +98,7 @@ fun SettingsScreen(
     readingGoalRepository: com.nexo.data.repository.ReadingGoalRepository? = null,
     notificationPreferencesStore: NotificationPreferencesStore? = null,
     storageRepository: StorageRepository? = null,
+    driveColdBackupService: DriveColdBackupService? = null,
     cacheRepository: CacheRepository? = null,
     libraryRepository: LibraryRepository? = null,
     updateViewModel: UpdateViewModel? = null,
@@ -125,6 +130,7 @@ fun SettingsScreen(
         readingGoalRepository = readingGoalRepository,
         notificationPreferencesStore = notificationPreferencesStore,
         storageRepository = storageRepository,
+        driveColdBackupService = driveColdBackupService,
         cacheRepository = cacheRepository,
         libraryRepository = libraryRepository,
         updateViewModel = updateViewModel,
@@ -161,6 +167,7 @@ private fun SettingsScreenContent(
     readingGoalRepository: com.nexo.data.repository.ReadingGoalRepository? = null,
     notificationPreferencesStore: NotificationPreferencesStore? = null,
     storageRepository: StorageRepository? = null,
+    driveColdBackupService: DriveColdBackupService? = null,
     cacheRepository: CacheRepository? = null,
     libraryRepository: LibraryRepository? = null,
     updateViewModel: UpdateViewModel? = null,
@@ -175,10 +182,17 @@ private fun SettingsScreenContent(
     // Contact opens outside the app, so the nested NavHost needs a context to
     // start the intent from.
     val context = LocalContext.current
+    val profileStore = remember(context) { AccountProfilePreferences(context) }
+    // Offline (or before the profile loads) the session carries no name or
+    // email: show the ones last seen for this account instead of "User".
+    val accountSession =
+        remember(authSession) { authSession?.let { it.withCachedProfile(profileStore.load(it.userId)) } }
     val dictionaryViewModel = rememberDictionaryViewModel(dictionaryRepository, activeUser)
     val storageViewModel = rememberStorageViewModel(storageRepository, cacheRepository, libraryRepository, activeUser)
 
-    val start = initialRoute ?: NexoDestination.SettingsList.route
+    // Captured once: consuming the deep link nulls initialRoute, and a NavHost whose
+    // startDestination changes rebuilds its graph and drops back to the list.
+    val start = rememberSaveable { initialRoute ?: NexoDestination.SettingsList.route }
 
     // One-shot: consume the deep-link after the NavHost first composes so a
     // later bottom-nav Settings tap uses the default start route instead.
@@ -206,7 +220,7 @@ private fun SettingsScreenContent(
         ) {
             composable(route = NexoDestination.SettingsList.route) {
                 SettingsListScreen(
-                    authSession = authSession,
+                    authSession = accountSession,
                     appThemeMode = appThemeMode,
                     readingGoalPreferences = readingGoalPreferences,
                     onNavigateToAccount = {
@@ -262,8 +276,15 @@ private fun SettingsScreenContent(
 
             composable(route = NexoDestination.SettingsAccount.route) {
                 SettingsAccountScreen(
-                    authSession = authSession,
-                    onLogout = onLogout,
+                    authSession = accountSession,
+                    onLogout = {
+                        profileStore.clear(authSession?.userId)
+                        onLogout()
+                    },
+                    // Re-read on every visit, so returning from Data & storage after
+                    // authorizing shows the new state.
+                    isDriveConnected = driveAuthHelper?.isAuthorized() == true,
+                    onConnectDrive = { nestedNavController.navigate(NexoDestination.SettingsDataStorage.route) },
                     // When Account is the start destination, popBackStack returns
                     // false (no List in the stack) — fall back to the Settings list
                     // so the back arrow never gets stuck.
@@ -336,6 +357,8 @@ private fun SettingsScreenContent(
                     onNavigateToStorage = {
                         nestedNavController.navigate(NexoDestination.SettingsStorage.route)
                     },
+                    driveColdBackupService = driveColdBackupService,
+                    userId = authSession?.userId,
                 )
             }
 
@@ -374,6 +397,9 @@ private fun SettingsScreenContent(
                     onViewLogs = {
                         onNavigateToLogViewer()
                     },
+                    driveUploadsWaiting = syncStatus.driveUploadsWaiting,
+                    isDriveConnected = driveAuthHelper?.isAuthorized() == true,
+                    onConnectDrive = { nestedNavController.navigate(NexoDestination.SettingsDataStorage.route) },
                 )
             }
 

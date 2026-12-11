@@ -18,6 +18,7 @@ const mockRecordMetric = vi.hoisted(() => vi.fn());
 const mockAddBookToCollection = vi.hoisted(() => vi.fn());
 const mockRemoveBookFromCollection = vi.hoisted(() => vi.fn());
 const mockSetReadingStatus = vi.hoisted(() => vi.fn());
+const mockSetUserStatus = vi.hoisted(() => vi.fn());
 const mockGDriveDelete = vi.hoisted(() => vi.fn());
 const mockFetchCatalog = vi.hoisted(() => vi.fn());
 const mockTombstoneBook = vi.hoisted(() => vi.fn());
@@ -30,6 +31,7 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   listBooks: mockListBooks,
   listCollections: mockListCollections,
   upsertBook: mockUpsertBook,
+  updateBookDescriptiveMetadata: vi.fn(async () => {}),
   upsertBookCover: mockUpsertBookCover,
   deleteBookCover: mockDeleteBookCover,
   hideBookFromLibrary: mockHideBookFromLibrary,
@@ -39,6 +41,16 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   addBookToCollection: mockAddBookToCollection,
   removeBookFromCollection: mockRemoveBookFromCollection,
   setReadingStatus: mockSetReadingStatus,
+}));
+
+vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
+  bookUserState: {
+    setStatus: mockSetUserStatus,
+    addBookToCollection: (bookId: string, collectionId: number) =>
+      mockAddBookToCollection({ bookId, collectionId }),
+    removeBookFromCollection: (bookId: string, collectionId: number) =>
+      mockRemoveBookFromCollection({ bookId, collectionId }),
+  },
 }));
 
 vi.mock('$lib/shared/services/pdfThumbnail', () => ({
@@ -160,6 +172,8 @@ function resetLibraryState(): void {
 }
 
 function setupDefaultMocks(): void {
+  mockSetUserStatus.mockReset();
+  mockSetUserStatus.mockResolvedValue(undefined);
   mockListLibraryBooks.mockResolvedValue([]);
   mockListBooks.mockResolvedValue([]);
   mockListCollections.mockResolvedValue([]);
@@ -561,7 +575,7 @@ describe('LibraryDomainState', () => {
 
   // ─── handleStatusChange ───
 
-  it('handleStatusChange calls setReadingStatus and reloads', async () => {
+  it('handleStatusChange syncs through bookUserState and reloads', async () => {
     const book = makeBook({ id: 'b1', format: 'pdf' });
     libraryState.books = [book as any];
     const row = makeLibraryRow({ id: 'b1', readingStatus: 'completed' });
@@ -570,14 +584,14 @@ describe('LibraryDomainState', () => {
 
     await libraryState.handleStatusChange(book as any, 'completed');
 
-    expect(mockSetReadingStatus).toHaveBeenCalledWith('b1', 'completed');
+    expect(mockSetUserStatus).toHaveBeenCalledWith('b1', 'completed');
     expect(mockListLibraryBooks).toHaveBeenCalled();
     expect(libraryState.books[0].readingStatus).toBe('completed');
   });
 
   it('handleStatusChange sets error on failure', async () => {
     const book = makeBook({ id: 'b1' });
-    mockSetReadingStatus.mockRejectedValue(new Error('Status failed'));
+    mockSetUserStatus.mockRejectedValue(new Error('Status failed'));
 
     await libraryState.handleStatusChange(book as any, 'reading');
 

@@ -45,6 +45,29 @@ class OnboardingStartDestinationGateTest {
         }
 
     @Test
+    fun emptyLocalCacheIsNotTreatedAsNoGoal() {
+        assertNull(effectiveHasDailyGoal(resolved = null, localHasGoal = false))
+        assertNull(effectiveHasDailyGoal(resolved = null, localHasGoal = null))
+        assertNull(
+            resolveStartDestination(
+                isAuthenticated = true,
+                hasDailyGoal = effectiveHasDailyGoal(resolved = null, localHasGoal = false),
+            ),
+        )
+    }
+
+    @Test
+    fun localCacheWithGoalSkipsTheSpinner() {
+        assertEquals(true, effectiveHasDailyGoal(resolved = null, localHasGoal = true))
+    }
+
+    @Test
+    fun resolvedAnswerAlwaysWinsOverLocalCache() {
+        assertEquals(false, effectiveHasDailyGoal(resolved = false, localHasGoal = true))
+        assertEquals(true, effectiveHasDailyGoal(resolved = true, localHasGoal = false))
+    }
+
+    @Test
     fun brandNewAccountSeesOnboarding() =
         runTest {
             assertEquals(

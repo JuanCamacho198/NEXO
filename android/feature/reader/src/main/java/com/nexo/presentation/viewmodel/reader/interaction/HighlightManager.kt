@@ -78,7 +78,7 @@ internal class HighlightManager(
                     textContent = textContent,
                     note = note,
                     color = color,
-                    updatedAtEpochMillis = System.currentTimeMillis(),
+                    updatedAtEpochMillis = readerRepository.stampNowMillis(),
                     deletedAtEpochMillis = null,
                     locatorJson = locatorJson,
                     page = page,
@@ -147,14 +147,15 @@ internal class HighlightManager(
         text: String,
         color: String,
     ) {
-        val highlight = pdfHighlight(bookId = bookId, anchor = anchor, text = text, color = color)
+        val highlight = pdfHighlight(bookId = bookId, anchor = anchor, text = text, color = color, updatedAtEpochMillis = readerRepository.stampNowMillis())
         scope.launch(mainDispatcher) { readerRepository.upsertHighlight(highlight, activeUser.requireUserId()) }
         Log.d(TAG, "Highlight created: ${highlight.id}")
     }
 
     fun onReadiumDeleteHighlight(highlightId: String) {
         val existing = store.value.highlights.find { it.id == highlightId } ?: return
-        val updated = existing.copy(deletedAtEpochMillis = System.currentTimeMillis(), updatedAtEpochMillis = System.currentTimeMillis())
+        val stamp = readerRepository.stampNowMillis()
+        val updated = existing.copy(deletedAtEpochMillis = stamp, updatedAtEpochMillis = stamp)
         scope.launch(mainDispatcher) { readerRepository.upsertHighlight(updated, activeUser.requireUserId()) }
         selectionManager.dismissMenuAndClearSelection()
     }
@@ -164,7 +165,7 @@ internal class HighlightManager(
         color: String,
     ) {
         val existing = store.value.highlights.find { it.id == highlightId } ?: return
-        val updated = existing.copy(color = color, updatedAtEpochMillis = System.currentTimeMillis())
+        val updated = existing.copy(color = color, updatedAtEpochMillis = readerRepository.stampNowMillis())
         scope.launch(mainDispatcher) { readerRepository.upsertHighlight(updated, activeUser.requireUserId()) }
     }
 

@@ -43,6 +43,8 @@
 pub mod addon_consent;
 pub mod addon_fetch;
 pub mod addon_registry;
+pub mod book_descriptive;
+pub mod book_user_state;
 pub mod bookmarks;
 pub mod catalog_fetch;
 pub mod collections;
@@ -79,6 +81,10 @@ pub use addon_fetch::*;
 #[allow(unused_imports)]
 pub use addon_registry::*;
 #[allow(unused_imports)]
+pub use book_descriptive::*;
+#[allow(unused_imports)]
+pub use book_user_state::*;
+#[allow(unused_imports)]
 pub use bookmarks::*;
 #[allow(unused_imports)]
 pub use catalog_fetch::*;
@@ -112,7 +118,6 @@ pub use outbox::*;
 pub use progress::*;
 #[allow(unused_imports)]
 pub use reading_stats::*;
-#[allow(unused_imports)]
 pub use reading_status::*;
 #[allow(unused_imports)]
 pub use search::*;

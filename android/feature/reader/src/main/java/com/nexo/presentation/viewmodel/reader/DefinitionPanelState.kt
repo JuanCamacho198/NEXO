@@ -77,4 +77,13 @@ sealed interface DefinitionPanelState {
         override val wordLanguage: String?,
         override val wordLanguageKnown: Boolean,
     ) : DefinitionPanelState
+
+    /**
+     * No source could be reached and this word is not among the saved lookups.
+     * A calm "look it up again when you're back online", not a service error.
+     */
+    data class Offline(
+        override val wordLanguage: String?,
+        override val wordLanguageKnown: Boolean,
+    ) : DefinitionPanelState
 }

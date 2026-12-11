@@ -65,6 +65,12 @@ class RoomDefinitionHistoryRepositoryTest {
             rows["${entry.userId}::${entry.key}"] = entry
         }
 
+        override suspend fun touch(
+            userId: String,
+            key: String,
+            nowMillis: Long,
+        ) = Unit
+
         override suspend fun deleteOldestBeyond(
             userId: String,
             keep: Int,

@@ -72,6 +72,68 @@ class ClockOffsetTrackerTest {
             assertEquals(10 * MINUTE, tracker.offsetMillis.value)
         }
 
+    @Test
+    fun offsetUsesTheRoundTripMidpoint() {
+        var device = SERVER_MILLIS - 5 * MINUTE
+        val tracker = ClockOffsetTracker(deviceClock = { device })
+        val start = device
+        device += 2_000L
+
+        tracker.recordServerDate(SERVER_DATE, start)
+
+        assertEquals(-5 * MINUTE + 1_000L, tracker.offsetMillis.value)
+    }
+
+    @Test
+    fun slowRoundTripsAreDropped() {
+        var device = SERVER_MILLIS
+        val tracker = ClockOffsetTracker(deviceClock = { device })
+        val start = device
+        device += ClockOffsetTracker.MAX_SAMPLE_ROUND_TRIP_MS + 1
+
+        tracker.recordServerDate(SERVER_DATE, start)
+
+        assertNull(tracker.offsetMillis.value)
+    }
+
+    @Test
+    fun estimateIsTheMedianOfTheLastFiveSamples() {
+        var device = 0L
+        val tracker = ClockOffsetTracker(deviceClock = { device })
+        listOf(1_000L, 2_000L, 90_000L, 3_000L, 4_000L, 5_000L).forEach {
+            device = SERVER_MILLIS + it
+            tracker.recordServerDate(SERVER_DATE)
+        }
+
+        assertEquals(4_000L, tracker.offsetMillis.value)
+    }
+
+    @Test
+    fun savedSamplesSurviveARestart() {
+        var saved: List<Long> = emptyList()
+        val first = ClockOffsetTracker(deviceClock = { SERVER_MILLIS - 5 * MINUTE })
+        first.restore(emptyList()) { saved = it }
+        first.recordServerDate(SERVER_DATE)
+
+        val restarted = ClockOffsetTracker(deviceClock = { SERVER_MILLIS - 5 * MINUTE })
+        restarted.restore(saved) { }
+
+        assertEquals(-5 * MINUTE, restarted.offsetMillis.value)
+        assertEquals(SERVER_MILLIS, restarted.serverNowMillis())
+    }
+
+    @Test
+    fun serverNowIsDeviceTimePlusOffset_andPlainDeviceTimeWhenUnknown() {
+        var device = SERVER_MILLIS - 5 * MINUTE
+        val tracker = ClockOffsetTracker(deviceClock = { device })
+        assertEquals(device, tracker.serverNowMillis())
+
+        tracker.recordServerDate(SERVER_DATE)
+        device += 60_000L
+
+        assertEquals(SERVER_MILLIS + 60_000L, tracker.serverNowMillis())
+    }
+
     private companion object {
         const val MINUTE = 60_000L
         const val SERVER_DATE = "Sat, 05 Dec 2026 14:00:00 GMT"

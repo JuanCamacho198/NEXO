@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatAlignJustify
@@ -529,6 +531,9 @@ object NexoIcons {
     /** Favorite — heart glyph for the Romance genre chip. Source: `Icons.Rounded.Favorite`. */
     val Favorite = Icons.Rounded.Favorite
 
+    /** Outlined heart (not a favorite). Source: `Icons.Rounded.FavoriteBorder`. */
+    val FavoriteBorder = Icons.Rounded.FavoriteBorder
+
     /** AutoAwesome — sparkle glyph for the Science fiction genre chip. Source: `Icons.Rounded.AutoAwesome`. */
     val AutoAwesome = Icons.Rounded.AutoAwesome
 
@@ -543,6 +548,9 @@ object NexoIcons {
 
     /** Cloud with sync arrows. Source: `Icons.Rounded.CloudSync`. */
     val CloudSync = Icons.Rounded.CloudSync
+
+    /** Cloud with a slash: no connection. Source: `Icons.Rounded.CloudOff`. */
+    val CloudOff = Icons.Rounded.CloudOff
 
     /** "Aa" text glyph. Source: `Icons.Rounded.TextFields`. */
     val TextAa = Icons.Rounded.TextFields

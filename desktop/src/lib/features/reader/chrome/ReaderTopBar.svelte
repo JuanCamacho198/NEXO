@@ -1,6 +1,7 @@
 <script lang="ts">
   import ALargeSmall from 'lucide-svelte/icons/a-large-small';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
+  import CloudOff from 'lucide-svelte/icons/cloud-off';
   import Maximize from 'lucide-svelte/icons/maximize';
   import Minimize from 'lucide-svelte/icons/minimize';
   import Search from 'lucide-svelte/icons/search';
@@ -17,6 +18,7 @@
     showTextSettings: boolean;
     isFullscreen: boolean;
     visible: boolean;
+    isOffline?: boolean;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onBackToHome: () => void;
     onToggleToc: () => void;
@@ -33,6 +35,7 @@
     showTextSettings,
     isFullscreen,
     visible,
+    isOffline = false,
     t,
     onBackToHome,
     onToggleToc,
@@ -61,6 +64,7 @@
 <!-- The single top bar. Bookmarks left this row for the bottom bar; row 2 is
   gone entirely, so this is the only header in both modes. -->
 <header
+  data-tour="reader-controls"
   class="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-(--color-edge) bg-(--color-reader-chrome) px-4 transition-transform duration-300 sm:px-8 {isFullscreen
     ? 'fixed inset-x-0 top-0 z-50 h-16'
     : 'h-16'} {barTransform}"
@@ -76,6 +80,19 @@
       <ChevronLeft size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
       <span class="font-inter text-sm font-medium">{t('reader.biblioteca')}</span>
     </button>
+    <!-- Grows into the left rail only: the grid's equal 1fr rails keep the
+      title and the right-hand controls where they are when it appears. -->
+    {#if isOffline}
+      <span
+        role="img"
+        class="inline-flex h-8 w-8 shrink-0 items-center justify-center text-(--color-text-muted) opacity-70"
+        aria-label={t('reader.offlineIndicator')}
+        title={t('reader.offlineIndicator')}
+        data-testid="reader-offline-indicator"
+      >
+        <CloudOff size={14} strokeWidth={2} class="h-3.5 w-3.5" aria-hidden="true" />
+      </span>
+    {/if}
   </div>
 
   <!-- Center: book title. It is centred by the grid's two equal 1fr rails, not
@@ -120,6 +137,7 @@
         aria-label={t('reader.ajustes_texto')}
         title={t('reader.ajustes_texto')}
         aria-pressed={showTextSettings}
+        data-tour="reader-text-settings"
       >
         <ALargeSmall size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
       </button>

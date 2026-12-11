@@ -71,6 +71,8 @@ class SupabaseProgressSync(
     outboxCommit: OutboxCommit? = null,
     private val catchUpCursor: CatchUpCursorStore = InMemoryCatchUpCursorStore(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val stampClock: () -> Long = System::currentTimeMillis,
+    private val collectionSync: CollectionSync? = null,
 ) {
     private val outboxCommit: OutboxCommit = outboxCommit ?: OutboxCommit(outboxDao)
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -194,9 +196,9 @@ class SupabaseProgressSync(
 
     /**
      * Pulls every progress, bookmark, highlight and session row changed on other
-     * devices since the last successful catch-up (minus [CATCH_UP_OVERLAP_MS] for
-     * clock skew, soft deletes included) and applies each through the same path
-     * as realtime. Realtime never replays what it missed while disconnected; this
+     * devices since the last server `synced_at` marker (minus
+     * [USER_STATE_OVERLAP_MS], soft deletes included) and applies each through the
+     * same path as realtime. Realtime never replays what it missed while disconnected; this
      * closes that gap.
      *
      * One pull at a time: a call while one is running awaits that pull. Pending
@@ -218,12 +220,7 @@ class SupabaseProgressSync(
         val userId = session.userId
         pushPendingBeforePull()
         val startedAt = clock()
-        val sinceIso =
-            catchUpCursor.get(userId)?.let {
-                java.time.Instant
-                    .ofEpochMilli(it - CATCH_UP_OVERLAP_MS)
-                    .toString()
-            }
+        val sinceIso = userStatePullSince(catchUpCursor.getReadingDataMarker(userId))
         return try {
             val changes = outboxCommit.retryOnceIfSessionRejected { dataSource.fetchChangesSince(userId, sinceIso) }
             logRowsForMissingBooks(changes, userId)
@@ -231,6 +228,15 @@ class SupabaseProgressSync(
             changes.bookmarks.forEach { applyRemoteBookmark(it) }
             changes.highlights.forEach { applyRemoteHighlight(it) }
             changes.sessions.forEach { applyRemoteSession(it) }
+            maxSyncedAt(
+                changes.progress.map { it.syncedAt } + changes.bookmarks.map { it.syncedAt } +
+                    changes.highlights.map { it.syncedAt } + changes.sessions.map { it.syncedAt },
+            )?.let { catchUpCursor.setReadingDataMarker(userId, it) }
+            val userStateSince = userStatePullSince(catchUpCursor.getUserStateMarker(userId))
+            val userBooks = outboxCommit.retryOnceIfSessionRejected { dataSource.fetchUserBookChanges(userId, userStateSince) }
+            userBooks.forEach { applyRemoteUserBookState(it, userId) }
+            val collectionsUntil = outboxCommit.retryOnceIfSessionRejected { collectionSync?.pull(userId, userStateSince) }
+            maxSyncedAt(userBooks.map { it.syncedAt } + collectionsUntil)?.let { catchUpCursor.setUserStateMarker(userId, it) }
             catchUpCursor.set(userId, startedAt)
             true
         } catch (e: CancellationException) {
@@ -402,6 +408,8 @@ class SupabaseProgressSync(
                 SyncEntityType.BOOKMARK.name -> processBookmarkItem(item, authSession.userId)
                 SyncEntityType.HIGHLIGHT.name -> processHighlightItem(item, authSession.userId)
                 SyncEntityType.READING_SESSION.name -> processSessionItem(item, authSession.userId)
+                SyncEntityType.BOOK_STATE.name -> processBookStateItem(item, authSession.userId)
+                SyncEntityType.COLLECTION.name, SyncEntityType.COLLECTION_BOOK.name -> processCollectionItem(item, authSession.userId)
             }
         }
 
@@ -419,6 +427,74 @@ class SupabaseProgressSync(
                 ),
             )
         }
+    }
+
+    private suspend fun processBookStateItem(
+        item: com.nexo.data.local.entity.SyncOutboxEntity,
+        userId: String,
+    ) {
+        if (!hasLiveSession()) return
+        val push =
+            runCatching {
+                val json = org.json.JSONObject(item.payloadJson)
+                UserBookStatePush(
+                    bookId = json.getString("bookId"),
+                    field = requireNotNull(UserBookStateField.fromWire(json.getString("field"))),
+                    value = if (json.isNull("value")) null else json.get("value"),
+                    updatedAt = json.getString("updatedAt"),
+                )
+            }.getOrNull()
+        if (push == null) {
+            commitOutbox(item) { ApplyOutcome.Ok }
+            return
+        }
+        val localBook = bookDao.getBookById(push.bookId, userId)
+        if (localBook == null) {
+            commitOutbox(item) { ApplyOutcome.Ok }
+            return
+        }
+        // Not gated on Drive: the push throws when the server row is missing, which keeps the item queued.
+        commitOutbox(item) {
+            try {
+                dataSource.pushBookState(userId, push)
+                ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ApplyOutcome.Retryable(e)
+            }
+        }
+    }
+
+    private suspend fun processCollectionItem(
+        item: com.nexo.data.local.entity.SyncOutboxEntity,
+        userId: String,
+    ) {
+        if (!hasLiveSession()) return
+        val sync = collectionSync
+        if (sync == null) {
+            commitOutbox(item) { ApplyOutcome.Ok }
+            return
+        }
+        commitOutbox(item) {
+            try {
+                sync.push(item, userId)
+                ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ApplyOutcome.Retryable(e)
+            }
+        }
+    }
+
+    internal suspend fun applyRemoteUserBookState(
+        row: UserBookStateRow,
+        userId: String,
+    ) {
+        val local = bookDao.getBookById(row.id, userId) ?: return
+        val merged = local.mergeRemoteUserState(row)
+        if (merged != local) bookDao.upsert(merged)
     }
 
     private suspend fun processProgressItem(
@@ -503,7 +579,7 @@ class SupabaseProgressSync(
             try {
                 val deletedAt =
                     bookmarkDao.getBookmarkById(bookmarkId, userId)?.deletedAtEpochMillis
-                        ?: System.currentTimeMillis()
+                        ?: stampClock()
                 dataSource.softDeleteBookmark(bookmarkId, userId, deletedAt)
                 ApplyOutcome.Ok
             } catch (e: CancellationException) {
@@ -595,7 +671,7 @@ class SupabaseProgressSync(
             try {
                 val deletedAt =
                     highlightDao.getHighlightById(entityId, userId)?.deletedAtEpochMillis
-                        ?: System.currentTimeMillis()
+                        ?: stampClock()
                 dataSource.softDeleteHighlight(entityId, userId, deletedAt)
                 ApplyOutcome.Ok
             } catch (e: CancellationException) {
@@ -775,7 +851,7 @@ class SupabaseProgressSync(
                                 try {
                                     dateFormat.parse(row.deletedAt)?.time
                                 } catch (_: Exception) {
-                                    System.currentTimeMillis()
+                                    stampClock()
                                 },
                         ),
                     )
@@ -1005,8 +1081,6 @@ class SupabaseProgressSync(
         internal const val GATED_BACKOFF_CAP_MS = 160_000L
         internal const val GATED_PLATEAU_MS = 60_000L
 
-        /** Re-read this much before the cursor, so a writer with a slow clock is not missed. */
-        internal const val CATCH_UP_OVERLAP_MS = 2 * 60_000L
         internal const val PUSH_BEFORE_PULL_TIMEOUT_MS = 10_000L
 
         private val LEGACY_SPINE_INDEX_RE = Regex("""epubcfi\(/6/(\d+)""")

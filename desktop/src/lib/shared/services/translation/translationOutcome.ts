@@ -4,8 +4,9 @@
  * The distinction is deliberate and user-facing: `no-result` means the service
  * answered without a translation (an echo, an HTML entity, untranslatable
  * input, or the same-language 403), which the user can act on by selecting
- * something else; `unavailable` means the request itself failed (offline,
- * quota, HTTP error), which is a service condition, not the selection's fault.
+ * something else; `offline` means the service could not be reached and the
+ * phrase is not saved yet; `unavailable` means the service failed (quota, HTTP
+ * error), which is a service condition, not the selection's fault.
  */
 import type { TranslationOutcome } from '$lib/shared/ports/TranslationPort';
 
@@ -45,6 +46,10 @@ function translationErrorCode(error: unknown): string {
 }
 
 export function translationFailureOutcome(error: unknown): TranslationOutcome {
-  if (NO_RESULT_CODES.has(translationErrorCode(error))) return { status: 'no-result' };
+  const code = translationErrorCode(error);
+  if (NO_RESULT_CODES.has(code)) return { status: 'no-result' };
+  // A transport failure: a saved phrase would already have answered, so this
+  // one is simply not saved yet.
+  if (code === 'TRANSLATE_NETWORK') return { status: 'offline' };
   return { status: 'unavailable' };
 }

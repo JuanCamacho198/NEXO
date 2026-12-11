@@ -17,11 +17,13 @@ export interface TourStep {
 
 export interface TourDefinition {
   id: TourId;
+  route: 'library' | 'reader';
   steps: readonly TourStep[];
 }
 
 export const LIBRARY_TOUR: TourDefinition = {
   id: 'library_v1',
+  route: 'library',
   steps: [
     {
       target: 'library-import',
@@ -33,6 +35,45 @@ export const LIBRARY_TOUR: TourDefinition = {
       target: 'nav-discover',
       titleKey: 'tour_library_v1_2_title',
       bodyKey: 'tour_library_v1_2_body',
+    },
+  ],
+};
+
+export const READER_TOUR: TourDefinition = {
+  id: 'reader_v1',
+  route: 'reader',
+  steps: [
+    {
+      target: 'reader-controls',
+      titleKey: 'tour_reader_v1_1_title',
+      bodyKey: 'tour_reader_v1_1_body',
+    },
+    {
+      target: 'reader-text-settings',
+      titleKey: 'tour_reader_v1_2_title',
+      bodyKey: 'tour_reader_v1_2_body',
+    },
+    {
+      target: 'reader-page',
+      titleKey: 'tour_reader_v1_3_title',
+      bodyKey: 'tour_reader_v1_3_body',
+    },
+    {
+      target: 'reader-bookmark',
+      titleKey: 'tour_reader_v1_4_title',
+      bodyKey: 'tour_reader_v1_4_body',
+    },
+  ],
+};
+
+export const FIRST_HIGHLIGHT_TIP: TourDefinition = {
+  id: 'tip_first_highlight_v1',
+  route: 'reader',
+  steps: [
+    {
+      target: 'reader-page',
+      titleKey: 'tour_tip_first_highlight_v1_1_title',
+      bodyKey: 'tour_tip_first_highlight_v1_1_body',
     },
   ],
 };

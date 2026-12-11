@@ -39,9 +39,9 @@ class RoomTranslationHistoryRepository(
     private val cacheDao: TranslationCacheDao,
     private val activeUser: ActiveUserProvider,
 ) : TranslationHistoryRepository {
-    override fun history(): Flow<List<TranslationHistoryEntry>> {
+    override fun history(limit: Int): Flow<List<TranslationHistoryEntry>> {
         val owner = activeUser.currentUserId() ?: return kotlinx.coroutines.flow.flowOf(emptyList())
-        return cacheDao.history(owner).map { rows ->
+        return cacheDao.history(owner, limit.coerceAtLeast(1)).map { rows ->
             rows.map {
                 TranslationHistoryEntry(
                     id = it.id,

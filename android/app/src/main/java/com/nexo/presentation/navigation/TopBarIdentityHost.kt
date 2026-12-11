@@ -21,15 +21,16 @@ internal fun rememberTopBarIdentity(
     streak: ReadingStreak,
     onOpenAccount: () -> Unit,
     onOpenStreak: () -> Unit,
+    fallbackAvatarUrl: String? = null,
 ): TopBarIdentity {
     val avatarLabel = stringResource(R.string.home_avatar_content_description)
     val streakLabel = streakContentDescription(streak)
     val openAccount by rememberUpdatedState(onOpenAccount)
     val openStreak by rememberUpdatedState(onOpenStreak)
-    return remember(session, streak, avatarLabel, streakLabel) {
+    return remember(session, streak, avatarLabel, streakLabel, fallbackAvatarUrl) {
         TopBarIdentity(
             userInitial = userInitialOf(session),
-            avatarUrl = session?.photoUrl,
+            avatarUrl = session?.photoUrl ?: fallbackAvatarUrl,
             avatarContentDescription = avatarLabel,
             onAvatarClick = { openAccount() },
             streakDays = streak.days,

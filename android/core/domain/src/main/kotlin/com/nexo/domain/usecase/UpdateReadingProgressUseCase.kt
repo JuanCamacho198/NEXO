@@ -14,13 +14,14 @@ class UpdateReadingProgressUseCase(
         locatorJson: String? = null,
     ) {
         val clamped = percentage.coerceIn(0f, 100f)
+        val stamp = readerRepository.stampNowMillis()
         val progress =
             ReadingProgress(
                 id = "progress-$bookId",
                 bookId = bookId,
                 cfiLocation = cfiLocation,
                 percentage = clamped,
-                updatedAtEpochMillis = System.currentTimeMillis(),
+                updatedAtEpochMillis = stamp,
                 locatorJson = locatorJson,
             )
         readerRepository.upsertProgress(progress, userId)
@@ -30,7 +31,7 @@ class UpdateReadingProgressUseCase(
             bookId = bookId,
             userId = userId,
             progressPercent = clamped,
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = stamp,
         )
     }
 }

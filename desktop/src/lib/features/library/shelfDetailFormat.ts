@@ -1,4 +1,4 @@
-import type { LibraryBookDto, CollectionDto } from '$lib/shared/types';
+import type { CollectionDto } from '$lib/shared/types';
 import type { MessageKey } from '$lib/shared/i18n';
 
 export type Translator = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -23,11 +23,13 @@ export const LANGUAGE_KEY_MAP: Record<string, MessageKey> = {
   hi: 'shelf.langHindi' as MessageKey,
 };
 
-export function getCurrentStatus(book: LibraryBookDto | null): string {
-  if (!book) return 'reading';
-  if (book.readingStatus === 'completed') return 'completed';
-  if (book.readingStatus === 'to_read') return 'to_read';
-  return 'reading';
+export function formatChapterProgress(
+  book: { currentChapter?: number | null; chapterCount?: number | null },
+  t: Translator,
+): string | null {
+  const { currentChapter: current, chapterCount: total } = book;
+  if (!current || !total || current < 1 || total < 1 || current > total) return null;
+  return t('shelf.chapterOf' as MessageKey, { current, total });
 }
 
 export function formatMinutes(minutes: number, t: Translator): string {
@@ -96,4 +98,38 @@ export function formatPublicationDate(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
+}
+
+export function formatFullDate(iso: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return iso;
+  const hasDay = /^\d{4}-\d{2}-\d{2}/.test(iso);
+  const dateOnly = !iso.includes('T');
+  return date.toLocaleDateString(undefined, {
+    ...(dateOnly ? { timeZone: 'UTC' } : {}),
+    year: 'numeric',
+    month: hasDay ? 'long' : 'short',
+    ...(hasDay ? { day: 'numeric' } : {}),
+  });
+}
+
+export function splitGenres(genre: string | null | undefined): string[] {
+  if (!genre) return [];
+  return genre
+    .split(/[,;/]/)
+    .map((g) => g.trim())
+    .filter(Boolean);
 }

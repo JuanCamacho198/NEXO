@@ -60,7 +60,17 @@ pub const WIKTIONARY_READ_TIMEOUT_S: u32 = 30;
 pub const WIKTIONARY_ATTRIBUTION: &str = "Wiktionary, CC BY-SA 4.0 (https://www.wiktionary.org/)";
 
 const ERR_HTTPS_REQUIRED: &str = "DEFINE_HTTPS_REQUIRED";
+/// The wiki could not be reached at all (DNS, refused, timeout, cut body): the
+/// device is offline as far as this lookup knows. Distinct from an HTTP error
+/// status, which means the wiki answered.
 const ERR_NETWORK: &str = "DEFINE_NETWORK";
+const ERR_HTTP_PREFIX: &str = "DEFINE_HTTP_";
+
+/// Prefixes of a source error that mean "unreachable", not "answered without a
+/// definition". `TRANSLATE_NETWORK` is the step-3 transport failure.
+fn is_unreachable(error: &str) -> bool {
+    error.starts_with(ERR_NETWORK) || error.starts_with("TRANSLATE_NETWORK")
+}
 
 /// Where a definition came from, which decides how much the reader may trust it.
 ///
@@ -95,6 +105,10 @@ pub struct DefinitionResult {
     pub source: Option<DefinitionSource>,
     /// CC BY-SA attribution, always carried so the UI cannot forget the license.
     pub attribution: String,
+    /// True only on an empty result where a source could not be REACHED: the
+    /// word may well exist, the device is offline and the word is not saved
+    /// yet. An empty result with `offline: false` is the honest "no definition".
+    pub offline: bool,
 }
 
 impl DefinitionResult {
@@ -104,7 +118,12 @@ impl DefinitionResult {
             definitions: Vec::new(),
             source: None,
             attribution: WIKTIONARY_ATTRIBUTION.to_string(),
+            offline: false,
         }
+    }
+
+    fn unreachable(word: &str) -> Self {
+        Self { offline: true, ..Self::empty(word) }
     }
 }
 
@@ -197,7 +216,8 @@ async fn fetch_wikitext(
         .await
         .map_err(|e| format!("{ERR_NETWORK}: wiktionary request failed: {e}"))?;
     if !response.status().is_success() {
-        return Err(format!("{ERR_NETWORK}: wiktionary responded {}", response.status()));
+        let status = response.status();
+        return Err(format!("{ERR_HTTP_PREFIX}{}: wiktionary responded {status}", status.as_u16()));
     }
     let body =
         response.text().await.map_err(|e| format!("{ERR_NETWORK}: wiktionary read failed: {e}"))?;
@@ -270,6 +290,7 @@ fn from_stored(stored: crate::models::LibraryDefinitionResult) -> DefinitionResu
             _ => None,
         },
         attribution: stored.attribution,
+        offline: false,
     }
 }
 
@@ -414,8 +435,13 @@ where
 {
     // Step 1 — the reader's-language wiki, native gloss. Skipped when the word's
     // language is unknown, because the `{{lengua|XX}}` block cannot be chosen.
+    let mut unreachable = false;
     if word_lang.known {
-        if let Ok(Some(wikitext)) = native_fetch(word).await {
+        let native = native_fetch(word).await;
+        if let Err(e) = &native {
+            unreachable |= is_unreachable(e);
+        }
+        if let Ok(Some(wikitext)) = native {
             let defs = wiktionary::definitions(&wikitext, word_lang.word_lang, reader_lang);
             if !defs.is_empty() {
                 return DefinitionResult {
@@ -423,6 +449,7 @@ where
                     definitions: to_items(defs),
                     source: Some(DefinitionSource::Native),
                     attribution: WIKTIONARY_ATTRIBUTION.to_string(),
+                    offline: false,
                 };
             }
         }
@@ -432,7 +459,11 @@ where
     // wiki lacks. Only reached when step 1 produced nothing usable.
     let english_defs = match english_fetch(word).await {
         Ok(Some(wikitext)) => wiktionary::definitions(&wikitext, word_lang.word_lang, "en"),
-        _ => Vec::new(),
+        Ok(None) => Vec::new(),
+        Err(e) => {
+            unreachable |= is_unreachable(&e);
+            Vec::new()
+        }
     };
 
     // Step 3 — translate the English gloss into the reader's language. The
@@ -442,9 +473,12 @@ where
         let mut items = Vec::with_capacity(english_defs.len());
         let mut translated_any = false;
         for def in &english_defs {
-            if let Ok(text) = translate(&def.text, reader_lang).await {
-                translated_any = true;
-                items.push(DefinitionItem { text, part_of_speech: def.part_of_speech.clone() });
+            match translate(&def.text, reader_lang).await {
+                Ok(text) => {
+                    translated_any = true;
+                    items.push(DefinitionItem { text, part_of_speech: def.part_of_speech.clone() });
+                }
+                Err(e) => unreachable |= is_unreachable(&e),
             }
         }
         if translated_any {
@@ -453,11 +487,17 @@ where
                 definitions: items,
                 source: Some(DefinitionSource::Translated),
                 attribution: WIKTIONARY_ATTRIBUTION.to_string(),
+                offline: false,
             };
         }
     }
 
-    // Every source missed. Not an error: the reader shows "no definition".
+    // Every source missed. When one of them could not even be reached the word
+    // is unknown, not absent: say "offline", never "no definition".
+    if unreachable {
+        return DefinitionResult::unreachable(word);
+    }
+    // Every source answered and none had it. Not an error: "no definition".
     DefinitionResult::empty(word)
 }
 
@@ -487,6 +527,7 @@ pub async fn defineSelection(
     text: String,
     readerLang: String,
     wordLang: Option<String>,
+    cacheOnly: Option<bool>,
 ) -> Result<DefinitionResult, CommandError> {
     let word = text.trim();
     if word.is_empty() {
@@ -515,6 +556,11 @@ pub async fn defineSelection(
     };
     if let Some(stored) = cached {
         return Ok(from_stored(stored));
+    }
+    // The app already knows it is offline: answer the miss at once instead of
+    // waiting for every source to time out.
+    if cacheOnly.unwrap_or(false) {
+        return Ok(DefinitionResult::unreachable(word));
     }
 
     let result = run_cascade(
@@ -989,6 +1035,96 @@ mod define_cache_tests {
         wiktionary::extract_wikitext(fixture)
     }
 
+    fn offline_native(_: &str) -> std::future::Ready<Result<Option<String>, String>> {
+        std::future::ready(Err("DEFINE_NETWORK: wiktionary request failed: dns error".to_string()))
+    }
+
+    fn offline_translate(_: &str, _: &str) -> std::future::Ready<Result<String, String>> {
+        std::future::ready(Err("TRANSLATE_NETWORK: translation request failed".to_string()))
+    }
+
+    /// Offline and not saved yet: an empty result marked `offline`, never the
+    /// "no definition" answer, and nothing is cached.
+    #[test]
+    fn a_network_failure_with_no_saved_entry_is_the_offline_state() {
+        let repo = new_repository();
+        let result = tauri::async_runtime::block_on(define_with_cache(
+            &repo,
+            "user-7",
+            "house",
+            "es",
+            SourceLanguage::known("en"),
+            offline_native,
+            offline_native,
+            offline_translate,
+        ));
+
+        assert!(result.definitions.is_empty());
+        assert!(result.offline, "an unreachable source must read as offline");
+        assert_eq!(repo.read_cached_definition("user-7", "house", "es", "en").unwrap(), None);
+    }
+
+    /// Offline with a saved entry: the saved definition comes back whole.
+    #[test]
+    fn a_network_failure_with_a_saved_entry_serves_it() {
+        let repo = new_repository();
+        let saved = tauri::async_runtime::block_on(define_with_cache(
+            &repo,
+            "user-7",
+            "house",
+            "es",
+            SourceLanguage::known("en"),
+            |_| async { Ok(wikitext(ES_HOUSE)) },
+            |_| async { Ok(None) },
+            |_, _| async { panic!("step 3 must not run for a native hit") },
+        ));
+
+        let offline = tauri::async_runtime::block_on(define_with_cache(
+            &repo,
+            "user-7",
+            "house",
+            "es",
+            SourceLanguage::known("en"),
+            offline_native,
+            offline_native,
+            offline_translate,
+        ));
+
+        assert!(!offline.definitions.is_empty());
+        assert_eq!(offline.definitions, saved.definitions);
+        assert!(!offline.offline);
+    }
+
+    /// "Not found" everywhere is an answer, not an outage, and an HTTP error
+    /// status means the wiki was reached.
+    #[test]
+    fn a_word_not_found_or_an_http_error_is_not_offline() {
+        let repo = new_repository();
+        let not_found = tauri::async_runtime::block_on(define_with_cache(
+            &repo,
+            "user-7",
+            "qqqzz",
+            "es",
+            SourceLanguage::known("en"),
+            |_| async { Ok(None) },
+            |_| async { Ok(None) },
+            offline_translate,
+        ));
+        assert!(!not_found.offline);
+
+        let http_error = tauri::async_runtime::block_on(define_with_cache(
+            &repo,
+            "user-7",
+            "qqqzz",
+            "es",
+            SourceLanguage::known("en"),
+            |_| async { Err("DEFINE_HTTP_503: wiktionary responded 503".to_string()) },
+            |_| async { Err("DEFINE_HTTP_503: wiktionary responded 503".to_string()) },
+            offline_translate,
+        ));
+        assert!(!http_error.offline);
+    }
+
     /// Requirement 4, the point of the whole feature: the SECOND lookup of the
     /// same word serves from the cache and touches no source at all.
     ///
@@ -1323,6 +1459,7 @@ mod define_dto_tests {
             }],
             source: Some(DefinitionSource::Native),
             attribution: WIKTIONARY_ATTRIBUTION.to_string(),
+            offline: false,
         };
 
         let json = serde_json::to_value(&result).expect("serialise");
@@ -1331,6 +1468,7 @@ mod define_dto_tests {
         assert_eq!(json["definitions"][0]["text"], "casa");
         assert_eq!(json["definitions"][0]["partOfSpeech"], "sustantivo");
         assert!(json["attribution"].as_str().unwrap().contains("CC BY-SA"));
+        assert_eq!(json["offline"], false);
     }
 
     #[test]

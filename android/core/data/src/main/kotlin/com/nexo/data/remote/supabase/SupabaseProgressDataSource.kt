@@ -1,5 +1,6 @@
 package com.nexo.data.remote.supabase
 
+import android.util.Log
 import io.github.jan.supabase.annotations.SupabaseExperimental
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
@@ -425,9 +426,9 @@ class SupabaseProgressDataSource {
     // ─── Catch-up pull ──────────────────────────────────────────
 
     /**
-     * Every synced row of [userId] changed after [sinceIso] (all rows when
-     * null), soft-deleted rows included, oldest first and paged so a large
-     * backlog is not cut at the server's row cap.
+     * Every synced row of [userId] the server wrote after [sinceIso] (a server
+     * `synced_at` bound, all rows when null), soft-deleted rows included, oldest
+     * first and paged so a large backlog is not cut at the server's row cap.
      */
     suspend fun fetchChangesSince(
         userId: String,
@@ -435,27 +436,94 @@ class SupabaseProgressDataSource {
     ): SupabaseChangesSince =
         SupabaseChangesSince(
             progress =
-                fetchRowsChangedSince<ReadingProgressRow>("reading_progress", userId, sinceIso) {
-                    KeysetCursor(it.updatedAt, it.id.orEmpty())
+                fetchRowsChangedSince<ReadingProgressRow>("reading_progress", userId, sinceIso, "synced_at") {
+                    KeysetCursor(it.syncedAt.orEmpty(), it.id.orEmpty())
                 },
             bookmarks =
-                fetchRowsChangedSince<BookmarkRow>("bookmarks", userId, sinceIso) {
-                    KeysetCursor(it.updatedAt, it.id.orEmpty())
+                fetchRowsChangedSince<BookmarkRow>("bookmarks", userId, sinceIso, "synced_at") {
+                    KeysetCursor(it.syncedAt.orEmpty(), it.id.orEmpty())
                 },
             highlights =
-                fetchRowsChangedSince<HighlightRow>("highlights", userId, sinceIso) {
-                    KeysetCursor(it.updatedAt, it.id.orEmpty())
+                fetchRowsChangedSince<HighlightRow>("highlights", userId, sinceIso, "synced_at") {
+                    KeysetCursor(it.syncedAt.orEmpty(), it.id.orEmpty())
                 },
             sessions =
-                fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso) {
-                    KeysetCursor(it.updatedAt, it.id)
+                fetchRowsChangedSince<ReadingSessionRow>("reading_sessions", userId, sinceIso, "synced_at") {
+                    KeysetCursor(it.syncedAt.orEmpty(), it.id)
                 },
         )
+
+    /** `user_books` rows paged by server `synced_at`; [sinceIso] is a server-time bound, null pulls everything. */
+    suspend fun fetchUserBookChanges(
+        userId: String,
+        sinceIso: String?,
+    ): List<UserBookStateRow> =
+        fetchRowsChangedSince<UserBookStateRow>("user_books", userId, sinceIso, "synced_at") {
+            KeysetCursor(it.syncedAt.orEmpty(), it.id)
+        }
+
+    /**
+     * One field of one book, last-write-wins on its own stamp: the update only matches a
+     * row whose stamp is null or older, so a stale push never replaces a newer value from
+     * another device. Throws when the book is not in the catalog yet.
+     */
+    suspend fun pushBookState(
+        userId: String,
+        push: UserBookStatePush,
+    ) {
+        val stampColumn = push.field.stampColumn
+        val updated =
+            postgrest["user_books"]
+                .update(
+                    userBookStatePatch(
+                        push,
+                        java.time.Instant
+                            .now()
+                            .toString(),
+                    ),
+                ) {
+                    select(Columns.list("id"))
+                    filter {
+                        eq("user_id", userId)
+                        eq("id", push.bookId)
+                        or {
+                            exact(stampColumn, null)
+                            filter(stampColumn, FilterOperator.LT, quotedFilterValue(push.updatedAt))
+                        }
+                    }
+                }.data
+        if (updated.trim() != "[]") return
+        runCatching { Log.w(TAG, "Guarded ${push.field.wire} update matched 0 rows for ${push.bookId}; reading the server stamp") }
+        val existing =
+            postgrest["user_books"]
+                .select(Columns.list("id", stampColumn)) {
+                    filter {
+                        eq("user_id", userId)
+                        eq("id", push.bookId)
+                    }
+                    limit(1)
+                }.data
+        check(existing.trim() != "[]") { "Book ${push.bookId} is not in the catalog yet" }
+        val serverStamp =
+            kotlinx.serialization.json.Json
+                .parseToJsonElement(existing)
+                .let { it as? kotlinx.serialization.json.JsonArray }
+                ?.firstOrNull()
+                ?.let { it as? kotlinx.serialization.json.JsonObject }
+                ?.get(stampColumn)
+                ?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+                ?.takeUnless { it is kotlinx.serialization.json.JsonNull }
+                ?.content
+        check(serverStampIsNewer(serverStamp, push.updatedAt)) {
+            "Guarded ${push.field.wire} update for ${push.bookId} matched 0 rows but the server stamp ($serverStamp) is not newer than ${push.updatedAt}"
+        }
+    }
 
     private suspend inline fun <reified T : Any> fetchRowsChangedSince(
         table: String,
         userId: String,
         sinceIso: String?,
+        timeColumn: String = "updated_at",
         noinline cursorOf: (T) -> KeysetCursor,
     ): List<T> =
         collectKeysetPages(CHANGES_PAGE_SIZE.toInt(), cursorOf) { cursor ->
@@ -463,19 +531,19 @@ class SupabaseProgressDataSource {
                 .select {
                     filter {
                         eq("user_id", userId)
-                        if (sinceIso != null) gt("updated_at", sinceIso)
+                        if (sinceIso != null) gt(timeColumn, sinceIso)
                         if (cursor != null) {
-                            val updatedAt = keysetTimestamp(cursor.updatedAt)
+                            val cursorAt = keysetTimestamp(cursor.updatedAt)
                             or {
-                                gt("updated_at", updatedAt)
+                                gt(timeColumn, cursorAt)
                                 and {
-                                    eq("updated_at", updatedAt)
+                                    eq(timeColumn, cursorAt)
                                     gt("id", cursor.id)
                                 }
                             }
                         }
                     }
-                    order("updated_at", Order.ASCENDING)
+                    order(timeColumn, Order.ASCENDING)
                     order("id", Order.ASCENDING)
                     limit(CHANGES_PAGE_SIZE)
                 }.decodeList<T>()
@@ -498,6 +566,7 @@ class SupabaseProgressDataSource {
 
     internal companion object {
         const val CHANGES_PAGE_SIZE = 1000L
+        private const val TAG = "SupabaseProgress"
 
         /**
          * A soft delete also moves `updated_at` to the deletion time: other
@@ -534,6 +603,8 @@ data class ReadingProgressRow(
     @SerialName("updated_at")
     val updatedAt: String,
     val version: Int = 1,
+    @SerialName("synced_at")
+    val syncedAt: String? = null,
 )
 
 data class SupabaseBookState(
@@ -562,6 +633,8 @@ data class BookmarkRow(
     val deletedAt: String? = null,
     @SerialName("updated_at")
     val updatedAt: String,
+    @SerialName("synced_at")
+    val syncedAt: String? = null,
 )
 
 /**
@@ -595,6 +668,8 @@ data class HighlightRow(
     val deletedAt: String? = null,
     @SerialName("updated_at")
     val updatedAt: String,
+    @SerialName("synced_at")
+    val syncedAt: String? = null,
 )
 
 /**
@@ -650,4 +725,6 @@ data class ReadingSessionRow(
     val startPercentage: Double? = null,
     @SerialName("end_percentage")
     val endPercentage: Double? = null,
+    @SerialName("synced_at")
+    val syncedAt: String? = null,
 )

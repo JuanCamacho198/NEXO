@@ -19,7 +19,7 @@ internal val previewBook =
         publisher = "Penguin",
         tags = "favoritos, lectura-pendiente",
         publishedDate = "2018-10-16",
-        userRating = 9,
+        userRating = 5,
         updatedAtEpochMillis = 1L,
     )
 

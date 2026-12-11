@@ -285,6 +285,25 @@ internal fun LookupMessage(
     }
 }
 
+/** The quiet mark on an answer read from the saved lookups while offline. */
+@Composable
+internal fun SavedOfflineLabel() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = NexoIcons.CloudOff,
+            contentDescription = null,
+            tint = ReaderSheetColors.TextSecondary,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = stringResource(R.string.reader_lookup_saved_offline),
+            style = MaterialTheme.typography.labelSmall,
+            color = ReaderSheetColors.TextSecondary,
+        )
+    }
+}
+
 /** A quiet pill button for the card's secondary actions (copy, translate instead). */
 @Composable
 internal fun LookupPillButton(

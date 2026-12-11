@@ -126,6 +126,22 @@ class DownloadAndImportBookUseCaseTest {
         }
 
     @Test
+    fun blankUserId_failsWithoutDownloadingOrImporting() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val repo = mockk<LibraryRepository>()
+            val downloader = FakeDownloader()
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+            val tempDir = tempFolder.newFolder("catalog")
+
+            val states = useCase(downloader, importUseCase, repo, tempDir, dispatcher)("", catalogBook()).toList()
+
+            assertTrue(states.last() is DownloadImportState.Failure)
+            assertEquals(0, downloader.invocations)
+            coVerify(exactly = 0) { importUseCase.invoke(any(), any(), any()) }
+        }
+
+    @Test
     fun success_emitsIdleDownloadingImportingSuccess() =
         runTest {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)

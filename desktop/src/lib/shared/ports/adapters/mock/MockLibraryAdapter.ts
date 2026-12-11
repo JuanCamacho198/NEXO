@@ -66,6 +66,14 @@ export class MockLibraryAdapter implements LibraryPort {
     if (!this.#books.has(id)) throw err('NOT_FOUND', `Book ${id} not found`, false);
     this.#books.delete(id);
   }
+  async updateBookDescriptiveMetadata(
+    id: string,
+    input: { description: string | null; publisher: string | null; tags: string[] },
+  ): Promise<void> {
+    const b = this.#books.get(id);
+    if (!b) throw err('NOT_FOUND', `Book ${id} not found`, false);
+    this.#books.set(id, { ...b, ...input });
+  }
   async setReadingStatus(id: string, s: string | null): Promise<void> {
     const b = this.#books.get(id);
     if (!b) throw err('NOT_FOUND', `Book ${id} not found`, false);

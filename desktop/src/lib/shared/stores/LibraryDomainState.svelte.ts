@@ -17,6 +17,8 @@ import {
 } from './libraryCoverStrategy';
 import { handleRemoveBookFromDrive as removeFlow } from './libraryRemoveFlow';
 import type { BookDto, CollectionDto, LibraryBookDto, ReaderBook } from '$lib/shared/types';
+import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
+import { enqueueBookMetadataPush } from '$lib/shared/sync/bookMetadataPush';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
 type MaybeCommandError = Error & {
   commandError?: { code: string; message: string; recoverable: boolean };
@@ -31,6 +33,7 @@ class LibraryDomainState {
   shelfQueryState = $state(createShelfQueryState(''));
   collections = $state<CollectionDto[]>([]);
   isLoadingLibrary = $state(false);
+  hasLoadedLibrary = $state(false);
   readerError = $state<string | null>(null);
   editingBook = $state<ReaderBook | null>(null);
   pendingRemoveBook = $state<ReaderBook | null>(null);
@@ -138,6 +141,7 @@ class LibraryDomainState {
           typed.commandError?.message ?? (error instanceof Error ? error.message : 'Unknown error');
     } finally {
       this.isLoadingLibrary = false;
+      this.hasLoadedLibrary = true;
     }
   }
   _booksJustChanged = false;
@@ -184,10 +188,10 @@ class LibraryDomainState {
   }
   async handleStatusChange(
     book: ReaderBook,
-    status: 'to_read' | 'reading' | 'completed',
+    status: 'to_read' | 'reading' | 'completed' | null,
   ): Promise<void> {
     try {
-      await this.libraryPort.setReadingStatus(book.id, status);
+      await bookUserState.setStatus(book.id, status);
       await this.loadLibrary();
     } catch (e) {
       this.readerError = this.messageFrom(e);
@@ -239,6 +243,13 @@ class LibraryDomainState {
       language,
       publicationDate,
     });
+    const descriptive = {
+      description: (updatedBook.description ?? rb.description ?? '').trim() || null,
+      publisher: (updatedBook.publisher ?? rb.publisher ?? '').trim() || null,
+      tags: updatedBook.tags ?? rb.tags ?? [],
+    };
+    await this.libraryPort.updateBookDescriptiveMetadata(updatedBook.id, descriptive);
+    await enqueueBookMetadataPush(updatedBook.id, descriptive).catch(() => {});
     this.books = this.books.map((b) =>
       b.id === updatedBook.id
         ? {
@@ -248,6 +259,7 @@ class LibraryDomainState {
             genre: normalizedGenre,
             language: language ?? undefined,
             publicationDate: publicationDate ?? undefined,
+            ...descriptive,
           }
         : b,
     );

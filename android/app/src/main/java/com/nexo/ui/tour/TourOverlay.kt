@@ -124,6 +124,11 @@ fun TourRevealer(
 object TourTargetIds {
     const val IMPORT_BOOK = "import_book"
     const val DISCOVER_TAB = "discover_tab"
+    const val READER_PAGE_CENTER = "reader_page_center"
+    const val READER_APPEARANCE = "reader_appearance"
+    const val READER_PAGE_TEXT = "reader_page_text"
+    const val READER_BOOKMARK = "reader_bookmark"
+    const val READER_HIGHLIGHTS = "reader_highlights"
 }
 
 val LocalTourTargets = staticCompositionLocalOf<TourTargets?> { null }

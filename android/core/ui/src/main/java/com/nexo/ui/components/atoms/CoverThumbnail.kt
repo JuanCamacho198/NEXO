@@ -1,11 +1,13 @@
 package com.nexo.ui.components.atoms
 
+import android.graphics.drawable.ColorDrawable
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -59,17 +61,19 @@ fun CoverThumbnail(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
     val imageRequest =
-        remember(context, density, coverPath) {
+        remember(context, density, coverPath, surfaceColor) {
+            val surface = ColorDrawable(surfaceColor.toArgb())
             ImageRequest
                 .Builder(context)
                 .data(coverPath?.takeIf { it.isNotBlank() })
                 .size(
                     width = with(density) { 80.dp.toPx().toInt() },
                     height = with(density) { 120.dp.toPx().toInt() },
-                ).placeholder(UiR.drawable.cover_placeholder)
+                ).placeholder(surface)
                 .error(UiR.drawable.cover_error)
-                .fallback(UiR.drawable.cover_placeholder)
+                .fallback(surface)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .crossfade(true)

@@ -40,12 +40,19 @@ import androidx.room.PrimaryKey
  * and a column per sub-field would need a second table for the definitions and
  * a migration every time the DTO grows. The ODD bounds the payload at 64 KB.
  * A payload that fails to decode reads as a MISS, not an error.
+ *
+ * ## Least-recently-used retention
+ *
+ * [lastUsedAtEpochMillis] is stamped on every write and every hit, and the
+ * retention sweep keeps the most recently USED rows: a word the reader keeps
+ * coming back to survives, however long ago it was first looked up.
  */
 @Entity(
     tableName = "definition_cache",
     indices = [
         Index(value = ["user_id", "key"], unique = true),
         Index(value = ["user_id", "created_at"]),
+        Index(value = ["user_id", "last_used_at"]),
     ],
 )
 data class DefinitionCacheEntity(
@@ -66,4 +73,6 @@ data class DefinitionCacheEntity(
     val payload: String,
     @ColumnInfo(name = "created_at")
     val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "last_used_at", defaultValue = "0")
+    val lastUsedAtEpochMillis: Long = createdAtEpochMillis,
 )

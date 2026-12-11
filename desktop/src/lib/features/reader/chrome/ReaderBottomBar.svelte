@@ -334,6 +334,7 @@
         aria-label={bookmarkControlLabel}
         title={bookmarkControlLabel}
         aria-pressed={showBookmarks}
+        data-tour="reader-bookmark"
       >
         <BookmarksIcon size={16} strokeWidth={2} class={bookmarkIconClass} aria-hidden="true" />
       </button>

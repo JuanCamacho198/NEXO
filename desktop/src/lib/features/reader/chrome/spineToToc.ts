@@ -76,3 +76,11 @@ export function chapterFromLocator(
 
   return tocIndexForSpineIndex(Number.parseInt(spine[1], 10) - 1, entries, fallback);
 }
+
+/** 1-based spine position named by an EPUB locator, or `null` when it names none. */
+export function spineChapterFromLocator(cfi: string): number | null {
+  const spine = SPINE_FROM_CFI.exec(cfi);
+  if (!spine) return null;
+  const position = Number.parseInt(spine[1], 10);
+  return position >= 1 ? position : null;
+}

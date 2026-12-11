@@ -93,10 +93,13 @@ describe('translationFailureOutcome', () => {
     });
   });
 
-  it('maps network, quota and HTTP codes to unavailable', () => {
+  it('maps a network code to offline: the phrase is not saved yet', () => {
     expect(translationFailureOutcome(withCode('TRANSLATE_NETWORK'))).toEqual({
-      status: 'unavailable',
+      status: 'offline',
     });
+  });
+
+  it('maps quota and HTTP codes to unavailable', () => {
     expect(translationFailureOutcome(withCode('TRANSLATE_QUOTA_EXCEEDED'))).toEqual({
       status: 'unavailable',
     });
@@ -148,9 +151,9 @@ describe('translationFailureOutcome — bare-string command errors', () => {
     expect(translationFailureOutcome(new Error(rejection))).toEqual({ status: 'no-result' });
   });
 
-  it('keeps a network rejection unavailable', () => {
+  it('recovers a network rejection as offline', () => {
     const rejection = 'TRANSLATE_NETWORK: translation request failed: connection refused';
-    expect(translationFailureOutcome(new Error(rejection))).toEqual({ status: 'unavailable' });
+    expect(translationFailureOutcome(new Error(rejection))).toEqual({ status: 'offline' });
   });
 
   it('recovers the `${prefix}${status}` HTTP code the transport builds', () => {

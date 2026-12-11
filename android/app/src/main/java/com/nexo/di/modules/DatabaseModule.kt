@@ -71,6 +71,9 @@ object DatabaseModule {
     fun provideBookDao(db: AppDatabase): BookDao = db.bookDao()
 
     @Provides @Singleton
+    fun provideCollectionDao(db: AppDatabase): com.nexo.data.local.dao.CollectionDao = db.collectionDao()
+
+    @Provides @Singleton
     fun provideBookmarkDao(db: AppDatabase): BookmarkDao = db.bookmarkDao()
 
     @Provides @Singleton

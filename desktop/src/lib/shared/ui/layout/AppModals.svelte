@@ -8,6 +8,7 @@
   import type { ReaderBook } from '$lib/shared/types';
   import ErrorToast from '$lib/shared/ui/feedback/ErrorToast.svelte';
   import ErrorFallback from '$lib/shared/ui/feedback/ErrorFallback.svelte';
+  import FinishPrompt from '$lib/shared/ui/feedback/FinishPrompt.svelte';
   import ToastHost from '$lib/shared/ui/feedback/ToastHost.svelte';
   import FeedbackDialog from '$lib/shared/ui/feedback/FeedbackDialog.svelte';
   import AddonInstallConfirmDialog from '$lib/shared/ui/addons/AddonInstallConfirmDialog.svelte';
@@ -129,7 +130,6 @@
 <ShelfDetailModal
   bind:open={shelfDetailsOpen}
   book={shelfDetailsBook}
-  collections={libraryState.collections}
   t={appState.t}
   onClose={() => navigationState.closeShelfDetails()}
   onStartReading={(b) => {
@@ -140,10 +140,15 @@
   onStatusChange={(b, s) =>
     libraryState.handleStatusChange(
       b as unknown as ReaderBook,
-      s as 'to_read' | 'reading' | 'completed',
+      s as 'to_read' | 'reading' | 'completed' | null,
     )}
   onToggleFavorite={(b) => libraryState.handleToggleFavorite(b as unknown as ReaderBook)}
+  onRemove={(b) => {
+    libraryState.pendingRemoveBook = b as unknown as ReaderBook;
+  }}
 />
+
+<FinishPrompt t={appState.t} />
 
 <EditMetadataModal
   book={libraryState.editingBook as import('$lib/shared/types').LibraryBookDto | null}

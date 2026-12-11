@@ -12,6 +12,7 @@ import com.nexo.data.local.entity.ReadingProgressEntity
 import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOperation
 import com.nexo.data.local.entity.SyncOutboxEntity
+import com.nexo.data.local.entity.legacyStatus
 import com.nexo.data.pdf.PdfParserService
 import com.nexo.data.remote.drive.coverFailureError
 import com.nexo.data.storage.CoverStorage
@@ -20,6 +21,7 @@ import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.model.DuplicateBookException
 import com.nexo.domain.model.ReadingProgress
+import com.nexo.domain.model.ReadingStatus
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.sync.OutboxDrainScheduler
 import com.nexo.domain.sync.SyncSettleGate
@@ -68,7 +70,10 @@ class LibraryRepositoryImpl(
      * is requested after a successful book outbox enqueue.
      */
     private val drainScheduler: OutboxDrainScheduler? = null,
+    stampClock: () -> Long = System::currentTimeMillis,
 ) : LibraryRepository {
+    private val userState = BookUserStateWriter(bookDao, outboxDao, drainScheduler, stampClock)
+
     /**
      * Books whose cover backfill has already been attempted this process, so a
      * book with no recoverable cover is not re-opened on every library emission.
@@ -325,22 +330,25 @@ class LibraryRepositoryImpl(
             file.canonicalPath.startsWith("$root${File.separator}")
         }.getOrDefault(false)
 
-    override suspend fun updateBookRating(
+    override suspend fun setRating(
         bookId: String,
         userId: String,
         rating: Int?,
     ) {
-        bookDao.updateRating(bookId, userId, rating)
+        userState.setRating(bookId, userId, rating)
     }
 
-    override suspend fun updateBookStatus(
+    override suspend fun setStatus(
         bookId: String,
         userId: String,
-        status: String?,
-    ): Result<Unit> =
-        runCatching {
-            bookDao.updateStatus(bookId, userId, status, System.currentTimeMillis())
-        }
+        status: ReadingStatus?,
+    ): Result<Unit> = runCatching { userState.setStatus(bookId, userId, status) }
+
+    override suspend fun setFavorite(
+        bookId: String,
+        userId: String,
+        favorite: Boolean,
+    ): Result<Unit> = runCatching { userState.setFavorite(bookId, userId, favorite) }
 
     override suspend fun updateBookMetadata(
         bookId: String,
@@ -513,7 +521,9 @@ class LibraryRepositoryImpl(
             totalPages = totalPages,
             userRating = userRating,
             updatedAtEpochMillis = updatedAtEpochMillis,
-            status = status,
+            status = legacyStatus(),
+            manualStatus = ReadingStatus.fromWire(readingStatus),
+            isFavorite = isFavorite,
             readingState = readingState,
             startedAtEpochMillis = startedAtEpochMillis,
             completedAtEpochMillis = completedAtEpochMillis,
@@ -538,7 +548,9 @@ class LibraryRepositoryImpl(
             totalPages = totalPages,
             userRating = userRating,
             updatedAtEpochMillis = updatedAtEpochMillis,
-            status = status,
+            status = legacyStatus(),
+            manualStatus = ReadingStatus.fromWire(readingStatus),
+            isFavorite = isFavorite,
             readingState = readingState,
             startedAtEpochMillis = startedAtEpochMillis,
             completedAtEpochMillis = completedAtEpochMillis,
@@ -575,7 +587,8 @@ class LibraryRepositoryImpl(
             chapterCount = chapterCount,
             userRating = userRating,
             updatedAtEpochMillis = updatedAtEpochMillis,
-            status = status,
+            readingStatus = manualStatus?.wire,
+            isFavorite = isFavorite,
             readingState = readingState,
             startedAtEpochMillis = startedAtEpochMillis,
             completedAtEpochMillis = completedAtEpochMillis,

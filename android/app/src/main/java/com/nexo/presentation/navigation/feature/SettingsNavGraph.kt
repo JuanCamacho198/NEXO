@@ -17,6 +17,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
+import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.data.repository.ReadingGoalRepository
 import com.nexo.data.session.DefinitionPreferences
 import com.nexo.data.session.NotificationPreferencesStore
@@ -50,6 +51,9 @@ import com.nexo.presentation.viewmodel.UpdateViewModel
  * Feature NavGraph for Settings + LogViewer.
  *
  * Threads currentSession, settingsInitialRoute, appThemeMode verbatim.
+ * [settingsInitialRoute] is a provider, not a value: NavHost builds this graph
+ * once, so a plain String would freeze at whatever it was then (null) and every
+ * later deep link (sync chip, account) would open the Settings root.
  * Builders receive host VMs, never call viewModel() inside composable.
  * Preserves all route strings, popUpTo inclusive, and theme callbacks.
  */
@@ -60,6 +64,7 @@ fun NavGraphBuilder.settingsGraph(
     readingGoalRepository: ReadingGoalRepository,
     notificationPreferencesStore: NotificationPreferencesStore,
     storageRepository: StorageRepository,
+    driveColdBackupService: DriveColdBackupService,
     cacheRepository: CacheRepository,
     libraryRepository: LibraryRepository,
     activeUserProvider: ActiveUserProvider,
@@ -73,7 +78,7 @@ fun NavGraphBuilder.settingsGraph(
     dictionaryRepository: DictionaryRepository,
     driveAuthHelper: GoogleDriveAuthHelper,
     currentSession: AuthSession?,
-    settingsInitialRoute: String?,
+    settingsInitialRoute: () -> String?,
     onSettingsInitialRouteConsumed: () -> Unit,
     appThemeMode: ThemeMode,
     onAppThemeModeChanged: (ThemeMode) -> Unit,
@@ -90,7 +95,7 @@ fun NavGraphBuilder.settingsGraph(
         SettingsScreen(
             contentPadding = contentPadding,
             authSession = currentSession,
-            initialRoute = settingsInitialRoute,
+            initialRoute = settingsInitialRoute(),
             onInitialRouteConsumed = onSettingsInitialRouteConsumed,
             appThemeMode = appThemeMode,
             onAppThemeModeChanged = onAppThemeModeChanged,
@@ -150,6 +155,7 @@ fun NavGraphBuilder.settingsGraph(
             readingGoalRepository = readingGoalRepository,
             notificationPreferencesStore = notificationPreferencesStore,
             storageRepository = storageRepository,
+            driveColdBackupService = driveColdBackupService,
             cacheRepository = cacheRepository,
             libraryRepository = libraryRepository,
             activeUser = activeUserProvider,

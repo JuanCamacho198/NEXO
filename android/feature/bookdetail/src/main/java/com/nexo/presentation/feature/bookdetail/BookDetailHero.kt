@@ -8,7 +8,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +35,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,6 +48,7 @@ import com.nexo.ui.components.atoms.CoverThumbnail
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.components.atoms.StarRating
+import com.nexo.ui.components.atoms.formatStars
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoDimens
 import com.nexo.ui.theme.nexoColors
@@ -226,29 +227,35 @@ private fun RatingRow(
 ) {
     val colors = nexoColors
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StarRating(
-                rating = rating,
-                onRatingChanged = onRatingChanged,
-                fullStarContentDescriptionFormat = stringResource(R.string.book_detail_rating_star_full),
-                halfStarContentDescriptionFormat = stringResource(R.string.book_detail_rating_star_half),
-            )
-            if (rating != null) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = colors.surface,
-                    contentColor = colors.textPrimary,
-                ) {
-                    Text(
-                        text = stringResource(R.string.book_detail_rating_value, rating / 2.0),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
+        Layout(
+            content = {
+                StarRating(
+                    rating = rating,
+                    onRatingChanged = onRatingChanged,
+                    stateDescriptionFormat = stringResource(R.string.book_detail_rating_state),
+                )
+                if (rating != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.surface,
+                        contentColor = colors.textPrimary,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.book_detail_rating_value, formatStars(rating)),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
                 }
+            },
+        ) { measurables, constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val stars = measurables[0].measure(loose)
+            val badge = measurables.getOrNull(1)?.measure(loose)
+            layout(stars.width, stars.height) {
+                stars.place(0, 0)
+                badge?.place(stars.width + 8.dp.roundToPx(), (stars.height - badge.height) / 2)
             }
         }
         Text(
