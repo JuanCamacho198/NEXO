@@ -5,6 +5,7 @@
  * Drive is cold Export/Import only (DriveColdBackupService, PR3) — no hot push/pull.
  * LWW: remote.updatedAt > local → remote, tie → recordId lexicographic, version+1 for progress.
  */
+import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
 import type { LibraryBookDto } from '$lib/shared/types';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { getSessionClient, hasLiveSession, recheckLiveSession } from '$lib/services/supabase';
@@ -460,6 +461,7 @@ export class SyncService {
   static setupAutoSync(intervalMs = 30000): void {
     if (this.isAutoSyncSetup) return;
     this.isAutoSyncSetup = true;
+    bookUserState.flushHandler = () => this.flushNow();
 
     // Ensure outbox processor exists
     this.setupOutboxProcessor();
@@ -499,7 +501,12 @@ export class SyncService {
     this.stopCatchUpTriggers?.();
     this.stopCatchUpTriggers = null;
     this.isAutoSyncSetup = false;
+    bookUserState.flushHandler = null;
     this.retryAttempt = 0;
+  }
+
+  static async flushNow(): Promise<void> {
+    await this.flushWithGate();
   }
 
   private static async flushWithGate(): Promise<void> {

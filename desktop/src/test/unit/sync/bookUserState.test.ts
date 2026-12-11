@@ -455,3 +455,22 @@ describe('remote collection with membership in one pull', () => {
     expect(bookUserState.membershipIds?.['b1']).toEqual([9]);
   });
 });
+
+describe('setRating immediate upload', () => {
+  it('flushes the outbox right after queueing, for any caller (click or keyboard)', async () => {
+    invokeMock.mockResolvedValue(null);
+    const flush = vi.fn().mockResolvedValue(undefined);
+    const addCoalesced = vi.fn().mockResolvedValue('row');
+    const service = new BookUserStateService({
+      dao: { addCoalesced },
+      userId: () => 'u1',
+      now: () => T,
+      flush,
+    });
+    await service.setRating('b1', 4);
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(addCoalesced.mock.invocationCallOrder[0]).toBeLessThan(
+      flush.mock.invocationCallOrder[0],
+    );
+  });
+});

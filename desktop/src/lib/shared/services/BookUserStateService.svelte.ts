@@ -27,6 +27,7 @@ export interface UserStateDeps {
   dao: Pick<SyncOutboxDao, 'addCoalesced'>;
   userId: () => string | null;
   now: () => string;
+  flush?: () => Promise<void>;
 }
 
 /**
@@ -38,6 +39,7 @@ export class BookUserStateService {
   states = $state<Record<string, BookUserState>>({});
   collections = $state<CollectionDto[]>([]);
   membershipIds = $state<Record<string, number[]> | null>(null);
+  flushHandler: (() => Promise<void>) | null = null;
 
   constructor(
     private readonly deps: UserStateDeps = {
@@ -88,6 +90,7 @@ export class BookUserStateService {
     const updatedAt = this.deps.now();
     await invoke('setBookRating', { bookId, rating, updatedAt });
     await this.enqueueBookField(bookId, 'rating', rating, updatedAt);
+    void (this.deps.flush ?? this.flushHandler)?.().catch(() => {});
     await this.loadState(bookId);
   }
 
