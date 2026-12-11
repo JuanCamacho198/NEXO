@@ -1,5 +1,6 @@
 import { invoke } from '$lib/shared/api/invokeWrapper';
 import { toBytes } from '$lib/shared/utils/bytes';
+import { correctedNowMs } from '$lib/shared/stores/clockOffset.svelte';
 import { getSessionClient } from '$lib/services/supabase';
 import {
   renameDevice as renameDeviceSvc,
@@ -288,7 +289,7 @@ export const getProgress = async (bookId: string): Promise<ReadingProgressDto | 
 };
 
 export const saveProgress = async (payload: SaveProgressInput): Promise<void> => {
-  await invoke('saveProgress', { payload });
+  await invoke('saveProgress', { payload, updatedAtMs: correctedNowMs() });
 };
 
 export const saveReadingSession = async (
@@ -298,6 +299,7 @@ export const saveReadingSession = async (
   // the wire. The backend never falls back to a device default.
   return invoke<ReadingSessionSavedDto>('saveReadingSession', {
     payload: { ...payload, zoneOffsetMinutes: localZoneOffsetMinutes() },
+    updatedAtMs: correctedNowMs(),
   });
 };
 
@@ -1081,14 +1083,14 @@ export const saveHighlight = async (highlight: SaveHighlightInput): Promise<void
   };
 
   try {
-    await invoke('saveHighlight', { payload });
+    await invoke('saveHighlight', { payload, updatedAtMs: correctedNowMs() });
   } catch (error) {
     attachCommandError(error);
   }
 };
 
 export const deleteHighlight = async (id: string): Promise<void> => {
-  await invoke('deleteHighlight', { id });
+  await invoke('deleteHighlight', { id, updatedAtMs: correctedNowMs() });
 };
 
 export const updateHighlight = async (payload: {
@@ -1099,7 +1101,10 @@ export const updateHighlight = async (payload: {
   pageNumber?: number;
 }): Promise<HighlightDto> => {
   try {
-    return await invoke<HighlightDto>('updateHighlight', { payload });
+    return await invoke<HighlightDto>('updateHighlight', {
+      payload,
+      updatedAtMs: correctedNowMs(),
+    });
   } catch (error) {
     return attachCommandError(error);
   }
@@ -1279,11 +1284,12 @@ export const saveBookmark = async (bookmark: SaveBookmarkInput): Promise<void> =
       cfiLocation: bookmark.cfiLocation ?? null,
       locatorJson: bookmark.locatorJson ?? null,
     },
+    updatedAtMs: correctedNowMs(),
   });
 };
 
 export const deleteBookmark = async (id: string): Promise<void> => {
-  await invoke('deleteBookmark', { id });
+  await invoke('deleteBookmark', { id, updatedAtMs: correctedNowMs() });
 };
 
 export const createCollection = async (payload: CreateCollectionInput): Promise<CollectionDto> => {

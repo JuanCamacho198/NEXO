@@ -91,6 +91,14 @@ pub fn save_highlight(
     repo: &LibraryRepository,
     payload: SaveHighlightInput,
 ) -> AppResult<HighlightDto> {
+    save_highlight_at(repo, payload, None)
+}
+
+pub fn save_highlight_at(
+    repo: &LibraryRepository,
+    payload: SaveHighlightInput,
+    updated_at_ms: Option<i64>,
+) -> AppResult<HighlightDto> {
     if payload.book_id.trim().is_empty() {
         return Err(AppError::MissingBookId);
     }
@@ -165,7 +173,7 @@ pub fn save_highlight(
             "FK guard (save_highlight): book {} absent — deferring highlight instead of stubbing",
             payload.book_id
         );
-        let now_deferred = Utc::now().to_rfc3339();
+        let now_deferred = super::stamp_utc(updated_at_ms).to_rfc3339();
         let deferred_id = payload
             .id
             .clone()
@@ -202,7 +210,7 @@ pub fn save_highlight(
         });
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now = super::stamp_utc(updated_at_ms).to_rfc3339();
     // Honor the client-supplied id (sync pulls re-apply the same row and
     // MUST NOT create a duplicate). Fall back to a fresh UUID for legacy
     // callers that do not send one.
@@ -268,7 +276,15 @@ pub fn save_highlight(
 }
 
 pub fn delete_highlight(repo: &LibraryRepository, id: &str) -> AppResult<()> {
-    let now = Utc::now().to_rfc3339();
+    delete_highlight_at(repo, id, None)
+}
+
+pub fn delete_highlight_at(
+    repo: &LibraryRepository,
+    id: &str,
+    updated_at_ms: Option<i64>,
+) -> AppResult<()> {
+    let now = super::stamp_utc(updated_at_ms).to_rfc3339();
     repo.connection.execute(
         "UPDATE highlights SET deleted_at = ?1, version = version + 1 WHERE id = ?2",
         params![now, id],
@@ -625,6 +641,61 @@ mod tests {
             },
         );
         assert!(matches!(result, Err(AppError::NotFound(_))));
+    }
+
+    #[test]
+    fn provided_stamp_is_stored_for_save_update_and_delete() {
+        let repo = new_repository();
+        let now = Utc::now().to_rfc3339();
+        repo.connection
+            .execute(
+                "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version)
+                 VALUES (?1, 'Book', 'Author', 'C:/book.epub', 'epub', 'local', 0, 100, ?2, ?2, 1)",
+                params!["book-1", now],
+            )
+            .unwrap();
+        let input = SaveHighlightInput {
+            id: Some("hl-1".to_string()),
+            book_id: "book-1".to_string(),
+            color: "#FACC15".to_string(),
+            text: "sample".to_string(),
+            page_number: Some(1),
+            page: None,
+            rect_left: 0.0,
+            rect_right: 10.0,
+            rect_top: 0.0,
+            rect_bottom: 10.0,
+            cfi: Some("epubcfi(/6/1!)".to_string()),
+            note: None,
+            rect_json: None,
+        };
+        let column = |name: &str| -> Option<String> {
+            repo.connection
+                .query_row(&format!("SELECT {name} FROM highlights WHERE id = 'hl-1'"), [], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+
+        let saved = save_highlight_at(&repo, input, Some(1_000_000_000_000)).unwrap();
+        assert_eq!(saved.updated_at, "2001-09-09T01:46:40+00:00");
+
+        let edit = UpdateHighlightInput {
+            id: "hl-1".to_string(),
+            color: Some("#00FF00".to_string()),
+            note: None,
+            page: None,
+            page_number: None,
+        };
+        update_highlight_at(&repo, edit, Some(1_500_000_000_000)).unwrap();
+        assert_eq!(column("updated_at").as_deref(), Some("2017-07-14T02:40:00+00:00"));
+
+        delete_highlight_at(&repo, "hl-1", Some(2_000_000_000_000)).unwrap();
+        assert_eq!(column("deleted_at").as_deref(), Some("2033-05-18T03:33:20+00:00"));
+
+        delete_highlight(&repo, "hl-1").unwrap();
+        let fallback = DateTime::parse_from_rfc3339(&column("deleted_at").unwrap()).unwrap();
+        assert!(fallback.timestamp() < 2_000_000_000);
     }
 
     #[test]
@@ -1479,6 +1550,14 @@ pub fn update_highlight(
     repo: &LibraryRepository,
     input: UpdateHighlightInput,
 ) -> AppResult<HighlightDto> {
+    update_highlight_at(repo, input, None)
+}
+
+pub fn update_highlight_at(
+    repo: &LibraryRepository,
+    input: UpdateHighlightInput,
+    updated_at_ms: Option<i64>,
+) -> AppResult<HighlightDto> {
     let existing: Option<HighlightDto> = repo
         .connection
         .query_row(
@@ -1550,7 +1629,7 @@ pub fn update_highlight(
         return Ok(highlight);
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now = super::stamp_utc(updated_at_ms).to_rfc3339();
     let set_clause = updates.iter().map(|(clause, _)| *clause).collect::<Vec<_>>().join(", ");
     let mut params_values: Vec<&dyn rusqlite::ToSql> =
         updates.iter().map(|(_, value)| *value).collect();

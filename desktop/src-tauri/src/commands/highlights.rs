@@ -31,16 +31,21 @@ pub fn listHighlights(
 pub fn saveHighlight(
     state: State<'_, AppState>,
     payload: SaveHighlightInput,
+    updated_at_ms: Option<i64>,
 ) -> Result<HighlightDto, CommandError> {
     let repository = lock_repository(&state)?;
-    repository.save_highlight(payload).map_err(CommandError::from)
+    repository.save_highlight_at(payload, updated_at_ms).map_err(CommandError::from)
 }
 
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
-pub fn deleteHighlight(state: State<'_, AppState>, id: String) -> Result<(), CommandError> {
+pub fn deleteHighlight(
+    state: State<'_, AppState>,
+    id: String,
+    updated_at_ms: Option<i64>,
+) -> Result<(), CommandError> {
     let repository = lock_repository(&state)?;
-    repository.delete_highlight(&id).map_err(CommandError::from)
+    repository.delete_highlight_at(&id, updated_at_ms).map_err(CommandError::from)
 }
 
 #[allow(non_snake_case)]
@@ -48,9 +53,10 @@ pub fn deleteHighlight(state: State<'_, AppState>, id: String) -> Result<(), Com
 pub fn updateHighlight(
     state: State<'_, AppState>,
     payload: UpdateHighlightInput,
+    updated_at_ms: Option<i64>,
 ) -> Result<HighlightDto, CommandError> {
     let repository = lock_repository(&state)?;
-    repository.update_highlight(payload).map_err(CommandError::from)
+    repository.update_highlight_at(payload, updated_at_ms).map_err(CommandError::from)
 }
 
 #[allow(non_snake_case)]

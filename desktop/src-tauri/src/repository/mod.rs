@@ -68,6 +68,12 @@ pub(crate) struct PendingHighlight {
 /// the next pull re-defers them.
 const MAX_PENDING_HIGHLIGHTS: usize = 5_000;
 
+pub(crate) fn stamp_utc(updated_at_ms: Option<i64>) -> chrono::DateTime<chrono::Utc> {
+    updated_at_ms
+        .and_then(|ms| chrono::TimeZone::timestamp_millis_opt(&chrono::Utc, ms).single())
+        .unwrap_or_else(chrono::Utc::now)
+}
+
 pub struct LibraryRepository {
     connection: Connection,
     pending_highlights: RefCell<Vec<PendingHighlight>>,
@@ -479,6 +485,14 @@ impl LibraryRepository {
         progress::save_progress(self, payload)
     }
 
+    pub fn save_progress_at(
+        &self,
+        payload: SaveProgressInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<()> {
+        progress::save_progress_at(self, payload, updated_at_ms)
+    }
+
     pub fn upsert_progress(&self, progress: ReadingProgressDto) -> AppResult<()> {
         progress::upsert_progress(self, progress)
     }
@@ -492,6 +506,14 @@ impl LibraryRepository {
         session: ReadingSessionInput,
     ) -> AppResult<ReadingSessionSavedDto> {
         progress::save_reading_session(self, session)
+    }
+
+    pub fn save_reading_session_at(
+        &self,
+        session: ReadingSessionInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<ReadingSessionSavedDto> {
+        progress::save_reading_session_at(self, session, updated_at_ms)
     }
 
     pub fn get_reading_stats(
@@ -569,12 +591,32 @@ impl LibraryRepository {
         highlights::save_highlight(self, payload)
     }
 
+    pub fn save_highlight_at(
+        &self,
+        payload: SaveHighlightInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<HighlightDto> {
+        highlights::save_highlight_at(self, payload, updated_at_ms)
+    }
+
     pub fn update_highlight(&self, input: UpdateHighlightInput) -> AppResult<HighlightDto> {
         highlights::update_highlight(self, input)
     }
 
+    pub fn update_highlight_at(
+        &self,
+        input: UpdateHighlightInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<HighlightDto> {
+        highlights::update_highlight_at(self, input, updated_at_ms)
+    }
+
     pub fn delete_highlight(&self, id: &str) -> AppResult<()> {
         highlights::delete_highlight(self, id)
+    }
+
+    pub fn delete_highlight_at(&self, id: &str, updated_at_ms: Option<i64>) -> AppResult<()> {
+        highlights::delete_highlight_at(self, id, updated_at_ms)
     }
 
     pub fn upsert_remote_highlights(
@@ -660,8 +702,20 @@ impl LibraryRepository {
         bookmarks::save_bookmark(self, payload)
     }
 
+    pub fn save_bookmark_at(
+        &self,
+        payload: SaveBookmarkInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<BookmarkDto> {
+        bookmarks::save_bookmark_at(self, payload, updated_at_ms)
+    }
+
     pub fn delete_bookmark(&self, id: &str) -> AppResult<()> {
         bookmarks::delete_bookmark(self, id)
+    }
+
+    pub fn delete_bookmark_at(&self, id: &str, updated_at_ms: Option<i64>) -> AppResult<()> {
+        bookmarks::delete_bookmark_at(self, id, updated_at_ms)
     }
 
     pub fn create_collection(&self, name: &str, color: Option<&str>) -> AppResult<CollectionDto> {

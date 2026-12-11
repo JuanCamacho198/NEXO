@@ -24,14 +24,19 @@ pub fn listBookmarks(
 pub fn saveBookmark(
     state: State<'_, AppState>,
     payload: SaveBookmarkInput,
+    updated_at_ms: Option<i64>,
 ) -> Result<BookmarkDto, CommandError> {
     let repository = lock_repository(&state)?;
-    repository.save_bookmark(payload).map_err(CommandError::from)
+    repository.save_bookmark_at(payload, updated_at_ms).map_err(CommandError::from)
 }
 
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
-pub fn deleteBookmark(state: State<'_, AppState>, id: String) -> Result<(), CommandError> {
+pub fn deleteBookmark(
+    state: State<'_, AppState>,
+    id: String,
+    updated_at_ms: Option<i64>,
+) -> Result<(), CommandError> {
     let repository = lock_repository(&state)?;
-    repository.delete_bookmark(&id).map_err(CommandError::from)
+    repository.delete_bookmark_at(&id, updated_at_ms).map_err(CommandError::from)
 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invokeMock = vi.fn();
 
@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 import {
   addDictionaryWord,
   createTag,
+  deleteBookmark,
   getDefaultReaderSettings,
   getReaderSettings,
   getReadingActivity,
@@ -24,12 +25,14 @@ import {
   sanitizeReaderSettings,
   saveHighlight,
   saveHighlightTags,
+  saveProgress,
   updateDictionaryEvidence,
   updateHighlight,
   upsertReaderSettings,
   upsertRemoteReadingSessions,
   upsertRemoteHighlights,
 } from '$lib/shared/api/tauriClient';
+import { recordServerDate, resetClockOffsetForTest } from '$lib/shared/stores/clockOffset.svelte';
 
 describe('tauriClient reader settings', () => {
   beforeEach(() => {
@@ -360,6 +363,7 @@ describe('tauriClient highlight geometry boundary', () => {
 
     expect(invokeMock).toHaveBeenCalledWith('saveHighlight', {
       payload: expect.objectContaining({ pageNumber: 3, page: 3, rectJson }),
+      updatedAtMs: expect.any(Number),
     });
   });
 });
@@ -384,6 +388,7 @@ describe('tauriClient highlight menu commands', () => {
 
     expect(invokeMock).toHaveBeenCalledWith('updateHighlight', {
       payload: { id: 'hl-1', color: '#4ADE80', note: 'updated note' },
+      updatedAtMs: expect.any(Number),
     });
     expect(result.color).toBe('#4ADE80');
     expect(result.note).toBe('updated note');
@@ -727,5 +732,38 @@ describe('tauriClient reading stats commands', () => {
 
     expect(invokeMock).toHaveBeenCalledWith('upsertRemoteHighlights', { rows });
     expect(result).toEqual({ applied: 1, skippedUnknownBook: 0, skippedInvalid: 0 });
+  });
+});
+
+describe('tauriClient local stamps', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(undefined);
+    resetClockOffsetForTest();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    resetClockOffsetForTest();
+  });
+
+  it('passes the server-corrected ms when the device clock is skewed', async () => {
+    const serverNow = Date.parse('2026-12-11T10:00:00Z');
+    const deviceAhead = serverNow + 3 * 60 * 60 * 1000;
+    vi.setSystemTime(deviceAhead);
+    recordServerDate(new Date(serverNow).toUTCString(), deviceAhead);
+
+    await saveProgress({ bookId: 'b1', cfiLocation: 'cfi', percentage: 10 });
+    await deleteBookmark('bm-1');
+
+    expect(invokeMock).toHaveBeenNthCalledWith(1, 'saveProgress', {
+      payload: { bookId: 'b1', cfiLocation: 'cfi', percentage: 10 },
+      updatedAtMs: serverNow,
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'deleteBookmark', {
+      id: 'bm-1',
+      updatedAtMs: serverNow,
+    });
   });
 });
