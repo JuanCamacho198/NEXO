@@ -3,20 +3,16 @@
   import type { MessageKey } from '$lib/shared/i18n';
   import type { ReaderBook } from '$lib/shared/types';
   import { metricsStore } from '$lib/shared/logger/MetricsStore';
-  import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
-  import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
-  import { discoverState } from '$lib/features/discover/DiscoverDomainState.svelte';
-  import { openableLibraryBook } from '$lib/features/discover/discoverLibraryMatch';
   import { tourState } from './tourState.svelte';
   import {
     FIRST_HIGHLIGHT_TIP,
     LIBRARY_TOUR,
     READER_TOUR,
     TourRun,
-    sampleBookFor,
     type TourDefinition,
   } from './tourSteps';
   import { readerTourSignals } from './readerTourSignals.svelte';
+  import { openSampleBook } from './openSampleBook';
   import TourOverlay from './TourOverlay.svelte';
 
   type Props = {
@@ -159,32 +155,7 @@
   function handleSampleBook(): void {
     run?.completeEarly();
     finish();
-    void openSampleBook();
-  }
-
-  async function openSampleBook(): Promise<void> {
-    const book = sampleBookFor(locale);
-    const existing = openableLibraryBook(libraryState.getBookById(book.id));
-    if (existing) {
-      onOpenBook(existing);
-      return;
-    }
-    const offline = (): void => pushToast('info', t('tour_sample_book_offline'));
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      offline();
-      return;
-    }
-    // The tour has already closed; without this the download runs silently.
-    pushToast('info', t('discover.downloading'));
-    try {
-      await discoverState.startDownloadUrl(book, book.downloadUrl ?? '');
-    } catch {
-      offline();
-      return;
-    }
-    const imported = openableLibraryBook(libraryState.getBookById(book.id));
-    if (discoverState.downloadState === 'imported' && imported) onOpenBook(imported);
-    else offline();
+    void openSampleBook({ locale, t, onOpenBook });
   }
 </script>
 

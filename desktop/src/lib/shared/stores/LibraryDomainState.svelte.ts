@@ -33,6 +33,7 @@ class LibraryDomainState {
   shelfQueryState = $state(createShelfQueryState(''));
   collections = $state<CollectionDto[]>([]);
   isLoadingLibrary = $state(false);
+  hasLoadedLibrary = $state(false);
   readerError = $state<string | null>(null);
   editingBook = $state<ReaderBook | null>(null);
   pendingRemoveBook = $state<ReaderBook | null>(null);
@@ -140,6 +141,7 @@ class LibraryDomainState {
           typed.commandError?.message ?? (error instanceof Error ? error.message : 'Unknown error');
     } finally {
       this.isLoadingLibrary = false;
+      this.hasLoadedLibrary = true;
     }
   }
   _booksJustChanged = false;

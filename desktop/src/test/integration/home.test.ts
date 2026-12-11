@@ -236,6 +236,10 @@ const dictionary: Record<string, string> = {
   'home.myShelfTitle': 'My Shelf',
   'home.myShelfHint': 'Imported books',
   'home.myShelfPlaceholder': 'Import a book to populate your shelf',
+  'home.welcome.title': 'Start your library',
+  'home.welcome.body': 'Import an ePub or PDF, or try a sample book.',
+  'home.welcome.import': 'Import book',
+  'home.welcome.sample': 'Open sample book',
   'home.shelfTab.all': 'Todos',
   'home.shelfTab.favorites': 'Favoritos',
   'home.shelfTab.toRead': 'Planeo leer',
@@ -412,6 +416,7 @@ beforeEach(() => {
   // reset, a test renders the previous test's books before its own
   // loadLibrary resolves (the empty-state test saw "Progress B").
   libraryState.books = [];
+  libraryState.hasLoadedLibrary = false;
   libraryState.collections = [];
   tauriClientMock.getReaderSettings.mockResolvedValue(tauriClientMock.getDefaultReaderSettings());
   tauriClientMock.getReadingStats.mockResolvedValue(defaultStats);
@@ -467,16 +472,37 @@ describe('App desktop home redesign QA scenarios', () => {
     });
   });
 
-  it('shows empty-state messages for both sections when library is empty', async () => {
+  it('welcomes a new user instead of rendering empty sections', async () => {
     configureLibrary([]);
 
     render(App);
 
-    const continueSection = await screen.findByTestId('continue-section');
-    const shelfSection = await screen.findByTestId('shelf-section');
+    const welcome = await screen.findByTestId('home-welcome');
+    expect(welcome).toHaveTextContent('Start your library');
+    expect(screen.getByRole('button', { name: 'Import book' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open sample book' })).toBeInTheDocument();
+    expect(screen.queryByTestId('continue-section')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('shelf-section')).not.toBeInTheDocument();
+  });
 
-    expect(continueSection).toHaveTextContent('No in-progress books yet');
-    expect(shelfSection).toHaveTextContent('Import a book to populate your shelf');
+  it('does not render the empty state or welcome while the library is loading', async () => {
+    tauriClientMock.listLibraryBooks.mockReturnValue(new Promise(() => undefined));
+
+    render(App);
+
+    expect(await screen.findByTestId('home-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('home-welcome')).not.toBeInTheDocument();
+    expect(screen.queryByText('No in-progress books yet')).not.toBeInTheDocument();
+    expect(screen.queryByText('Import a book to populate your shelf')).not.toBeInTheDocument();
+  });
+
+  it('renders no welcome when the library has books', async () => {
+    configureLibrary([makeLibraryBook({ id: 'shelf-a', title: 'Shelf A', progressPercentage: 0 })]);
+
+    render(App);
+
+    await screen.findByTestId('shelf-section');
+    expect(screen.queryByTestId('home-welcome')).not.toBeInTheDocument();
   });
 
   it('opens shelf details modal and closes it via close action', async () => {
