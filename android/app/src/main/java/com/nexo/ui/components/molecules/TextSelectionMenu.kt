@@ -1,5 +1,7 @@
 package com.nexo.ui.components.molecules
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -40,6 +42,7 @@ fun TextSelectionMenu(
     onTranslate: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    onShareQuote: () -> Unit = {},
 ) {
     val entrance = rememberMenuEntrance()
     MenuScrollRow(
@@ -60,6 +63,7 @@ fun TextSelectionMenu(
             MenuAction(NexoIcons.ReaderTranslate, stringResource(R.string.text_selection_translate), onTranslate)
             MenuAction(NexoIcons.ReaderCopy, stringResource(R.string.text_selection_copy), onCopy)
             MenuAction(NexoIcons.ReaderSaveWord, stringResource(R.string.context_menu_dictionary_action), onDictionary)
+            MenuAction(Icons.Outlined.FormatQuote, stringResource(R.string.quote_card_action_selection), onShareQuote)
             MenuAction(NexoIcons.ReaderShare, stringResource(R.string.context_menu_share), onShare)
         },
     )

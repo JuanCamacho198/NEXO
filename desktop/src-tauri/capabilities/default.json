@@ -21,6 +21,7 @@
 
     "fs:read-app-specific-dirs-recursive",
     "fs:allow-appdata-write-recursive",
+    "fs:allow-write-file",
 
     "notification:default",
     "deep-link:default",

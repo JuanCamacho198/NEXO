@@ -73,6 +73,7 @@ fun SelectionOverlay(
     onDismissDefinition: () -> Unit = {},
     onDefinitionLanguageChosen: (String?) -> Unit = {},
     onAddDefinitionToDictionary: () -> Unit = {},
+    onShareQuote: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val anyMenuVisible = selectionState != ReaderSelectionState.None || showColorPickerPopover || showTagInput || showDefinitionInput || showTranslationPanel || showDefinitionPanel
@@ -114,7 +115,7 @@ fun SelectionOverlay(
             modifier = modifier,
             caret = { SelectionCaret() },
         ) {
-            TextSelectionMenu(swatches = palette, onColorSelected = onColorSelected, onCopy = onCopy, onDictionary = onDictionary, onDefine = onDefine, onTranslate = onTranslate, onShare = onShare)
+            TextSelectionMenu(swatches = palette, onColorSelected = onColorSelected, onCopy = onCopy, onDictionary = onDictionary, onDefine = onDefine, onTranslate = onTranslate, onShare = onShare, onShareQuote = onShareQuote)
         }
     }
     if (selectionState is ReaderSelectionState.Existing && !showTagInput && !showDefinitionInput && !showColorPickerPopover && !showTranslationPanel && !showDefinitionPanel) {
@@ -141,6 +142,7 @@ fun SelectionOverlay(
                     onAnnotate = onAnnotate,
                     onShare = onShare,
                     onDelete = onDelete,
+                    onShareQuote = onShareQuote,
                 )
             }
         }

@@ -4,4 +4,5 @@
     <!-- SDD app-auto-update: APKs downloaded via DownloadManager into the app
          external Download dir are served to the system installer here. -->
     <external-files-path name="updates" path="Download/" />
+    <cache-path name="quotes" path="quotes/" />
 </paths>
