@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Icon as LucideIcon } from 'lucide-svelte';
 
+  import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
+
   type Props = {
     label: string;
     value: string;
@@ -35,7 +37,9 @@
       {#if disabledReason}
         <p class="mt-2 text-sm text-(--color-text-muted)">{disabledReason}</p>
       {:else if isLoading}
-        <div class="mt-2 h-8 w-16 animate-pulse rounded bg-(--color-border)"></div>
+        <div class="mt-2" aria-hidden="true">
+          <Skeleton variant="rounded" width="4rem" height="2rem" />
+        </div>
       {:else}
         <p class="mt-1 text-3xl font-semibold text-(--color-primary)">{value}</p>
       {/if}
