@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DeferredSkeleton from '$lib/shared/ui/feedback/DeferredSkeleton.svelte';
+  import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import { sectionClass } from '$lib/shared/ui/emberStyles';
   import { headingMarker } from '$lib/shared/ui/emberStyles';
   import type { MessageKey } from '$lib/shared/i18n';
@@ -313,7 +315,20 @@
     </header>
 
     {#if isLoading}
-      <p class="text-sm text-(--color-text-muted)">{t('settings.translation.loading')}</p>
+      <DeferredSkeleton
+        testId="translation-history-loading"
+        label={t('settings.translation.loading')}
+        minHeight="8rem"
+      >
+        <ul class="flex flex-col gap-4">
+          {#each [0, 1, 2] as row (row)}
+            <li class="grid gap-3 sm:grid-cols-2">
+              <Skeleton variant="text" width="80%" height="1rem" />
+              <Skeleton variant="text" width="60%" height="1rem" />
+            </li>
+          {/each}
+        </ul>
+      </DeferredSkeleton>
     {:else if history.length === 0}
       <p class="text-sm text-(--color-text-muted)">{t('settings.translation.historyEmpty')}</p>
     {:else}

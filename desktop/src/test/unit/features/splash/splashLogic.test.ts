@@ -4,6 +4,7 @@ import {
   chooseVariant,
   isAnimationDone,
   isSkipKey,
+  isWaitingOnApp,
   markIntroSeen,
   prefersReducedMotion,
   readIntroSeen,
@@ -77,5 +78,13 @@ describe('launch splash timing', () => {
     expect(prefersReducedMotion(media(true))).toBe(true);
     expect(prefersReducedMotion(media(false))).toBe(false);
     expect(prefersReducedMotion(undefined)).toBe(false);
+  });
+});
+
+describe('isWaitingOnApp', () => {
+  it('is true only once the animation ended while the app is not ready', () => {
+    expect(isWaitingOnApp({ animationDone: true, appReady: false })).toBe(true);
+    expect(isWaitingOnApp({ animationDone: false, appReady: false })).toBe(false);
+    expect(isWaitingOnApp({ animationDone: true, appReady: true })).toBe(false);
   });
 });

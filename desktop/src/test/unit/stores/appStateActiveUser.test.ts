@@ -11,7 +11,7 @@
  * injected directly — no module mock and no mounted app needed. The rest of the
  * auth surface is mocked the same way `appStateAuthGate.test.ts` does it.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MockActiveUserAdapter } from '$lib/shared/ports/adapters/mock/MockActiveUserAdapter';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => {
   return {
     getAuthHandler: (): ((event: string, session: unknown) => void) | null => authHandler,
     restoreSession: vi.fn(),
+    readStoredSession: vi.fn(),
+    loggerInfo: vi.fn(),
     signInAnonymously: vi.fn(),
     signOut: vi.fn(async () => undefined),
     loadPersistedAuth: vi.fn(),
@@ -103,6 +105,7 @@ vi.mock('$lib/shared/services/SyncService', () => ({
 
 vi.mock('$lib/shared/services/SupabaseAuthService', () => ({
   restoreSession: mocks.restoreSession,
+  readStoredSession: mocks.readStoredSession,
   signInAnonymously: mocks.signInAnonymously,
   signOut: mocks.signOut,
   signInWithGoogle: vi.fn(async () => undefined),
@@ -143,7 +146,7 @@ vi.mock('$lib/shared/logger/Logger', () => ({
       loggedErrors.push({ message, context });
     },
     warn: vi.fn(),
-    info: vi.fn(),
+    info: mocks.loggerInfo,
     debug: vi.fn(),
   },
 }));
@@ -309,5 +312,74 @@ describe('AppState — active-user wiring', () => {
     // The session landed; only the query-scoping hint is stale.
     expect(authState.userId).toBe('user-42');
     expect(navigationState.route).toBe('home');
+  });
+
+  describe('startup without waiting on the network', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('finishes init from the stored session while a slow refresh is still running', async () => {
+      vi.useFakeTimers();
+      let finishRefresh: (value: unknown) => void = () => undefined;
+      mocks.restoreSession.mockReturnValue(
+        new Promise((resolve) => {
+          finishRefresh = resolve;
+        }),
+      );
+      mocks.readStoredSession.mockResolvedValue(realSession('user-9'));
+
+      const initDone = app.init();
+      await vi.advanceTimersByTimeAsync(1600);
+      await initDone;
+
+      expect(app.isInitialized).toBe(true);
+      expect(authState.userId).toBe('user-9');
+      expect(navigationState.route).toBe('home');
+      finishRefresh(realSession('user-9'));
+    });
+
+    it('sends the user to sign-in when the background refresh ends without a session', async () => {
+      vi.useFakeTimers();
+      let finishRefresh: (value: unknown) => void = () => undefined;
+      mocks.restoreSession.mockReturnValue(
+        new Promise((resolve) => {
+          finishRefresh = resolve;
+        }),
+      );
+      mocks.readStoredSession.mockResolvedValue(realSession('user-9'));
+
+      const initDone = app.init();
+      await vi.advanceTimersByTimeAsync(1600);
+      await initDone;
+      expect(navigationState.route).toBe('home');
+
+      finishRefresh(null);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(navigationState.route).toBe('welcome');
+      expect(authState.userId).toBeNull();
+    });
+
+    it('does not block init on the anonymous sign-in of a fresh install', async () => {
+      mocks.signInAnonymously.mockReturnValue(new Promise(() => undefined));
+
+      await app.init();
+
+      expect(app.isInitialized).toBe(true);
+      expect(mocks.signInAnonymously).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs one compact timing line without identifiers', async () => {
+      mocks.restoreSession.mockResolvedValue(realSession('user-42'));
+
+      await app.init();
+
+      const line = mocks.loggerInfo.mock.calls
+        .map((call) => call[0] as string)
+        .find((message) => message.startsWith('startup:'));
+      expect(line).toMatch(/^startup: session=\d+ms drive=\d+ms library=\d+ms total=\d+ms$/);
+      expect(line).not.toContain('user-42');
+    });
   });
 });

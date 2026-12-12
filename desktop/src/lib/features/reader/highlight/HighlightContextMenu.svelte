@@ -3,6 +3,7 @@
   import { cubicOut } from 'svelte/easing';
   import BookOpenText from 'lucide-svelte/icons/book-open-text';
   import Copy from 'lucide-svelte/icons/copy';
+  import ImageUp from 'lucide-svelte/icons/image-up';
   import Languages from 'lucide-svelte/icons/languages';
   import NotebookPen from 'lucide-svelte/icons/notebook-pen';
   import Tag from 'lucide-svelte/icons/tag';
@@ -53,6 +54,7 @@
     onDefine?: () => Promise<DefinitionResult>;
     onChangeLanguages?: (next: LanguagePair & { changed: 'source' | 'target' }) => Promise<void>;
     onCopy: () => void;
+    onShareQuote?: () => void;
     onTag: () => void;
     onNote: () => void;
     onDelete: () => void;
@@ -72,6 +74,7 @@
     onDefine,
     onChangeLanguages,
     onCopy,
+    onShareQuote,
     onTag,
     onNote,
     onDelete,
@@ -99,12 +102,12 @@
   // 28px swatches, 32px actions, 2px gaps, 9px dividers, 8px padding, a 1px
   // border. The row is centred in the box, so a few pixels of slack never
   // shows as an empty strip at one end.
-  const ACTIONS = 3; // note, tag, copy
+  const actionCount = $derived(onShareQuote ? 4 : 3); // note, tag, [share], copy
   const LOOKUP_ACTIONS = 2; // translate, define
   const rowWidth = (swatches: number): number => {
     const lookupWidth = hasLookup ? LOOKUP_ACTIONS * 32 + 9 : 0;
-    const items = swatches + (hasLookup ? LOOKUP_ACTIONS + 1 : 0) + 1 + ACTIONS + 1 + 1;
-    return swatches * 28 + 9 + lookupWidth + ACTIONS * 32 + 9 + 32 + (items - 1) * 2;
+    const items = swatches + (hasLookup ? LOOKUP_ACTIONS + 1 : 0) + 1 + actionCount + 1 + 1;
+    return swatches * 28 + 9 + lookupWidth + actionCount * 32 + 9 + 32 + (items - 1) * 2;
   };
   const LOOKUP_PANEL_WIDTH = 340;
   const LOOKUP_PANEL_BUDGET = 260;
@@ -171,6 +174,11 @@
   // the menu with Escape or by clicking outside.
   function handleCopyClick(): void {
     onCopy();
+    onClose();
+  }
+
+  function handleShareClick(): void {
+    onShareQuote?.();
     onClose();
   }
 
@@ -350,6 +358,9 @@
 
     {@render action(t('highlight.note'), NotebookPen, onNote)}
     {@render action(t('highlight.tag'), Tag, onTag, { bind: true })}
+    {#if onShareQuote}
+      {@render action(t('quote.shareHighlight'), ImageUp, handleShareClick)}
+    {/if}
     {@render action(t('reader.copiar'), Copy, handleCopyClick)}
 
     <span class={MENU_DIVIDER} aria-hidden="true"></span>

@@ -40,6 +40,8 @@
   import HighlightContextMenu from '../highlight/HighlightContextMenu.svelte';
   import TagPopover from '../highlight/TagPopover.svelte';
   import NoteEditorModal from '../highlight/NoteEditorModal.svelte';
+  import QuoteCardModal from '../quote/QuoteCardModal.svelte';
+  import { isQuoteTooLong, normalizeQuote } from '../quote/quoteCardLayout';
   import { getReaderError as defaultGetReaderError } from '$lib/stores/readerErrorState.svelte';
   import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
   import { authState } from '$lib/shared/stores/AuthState.svelte';
@@ -659,6 +661,15 @@
     dbg.epub.computedToolbarY = computedToolbarY;
     dbg.epub.persistedHighlightsCount = highlightsState.persistedHighlights.length;
   });
+  let quoteCardText = $state<string | null>(null);
+  function openQuoteCard(raw: string): void {
+    if (!normalizeQuote(raw)) return;
+    if (isQuoteTooLong(raw)) {
+      pushToast('info', t('quote.tooLong'));
+      return;
+    }
+    quoteCardText = raw;
+  }
   function handleCopy(): void {
     if (selectedText) navigator.clipboard.writeText(selectedText).catch(() => {});
   }
@@ -1151,6 +1162,10 @@
         containerRect={selectionContainer}
         selectionData={lastSelectionData}
         onCopy={handleCopy}
+        onShareQuote={() => {
+          openQuoteCard(selectedText);
+          dismissToolbar('quote-share');
+        }}
         onAddToDictionary={handleAddToDictionary}
         onTranslate={handleTranslate}
         onChangeLanguages={handleChangeLanguages}
@@ -1189,6 +1204,7 @@
           onDefine={() => handleDefine(highlightLookupData())}
           onChangeLanguages={handleChangeLanguages}
           onCopy={handleMenuCopy}
+          onShareQuote={() => openQuoteCard(highlightMenuState.highlightMenu.text)}
           onTag={handleMenuTag}
           onNote={handleMenuNote}
           onDelete={handleMenuDelete}
@@ -1206,6 +1222,15 @@
       onCreate={handleTagCreate}
       onToggle={handleTagToggle}
       onClose={() => (highlightMenuState.showTagPopover = false)}
+      {t}
+    />
+    <QuoteCardModal
+      open={quoteCardText !== null}
+      text={quoteCardText ?? ''}
+      title={activeReadingBook?.title ?? ''}
+      author={activeReadingBook?.author ?? ''}
+      coverPath={activeReadingBook?.coverPath ?? null}
+      onClose={() => (quoteCardText = null)}
       {t}
     />
     <NoteEditorModal

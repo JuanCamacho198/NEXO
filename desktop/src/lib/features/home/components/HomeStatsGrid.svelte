@@ -5,6 +5,7 @@
   import { statsState } from '$lib/shared/stores/StatsDomainState.svelte';
   import { settingsState } from '$lib/shared/stores/SettingsDomainState.svelte';
   import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
+  import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import StreakDialog from '$lib/shared/ui/streak/StreakDialog.svelte';
 
   type Props = {
@@ -98,8 +99,9 @@
             {goalLabel}
           </span>
           {#if isLoading}
-            <span class="h-5 w-20 animate-pulse rounded bg-(--color-border)" aria-hidden="true"
-            ></span>
+            <span aria-hidden="true"
+              ><Skeleton variant="rounded" width="5rem" height="1.25rem" /></span
+            >
           {:else}
             <span class="text-base font-bold tabular-nums text-(--color-primary)">{goalValue}</span>
           {/if}
@@ -139,10 +141,7 @@
           aria-hidden="true"
         />
         {#if isLoading}
-          <span
-            class="inline-block h-4 w-12 animate-pulse rounded bg-(--color-border)"
-            aria-hidden="true"
-          ></span>
+          <span aria-hidden="true"><Skeleton variant="rounded" width="3rem" height="1rem" /></span>
         {:else}
           <span
             class="text-base font-bold tabular-nums {streakDone

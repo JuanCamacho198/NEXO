@@ -826,4 +826,24 @@
         <item quantity="one">%d libro</item>
         <item quantity="other">%d libros</item>
     </plurals>
+    <string name="quote_card_action_selection">Compartir cita</string>
+    <string name="quote_card_action_highlight">Compartir como imagen</string>
+    <string name="quote_card_title">Compartir cita</string>
+    <string name="quote_card_close">Cerrar</string>
+    <string name="quote_card_too_long">Selecciona un fragmento más corto (máx. 600 caracteres)</string>
+    <string name="quote_card_format_post">Publicación</string>
+    <string name="quote_card_format_story">Historia</string>
+    <string name="quote_card_cover_background">Portada de fondo</string>
+    <string name="quote_card_share">Compartir</string>
+    <string name="quote_card_save">Guardar en la galería</string>
+    <string name="quote_card_saved">Guardada en Pictures/NEXO</string>
+    <string name="quote_card_save_failed">No se pudo guardar la imagen</string>
+    <string name="quote_card_share_failed">No se pudo preparar la imagen</string>
+    <string name="quote_card_preview_description">Vista previa de la cita</string>
+    <string name="quote_card_paper_ivory">Marfil</string>
+    <string name="quote_card_paper_white">Blanco</string>
+    <string name="quote_card_paper_kraft">Kraft</string>
+    <string name="quote_card_paper_parchment">Pergamino</string>
+    <string name="quote_card_paper_lined">Cuaderno</string>
+    <string name="quote_card_paper_night">Noche</string>
 </resources>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DeferredSkeleton from '$lib/shared/ui/feedback/DeferredSkeleton.svelte';
+  import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import { headingMarker, panelClass } from '$lib/shared/ui/emberStyles';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
   import { Modal } from '$lib/shared/ui/';
@@ -215,9 +217,12 @@
       {disabledReason}
     </div>
   {:else if isLoading}
-    <div class="{panelClass} px-5 py-8 text-sm text-(--color-text-muted)">
-      {_t('stats.loading')}
-    </div>
+    <DeferredSkeleton testId="stats-loading" label={_t('stats.loading')} minHeight="24rem">
+      <div class="space-y-5">
+        <Skeleton variant="rounded" height="7rem" />
+        <Skeleton variant="rounded" height="18rem" />
+      </div>
+    </DeferredSkeleton>
   {:else}
     <StatsOverview primary={primaryMetric} secondary={secondaryMetrics} />
 

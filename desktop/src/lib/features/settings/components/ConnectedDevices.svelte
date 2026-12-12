@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DeferredSkeleton from '$lib/shared/ui/feedback/DeferredSkeleton.svelte';
+  import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import type { DeviceViewModel } from '$lib/services/devices';
   import type { MessageKey } from '$lib/shared/i18n';
@@ -60,7 +62,13 @@
 
 <div class="flex flex-col gap-3">
   {#if isLoading && !currentDevice}
-    <p class="text-xs text-(--color-text-muted)">{t('settings.connectedDevices.loading')}</p>
+    <DeferredSkeleton
+      testId="devices-loading"
+      label={t('settings.connectedDevices.loading')}
+      minHeight="4rem"
+    >
+      <Skeleton variant="rounded" height="4rem" />
+    </DeferredSkeleton>
   {:else}
     <!-- Current device card — always visible -->
     {#if currentDevice}

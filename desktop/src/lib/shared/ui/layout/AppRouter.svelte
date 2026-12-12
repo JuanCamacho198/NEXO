@@ -25,6 +25,9 @@
   import ShelfSection from '$lib/features/library/ShelfSection.svelte';
   import GradientImportButton from '$lib/features/home/components/GradientImportButton.svelte';
   import { SettingsPanel } from '$lib/features/settings';
+  import DeferredSkeleton from '$lib/shared/ui/feedback/DeferredSkeleton.svelte';
+  import HomeContinueSkeleton from '$lib/features/home/components/HomeContinueSkeleton.svelte';
+  import HomeShelfSkeleton from '$lib/features/home/components/HomeShelfSkeleton.svelte';
   import HomeWelcome from '$lib/features/home/components/HomeWelcome.svelte';
   import { openSampleBook } from '$lib/features/tours/openSampleBook';
   import HomeDesktopView from '$lib/features/home/components/HomeDesktopView.svelte';
@@ -216,11 +219,13 @@
 
                 {#snippet continueSection()}
                   {#if libraryPending}
-                    <div
-                      data-testid="home-loading"
-                      aria-busy="true"
-                      class="h-56 animate-pulse rounded-(--radius-xl) border border-(--color-edge) bg-(--color-surface-subtle)"
-                    ></div>
+                    <DeferredSkeleton
+                      testId="home-loading"
+                      label={appState.t('library.loading')}
+                      minHeight="16rem"
+                    >
+                      <HomeContinueSkeleton />
+                    </DeferredSkeleton>
                   {:else}
                     <ContinueReadingSection />
                   {/if}
@@ -228,10 +233,13 @@
 
                 {#snippet shelfSection()}
                   {#if libraryPending}
-                    <div
-                      aria-busy="true"
-                      class="h-40 animate-pulse rounded-(--radius-xl) border border-(--color-edge) bg-(--color-surface-subtle)"
-                    ></div>
+                    <DeferredSkeleton
+                      testId="home-shelf-loading"
+                      label={appState.t('library.loading')}
+                      minHeight="7rem"
+                    >
+                      <HomeShelfSkeleton />
+                    </DeferredSkeleton>
                   {:else}
                     <ShelfSection
                       myShelfBooks={libraryState.myShelfBooks}

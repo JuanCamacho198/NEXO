@@ -89,6 +89,7 @@ fun ReaderScreenContentHost(
             onAddTag = selectionCallbacks.onAddTag,
             onAnnotate = selectionCallbacks.onAnnotate,
             onShare = selectionCallbacks.onShare,
+            onShareQuote = selectionCallbacks.onShareQuote,
             onDictionary = selectionCallbacks.onDictionary,
             onDefine = selectionCallbacks.onDefine,
             onTranslate = selectionCallbacks.onTranslate,

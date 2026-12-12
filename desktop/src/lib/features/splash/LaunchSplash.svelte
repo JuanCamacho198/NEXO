@@ -1,12 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
+  import { get } from 'svelte/store';
+  import { i18n } from '$lib/shared/i18n';
   import type { AnimationItem } from 'lottie-web';
   import {
     SPLASH_FADE_MS,
+    SPLASH_STATUS_DELAY_MS,
     chooseVariant,
     isAnimationDone,
     isSkipKey,
+    isWaitingOnApp,
     markIntroSeen,
     prefersReducedMotion,
     readIntroSeen,
@@ -24,6 +28,8 @@
   let container: HTMLDivElement | undefined = $state();
   let animationDone = $state(false);
   let visible = $state(true);
+  let showStatus = $state(false);
+  const waiting = $derived(isWaitingOnApp({ animationDone, appReady }));
   let animation: AnimationItem | null = null;
 
   function finish(): void {
@@ -83,6 +89,12 @@
   });
 
   $effect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => (showStatus = true), SPLASH_STATUS_DELAY_MS);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
     if (shouldDismiss({ animationDone, appReady })) visible = false;
   });
 </script>
@@ -91,7 +103,7 @@
   <!-- Pointerdown, not click: on the drag region Tauri starts a window drag on
        mousedown, which swallows the mouseup a click would need. -->
   <div
-    class="fixed inset-0 z-10000 flex items-center justify-center bg-[#1A1512]"
+    class="fixed inset-0 z-10000 flex flex-col items-center justify-center gap-6 bg-[#1A1512]"
     role="img"
     aria-label="NEXO"
     data-tauri-drag-region
@@ -103,7 +115,53 @@
     <div
       bind:this={container}
       class="pointer-events-none aspect-[1100/560] w-[min(560px,80vw)]"
+      class:splash-alive={waiting}
       data-variant={variant}
     ></div>
+    <p
+      class="splash-status pointer-events-none h-5 text-sm text-[#CDBFB0]"
+      class:splash-status-visible={showStatus}
+      aria-live="polite"
+      data-testid="launch-splash-status"
+    >
+      {showStatus ? i18n.t(get(i18n.locale), 'splash.preparingLibrary') : ''}
+    </p>
   </div>
 {/if}
+
+<style>
+  .splash-alive {
+    animation: splash-breathe 2.4s ease-in-out infinite;
+  }
+
+  .splash-status {
+    opacity: 0;
+    transition: opacity 400ms ease;
+  }
+
+  .splash-status-visible {
+    opacity: 1;
+  }
+
+  @keyframes splash-breathe {
+    0%,
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+    50% {
+      transform: scale(1.02);
+      opacity: 0.82;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .splash-alive {
+      animation: none;
+    }
+
+    .splash-status {
+      transition: none;
+    }
+  }
+</style>

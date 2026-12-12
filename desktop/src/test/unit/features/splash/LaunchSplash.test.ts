@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { INTRO_SEEN_KEY } from '$lib/features/splash/launchSplash';
+import { INTRO_SEEN_KEY, SPLASH_STATUS_DELAY_MS } from '$lib/features/splash/launchSplash';
 import LaunchSplash from '$lib/features/splash/LaunchSplash.svelte';
 
 const lottie = vi.hoisted(() => {
@@ -57,6 +57,31 @@ describe('LaunchSplash', () => {
     await view.rerender({ appReady: true });
     await waitFor(() => expect(screen.queryByTestId('launch-splash')).toBeNull());
     expect(lottie.destroy).toHaveBeenCalled();
+  });
+
+  it('keeps breathing and shows a status line after 1.5 s when the app is slow', async () => {
+    render(LaunchSplash, { appReady: false });
+    await mounted();
+    vi.useFakeTimers();
+    try {
+      lottie.complete?.();
+      await vi.advanceTimersByTimeAsync(0);
+      const target = screen.getByTestId('launch-splash').querySelector('[data-variant]');
+      expect(target?.classList.contains('splash-alive')).toBe(true);
+      expect(screen.getByTestId('launch-splash-status').textContent?.trim()).toBe('');
+
+      await vi.advanceTimersByTimeAsync(SPLASH_STATUS_DELAY_MS + 10);
+      expect(screen.getByTestId('launch-splash-status').textContent?.trim()).not.toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not animate the alive state before the animation ends', async () => {
+    render(LaunchSplash, { appReady: false });
+    await mounted();
+    const target = screen.getByTestId('launch-splash').querySelector('[data-variant]');
+    expect(target?.classList.contains('splash-alive')).toBe(false);
   });
 
   it('plays the short cut once the intro was seen', async () => {

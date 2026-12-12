@@ -13,6 +13,7 @@ import com.nexo.data.session.TranslationPreferences
 import com.nexo.debug.DebugLog
 import com.nexo.domain.definition.WordLanguage
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.Bookmark
 import com.nexo.domain.model.DictionaryMarkStyle
@@ -390,6 +391,12 @@ class ReaderViewModel(
      * reaching the network. The book lookup is best-effort: a missing repository
      * or book simply skips the book metadata step.
      */
+    suspend fun loadQuoteBook(): Book? {
+        val bookId = sessionUiState.value.selectedBookId ?: return null
+        val repo = libraryRepository ?: return null
+        return runCatching { repo.getBookById(bookId, activeUser.requireUserId()) }.getOrNull()
+    }
+
     fun onTranslateSelection() {
         // The DEVICE locale, never `Locale.getDefault()`: the latter is overridden
         // by `AppCompatDelegate.setApplicationLocales` when the reader changes the

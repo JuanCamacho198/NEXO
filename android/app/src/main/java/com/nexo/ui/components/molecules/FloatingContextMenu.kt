@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +61,7 @@ fun FloatingContextMenu(
     onShare: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onShareQuote: () -> Unit = {},
 ) {
     val entrance = rememberMenuEntrance()
     var choosingColor by rememberSaveable { mutableStateOf(false) }
@@ -106,6 +109,7 @@ fun FloatingContextMenu(
                         MenuAction(NexoIcons.ReaderTag, stringResource(R.string.context_menu_tag), onAddTag)
                         MenuAction(NexoIcons.ReaderNote, stringResource(R.string.context_menu_annotate), onAnnotate)
                         MenuDivider()
+                        MenuAction(Icons.Outlined.Image, stringResource(R.string.quote_card_action_highlight), onShareQuote)
                         MenuAction(NexoIcons.ReaderShare, stringResource(R.string.context_menu_share), onShare)
                         MenuAction(
                             icon = NexoIcons.ReaderDelete,

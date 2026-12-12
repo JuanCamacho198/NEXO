@@ -19,6 +19,7 @@ data class ReaderSelectionCallbacks(
     val onAddTag: () -> Unit,
     val onAnnotate: () -> Unit,
     val onShare: () -> Unit,
+    val onShareQuote: () -> Unit = {},
     val onDictionary: () -> Unit,
     val onDefine: () -> Unit,
     val onTranslate: () -> Unit,

@@ -41,6 +41,7 @@ export type { CanonicalLocator, LocatorLocations } from './LocatorCodec';
 export {
   registerSupabaseCallbackHandler,
   restoreSession,
+  readStoredSession,
   signInAnonymously,
   signInWithGoogle,
   signOut,

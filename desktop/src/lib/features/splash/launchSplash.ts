@@ -2,6 +2,7 @@ export type SplashVariant = 'intro' | 'short';
 
 export const INTRO_SEEN_KEY = 'nexo.splash.introSeen';
 export const SPLASH_FADE_MS = 250;
+export const SPLASH_STATUS_DELAY_MS = 1500;
 
 const SKIP_KEYS = new Set(['Enter', ' ', 'Spacebar', 'Escape']);
 
@@ -42,6 +43,10 @@ export function isAnimationDone(currentFrame: number, totalFrames: number): bool
 
 export function shouldDismiss(state: { animationDone: boolean; appReady: boolean }): boolean {
   return state.animationDone && state.appReady;
+}
+
+export function isWaitingOnApp(state: { animationDone: boolean; appReady: boolean }): boolean {
+  return state.animationDone && !state.appReady;
 }
 
 export function isSkipKey(key: string): boolean {

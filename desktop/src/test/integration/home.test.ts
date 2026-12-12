@@ -144,6 +144,7 @@ vi.mock('$lib/shared/services/SyncService', () => ({
 // Mock it to return null so it falls through to `loadPersistedAuth()`.
 vi.mock('$lib/shared/services/SupabaseAuthService', () => ({
   restoreSession: vi.fn(async () => null),
+  readStoredSession: vi.fn(async () => null),
   signInAnonymously: vi.fn(async () => undefined),
   signOut: vi.fn(async () => undefined),
   registerSupabaseCallbackHandler: vi.fn(async () => undefined),
@@ -494,6 +495,34 @@ describe('App desktop home redesign QA scenarios', () => {
     expect(screen.queryByTestId('home-welcome')).not.toBeInTheDocument();
     expect(screen.queryByText('No in-progress books yet')).not.toBeInTheDocument();
     expect(screen.queryByText('Import a book to populate your shelf')).not.toBeInTheDocument();
+  });
+
+  it('shows no skeleton in the first 400 ms of loading and skeletons after', async () => {
+    tauriClientMock.listLibraryBooks.mockReturnValue(new Promise(() => undefined));
+
+    render(App);
+
+    const region = await screen.findByTestId('home-loading');
+    expect(region).toHaveAttribute('data-skeleton', 'pending');
+    expect(screen.queryByTestId('home-welcome')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(region).toHaveAttribute('data-skeleton', 'visible'), {
+      timeout: 2000,
+    });
+    expect(within(region).getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByTestId('home-welcome')).not.toBeInTheDocument();
+  });
+
+  it('renders no skeleton when the library is already local', async () => {
+    configureLibrary([makeLibraryBook({ id: 'shelf-a', title: 'Shelf A', progressPercentage: 0 })]);
+
+    render(App);
+
+    await screen.findByTestId('shelf-section');
+    await waitFor(() => {
+      expect(screen.queryByTestId('home-loading')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('home-shelf-loading')).not.toBeInTheDocument();
+    });
   });
 
   it('renders no welcome when the library has books', async () => {
