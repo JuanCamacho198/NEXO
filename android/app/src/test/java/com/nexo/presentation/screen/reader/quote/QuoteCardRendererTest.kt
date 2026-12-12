@@ -58,4 +58,33 @@ class QuoteCardRendererTest {
         val bitmap = QuoteCardRenderer.render(input(cover = null))
         assertEquals(QuoteFormat.POST.width, bitmap.width)
     }
+
+    private fun stripedCover(): Bitmap =
+        createBitmap(120, 180).apply {
+            for (y in 0 until height) {
+                val c = if ((y / 4) % 2 == 0) Color.WHITE else Color.rgb(200, 30, 30)
+                for (x in 0 until width) setPixel(x, y, c)
+            }
+        }
+
+    private fun luma(color: Int) = Color.red(color) + Color.green(color) + Color.blue(color)
+
+    @Test
+    fun render_coverBackgroundIsSmoothBetweenRows() {
+        val bitmap = QuoteCardRenderer.render(input(cover = stripedCover()))
+        var maxStep = 0
+        for (y in 1 until 40) {
+            for (x in 0 until 20) {
+                maxStep = maxOf(maxStep, kotlin.math.abs(luma(bitmap.getPixel(x, y)) - luma(bitmap.getPixel(x, y - 1))))
+            }
+        }
+        assertTrue("row step $maxStep", maxStep <= 6)
+    }
+
+    @Test
+    fun render_overlayDarkensBottomMoreThanTop() {
+        val white = createBitmap(120, 180).apply { eraseColor(Color.WHITE) }
+        val bitmap = QuoteCardRenderer.render(input(cover = white))
+        assertTrue(luma(bitmap.getPixel(2, bitmap.height - 3)) < luma(bitmap.getPixel(2, 2)))
+    }
 }

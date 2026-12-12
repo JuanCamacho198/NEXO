@@ -39,7 +39,7 @@ data class QuoteFonts(
 )
 
 private const val BLUR_RADIUS = 48
-private const val BLUR_DOWNSCALE = 4
+private const val BLUR_DOWNSCALE = 16
 private const val BLUR_PASSES = 3
 private const val FALLBACK_TOP = 0xFF1B2333.toInt()
 private const val FALLBACK_BOTTOM = 0xFF0B0F17.toInt()
@@ -132,7 +132,7 @@ object QuoteCardRenderer {
         if (cover != null && input.coverBackground) {
             canvas.drawColor(Color.BLACK)
             val blurred = blurredBackdrop(cover, layout.width, layout.height)
-            canvas.drawBitmap(blurred, null, RectF(0f, 0f, w, h), Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG))
+            canvas.drawBitmap(blurred, null, RectF(0f, 0f, w, h), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
             blurred.recycle()
             top = Color.argb((GRADIENT_TOP_ALPHA * FULL_ALPHA).toInt(), 0, 0, 0)
             bottom = Color.argb((GRADIENT_BOTTOM_ALPHA * FULL_ALPHA).toInt(), 0, 0, 0)
@@ -167,15 +167,13 @@ object QuoteCardRenderer {
         )
         val pixels = IntArray(smallW * smallH)
         small.getPixels(pixels, 0, smallW, 0, 0, smallW, smallH)
-        val radius = BLUR_RADIUS / BLUR_DOWNSCALE / 2
+        val radius = BLUR_RADIUS / BLUR_DOWNSCALE
         repeat(BLUR_PASSES) {
             boxBlur(pixels, smallW, smallH, radius, horizontal = true)
             boxBlur(pixels, smallW, smallH, radius, horizontal = false)
         }
         small.setPixels(pixels, 0, smallW, 0, 0, smallW, smallH)
-        val half = small.scale(width / 2, height / 2, true)
-        small.recycle()
-        return half
+        return small
     }
 
     private fun boxBlur(
