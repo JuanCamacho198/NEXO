@@ -33,6 +33,7 @@ export type UpdateCheckState =
       installedVersion: string;
       feedVersion: string;
       notes: string;
+      pubDate?: string;
     }
   | { status: 'error'; kind: UpdateErrorKind };
 
@@ -215,6 +216,7 @@ export async function checkForUpdates(
     installedVersion,
     feedVersion: feed.version,
     notes: feed.notes,
+    pubDate: feed.pubDate,
   };
 }
 

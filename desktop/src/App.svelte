@@ -141,6 +141,7 @@
             run: () => updatePrompt.show(),
           });
         },
+        { isEnabled: () => updatePrompt.autoCheck },
       );
     });
     return () => {

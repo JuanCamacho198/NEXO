@@ -347,6 +347,7 @@
               <section class="w-full h-full flex-1 flex flex-col min-h-0">
                 <SettingsPanel
                   isOpen={true}
+                  initialTab={navigationState.settingsTab ?? undefined}
                   onRequestClose={() => navigationState.navigateToHome()}
                   t={appState.t}
                   locale={settingsState.locale}

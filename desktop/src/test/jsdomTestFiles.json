@@ -156,6 +156,7 @@
     "src/test/unit/settings/shortcutRegistry.test.ts",
     "src/test/unit/settings/startupUpdateScheduling.test.ts",
     "src/test/unit/settings/update/UpdateDialog.test.ts",
+    "src/test/unit/settings/update/UpdatesSection.test.ts",
     "src/test/unit/settings/useSettingsAddons.test.ts",
     "src/test/unit/settings/useSettingsData.test.ts",
     "src/test/unit/settings/useSettingsProfile.test.ts",
