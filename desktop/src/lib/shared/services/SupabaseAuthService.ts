@@ -25,7 +25,12 @@ import { startLoopbackServer } from './oauthLoopbackServer';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Session } from '@supabase/supabase-js';
 
-import { getSessionClient, getLiveSession } from '$lib/services/supabase';
+import {
+  getSessionClient,
+  getLiveSession,
+  getSupabaseUrl,
+  tauriStorageAdapter,
+} from '$lib/services/supabase';
 import { savePersistedAuth } from '$lib/shared/stores/authPersistence';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { isAnonymousSession } from '$lib/shared/services/anonymousSession';
@@ -313,6 +318,23 @@ export async function restoreSession(): Promise<Session | null> {
   const supabase = getSessionClient();
   const { data } = await supabase.auth.getSession();
   return data.session;
+}
+
+/**
+ * Reads the persisted session straight from local storage, with no token
+ * refresh and no network. The session may be expired; supabase-js keeps
+ * refreshing it in the background.
+ */
+export async function readStoredSession(): Promise<Session | null> {
+  try {
+    const projectRef = new URL(getSupabaseUrl()).hostname.split('.')[0];
+    const raw = await tauriStorageAdapter.getItem(`sb-${projectRef}-auth-token`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Session> | null;
+    return parsed?.access_token && parsed.refresh_token && parsed.user ? (parsed as Session) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

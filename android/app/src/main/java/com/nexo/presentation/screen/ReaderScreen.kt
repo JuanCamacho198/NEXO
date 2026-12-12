@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -53,6 +54,9 @@ import com.nexo.presentation.screen.reader.ReaderScreenEffects
 import com.nexo.presentation.screen.reader.ReaderScreenOverlaysHost
 import com.nexo.presentation.screen.reader.ReadingSpot
 import com.nexo.presentation.screen.reader.chapterLabel
+import com.nexo.presentation.screen.reader.quote.QuoteCardEditor
+import com.nexo.presentation.screen.reader.quote.isQuoteTooLong
+import com.nexo.presentation.screen.reader.quote.normalizeQuote
 import com.nexo.presentation.screen.reader.readerSnackbarMessage
 import com.nexo.presentation.screen.reader.rememberReaderSelectionCallbacks
 import com.nexo.presentation.tour.LocalReaderTourEnvironment
@@ -163,6 +167,7 @@ fun ReaderScreen(
 
     val baseSelectionCallbacks = rememberReaderSelectionCallbacks(viewModel, context, annotationUiState)
     var highlightSaved by remember(selectedBookId) { mutableStateOf(false) }
+    var quoteText by remember { mutableStateOf<String?>(null) }
     val selectionCallbacks =
         remember(baseSelectionCallbacks) {
             baseSelectionCallbacks.copy(
@@ -170,8 +175,27 @@ fun ReaderScreen(
                     highlightSaved = true
                     baseSelectionCallbacks.onColorSelected(it)
                 },
+                onShareQuote = {
+                    val raw =
+                        when (val sel = viewModel.annotationUiState.value.selectionState) {
+                            is ReaderSelectionState.Existing -> sel.highlight.textContent
+                            is ReaderSelectionState.New -> sel.text
+                            ReaderSelectionState.None -> null
+                        }
+                    if (!raw.isNullOrBlank()) {
+                        if (isQuoteTooLong(raw)) {
+                            Toast.makeText(context, R.string.quote_card_too_long, Toast.LENGTH_LONG).show()
+                        } else {
+                            quoteText = normalizeQuote(raw)
+                            viewModel.interactionHolder.onDismissContextMenu()
+                        }
+                    }
+                },
             )
         }
+    quoteText?.let { text ->
+        QuoteCardEditor(text = text, loadBook = { viewModel.loadQuoteBook() }, onDismiss = { quoteText = null })
+    }
     var tourActive by remember { mutableStateOf(false) }
     LaunchedEffect(tourActive) {
         if (tourActive) controlsVisible = true

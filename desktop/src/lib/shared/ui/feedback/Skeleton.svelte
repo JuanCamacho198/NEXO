@@ -9,7 +9,7 @@
   let { variant = 'text', width, height, class: className = '' }: SkeletonProps = $props();
 
   const baseShimmer =
-    'animate-pulse bg-gradient-to-r from-(--color-border) via-(--color-surface) to-(--color-border) bg-[length:200%_100%]';
+    'animate-pulse motion-reduce:animate-none bg-gradient-to-r from-(--color-border) via-(--color-surface) to-(--color-border) bg-[length:200%_100%]';
 
   const variants = {
     text: 'rounded h-4',

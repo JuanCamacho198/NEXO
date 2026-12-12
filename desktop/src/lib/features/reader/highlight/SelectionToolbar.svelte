@@ -17,6 +17,7 @@
   import BookOpenText from 'lucide-svelte/icons/book-open-text';
   import BookPlus from 'lucide-svelte/icons/book-plus';
   import Copy from 'lucide-svelte/icons/copy';
+  import Quote from 'lucide-svelte/icons/quote';
   import Languages from 'lucide-svelte/icons/languages';
   import { pushToast, type ToastType } from '$lib/shared/stores/ToastQueue.svelte';
   import LookupPanel from './LookupPanel.svelte';
@@ -70,6 +71,7 @@
      */
     viewport?: { width: number; height: number };
     onCopy: () => void;
+    onShareQuote?: () => void;
     onAddToDictionary: (data: SelectionData) => Promise<DictionaryCaptureFeedback>;
     onTranslate: (data: SelectionData) => Promise<TranslationOutcome>;
     /**
@@ -99,6 +101,7 @@
     selectionData,
     viewport = undefined,
     onCopy,
+    onShareQuote,
     onAddToDictionary,
     onTranslate,
     onChangeLanguages,
@@ -380,7 +383,9 @@
    * which is honest) instead of silently shrinking the menu into something no
    * one can use.
    */
-  const actionsRowMinWidthClass = $derived(toolbarWrapped ? 'min-w-37' : '');
+  const actionsRowMinWidthClass = $derived(
+    toolbarWrapped ? (onShareQuote ? 'min-w-46' : 'min-w-37') : '',
+  );
 
   /**
    * The `min-w-37` floor above, as the number the arithmetic needs.
@@ -689,6 +694,7 @@
    */
   const PILL_WIDTH_FULL = 5 * 28 + 4 * 2 + 9 + 4 * 32 + 5 * 4 + 2 * 10 + 2;
   const PILL_WIDTH_COLLAPSED = 28 + 9 + 4 * 32 + 5 * 4 + 2 * 10 + 2;
+  const SHARE_ACTION_WIDTH = 32 + 4;
   const pillOffset = $derived(
     toolbarWrapped
       ? 0
@@ -696,7 +702,8 @@
           0,
           Math.round(
             (placementMenuSize.width -
-              (toolbarCollapsed ? PILL_WIDTH_COLLAPSED : PILL_WIDTH_FULL)) /
+              (toolbarCollapsed ? PILL_WIDTH_COLLAPSED : PILL_WIDTH_FULL) -
+              (onShareQuote ? SHARE_ACTION_WIDTH : 0)) /
               2,
           ),
         ),
@@ -924,6 +931,28 @@
         {t('reader.addToDictionary')}
       </span>
     </div>
+
+    {#if onShareQuote}
+      <div class="group relative">
+        <button
+          type="button"
+          class={MENU_ICON_BUTTON}
+          onclick={onShareQuote}
+          aria-label={t('quote.share')}
+          title={t('quote.share')}
+        >
+          <Quote size={16} strokeWidth={2} aria-hidden="true" />
+        </button>
+        <span
+          class="pointer-events-none absolute top-full left-1/2 mt-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-black/85 px-2 py-1 text-xs font-medium text-white shadow-lg transition-opacity duration-150 {tooltipsAllowed
+            ? 'group-hover:opacity-100 group-focus-within:opacity-100 opacity-0'
+            : 'opacity-0'}"
+          role="tooltip"
+        >
+          {t('quote.share')}
+        </span>
+      </div>
+    {/if}
 
     <!-- Copy -->
     <div class="group relative">

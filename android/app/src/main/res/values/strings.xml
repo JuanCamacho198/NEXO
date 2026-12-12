@@ -822,4 +822,24 @@
         <item quantity="one">%d book</item>
         <item quantity="other">%d books</item>
     </plurals>
+    <string name="quote_card_action_selection">Share quote</string>
+    <string name="quote_card_action_highlight">Share as image</string>
+    <string name="quote_card_title">Share quote</string>
+    <string name="quote_card_close">Close</string>
+    <string name="quote_card_too_long">Select a shorter passage (max 600 characters)</string>
+    <string name="quote_card_format_post">Post</string>
+    <string name="quote_card_format_story">Story</string>
+    <string name="quote_card_cover_background">Cover background</string>
+    <string name="quote_card_share">Share</string>
+    <string name="quote_card_save">Save to gallery</string>
+    <string name="quote_card_saved">Saved to Pictures/NEXO</string>
+    <string name="quote_card_save_failed">Could not save the image</string>
+    <string name="quote_card_share_failed">Could not prepare the image</string>
+    <string name="quote_card_preview_description">Quote card preview</string>
+    <string name="quote_card_paper_ivory">Ivory</string>
+    <string name="quote_card_paper_white">White</string>
+    <string name="quote_card_paper_kraft">Kraft</string>
+    <string name="quote_card_paper_parchment">Parchment</string>
+    <string name="quote_card_paper_lined">Notebook</string>
+    <string name="quote_card_paper_night">Night</string>
 </resources>

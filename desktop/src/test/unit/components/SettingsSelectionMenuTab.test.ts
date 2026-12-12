@@ -203,10 +203,11 @@ describe('SettingsSelectionMenuTab', () => {
     expect(screen.getAllByText('translation unavailable')).toHaveLength(1);
   });
 
-  it('shows a loading state in the history for the translation block', () => {
+  it('shows a loading state in the history for the translation block', async () => {
     render(SettingsSelectionMenuTab, { ...baseProps, isLoading: true });
 
-    expect(screen.getByText('settings.translation.loading')).toBeTruthy();
+    expect(screen.getByTestId('translation-history-loading')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('settings.translation.loading')).toBeTruthy());
   });
 
   /**

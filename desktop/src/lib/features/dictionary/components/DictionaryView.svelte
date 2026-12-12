@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DeferredSkeleton from '$lib/shared/ui/feedback/DeferredSkeleton.svelte';
+  import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import FilterChip from '$lib/shared/ui/forms/FilterChip.svelte';
   import { headingMarker, panelClass } from '$lib/shared/ui/emberStyles';
   import { onDestroy, onMount } from 'svelte';
@@ -348,9 +350,16 @@
       {/if}
 
       {#if dictionary.isLoading}
-        <div class="p-8 text-center text-sm text-(--color-text-muted)">
-          {t('stats.loading')}
-        </div>
+        <DeferredSkeleton testId="dictionary-loading" label={t('stats.loading')} minHeight="12rem">
+          <ul class="space-y-3">
+            {#each [0, 1, 2, 3, 4] as row (row)}
+              <li class="flex flex-col gap-2">
+                <Skeleton variant="text" width="9rem" height="1rem" />
+                <Skeleton variant="text" width="70%" height="0.75rem" />
+              </li>
+            {/each}
+          </ul>
+        </DeferredSkeleton>
       {:else if dictionary.error}
         <div
           class="flex min-h-[24vh] items-center justify-center"

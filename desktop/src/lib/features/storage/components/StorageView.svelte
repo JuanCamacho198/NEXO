@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DeferredSkeleton from '$lib/shared/ui/feedback/DeferredSkeleton.svelte';
+  import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import { sectionClass } from '$lib/shared/ui/emberStyles';
   import { headingMarker } from '$lib/shared/ui/emberStyles';
   import type { MessageKey } from '$lib/shared/i18n';
@@ -125,7 +127,13 @@
 
   {#if storageState.isLoading}
     <div class={sectionClass}>
-      <p class="text-sm text-(--color-text-muted)">{t('storage.loading')}</p>
+      <DeferredSkeleton testId="storage-loading" label={t('storage.loading')} minHeight="10rem">
+        <div class="space-y-4">
+          <Skeleton variant="text" width="12rem" height="1.5rem" />
+          <Skeleton variant="rounded" height="0.75rem" />
+          <Skeleton variant="text" width="60%" height="1rem" />
+        </div>
+      </DeferredSkeleton>
     </div>
   {:else if storageState.error}
     <div class="rounded-xl border border-(--color-error)/40 bg-(--color-error)/10 p-5 space-y-2">

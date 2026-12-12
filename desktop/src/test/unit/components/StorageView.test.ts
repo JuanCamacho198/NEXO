@@ -200,3 +200,37 @@ describe('StorageView simplification', () => {
     });
   });
 });
+
+describe('StorageView loading skeleton', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    storageStateMock.stats = stats;
+    storageStateMock.perBookSizes = [];
+    storageStateMock.driveUsage = { state: 'not_connected' };
+    storageStateMock.isLoadingDriveUsage = false;
+    storageStateMock.error = null;
+    storageStateMock.getPerBookSizes.mockResolvedValue([]);
+  });
+
+  it('shows a skeleton only after the delay while loading, then the content', async () => {
+    vi.useFakeTimers();
+    try {
+      const view = renderView({ isLoading: true });
+      const region = screen.getByTestId('storage-loading');
+      expect(region).toHaveAttribute('data-skeleton', 'pending');
+      expect(screen.queryByText('Loading storage stats…')).not.toBeInTheDocument();
+
+      await vi.advanceTimersByTimeAsync(450);
+      expect(region).toHaveAttribute('data-skeleton', 'visible');
+      expect(screen.getAllByText('Loading storage stats…')).toHaveLength(1);
+      view.unmount();
+
+      storageStateMock.isLoading = false;
+      render(StorageView, { t, books: [book] });
+      expect(screen.queryByTestId('storage-loading')).not.toBeInTheDocument();
+      expect(screen.getByTestId('storage-usage-summary')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
