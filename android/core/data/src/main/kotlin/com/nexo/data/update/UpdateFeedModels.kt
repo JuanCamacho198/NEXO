@@ -8,6 +8,7 @@ data class UpdateAsset(
     val url: String = "",
     val abi: String = "universal",
     val size: Long = 0L,
+    val sha256: String = "",
 )
 
 @Serializable

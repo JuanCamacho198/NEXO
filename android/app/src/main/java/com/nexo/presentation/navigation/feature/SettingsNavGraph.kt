@@ -43,6 +43,7 @@ import com.nexo.presentation.screen.settings.AddonManagementRoute
 import com.nexo.presentation.screen.settings.LicensesScreen
 import com.nexo.presentation.screen.settings.PrivacyPolicyScreen
 import com.nexo.presentation.screen.settings.TermsScreen
+import com.nexo.presentation.screen.settings.UpdatesRoute
 import com.nexo.presentation.viewmodel.AuthViewModel
 import com.nexo.presentation.viewmodel.StatisticsViewModel
 import com.nexo.presentation.viewmodel.UpdateViewModel
@@ -167,7 +168,19 @@ fun NavGraphBuilder.settingsGraph(
             onNavigateToAddons = {
                 navController.navigate(NexoDestination.SettingsAddons.route)
             },
+            onNavigateToUpdates = {
+                navController.navigate(NexoDestination.SettingsUpdates.route)
+            },
         )
+    }
+
+    composable(route = NexoDestination.SettingsUpdates.route) {
+        StatusBarInset {
+            UpdatesRoute(
+                viewModel = updateViewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
     }
 
     composable(route = NexoDestination.LogViewer.route) {

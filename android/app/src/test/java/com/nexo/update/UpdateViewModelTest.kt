@@ -1,8 +1,9 @@
 package com.nexo.update
 
+import com.nexo.data.update.UpdateDownloadCoordinator
 import com.nexo.data.update.UpdateDownloader
 import com.nexo.domain.update.CheckForUpdatesUseCase
-import com.nexo.domain.update.UpdateDownloadProgress
+import com.nexo.domain.update.UpdateDownloadState
 import com.nexo.domain.update.UpdateErrorKind
 import com.nexo.domain.update.UpdateFeedFailure
 import com.nexo.domain.update.UpdateFeedFetch
@@ -18,7 +19,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -35,6 +35,8 @@ class UpdateViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private val downloader: UpdateDownloader = mockk(relaxed = true)
+    private val coordinator = UpdateDownloadCoordinator()
+    private val settings = FakeSettings()
 
     @After
     fun tearDown() = unmockkAll()
@@ -50,12 +52,16 @@ class UpdateViewModelTest {
         val useCase =
             CheckForUpdatesUseCase(FakeFetcher(fetch, configured), suppression, gate) { 1_000L }
         every { downloader.canInstallPackages() } returns canInstall
-        every { downloader.progress(any()) } returns null
+        every { downloader.existingDownload(any(), any(), any()) } returns null
+        every { downloader.start(any(), any(), any(), any(), any()) } returns true
+        every { downloader.installDownloadedApk(any()) } returns true
         return UpdateViewModel(
             useCase = useCase,
             suppression = suppression,
             networkGate = gate,
             downloader = downloader,
+            coordinator = coordinator,
+            settings = settings,
             installedVersionCode = INSTALLED,
             mainDispatcher = dispatcher,
             nowEpochMs = { 1_000L },
@@ -153,11 +159,9 @@ class UpdateViewModelTest {
         }
 
     @Test
-    fun updateNow_unmetered_enqueuesDownload() =
+    fun updateNow_unmetered_startsTheDownload() =
         runTest(StandardTestDispatcher()) {
             val dispatcher = StandardTestDispatcher(testScheduler)
-            every { downloader.fileNameFor(any(), any()) } returns "nexo-update-v0.4.0.apk"
-            every { downloader.enqueue(any(), any()) } returns 42L
             val vm = viewModel(foundFetch(), dispatcher = dispatcher)
 
             vm.checkManually()
@@ -165,7 +169,7 @@ class UpdateViewModelTest {
             vm.updateNow()
 
             assertFalse(vm.meteredConsentPending.value)
-            verify { downloader.enqueue("0.4.0", "https://example.com/nexo-android-v0.4.0.apk") }
+            verify { downloader.start("0.4.0", "https://example.com/nexo-android-v0.4.0.apk", 0L, "", false) }
         }
 
     @Test
@@ -201,43 +205,156 @@ class UpdateViewModelTest {
         }
 
     @Test
-    fun updateNow_withoutInstallPermission_asksForItBeforeDownloading() =
+    fun readyDownload_withoutPermission_asksForIt_thenResumeInstallsWithoutASecondTap() =
         runTest(StandardTestDispatcher()) {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val vm = viewModel(foundFetch(), dispatcher = dispatcher, canInstall = false)
-
             vm.checkManually()
             advanceUntilIdle()
+
             vm.updateNow()
+            verify { downloader.start(any(), any(), any(), any(), any()) }
+            coordinator.publish(UpdateDownloadState.Ready("nexo.apk"))
+            advanceUntilIdle()
 
             assertTrue(vm.installPermissionNeeded.value)
-            verify(exactly = 0) { downloader.enqueue(any(), any()) }
+            verify(exactly = 0) { downloader.installDownloadedApk(any()) }
+
+            every { downloader.canInstallPackages() } returns true
+            vm.onResume()
+
+            assertFalse(vm.installPermissionNeeded.value)
+            assertTrue(vm.installPermissionGranted.value)
+            verify(exactly = 1) { downloader.installDownloadedApk("nexo.apk") }
         }
 
     @Test
-    fun updateNow_showsTheDownloadInTheSheet() =
+    fun readyDownload_withPermission_installsRightAway() =
         runTest(StandardTestDispatcher()) {
             val dispatcher = StandardTestDispatcher(testScheduler)
-            every { downloader.fileNameFor(any(), any()) } returns "nexo-update-v0.4.0.apk"
-            every { downloader.enqueue(any(), any()) } returns 42L
             val vm = viewModel(foundFetch(), dispatcher = dispatcher)
-            every { downloader.progress(42L) } returnsMany
-                listOf(
-                    UpdateDownloadProgress(downloadedBytes = 50, totalBytes = 100),
-                    UpdateDownloadProgress(downloadedBytes = 100, totalBytes = 100),
-                )
+            vm.checkManually()
+            advanceUntilIdle()
 
+            vm.updateNow()
+            coordinator.publish(UpdateDownloadState.Ready("nexo.apk"))
+            advanceUntilIdle()
+
+            verify(exactly = 1) { downloader.installDownloadedApk("nexo.apk") }
+        }
+
+    @Test
+    fun resumeWithoutAPendingInstall_doesNotInstallAnything() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+            coordinator.publish(UpdateDownloadState.Ready("nexo.apk"))
+
+            vm.onResume()
+
+            verify(exactly = 0) { downloader.installDownloadedApk(any()) }
+        }
+
+    @Test
+    fun wifiOnly_onMetered_blocksTheDownloadWithoutAsking() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            settings.wifiOnlyDownloads = true
+            val vm = viewModel(foundFetch(), gate = FakeGate(metered = true), dispatcher = dispatcher)
+            vm.checkManually()
+            advanceUntilIdle()
+
+            vm.updateNow()
+
+            assertTrue(vm.wifiBlocked.value)
+            assertFalse(vm.meteredConsentPending.value)
+            verify(exactly = 0) { downloader.start(any(), any(), any(), any(), any()) }
+        }
+
+    @Test
+    fun wifiOnly_onUnmetered_startsAndTellsTheWorkToRequireWifi() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            settings.wifiOnlyDownloads = true
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+            vm.checkManually()
+            advanceUntilIdle()
+
+            vm.updateNow()
+
+            assertFalse(vm.wifiBlocked.value)
+            verify { downloader.start(any(), any(), any(), any(), true) }
+        }
+
+    @Test
+    fun stalledDownload_retryStartsItAgain() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
             vm.checkManually()
             advanceUntilIdle()
             vm.updateNow()
-            runCurrent()
+            coordinator.publish(UpdateDownloadState.Stalled(500, 1_000))
 
-            assertEquals(50, vm.download.value?.percent)
-            vm.dismiss()
-            assertFalse(vm.promptVisible.value)
-            assertTrue("the download keeps its offer while it runs", vm.uiState.value is UpdateUiState.Available)
+            vm.retryDownload()
+
+            verify(exactly = 2) { downloader.start(any(), any(), any(), any(), any()) }
+        }
+
+    @Test
+    fun cancelDownload_cancelsTheWork() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+
+            vm.cancelDownload()
+
+            verify { downloader.cancel() }
+        }
+
+    @Test
+    fun dismissWhileDownloading_keepsTheOffer() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+            vm.checkManually()
             advanceUntilIdle()
-            assertEquals(100, vm.download.value?.percent)
+            vm.updateNow()
+            coordinator.publish(UpdateDownloadState.Downloading(50, 100))
+
+            vm.dismiss()
+
+            assertFalse(vm.promptVisible.value)
+            assertTrue(vm.uiState.value is UpdateUiState.Available)
+        }
+
+    @Test
+    fun settingsToggles_persistAndGateTheStartupCheck() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+
+            vm.setAutoCheck(false)
+            vm.setWifiOnly(true)
+            vm.checkAtStartup()
+            advanceUntilIdle()
+
+            assertFalse(settings.autoCheckEnabled)
+            assertTrue(settings.wifiOnlyDownloads)
+            assertEquals(UpdateUiState.Idle, vm.uiState.value)
+        }
+
+    @Test
+    fun aFinishedDownloadOnDisk_isOfferedAsReady() =
+        runTest(StandardTestDispatcher()) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val vm = viewModel(foundFetch(), dispatcher = dispatcher)
+            every { downloader.existingDownload(any(), any(), any()) } returns UpdateDownloadState.Ready("nexo.apk")
+
+            vm.checkManually()
+            advanceUntilIdle()
+
+            assertEquals(UpdateDownloadState.Ready("nexo.apk"), vm.download.value)
         }
 
     @Test

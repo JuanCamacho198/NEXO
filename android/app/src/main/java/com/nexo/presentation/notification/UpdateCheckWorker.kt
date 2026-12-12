@@ -21,6 +21,7 @@ import com.nexo.domain.notification.Severity
 import com.nexo.domain.update.CheckForUpdatesUseCase
 import com.nexo.domain.update.UpdateCandidate
 import com.nexo.domain.update.UpdateCheckOutcome
+import com.nexo.domain.update.UpdateSettingsStore
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,8 +62,10 @@ class UpdateCheckWorker
         @Assisted params: WorkerParameters,
         private val checkForUpdates: CheckForUpdatesUseCase,
         private val notificationStore: NotificationStore,
+        private val settings: UpdateSettingsStore,
     ) : CoroutineWorker(appContext, params) {
         override suspend fun doWork(): Result {
+            if (!settings.autoCheckEnabled) return Result.success()
             val outcome = checkForUpdates.check(manual = false, installedVersionCode = BuildConfig.VERSION_CODE)
             if (outcome is UpdateCheckOutcome.Available) notificationStore.emit(updateAvailableDraft(outcome.candidate))
             return Result.success()
@@ -102,6 +105,20 @@ object UpdatePromptRequests {
     /** Extra put on every OS notification's intent: the [NotificationSource] name. */
     const val EXTRA_NOTIFICATION_SOURCE = "nexo.notification.source"
 
+    private val mutablePending = MutableStateFlow(false)
+    val pending: StateFlow<Boolean> = mutablePending.asStateFlow()
+
+    fun request() {
+        mutablePending.value = true
+    }
+
+    fun consume() {
+        mutablePending.value = false
+    }
+}
+
+/** A tap on the download notification, waiting for the navigation host to open the updates screen. */
+object UpdatesScreenRequests {
     private val mutablePending = MutableStateFlow(false)
     val pending: StateFlow<Boolean> = mutablePending.asStateFlow()
 

@@ -33,8 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.domain.update.UpdateCandidate
-import com.nexo.domain.update.UpdateDownloadProgress
+import com.nexo.domain.update.UpdateDownloadState
 import com.nexo.domain.update.UpdateUiState
+import com.nexo.domain.update.percentOf
 import com.nexo.feature.settings.R
 import com.nexo.presentation.viewmodel.UpdateViewModel
 import com.nexo.ui.components.atoms.NexoButton
@@ -54,13 +55,17 @@ private const val BYTES_PER_MB = 1024.0 * 1024.0
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun UpdateDialogHost(viewModel: UpdateViewModel) {
+fun UpdateDialogHost(
+    viewModel: UpdateViewModel,
+    onShowDetails: () -> Unit = {},
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val promptVisible by viewModel.promptVisible.collectAsStateWithLifecycle()
     val meteredConsent by viewModel.meteredConsentPending.collectAsStateWithLifecycle()
     val installGuidance by viewModel.installGuidanceVisible.collectAsStateWithLifecycle()
     val permissionNeeded by viewModel.installPermissionNeeded.collectAsStateWithLifecycle()
     val download by viewModel.download.collectAsStateWithLifecycle()
+    val wifiBlocked by viewModel.wifiBlocked.collectAsStateWithLifecycle()
 
     val available = state as? UpdateUiState.Available
     if (available != null && promptVisible) {
@@ -74,6 +79,13 @@ fun UpdateDialogHost(viewModel: UpdateViewModel) {
                 candidate = available.candidate,
                 download = download,
                 permissionNeeded = permissionNeeded,
+                wifiBlocked = wifiBlocked,
+                onShowDetails = {
+                    viewModel.dismiss()
+                    onShowDetails()
+                },
+                onRetry = viewModel::retryDownload,
+                onInstall = viewModel::installNow,
                 onUpdateNow = viewModel::updateNow,
                 onRemindLater = viewModel::remindLater,
                 onOpenInstallSettings = viewModel::openInstallPermissionSettings,
@@ -116,8 +128,12 @@ fun UpdateDialogHost(viewModel: UpdateViewModel) {
 @Composable
 private fun UpdateSheetContent(
     candidate: UpdateCandidate,
-    download: UpdateDownloadProgress?,
+    download: UpdateDownloadState,
     permissionNeeded: Boolean,
+    wifiBlocked: Boolean,
+    onShowDetails: () -> Unit,
+    onRetry: () -> Unit,
+    onInstall: () -> Unit,
     onUpdateNow: () -> Unit,
     onRemindLater: () -> Unit,
     onOpenInstallSettings: () -> Unit,
@@ -183,25 +199,48 @@ private fun UpdateSheetContent(
             Text(stringResource(R.string.update_full_notes))
         }
         Spacer(modifier = Modifier.height(12.dp))
-        when {
-            download != null -> DownloadProgressRow(download)
-            permissionNeeded -> {
+        when (download) {
+            is UpdateDownloadState.Downloading -> DownloadProgressRow(download.downloadedBytes, download.totalBytes)
+            is UpdateDownloadState.Stalled, is UpdateDownloadState.Failed -> {
                 Text(
-                    text = stringResource(R.string.update_permission_needed),
+                    text = stringResource(R.string.updates_stalled),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textPrimary,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                NexoButton(
-                    text = stringResource(R.string.update_open_settings),
-                    onClick = onOpenInstallSettings,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                TextButton(onClick = onUpdateNow, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.update_now))
-                }
+                NexoButton(text = stringResource(R.string.updates_retry), onClick = onRetry, modifier = Modifier.fillMaxWidth())
             }
-            else -> {
+            is UpdateDownloadState.Ready -> {
+                Text(
+                    text = stringResource(R.string.updates_ready),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textPrimary,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                NexoButton(text = stringResource(R.string.updates_install_now), onClick = onInstall, modifier = Modifier.fillMaxWidth())
+            }
+            UpdateDownloadState.Idle -> {
+                if (permissionNeeded) {
+                    Text(
+                        text = stringResource(R.string.update_permission_needed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    NexoButton(
+                        text = stringResource(R.string.update_open_settings),
+                        onClick = onOpenInstallSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (wifiBlocked) {
+                    Text(
+                        text = stringResource(R.string.updates_wifi_blocked),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
                 NexoButton(
                     text = stringResource(R.string.update_now),
                     onClick = onUpdateNow,
@@ -216,15 +255,20 @@ private fun UpdateSheetContent(
                 )
             }
         }
+        TextButton(onClick = onShowDetails, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.updates_details))
+        }
     }
 }
 
 @Composable
-private fun DownloadProgressRow(download: UpdateDownloadProgress) {
+private fun DownloadProgressRow(
+    downloadedBytes: Long,
+    total: Long?,
+) {
     val colors = nexoColors
-    val percent = download.percent
-    val downloaded = megabytes(download.downloadedBytes)
-    val total = download.totalBytes
+    val percent = percentOf(downloadedBytes, total)
+    val downloaded = megabytes(downloadedBytes)
     Column {
         if (percent == null) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())

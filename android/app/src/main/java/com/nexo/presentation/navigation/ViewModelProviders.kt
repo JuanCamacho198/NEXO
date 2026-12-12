@@ -18,6 +18,7 @@ import com.nexo.data.session.ReaderPreferences
 import com.nexo.data.session.TranslationPreferences
 import com.nexo.data.session.UpdatePrefs
 import com.nexo.data.storage.CoverStorage
+import com.nexo.data.update.UpdateDownloadCoordinator
 import com.nexo.data.update.UpdateDownloader
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
@@ -33,6 +34,7 @@ import com.nexo.domain.repository.TranslationRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.update.CheckForUpdatesUseCase
 import com.nexo.domain.update.UpdateNetworkGate
+import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.presentation.debug.DebugViewModel
 import com.nexo.presentation.feature.discover.DiscoverSectionViewModel
@@ -375,13 +377,17 @@ internal fun rememberUpdateViewModel(
     updatePrefs: UpdatePrefs,
     updateNetworkGate: UpdateNetworkGate,
     updateDownloader: UpdateDownloader,
+    updateDownloadCoordinator: UpdateDownloadCoordinator,
+    updateSettings: UpdateSettingsStore,
 ): UpdateViewModel =
-    remember(checkForUpdatesUseCase, updatePrefs, updateNetworkGate, updateDownloader) {
+    remember(checkForUpdatesUseCase, updatePrefs, updateNetworkGate, updateDownloader, updateDownloadCoordinator, updateSettings) {
         UpdateViewModel(
             checkForUpdatesUseCase,
             updatePrefs,
             updateNetworkGate,
             updateDownloader,
+            updateDownloadCoordinator,
+            updateSettings,
             com.nexo.BuildConfig.VERSION_CODE,
             Dispatchers.Main,
             { System.currentTimeMillis() },

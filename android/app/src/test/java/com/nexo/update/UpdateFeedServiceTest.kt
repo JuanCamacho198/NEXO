@@ -57,6 +57,9 @@ class UpdateFeedServiceTest {
             assertEquals(702, found.versionCode)
             assertEquals("stable", found.channel)
             assertTrue(found.assetUrl.endsWith("nexo-android-v0.7.2.apk"))
+            assertEquals(12345678L, found.sizeBytes)
+            assertEquals("2026-11-02T12:00:00Z", found.publishedAt)
+            assertEquals("", found.sha256)
         }
 
     @Test

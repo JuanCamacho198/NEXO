@@ -46,11 +46,8 @@ class UpdateFeedService(
             } catch (err: IllegalArgumentException) {
                 throw UpdateFeedParseException(err)
             }
-        val assetUrl =
-            feed.assets
-                .firstOrNull()
-                ?.url
-                .orEmpty()
+        val asset = feed.assets.firstOrNull()
+        val assetUrl = asset?.url.orEmpty()
         if (feed.version.isBlank() || assetUrl.isBlank()) {
             throw UpdateFeedParseException(null)
         }
@@ -60,6 +57,9 @@ class UpdateFeedService(
             notes = feed.notes,
             channel = feed.channel,
             assetUrl = assetUrl,
+            sizeBytes = asset?.size ?: 0L,
+            sha256 = asset?.sha256.orEmpty(),
+            publishedAt = feed.pubDate,
         )
     }
 

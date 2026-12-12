@@ -60,6 +60,9 @@ class CheckForUpdatesUseCase(
                 versionCode = fetched.versionCode,
                 notes = fetched.notes,
                 assetUrl = fetched.assetUrl,
+                sizeBytes = fetched.sizeBytes,
+                sha256 = fetched.sha256,
+                publishedAt = fetched.publishedAt,
             ),
         )
     }

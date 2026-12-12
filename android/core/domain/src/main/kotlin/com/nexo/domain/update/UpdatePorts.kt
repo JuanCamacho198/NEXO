@@ -7,6 +7,9 @@ sealed interface UpdateFeedFetch {
         val notes: String,
         val channel: String,
         val assetUrl: String,
+        val sizeBytes: Long = 0L,
+        val sha256: String = "",
+        val publishedAt: String = "",
     ) : UpdateFeedFetch
 
     data class Failed(
@@ -42,4 +45,9 @@ interface UpdateNetworkGate {
     fun isOnline(): Boolean
 
     fun isMetered(): Boolean
+}
+
+interface UpdateSettingsStore {
+    var autoCheckEnabled: Boolean
+    var wifiOnlyDownloads: Boolean
 }
