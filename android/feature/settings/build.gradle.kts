@@ -1,5 +1,4 @@
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
-import java.io.ByteArrayOutputStream
 import java.util.Properties
 
 plugins {
@@ -22,13 +21,6 @@ android {
     namespace = "com.nexo.feature.settings"
 
     defaultConfig {
-        // The About screen prints the app version and the git revision, so this
-        // module carries its own BuildConfig instead of reaching into :app's.
-        // The version mirrors `appVersionName` in :app; release-please keeps the
-        // marker comment on both lines.
-        val featureVersionName = "0.6.1" // x-release-please-version
-        buildConfigField("String", "VERSION_NAME", "\"$featureVersionName\"")
-        buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
         // SettingsDataStorageScreen shows the OAuth client id. A library module cannot
         // read :app's BuildConfig, so the value is re-declared here from the same
         // local.properties source.
@@ -52,31 +44,6 @@ android {
         }
     }
 }
-
-/** Short git revision, or "unknown" outside a work tree. */
-fun gitSha(): String =
-    try {
-        val out = ByteArrayOutputStream()
-        val result =
-            providers
-                .exec {
-                    commandLine("git", "rev-parse", "--short=12", "HEAD")
-                    workingDir = rootProject.projectDir
-                    standardOutput = out
-                }.result
-                .get()
-        if (result.exitValue != 0) {
-            "unknown"
-        } else {
-            out
-                .toString(Charsets.UTF_8)
-                .trim()
-                .take(12)
-                .ifEmpty { "unknown" }
-        }
-    } catch (_: Exception) {
-        "unknown"
-    }
 
 // --- Third-party licence inventory ------------------------------------------
 //

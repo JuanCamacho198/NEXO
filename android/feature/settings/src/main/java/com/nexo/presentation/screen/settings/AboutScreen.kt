@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nexo.domain.update.UpdateErrorKind
 import com.nexo.domain.update.UpdateUiState
-import com.nexo.feature.settings.BuildConfig
 import com.nexo.feature.settings.R
 import com.nexo.ui.components.molecules.NexoSettingsDivider
 import com.nexo.ui.components.molecules.NexoSettingsIcon
@@ -47,6 +46,8 @@ import com.nexo.ui.theme.nexoColors
 
 @Composable
 fun AboutScreen(
+    appVersion: String,
+    gitSha: String,
     onBack: () -> Unit,
     onTerms: (() -> Unit)? = null,
     onPrivacy: (() -> Unit)? = null,
@@ -94,7 +95,7 @@ fun AboutScreen(
                     color = colors.textPrimary,
                 )
                 Text(
-                    text = stringResource(R.string.settings_about_version, BuildConfig.VERSION_NAME) + "  ·  " + stringResource(R.string.settings_about_build, BuildConfig.GIT_SHA),
+                    text = stringResource(R.string.settings_about_version, appVersion) + "  ·  " + stringResource(R.string.settings_about_build, gitSha),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
@@ -244,7 +245,7 @@ internal fun AboutRow(
 @Composable
 private fun AboutScreenDarkPreview() {
     NexoTheme(darkTheme = true) {
-        AboutScreen(onBack = {})
+        AboutScreen(appVersion = "1.2.3", gitSha = "abc123def456", onBack = {})
     }
 }
 
@@ -252,6 +253,6 @@ private fun AboutScreenDarkPreview() {
 @Composable
 private fun AboutScreenLightPreview() {
     NexoTheme(darkTheme = false) {
-        AboutScreen(onBack = {})
+        AboutScreen(appVersion = "1.2.3", gitSha = "abc123def456", onBack = {})
     }
 }

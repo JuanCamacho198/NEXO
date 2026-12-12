@@ -446,6 +446,8 @@ private fun SettingsScreenContent(
                 if (vm != null) {
                     val updateState by vm.uiState.collectAsStateWithLifecycle()
                     AboutScreen(
+                        appVersion = BuildConfig.VERSION_NAME,
+                        gitSha = BuildConfig.GIT_SHA,
                         onBack = { nestedNavController.popBackStack() },
                         onTerms = { nestedNavController.navigate(NexoDestination.SettingsTerms.route) },
                         onPrivacy = { nestedNavController.navigate(NexoDestination.SettingsPrivacy.route) },
@@ -457,6 +459,8 @@ private fun SettingsScreenContent(
                     )
                 } else {
                     AboutScreen(
+                        appVersion = BuildConfig.VERSION_NAME,
+                        gitSha = BuildConfig.GIT_SHA,
                         onBack = { nestedNavController.popBackStack() },
                         onTerms = { nestedNavController.navigate(NexoDestination.SettingsTerms.route) },
                         onPrivacy = { nestedNavController.navigate(NexoDestination.SettingsPrivacy.route) },

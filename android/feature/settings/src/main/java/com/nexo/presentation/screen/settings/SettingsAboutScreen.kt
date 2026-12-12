@@ -6,9 +6,11 @@ import com.nexo.ui.theme.NexoTheme
 
 @Composable
 fun SettingsAboutScreen(
+    appVersion: String,
+    gitSha: String,
     onBack: () -> Unit,
 ) {
-    AboutScreen(onBack = onBack)
+    AboutScreen(appVersion = appVersion, gitSha = gitSha, onBack = onBack)
 }
 
 // ─── Previews ─────────────────────────────────────────────────────────
@@ -17,7 +19,7 @@ fun SettingsAboutScreen(
 @Composable
 private fun SettingsAboutScreenDarkPreview() {
     NexoTheme(darkTheme = true) {
-        SettingsAboutScreen(onBack = {})
+        SettingsAboutScreen(appVersion = "1.2.3", gitSha = "abc123def456", onBack = {})
     }
 }
 
@@ -25,6 +27,6 @@ private fun SettingsAboutScreenDarkPreview() {
 @Composable
 private fun SettingsAboutScreenLightPreview() {
     NexoTheme(darkTheme = false) {
-        SettingsAboutScreen(onBack = {})
+        SettingsAboutScreen(appVersion = "1.2.3", gitSha = "abc123def456", onBack = {})
     }
 }
