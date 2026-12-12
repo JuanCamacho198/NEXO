@@ -1652,6 +1652,7 @@ export const messagesEn = {
   'settings.tours.description': 'The short guides that explain each screen the first time.',
   'settings.tours.reset': 'Show tours again',
   'settings.tours.resetDone': 'Tours will show again the next time you reach each screen.',
+  'splash.preparingLibrary': 'Getting your library ready…',
 } as const;
 
 export type MessageKey = keyof typeof messagesEn;

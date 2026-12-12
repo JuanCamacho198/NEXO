@@ -29,9 +29,11 @@ import {
   getLiveSession,
 } from '$lib/services/supabase';
 import type { Session } from '@supabase/supabase-js';
+import { createStartupTimer } from '$lib/shared/stores/startupTimer';
 import {
   signInAnonymously,
   restoreSession,
+  readStoredSession,
   signOut,
   isAnonymousSession,
 } from '$lib/shared/services';
@@ -49,6 +51,8 @@ import {
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 type MaybeCommandError = Error & { commandError?: CommandErrorDto };
+
+const AUTH_RESTORE_BUDGET_MS = 1500;
 
 export class AppState {
   navigation = navigationState;
@@ -211,6 +215,8 @@ export class AppState {
     this.library.readerError = null;
     this.bulkImport.isImporting = false;
     this.bulkImport.importProgress = null;
+    const startupTimer = createStartupTimer();
+    let needsAnonymousSignIn = false;
     let initialRoute: AppRoute = 'welcome';
     let restoredSupabaseSession = false;
     // The active-user slot is decided by the auth flow but written AFTER it.
@@ -219,7 +225,7 @@ export class AppState {
     // abort session restore. `undefined` means "the auth flow did not decide".
     let activeUserToSync: string | null | undefined = undefined;
     try {
-      const supabaseSession = await restoreSession();
+      const supabaseSession = await this.restoreSessionBounded();
       if (supabaseSession) {
         // DA-3: an anonymous session is restored only as an RLS auth context.
         // It still gets the live-session cache and the authenticated sync
@@ -242,7 +248,7 @@ export class AppState {
             initialRoute = 'home';
           }
         } else {
-          await signInAnonymously();
+          needsAnonymousSignIn = true;
         }
       }
     } catch (error) {
@@ -251,12 +257,9 @@ export class AppState {
         { error: error instanceof Error ? error.message : String(error) },
         'app_shell',
       );
-      if (getLiveSession() === null && authState.userId === null) {
-        try {
-          await signInAnonymously();
-        } catch {}
-      }
+      if (getLiveSession() === null && authState.userId === null) needsAnonymousSignIn = true;
     }
+    startupTimer.mark('session');
     // Best-effort and deliberately outside the auth `try`: the slot is a
     // query-scoping hint, so a backend write failure must degrade to a stale
     // slot, never to "session restore did not happen".
@@ -282,6 +285,7 @@ export class AppState {
     try {
       await isDriveAuthorized();
     } catch {}
+    startupTimer.mark('drive');
     this.navigation.route = initialRoute;
     SyncService.setupOutboxProcessor();
     if (authState.userId && !restoredSupabaseSession) SyncService.syncBookCatalog();
@@ -344,6 +348,15 @@ export class AppState {
         } else clearLiveSession();
       }
     });
+    if (needsAnonymousSignIn) {
+      void signInAnonymously().catch((error: unknown) => {
+        logger.error(
+          'Anonymous sign-in during init failed:',
+          { error: error instanceof Error ? error.message : String(error) },
+          'app_shell',
+        );
+      });
+    }
     try {
       const [nextLocale] = await Promise.all([
         i18n.initializeLocale(),
@@ -376,8 +389,37 @@ export class AppState {
         const uid = authState.userId;
         if (uid) void this.statsDomain.loadTodayMinutes(uid);
       } catch {}
+      startupTimer.mark('library');
       this.isInitialized = true;
+      logger.info(startupTimer.summary(), undefined, 'app_shell');
     }
+  }
+
+  private async restoreSessionBounded(): Promise<Session | null> {
+    const pending = restoreSession();
+    const timedOut = Symbol('timeout');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<typeof timedOut>((resolve) => {
+      timer = setTimeout(() => resolve(timedOut), AUTH_RESTORE_BUDGET_MS);
+    });
+    try {
+      const first = await Promise.race([pending, deadline]);
+      if (first !== timedOut) return first;
+    } finally {
+      clearTimeout(timer);
+    }
+    const stored = await readStoredSession();
+    if (!stored) return pending;
+    void pending
+      .then((refreshed) => {
+        if (refreshed === null) {
+          clearLiveSession();
+          authState.clearSupabaseSession();
+          this.navigateToWelcome();
+        }
+      })
+      .catch(() => {});
+    return stored;
   }
 
   signOutAndReturnToWelcome = async (): Promise<void> => {

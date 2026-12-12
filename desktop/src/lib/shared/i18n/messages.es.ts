@@ -1673,4 +1673,5 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.tours.reset': 'Ver recorridos de nuevo',
   'settings.tours.resetDone':
     'Los recorridos volverán a salir la próxima vez que llegues a cada pantalla.',
+  'splash.preparingLibrary': 'Preparando tu biblioteca…',
 };
