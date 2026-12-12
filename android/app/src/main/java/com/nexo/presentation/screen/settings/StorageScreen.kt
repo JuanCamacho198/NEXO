@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +46,8 @@ import com.nexo.domain.model.CacheUsage
 import com.nexo.feature.settings.R
 import com.nexo.presentation.screen.library.RemoveBookDialog
 import com.nexo.presentation.viewmodel.StorageUiState
+import com.nexo.ui.components.atoms.DelayedSkeleton
+import com.nexo.ui.components.atoms.NexoSkeletonBox
 import com.nexo.ui.components.molecules.NexoSettingsDivider
 import com.nexo.ui.components.molecules.NexoSettingsIcon
 import com.nexo.ui.components.molecules.NexoSettingsNavRow
@@ -143,16 +146,23 @@ private fun StorageScreenContent(
                         .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text =
-                        stringResource(
-                            R.string.storage_header_total_used,
-                            formatFileSize(context, uiState.totalBytes),
-                        ),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = colors.textPrimary,
-                )
+                if (uiState.isLoading) {
+                    DelayedSkeleton(
+                        placeholderHeight = StorageTotalSkeletonHeight,
+                        loadingDescription = stringResource(com.nexo.R.string.skeleton_loading_description),
+                    ) { NexoSkeletonBox(modifier = Modifier.width(160.dp).height(StorageTotalSkeletonHeight)) }
+                } else {
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.storage_header_total_used,
+                                formatFileSize(context, uiState.totalBytes),
+                            ),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = colors.textPrimary,
+                    )
+                }
                 StorageBar(segments = segments)
                 Text(
                     text = stringResource(R.string.storage_header_subtitle),
@@ -198,24 +208,10 @@ private fun StorageScreenContent(
             // ── Books breakdown (per-book delete is a separate action) ───
             when {
                 uiState.isLoading -> {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Text(
-                            text = stringResource(R.string.storage_loading),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary,
-                        )
-                    }
+                    DelayedSkeleton(
+                        placeholderHeight = StorageBooksSkeletonHeight,
+                        loadingDescription = stringResource(com.nexo.R.string.skeleton_loading_description),
+                    ) { NexoSkeletonBox(modifier = Modifier.fillMaxWidth().height(StorageBooksSkeletonHeight), radius = 18.dp) }
                 }
                 uiState.books.isEmpty() -> {
                     NexoSettingsSection(title = stringResource(R.string.storage_books_section)) {
@@ -252,6 +248,9 @@ private fun StorageScreenContent(
         }
     }
 }
+
+private val StorageBooksSkeletonHeight = 160.dp
+private val StorageTotalSkeletonHeight = 28.dp
 
 private data class StorageSegment(
     val label: String,

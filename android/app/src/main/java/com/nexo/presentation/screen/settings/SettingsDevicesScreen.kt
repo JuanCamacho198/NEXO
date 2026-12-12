@@ -9,13 +9,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,8 +38,10 @@ import androidx.compose.ui.unit.dp
 import com.nexo.domain.model.Device
 import com.nexo.feature.settings.R
 import com.nexo.presentation.viewmodel.SettingsDevicesUiState
+import com.nexo.ui.components.atoms.DelayedSkeleton
 import com.nexo.ui.components.atoms.NexoDialog
 import com.nexo.ui.components.atoms.NexoDialogVariant
+import com.nexo.ui.components.atoms.NexoSkeletonBox
 import com.nexo.ui.components.molecules.NexoSettingsDivider
 import com.nexo.ui.components.molecules.NexoSettingsSection
 import com.nexo.ui.components.molecules.NexoSettingsSubPage
@@ -62,9 +64,10 @@ fun SettingsDevicesScreen(
     ) {
         when {
             uiState.isLoading -> {
-                Box(modifier = Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                DelayedSkeleton(
+                    placeholderHeight = DevicesSkeletonHeight,
+                    loadingDescription = stringResource(com.nexo.R.string.skeleton_loading_description),
+                ) { DevicesSkeleton() }
             }
             uiState.errorMessage != null -> {
                 Text(
@@ -99,6 +102,16 @@ fun SettingsDevicesScreen(
                 }
             }
         }
+    }
+}
+
+private val DevicesSkeletonHeight = 96.dp + 24.dp + 128.dp
+
+@Composable
+private fun DevicesSkeleton() {
+    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        NexoSkeletonBox(modifier = Modifier.fillMaxWidth().height(96.dp), radius = 18.dp)
+        NexoSkeletonBox(modifier = Modifier.fillMaxWidth().height(128.dp), radius = 18.dp)
     }
 }
 

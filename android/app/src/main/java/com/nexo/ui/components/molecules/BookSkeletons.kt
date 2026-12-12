@@ -86,6 +86,12 @@ private fun ContinueReadingCardSkeleton() {
     }
 }
 
+/** Height of the default [BookListSkeleton]: five 104dp rows with 12dp gaps. */
+val BookListSkeletonHeight = 104.dp * 5 + 12.dp * 4
+
+/** Height of the default [BookGridSkeleton]: three 276dp card rows with 16dp gaps. */
+val BookGridSkeletonHeight = 276.dp * 3 + 16.dp * 2
+
 /**
  * Library list-view placeholder: [rows] stacked rows mirroring [BookListCard]
  * (60x80 cover + title/author lines).

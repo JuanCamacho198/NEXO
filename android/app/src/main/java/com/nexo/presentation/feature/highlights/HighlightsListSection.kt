@@ -1,6 +1,8 @@
 package com.nexo.presentation.feature.highlights
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,10 +18,26 @@ import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.Highlight
 import com.nexo.presentation.feature.highlights.components.NexoHighlightCard
+import com.nexo.ui.components.atoms.DelayedSkeleton
 import com.nexo.ui.components.atoms.NexoEmptyState
+import com.nexo.ui.components.atoms.NexoSkeletonBox
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.motion.rememberEntranceProgress
 import com.nexo.ui.motion.staggeredEnter
+
+internal enum class HighlightsListBody { LOADING, EMPTY, LIST }
+
+internal fun highlightsListBody(
+    isLoading: Boolean,
+    isFilteredEmpty: Boolean,
+): HighlightsListBody =
+    when {
+        isFilteredEmpty && isLoading -> HighlightsListBody.LOADING
+        isFilteredEmpty -> HighlightsListBody.EMPTY
+        else -> HighlightsListBody.LIST
+    }
+
+private val HighlightsEmptyHeight = 240.dp
 
 @Composable
 fun HighlightsListSection(
@@ -38,13 +56,24 @@ fun HighlightsListSection(
         }
 
     val entrance = rememberEntranceProgress(start = uiState.filteredHighlights.isNotEmpty())
-    if (uiState.filteredHighlights.isEmpty()) {
+    val body = highlightsListBody(uiState.isLoading, uiState.filteredHighlights.isEmpty())
+    if (body == HighlightsListBody.LOADING) {
+        DelayedSkeleton(
+            placeholderHeight = HighlightsEmptyHeight,
+            loadingDescription = stringResource(R.string.skeleton_loading_description),
+            modifier = Modifier.padding(horizontal = HighlightsHorizontalInset),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(2) { NexoSkeletonBox(modifier = Modifier.fillMaxWidth().height((HighlightsEmptyHeight - 12.dp) / 2), radius = 16.dp) }
+            }
+        }
+    } else if (body == HighlightsListBody.EMPTY) {
         Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = HighlightsHorizontalInset)
-                    .height(240.dp),
+                    .height(HighlightsEmptyHeight),
             contentAlignment = Alignment.Center,
         ) {
             NexoEmptyState(

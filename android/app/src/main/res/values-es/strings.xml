@@ -173,6 +173,7 @@
     <string name="dictionary_title">Diccionario</string>
     <string name="dictionary_word_count">%1$d palabras</string>
     <!-- U5: legal empty state + universal sources -->
+    <string name="skeleton_loading_description">Cargando…</string>
     <string name="discover_loading">Cargando…</string>
     <!-- S2: títulos de los estantes por tema de Gutendex (términos medidos en vivo) -->
     <!-- discover-screen U1: shell, states, connectivity -->

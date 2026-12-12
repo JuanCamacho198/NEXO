@@ -36,11 +36,14 @@ import com.nexo.presentation.viewmodel.CollectionsViewModel
 import com.nexo.presentation.viewmodel.DownloadState
 import com.nexo.presentation.viewmodel.LibraryUiState
 import com.nexo.presentation.viewmodel.LibraryViewModel
+import com.nexo.ui.components.atoms.DelayedSkeleton
 import com.nexo.ui.components.atoms.NexoDialog
 import com.nexo.ui.components.atoms.NexoDownloadOverlay
 import com.nexo.ui.components.molecules.AddToCollectionSheet
 import com.nexo.ui.components.molecules.BookGridSkeleton
+import com.nexo.ui.components.molecules.BookGridSkeletonHeight
 import com.nexo.ui.components.molecules.BookListSkeleton
+import com.nexo.ui.components.molecules.BookListSkeletonHeight
 import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.icons.NexoIcons
 
@@ -181,7 +184,12 @@ fun LibraryScreenContent(
     val shelfEmptyContent: (@Composable () -> Unit)? =
         when (libraryEmptyRenderState(uiState.isLoading, searchedBooks.isEmpty())) {
             LibraryEmptyRenderState.SKELETON -> {
-                { if (uiState.isGridView) BookGridSkeleton() else BookListSkeleton() }
+                {
+                    DelayedSkeleton(
+                        placeholderHeight = if (uiState.isGridView) BookGridSkeletonHeight else BookListSkeletonHeight,
+                        loadingDescription = stringResource(R.string.skeleton_loading_description),
+                    ) { if (uiState.isGridView) BookGridSkeleton() else BookListSkeleton() }
+                }
             }
             LibraryEmptyRenderState.EMPTY -> {
                 { EmptyShelfPlaceholder(isImporting = uiState.isImporting, onImportClick = onImportBook) }

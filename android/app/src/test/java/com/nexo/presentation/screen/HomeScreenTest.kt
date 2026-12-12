@@ -3,12 +3,12 @@ package com.nexo.presentation.screen
 import com.nexo.domain.model.Book
 import com.nexo.presentation.feature.home.HomeBody
 import com.nexo.presentation.feature.home.HomeSectionRenderState
-import com.nexo.presentation.feature.home.SKELETON_DELAY_MILLIS
 import com.nexo.presentation.feature.home.homeBody
 import com.nexo.presentation.feature.home.homeSectionRenderState
-import com.nexo.presentation.feature.home.skeletonVisibility
 import com.nexo.presentation.viewmodel.HomeUiState
 import com.nexo.testutil.MainDispatcherRule
+import com.nexo.ui.components.atoms.SKELETON_DELAY_MILLIS
+import com.nexo.ui.components.atoms.skeletonVisibility
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
