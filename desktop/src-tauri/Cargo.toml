@@ -46,6 +46,14 @@ unicode-normalization = "0.1"
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 
+# Dev builds: line tables only keeps file:line in backtraces for our crate while shrinking artifacts and link time.
+[profile.dev]
+debug = "line-tables-only"
+
+# No debuginfo for dependencies: they are rarely stepped into and dominate artifact size.
+[profile.dev.package."*"]
+debug = false
+
 # Release tuning: smaller binary and faster startup at the cost of build time.
 # The shipped artifact is the only thing these settings affect — `cargo test`
 # and `cargo build` keep the default dev profile.
