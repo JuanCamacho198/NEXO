@@ -530,7 +530,7 @@ fun TextLayoutGroup(
 // ── Building blocks ────────────────────────────────────────────────
 
 @Composable
-private fun SegmentedRow(
+internal fun SegmentedRow(
     modifier: Modifier = Modifier,
     height: Dp = ControlHeight,
     containerColor: Color = ReaderSheetColors.SurfaceRaised,
@@ -551,12 +551,13 @@ private fun SegmentedRow(
 }
 
 @Composable
-private fun RowScope.TextSegment(
+internal fun RowScope.TextSegment(
     selected: Boolean,
     label: String,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
-    Segment(selected = selected, onClick = onClick) { tint ->
+    Segment(selected = selected, onClick = onClick, enabled = enabled) { tint ->
         Text(text = label, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1)
     }
 }
@@ -566,6 +567,7 @@ private fun RowScope.Segment(
     selected: Boolean,
     onClick: () -> Unit,
     contentDescription: String? = null,
+    enabled: Boolean = true,
     content: @Composable (Color) -> Unit,
 ) {
     val background by animateColorAsState(
@@ -583,7 +585,7 @@ private fun RowScope.Segment(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(11.dp))
                 .background(background)
-                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
                 .then(
                     if (contentDescription != null) {
                         Modifier.semantics { this.contentDescription = contentDescription }

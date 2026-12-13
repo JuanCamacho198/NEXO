@@ -30,6 +30,7 @@ import com.nexo.domain.model.ReaderSettings
 import com.nexo.presentation.screen.readium.FragmentHostView
 import com.nexo.presentation.screen.readium.rememberDictionaryMarksBridge
 import com.nexo.presentation.screen.readium.rememberFragmentHost
+import com.nexo.presentation.screen.readium.rememberPageTurner
 import com.nexo.presentation.screen.readium.rememberSelectionBridge
 import com.nexo.presentation.screen.readium.rememberTapZonesBridge
 import com.nexo.presentation.screen.readium.toEpubPreferences
@@ -127,9 +128,11 @@ fun ReadiumReaderContent(
     // Registered after the selection bridge so the DecorableNavigator
     // listener keeps first claim on taps. See ReadiumTapZones.
     val currentOnToggleChrome by rememberUpdatedState(onToggleChrome)
+    val pageTurner = rememberPageTurner(hostState.navigatorFragment.value, readerSettings)
     rememberTapZonesBridge(
         navigatorFragment = hostState.navigatorFragment.value,
         onToggleChrome = { currentOnToggleChrome?.invoke() },
+        turnPage = pageTurner?.let { it::turn },
     )
 
     // ── Settings sync (readerSettings → EpubPreferences) ──────────

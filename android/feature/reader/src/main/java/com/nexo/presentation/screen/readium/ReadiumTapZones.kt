@@ -51,13 +51,16 @@ internal fun isCenterTap(
  *
  * @param navigatorFragment current Readium fragment (nullable while loading)
  * @param onToggleChrome invoked when a central tap should show/hide the chrome
+ * @param turnPage turns one page (`true` = forward); null keeps Readium's own turn
  */
 @Composable
 fun rememberTapZonesBridge(
     navigatorFragment: EpubNavigatorFragment?,
     onToggleChrome: () -> Unit,
+    turnPage: ((forward: Boolean) -> Boolean)? = null,
 ) {
     val currentOnToggleChrome by rememberUpdatedState(onToggleChrome)
+    val currentTurnPage by rememberUpdatedState(turnPage)
 
     DisposableEffect(navigatorFragment) {
         val overflowable = navigatorFragment as? OverflowableNavigator
@@ -66,9 +69,14 @@ fun rememberTapZonesBridge(
             return@DisposableEffect onDispose {}
         }
 
+        val turning =
+            TurnRoutingNavigator(overflowable) { forward ->
+                currentTurnPage?.invoke(forward)
+                    ?: if (forward) overflowable.goForward(false) else overflowable.goBackward(false)
+            }
         val edgeAdapter =
             DirectionalNavigationAdapter(
-                overflowable,
+                turning,
                 horizontalEdgeThresholdPercent = TAP_EDGE_PERCENT,
             )
 

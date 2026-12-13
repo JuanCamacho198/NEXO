@@ -121,6 +121,16 @@ data class LayoutPreferences(
 }
 
 /**
+ * How a page turn is shown in paginated mode. [NONE] is the engine's own
+ * instant turn, which is what taps did before this option existed.
+ */
+enum class PageTurnAnimation {
+    NONE,
+    SLIDE,
+    FADE,
+}
+
+/**
  * User-customizable reading settings.
  *
  * New fields added during the Reader Pencil Redesign:
@@ -144,6 +154,7 @@ data class ReaderSettings(
     /** Custom highlight colour presets (5 hex values). `null` means use enum defaults. */
     val customHighlightColors: List<String>? = null,
     val pdf: PdfViewSettings = PdfViewSettings(),
+    val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.NONE,
 ) {
     companion object {
         const val PREFS_KEY = "reader_settings"

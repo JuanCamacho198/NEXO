@@ -50,6 +50,7 @@ import com.nexo.ui.components.molecules.reader.settings.sections.PdfBrightnessSl
 import com.nexo.ui.components.molecules.reader.settings.sections.PdfReadingModeChoices
 import com.nexo.ui.components.molecules.reader.settings.sections.PdfZoomControls
 import com.nexo.ui.components.molecules.reader.settings.sections.ReadingModeChoices
+import com.nexo.ui.components.molecules.reader.settings.sections.ReadingOptionsSection
 import com.nexo.ui.components.molecules.reader.settings.sections.TextLayoutGroup
 import com.nexo.ui.components.molecules.reader.settings.sections.TextSizeStepper
 import com.nexo.ui.components.molecules.reader.settings.sections.ThemeSwatches
@@ -198,6 +199,9 @@ fun SplitSettingsSheet(
 
                     SectionGap()
                     TextLayoutGroup(settings, onSettingsChanged)
+
+                    SectionGap()
+                    ReadingOptionsSection(settings, onSettingsChanged)
                 }
 
                 Spacer(Modifier.height(12.dp))
