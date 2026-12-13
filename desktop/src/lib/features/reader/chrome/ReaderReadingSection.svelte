@@ -2,6 +2,7 @@
   import type { MessageKey } from '$lib/shared/i18n';
   import type { ReaderPageTurnAnimation, ReaderSettings } from '$lib/shared/types';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
+  import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
 
   type Props = {
     readerSettings: ReaderSettings;
@@ -28,6 +29,11 @@
   <h3 class="text-xs font-semibold tracking-[0.08em] text-(--color-brand-text) uppercase">
     {t('reader.section_reading')}
   </h3>
+  {#if pagesOnly}
+    <p class="-mt-2 mb-0 text-xs text-(--color-text-muted)" data-testid="reading-pages-only-hint">
+      {t('reader.pages_mode_only')}
+    </p>
+  {/if}
   <div class="flex flex-col gap-1">
     <div class="flex items-center justify-between gap-3">
       <span class="text-sm text-(--color-text-muted)">{t('reader.page_turn_animation')}</span>
@@ -45,10 +51,23 @@
         />
       </div>
     </div>
-    {#if pagesOnly}
-      <p class="m-0 text-xs text-(--color-text-muted)" data-testid="page-turn-animation-hint">
-        {t('reader.pages_mode_only')}
-      </p>
-    {/if}
+  </div>
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center justify-between">
+      <span class="text-sm text-(--color-text-muted)">{t('reader.page_turn_sound')}</span>
+      <button
+        type="button"
+        class="flex shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-reader-chrome) disabled:cursor-not-allowed disabled:opacity-50"
+        role="switch"
+        aria-checked={readerSettings.pageTurnSound}
+        aria-label={t('reader.page_turn_sound')}
+        disabled={pagesOnly}
+        data-testid="page-turn-sound-switch"
+        onclick={() =>
+          onSettingsChange({ ...readerSettings, pageTurnSound: !readerSettings.pageTurnSound })}
+      >
+        <SwitchTrack checked={readerSettings.pageTurnSound} />
+      </button>
+    </div>
   </div>
 </div>

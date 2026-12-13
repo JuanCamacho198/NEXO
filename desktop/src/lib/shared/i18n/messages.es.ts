@@ -1484,6 +1484,9 @@ export const messagesEs: Record<MessageKey, string> = {
   'reader.page_turn_animation_slide': 'Deslizar',
   'reader.page_turn_animation_fade': 'Desvanecer',
   'reader.pages_mode_only': 'Solo en modo páginas',
+  'reader.page_turn_sound': 'Sonido al pasar página',
+  'settings.about.sounds':
+    'Sonidos al pasar página: «RPG Audio» de Kenney (kenney.nl), publicados bajo Creative Commons Zero (CC0 1.0), dominio público.',
   'reader.bookmark': 'Marcador',
   'reader.bookmarks_count': '{{count}} marcadores',
   'reader.bookmarksTitle': 'Marcadores',

@@ -57,3 +57,22 @@ describe('page-turn animation preference', () => {
     expect((await getReaderSettings()).pageTurnAnimation).toBe('none');
   });
 });
+
+describe('page-turn sound preference', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it('is off by default, including on a database written before the key existed', async () => {
+    expect(getDefaultReaderSettings().pageTurnSound).toBe(false);
+    invokeMock.mockResolvedValueOnce([]);
+    expect((await getReaderSettings()).pageTurnSound).toBe(false);
+  });
+
+  it('round-trips through the per-device settings store', async () => {
+    invokeMock.mockResolvedValue(undefined);
+    const saved = await upsertReaderSettings({ pageTurnSound: true });
+    expect(saved.pageTurnSound).toBe(true);
+    expect(savedValue('reader.pageTurnSound')).toBe('true');
+  });
+});

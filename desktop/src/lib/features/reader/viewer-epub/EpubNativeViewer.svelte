@@ -46,6 +46,7 @@
     type PageTurnMotion,
     type TurnPosition,
   } from '$lib/features/reader/viewer-epub/epubPageTurnFeedback';
+  import { createPageTurnSound } from '$lib/features/reader/viewer-epub/epubPageTurnSound';
 
   /**
    * How long a turn is queued for while a chapter's layout settles and any
@@ -153,6 +154,7 @@
       verticalScrolling: false,
       paginated: false,
       pageTurnAnimation: 'none',
+      pageTurnSound: false,
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -614,6 +616,7 @@
   void renderChapter;
 
   let turnAnimation: Animation | null = null;
+  const pageTurnSound = createPageTurnSound();
   const turnFeedback = createPageTurnFeedback({
     isPaginated: () => paginated,
     getAnimation: () => readerSettings.pageTurnAnimation,
@@ -627,6 +630,8 @@
       turnAnimation?.cancel();
       turnAnimation = el.animate(motion.keyframes, motion.options);
     },
+    isSoundOn: () => readerSettings.pageTurnSound,
+    playSound: () => pageTurnSound.play(),
   });
 
   function turnPosition(): TurnPosition {

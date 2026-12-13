@@ -1,5 +1,5 @@
 /**
- * What a reader sees when a page turns in paginated mode.
+ * What a reader sees and hears when a page turns in paginated mode.
  *
  * The turn itself stays an instant `scrollLeft` assignment (see `applyPage` in
  * `useEpubPagination`): position tracking and the CFI bridge only ever see the
@@ -13,6 +13,7 @@
  * last page of the book) is filtered by `turnMoved`.
  */
 import type { ReaderPageTurnAnimation } from '$lib/shared/types';
+import { shouldPlayPageTurnSound } from './epubPageTurnSound';
 
 export const PAGE_TURN_SLIDE_MS = 250;
 export const PAGE_TURN_FADE_MS = 180;
@@ -75,6 +76,8 @@ export type PageTurnFeedbackDeps = {
   getAnimation: () => ReaderPageTurnAnimation;
   prefersReducedMotion: () => boolean;
   animate: (motion: PageTurnMotion) => void;
+  isSoundOn: () => boolean;
+  playSound: () => void;
 };
 
 export function createPageTurnFeedback(deps: PageTurnFeedbackDeps): {
@@ -99,6 +102,9 @@ export function createPageTurnFeedback(deps: PageTurnFeedbackDeps): {
 
   function afterTurn(delta: PageTurnDelta, before: TurnPosition, after: TurnPosition): void {
     if (!turnMoved(before, after)) return;
+    if (shouldPlayPageTurnSound({ paginated: deps.isPaginated(), enabled: deps.isSoundOn() })) {
+      deps.playSound();
+    }
     const motion = motionFor(delta);
     if (!motion) return;
     if (after.document !== before.document) {

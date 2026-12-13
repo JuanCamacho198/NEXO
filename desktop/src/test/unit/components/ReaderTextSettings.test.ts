@@ -56,6 +56,7 @@ function makeSettings(overrides: Partial<ReaderSettings> = {}): ReaderSettings {
     verticalScrolling: false,
     paginated: false,
     pageTurnAnimation: 'none',
+    pageTurnSound: false,
     margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
     showHeader: true,
     showFooter: true,
@@ -157,6 +158,7 @@ describe('ReaderTextSettings (U3) — spacing reads at a glance', () => {
         verticalScrolling: false,
         paginated: false,
         pageTurnAnimation: 'none',
+        pageTurnSound: false,
         margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
         showHeader: true,
         showFooter: true,
@@ -230,6 +232,7 @@ describe('ReaderTextSettings (U4) — selects and switches', () => {
         verticalScrolling: false,
         paginated: false,
         pageTurnAnimation: 'none',
+        pageTurnSound: false,
         margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
         showHeader: true,
         showFooter: true,
@@ -307,6 +310,7 @@ describe('ReaderTextSettings (U5) — font preview and book exit', () => {
         verticalScrolling: false,
         paginated: false,
         pageTurnAnimation: 'none',
+        pageTurnSound: false,
         margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
         showHeader: true,
         showFooter: true,
@@ -366,6 +370,7 @@ describe('ReaderTextSettings (U6) — guarded reset', () => {
         verticalScrolling: false,
         paginated: false,
         pageTurnAnimation: 'none',
+        pageTurnSound: false,
         margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
         showHeader: true,
         showFooter: true,
@@ -420,6 +425,7 @@ describe('ReaderTextSettings — whole-book page field switch', () => {
         verticalScrolling: false,
         paginated: false,
         pageTurnAnimation: 'none',
+        pageTurnSound: false,
         margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
         showHeader: true,
         showFooter: true,
@@ -459,7 +465,7 @@ describe('ReaderTextSettings — Reading section', () => {
   it('picks a page-turn animation in pages mode', async () => {
     const props = { ...makeProps('epub'), readerSettings: makeSettings({ paginated: true }) };
     const { container } = render(ReaderTextSettings, props);
-    expect(screen.queryByTestId('page-turn-animation-hint')).toBeNull();
+    expect(screen.queryByTestId('reading-pages-only-hint')).toBeNull();
     await chooseOption(container, 'page-turn-animation-select', 'reader.page_turn_animation_slide');
     expect(props.onSettingsChange).toHaveBeenCalledWith(
       expect.objectContaining({ pageTurnAnimation: 'slide' }),
@@ -473,7 +479,34 @@ describe('ReaderTextSettings — Reading section', () => {
     };
     const { container } = render(ReaderTextSettings, props);
     expect(triggerOf(container, 'page-turn-animation-select')).toBeDisabled();
-    expect(screen.getByTestId('page-turn-animation-hint')).toHaveTextContent(
+    expect(screen.getByTestId('reading-pages-only-hint')).toHaveTextContent(
+      'reader.pages_mode_only',
+    );
+  });
+});
+
+describe('ReaderTextSettings — page-turn sound', () => {
+  it('is off by default and turns on in pages mode', async () => {
+    const props = { ...makeProps('epub'), readerSettings: makeSettings({ paginated: true }) };
+    render(ReaderTextSettings, props);
+    const sw = screen.getByTestId('page-turn-sound-switch');
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    await fireEvent.click(sw);
+    expect(props.onSettingsChange).toHaveBeenCalledWith(
+      expect.objectContaining({ pageTurnSound: true }),
+    );
+  });
+
+  it('is disabled with the pages-only hint in scroll mode, keeping its saved value', () => {
+    const props = {
+      ...makeProps('epub'),
+      readerSettings: makeSettings({ paginated: false, pageTurnSound: true }),
+    };
+    render(ReaderTextSettings, props);
+    const sw = screen.getByTestId('page-turn-sound-switch');
+    expect(sw).toBeDisabled();
+    expect(sw).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('reading-pages-only-hint')).toHaveTextContent(
       'reader.pages_mode_only',
     );
   });

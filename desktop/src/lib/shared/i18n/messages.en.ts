@@ -1008,6 +1008,9 @@ export const messagesEn = {
   'reader.page_turn_animation_slide': 'Slide',
   'reader.page_turn_animation_fade': 'Fade',
   'reader.pages_mode_only': 'Pages mode only',
+  'reader.page_turn_sound': 'Page-turn sound',
+  'settings.about.sounds':
+    'Page-turn sounds: “RPG Audio” by Kenney (kenney.nl), released under Creative Commons Zero (CC0 1.0), public domain.',
   'reader.bookmark': 'Bookmark',
   'reader.bookmarks_count': '{{count}} bookmarks',
   'reader.bookmarksTitle': 'Bookmarks',

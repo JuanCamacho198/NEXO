@@ -27,6 +27,7 @@ export const READER_HYPHENATION_SETTING_KEY = 'reader.hyphenation' as const;
 export const READER_VERTICAL_SCROLLING_SETTING_KEY = 'reader.verticalScrolling' as const;
 export const READER_PAGINATED_SETTING_KEY = 'reader.paginated' as const;
 export const READER_PAGE_TURN_ANIMATION_SETTING_KEY = 'reader.pageTurnAnimation' as const;
+export const READER_PAGE_TURN_SOUND_SETTING_KEY = 'reader.pageTurnSound' as const;
 export const READER_MARGINS_SETTING_KEY = 'reader.margins' as const; // deprecated — kept for reading legacy entries
 export const READER_MARGIN_TOP_SETTING_KEY = 'reader.margins.top' as const;
 export const READER_MARGIN_BOTTOM_SETTING_KEY = 'reader.margins.bottom' as const;
@@ -102,6 +103,8 @@ export type ReaderSettings = {
   paginated: boolean;
   /** Paginated mode only; scroll mode keeps the value but never animates. */
   pageTurnAnimation: ReaderPageTurnAnimation;
+  /** Paper sound on each turn; pages mode only, off by default. */
+  pageTurnSound: boolean;
   margins: {
     top: number; // 0.5–4 rem
     bottom: number;

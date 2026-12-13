@@ -55,16 +55,20 @@ describe('pageTurnMotion', () => {
 function setup(overrides: Partial<PageTurnFeedbackDeps> = {}): {
   feedback: ReturnType<typeof createPageTurnFeedback>;
   animate: ReturnType<typeof vi.fn>;
+  playSound: ReturnType<typeof vi.fn>;
 } {
   const animate = vi.fn();
+  const playSound = vi.fn();
   const feedback = createPageTurnFeedback({
     isPaginated: () => true,
     getAnimation: () => 'slide',
     prefersReducedMotion: () => false,
     animate,
+    isSoundOn: () => true,
+    playSound,
     ...overrides,
   });
-  return { feedback, animate };
+  return { feedback, animate, playSound };
 }
 
 describe('createPageTurnFeedback', () => {
@@ -105,5 +109,42 @@ describe('createPageTurnFeedback', () => {
     reduced.feedback.afterTurn(1, { document: 1, page: 1 }, { document: 1, page: 2 });
     expect(scroll.animate).not.toHaveBeenCalled();
     expect(reduced.animate).not.toHaveBeenCalled();
+  });
+});
+
+describe('page-turn sound trigger', () => {
+  it('plays on a real turn, inside a document or across one', () => {
+    const { feedback, playSound } = setup();
+    feedback.afterTurn(1, { document: 3, page: 2 }, { document: 3, page: 3 });
+    feedback.afterTurn(1, { document: 3, page: 3 }, { document: 4, page: 1 });
+    expect(playSound).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays silent when the press did not move the reader', () => {
+    const { feedback, playSound } = setup();
+    feedback.afterTurn(-1, { document: 0, page: 1 }, { document: 0, page: 1 });
+    expect(playSound).not.toHaveBeenCalled();
+  });
+
+  it('stays silent on a chapter load, restore or search jump', () => {
+    const { feedback, playSound } = setup();
+    feedback.onDocumentRendered(6);
+    expect(playSound).not.toHaveBeenCalled();
+  });
+
+  it('stays silent when off or in scroll mode', () => {
+    const off = setup({ isSoundOn: () => false });
+    off.feedback.afterTurn(1, { document: 1, page: 1 }, { document: 1, page: 2 });
+    const scroll = setup({ isPaginated: () => false });
+    scroll.feedback.afterTurn(1, { document: 1, page: 1 }, { document: 2, page: 1 });
+    expect(off.playSound).not.toHaveBeenCalled();
+    expect(scroll.playSound).not.toHaveBeenCalled();
+  });
+
+  it('plays even when reduced motion turns the animation off', () => {
+    const { feedback, playSound, animate } = setup({ prefersReducedMotion: () => true });
+    feedback.afterTurn(1, { document: 1, page: 1 }, { document: 1, page: 2 });
+    expect(playSound).toHaveBeenCalledTimes(1);
+    expect(animate).not.toHaveBeenCalled();
   });
 });

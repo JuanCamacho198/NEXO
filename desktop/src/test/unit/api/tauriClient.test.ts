@@ -68,6 +68,7 @@ describe('tauriClient reader settings', () => {
       verticalScrolling: false,
       paginated: false,
       pageTurnAnimation: 'none',
+      pageTurnSound: false,
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -132,6 +133,7 @@ describe('tauriClient reader settings', () => {
       verticalScrolling: false,
       paginated: false,
       pageTurnAnimation: 'none',
+      pageTurnSound: false,
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -171,6 +173,7 @@ describe('tauriClient reader settings', () => {
       verticalScrolling: false,
       paginated: false,
       pageTurnAnimation: 'none',
+      pageTurnSound: false,
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -185,7 +188,7 @@ describe('tauriClient reader settings', () => {
     ];
     expect(command).toBe('upsertSettings');
     // 22 since `reader.paginated` joined the payload (the paginated-mode flag).
-    expect(args.settings).toHaveLength(23);
+    expect(args.settings).toHaveLength(24);
     expect(args.settings.find((entry) => entry.key === 'reader.themeMode')?.valueJson).toBe(
       JSON.stringify('sepia'),
     );
