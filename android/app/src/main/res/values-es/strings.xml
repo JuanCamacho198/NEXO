@@ -686,6 +686,8 @@
     <string name="reader_page_turn_pages_only">Solo en modo páginas</string>
     <string name="reader_page_turn_sound">Sonido al pasar página</string>
     <string name="reader_page_turn_sound_hint">No suena con el teléfono en silencio o vibración.</string>
+    <string name="reader_volume_keys">Pasar página con volumen</string>
+    <string name="reader_volume_keys_hint">Bajar volumen pasa a la página siguiente; subir, a la anterior.</string>
     <string name="pdf_zoom_section">Zoom</string>
     <string name="pdf_fit_text">Ajustar al texto</string>
     <string name="pdf_fit_width">Ajustar al ancho</string>

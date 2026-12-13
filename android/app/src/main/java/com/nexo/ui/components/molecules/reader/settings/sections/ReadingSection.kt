@@ -88,6 +88,12 @@ fun ReadingOptionsSection(
                 onCheckedChange = { onSettingsChanged(settings.copy(pageTurnSound = it)) },
                 enabled = paginated,
             )
+            ReadingSwitchRow(
+                title = stringResource(R.string.reader_volume_keys),
+                hint = stringResource(R.string.reader_volume_keys_hint),
+                checked = settings.volumeKeysTurnPages,
+                onCheckedChange = { onSettingsChanged(settings.copy(volumeKeysTurnPages = it)) },
+            )
         }
     }
 }

@@ -62,6 +62,19 @@ class ReaderPreferencesReadingOptionsTest {
     }
 
     @Test
+    fun `volume keys are off by default`() {
+        assertFalse(ReaderSettings().volumeKeysTurnPages)
+        assertFalse(preferences().load().volumeKeysTurnPages)
+    }
+
+    @Test
+    fun `volume keys option round-trips`() {
+        assertTrue(preferences(mapOf("volume_keys_turn_pages" to "true")).load().volumeKeysTurnPages)
+        preferences().save(ReaderSettings(volumeKeysTurnPages = true))
+        verify { editor.putBoolean("volume_keys_turn_pages", true) }
+    }
+
+    @Test
     fun `load reads the saved page-turn animation`() {
         val loaded = preferences(mapOf("page_turn_animation" to "FADE")).load()
         assertEquals(PageTurnAnimation.FADE, loaded.pageTurnAnimation)

@@ -156,6 +156,7 @@ data class ReaderSettings(
     val pdf: PdfViewSettings = PdfViewSettings(),
     val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.NONE,
     val pageTurnSound: Boolean = false,
+    val volumeKeysTurnPages: Boolean = false,
 ) {
     companion object {
         const val PREFS_KEY = "reader_settings"

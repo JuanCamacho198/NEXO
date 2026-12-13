@@ -4,6 +4,7 @@ package com.nexo.presentation.screen
 
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import androidx.compose.foundation.background
@@ -14,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,6 +30,7 @@ import com.nexo.debug.DebugLog
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.presentation.screen.readium.FragmentHostView
+import com.nexo.presentation.screen.readium.VolumeKeyPagingEffect
 import com.nexo.presentation.screen.readium.rememberDictionaryMarksBridge
 import com.nexo.presentation.screen.readium.rememberFragmentHost
 import com.nexo.presentation.screen.readium.rememberPageTurnSound
@@ -135,10 +138,17 @@ fun ReadiumReaderContent(
         onToggleChrome = { currentOnToggleChrome?.invoke() },
         turnPage = pageTurner?.let { it::turn },
     )
+    var lastKeyTurnAt by remember { mutableLongStateOf(0L) }
+    VolumeKeyPagingEffect(
+        navigatorFragment = hostState.navigatorFragment.value,
+        settings = readerSettings,
+        pageTurner = pageTurner,
+        onKeyTurn = { lastKeyTurnAt = SystemClock.uptimeMillis() },
+    )
     rememberPageTurnSound(
         navigatorFragment = hostState.navigatorFragment.value,
         settings = readerSettings,
-        lastInputAt = { hostState.lastTouchAt.value },
+        lastInputAt = { maxOf(hostState.lastTouchAt.value, lastKeyTurnAt) },
     )
 
     // ── Settings sync (readerSettings → EpubPreferences) ──────────

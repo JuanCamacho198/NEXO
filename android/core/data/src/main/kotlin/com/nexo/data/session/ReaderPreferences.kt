@@ -147,6 +147,7 @@ class ReaderPreferences(
                     defaults.pageTurnAnimation,
                 ),
             pageTurnSound = prefs.getBoolean(KEY_PAGE_TURN_SOUND, defaults.pageTurnSound),
+            volumeKeysTurnPages = prefs.getBoolean(KEY_VOLUME_KEYS, defaults.volumeKeysTurnPages),
         )
     }
 
@@ -176,6 +177,7 @@ class ReaderPreferences(
                 .putInt(KEY_PDF_BRIGHTNESS, settings.pdf.brightnessPercent)
                 .putString(KEY_PAGE_TURN_ANIMATION, settings.pageTurnAnimation.name)
                 .putBoolean(KEY_PAGE_TURN_SOUND, settings.pageTurnSound)
+                .putBoolean(KEY_VOLUME_KEYS, settings.volumeKeysTurnPages)
 
         if (settings.customHighlightColors != null) {
             val arr = JSONArray()
@@ -218,5 +220,6 @@ class ReaderPreferences(
         private const val KEY_PDF_BRIGHTNESS = "pdf_brightness"
         private const val KEY_PAGE_TURN_ANIMATION = "page_turn_animation"
         private const val KEY_PAGE_TURN_SOUND = "page_turn_sound"
+        private const val KEY_VOLUME_KEYS = "volume_keys_turn_pages"
     }
 }
