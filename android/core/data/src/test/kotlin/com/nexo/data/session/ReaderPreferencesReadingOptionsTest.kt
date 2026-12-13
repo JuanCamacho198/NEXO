@@ -9,6 +9,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Defaults and persistence of the reader's "Reading" options. */
@@ -44,6 +46,19 @@ class ReaderPreferencesReadingOptionsTest {
     fun `defaults keep today's instant page turn`() {
         assertEquals(PageTurnAnimation.NONE, ReaderSettings().pageTurnAnimation)
         assertEquals(PageTurnAnimation.NONE, preferences().load().pageTurnAnimation)
+    }
+
+    @Test
+    fun `page-turn sound is off by default`() {
+        assertFalse(ReaderSettings().pageTurnSound)
+        assertFalse(preferences().load().pageTurnSound)
+    }
+
+    @Test
+    fun `page-turn sound round-trips`() {
+        assertTrue(preferences(mapOf("page_turn_sound" to "true")).load().pageTurnSound)
+        preferences().save(ReaderSettings(pageTurnSound = true))
+        verify { editor.putBoolean("page_turn_sound", true) }
     }
 
     @Test

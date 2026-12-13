@@ -30,6 +30,7 @@ import com.nexo.domain.model.ReaderSettings
 import com.nexo.presentation.screen.readium.FragmentHostView
 import com.nexo.presentation.screen.readium.rememberDictionaryMarksBridge
 import com.nexo.presentation.screen.readium.rememberFragmentHost
+import com.nexo.presentation.screen.readium.rememberPageTurnSound
 import com.nexo.presentation.screen.readium.rememberPageTurner
 import com.nexo.presentation.screen.readium.rememberSelectionBridge
 import com.nexo.presentation.screen.readium.rememberTapZonesBridge
@@ -133,6 +134,11 @@ fun ReadiumReaderContent(
         navigatorFragment = hostState.navigatorFragment.value,
         onToggleChrome = { currentOnToggleChrome?.invoke() },
         turnPage = pageTurner?.let { it::turn },
+    )
+    rememberPageTurnSound(
+        navigatorFragment = hostState.navigatorFragment.value,
+        settings = readerSettings,
+        lastInputAt = { hostState.lastTouchAt.value },
     )
 
     // ── Settings sync (readerSettings → EpubPreferences) ──────────

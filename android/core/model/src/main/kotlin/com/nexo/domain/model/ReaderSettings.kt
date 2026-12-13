@@ -155,6 +155,7 @@ data class ReaderSettings(
     val customHighlightColors: List<String>? = null,
     val pdf: PdfViewSettings = PdfViewSettings(),
     val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.NONE,
+    val pageTurnSound: Boolean = false,
 ) {
     companion object {
         const val PREFS_KEY = "reader_settings"

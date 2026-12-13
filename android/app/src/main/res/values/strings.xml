@@ -684,6 +684,8 @@
     <string name="reader_page_turn_slide">Slide</string>
     <string name="reader_page_turn_fade">Fade</string>
     <string name="reader_page_turn_pages_only">Pages mode only</string>
+    <string name="reader_page_turn_sound">Page-turn sound</string>
+    <string name="reader_page_turn_sound_hint">Quiet when your phone is on silent or vibrate.</string>
     <string name="pdf_zoom_section">Zoom</string>
     <string name="pdf_fit_text">Fit to text</string>
     <string name="pdf_fit_width">Fit to width</string>

@@ -684,6 +684,8 @@
     <string name="reader_page_turn_slide">Deslizar</string>
     <string name="reader_page_turn_fade">Desvanecer</string>
     <string name="reader_page_turn_pages_only">Solo en modo páginas</string>
+    <string name="reader_page_turn_sound">Sonido al pasar página</string>
+    <string name="reader_page_turn_sound_hint">No suena con el teléfono en silencio o vibración.</string>
     <string name="pdf_zoom_section">Zoom</string>
     <string name="pdf_fit_text">Ajustar al texto</string>
     <string name="pdf_fit_width">Ajustar al ancho</string>
