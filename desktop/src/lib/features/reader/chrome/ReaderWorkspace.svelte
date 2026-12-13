@@ -4,6 +4,8 @@
   import PdfViewer from '../viewer-pdf/PdfViewer.svelte';
   import EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
   import SearchPanel from '../panels/SearchPanel.svelte';
+  import { createEpubLiveSearch } from '../viewer-epub/search/useEpubLiveSearch.svelte';
+  import type { BookSearchHit } from '../viewer-epub/search/epubBookSearch';
   import SelectionToolbar from '../highlight/SelectionToolbar.svelte';
   import ReaderTextSettings from './ReaderTextSettings.svelte';
   import ReaderTocPanel from './ReaderTocPanel.svelte';
@@ -389,6 +391,25 @@
   });
 
   let searchPanelOpen = $state(false);
+  // EPUB search runs here, over the chapters, not through the text index the
+  // PDF flow fills: nothing ever indexes an EPUB's text.
+  const epubSearch = createEpubLiveSearch({
+    getSource: () => epubRef?.getSearchSource?.() ?? null,
+    onActivate: (hit: BookSearchHit) => {
+      const cfi = hit.cfi ?? `epubcfi(/6/${hit.spineIndex + 1}!)`;
+      jumpTarget = null;
+      void tick().then(() => (jumpTarget = cfi));
+    },
+  });
+  const epubSearchHighlight = $derived(
+    searchPanelOpen && viewer.kind === 'epub' && epubSearch.results.length > 0
+      ? { query: epubSearch.searchedQuery, active: epubSearch.activeHit }
+      : null,
+  );
+  $effect(() => {
+    void activeReadingBook?.id;
+    untrack(() => epubSearch.reset());
+  });
   let showTextSettings = $state(false);
   let workspaceRoot: HTMLElement | null = $state(null);
   let panelOpen = $derived(
@@ -1030,6 +1051,7 @@
   }
   function toggleSearch(): void {
     searchPanelOpen = !searchPanelOpen;
+    if (!searchPanelOpen) epubSearch.reset();
     syncDebugReaderInfo();
   }
   // The drawer closes through a named path (not an inline assignment) so the
@@ -1037,6 +1059,7 @@
   // `searchPanelOpen`, and a bare assignment would leave it stale.
   function closeSearch(): void {
     searchPanelOpen = false;
+    epubSearch.reset();
     syncDebugReaderInfo();
   }
 </script>
@@ -1130,6 +1153,7 @@
             initialLocation={readerState.cfiLocation}
             initialPercentage={percentage}
             searchTargetLocator={jumpTarget}
+            searchHighlight={epubSearchHighlight}
             readerSettings={localReaderSettings}
             onLocationContext={onReaderLocationContext}
             onLocationChange={nav.handleEpubLocationChange}
@@ -1295,7 +1319,8 @@
       open={searchPanelOpen}
       onClose={closeSearch}
       bookId={activeReadingBook.id}
-      disabledReason={searchUnavailableReason}
+      disabledReason={viewer.kind === 'epub' ? null : searchUnavailableReason}
+      live={viewer.kind === 'epub' ? epubSearch : null}
       {isSearching}
       response={searchResponse}
       onSearch={(query, page) => onSearch?.(query, page)}

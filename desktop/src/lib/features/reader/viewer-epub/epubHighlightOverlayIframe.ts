@@ -619,7 +619,13 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
     // per canonical color. Add/delete/recolor fall out naturally and
     // the DOM is never touched.
     try {
+      // The in-book search paints its own temporary hits (nexo-search*);
+      // they survive this repaint.
+      var keepSearch = CSS.highlights.get('nexo-search');
+      var keepSearchActive = CSS.highlights.get('nexo-search-active');
       CSS.highlights.clear();
+      if (keepSearch) CSS.highlights.set('nexo-search', keepSearch);
+      if (keepSearchActive) CSS.highlights.set('nexo-search-active', keepSearchActive);
       for (var label in byColor) {
         if (Object.prototype.hasOwnProperty.call(byColor, label)) {
           var ranges = byColor[label];

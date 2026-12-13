@@ -16,6 +16,8 @@
   import ReaderDrawerHeader from '../chrome/ReaderDrawerHeader.svelte';
   import { READER_DRAWER, READER_DRAWER_FLY_X, READER_DRAWER_SCRIM } from '../chrome/readerDrawer';
   import { pdfPageOf } from '../viewer-pdf/pdfTextIndex';
+  import SearchLiveResults from './SearchLiveResults.svelte';
+  import type { LiveBookSearch } from '../viewer-epub/search/useEpubLiveSearch.svelte';
 
   type Props = {
     open: boolean;
@@ -26,6 +28,11 @@
     response: SearchBookTextResponse | null;
     onSearch?: (query: string, page: number) => void;
     onJump?: (target: SearchNavigationTarget) => void;
+    /**
+     * EPUB: the book is searched as you type, chapter by chapter, and the
+     * panel stays open beside the page so the highlighted hit is readable.
+     */
+    live?: LiveBookSearch | null;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
   };
 
@@ -38,6 +45,7 @@
     response,
     onSearch,
     onJump,
+    live = null,
     t,
   }: Props = $props();
 
@@ -47,7 +55,18 @@
   let panelEl: HTMLElement | undefined = $state();
   let inputEl: HTMLInputElement | undefined = $state();
 
-  const canSubmit = $derived(Boolean(bookId) && !isSearching && query.trim().length > 0);
+  const liveBusy = $derived(live?.status === 'searching');
+  const canSubmit = $derived(
+    live ? live.results.length > 0 : Boolean(bookId) && !isSearching && query.trim().length > 0,
+  );
+  const busy = $derived(live ? liveBusy : isSearching);
+
+  function handleInputKeydown(e: KeyboardEvent): void {
+    if (!live || e.key !== 'Enter') return;
+    e.preventDefault();
+    if (e.shiftKey) live.prev();
+    else live.next();
+  }
 
   // Svelte JS transitions ignore the global `prefers-reduced-motion` CSS block,
   // so the panel reads the query itself and zeroes its own duration.
@@ -117,9 +136,10 @@
     if (e.target === e.currentTarget) onClose();
   }
 
-  // Focus trap: keep Tab focus inside the drawer when open
+  // Focus trap: keep Tab focus inside the drawer when open. Live search is not
+  // modal: the reader turns pages and reads the hit with the panel open.
   $effect(() => {
-    if (open && panelEl) {
+    if (open && panelEl && !live) {
       const trap = createFocusTrap(panelEl);
       trap.activate();
       return () => trap.deactivate();
@@ -129,18 +149,21 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-40"
+    class="fixed inset-0 z-40 {live ? 'pointer-events-none' : ''}"
     onclick={handleBackdropClick}
     onkeydown={(e) => e.key === 'Escape' && onClose()}
     role="presentation"
   >
-    <!-- Backdrop -->
-    <div class={READER_DRAWER_SCRIM}></div>
+    <!-- Backdrop. Live (EPUB) search keeps the page clear and usable: the
+      reader reads the highlighted hit with the panel still open. -->
+    {#if !live}
+      <div class={READER_DRAWER_SCRIM}></div>
+    {/if}
 
     <!-- Drawer -->
     <div
       bind:this={panelEl}
-      class={READER_DRAWER}
+      class="{READER_DRAWER} pointer-events-auto"
       transition:fly={{
         x: reducedMotion ? 0 : READER_DRAWER_FLY_X,
         opacity: 0,
@@ -168,7 +191,8 @@
             class="mb-4 flex flex-col gap-2"
             onsubmit={(event) => {
               event.preventDefault();
-              runSearch(1);
+              if (live) live.next();
+              else runSearch(1);
             }}
           >
             <!-- One field, one ring: `search-field` drops the global focus
@@ -188,21 +212,31 @@
                 bind:this={inputEl}
                 class="min-w-0 flex-1 rounded-none! border-0! bg-transparent! px-0 py-1.5 text-sm text-(--color-primary) placeholder:text-(--color-text-muted) focus:outline-none"
                 bind:value={query}
-                placeholder={t('search.placeholder')}
-                aria-label={t('search.placeholder')}
-                disabled={isSearching || !bookId}
+                oninput={() => live?.setQuery(query)}
+                onkeydown={handleInputKeydown}
+                placeholder={live ? t('search.inputHint') : t('search.placeholder')}
+                aria-label={live ? t('search.inputHint') : t('search.placeholder')}
+                disabled={live ? !bookId : isSearching || !bookId}
               />
               <button
                 type="submit"
                 class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity] disabled:cursor-not-allowed {canSubmit ||
-                isSearching
+                busy
                   ? 'bg-linear-to-r from-(--color-brand-start) to-(--color-brand) text-(--color-brand-on)'
                   : 'bg-(--color-surface-hover) text-(--color-text-muted)'}"
-                aria-label={isSearching ? t('search.searching') : t('search.search')}
-                title={isSearching ? t('search.searching') : t('search.search')}
+                aria-label={busy
+                  ? t('search.searching')
+                  : live
+                    ? t('search.nextResult')
+                    : t('search.search')}
+                title={busy
+                  ? t('search.searching')
+                  : live
+                    ? t('search.nextResult')
+                    : t('search.search')}
                 disabled={!canSubmit}
               >
-                {#if isSearching}
+                {#if busy}
                   <LoaderCircle
                     size={16}
                     strokeWidth={2.25}
@@ -216,7 +250,9 @@
             </div>
           </form>
 
-          {#if hasResults()}
+          {#if live}
+            <SearchLiveResults {live} {t} />
+          {:else if hasResults()}
             <ul class="-mx-2 flex flex-col gap-0.5">
               {#each response?.items ?? [] as item, index}
                 <li>

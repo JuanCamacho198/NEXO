@@ -36,6 +36,10 @@
     isSelectionClick,
   } from '$lib/features/reader/viewer-epub/epubImageFit';
   import EpubImageViewer from '$lib/features/reader/viewer-epub/EpubImageViewer.svelte';
+  import { createEpubSearchHighlights } from '$lib/features/reader/viewer-epub/search/useEpubSearchHighlights.svelte';
+  import { createEpubSearchSource } from '$lib/features/reader/viewer-epub/search/epubSearchSource';
+  import type { EpubSearchSource } from '$lib/features/reader/viewer-epub/search/epubBookSearch';
+  import type { EpubSearchHighlight } from '$lib/features/reader/viewer-epub/search/epubSearchHighlights';
 
   /**
    * How long a turn is queued for while a chapter's layout settles and any
@@ -73,6 +77,8 @@
     initialLocation?: string;
     initialPercentage?: number;
     searchTargetLocator?: string | null;
+    /** In-book search hits to paint on the chapter on screen; temporary, never saved. */
+    searchHighlight?: EpubSearchHighlight | null;
     onLocationChange?: (cfiLocation: string, percentage: number) => void;
     onLocationContext?: (ctx: { locator: string; percentage: number }) => void;
     readerSettings?: ReaderSettings;
@@ -123,6 +129,7 @@
     initialLocation = '',
     initialPercentage = 0,
     searchTargetLocator = null,
+    searchHighlight = null,
     onLocationChange,
     onLocationContext,
     readerSettings = {
@@ -234,6 +241,15 @@
   }
   void getToc;
   void getSpineHrefs;
+
+  createEpubSearchHighlights({
+    getIframeEl: () => iframeEl,
+    getSearchHighlight: () => searchHighlight,
+    getRenderedSpineIndex: () =>
+      lastRenderedChapter >= 0 ? navigation.resolve(lastRenderedChapter).spine : -1,
+    getSpineHrefs: () => spine.getSpineHrefs(),
+    getIsLoading: () => isLoading,
+  });
 
   const highlights = createEpubHighlights({
     getMetadata: () => metadata,
@@ -744,6 +760,18 @@
       spine.getSpineHrefs()[currentSpineIndex] ??
       stripFragment(spine.getToc()[navigation.currentChapterIndex]?.href ?? ''),
   });
+  /** What the in-book search reads; null until the book's spine is known. */
+  export function getSearchSource(): EpubSearchSource | null {
+    const spineHrefs = spine.getSpineHrefs();
+    if (!metadata || spineHrefs.length === 0) return null;
+    return createEpubSearchSource({
+      bookId,
+      resourcesPath: metadata.resourcesPath,
+      spineHrefs,
+      toc: spine.getToc(),
+      readingOrder: navigation.readingOrder,
+    });
+  }
   /** CFI of the first character on screen: what "bookmark this page" saves. */
   export function getBookmarkCfi(): string | null {
     return bookmarkProbe.cfiAtPageTop();
