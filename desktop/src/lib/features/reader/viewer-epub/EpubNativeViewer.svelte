@@ -40,6 +40,12 @@
   import { createEpubSearchSource } from '$lib/features/reader/viewer-epub/search/epubSearchSource';
   import type { EpubSearchSource } from '$lib/features/reader/viewer-epub/search/epubBookSearch';
   import type { EpubSearchHighlight } from '$lib/features/reader/viewer-epub/search/epubSearchHighlights';
+  import {
+    createPageTurnFeedback,
+    type PageTurnDelta,
+    type PageTurnMotion,
+    type TurnPosition,
+  } from '$lib/features/reader/viewer-epub/epubPageTurnFeedback';
 
   /**
    * How long a turn is queued for while a chapter's layout settles and any
@@ -146,6 +152,7 @@
       hyphenation: false,
       verticalScrolling: false,
       paginated: false,
+      pageTurnAnimation: 'none',
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -606,6 +613,33 @@
   }
   void renderChapter;
 
+  let turnAnimation: Animation | null = null;
+  const turnFeedback = createPageTurnFeedback({
+    isPaginated: () => paginated,
+    getAnimation: () => readerSettings.pageTurnAnimation,
+    prefersReducedMotion: () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    animate: (motion: PageTurnMotion) => {
+      const el = zoomContainerEl;
+      if (!el || typeof el.animate !== 'function') return;
+      turnAnimation?.cancel();
+      turnAnimation = el.animate(motion.keyframes, motion.options);
+    },
+  });
+
+  function turnPosition(): TurnPosition {
+    return { document: navigation.currentChapterIndex, page: pagination.currentPage };
+  }
+
+  /** Every turn the reader asks for (keys, clicks, wheel, Next/Prev) runs through here. */
+  function readerTurn(delta: PageTurnDelta, run: () => void): void {
+    const before = turnPosition();
+    run();
+    turnFeedback.afterTurn(delta, before, turnPosition());
+  }
+
   export function goToPrev(): void {
     // A restore in flight owns the offset. The press is QUEUED rather than
     // applied (from a position the restore is about to overwrite) or dropped
@@ -618,8 +652,10 @@
     // Paginated mode turns a screen at a time. At the chapter's first page the
     // turn falls through to the chapter itself, so the reader can keep going
     // backwards across a boundary instead of hitting a dead stop.
-    if (paginated && pagination.goToPrevPage()) return;
-    stepBackOneDocument();
+    readerTurn(-1, () => {
+      if (paginated && pagination.goToPrevPage()) return;
+      stepBackOneDocument();
+    });
   }
 
   /**
@@ -648,8 +684,10 @@
       deferTurn(1);
       return;
     }
-    if (paginated && pagination.goToNextPage()) return;
-    navigation.goToNext();
+    readerTurn(1, () => {
+      if (paginated && pagination.goToNextPage()) return;
+      navigation.goToNext();
+    });
   }
 
   /**
@@ -690,15 +728,19 @@
           requestAnimationFrame(retry);
         } else {
           turnQueued = false;
-          if (delta === 1) navigation.goToNext();
-          else stepBackOneDocument();
+          readerTurn(delta, () => {
+            if (delta === 1) navigation.goToNext();
+            else stepBackOneDocument();
+          });
         }
         return;
       }
       turnQueued = false;
-      if (delta === 1 ? pagination.goToNextPage() : pagination.goToPrevPage()) return;
-      if (delta === 1) navigation.goToNext();
-      else stepBackOneDocument();
+      readerTurn(delta, () => {
+        if (delta === 1 ? pagination.goToNextPage() : pagination.goToPrevPage()) return;
+        if (delta === 1) navigation.goToNext();
+        else stepBackOneDocument();
+      });
     };
     requestAnimationFrame(retry);
   }
@@ -1069,6 +1111,7 @@
         pagination.resetForChapter(
           entry === 'end' ? { atEnd: true } : typeof entry === 'number' ? { atPage: entry } : {},
         );
+        turnFeedback.onDocumentRendered(lastRenderedChapter);
       } else {
         pagination.restoreAfterRerender();
       }
@@ -1272,7 +1315,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div
-  class="flex flex-col h-full w-full min-h-0 outline-none relative"
+  class="flex flex-col h-full w-full min-h-0 outline-none relative overflow-hidden"
   tabindex="-1"
   role="presentation"
   class:w-full={isFullscreen}

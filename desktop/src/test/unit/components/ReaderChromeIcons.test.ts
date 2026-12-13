@@ -69,6 +69,7 @@ const readerSettings: ReaderSettings = {
   hyphenation: false,
   verticalScrolling: false,
   paginated: false,
+  pageTurnAnimation: 'none',
   margins: { top: 1, bottom: 1, left: 1, right: 1 },
   showHeader: true,
   showFooter: true,

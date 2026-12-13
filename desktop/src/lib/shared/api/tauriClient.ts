@@ -59,6 +59,7 @@ import {
   READER_HYPHENATION_SETTING_KEY,
   READER_VERTICAL_SCROLLING_SETTING_KEY,
   READER_PAGINATED_SETTING_KEY,
+  READER_PAGE_TURN_ANIMATION_SETTING_KEY,
   READER_MARGINS_SETTING_KEY,
   READER_MARGIN_TOP_SETTING_KEY,
   READER_MARGIN_BOTTOM_SETTING_KEY,
@@ -70,7 +71,12 @@ import {
   READER_PROGRESS_INDICATOR_SETTING_KEY,
 } from '$lib/shared/types';
 
-import type { ReaderTextAlign, ReaderDirection, ReaderProgressIndicator } from '$lib/shared/types';
+import type {
+  ReaderTextAlign,
+  ReaderDirection,
+  ReaderPageTurnAnimation,
+  ReaderProgressIndicator,
+} from '$lib/shared/types';
 import type { Notification } from '$lib/shared/types/notification';
 import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
 
@@ -554,6 +560,7 @@ const readSettingValue = (settings: AppSettingDto[], key: string): unknown => {
 const READER_THEME_MODES: ReadonlyArray<ReaderThemeMode> = ['paper', 'sepia', 'night', 'oled'];
 const TEXT_ALIGN_MODES: ReadonlyArray<ReaderTextAlign> = ['left', 'center', 'right', 'justify'];
 const DIRECTION_MODES: ReadonlyArray<ReaderDirection> = ['ltr', 'rtl'];
+const PAGE_TURN_ANIMATIONS: ReadonlyArray<ReaderPageTurnAnimation> = ['none', 'slide', 'fade'];
 const PROGRESS_MODES: ReadonlyArray<ReaderProgressIndicator> = [
   'percentage',
   'chapter',
@@ -581,6 +588,7 @@ const DEFAULT_READER_SETTINGS: ReaderSettings = {
   hyphenation: false,
   verticalScrolling: false,
   paginated: false,
+  pageTurnAnimation: 'none',
   margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
   showHeader: true,
   showFooter: true,
@@ -719,6 +727,11 @@ export const sanitizeReaderSettings = (input?: Partial<ReaderSettings> | null): 
       DEFAULT_READER_SETTINGS.verticalScrolling,
     ),
     paginated: sanitizeBoolean(next.paginated, DEFAULT_READER_SETTINGS.paginated),
+    pageTurnAnimation: sanitizeEnum(
+      next.pageTurnAnimation,
+      PAGE_TURN_ANIMATIONS,
+      DEFAULT_READER_SETTINGS.pageTurnAnimation,
+    ),
     margins: sanitizeMargins(next.margins, DEFAULT_READER_SETTINGS.margins),
     showHeader: sanitizeBoolean(next.showHeader, DEFAULT_READER_SETTINGS.showHeader),
     showFooter: sanitizeBoolean(next.showFooter, DEFAULT_READER_SETTINGS.showFooter),
@@ -803,6 +816,11 @@ const buildReaderSettingsPayload = (settings: ReaderSettings): AppSettingDto[] =
     {
       key: READER_PAGINATED_SETTING_KEY,
       valueJson: JSON.stringify(settings.paginated),
+      updatedAt: now,
+    },
+    {
+      key: READER_PAGE_TURN_ANIMATION_SETTING_KEY,
+      valueJson: JSON.stringify(settings.pageTurnAnimation),
       updatedAt: now,
     },
     {
@@ -896,6 +914,10 @@ export const getReaderSettings = async (): Promise<ReaderSettings> => {
     // scrolling mode, which is the behaviour those installs already had.
     paginated:
       (readSettingValue(settings, READER_PAGINATED_SETTING_KEY) as boolean | undefined) ?? false,
+    pageTurnAnimation: readSettingValue(
+      settings,
+      READER_PAGE_TURN_ANIMATION_SETTING_KEY,
+    ) as ReaderPageTurnAnimation,
     margins: (readSettingValue(
       settings,
       READER_MARGINS_SETTING_KEY,

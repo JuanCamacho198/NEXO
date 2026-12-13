@@ -98,6 +98,7 @@
     hyphenation: false,
     verticalScrolling: false,
     paginated: false,
+    pageTurnAnimation: 'none',
     margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
     showHeader: true,
     showFooter: true,
