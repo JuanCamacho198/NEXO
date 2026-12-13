@@ -4,6 +4,7 @@ import com.nexo.data.session.UpdatePrefs
 import com.nexo.domain.update.UpdateFeedFetch
 import com.nexo.domain.update.UpdateFeedFetcher
 import com.nexo.domain.update.UpdateNetworkGate
+import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.update.UpdateSuppressionStore
 
 internal class FakeFetcher(
@@ -54,3 +55,8 @@ internal fun foundFetch(
         channel = channel,
         assetUrl = "https://example.com/nexo-android-v0.4.0.apk",
     )
+
+internal class FakeSettings(
+    override var autoCheckEnabled: Boolean = true,
+    override var wifiOnlyDownloads: Boolean = false,
+) : UpdateSettingsStore

@@ -1,6 +1,8 @@
 package com.nexo.di.modules
 
 import com.nexo.data.session.UpdatePrefs
+import com.nexo.data.update.ApkDownloadEngine
+import com.nexo.data.update.UpdateDownloadCoordinator
 import com.nexo.data.update.UpdateDownloader
 import com.nexo.data.update.UpdateFeedService
 import com.nexo.domain.repository.HomeRepository
@@ -8,6 +10,7 @@ import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.domain.update.CheckForUpdatesUseCase
 import com.nexo.domain.update.UpdateNetworkGate
+import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.usecase.GetBookProgressUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
@@ -70,7 +73,22 @@ object UseCaseModule {
     @Singleton
     fun provideUpdateDownloader(
         @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
-    ): UpdateDownloader = UpdateDownloader(context)
+        coordinator: UpdateDownloadCoordinator,
+    ): UpdateDownloader = UpdateDownloader(context, coordinator)
+
+    @Provides
+    @Singleton
+    fun provideUpdateDownloadCoordinator(): UpdateDownloadCoordinator = UpdateDownloadCoordinator()
+
+    @Provides
+    @Singleton
+    fun provideApkDownloadEngine(
+        @javax.inject.Named(NetworkModule.UPDATE_DOWNLOAD_HTTP_CLIENT) client: io.ktor.client.HttpClient,
+    ): ApkDownloadEngine = ApkDownloadEngine(client)
+
+    @Provides
+    @Singleton
+    fun provideUpdateSettingsStore(prefs: UpdatePrefs): UpdateSettingsStore = prefs
 
     /**
      * Reads the installer package of the running build. Bound unconditionally:

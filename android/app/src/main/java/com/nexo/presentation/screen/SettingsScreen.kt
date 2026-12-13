@@ -103,6 +103,7 @@ fun SettingsScreen(
     libraryRepository: LibraryRepository? = null,
     updateViewModel: UpdateViewModel? = null,
     onNavigateToAddons: () -> Unit = {},
+    onNavigateToUpdates: () -> Unit = {},
     activeUser: ActiveUserProvider,
     translationPreferences: com.nexo.data.session.TranslationPreferences? = null,
     translationHistoryRepository: com.nexo.domain.repository.TranslationHistoryRepository? = null,
@@ -135,6 +136,7 @@ fun SettingsScreen(
         libraryRepository = libraryRepository,
         updateViewModel = updateViewModel,
         onNavigateToAddons = onNavigateToAddons,
+        onNavigateToUpdates = onNavigateToUpdates,
         activeUser = activeUser,
         translationPreferences = translationPreferences,
         translationHistoryRepository = translationHistoryRepository,
@@ -172,6 +174,7 @@ private fun SettingsScreenContent(
     libraryRepository: LibraryRepository? = null,
     updateViewModel: UpdateViewModel? = null,
     onNavigateToAddons: () -> Unit = {},
+    onNavigateToUpdates: () -> Unit = {},
     activeUser: ActiveUserProvider,
     translationPreferences: com.nexo.data.session.TranslationPreferences? = null,
     translationHistoryRepository: com.nexo.domain.repository.TranslationHistoryRepository? = null,
@@ -443,6 +446,8 @@ private fun SettingsScreenContent(
                 if (vm != null) {
                     val updateState by vm.uiState.collectAsStateWithLifecycle()
                     AboutScreen(
+                        appVersion = BuildConfig.VERSION_NAME,
+                        gitSha = BuildConfig.GIT_SHA,
                         onBack = { nestedNavController.popBackStack() },
                         onTerms = { nestedNavController.navigate(NexoDestination.SettingsTerms.route) },
                         onPrivacy = { nestedNavController.navigate(NexoDestination.SettingsPrivacy.route) },
@@ -450,10 +455,12 @@ private fun SettingsScreenContent(
                         onContact = onContact,
                         isUpdateCheckEnabled = vm.isFeedEnabled(),
                         updateState = updateState,
-                        onCheckUpdates = vm::checkManually,
+                        onOpenUpdates = onNavigateToUpdates,
                     )
                 } else {
                     AboutScreen(
+                        appVersion = BuildConfig.VERSION_NAME,
+                        gitSha = BuildConfig.GIT_SHA,
                         onBack = { nestedNavController.popBackStack() },
                         onTerms = { nestedNavController.navigate(NexoDestination.SettingsTerms.route) },
                         onPrivacy = { nestedNavController.navigate(NexoDestination.SettingsPrivacy.route) },

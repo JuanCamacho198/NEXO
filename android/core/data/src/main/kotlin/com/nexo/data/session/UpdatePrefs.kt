@@ -1,12 +1,22 @@
 package com.nexo.data.session
 
 import android.content.Context
+import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.update.UpdateSuppressionStore
 
 class UpdatePrefs(
     context: Context,
-) : UpdateSuppressionStore {
+) : UpdateSuppressionStore,
+    UpdateSettingsStore {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override var autoCheckEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CHECK, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_CHECK, value).apply()
+
+    override var wifiOnlyDownloads: Boolean
+        get() = prefs.getBoolean(KEY_WIFI_ONLY, false)
+        set(value) = prefs.edit().putBoolean(KEY_WIFI_ONLY, value).apply()
 
     override fun isSuppressed(
         version: String,
@@ -39,6 +49,8 @@ class UpdatePrefs(
     companion object {
         private const val PREFS_NAME = "nexo_update_prefs"
         private const val KEY_DISMISSED_VERSION = "dismissed_version"
+        private const val KEY_AUTO_CHECK = "auto_check_enabled"
+        private const val KEY_WIFI_ONLY = "wifi_only_downloads"
         private const val KEY_DISMISSED_AT = "dismissed_at_epoch_ms"
 
         /**

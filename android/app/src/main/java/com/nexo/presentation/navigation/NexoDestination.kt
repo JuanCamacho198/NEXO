@@ -70,6 +70,8 @@ sealed class NexoDestination(
 
     data object SettingsAbout : NexoDestination("settings/about")
 
+    data object SettingsUpdates : NexoDestination("settings/updates")
+
     data object SettingsStatistics : NexoDestination("settings/data/statistics")
 
     data object SettingsDictionary : NexoDestination(

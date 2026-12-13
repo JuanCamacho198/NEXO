@@ -56,3 +56,20 @@ describe('update dialog', () => {
     expect(await screen.findByTestId('update-dialog')).toHaveTextContent('Improvements and fixes.');
   });
 });
+
+describe('update dialog details', () => {
+  it('"Details" closes the dialog and opens Settings → About', async () => {
+    const { navigationState } = await import('$lib/shared/stores/NavigationDomainState.svelte');
+    const { default: userEvent } = await import('@testing-library/user-event');
+    updatePrompt.present(
+      { status: 'available', installedVersion: '0.8.2', feedVersion: '0.9.0', notes: '* feat: x' },
+      { show: true },
+    );
+    render(UpdateDialog, { props: { t } });
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Details' }));
+    expect(navigationState.route).toBe('settings');
+    expect(navigationState.settingsTab).toBe('acerca');
+    expect(updatePrompt.open).toBe(false);
+    updatePrompt.offer = null;
+  });
+});

@@ -39,6 +39,8 @@ import com.nexo.data.session.ReadingGoalPreferences
 import com.nexo.data.session.TranslationPreferences
 import com.nexo.data.session.UpdatePrefs
 import com.nexo.data.storage.CoverStorage
+import com.nexo.data.update.UpdateDownloadCoordinator
+import com.nexo.data.update.UpdateDownloadWorker
 import com.nexo.data.update.UpdateDownloader
 import com.nexo.debug.CrashContext
 import com.nexo.debug.CrashNotificationHelper
@@ -65,6 +67,7 @@ import com.nexo.domain.repository.TranslationRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.update.CheckForUpdatesUseCase
 import com.nexo.domain.update.UpdateNetworkGate
+import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
 import com.nexo.presentation.navigation.DeepLinkSchemes
@@ -74,6 +77,7 @@ import com.nexo.presentation.navigation.NexoNavHost
 import com.nexo.presentation.navigation.OpenBookRequests
 import com.nexo.presentation.notification.NotificationToastBus
 import com.nexo.presentation.notification.UpdatePromptRequests
+import com.nexo.presentation.notification.UpdatesScreenRequests
 import com.nexo.presentation.screen.LaunchSplash
 import com.nexo.presentation.screen.readium.evictRestoredReadiumNavigatorFragments
 import com.nexo.presentation.screen.readium.installReadiumDummyFragmentFactories
@@ -172,6 +176,10 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var updateNetworkGate: UpdateNetworkGate
 
     @Inject lateinit var updateDownloader: UpdateDownloader
+
+    @Inject lateinit var updateDownloadCoordinator: UpdateDownloadCoordinator
+
+    @Inject lateinit var updateSettings: UpdateSettingsStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Must run BEFORE super.onCreate: the FragmentManager restores saved
@@ -323,6 +331,8 @@ class MainActivity : AppCompatActivity() {
                             updatePrefs = updatePrefs,
                             updateNetworkGate = updateNetworkGate,
                             updateDownloader = updateDownloader,
+                            updateDownloadCoordinator = updateDownloadCoordinator,
+                            updateSettings = updateSettings,
                             appThemeMode = appThemeMode,
                             onAppThemeModeChanged = { mode ->
                                 appThemeMode = mode
@@ -413,6 +423,7 @@ class MainActivity : AppCompatActivity() {
     private fun routeNotificationTap(intent: Intent?) {
         val source = intent?.getStringExtra(UpdatePromptRequests.EXTRA_NOTIFICATION_SOURCE)
         if (source == NotificationSource.UPDATE.name) UpdatePromptRequests.request()
+        if (intent?.getBooleanExtra(UpdateDownloadWorker.EXTRA_OPEN_UPDATES, false) == true) UpdatesScreenRequests.request()
         OpenBookRequests.request(intent?.getStringExtra(OpenBookRequests.EXTRA_BOOK_ID))
     }
 

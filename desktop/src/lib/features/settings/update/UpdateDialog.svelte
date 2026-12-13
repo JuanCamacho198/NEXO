@@ -4,6 +4,7 @@
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import type { MessageKey } from '$lib/shared/i18n';
   import { defaultPluginUpdatePorts, type PluginUpdatePorts } from './updateChecker';
+  import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
   import { megabytes, updatePrompt } from './updatePrompt.svelte';
 
   /**
@@ -34,6 +35,11 @@
         })
       : t('update.progressUnknown', { downloaded: megabytes(updatePrompt.downloadedBytes) }),
   );
+
+  const openDetails = (): void => {
+    updatePrompt.close();
+    navigationState.navigateToSettings('acerca');
+  };
 
   const usePorts = (): PluginUpdatePorts => ports ?? defaultPluginUpdatePorts();
 </script>
@@ -108,10 +114,17 @@
             <Button onclick={() => updatePrompt.close()} variant="ghost" size="sm">
               {t('update.relaunchLater')}
             </Button>
-            <Button onclick={() => void usePorts().relaunchApp()} variant="accent" size="sm">
+            <Button
+              onclick={() => void updatePrompt.restart(usePorts())}
+              variant="accent"
+              size="sm"
+            >
               {t('update.relaunch')}
             </Button>
           {:else}
+            <Button onclick={openDetails} variant="ghost" size="sm">
+              {t('update.details')}
+            </Button>
             <Button
               onclick={() => updatePrompt.remindLater()}
               variant="ghost"

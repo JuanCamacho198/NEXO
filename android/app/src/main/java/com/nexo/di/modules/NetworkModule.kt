@@ -114,6 +114,7 @@ object NetworkModule {
     private const val REQUEST_TIMEOUT_MILLIS = 15_000L
     private const val CONNECT_TIMEOUT_MILLIS = 10_000L
     private const val SOCKET_TIMEOUT_MILLIS = 15_000L
+    private const val DOWNLOAD_SOCKET_TIMEOUT_MILLIS = 30_000L
 
     /**
      * Qualifier for the ephemeral addon reading-link resolver. A function type
@@ -122,6 +123,7 @@ object NetworkModule {
     const val ADDON_RESOLVE_FOR_BOOK = "addonResolveForBook"
     const val CATALOG_HTTP_CLIENT = "catalogHttpClient"
     const val UPDATE_HTTP_CLIENT = "updateHttpClient"
+    const val UPDATE_DOWNLOAD_HTTP_CLIENT = "updateDownloadHttpClient"
     const val TRANSLATION_HTTP_CLIENT = "translationHttpClient"
     const val WIKTIONARY_HTTP_CLIENT = "wiktionaryHttpClient"
 
@@ -651,6 +653,21 @@ object NetworkModule {
                 requestTimeoutMillis = REQUEST_TIMEOUT_MILLIS
                 connectTimeoutMillis = CONNECT_TIMEOUT_MILLIS
                 socketTimeoutMillis = SOCKET_TIMEOUT_MILLIS
+            }
+            defaultRequest {
+                header(HttpHeaders.UserAgent, ANDROID_USER_AGENT)
+            }
+        }
+
+    @Provides
+    @Singleton
+    @Named(UPDATE_DOWNLOAD_HTTP_CLIENT)
+    fun provideUpdateDownloadHttpClient(): HttpClient =
+        HttpClient(OkHttp) {
+            install(HttpTimeout) {
+                requestTimeoutMillis = Long.MAX_VALUE
+                connectTimeoutMillis = CONNECT_TIMEOUT_MILLIS
+                socketTimeoutMillis = DOWNLOAD_SOCKET_TIMEOUT_MILLIS
             }
             defaultRequest {
                 header(HttpHeaders.UserAgent, ANDROID_USER_AGENT)

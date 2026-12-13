@@ -50,6 +50,7 @@ import com.nexo.data.session.ReadingGoalPreferences
 import com.nexo.data.session.TranslationPreferences
 import com.nexo.data.session.UpdatePrefs
 import com.nexo.data.storage.CoverStorage
+import com.nexo.data.update.UpdateDownloadCoordinator
 import com.nexo.data.update.UpdateDownloader
 import com.nexo.debug.DebugPrefs
 import com.nexo.domain.access.AddonAccessResolver
@@ -71,6 +72,7 @@ import com.nexo.domain.repository.TranslationRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.update.CheckForUpdatesUseCase
 import com.nexo.domain.update.UpdateNetworkGate
+import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
 import com.nexo.presentation.debug.DebugPanel
@@ -87,6 +89,7 @@ import com.nexo.presentation.navigation.feature.readerGraph
 import com.nexo.presentation.navigation.feature.settingsGraph
 import com.nexo.presentation.notification.NotificationToastBus
 import com.nexo.presentation.notification.UpdatePromptRequests
+import com.nexo.presentation.notification.UpdatesScreenRequests
 import com.nexo.presentation.screen.StatisticsScreen
 import com.nexo.presentation.screen.settings.UpdateDialogHost
 import com.nexo.presentation.tour.LibraryTourHost
@@ -186,6 +189,8 @@ fun NexoNavHost(
     updatePrefs: UpdatePrefs,
     updateNetworkGate: UpdateNetworkGate,
     updateDownloader: UpdateDownloader,
+    updateDownloadCoordinator: UpdateDownloadCoordinator,
+    updateSettings: UpdateSettingsStore,
     appThemeMode: com.nexo.domain.model.ThemeMode = com.nexo.domain.model.ThemeMode.SYSTEM,
     onAppThemeModeChanged: (com.nexo.domain.model.ThemeMode) -> Unit = {},
     tourRepository: TourRepository? = null,
@@ -343,7 +348,7 @@ fun NexoNavHost(
     // Single shared instance: the startup check fires once here, the About
     // manual row (settings graph) drives the same state. The dialog host
     // lives at root so the startup prompt surfaces on any screen.
-    val updateViewModel = rememberUpdateViewModel(checkForUpdatesUseCase, updatePrefs, updateNetworkGate, updateDownloader)
+    val updateViewModel = rememberUpdateViewModel(checkForUpdatesUseCase, updatePrefs, updateNetworkGate, updateDownloader, updateDownloadCoordinator, updateSettings)
     LaunchedEffect(Unit) {
         updateViewModel.checkAtStartup()
     }
@@ -371,7 +376,17 @@ fun NexoNavHost(
             updateViewModel.requestPrompt()
         }
     }
-    UpdateDialogHost(viewModel = updateViewModel)
+    val updatesScreenRequested by UpdatesScreenRequests.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(updatesScreenRequested) {
+        if (updatesScreenRequested) {
+            UpdatesScreenRequests.consume()
+            navController.navigate(NexoDestination.SettingsUpdates.route) { launchSingleTop = true }
+        }
+    }
+    UpdateDialogHost(
+        viewModel = updateViewModel,
+        onShowDetails = { navController.navigate(NexoDestination.SettingsUpdates.route) { launchSingleTop = true } },
+    )
 
     // ── Supabase OAuth deep-link handling ────────────────────────────
     // NOTE: Google sign-in now uses native Credential Manager (no browser OAuth).

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nexo.domain.update.UpdateErrorKind
 import com.nexo.domain.update.UpdateUiState
-import com.nexo.feature.settings.BuildConfig
 import com.nexo.feature.settings.R
 import com.nexo.ui.components.molecules.NexoSettingsDivider
 import com.nexo.ui.components.molecules.NexoSettingsIcon
@@ -48,6 +46,8 @@ import com.nexo.ui.theme.nexoColors
 
 @Composable
 fun AboutScreen(
+    appVersion: String,
+    gitSha: String,
     onBack: () -> Unit,
     onTerms: (() -> Unit)? = null,
     onPrivacy: (() -> Unit)? = null,
@@ -56,7 +56,7 @@ fun AboutScreen(
     onRate: (() -> Unit)? = null,
     isUpdateCheckEnabled: Boolean = false,
     updateState: UpdateUiState = UpdateUiState.Idle,
-    onCheckUpdates: () -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
 ) {
     NexoSettingsSubPage(
         title = stringResource(R.string.settings_about_title),
@@ -95,7 +95,7 @@ fun AboutScreen(
                     color = colors.textPrimary,
                 )
                 Text(
-                    text = stringResource(R.string.settings_about_version, BuildConfig.VERSION_NAME) + "  ·  " + stringResource(R.string.settings_about_build, BuildConfig.GIT_SHA),
+                    text = stringResource(R.string.settings_about_version, appVersion) + "  ·  " + stringResource(R.string.settings_about_build, gitSha),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
@@ -132,7 +132,7 @@ fun AboutScreen(
             // Rendered only when a feed URL is configured; empty URL keeps
             // version-display-only behavior.
             if (isUpdateCheckEnabled) {
-                UpdateCheckRow(state = updateState, onCheckUpdates = onCheckUpdates)
+                UpdateCheckRow(state = updateState, onOpenUpdates = onOpenUpdates)
             }
 
             NexoSettingsSection {
@@ -162,7 +162,7 @@ fun AboutScreen(
 @Composable
 private fun UpdateCheckRow(
     state: UpdateUiState,
-    onCheckUpdates: () -> Unit,
+    onOpenUpdates: () -> Unit,
 ) {
     val statusText =
         when (state) {
@@ -181,17 +181,11 @@ private fun UpdateCheckRow(
         }
     NexoSettingsSection {
         NexoSettingsNavRow(
-            label = stringResource(R.string.update_check),
+            label = stringResource(R.string.updates_title),
             supporting = statusText,
             icon = NexoIcons.CloudDownload,
             accent = if (state is UpdateUiState.Available) nexoColors.accentGreen else nexoColors.primary,
-            onClick = onCheckUpdates,
-            trailing =
-                if (state is UpdateUiState.Checking) {
-                    { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
-                } else {
-                    null
-                },
+            onClick = onOpenUpdates,
         )
     }
 }
@@ -251,7 +245,7 @@ internal fun AboutRow(
 @Composable
 private fun AboutScreenDarkPreview() {
     NexoTheme(darkTheme = true) {
-        AboutScreen(onBack = {})
+        AboutScreen(appVersion = "1.2.3", gitSha = "abc123def456", onBack = {})
     }
 }
 
@@ -259,6 +253,6 @@ private fun AboutScreenDarkPreview() {
 @Composable
 private fun AboutScreenLightPreview() {
     NexoTheme(darkTheme = false) {
-        AboutScreen(onBack = {})
+        AboutScreen(appVersion = "1.2.3", gitSha = "abc123def456", onBack = {})
     }
 }

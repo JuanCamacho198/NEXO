@@ -9,15 +9,12 @@
   import type { MessageKey } from '$lib/shared/i18n';
   import type { UiLocale } from '$lib/shared/types';
   import {
-    checkForUpdates,
     defaultUpdateCheckDeps,
     getInstalledAppVersion,
     resolveUpdateFeedUrl,
     type UpdateCheckDeps,
-    type UpdateCheckState,
-    type UpdateErrorKind,
   } from '$lib/features/settings/update/updateChecker';
-  import { updatePrompt } from '$lib/features/settings/update/updatePrompt.svelte';
+  import UpdatesSection from '$lib/features/settings/update/UpdatesSection.svelte';
   import {
     READING_QUOTES,
     quoteDisplayText,
@@ -39,8 +36,6 @@
   let installedVersion = $state<string | null>(null);
   let versionFailed = $state(false);
   let feedEnabled = $state(false);
-  let checking = $state(false);
-  let manualOutcome = $state<UpdateCheckState | null>(null);
   let versionCopied = $state(false);
   let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
   // T14 — diagnostics export. `'idle' | 'copying' | 'copied' | 'failed'`
@@ -58,26 +53,6 @@
     ...defaultUpdateCheckDeps(resolveUpdateFeedUrl()),
     ...updateDeps,
   });
-
-  const errorKeyFor = (kind: UpdateErrorKind): MessageKey => {
-    if (kind === 'OFFLINE') return 'update.errorOffline';
-    if (kind === 'MALFORMED') return 'update.errorMalformed';
-    return 'update.errorUnreachable';
-  };
-
-  const runManualCheck = async (): Promise<void> => {
-    if (checking) return;
-    checking = true;
-    manualOutcome = { status: 'checking' };
-    try {
-      const state = await checkForUpdates(buildDeps(), { manual: true });
-      manualOutcome = state;
-      // The app-wide update dialog takes it from here (see UpdateDialog.svelte).
-      if (state?.status === 'available') updatePrompt.present(state, { show: true });
-    } finally {
-      checking = false;
-    }
-  };
 
   const copyVersion = async (): Promise<void> => {
     if (!installedVersion) return;
@@ -209,28 +184,11 @@
     <p class="mt-4 text-sm leading-relaxed text-(--color-secondary)">
       {t('settings.about.tagline')}
     </p>
-    {#if feedEnabled}
-      <div class="mt-3 flex flex-col gap-2">
-        <Button
-          onclick={() => void runManualCheck()}
-          variant="secondary"
-          size="sm"
-          disabled={checking}
-        >
-          {checking ? t('update.checking') : t('update.check')}
-        </Button>
-        {#if manualOutcome?.status === 'upToDate'}
-          <p class="text-xs text-(--color-text-muted)" role="status">
-            {t('update.upToDate')}
-          </p>
-        {:else if manualOutcome?.status === 'error'}
-          <p class="text-xs text-(--color-text-muted)" role="status">
-            {t(errorKeyFor(manualOutcome.kind))}
-          </p>
-        {/if}
-      </div>
-    {/if}
   </Panel>
+
+  {#if feedEnabled}
+    <UpdatesSection {t} {locale} deps={buildDeps} />
+  {/if}
 
   <!-- Daily quote: discrete, factual, verifiable. No protagonist heading, and
        it never displaces version, update or support. The recessed Panel
