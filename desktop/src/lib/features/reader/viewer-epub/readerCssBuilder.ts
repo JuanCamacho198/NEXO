@@ -18,7 +18,11 @@
  * ones that must NOT win (the CJK font stacks) deliberately go without it, so an
  * explicit reader font pick — which carries `!important` — still beats them.
  */
-import type { PageBox } from '$lib/features/reader/viewer-epub/readerPagination';
+import {
+  resolveColumnCount,
+  type PageBox,
+} from '$lib/features/reader/viewer-epub/readerPagination';
+import type { ReaderColumns } from '$lib/shared/types/settings';
 import {
   IMAGE_PAIR_ATTR,
   SOLO_IMAGE_ATTR,
@@ -48,6 +52,11 @@ export interface ReaderCssOptions {
    * the pre-pagination builder — the scroll path must not move.
    */
   pagination?: PaginationCssOptions | null;
+  /**
+   * Column preference for paginated mode (`'auto' | 'one' | 'two'`).
+   * Ignored in scrolling mode and on `image-only` plates.
+   */
+  columns?: ReaderColumns;
   /**
    * The chapter document holds images and no prose (see `epubImageFit.ts`).
    *
@@ -127,6 +136,7 @@ export interface PaginationPageInsets {
 export function buildPaginationCss(
   opts: PaginationCssOptions,
   insets?: PaginationPageInsets | null,
+  columnCount: 1 | 2 = 1,
 ): string {
   const w = Math.max(1, Math.round(opts.width));
   const h = Math.max(1, Math.round(opts.height));
@@ -137,6 +147,13 @@ export function buildPaginationCss(
   // expression `paginatedContentCeiling` uses, so a plate capped to "the page"
   // fills exactly the column it is printed in.
   const band = inset ? `calc(${h}px - ${top}rem - ${bottom}rem)` : `${h}px`;
+  // Two-column spreads use `column-count: 2` + `column-gap: 0` so two columns
+  // always sum to the exact viewport width `w` with zero step drift across
+  // turns; `body`'s inline padding provides the visual gutter between columns.
+  const columnSizing =
+    columnCount === 2
+      ? `column-count: 2 !important;\n        column-width: auto !important;`
+      : `column-width: ${w}px !important;`;
   return `
       html {
         height: ${h}px !important;
@@ -148,7 +165,7 @@ export function buildPaginationCss(
         ${inset ? `padding-bottom: ${bottom}rem !important;` : ''}
         overflow-x: auto !important;
         overflow-y: hidden !important;
-        column-width: ${w}px !important;
+        ${columnSizing}
         column-gap: 0 !important;
         column-fill: auto !important;
         /* A page turn is a single offset assignment and must land exactly one
@@ -213,12 +230,23 @@ export function buildPaginationCss(
  * Prose only: a plate or an image-only document has its measure released on
  * purpose.
  */
-function buildPaginatedMeasureCss(opts: ReaderCssOptions): string {
+function buildPaginatedMeasureCss(opts: ReaderCssOptions, columnCount: 1 | 2): string {
   const pagination = opts.pagination;
   if (!pagination || (opts.layout && opts.layout !== 'prose')) return '';
   const w = Math.max(1, Math.round(pagination.width));
   const left = Number.isFinite(opts.margins.left) ? Math.max(0, opts.margins.left) : 0;
   const right = Number.isFinite(opts.margins.right) ? Math.max(0, opts.margins.right) : 0;
+  if (columnCount === 2) {
+    // Each column is half the page box; enforce at least a 1.25rem inner gutter
+    // per side so the two columns never touch even at 0rem user margins.
+    const colW = Math.max(1, Math.round(w / 2));
+    return `
+      body {
+        padding-left: max(${left}rem, 1.25rem, calc((${colW}px - 65ch) / 2)) !important;
+        padding-right: max(${right}rem, 1.25rem, calc((${colW}px - 65ch) / 2)) !important;
+      }
+`;
+  }
   return `
       body {
         padding-left: max(${left}rem, calc((${w}px - 65ch) / 2)) !important;
@@ -480,12 +508,13 @@ export function getThemeScrollbarColor(themeMode: string): string {
 }
 
 export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
-  const justify = opts.textAlign.toLowerCase() === 'justify';
-  // U1: justification without hyphenation rivers. Justify always hyphenates;
-  // explicit hyphenation still controls the left/center paths.
-  const hyphensValue = opts.hyphenation || justify ? 'auto' : 'none';
+  const hyphensValue = opts.hyphenation ? 'auto' : 'none';
   const effectiveFontSize = (opts.fontSize * opts.zoomLevel) / 100;
   const themeCss = getThemeStyles(opts.themeMode);
+  const columnCount: 1 | 2 =
+    opts.pagination && opts.layout !== 'image-only'
+      ? resolveColumnCount(opts.columns ?? 'one', opts.pagination.width)
+      : 1;
   // Pagination wins over the scroll rules below by being emitted last: the
   // scroll path sets `height:auto`, `overflow-y:visible` and a centred
   // `max-width`, and every one of those must lose to the column box.
@@ -503,6 +532,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
               top: Number.isFinite(opts.margins.top) ? Math.max(0, opts.margins.top) : 0,
               bottom: Number.isFinite(opts.margins.bottom) ? Math.max(0, opts.margins.bottom) : 0,
             },
+        columnCount,
       )
     : '';
   // Emitted LAST so it wins the cascade over both the scroll and the pagination
@@ -513,7 +543,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
   // (`max-height: none`) so a plate can be zoomed, which in a column would let a
   // plate grow taller than the page it is printed on. See the function.
   const paginatedMediaCss = buildPaginatedMediaCeiling(opts);
-  const paginatedMeasureCss = buildPaginatedMeasureCss(opts);
+  const paginatedMeasureCss = buildPaginatedMeasureCss(opts, columnCount);
   // Last of the paginated blocks: it has to win over the generic `body table`
   // rule above (`overflow-x: auto` with no height bound), which is what left a
   // table taller than the page with its bottom unreachable.

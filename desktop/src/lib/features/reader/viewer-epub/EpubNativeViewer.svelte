@@ -6,6 +6,7 @@
     ReaderThemeMode,
     ReaderTextAlign,
     ReaderDirection,
+    ReaderColumns,
   } from '$lib/shared/types';
   import { logger } from '$lib/shared/logger/Logger';
   import { debugState } from '$lib/shared/debug/debugState.svelte';
@@ -150,11 +151,12 @@
       paragraphSpacing: 1,
       textAlign: 'left' as ReaderTextAlign,
       direction: 'ltr' as ReaderDirection,
-      hyphenation: false,
+      hyphenation: true,
       verticalScrolling: false,
       paginated: false,
       pageTurnAnimation: 'none',
       pageTurnSound: false,
+      columns: 'auto',
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -224,6 +226,7 @@
   // Paginated mode (phase 1). The flag is a persisted reader setting; the
   // geometry lives in `pagination` below.
   let paginated = $derived(readerSettings.paginated ?? false);
+  let columns: ReaderColumns = $derived(readerSettings.columns ?? 'auto');
 
   let currentSpineIndex = $derived(navigation.currentSpineIndex);
   // The page box the pagination CSS and the pinned iframe height must agree on.
@@ -315,6 +318,7 @@
     getHyphenation: () => hyphenation,
     getMargins: () => margins,
     getPageBox: () => (paginated ? pageBox : null),
+    getColumns: () => columns,
     getCurrentChapterIndex: () => navigation.currentChapterIndex,
     setCurrentChapterIndex: (v: number) => (navigation.currentChapterIndex = v),
     getCurrentSpineIndex: () => currentSpineIndex,
@@ -482,6 +486,7 @@
           textAlign,
           direction,
           hyphenation,
+          columns,
           margins.top,
           margins.right,
           margins.bottom,
@@ -1023,6 +1028,7 @@
     void textAlign;
     void direction;
     void hyphenation;
+    void columns;
     void margins.top;
     void margins.right;
     void margins.bottom;

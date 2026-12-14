@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MessageKey } from '$lib/shared/i18n';
-  import type { ReaderPageTurnAnimation, ReaderSettings } from '$lib/shared/types';
+  import type { ReaderColumns, ReaderPageTurnAnimation, ReaderSettings } from '$lib/shared/types';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
   import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
 
@@ -21,6 +21,13 @@
     (['none', 'slide', 'fade'] as const).map((value) => ({
       value,
       label: t(`reader.page_turn_animation_${value}`),
+    })),
+  );
+
+  const columnsOptions = $derived(
+    (['auto', 'one', 'two'] as const).map((value) => ({
+      value,
+      label: t(`reader.columns_${value}`),
     })),
   );
 </script>
@@ -67,6 +74,41 @@
           onSettingsChange({ ...readerSettings, pageTurnSound: !readerSettings.pageTurnSound })}
       >
         <SwitchTrack checked={readerSettings.pageTurnSound} />
+      </button>
+    </div>
+  </div>
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center justify-between gap-3">
+      <span class="text-sm text-(--color-text-muted)">{t('reader.columns')}</span>
+      <div class="shrink-0" data-testid="columns-select">
+        <Dropdown
+          options={columnsOptions}
+          value={readerSettings.columns}
+          disabled={pagesOnly}
+          class="max-w-40 truncate rounded-full border-(--color-edge) bg-(--color-home-card) px-3.5 py-2 text-(--color-primary) hover:border-(--color-brand)/60"
+          onchange={(e) =>
+            onSettingsChange({
+              ...readerSettings,
+              columns: e.value as ReaderColumns,
+            })}
+        />
+      </div>
+    </div>
+  </div>
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center justify-between">
+      <span class="text-sm text-(--color-text-muted)">{t('reader.hyphenation')}</span>
+      <button
+        type="button"
+        class="flex shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-reader-chrome)"
+        role="switch"
+        aria-checked={readerSettings.hyphenation}
+        aria-label={t('reader.hyphenation')}
+        data-testid="hyphenation-switch"
+        onclick={() =>
+          onSettingsChange({ ...readerSettings, hyphenation: !readerSettings.hyphenation })}
+      >
+        <SwitchTrack checked={readerSettings.hyphenation} />
       </button>
     </div>
   </div>

@@ -176,7 +176,7 @@ describe('useEpubRender — pure helpers', () => {
       expect(css).toContain('font-size: 200%');
       expect(css).toContain('hyphens: auto');
     });
-    it('justify forces hyphenation + pretty wrap even when the setting is off (U1)', () => {
+    it('disables hyphenation on justified text when the setting is off', () => {
       const css = buildReaderOverrideCss({
         fontSize: 100,
         zoomLevel: 100,
@@ -189,7 +189,24 @@ describe('useEpubRender — pure helpers', () => {
         hyphenation: false,
         margins: { top: 1, bottom: 1, left: 1, right: 1 },
       });
-      expect(css).toContain('hyphens: auto');
+      expect(css).toContain('hyphens: none !important;');
+      expect(css).not.toContain('hyphens: auto');
+      expect(css).toContain('text-wrap: pretty');
+    });
+    it('enables hyphenation on justified text when the setting is on', () => {
+      const css = buildReaderOverrideCss({
+        fontSize: 100,
+        zoomLevel: 100,
+        themeMode: 'paper',
+        lineHeight: 1.7,
+        letterSpacing: 0,
+        paragraphSpacing: 1,
+        textAlign: 'justify',
+        direction: 'ltr',
+        hyphenation: true,
+        margins: { top: 1, bottom: 1, left: 1, right: 1 },
+      });
+      expect(css).toContain('hyphens: auto !important;');
       expect(css).toContain('text-wrap: pretty');
     });
     it('left path keeps explicit hyphenation control (U1)', () => {

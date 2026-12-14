@@ -448,7 +448,6 @@
               (v) => onSettingsChange({ ...readerSettings, direction: v as ReaderSettings['direction'] }),
               'direction-select',
             )}
-            {@render toggleRow(t('reader.hyphenation'), readerSettings.hyphenation, () => onSettingsChange({ ...readerSettings, hyphenation: !readerSettings.hyphenation }), t('reader.hyphenation'))}
             <!-- The page field counts the current chapter unless this is on, and
               then it counts the whole book in whatever unit the reading mode
               uses. Same row shape as the switch above it. -->

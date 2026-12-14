@@ -260,6 +260,9 @@
     <p class="mt-3 mb-0 text-xs text-(--color-text-muted)" data-testid="about-sounds-credit">
       {t('settings.about.sounds')}
     </p>
+    <p class="mt-2 mb-0 text-xs text-(--color-text-muted)" data-testid="about-fonts-credit">
+      {t('settings.about.fonts')}
+    </p>
   </Panel>
 
   <!-- Support: real repository URLs, opened through the Tauri opener.

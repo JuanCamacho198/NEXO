@@ -40,6 +40,16 @@ const READER_FONT_FACES: readonly ReaderFontFace[] = [
     file: 'atkinson-hyperlegible-latin-700-normal.woff2',
     weight: '700',
   },
+  {
+    family: 'OpenDyslexic',
+    file: 'opendyslexic-latin-400-normal.woff2',
+    weight: '400',
+  },
+  {
+    family: 'OpenDyslexic',
+    file: 'opendyslexic-latin-700-normal.woff2',
+    weight: '700',
+  },
 ];
 
 /** Public path prefix every face is served from, relative to the app origin. */

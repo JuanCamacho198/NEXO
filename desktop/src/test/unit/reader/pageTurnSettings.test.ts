@@ -76,3 +76,55 @@ describe('page-turn sound preference', () => {
     expect(savedValue('reader.pageTurnSound')).toBe('true');
   });
 });
+
+describe('columns preference', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it('defaults to auto, including on a database written before the key existed', async () => {
+    expect(getDefaultReaderSettings().columns).toBe('auto');
+    invokeMock.mockResolvedValueOnce([]);
+    expect((await getReaderSettings()).columns).toBe('auto');
+  });
+
+  it('falls back to auto for an unknown value', () => {
+    expect(sanitizeReaderSettings({ columns: 'three' as never }).columns).toBe('auto');
+  });
+
+  it('round-trips through the per-device settings store', async () => {
+    invokeMock.mockResolvedValue(undefined);
+    const saved = await upsertReaderSettings({ columns: 'two' });
+    expect(saved.columns).toBe('two');
+    expect(savedValue('reader.columns')).toBe(JSON.stringify('two'));
+
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValueOnce([
+      {
+        key: 'reader.columns',
+        valueJson: JSON.stringify('one'),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect((await getReaderSettings()).columns).toBe('one');
+  });
+});
+
+describe('hyphenation preference', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it('defaults to on, including on a database written before the key existed', async () => {
+    expect(getDefaultReaderSettings().hyphenation).toBe(true);
+    invokeMock.mockResolvedValueOnce([]);
+    expect((await getReaderSettings()).hyphenation).toBe(true);
+  });
+
+  it('round-trips false through the per-device settings store', async () => {
+    invokeMock.mockResolvedValue(undefined);
+    const saved = await upsertReaderSettings({ hyphenation: false });
+    expect(saved.hyphenation).toBe(false);
+    expect(savedValue('reader.hyphenation')).toBe('false');
+  });
+});

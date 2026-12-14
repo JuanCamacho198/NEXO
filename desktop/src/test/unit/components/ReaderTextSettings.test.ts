@@ -57,6 +57,7 @@ function makeSettings(overrides: Partial<ReaderSettings> = {}): ReaderSettings {
     paginated: false,
     pageTurnAnimation: 'none',
     pageTurnSound: false,
+    columns: 'auto',
     margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
     showHeader: true,
     showFooter: true,
@@ -331,7 +332,7 @@ describe('ReaderTextSettings (U5) — font preview and book exit', () => {
     await openDropdown(triggerOf(container, 'font-select'));
     const opts = screen.getAllByRole('option');
     expect(opts[0]?.textContent?.trim()).toBe('reader.fontDefault');
-    expect(opts.length).toBe(8);
+    expect(opts.length).toBe(9);
     await pickOption('reader.fontDefault');
   });
 
@@ -508,6 +509,49 @@ describe('ReaderTextSettings — page-turn sound', () => {
     expect(sw).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByTestId('reading-pages-only-hint')).toHaveTextContent(
       'reader.pages_mode_only',
+    );
+  });
+});
+
+describe('ReaderTextSettings — columns & hyphenation in Reading section', () => {
+  it('picks columns in pages mode and disables it in scroll mode', async () => {
+    const props = {
+      ...makeProps('epub'),
+      readerSettings: makeSettings({ paginated: true, columns: 'auto' }),
+    };
+    const { container, unmount } = render(ReaderTextSettings, props);
+    expect(triggerOf(container, 'columns-select')).not.toBeDisabled();
+    await chooseOption(container, 'columns-select', 'reader.columns_two');
+    expect(props.onSettingsChange).toHaveBeenCalledWith(
+      expect.objectContaining({ columns: 'two' }),
+    );
+    unmount();
+
+    const scrollProps = {
+      ...makeProps('epub'),
+      readerSettings: makeSettings({ paginated: false, columns: 'two' }),
+    };
+    const scrollRender = render(ReaderTextSettings, scrollProps);
+    expect(triggerOf(scrollRender.container, 'columns-select')).toBeDisabled();
+    expect(screen.getByTestId('reading-pages-only-hint')).toHaveTextContent(
+      'reader.pages_mode_only',
+    );
+  });
+
+  it('places hyphenation inside the Reading section and keeps it enabled in both modes', async () => {
+    const scrollProps = {
+      ...makeProps('epub'),
+      readerSettings: makeSettings({ paginated: false, hyphenation: true }),
+    };
+    render(ReaderTextSettings, scrollProps);
+    const readingSection = screen.getByTestId('reader-reading-section');
+    const sw = screen.getByTestId('hyphenation-switch');
+    expect(readingSection).toContainElement(sw);
+    expect(sw).not.toBeDisabled();
+    expect(sw).toHaveAttribute('aria-checked', 'true');
+    await fireEvent.click(sw);
+    expect(scrollProps.onSettingsChange).toHaveBeenCalledWith(
+      expect.objectContaining({ hyphenation: false }),
     );
   });
 });

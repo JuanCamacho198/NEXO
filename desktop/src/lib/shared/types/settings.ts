@@ -28,6 +28,7 @@ export const READER_VERTICAL_SCROLLING_SETTING_KEY = 'reader.verticalScrolling' 
 export const READER_PAGINATED_SETTING_KEY = 'reader.paginated' as const;
 export const READER_PAGE_TURN_ANIMATION_SETTING_KEY = 'reader.pageTurnAnimation' as const;
 export const READER_PAGE_TURN_SOUND_SETTING_KEY = 'reader.pageTurnSound' as const;
+export const READER_COLUMNS_SETTING_KEY = 'reader.columns' as const;
 export const READER_MARGINS_SETTING_KEY = 'reader.margins' as const; // deprecated — kept for reading legacy entries
 export const READER_MARGIN_TOP_SETTING_KEY = 'reader.margins.top' as const;
 export const READER_MARGIN_BOTTOM_SETTING_KEY = 'reader.margins.bottom' as const;
@@ -51,6 +52,8 @@ export type ReaderTextAlign = 'left' | 'center' | 'right' | 'justify';
 export type ReaderDirection = 'ltr' | 'rtl';
 /** How a page turn looks in paginated mode. `none` is the instant turn the reader always had. */
 export type ReaderPageTurnAnimation = 'none' | 'slide' | 'fade';
+/** Column layout in paginated mode: `'auto'` uses two columns above 1000 px, one otherwise. */
+export type ReaderColumns = 'auto' | 'one' | 'two';
 /**
  * How the reader reports their position.
  *
@@ -105,6 +108,8 @@ export type ReaderSettings = {
   pageTurnAnimation: ReaderPageTurnAnimation;
   /** Paper sound on each turn; pages mode only, off by default. */
   pageTurnSound: boolean;
+  /** Column layout in paginated mode; scroll mode always stays single column. */
+  columns: ReaderColumns;
   margins: {
     top: number; // 0.5–4 rem
     bottom: number;

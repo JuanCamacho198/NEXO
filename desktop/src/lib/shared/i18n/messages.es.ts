@@ -1487,6 +1487,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'reader.page_turn_sound': 'Sonido al pasar página',
   'settings.about.sounds':
     'Sonidos al pasar página: «RPG Audio» de Kenney (kenney.nl), publicados bajo Creative Commons Zero (CC0 1.0), dominio público.',
+  'settings.about.fonts':
+    'Fuentes de lectura incluidas: Newsreader, Literata, Manrope, Atkinson Hyperlegible y OpenDyslexic, bajo SIL Open Font License (OFL 1.1).',
   'reader.bookmark': 'Marcador',
   'reader.bookmarks_count': '{{count}} marcadores',
   'reader.bookmarksTitle': 'Marcadores',
@@ -1507,7 +1509,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'reader.margin_vertical': 'Margen vertical',
   'reader.margins': 'Márgenes',
   'reader.paragraph_spacing': 'Espaciado de párrafo',
-  'reader.hyphenation': 'Separación silábica',
+  'reader.hyphenation': 'Separar palabras con guion',
   'reader.book_page_totals': 'Páginas del libro completo',
   'reader.book_page_totals_tooltip':
     'El campo de página cuenta el libro completo en lugar del capítulo: columnas en modo Páginas y documentos en modo Desplazamiento',
@@ -1521,6 +1523,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'reader.fontLiterata': 'Literata',
   'reader.fontManrope': 'Manrope',
   'reader.fontAtkinson': 'Atkinson Hyperlegible',
+  'reader.fontOpenDyslexic': 'OpenDyslexic',
   'reader.fontSerifGeneric': 'Serif',
   'reader.fontSansGeneric': 'Sans serif',
   'reader.fontMonoGeneric': 'Monoespaciada',
@@ -1534,6 +1537,9 @@ export const messagesEs: Record<MessageKey, string> = {
   'reader.list_view': 'Vista de lista',
   'reader.align_left': 'Alinear a la izquierda',
   'reader.columns': 'Columnas',
+  'reader.columns_auto': 'Automático',
+  'reader.columns_one': 'Una',
+  'reader.columns_two': 'Dos',
   'reader.publisher_defaults': 'Valores del editor',
   'reader.vertical_scroll': 'Desplazamiento vertical',
   'reader.reading_mode': 'Modo de lectura',

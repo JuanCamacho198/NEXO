@@ -30,6 +30,7 @@
  */
 import {
   derivePageCount,
+  isAtMaxScroll,
   isOnGrid,
   measurePageBox,
   pageAfterTurn,
@@ -491,7 +492,7 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
     if (count !== pageCount) markLayoutChange();
     pageCount = count;
     lastContentWidth = el.scrollWidth;
-    if (!keepPage) currentPage = pageFromScrollLeft(el.scrollLeft, width, count);
+    if (!keepPage) currentPage = pageFromScrollLeft(el.scrollLeft, width, count, el.scrollWidth);
     if (currentPage > count && count > 0) currentPage = count;
     if (currentPage < 1) currentPage = 1;
     pinEndIfAnchored();
@@ -577,10 +578,13 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
         : Math.min(Math.max(anchor ?? currentPage, 1), Math.max(count, 1));
     const target = scrollLeftForPage(wanted, box.width, count);
     el.scrollLeft = target;
-    // Snapping against the live client box upholds the same acceptance criterion
-    // a turn does: `scrollLeft % clientWidth === 0` after the layout settles.
-    el.scrollLeft = snapToGrid(el.scrollLeft, el.clientWidth || box.width);
-    currentPage = pageFromScrollLeft(el.scrollLeft, box.width, count);
+    const liveWidth = el.clientWidth || box.width;
+    if (!(wanted === count && isAtMaxScroll(el.scrollLeft, liveWidth, el.scrollWidth))) {
+      // Snapping against the live client box upholds the same acceptance criterion
+      // a turn does: `scrollLeft % clientWidth === 0` after the layout settles.
+      el.scrollLeft = snapToGrid(el.scrollLeft, liveWidth);
+    }
+    currentPage = pageFromScrollLeft(el.scrollLeft, box.width, count, el.scrollWidth);
     // A resize is a claim on the page the reader is on, exactly as a turn is.
     // The reader asked to keep reading this page; a restore that lands afterwards
     // must not move them off it.
@@ -590,7 +594,12 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
       const live = scroller();
       if (live && live.scrollLeft !== claimed) {
         live.scrollLeft = claimed;
-        currentPage = pageFromScrollLeft(live.scrollLeft, pageBox?.width ?? 0, pageCount);
+        currentPage = pageFromScrollLeft(
+          live.scrollLeft,
+          pageBox?.width ?? 0,
+          pageCount,
+          live.scrollWidth,
+        );
       }
     });
     // The offset for the new grid is written and the reader's page is settled, so
@@ -679,7 +688,12 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
     const after = scroller();
     if (!pendingResize && after && pageBox && currentPage > 1) {
       after.scrollLeft = scrollLeftForPage(currentPage, pageBox.width, pageCount);
-      currentPage = pageFromScrollLeft(after.scrollLeft, pageBox.width, pageCount);
+      currentPage = pageFromScrollLeft(
+        after.scrollLeft,
+        pageBox.width,
+        pageCount,
+        after.scrollWidth,
+      );
     }
     pinEndIfAnchored();
   }
@@ -774,8 +788,18 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
     // the reader between two pages. Snapping against the live client box is what
     // upholds the acceptance criterion — `scrollLeft % clientWidth === 0` after
     // every turn.
-    container.scrollLeft = snapToGrid(container.scrollLeft, container.clientWidth || box.width);
-    currentPage = pageFromScrollLeft(container.scrollLeft, box.width, pageCount);
+    const liveWidth = container.clientWidth || box.width;
+    if (!(
+      clamped === pageCount && isAtMaxScroll(container.scrollLeft, liveWidth, container.scrollWidth)
+    )) {
+      container.scrollLeft = snapToGrid(container.scrollLeft, liveWidth);
+    }
+    currentPage = pageFromScrollLeft(
+      container.scrollLeft,
+      box.width,
+      pageCount,
+      container.scrollWidth,
+    );
     // The reader has now chosen a page in this chapter, so this page is claimed
     // for the rest of the chapter: a restore that lands afterwards (the CFI /
     // fragment scroll is scheduled on up to three nested animation frames, and
@@ -789,12 +813,17 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
     // schedules itself on up to three nested animation frames, so a single
     // re-assert can be overtaken by a restore that lands on frame 2 or 3
     // (measured: a turn to page 2 followed by the entry restore to page 9).
-    turnReassert.claim(target, (claimed) => {
+    turnReassert.claim(container.scrollLeft, (claimed) => {
       if (!deps.isPaginated()) return;
       const el = scroller();
       if (el && el.scrollLeft !== claimed) {
         el.scrollLeft = claimed;
-        currentPage = pageFromScrollLeft(el.scrollLeft, pageBox?.width ?? 0, pageCount);
+        currentPage = pageFromScrollLeft(
+          el.scrollLeft,
+          pageBox?.width ?? 0,
+          pageCount,
+          el.scrollWidth,
+        );
         deps.emitPreciseLocation();
       }
     });
@@ -839,7 +868,13 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
     }
     const live = container.clientWidth || box.width;
     if (live <= 0) return false;
-    const origin = resolveTurnOrigin(container.scrollLeft, live, pageCount, currentPage);
+    const origin = resolveTurnOrigin(
+      container.scrollLeft,
+      live,
+      pageCount,
+      currentPage,
+      container.scrollWidth,
+    );
     const next = pageAfterTurn(origin, delta, pageCount);
     return next === null ? false : applyPage(next);
   }
@@ -892,8 +927,19 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
     // until that snap has run is what keeps the reader's page their own.
     if (resizeSettling) return;
     const live = container.clientWidth || box.width;
-    if (live <= 0 || !isOnGrid(container.scrollLeft, live)) return;
-    currentPage = pageFromScrollLeft(container.scrollLeft, box.width, pageCount);
+    if (
+      live <= 0 ||
+      (!isOnGrid(container.scrollLeft, live) &&
+        !isAtMaxScroll(container.scrollLeft, live, container.scrollWidth))
+    ) {
+      return;
+    }
+    currentPage = pageFromScrollLeft(
+      container.scrollLeft,
+      box.width,
+      pageCount,
+      container.scrollWidth,
+    );
     // A user scroll is a claim too: the reader chose this page, so a later
     // restore must not move them, and the re-assert guard is kept in step.
     claimedPage = currentPage;

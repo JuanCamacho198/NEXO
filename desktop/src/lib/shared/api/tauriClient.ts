@@ -61,6 +61,7 @@ import {
   READER_PAGINATED_SETTING_KEY,
   READER_PAGE_TURN_ANIMATION_SETTING_KEY,
   READER_PAGE_TURN_SOUND_SETTING_KEY,
+  READER_COLUMNS_SETTING_KEY,
   READER_MARGINS_SETTING_KEY,
   READER_MARGIN_TOP_SETTING_KEY,
   READER_MARGIN_BOTTOM_SETTING_KEY,
@@ -76,6 +77,7 @@ import type {
   ReaderTextAlign,
   ReaderDirection,
   ReaderPageTurnAnimation,
+  ReaderColumns,
   ReaderProgressIndicator,
 } from '$lib/shared/types';
 import type { Notification } from '$lib/shared/types/notification';
@@ -562,6 +564,7 @@ const READER_THEME_MODES: ReadonlyArray<ReaderThemeMode> = ['paper', 'sepia', 'n
 const TEXT_ALIGN_MODES: ReadonlyArray<ReaderTextAlign> = ['left', 'center', 'right', 'justify'];
 const DIRECTION_MODES: ReadonlyArray<ReaderDirection> = ['ltr', 'rtl'];
 const PAGE_TURN_ANIMATIONS: ReadonlyArray<ReaderPageTurnAnimation> = ['none', 'slide', 'fade'];
+const READER_COLUMNS_MODES: ReadonlyArray<ReaderColumns> = ['auto', 'one', 'two'];
 const PROGRESS_MODES: ReadonlyArray<ReaderProgressIndicator> = [
   'percentage',
   'chapter',
@@ -586,11 +589,12 @@ const DEFAULT_READER_SETTINGS: ReaderSettings = {
   paragraphSpacing: 1,
   textAlign: 'left',
   direction: 'ltr',
-  hyphenation: false,
+  hyphenation: true,
   verticalScrolling: false,
   paginated: false,
   pageTurnAnimation: 'none',
   pageTurnSound: false,
+  columns: 'auto',
   margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
   showHeader: true,
   showFooter: true,
@@ -735,6 +739,7 @@ export const sanitizeReaderSettings = (input?: Partial<ReaderSettings> | null): 
       DEFAULT_READER_SETTINGS.pageTurnAnimation,
     ),
     pageTurnSound: sanitizeBoolean(next.pageTurnSound, DEFAULT_READER_SETTINGS.pageTurnSound),
+    columns: sanitizeEnum(next.columns, READER_COLUMNS_MODES, DEFAULT_READER_SETTINGS.columns),
     margins: sanitizeMargins(next.margins, DEFAULT_READER_SETTINGS.margins),
     showHeader: sanitizeBoolean(next.showHeader, DEFAULT_READER_SETTINGS.showHeader),
     showFooter: sanitizeBoolean(next.showFooter, DEFAULT_READER_SETTINGS.showFooter),
@@ -829,6 +834,11 @@ const buildReaderSettingsPayload = (settings: ReaderSettings): AppSettingDto[] =
     {
       key: READER_PAGE_TURN_SOUND_SETTING_KEY,
       valueJson: JSON.stringify(settings.pageTurnSound),
+      updatedAt: now,
+    },
+    {
+      key: READER_COLUMNS_SETTING_KEY,
+      valueJson: JSON.stringify(settings.columns),
       updatedAt: now,
     },
     {
@@ -927,6 +937,7 @@ export const getReaderSettings = async (): Promise<ReaderSettings> => {
       READER_PAGE_TURN_ANIMATION_SETTING_KEY,
     ) as ReaderPageTurnAnimation,
     pageTurnSound: readSettingValue(settings, READER_PAGE_TURN_SOUND_SETTING_KEY) as boolean,
+    columns: readSettingValue(settings, READER_COLUMNS_SETTING_KEY) as ReaderColumns,
     margins: (readSettingValue(
       settings,
       READER_MARGINS_SETTING_KEY,

@@ -1011,6 +1011,8 @@ export const messagesEn = {
   'reader.page_turn_sound': 'Page-turn sound',
   'settings.about.sounds':
     'Page-turn sounds: “RPG Audio” by Kenney (kenney.nl), released under Creative Commons Zero (CC0 1.0), public domain.',
+  'settings.about.fonts':
+    'Bundled reader fonts: Newsreader, Literata, Manrope, Atkinson Hyperlegible, and OpenDyslexic, licensed under the SIL Open Font License (OFL 1.1).',
   'reader.bookmark': 'Bookmark',
   'reader.bookmarks_count': '{{count}} bookmarks',
   'reader.bookmarksTitle': 'Bookmarks',
@@ -1045,6 +1047,7 @@ export const messagesEn = {
   'reader.fontLiterata': 'Literata',
   'reader.fontManrope': 'Manrope',
   'reader.fontAtkinson': 'Atkinson Hyperlegible',
+  'reader.fontOpenDyslexic': 'OpenDyslexic',
   'reader.fontSerifGeneric': 'Serif',
   'reader.fontSansGeneric': 'Sans serif',
   'reader.fontMonoGeneric': 'Monospace',
@@ -1058,6 +1061,9 @@ export const messagesEn = {
   'reader.list_view': 'List view',
   'reader.align_left': 'Align left',
   'reader.columns': 'Columns',
+  'reader.columns_auto': 'Auto',
+  'reader.columns_one': 'One',
+  'reader.columns_two': 'Two',
   'reader.publisher_defaults': 'Publisher defaults',
   'reader.vertical_scroll': 'Vertical scroll',
   'reader.reading_mode': 'Reading mode',

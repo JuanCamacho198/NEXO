@@ -45,6 +45,7 @@ import { setReaderError } from '$lib/stores/readerErrorState.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { createCoalescingRenderer } from '$lib/features/reader/viewer-epub/epubRenderCoalescer';
 import { extractPageText } from '$lib/features/reader/viewer-epub/epubPageText';
+import type { ReaderColumns } from '$lib/shared/types/settings';
 
 // ─── Types ─────────────────────────────────────────────────────
 export interface EpubChapterContent {
@@ -291,9 +292,10 @@ export function buildChapterSrcdoc(
     paragraphSpacing: 1,
     textAlign: 'left',
     direction: 'ltr',
-    hyphenation: false,
+    hyphenation: true,
     margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
     fontFamily: 'serif',
+    columns: 'auto',
   };
   let readerCss = buildReaderOverrideCss(
     imageOnly ? { ...cssOpts, layout: 'image-only' } : cssOpts,
@@ -421,6 +423,7 @@ export type EpubRenderDeps = {
    * height can never disagree about what a page is.
    */
   getPageBox?: () => { width: number; height: number } | null;
+  getColumns?: () => ReaderColumns;
   getCurrentChapterIndex: () => number;
   setCurrentChapterIndex: (v: number) => void;
   getCurrentSpineIndex: () => number;
@@ -555,6 +558,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       margins: deps.getMargins(),
       fontFamily: deps.getFontFamily(),
       pagination: currentPageBox(),
+      columns: deps.getColumns?.() ?? 'auto',
       // Derived from the live document, not from render-time state: this builder
       // runs again on every settings, zoom and theme change, and it REPLACES
       // the whole `<style>` text. Omitting the layout there measured as the
@@ -652,6 +656,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       margins: deps.getMargins(),
       fontFamily: deps.getFontFamily(),
       pagination: currentPageBox(),
+      columns: deps.getColumns?.() ?? 'auto',
     };
   }
 
