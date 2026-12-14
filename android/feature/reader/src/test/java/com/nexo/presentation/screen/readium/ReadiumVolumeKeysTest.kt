@@ -1,6 +1,8 @@
 package com.nexo.presentation.screen.readium
 
 import android.view.KeyEvent
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -37,6 +39,45 @@ class ReadiumVolumeKeysTest {
         assertEquals(VolumeKeyAction.NONE, action(keyCode = KeyEvent.KEYCODE_VOLUME_MUTE))
         assertEquals(VolumeKeyAction.NONE, action(keyCode = KeyEvent.KEYCODE_BACK))
         assertEquals(VolumeKeyAction.NONE, action(keyCode = KeyEvent.KEYCODE_DPAD_RIGHT))
+    }
+
+    @Test
+    fun `registered target consumes down repeat and up and only fires once`() {
+        val performed = mutableListOf<VolumeKeyAction>()
+        val target =
+            ReaderVolumeKeys.Target(
+                enabled = { true },
+                paginated = { true },
+                inForeground = { true },
+                perform = { performed += it },
+            )
+        ReaderVolumeKeys.register(target)
+        try {
+            val downEvent =
+                mockk<KeyEvent> {
+                    every { action } returns KeyEvent.ACTION_DOWN
+                    every { keyCode } returns down
+                    every { repeatCount } returns 0
+                }
+            val repeatEvent =
+                mockk<KeyEvent> {
+                    every { action } returns KeyEvent.ACTION_DOWN
+                    every { keyCode } returns down
+                    every { repeatCount } returns 1
+                }
+            val upEvent =
+                mockk<KeyEvent> {
+                    every { action } returns KeyEvent.ACTION_UP
+                    every { keyCode } returns down
+                    every { repeatCount } returns 0
+                }
+            assertEquals(true, ReaderVolumeKeys.handle(downEvent))
+            assertEquals(true, ReaderVolumeKeys.handle(repeatEvent))
+            assertEquals(true, ReaderVolumeKeys.handle(upEvent))
+            assertEquals(listOf(VolumeKeyAction.NEXT_PAGE), performed)
+        } finally {
+            ReaderVolumeKeys.unregister(target)
+        }
     }
 
     private fun action(

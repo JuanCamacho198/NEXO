@@ -1,11 +1,13 @@
 package com.nexo.presentation.screen.readium
 
 import com.nexo.domain.model.LayoutPreferences
+import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.domain.model.ReaderTheme
 import org.readium.r2.navigator.epub.EpubDefaults
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubPreferences
+import org.readium.r2.navigator.preferences.ColumnCount
 import org.readium.r2.navigator.preferences.TextAlign
 import org.readium.r2.navigator.preferences.Color as ReadiumColor
 import org.readium.r2.navigator.preferences.FontFamily as ReadiumFontFamily
@@ -46,6 +48,9 @@ fun ReaderSettings.toEpubPreferences(): EpubPreferences =
             when (fontName.lowercase()) {
                 ReaderSettings.FONT_ORIGINAL.lowercase() -> null
                 "sans-serif", ReaderSettings.FONT_SANS.lowercase() -> ReadiumFontFamily.SANS_SERIF
+                ReaderSettings.FONT_LITERATA.lowercase() -> ReadiumFontFamily(ReaderSettings.FONT_LITERATA)
+                ReaderSettings.FONT_ATKINSON.lowercase() -> ReadiumFontFamily(ReaderSettings.FONT_ATKINSON)
+                ReaderSettings.FONT_OPENDYSLEXIC.lowercase() -> ReadiumFontFamily(ReaderSettings.FONT_OPENDYSLEXIC)
                 else -> ReadiumFontFamily.SERIF
             },
         theme =
@@ -67,6 +72,13 @@ fun ReaderSettings.toEpubPreferences(): EpubPreferences =
         scroll = scrollMode == com.nexo.domain.model.ScrollMode.VERTICAL || verticalScroll,
         publisherStyles = editorValues,
         pageMargins = pageMarginsFor(layoutPrefs),
+        hyphens = hyphenation,
+        columnCount =
+            when (columns) {
+                ReaderColumns.AUTO -> ColumnCount.AUTO
+                ReaderColumns.ONE -> ColumnCount.ONE
+                ReaderColumns.TWO -> ColumnCount.TWO
+            },
     )
 
 internal fun pageMarginsFor(layout: LayoutPreferences): Double {

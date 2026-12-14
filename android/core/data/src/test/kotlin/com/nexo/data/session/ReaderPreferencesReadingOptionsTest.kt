@@ -3,6 +3,7 @@ package com.nexo.data.session
 import android.content.Context
 import android.content.SharedPreferences
 import com.nexo.domain.model.PageTurnAnimation
+import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.testutil.activeUserProviderFor
 import io.mockk.every
@@ -90,5 +91,46 @@ class ReaderPreferencesReadingOptionsTest {
     fun `save writes the page-turn animation`() {
         preferences().save(ReaderSettings(pageTurnAnimation = PageTurnAnimation.SLIDE))
         verify { editor.putString("page_turn_animation", "SLIDE") }
+    }
+
+    @Test
+    fun `hyphenation is on by default`() {
+        assertTrue(ReaderSettings().hyphenation)
+        assertTrue(preferences().load().hyphenation)
+    }
+
+    @Test
+    fun `hyphenation round-trips`() {
+        assertFalse(preferences(mapOf("hyphenation" to "false")).load().hyphenation)
+        preferences().save(ReaderSettings(hyphenation = false))
+        verify { editor.putBoolean("hyphenation", false) }
+    }
+
+    @Test
+    fun `columns default to auto`() {
+        assertEquals(ReaderColumns.AUTO, ReaderSettings().columns)
+        assertEquals(ReaderColumns.AUTO, preferences().load().columns)
+    }
+
+    @Test
+    fun `columns round-trip and fall back for unknown values`() {
+        assertEquals(ReaderColumns.ONE, preferences(mapOf("columns" to "ONE")).load().columns)
+        assertEquals(ReaderColumns.TWO, preferences(mapOf("columns" to "TWO")).load().columns)
+        assertEquals(ReaderColumns.AUTO, preferences(mapOf("columns" to "THREE")).load().columns)
+        preferences().save(ReaderSettings(columns = ReaderColumns.TWO))
+        verify { editor.putString("columns", "TWO") }
+    }
+
+    @Test
+    fun `bundled fonts round-trip`() {
+        listOf(
+            ReaderSettings.FONT_LITERATA,
+            ReaderSettings.FONT_ATKINSON,
+            ReaderSettings.FONT_OPENDYSLEXIC,
+        ).forEach { font ->
+            assertEquals(font, preferences(mapOf("font_name" to font)).load().fontName)
+            preferences().save(ReaderSettings(fontName = font))
+            verify { editor.putString("font_name", font) }
+        }
     }
 }

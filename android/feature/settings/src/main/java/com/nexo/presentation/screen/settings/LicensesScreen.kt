@@ -237,6 +237,7 @@ fun LicensesScreen(
         ) {
             item { CreditBlock(R.string.licenses_product_title, R.string.licenses_product_body) }
             item { CreditBlock(R.string.licenses_sounds_title, R.string.licenses_sounds_body) }
+            item { CreditBlock(R.string.licenses_fonts_title, R.string.licenses_fonts_body) }
 
             item {
                 LicenseSectionHeader(

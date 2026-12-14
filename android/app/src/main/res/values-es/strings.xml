@@ -663,6 +663,9 @@
     <string name="reader_font_original">Del libro</string>
     <string name="reader_font_serif">Con serifa</string>
     <string name="reader_font_sans">Sin serifa</string>
+    <string name="reader_font_literata">Literata</string>
+    <string name="reader_font_atkinson">Atkinson</string>
+    <string name="reader_font_opendyslexic">OpenDyslexic</string>
     <string name="reader_appearance_layout">Modo de lectura</string>
     <string name="reader_layout_pages">Páginas</string>
     <string name="reader_layout_scroll">Continuo</string>
@@ -688,6 +691,12 @@
     <string name="reader_page_turn_sound_hint">No suena con el teléfono en silencio o vibración.</string>
     <string name="reader_volume_keys">Pasar página con volumen</string>
     <string name="reader_volume_keys_hint">Bajar volumen pasa a la página siguiente; subir, a la anterior.</string>
+    <string name="reader_columns">Columnas</string>
+    <string name="reader_columns_auto">Automático</string>
+    <string name="reader_columns_one">Una</string>
+    <string name="reader_columns_two">Dos</string>
+    <string name="reader_hyphenation">Separar palabras con guion</string>
+    <string name="reader_hyphenation_hint">Divide las palabras largas según el idioma del libro.</string>
     <string name="pdf_zoom_section">Zoom</string>
     <string name="pdf_fit_text">Ajustar al texto</string>
     <string name="pdf_fit_width">Ajustar al ancho</string>

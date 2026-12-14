@@ -83,6 +83,39 @@ object ReaderVolumeKeys {
 }
 
 /**
+ * Generic volume-key paging hook shared by the EPUB and PDF readers.
+ *
+ * Registers with [ReaderVolumeKeys] while [active] is true, and routes
+ * volume-down/up presses to [onAction] only while [enabled] is true and the
+ * reader's lifecycle is at least [Lifecycle.State.RESUMED].
+ */
+@Composable
+fun VolumeKeyPagingEffect(
+    enabled: Boolean,
+    paginated: Boolean,
+    active: Boolean = true,
+    onAction: (VolumeKeyAction) -> Unit,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentPaginated by rememberUpdatedState(paginated)
+    val currentOnAction by rememberUpdatedState(onAction)
+
+    DisposableEffect(active, lifecycle) {
+        if (!active) return@DisposableEffect onDispose {}
+        val target =
+            ReaderVolumeKeys.Target(
+                enabled = { currentEnabled },
+                paginated = { currentPaginated },
+                inForeground = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
+                perform = { action -> currentOnAction(action) },
+            )
+        ReaderVolumeKeys.register(target)
+        onDispose { ReaderVolumeKeys.unregister(target) }
+    }
+}
+
+/**
  * Lets the volume keys turn pages (paginated) or scroll one screen (scroll mode)
  * while [ReaderSettings.volumeKeysTurnPages] is on.
  *
@@ -96,33 +129,25 @@ fun VolumeKeyPagingEffect(
     pageTurner: PageTurner?,
     onKeyTurn: () -> Unit,
 ) {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val enabled by rememberUpdatedState(settings.volumeKeysTurnPages)
-    val paginated by rememberUpdatedState(settings.isPaginated)
     val turner by rememberUpdatedState(pageTurner)
     val currentOnKeyTurn by rememberUpdatedState(onKeyTurn)
+    val currentFrag by rememberUpdatedState(navigatorFragment)
     val scope = rememberCoroutineScope()
 
-    DisposableEffect(navigatorFragment, lifecycle) {
-        val frag = navigatorFragment ?: return@DisposableEffect onDispose {}
-        val target =
-            ReaderVolumeKeys.Target(
-                enabled = { enabled },
-                paginated = { paginated },
-                inForeground = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
-                perform = { action ->
-                    currentOnKeyTurn()
-                    when (action) {
-                        VolumeKeyAction.NEXT_PAGE -> turner?.turn(forward = true)
-                        VolumeKeyAction.PREVIOUS_PAGE -> turner?.turn(forward = false)
-                        VolumeKeyAction.SCROLL_DOWN -> scope.launch { scrollOneScreen(frag, down = true) }
-                        VolumeKeyAction.SCROLL_UP -> scope.launch { scrollOneScreen(frag, down = false) }
-                        VolumeKeyAction.NONE -> Unit
-                    }
-                },
-            )
-        ReaderVolumeKeys.register(target)
-        onDispose { ReaderVolumeKeys.unregister(target) }
+    VolumeKeyPagingEffect(
+        enabled = settings.volumeKeysTurnPages,
+        paginated = settings.isPaginated,
+        active = navigatorFragment != null,
+    ) { action ->
+        val frag = currentFrag ?: return@VolumeKeyPagingEffect
+        currentOnKeyTurn()
+        when (action) {
+            VolumeKeyAction.NEXT_PAGE -> turner?.turn(forward = true)
+            VolumeKeyAction.PREVIOUS_PAGE -> turner?.turn(forward = false)
+            VolumeKeyAction.SCROLL_DOWN -> scope.launch { scrollOneScreen(frag, down = true) }
+            VolumeKeyAction.SCROLL_UP -> scope.launch { scrollOneScreen(frag, down = false) }
+            VolumeKeyAction.NONE -> Unit
+        }
     }
 }
 

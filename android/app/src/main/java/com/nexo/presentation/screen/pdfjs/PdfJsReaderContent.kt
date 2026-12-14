@@ -47,6 +47,8 @@ import com.nexo.domain.model.PdfFit
 import com.nexo.domain.model.PdfViewSettings
 import com.nexo.domain.model.ReaderTheme
 import com.nexo.domain.model.ScrollMode
+import com.nexo.presentation.screen.readium.VolumeKeyAction
+import com.nexo.presentation.screen.readium.VolumeKeyPagingEffect
 import com.nexo.presentation.viewmodel.DictionaryMarks
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import com.nexo.presentation.viewmodel.reader.ReaderSelectionState
@@ -372,9 +374,17 @@ fun PdfJsReaderContent(
         }
     }
     // Observed, never read with `.value`: lint rejects a StateFlow read inside composition
-    // (StateFlowValueCalledInComposition). The dim overlay only needs this one field.
+    // (StateFlowValueCalledInComposition). The dim overlay and volume-key hook read from here.
     val settingsState by viewModel.settingsUiState.collectAsState()
     val brightnessPercent = settingsState.readerSettings.pdf.brightnessPercent
+    VolumeKeyPagingEffect(
+        enabled = settingsState.readerSettings.volumeKeysTurnPages,
+        paginated = settingsState.readerSettings.pdf.scrollMode == ScrollMode.PAGINATED,
+        active = webView != null,
+    ) { action ->
+        val js = pdfVolumeKeyJs(action) ?: return@VolumeKeyPagingEffect
+        webView?.evaluateJavascript(js, null)
+    }
     Box(modifier = modifier) {
         key(webViewGeneration) {
             AndroidView(
@@ -576,6 +586,15 @@ internal fun pdfViewJson(pdf: PdfViewSettings): String =
         .put("scroll", pdf.scrollMode.param())
         .put("theme", pdf.theme.param())
         .toString()
+
+internal fun pdfVolumeKeyJs(action: VolumeKeyAction): String? =
+    when (action) {
+        VolumeKeyAction.NEXT_PAGE -> "window.nexoPageStep(1)"
+        VolumeKeyAction.PREVIOUS_PAGE -> "window.nexoPageStep(-1)"
+        VolumeKeyAction.SCROLL_DOWN -> "window.nexoScrollScreen && window.nexoScrollScreen(1)"
+        VolumeKeyAction.SCROLL_UP -> "window.nexoScrollScreen && window.nexoScrollScreen(-1)"
+        VolumeKeyAction.NONE -> null
+    }
 
 /**
  * The highlight paint layer, isolated behind its own composition scope.

@@ -663,6 +663,9 @@
     <string name="reader_font_original">Book\'s</string>
     <string name="reader_font_serif">Serif</string>
     <string name="reader_font_sans">Sans serif</string>
+    <string name="reader_font_literata">Literata</string>
+    <string name="reader_font_atkinson">Atkinson</string>
+    <string name="reader_font_opendyslexic">OpenDyslexic</string>
     <string name="reader_appearance_layout">Reading mode</string>
     <string name="reader_layout_pages">Pages</string>
     <string name="reader_layout_scroll">Scroll</string>
@@ -688,6 +691,12 @@
     <string name="reader_page_turn_sound_hint">Quiet when your phone is on silent or vibrate.</string>
     <string name="reader_volume_keys">Turn pages with volume keys</string>
     <string name="reader_volume_keys_hint">Volume down goes to the next page, volume up to the previous one.</string>
+    <string name="reader_columns">Columns</string>
+    <string name="reader_columns_auto">Auto</string>
+    <string name="reader_columns_one">One</string>
+    <string name="reader_columns_two">Two</string>
+    <string name="reader_hyphenation">Hyphenation</string>
+    <string name="reader_hyphenation_hint">Splits long words across lines using the book\'s language.</string>
     <string name="pdf_zoom_section">Zoom</string>
     <string name="pdf_fit_text">Fit to text</string>
     <string name="pdf_fit_width">Fit to width</string>

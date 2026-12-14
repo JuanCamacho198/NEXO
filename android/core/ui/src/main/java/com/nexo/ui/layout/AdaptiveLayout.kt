@@ -36,13 +36,34 @@ object AdaptiveLayout {
      */
     const val READER_MAX_COLUMN_WIDTH_DP = 720
 
+    /** Minimum viewport width (dp) where Auto columns switches to two columns. */
+    const val TWO_COLUMN_MIN_WIDTH_DP = 1000
+
+    /** Upper bound for a two-column spread on wide tablets and large displays. */
+    const val READER_MAX_TWO_COLUMN_WIDTH_DP = 1280
+
     /**
      * Upper bound on the reader column width for a viewport.
      *
      * At compact width this returns the available width unchanged, so the phone
      * layout is byte-identical: the cap only bites from [MEDIUM_MIN_WIDTH_DP] up.
      */
-    fun readerMaxWidthDp(availableWidthDp: Int): Int = if (availableWidthDp < MEDIUM_MIN_WIDTH_DP) availableWidthDp else READER_MAX_COLUMN_WIDTH_DP
+    fun readerMaxWidthDp(availableWidthDp: Int): Int = readerMaxWidthDp(availableWidthDp, allowTwoColumns = false)
+
+    /**
+     * Upper bound on the reader width, relaxing the single-column cap when
+     * two-column paginated layout is active so wide screens can display two
+     * readable columns side by side.
+     */
+    fun readerMaxWidthDp(
+        availableWidthDp: Int,
+        allowTwoColumns: Boolean,
+    ): Int =
+        when {
+            availableWidthDp < MEDIUM_MIN_WIDTH_DP -> availableWidthDp
+            allowTwoColumns -> availableWidthDp.coerceAtMost(READER_MAX_TWO_COLUMN_WIDTH_DP)
+            else -> READER_MAX_COLUMN_WIDTH_DP
+        }
 
     /** Fixed column count for the book grids (library shelf, discover results). */
     fun gridColumnCount(widthDp: Int): Int =

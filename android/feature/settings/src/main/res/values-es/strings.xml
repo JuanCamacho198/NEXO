@@ -9,6 +9,8 @@
 	<string name="licenses_product_body">NEXO se distribuye bajo la licencia Apache 2.0. Puedes usarlo, modificarlo y redistribuirlo, incluso comercialmente, siempre que el aviso de copyright y esta licencia lo acompanen. El texto completo esta en el archivo LICENSE del repositorio del proyecto.</string>
 	<string name="licenses_sounds_title">Sonidos</string>
 	<string name="licenses_sounds_body">Sonidos al pasar página: «RPG Audio» de Kenney (kenney.nl), publicados bajo Creative Commons Zero (CC0 1.0), dominio público.</string>
+	<string name="licenses_fonts_title">Fuentes</string>
+	<string name="licenses_fonts_body">Fuentes de lectura incluidas, todas bajo la licencia SIL Open Font License 1.1 (OFL-1.1): Literata de TypeTogether, Atkinson Hyperlegible del Braille Institute of America y OpenDyslexic de Abbie Gonzalez.</string>
 	<string name="licenses_third_party_title">Bibliotecas de terceros</string>
 	<string name="licenses_third_party_count">Esta compilacion incluye %1$d bibliotecas. Cada aviso pertenece a su autor y se lista bajo la licencia con la que se publico.</string>
 	<string name="licenses_unavailable_body">No se pudo leer el inventario de licencias en esta compilacion. Cada biblioteca distribuida sigue cubierta por su propia licencia; esta lista solo ordena esa atribucion.</string>

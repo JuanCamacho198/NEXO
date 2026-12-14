@@ -7,6 +7,7 @@ import com.nexo.domain.model.LineHeightPreset
 import com.nexo.domain.model.PageTurnAnimation
 import com.nexo.domain.model.PdfFit
 import com.nexo.domain.model.PdfViewSettings
+import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.domain.model.ReaderTheme
 import com.nexo.domain.model.ScrollMode
@@ -148,6 +149,13 @@ class ReaderPreferences(
                 ),
             pageTurnSound = prefs.getBoolean(KEY_PAGE_TURN_SOUND, defaults.pageTurnSound),
             volumeKeysTurnPages = prefs.getBoolean(KEY_VOLUME_KEYS, defaults.volumeKeysTurnPages),
+            hyphenation = prefs.getBoolean(KEY_HYPHENATION, defaults.hyphenation),
+            columns =
+                safeValueOf(
+                    ReaderColumns.entries,
+                    prefs.getString(KEY_COLUMNS, null) ?: "",
+                    defaults.columns,
+                ),
         )
     }
 
@@ -178,6 +186,8 @@ class ReaderPreferences(
                 .putString(KEY_PAGE_TURN_ANIMATION, settings.pageTurnAnimation.name)
                 .putBoolean(KEY_PAGE_TURN_SOUND, settings.pageTurnSound)
                 .putBoolean(KEY_VOLUME_KEYS, settings.volumeKeysTurnPages)
+                .putBoolean(KEY_HYPHENATION, settings.hyphenation)
+                .putString(KEY_COLUMNS, settings.columns.name)
 
         if (settings.customHighlightColors != null) {
             val arr = JSONArray()
@@ -221,5 +231,7 @@ class ReaderPreferences(
         private const val KEY_PAGE_TURN_ANIMATION = "page_turn_animation"
         private const val KEY_PAGE_TURN_SOUND = "page_turn_sound"
         private const val KEY_VOLUME_KEYS = "volume_keys_turn_pages"
+        private const val KEY_HYPHENATION = "hyphenation"
+        private const val KEY_COLUMNS = "columns"
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.PageTurnAnimation
+import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.domain.model.ScrollMode
 import com.nexo.ui.components.molecules.reader.ReaderSheetColors
@@ -70,6 +71,31 @@ fun ReadingOptionsSection(
         }
 
         Spacer(Modifier.height(16.dp))
+        AppearanceSectionLabel(stringResource(R.string.reader_columns))
+        SegmentedRow(modifier = Modifier.alpha(if (paginated) 1f else 0.55f)) {
+            listOf(
+                ReaderColumns.AUTO to R.string.reader_columns_auto,
+                ReaderColumns.ONE to R.string.reader_columns_one,
+                ReaderColumns.TWO to R.string.reader_columns_two,
+            ).forEach { (columns, labelRes) ->
+                TextSegment(
+                    selected = settings.columns == columns,
+                    label = stringResource(labelRes),
+                    onClick = { onSettingsChanged(settings.copy(columns = columns)) },
+                    enabled = paginated,
+                )
+            }
+        }
+        if (!paginated) {
+            Text(
+                text = stringResource(R.string.reader_page_turn_pages_only),
+                style = MaterialTheme.typography.bodySmall,
+                color = ReaderSheetColors.TextSecondary,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
         Column(
             modifier =
                 Modifier
@@ -88,6 +114,39 @@ fun ReadingOptionsSection(
                 onCheckedChange = { onSettingsChanged(settings.copy(pageTurnSound = it)) },
                 enabled = paginated,
             )
+            ReadingSwitchRow(
+                title = stringResource(R.string.reader_volume_keys),
+                hint = stringResource(R.string.reader_volume_keys_hint),
+                checked = settings.volumeKeysTurnPages,
+                onCheckedChange = { onSettingsChanged(settings.copy(volumeKeysTurnPages = it)) },
+            )
+            ReadingSwitchRow(
+                title = stringResource(R.string.reader_hyphenation),
+                hint = stringResource(R.string.reader_hyphenation_hint),
+                checked = settings.hyphenation,
+                onCheckedChange = { onSettingsChanged(settings.copy(hyphenation = it)) },
+            )
+        }
+    }
+}
+
+/** Reading options that apply to PDF too (currently volume-key paging). */
+@Composable
+fun PdfReadingOptionsSection(
+    settings: ReaderSettings,
+    onSettingsChanged: (ReaderSettings) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        AppearanceSectionLabel(stringResource(R.string.reader_appearance_reading))
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(ReaderSheetColors.SurfaceRaised)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
             ReadingSwitchRow(
                 title = stringResource(R.string.reader_volume_keys),
                 hint = stringResource(R.string.reader_volume_keys_hint),

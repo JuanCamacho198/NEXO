@@ -131,10 +131,21 @@ enum class PageTurnAnimation {
 }
 
 /**
+ * Column count in paginated mode. [AUTO] uses two columns on wide screens
+ * (~1000 dp+) and one otherwise.
+ */
+enum class ReaderColumns {
+    AUTO,
+    ONE,
+    TWO,
+}
+
+/**
  * User-customizable reading settings.
  *
  * New fields added during the Reader Pencil Redesign:
- * - [fontName]: [FONT_ORIGINAL], [FONT_SERIF] or [FONT_SANS] (legacy "Merriweather" reads as serif)
+ * - [fontName]: [FONT_ORIGINAL], [FONT_SERIF], [FONT_SANS], [FONT_LITERATA],
+ *   [FONT_ATKINSON], or [FONT_OPENDYSLEXIC] (legacy "Merriweather" reads as serif)
  * - [scrollMode]: vertical scrolling vs paginated
  * - [layoutPrefs]: margins and alignment preferences
  * - [editorValues]: keep the publisher's styles. While on, the EPUB engine
@@ -157,6 +168,8 @@ data class ReaderSettings(
     val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.NONE,
     val pageTurnSound: Boolean = false,
     val volumeKeysTurnPages: Boolean = false,
+    val hyphenation: Boolean = true,
+    val columns: ReaderColumns = ReaderColumns.AUTO,
 ) {
     companion object {
         const val PREFS_KEY = "reader_settings"
@@ -169,5 +182,14 @@ data class ReaderSettings(
 
         /** [fontName] for a sans-serif face. */
         const val FONT_SANS = "Arial"
+
+        /** [fontName] for the bundled Literata serif typeface. */
+        const val FONT_LITERATA = "Literata"
+
+        /** [fontName] for the bundled Atkinson Hyperlegible typeface. */
+        const val FONT_ATKINSON = "Atkinson Hyperlegible"
+
+        /** [fontName] for the bundled OpenDyslexic typeface. */
+        const val FONT_OPENDYSLEXIC = "OpenDyslexic"
     }
 }
