@@ -8,16 +8,7 @@
 
 export type AddressClass = 'public' | 'lan' | 'blocked';
 
-type Ipv6Groups = readonly [
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-];
+type Ipv6Groups = readonly number[];
 
 const IPV4_OCTET = /^(0|[1-9][0-9]{0,2})$/;
 const HEX_GROUP = /^[0-9a-f]{1,4}$/;
@@ -65,7 +56,7 @@ function parseIpv6(input: string): Ipv6Groups | null {
     if (lower.startsWith(':') || lower.endsWith(':')) return null;
     const groups = parseIpv6Groups(lower.split(':'), true);
     if (groups === null || groups.length !== 8) return null;
-    return groups as Ipv6Groups;
+    return groups;
   }
   const left = lower.slice(0, compression);
   const right = lower.slice(compression + 2);
@@ -76,7 +67,7 @@ function parseIpv6(input: string): Ipv6Groups | null {
   const missing = 8 - (leftGroups.length + rightGroups.length);
   if (missing < 1) return null;
   const groups = [...leftGroups, ...new Array<number>(missing).fill(0), ...rightGroups];
-  return groups as Ipv6Groups;
+  return groups;
 }
 
 function classifyIpv4(value: number): AddressClass {
