@@ -29,6 +29,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +83,14 @@ internal fun DictionaryWordCard(
                 }
             },
         )
+
+    // `rememberSwipeToDismissBoxState` uses `rememberSaveable` keyed under `word.id` in LazyColumn:
+    // when Undo restores the item, snap it back to Settled so it doesn't stay swiped off-screen.
+    LaunchedEffect(word.id) {
+        if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+        }
+    }
 
     SwipeToDismissBox(
         state = dismissState,
@@ -267,12 +276,12 @@ private fun WordHeadlineRow(word: DictionaryWord) {
         if (partOfSpeech.isNotEmpty()) {
             Surface(
                 shape = BadgeShape,
-                color = colors.backgroundBlueTransparent,
+                color = MaterialTheme.colorScheme.secondaryContainer,
             ) {
                 Text(
                     text = partOfSpeech,
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.accentBlue,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                 )

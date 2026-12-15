@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -88,11 +90,14 @@ internal fun EditWordBottomSheet(
 ) {
     val colors = nexoColors
     val hasChangesState = rememberUpdatedState(uiState.hasEditChanges)
+    val isSavingState = rememberUpdatedState(uiState.isSaving)
     val sheetState =
         rememberModalBottomSheetState(
             skipPartiallyExpanded = true,
             confirmValueChange = { target ->
-                if (target == SheetValue.Hidden && hasChangesState.value) {
+                if (target == SheetValue.Hidden && isSavingState.value) {
+                    false
+                } else if (target == SheetValue.Hidden && hasChangesState.value) {
                     onRequestClose()
                     false
                 } else {
@@ -102,7 +107,7 @@ internal fun EditWordBottomSheet(
         )
 
     ModalBottomSheet(
-        onDismissRequest = onRequestClose,
+        onDismissRequest = { if (!isSavingState.value) onRequestClose() },
         sheetState = sheetState,
         containerColor = colors.surface,
     ) {
@@ -117,6 +122,7 @@ internal fun EditWordBottomSheet(
                 title = word.word,
                 partOfSpeech = uiState.editPartOfSpeechText,
                 phonetic = uiState.editPhoneticText,
+                closeEnabled = !uiState.isSaving,
                 onClose = onRequestClose,
             )
 
@@ -197,6 +203,7 @@ internal fun EditWordBottomSheet(
 internal fun AddWordBottomSheet(
     wordText: String,
     definitionText: String,
+    isSaving: Boolean,
     onWordChange: (String) -> Unit,
     onDefinitionChange: (String) -> Unit,
     onConfirm: () -> Unit,
@@ -205,11 +212,14 @@ internal fun AddWordBottomSheet(
     val colors = nexoColors
     var showDiscardConfirm by remember { mutableStateOf(false) }
     val hasDraftState = rememberUpdatedState(wordText.isNotBlank() || definitionText.isNotBlank())
+    val isSavingState = rememberUpdatedState(isSaving)
     val requestClose = {
-        if (hasDraftState.value) {
-            showDiscardConfirm = true
-        } else {
-            onDismiss()
+        if (!isSavingState.value) {
+            if (hasDraftState.value) {
+                showDiscardConfirm = true
+            } else {
+                onDismiss()
+            }
         }
     }
 
@@ -217,7 +227,9 @@ internal fun AddWordBottomSheet(
         rememberModalBottomSheetState(
             skipPartiallyExpanded = true,
             confirmValueChange = { target ->
-                if (target == SheetValue.Hidden && hasDraftState.value) {
+                if (target == SheetValue.Hidden && isSavingState.value) {
+                    false
+                } else if (target == SheetValue.Hidden && hasDraftState.value) {
                     showDiscardConfirm = true
                     false
                 } else {
@@ -242,6 +254,7 @@ internal fun AddWordBottomSheet(
                 title = stringResource(R.string.dictionary_add_word),
                 partOfSpeech = "",
                 phonetic = "",
+                closeEnabled = !isSaving,
                 onClose = requestClose,
             )
 
@@ -277,7 +290,7 @@ internal fun AddWordBottomSheet(
                     keyboardActions =
                         KeyboardActions(
                             onDone = {
-                                if (wordText.isNotBlank()) onConfirm()
+                                if (wordText.isNotBlank() && !isSaving) onConfirm()
                             },
                         ),
                 )
@@ -285,8 +298,8 @@ internal fun AddWordBottomSheet(
 
             SheetActionBar(
                 confirmLabel = stringResource(R.string.dictionary_add_confirm),
-                confirmEnabled = wordText.isNotBlank(),
-                isSaving = false,
+                confirmEnabled = wordText.isNotBlank() && !isSaving,
+                isSaving = isSaving,
                 onCancel = requestClose,
                 onConfirm = onConfirm,
             )
@@ -309,6 +322,7 @@ private fun SheetHeader(
     title: String,
     partOfSpeech: String,
     phonetic: String,
+    closeEnabled: Boolean,
     onClose: () -> Unit,
 ) {
     val colors = nexoColors
@@ -340,12 +354,12 @@ private fun SheetHeader(
                     if (badge.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = colors.backgroundBlueTransparent,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             Text(
                                 text = badge,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = colors.accentBlue,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
@@ -363,6 +377,7 @@ private fun SheetHeader(
         }
         IconButton(
             onClick = onClose,
+            enabled = closeEnabled,
             modifier = Modifier.size(48.dp),
         ) {
             Icon(
@@ -404,13 +419,14 @@ private fun PartOfSpeechSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             presets.forEach { preset ->
-                val selected = value.trim().equals(preset, ignoreCase = true)
+                val isSelected = value.trim().equals(preset, ignoreCase = true)
                 NexoChip(
                     label = preset,
-                    selected = selected,
+                    selected = isSelected,
                     onClick = { onPresetToggle(preset) },
-                    containerColor = if (selected) colors.primary else colors.surfaceVariant,
-                    labelColor = if (selected) MaterialTheme.colorScheme.onPrimary else colors.textPrimary,
+                    modifier = Modifier.semantics { selected = isSelected },
+                    containerColor = if (isSelected) colors.primary else colors.surfaceVariant,
+                    labelColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else colors.textPrimary,
                 )
             }
         }
@@ -446,6 +462,7 @@ private fun SheetActionBar(
         NexoButton(
             onClick = onCancel,
             variant = NexoButtonVariant.TEXT,
+            enabled = !isSaving,
             modifier = Modifier.height(ActionButtonHeight),
         ) {
             Text(text = stringResource(R.string.reader_cancel))
@@ -599,8 +616,8 @@ internal fun isUnknownAuthor(raw: String): Boolean {
 private val UNKNOWN_AUTHOR_SENTINELS =
     setOf("unknown", "unknown author", "desconocido", "autor desconocido", "n/a")
 
-private fun DictionaryWord.hasEvidence(): Boolean =
+internal fun DictionaryWord.hasEvidence(): Boolean =
     !quote.isNullOrBlank() ||
         !sourceBookTitle.isNullOrBlank() ||
-        !sourceBookAuthor.isNullOrBlank() ||
+        (!sourceBookAuthor.isNullOrBlank() && !isUnknownAuthor(sourceBookAuthor.orEmpty())) ||
         !sourceChapter.isNullOrBlank()

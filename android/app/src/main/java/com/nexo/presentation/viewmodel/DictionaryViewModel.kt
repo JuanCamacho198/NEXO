@@ -33,6 +33,8 @@ data class DictionaryUiState(
     val isLoading: Boolean = true,
     /** Word removed from the list but not yet deleted: the Undo snackbar is still showing. */
     val pendingDeletion: DictionaryWord? = null,
+    /** Pending (undoable) and in-flight deletions excluded from [totalWordCount] and the list. */
+    val hiddenIds: Set<String> = emptySet(),
     val showAddDialog: Boolean = false,
     val addWordText: String = "",
     val addDefinitionText: String = "",
@@ -44,9 +46,9 @@ data class DictionaryUiState(
     val showDiscardConfirm: Boolean = false,
     val isSaving: Boolean = false,
 ) {
-    /** Saved words the user still sees, i.e. excluding a deletion awaiting Undo. */
+    /** Saved words the user still sees, excluding both pending and in-flight deletions. */
     val totalWordCount: Int
-        get() = words.count { it.id != pendingDeletion?.id }
+        get() = words.count { it.id !in hiddenIds }
 
     /** Whether the visible list is narrowed by the search query or the "no definition" filter. */
     val isFiltering: Boolean
@@ -112,6 +114,7 @@ class DictionaryViewModel(
                         searchQuery = controls.query,
                         sort = controls.sort,
                         missingDefinitionOnly = controls.missingDefinitionOnly,
+                        hiddenIds = controls.hiddenIds,
                         filteredWords = visible,
                         sections = sections,
                         isLoading = false,
@@ -147,6 +150,7 @@ class DictionaryViewModel(
     }
 
     fun onDismissAddDialog() {
+        if (_uiState.value.isSaving) return
         _uiState.update { it.copy(showAddDialog = false, addWordText = "", addDefinitionText = "") }
     }
 
@@ -159,42 +163,60 @@ class DictionaryViewModel(
     }
 
     fun onAddWordConfirm() {
-        val trimmed = _uiState.value.addWordText.trim()
+        val state = _uiState.value
+        if (state.isSaving) return
+        val trimmed = state.addWordText.trim()
         if (trimmed.isBlank()) return
         val definition =
-            _uiState.value.addDefinitionText
+            state.addDefinitionText
                 .trim()
                 .takeIf { it.isNotBlank() }
 
+        _uiState.update { it.copy(isSaving = true) }
         viewModelScope.launch {
-            val userId = activeUser.requireUserId()
-            if (dictionaryRepository.exists(trimmed, userId)) {
-                _uiEvent.emit(
-                    UiEvent.ShowSnackbar(
-                        stringResolver.get(R.string.dictionary_duplicate, trimmed),
-                    ),
-                )
-            } else {
-                dictionaryRepository.save(trimmed, userId, definition).fold(
-                    onSuccess = {
-                        _uiEvent.emit(
-                            UiEvent.ShowSnackbar(
-                                stringResolver.get(R.string.dictionary_added, trimmed),
-                                NoticeTone.SUCCESS,
-                            ),
-                        )
-                    },
-                    onFailure = { e ->
-                        _uiEvent.emit(
-                            UiEvent.ShowSnackbar(
-                                e.message ?: stringResolver.get(R.string.dictionary_snackbar_save_failed),
-                                NoticeTone.ERROR,
-                            ),
-                        )
-                    },
-                )
+            try {
+                val userId = activeUser.requireUserId()
+                // If the user is re-adding a word that is still parked in the Undo window,
+                // commit its deletion first so `exists()` does not reject it as a duplicate.
+                val matchingPending =
+                    _uiState.value.pendingDeletion?.takeIf {
+                        it.word.trim().equals(trimmed, ignoreCase = true)
+                    }
+                if (matchingPending != null) {
+                    commitDeletionSuspending(matchingPending, userId)
+                }
+                if (dictionaryRepository.exists(trimmed, userId)) {
+                    _uiEvent.emit(
+                        UiEvent.ShowSnackbar(
+                            stringResolver.get(R.string.dictionary_duplicate, trimmed),
+                        ),
+                    )
+                } else {
+                    dictionaryRepository.save(trimmed, userId, definition).fold(
+                        onSuccess = {
+                            _uiEvent.emit(
+                                UiEvent.ShowSnackbar(
+                                    stringResolver.get(R.string.dictionary_added, trimmed),
+                                    NoticeTone.SUCCESS,
+                                ),
+                            )
+                        },
+                        onFailure = { e ->
+                            _uiEvent.emit(
+                                UiEvent.ShowSnackbar(
+                                    e.message ?: stringResolver.get(R.string.dictionary_snackbar_save_failed),
+                                    NoticeTone.ERROR,
+                                ),
+                            )
+                        },
+                    )
+                }
+                _uiState.update {
+                    it.copy(showAddDialog = false, addWordText = "", addDefinitionText = "", isSaving = false)
+                }
+            } finally {
+                _uiState.update { it.copy(isSaving = false) }
             }
-            _uiState.update { it.copy(showAddDialog = false, addWordText = "", addDefinitionText = "") }
         }
     }
 
@@ -220,27 +242,40 @@ class DictionaryViewModel(
         controls.update { it.copy(hiddenIds = it.hiddenIds - word.id) }
     }
 
-    fun onCommitPendingDeletion() {
+    /**
+     * Commits the pending deletion. When [wordId] is supplied (from a snackbar dismissal), only
+     * commits if that exact word is still pending — guarding against stale snackbar callbacks.
+     */
+    fun onCommitPendingDeletion(wordId: String? = null) {
         val word = _uiState.value.pendingDeletion ?: return
+        if (wordId != null && word.id != wordId) return
         commitDeletion(word)
     }
 
     private fun commitDeletion(word: DictionaryWord) {
         _uiState.update { if (it.pendingDeletion?.id == word.id) it.copy(pendingDeletion = null) else it }
         viewModelScope.launch {
-            val result = runCatching { dictionaryRepository.delete(word.id, activeUser.requireUserId()) }
-            // On success the id stays hidden: the repository flow may re-emit a beat later and the
-            // row must not flash back. Ids are never reused, so keeping it costs nothing.
-            val error = result.exceptionOrNull() ?: return@launch
-            if (error is CancellationException) throw error
-            controls.update { it.copy(hiddenIds = it.hiddenIds - word.id) }
-            _uiEvent.emit(
-                UiEvent.ShowSnackbar(
-                    error.message ?: stringResolver.get(R.string.dictionary_snackbar_delete_failed),
-                    NoticeTone.ERROR,
-                ),
-            )
+            commitDeletionSuspending(word, activeUser.requireUserId())
         }
+    }
+
+    private suspend fun commitDeletionSuspending(
+        word: DictionaryWord,
+        userId: String,
+    ) {
+        _uiState.update { if (it.pendingDeletion?.id == word.id) it.copy(pendingDeletion = null) else it }
+        val result = runCatching { dictionaryRepository.delete(word.id, userId) }
+        // On success the id stays hidden: the repository flow may re-emit a beat later and the
+        // row must not flash back. Ids are never reused, so keeping it costs nothing.
+        val error = result.exceptionOrNull() ?: return
+        if (error is CancellationException) throw error
+        controls.update { it.copy(hiddenIds = it.hiddenIds - word.id) }
+        _uiEvent.emit(
+            UiEvent.ShowSnackbar(
+                error.message ?: stringResolver.get(R.string.dictionary_snackbar_delete_failed),
+                NoticeTone.ERROR,
+            ),
+        )
     }
 
     // ── Detail / edit ────────────────────────────────────────────
@@ -264,7 +299,9 @@ class DictionaryViewModel(
 
     /** Close request from the editor (close icon, Cancel, back): asks first if drafts are dirty. */
     fun onRequestCloseEditor() {
-        if (_uiState.value.hasEditChanges) {
+        val state = _uiState.value
+        if (state.isSaving) return
+        if (state.hasEditChanges) {
             _uiState.update { it.copy(showDiscardConfirm = true) }
         } else {
             clearEditor()

@@ -5,12 +5,14 @@ import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.DictionaryWord
 import com.nexo.domain.repository.DictionaryRepository
 import com.nexo.presentation.screen.formatPhonetic
+import com.nexo.presentation.screen.hasEvidence
 import com.nexo.presentation.screen.isUnknownAuthor
 import com.nexo.testutil.FakeStringResolver
 import com.nexo.testutil.MainDispatcherRule
 import com.nexo.testutil.TEST_USER_ID
 import com.nexo.testutil.activeUserProviderFor
 import io.mockk.unmockkAll
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -442,17 +444,122 @@ class DictionaryViewModelTest {
         }
 
     @Test
-    fun `helper functions handle unknown author and phonetic slashes`() {
+    fun `helper functions handle unknown author, evidence, and phonetic slashes`() {
         assertTrue(isUnknownAuthor("Unknown"))
         assertTrue(isUnknownAuthor("  unknown author "))
         assertTrue(isUnknownAuthor("Desconocido"))
         assertFalse(isUnknownAuthor("Tim Marshall"))
 
+        val unknownAuthorOnly =
+            DictionaryWord(
+                id = "u1",
+                word = "Prueba",
+                addedAtEpochMillis = FIXED_NOW_MILLIS,
+                sourceBookAuthor = "Unknown",
+            )
+        assertFalse(unknownAuthorOnly.hasEvidence())
+        assertTrue(unknownAuthorOnly.copy(sourceChapter = "Sinopsis").hasEvidence())
+
         assertEquals("/eˈfimeɾo/", formatPhonetic("eˈfimeɾo"))
         assertEquals("/eˈfimeɾo/", formatPhonetic("/eˈfimeɾo/"))
     }
 
-    private class FakeDictionaryRepository : DictionaryRepository {
+    @Test
+    fun `stale snackbar dismissal with old wordId does not commit newer pending deletion`() =
+        runTest {
+            val repo = FakeDictionaryRepository()
+            val first = DictionaryWord(id = "w1", word = "Uno", addedAtEpochMillis = FIXED_NOW_MILLIS)
+            val second = DictionaryWord(id = "w2", word = "Dos", addedAtEpochMillis = FIXED_NOW_MILLIS - DAY_MS)
+            repo.seedEntries(first, second)
+            val vm = viewModel(repo)
+            advanceUntilIdle()
+
+            vm.onDeleteWord(first)
+            vm.onDeleteWord(second)
+            advanceUntilIdle()
+
+            // Stale snackbar callback for w1 arrives after w2 became pending
+            vm.onCommitPendingDeletion(wordId = "w1")
+            advanceUntilIdle()
+
+            assertEquals(second, vm.uiState.value.pendingDeletion)
+            assertEquals(listOf("w1"), repo.deletedIds)
+        }
+
+    @Test
+    fun `totalWordCount excludes hiddenIds while async delete is in flight`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val repo = FakeDictionaryRepository(deleteGate = gate)
+            val entry = repo.seedFullEntry()
+            val vm = viewModel(repo)
+            advanceUntilIdle()
+
+            vm.onDeleteWord(entry)
+            vm.onCommitPendingDeletion(entry.id)
+            // Pending is cleared, delete is still suspended at gate, repo hasn't emitted yet
+            assertNull(vm.uiState.value.pendingDeletion)
+            assertEquals(0, vm.uiState.value.totalWordCount)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.totalWordCount)
+        }
+
+    @Test
+    fun `re-adding a pending-deleted word commits deletion first instead of failing as duplicate`() =
+        runTest {
+            val repo = FakeDictionaryRepository()
+            val entry = DictionaryWord(id = "w1", word = "Efímero", addedAtEpochMillis = FIXED_NOW_MILLIS)
+            repo.seedEntries(entry)
+            val vm = viewModel(repo)
+            advanceUntilIdle()
+
+            vm.onDeleteWord(entry)
+            advanceUntilIdle()
+
+            vm.onShowAddDialog()
+            vm.onAddWordTextChanged("efímero")
+            vm.onAddDefinitionTextChanged("Nueva def")
+            vm.onAddWordConfirm()
+            advanceUntilIdle()
+
+            assertEquals(listOf("w1"), repo.deletedIds)
+            assertEquals(1, repo.words().size)
+            assertEquals("Nueva def", repo.words().single().definition)
+            assertFalse(vm.uiState.value.isSaving)
+        }
+
+    @Test
+    fun `onAddWordConfirm ignores re-entrant calls while save is in flight`() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val repo = FakeDictionaryRepository(saveGate = gate)
+            val vm = viewModel(repo)
+            advanceUntilIdle()
+
+            vm.onShowAddDialog()
+            vm.onAddWordTextChanged("Alba")
+            vm.onAddWordConfirm()
+            assertTrue(vm.uiState.value.isSaving)
+
+            // Second tap and dismiss attempt while in flight are ignored
+            vm.onAddWordConfirm()
+            vm.onDismissAddDialog()
+            assertTrue(vm.uiState.value.showAddDialog)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(1, repo.savedWords.size)
+            assertFalse(vm.uiState.value.isSaving)
+            assertFalse(vm.uiState.value.showAddDialog)
+        }
+
+    private class FakeDictionaryRepository(
+        private val deleteGate: CompletableDeferred<Unit>? = null,
+        private val saveGate: CompletableDeferred<Unit>? = null,
+    ) : DictionaryRepository {
         val savedWords = mutableListOf<String>()
         val existsCalledWords = mutableListOf<String>()
         val userFieldUpdates = mutableListOf<UserFieldUpdate>()
@@ -517,6 +624,7 @@ class DictionaryViewModelTest {
             sourceChapter: String?,
             sourceLocator: String?,
         ): Result<DictionaryWord> {
+            saveGate?.await()
             val trimmed = word.trim()
             // Simulate case-insensitive check like real repo
             if (savedWords.any { it.equals(trimmed, ignoreCase = true) }) {
@@ -561,7 +669,12 @@ class DictionaryViewModelTest {
             wordId: String,
             userId: String,
         ) {
+            deleteGate?.await()
             deletedIds.add(wordId)
+            val removed = wordsFlow.value.firstOrNull { it.id == wordId }
+            if (removed != null) {
+                savedWords.removeAll { it.equals(removed.word, ignoreCase = true) }
+            }
             wordsFlow.value = wordsFlow.value.filterNot { it.id == wordId }
         }
 

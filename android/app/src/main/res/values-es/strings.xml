@@ -181,7 +181,7 @@
     <string name="dictionary_pos_expression">Expresión</string>
     <string name="dictionary_pos_noun">Sustantivo</string>
     <string name="dictionary_pos_verb">Verbo</string>
-    <string name="dictionary_search_no_results">Sin resultados para "%1$s"</string>
+    <string name="dictionary_search_no_results">Sin resultados para \"%1$s\"</string>
     <string name="dictionary_search_no_results_subtitle">Probá con otro término o limpiá los filtros.</string>
     <string name="dictionary_search_placeholder">Buscar palabras…</string>
     <string name="dictionary_section_last_7_days">Últimos 7 días</string>
@@ -190,7 +190,7 @@
     <!-- Dictionary snackbars -->
     <string name="dictionary_snackbar_definition_saved">Definición guardada</string>
     <string name="dictionary_snackbar_delete_failed">No se pudo eliminar la palabra</string>
-    <string name="dictionary_snackbar_deleted">Se eliminó "%1$s"</string>
+    <string name="dictionary_snackbar_deleted">Se eliminó \"%1$s\"</string>
     <string name="dictionary_snackbar_save_failed">No se pudo guardar la palabra</string>
     <string name="dictionary_snackbar_undo">Deshacer</string>
     <string name="dictionary_sort_az">A–Z</string>

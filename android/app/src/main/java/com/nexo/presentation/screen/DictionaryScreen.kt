@@ -1,5 +1,8 @@
 package com.nexo.presentation.screen
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -45,9 +48,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -108,6 +113,7 @@ fun DictionaryScreen(
     val undoLabel = stringResource(R.string.dictionary_snackbar_undo)
     LaunchedEffect(pendingDeletion?.id) {
         if (pendingDeletion != null && deletedMessage != null) {
+            val wordId = pendingDeletion.id
             val result =
                 snackbarHostState.showSnackbar(
                     message = deletedMessage,
@@ -117,13 +123,20 @@ fun DictionaryScreen(
             if (result == SnackbarResult.ActionPerformed) {
                 viewModel.onUndoDelete()
             } else {
-                viewModel.onCommitPendingDeletion()
+                viewModel.onCommitPendingDeletion(wordId)
             }
         }
     }
 
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     DisposableEffect(Unit) {
-        onDispose { viewModel.onCommitPendingDeletion() }
+        onDispose {
+            // Preserve the Undo window across rotation / theme configuration changes.
+            if (activity?.isChangingConfigurations != true) {
+                viewModel.onCommitPendingDeletion()
+            }
+        }
     }
 
     Scaffold(
@@ -181,6 +194,7 @@ fun DictionaryScreen(
         AddWordBottomSheet(
             wordText = uiState.addWordText,
             definitionText = uiState.addDefinitionText,
+            isSaving = uiState.isSaving,
             onWordChange = viewModel::onAddWordTextChanged,
             onDefinitionChange = viewModel::onAddDefinitionTextChanged,
             onConfirm = viewModel::onAddWordConfirm,
@@ -424,6 +438,10 @@ private fun DictionaryControlsRow(
     onSortSelected: (DictionarySort) -> Unit,
     onMissingDefinitionToggled: () -> Unit,
 ) {
+    val colors = nexoColors
+    val recentSelected = sort == DictionarySort.RECENT
+    val alphaSelected = sort == DictionarySort.ALPHABETICAL
+
     Row(
         modifier =
             Modifier
@@ -434,18 +452,24 @@ private fun DictionaryControlsRow(
     ) {
         NexoChip(
             label = stringResource(R.string.dictionary_sort_recent),
-            selected = sort == DictionarySort.RECENT,
+            selected = recentSelected,
             onClick = { onSortSelected(DictionarySort.RECENT) },
+            modifier = Modifier.semantics { selected = recentSelected },
+            labelColor = if (recentSelected) MaterialTheme.colorScheme.onPrimary else colors.textPrimary,
         )
         NexoChip(
             label = stringResource(R.string.dictionary_sort_az),
-            selected = sort == DictionarySort.ALPHABETICAL,
+            selected = alphaSelected,
             onClick = { onSortSelected(DictionarySort.ALPHABETICAL) },
+            modifier = Modifier.semantics { selected = alphaSelected },
+            labelColor = if (alphaSelected) MaterialTheme.colorScheme.onPrimary else colors.textPrimary,
         )
         NexoChip(
             label = stringResource(R.string.dictionary_filter_missing_definition),
             selected = missingDefinitionOnly,
             onClick = onMissingDefinitionToggled,
+            modifier = Modifier.semantics { selected = missingDefinitionOnly },
+            labelColor = if (missingDefinitionOnly) MaterialTheme.colorScheme.onPrimary else colors.textPrimary,
         )
     }
 }
@@ -479,3 +503,10 @@ private fun formatMonthHeader(
     val formatted = YearMonth.of(year, month).format(DateTimeFormatter.ofPattern("MMMM yyyy", locale))
     return formatted.replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
 }
+
+private tailrec fun Context.findActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
