@@ -20,6 +20,7 @@ import {
   createImmersiveChrome,
   TOP_BAND,
 } from '$lib/features/reader/chrome/useImmersiveChrome.svelte';
+import { FULLSCREEN_SETTLE_MS, toggleAppFullscreen } from '$lib/shared/shortcuts/fullscreen';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 
 describe('useImmersiveChrome', () => {
@@ -394,6 +395,120 @@ describe('useImmersiveChrome', () => {
     vi.advanceTimersByTime(2500);
     expect(chrome.chromeVisible).toBe(true);
     expect(chrome.headerVisible).toBe(true);
+    chrome.cleanup();
+  });
+
+  it('unmaximizes before setFullscreen(true) and restores maximize after setFullscreen(false) when window was maximized', async () => {
+    const calls: string[] = [];
+    const isMaximized = vi.fn().mockResolvedValue(true);
+    const unmaximize = vi.fn().mockImplementation(async () => {
+      calls.push('unmaximize');
+    });
+    const maximize = vi.fn().mockImplementation(async () => {
+      calls.push('maximize');
+    });
+    const setFullscreen = vi.fn().mockImplementation(async (v: boolean) => {
+      calls.push(`setFullscreen(${v})`);
+    });
+
+    const chrome = createImmersiveChrome({
+      getPanelOpen: () => false,
+      appWindow: {
+        isFullscreen: vi.fn().mockResolvedValue(false),
+        setFullscreen,
+        isMaximized,
+        unmaximize,
+        maximize,
+      },
+    });
+
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(FULLSCREEN_SETTLE_MS + 10);
+    expect(calls).toEqual(['unmaximize', 'setFullscreen(true)']);
+
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(FULLSCREEN_SETTLE_MS + 10);
+    expect(calls).toEqual([
+      'unmaximize',
+      'setFullscreen(true)',
+      'setFullscreen(false)',
+      'maximize',
+    ]);
+    chrome.cleanup();
+  });
+
+  it('does not call unmaximize or maximize when window is not maximized', async () => {
+    const isMaximized = vi.fn().mockResolvedValue(false);
+    const unmaximize = vi.fn().mockResolvedValue(undefined);
+    const maximize = vi.fn().mockResolvedValue(undefined);
+    const setFullscreen = vi.fn().mockResolvedValue(undefined);
+
+    const chrome = createImmersiveChrome({
+      getPanelOpen: () => false,
+      appWindow: {
+        isFullscreen: vi.fn().mockResolvedValue(false),
+        setFullscreen,
+        isMaximized,
+        unmaximize,
+        maximize,
+      },
+    });
+
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setFullscreen).toHaveBeenLastCalledWith(true);
+    expect(unmaximize).not.toHaveBeenCalled();
+
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setFullscreen).toHaveBeenLastCalledWith(false);
+    expect(maximize).not.toHaveBeenCalled();
+    chrome.cleanup();
+  });
+
+  it('toggleWindowFullscreen and toggleAppFullscreen unmaximize before entering and restore maximize on exit', async () => {
+    const calls: string[] = [];
+    let fs = false;
+    const mockWin = {
+      isFullscreen: vi.fn().mockImplementation(async () => fs),
+      setFullscreen: vi.fn().mockImplementation(async (v: boolean) => {
+        fs = v;
+        calls.push(`setFullscreen(${v})`);
+      }),
+      isMaximized: vi.fn().mockResolvedValue(true),
+      unmaximize: vi.fn().mockImplementation(async () => {
+        calls.push('unmaximize');
+      }),
+      maximize: vi.fn().mockImplementation(async () => {
+        calls.push('maximize');
+      }),
+    };
+
+    const settle = vi.fn().mockResolvedValue(undefined);
+    const chrome = createImmersiveChrome({
+      getPanelOpen: () => false,
+      appWindow: mockWin,
+      settleWindow: settle,
+    });
+
+    await chrome.toggleWindowFullscreen();
+    await chrome.toggleWindowFullscreen();
+    expect(calls).toEqual([
+      'unmaximize',
+      'setFullscreen(true)',
+      'setFullscreen(false)',
+      'maximize',
+    ]);
+
+    calls.length = 0;
+    await toggleAppFullscreen(mockWin, settle);
+    await toggleAppFullscreen(mockWin, settle);
+    expect(calls).toEqual([
+      'unmaximize',
+      'setFullscreen(true)',
+      'setFullscreen(false)',
+      'maximize',
+    ]);
     chrome.cleanup();
   });
 });

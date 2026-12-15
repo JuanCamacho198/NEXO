@@ -1071,9 +1071,14 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
-  class="flex flex-col bg-(--color-bg-deep) {isFullscreen
-    ? 'fixed inset-0 z-40 h-screen w-screen overflow-hidden bg-[#f8f5ec]'
-    : 'h-full min-h-0'} {chrome.cursorHidden ? 'cursor-none' : ''}"
+  class="flex flex-col {isFullscreen
+    ? 'fixed inset-0 z-40 h-screen w-screen overflow-hidden'
+    : 'h-full min-h-0 bg-(--color-bg-deep)'} {isFullscreen && viewer.kind !== 'epub'
+    ? 'bg-(--color-bg-deep)'
+    : ''} {chrome.cursorHidden ? 'cursor-none' : ''}"
+  style:background-color={isFullscreen && viewer.kind === 'epub'
+    ? epubStageTheme.cardBg
+    : undefined}
   bind:this={workspaceRoot}
   onmouseleave={handleWorkspaceMouseLeave}
 >
