@@ -425,6 +425,30 @@ function buildPaginatedTableFallback(opts: ReaderCssOptions): string {
     `;
 }
 
+/**
+ * Paginated fallback for tall code blocks (`<pre>`) and figure vertical rhythm.
+ *
+ * A `<pre>` carries `break-inside: avoid` (S1), so a code listing taller than
+ * the page box would otherwise be clipped by `html { overflow-y: hidden }`.
+ * Bounding its height to the column ceiling with `overflow: auto` lets the
+ * listing scroll inside its column without breaking pagination geometry.
+ */
+function buildPaginatedCodeFallback(opts: ReaderCssOptions): string {
+  const ceiling = paginatedContentCeiling(opts);
+  if (ceiling === null) return '';
+  return `
+      body pre {
+        max-height: ${ceiling} !important;
+        overflow: auto !important;
+        scrollbar-width: thin !important;
+        scrollbar-color: rgba(128, 128, 128, 0.45) transparent !important;
+      }
+      body figure {
+        margin: 1em auto !important;
+      }
+    `;
+}
+
 // NOTE (U5.4): the hex literals below are intentional. They style HTML
 // injected into the EPUB iframe, where the app's CSS tokens do not exist,
 // so var(--color-*) references would resolve to nothing.
@@ -439,7 +463,7 @@ export function getThemeStyles(themeMode: string): string {
         blockquote { color: #5a544a !important; background-color: transparent !important; border: none !important; }
         code { color: #7a3b2e !important; background: #efe9dd !important; }
         pre { color: #333 !important; background: #f3efe8 !important; border: 1px solid #e2dacb !important; }
-        hr { border-color: #d8d0c4 !important; }
+        hr { border-color: color-mix(in srgb, #333 18%, transparent) !important; }
         table, th, td { border-color: #d8d0c4 !important; }
         th { background: #f3efe8 !important; }
         figcaption { color: #8a8478 !important; }
@@ -451,7 +475,7 @@ export function getThemeStyles(themeMode: string): string {
         blockquote { color: #6b563d !important; background-color: transparent !important; border: none !important; }
         code { color: #6b3b1f !important; background: #e9dcc0 !important; }
         pre { color: #5b4636 !important; background: #efe3cb !important; border: 1px solid #d6c49a !important; }
-        hr { border-color: #d6c49a !important; }
+        hr { border-color: color-mix(in srgb, #5b4636 18%, transparent) !important; }
         table, th, td { border-color: #d6c49a !important; }
         th { background: #efe3cb !important; }
         figcaption { color: #97805a !important; }
@@ -463,7 +487,7 @@ export function getThemeStyles(themeMode: string): string {
         blockquote { color: #9aa3bd !important; background-color: transparent !important; border: none !important; }
         code { color: #ffb86b !important; background: #1a2238 !important; }
         pre { color: #c8ccd8 !important; background: #151b2e !important; border: 1px solid #2c3a55 !important; }
-        hr { border-color: #2c3a55 !important; }
+        hr { border-color: color-mix(in srgb, #c8ccd8 18%, transparent) !important; }
         table, th, td { border-color: #2c3a55 !important; }
         th { background: #151b2e !important; }
         figcaption { color: #7d86a0 !important; }
@@ -475,7 +499,7 @@ export function getThemeStyles(themeMode: string): string {
         blockquote { color: #8f97ad !important; background-color: transparent !important; border: none !important; }
         code { color: #ffb86b !important; background: #0d0f14 !important; }
         pre { color: #b8bcc8 !important; background: #0a0c10 !important; border: 1px solid #22262f !important; }
-        hr { border-color: #22262f !important; }
+        hr { border-color: color-mix(in srgb, #b8bcc8 18%, transparent) !important; }
         table, th, td { border-color: #22262f !important; }
         th { background: #0a0c10 !important; }
         figcaption { color: #737a8c !important; }
@@ -607,6 +631,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
   // rule above (`overflow-x: auto` with no height bound), which is what left a
   // table taller than the page with its bottom unreachable.
   const paginatedTableCss = buildPaginatedTableFallback(opts);
+  const paginatedCodeCss = buildPaginatedCodeFallback(opts);
 
   return `
       ${themeCss}
@@ -650,6 +675,24 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
       body p[data-nexo-spacer="true"] + p[data-nexo-spacer="true"] {
         display: none !important;
       }
+      /* EPUB 3 / DPUB-ARIA inline footnotes: hide from main reading flow via
+         CSS only (never remove DOM nodes so CFI indices stay 100% intact).
+         Dedicated endnotes chapters (<section epub:type="endnotes">) remain
+         visible when navigated to directly. */
+      body aside[epub\\:type~="footnote"],
+      body aside[epub\\:type~="rearnote"],
+      body aside[role~="doc-footnote"],
+      body aside[role~="doc-rearnote"] {
+        display: none !important;
+      }
+      /* EPUB 3 / DPUB-ARIA footnote reference triggers: subtle superscript
+         styling without !important so publisher styling wins when present. */
+      body a[epub\\:type~="noteref"],
+      body a[role~="doc-noteref"] {
+        vertical-align: super;
+        font-size: 0.78em;
+        line-height: normal;
+      }
       /* U6: spacing XOR indent. Book stylesheets that indent would double
         up with our paragraph spacing, so indent loses when spacing is on. */
       ${customIndentResetCss}
@@ -691,6 +734,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         margin-bottom: 0 !important;
       }
       body pre {
+        tab-size: 4 !important;
         white-space: pre-wrap !important;
         overflow-x: auto !important;
         overflow-wrap: break-word !important;
@@ -741,7 +785,15 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         margin-block: 1em;
         float: none !important;
       }
-      /* U4: figures read as intentional spreads; captions stay muted. */
+      /* Inline icons, formulas, and ornaments inside prose stay inline with
+         the line box instead of forcing block breaks, while solo/stacked
+         plates keep their block-level layout above. */
+      body :is(p, li, span, a) img:not([${SOLO_IMAGE_ATTR}]):not([${STACKED_IMAGE_ATTR}]) {
+        display: inline;
+        vertical-align: middle;
+      }
+      /* U4: figures read as intentional spreads; captions stay muted and
+         attached to their figure (ReadiumCSS parity). */
       body figure {
         margin: 2em auto !important;
         text-align: center !important;
@@ -750,6 +802,37 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
       body figcaption {
         font-size: 0.85em !important;
         margin-top: 0.5em !important;
+        break-before: avoid !important;
+        page-break-before: avoid !important;
+        opacity: 0.85;
+      }
+      /* Lists: preserve clean editorial indentation and prevent nested
+         paragraphs inside list items from double-indenting or adding trailing
+         gaps. */
+      body ul,
+      body ol {
+        padding-inline-start: 1.5em;
+        margin-block: 0.75em;
+      }
+      body ul ul,
+      body ul ol,
+      body ol ul,
+      body ol ol {
+        margin-block: 0.25em;
+      }
+      body li > p {
+        text-indent: 0 !important;
+      }
+      body li > p:last-child {
+        margin-bottom: 0 !important;
+      }
+      /* Thematic <hr> scene-break divider: crisp hairline when the publisher
+         did not supply an image or height ornament. Adapts to all 4 themes. */
+      body hr:not([style*="background"]):not([style*="height"]) {
+        border: none;
+        border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+        margin: 1.5em auto;
+        width: 35%;
       }
       /* U4: wide tables scroll instead of breaking the measure. */
       body table {
@@ -880,7 +963,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
       body :lang(ko) :is(em, i, cite, dfn) {
         font-style: normal;
       }
-${paginationCss}${paginatedMeasureCss}${imageOnlyCss}${paginatedMediaCss}${paginatedTableCss}    `;
+${paginationCss}${paginatedMeasureCss}${imageOnlyCss}${paginatedMediaCss}${paginatedTableCss}${paginatedCodeCss}    `;
 }
 
 /**

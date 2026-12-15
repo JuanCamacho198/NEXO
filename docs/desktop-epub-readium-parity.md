@@ -2,7 +2,7 @@
 
 > **Documento vivo de investigación, diseño y seguimiento.**  
 > Última actualización: 2026-12-15  
-> Estado global: **En progreso — Fases 1–2 completadas (pendiente Fase 3)**
+> Estado global: **Completado — Fases 1–3 implementadas**
 
 ---
 
@@ -150,18 +150,18 @@ Desktop ya incorpora varias reglas estructurales portadas de `ReadiumCSS-base` y
 ### Fase 3 — Notas EPUB 3 (`aside[epub:type="footnote"]`) + reglas ReadiumCSS de tablas, figuras y listas
 
 **Checklist de Fase 3:**
-- [ ] **Ocultamiento seguro de notas EPUB 3 (CFI-safe):** añadir en `readerCssBuilder.ts` regla CSS para ocultar `aside[epub\:type~="footnote"], aside[role~="doc-footnote"] { display: none !important; }` sin remover los nodos del DOM, manteniendo visibles las secciones/capítulos de notas finales (`section[epub\:type~="endnotes"]`).
-- [ ] **Estilizado de referencias `noteref`:** añadir regla discreta (sin `!important` agresivo donde el editor ya estilice) para `a[epub\:type~="noteref"], a[role~="doc-noteref"]` asegurando legibilidad como superíndice (`vertical-align: super; font-size: 0.78em; line-height: normal;`).
-- [ ] **Detección semántica de `noteref`:** añadir helper `isFootnoteReference(anchor: Element)` en `desktop/src/lib/features/reader/viewer-epub/epubLinkResolver.ts` (o `epubViewerHelpers.ts`) comprobando `epub:type` (`noteref`) y `role` (`doc-noteref`), y usarlo en `EpubNativeViewer.svelte` (`handleIframeLinkClick`) para garantizar que el popover lo trate como nota al pie incluso si el destino es cross-chapter o tiene marcado atípico.
-- [ ] **Verificar `resolveFootnoteNote` con `<aside>` oculto:** añadir casos de test en `desktop/src/test/unit/epub/epubFootnote.test.ts` verificando que `resolveFootnoteNote` extrae correctamente el texto de `<aside epub:type="footnote" role="doc-footnote" style="display:none">`.
-- [ ] **Reglas ReadiumCSS de figuras e imágenes:**
-  - Añadir `body figcaption { break-before: avoid !important; page-break-before: avoid !important; }` y asegurar que `figure` mantenga `text-align: center` y márgenes comedidos en paginado.
-  - Diferenciar imágenes inline pequeñas dentro de párrafos/listas (`vertical-align: middle`) frente a láminas `SOLO_IMAGE_ATTR` / `STACKED_IMAGE_ATTR`.
-- [ ] **Reglas ReadiumCSS de `pre` / `code`:** añadir `tab-size: 4` y fallback de altura acotada con scroll interno en modo paginado (`buildPaginatedCodeFallback` o junto a `buildPaginatedTableFallback`) para que bloques `<pre>` largos no se recorten verticalmente.
-- [ ] **Reglas ReadiumCSS de `ul` / `ol` y `<hr>`:**
-  - Proteger listas (`ul`, `ol`, `li > p`) para que mantengan su sangría editorial y no sufran doble espaciado en listas anidadas.
-  - Normalizar `<hr>` limpio y coherente con los 4 temas (`paper`, `sepia`, `night`, `oled`).
-- [ ] **Fixture y tests:** regenerar y verificar `desktop/scripts/u1-css-fixture.json` (`scripts/u1-capture-css-fixture.mts verify`), y ampliar tests en `readerCssBuilder.test.ts`, `epubLinkResolver.test.ts` y `epubFootnote.test.ts`.
+- [x] **Ocultamiento seguro de notas EPUB 3 (CFI-safe):** añadir en `readerCssBuilder.ts` regla CSS para ocultar `aside[epub\:type~="footnote"], aside[epub\:type~="rearnote"], aside[role~="doc-footnote"], aside[role~="doc-rearnote"] { display: none !important; }` sin remover los nodos del DOM, manteniendo visibles las secciones/capítulos de notas finales (`section[epub\:type~="endnotes"]`).
+- [x] **Estilizado de referencias `noteref`:** añadir regla discreta (sin `!important` agresivo donde el editor ya estilice) para `a[epub\:type~="noteref"], a[role~="doc-noteref"]` asegurando legibilidad como superíndice (`vertical-align: super; font-size: 0.78em; line-height: normal;`).
+- [x] **Detección semántica de `noteref`:** añadir helper `isFootnoteReference(anchor: Element)` en `desktop/src/lib/features/reader/viewer-epub/epubLinkResolver.ts` comprobando `epub:type` (`noteref`) y `role` (`doc-noteref`), y usarlo en `EpubNativeViewer.svelte` (`handleIframeLinkClick`) para garantizar que el popover lo trate como nota al pie incluso si el destino es cross-chapter o tiene marcado atípico.
+- [x] **Verificar `resolveFootnoteNote` con `<aside>` oculto:** añadir casos de test en `desktop/src/test/unit/epub/epubFootnote.test.ts` verificando que `resolveFootnoteNote` extrae correctamente el texto de `<aside epub:type="footnote" role="doc-footnote" style="display:none">` y `<aside epub:type="rearnote">`.
+- [x] **Reglas ReadiumCSS de figuras e imágenes:**
+  - Añadir `body figcaption { break-before: avoid !important; page-break-before: avoid !important; opacity: 0.85; }` y asegurar que `figure` mantenga `text-align: center` y márgenes comedidos (`1em auto`) en paginado.
+  - Diferenciar imágenes inline pequeñas dentro de párrafos/listas (`body :is(p, li, span, a) img:not([data-nexo-image-solo]):not([data-nexo-image-stack]) { display: inline; vertical-align: middle; }`) frente a láminas `SOLO_IMAGE_ATTR` / `STACKED_IMAGE_ATTR`.
+- [x] **Reglas ReadiumCSS de `pre` / `code`:** añadir `tab-size: 4 !important` y fallback de altura acotada con scroll interno en modo paginado (`buildPaginatedCodeFallback`) para que bloques `<pre>` largos no se recorten verticalmente.
+- [x] **Reglas ReadiumCSS de `ul` / `ol` y `<hr>`:**
+  - Proteger listas (`ul`, `ol`, `li > p`) para que mantengan su sangría editorial (`padding-inline-start: 1.5em`) y no sufran doble sangría o doble espaciado en listas anidadas.
+  - Normalizar `<hr>` limpio (`border: none; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); margin: 1.5em auto; width: 35%;`) y coherente con los 4 temas (`paper`, `sepia`, `night`, `oled`).
+- [x] **Fixture y tests:** regenerar y verificar `desktop/scripts/u1-css-fixture.json` (`scripts/u1-capture-css-fixture.mts verify`), y ampliar tests en `readerCssBuilder.test.ts`, `epubLinkResolver.test.ts` y `epubFootnote.test.ts`.
 
 ---
 
@@ -171,5 +171,5 @@ Desktop ya incorpora varias reglas estructurales portadas de `ReadiumCSS-base` y
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Fase 0** | Investigación ReadiumCSS + especificación y plan | **Hecho** | 2026-12-15 | — | Documento creado en `docs/desktop-epub-readium-parity.md` |
 | **Fase 1** | Estilos del libro (`publisherStyles`) y protección de alineación | **Hecho** | 2026-12-15 | `2287f947` | `check:lockstep`, `check`, `lint`, `format:check`, `build`, `test` y fixture U1 (101 casos) en verde; pendiente verificación visual CDP opcional |
-| **Fase 2** | Píldora "← Volver adonde estaba" (historial de saltos) | **Hecho** | 2026-12-15 | — | `check:lockstep`, `check`, `lint`, `format:check`, `build` y `test` (421 archivos, 4673 tests) en verde; pendiente verificación visual CDP opcional |
-| **Fase 3** | Notas EPUB 3 (`aside[epub:type="footnote"]`) + figuras, tablas, código y listas | Pendiente | — | — | — |
+| **Fase 2** | Píldora "← Volver adonde estaba" (historial de saltos) | **Hecho** | 2026-12-15 | `85ac7836` | `check:lockstep`, `check`, `lint`, `format:check`, `build` y `test` (421 archivos, 4673 tests) en verde; pendiente verificación visual CDP opcional |
+| **Fase 3** | Notas EPUB 3 (`aside[epub:type="footnote"]`) + figuras, tablas, código y listas | **Hecho** | 2026-12-15 | — | `u1 verify` (101 casos), `check:lockstep`, `check`, `lint`, `format:check`, `build` y `test` (421 archivos, 4684 tests) en verde |

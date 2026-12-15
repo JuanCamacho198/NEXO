@@ -31,7 +31,10 @@
     sanitizeEpubHtml,
     stripFragment,
   } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
-  import { resolveEpubLink } from '$lib/features/reader/viewer-epub/epubLinkResolver';
+  import {
+    isFootnoteReference,
+    resolveEpubLink,
+  } from '$lib/features/reader/viewer-epub/epubLinkResolver';
   import { pageBoxKey, type PageBox } from '$lib/features/reader/viewer-epub/readerPagination';
   import {
     chapterPagePosition,
@@ -1370,6 +1373,7 @@
     frame: HTMLIFrameElement,
   ): void {
     const rawHref = anchor.getAttribute('href');
+    const isNoteRef = isFootnoteReference(anchor);
     const spineHrefs = spine.getSpineHrefs();
     const currentHref =
       spineHrefs[currentSpineIndex] ??
@@ -1411,7 +1415,7 @@
           x,
           y,
           text: t('reader.linkInternalFallback'),
-          isFootnote: false,
+          isFootnote: isNoteRef,
           loading: false,
           targetSpineIndex: null,
           fragment: resolved.fragment,
@@ -1434,7 +1438,7 @@
         x,
         y,
         text: hasFragment ? t('reader.linkLoading') : fallbackText,
-        isFootnote: hasFragment,
+        isFootnote: isNoteRef || hasFragment,
         loading: hasFragment,
         targetSpineIndex: resolved.targetSpineIndex,
         fragment: resolved.fragment,
