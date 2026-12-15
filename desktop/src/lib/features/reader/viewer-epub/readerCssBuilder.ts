@@ -428,7 +428,7 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #faf8f5; color: #333; }
         a { color: #3366cc; }
         h1, h2, h3, h4, h5, h6 { color: #1a1a1a !important; }
-        blockquote { color: #5a544a !important; border-left: 3px solid #d8d0c4 !important; background: #f3efe8 !important; }
+        blockquote { color: #5a544a !important; border-left: 2.5px solid color-mix(in srgb, #333 28%, transparent) !important; background-color: color-mix(in srgb, #333 4.5%, transparent) !important; }
         code { color: #7a3b2e !important; background: #efe9dd !important; }
         pre { color: #333 !important; background: #f3efe8 !important; border: 1px solid #e2dacb !important; }
         hr { border-color: #d8d0c4 !important; }
@@ -440,7 +440,7 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #f5eedd; color: #5b4636; }
         a { color: #8b6914; }
         h1, h2, h3, h4, h5, h6 { color: #3f2f22 !important; }
-        blockquote { color: #6b563d !important; border-left: 3px solid #d6c49a !important; background: #efe3cb !important; }
+        blockquote { color: #6b563d !important; border-left: 2.5px solid color-mix(in srgb, #5b4636 28%, transparent) !important; background-color: color-mix(in srgb, #5b4636 4.5%, transparent) !important; }
         code { color: #6b3b1f !important; background: #e9dcc0 !important; }
         pre { color: #5b4636 !important; background: #efe3cb !important; border: 1px solid #d6c49a !important; }
         hr { border-color: #d6c49a !important; }
@@ -452,7 +452,7 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #0f1320; color: #c8ccd8; }
         a { color: #7bb8ff; }
         h1, h2, h3, h4, h5, h6 { color: #eef1f8 !important; }
-        blockquote { color: #9aa3bd !important; border-left: 3px solid #2c3a55 !important; background: #151b2e !important; }
+        blockquote { color: #9aa3bd !important; border-left: 2.5px solid color-mix(in srgb, #c8ccd8 28%, transparent) !important; background-color: color-mix(in srgb, #c8ccd8 4.5%, transparent) !important; }
         code { color: #ffb86b !important; background: #1a2238 !important; }
         pre { color: #c8ccd8 !important; background: #151b2e !important; border: 1px solid #2c3a55 !important; }
         hr { border-color: #2c3a55 !important; }
@@ -464,7 +464,7 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #000000; color: #b8bcc8; }
         a { color: #7bb8ff; }
         h1, h2, h3, h4, h5, h6 { color: #e8ebf4 !important; }
-        blockquote { color: #8f97ad !important; border-left: 3px solid #22262f !important; background: #0a0c10 !important; }
+        blockquote { color: #8f97ad !important; border-left: 2.5px solid color-mix(in srgb, #b8bcc8 28%, transparent) !important; background-color: color-mix(in srgb, #b8bcc8 4.5%, transparent) !important; }
         code { color: #ffb86b !important; background: #0d0f14 !important; }
         pre { color: #b8bcc8 !important; background: #0a0c10 !important; border: 1px solid #22262f !important; }
         hr { border-color: #22262f !important; }
@@ -568,6 +568,8 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         direction: ${opts.direction} !important;
         hyphens: ${hyphensValue} !important;
         text-wrap: pretty !important;
+        text-rendering: optimizeLegibility !important;
+        font-kerning: normal !important;
         /* U6: long-session legibility. */
         orphans: 3 !important;
         widows: 3 !important;
@@ -606,6 +608,45 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
       /* U6: spacing XOR indent. Book stylesheets that indent would double
         up with our paragraph spacing, so indent loses when spacing is on. */
       ${opts.paragraphSpacing > 0 ? 'body p, body div { text-indent: 0 !important; }' : ''}
+      /* Micro-typography: balance chapter/part headings so titles do not strand
+         a single orphan word on the last line. */
+      body h1, body h2, body h3, body h4 {
+        text-wrap: balance !important;
+      }
+      /* Neutralize hardcoded publisher background-color boxes on prose
+         containers so beige/white publisher styles never clash with Paper,
+         Sepia, Night, or OLED themes. Preserves mark, code, pre, table, th,
+         td, blockquote, and custom highlight overlays. */
+      body div, body section, body aside, body p, body header,
+      body h1, body h2, body h3, body h4, body h5, body h6 {
+        background-color: transparent !important;
+      }
+      /* Editorial blockquote spacing & reset: prevents publisher zero-padding
+         boxes, cramped edges, and double vertical bars on nested quotes. */
+      body blockquote {
+        margin: 1.1em 0 !important;
+        padding: 0.75em 1.15em !important;
+        border-top: none !important;
+        border-right: none !important;
+        border-bottom: none !important;
+        border-radius: 0 6px 6px 0 !important;
+        box-sizing: border-box !important;
+      }
+      body blockquote blockquote {
+        margin: 0.75em 0 !important;
+        padding: 0.5em 0 0.5em 0.9em !important;
+        border-left: none !important;
+        background-color: transparent !important;
+        border-radius: 0 !important;
+      }
+      body blockquote p:first-child,
+      body blockquote > :first-child {
+        margin-top: 0 !important;
+      }
+      body blockquote p:last-child,
+      body blockquote > :last-child {
+        margin-bottom: 0 !important;
+      }
       body pre {
         white-space: pre-wrap !important;
         overflow-x: auto !important;
@@ -679,11 +720,13 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         and the headings additionally break-after. Structural only — no color,
         so the four themes are unaffected. */
       body h1, body h2, body h3, body h4, body h5, body h6,
-      body figure, body table, body pre, body img, body svg, body tr {
+      body blockquote, body figure, body figcaption, body table, body pre, body img, body svg, body tr {
         break-inside: avoid !important;
+        page-break-inside: avoid !important;
       }
       body h1, body h2, body h3, body h4, body h5, body h6 {
         break-after: avoid !important;
+        page-break-after: avoid !important;
       }
       /* S2: hyphenation limits (ReadiumCSS-html5patch). hyphens is set on
         body, so headings, code, pre and captions inherit it and get hyphenated

@@ -60,6 +60,7 @@
   import { createReaderNavigation } from './useReaderNavigation.svelte';
   import BookmarkSidebar from './BookmarkSidebar.svelte';
   import PageBookmarkRibbon from './PageBookmarkRibbon.svelte';
+  import { getReaderStageTheme } from './readerStageTheme';
   import { createBookmarkHere } from './useBookmarkHere.svelte';
   import { createViewerSelection, type ViewerSelection } from '../viewer-shared/Viewer';
   import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
@@ -214,6 +215,7 @@
   // libraryPort used for file I/O via viewerPort/pdfStreaming — keep reference to satisfy 2nd dep requirement
   void libraryPort;
   let localReaderSettings = $derived(zoom.localReaderSettings);
+  let epubStageTheme = $derived(getReaderStageTheme(localReaderSettings?.themeMode));
   $effect(() => {
     return () => {
       zoom.cleanup();
@@ -1130,9 +1132,12 @@
       </div>
     {:else if viewer.kind === 'epub'}
       <div
-        class="relative flex min-h-0 min-w-0 flex-1"
+        class="relative flex min-h-0 min-w-0 flex-1 transition-colors duration-200"
         class:px-10={!isFullscreen}
         class:py-6={!isFullscreen}
+        data-testid="reader-epub-stage"
+        data-reader-theme={localReaderSettings?.themeMode ?? 'paper'}
+        style:background-color={epubStageTheme.stageBg}
       >
         <!-- On the card's top edge, outside its rounded clip so the fold shows. -->
         <PageBookmarkRibbon
@@ -1141,10 +1146,13 @@
           placement={isFullscreen ? 'top-0 right-8' : 'top-6 right-18'}
         />
         <div
-          class="relative overflow-hidden bg-white flex flex-col h-full min-h-0 w-full"
+          class="relative overflow-hidden flex flex-col h-full min-h-0 w-full transition-colors duration-200"
           data-tour="reader-page"
+          data-testid="reader-epub-card"
           class:rounded-xl={!isFullscreen}
-          class:shadow-lg={!isFullscreen}
+          style:background-color={epubStageTheme.cardBg}
+          style:border={!isFullscreen ? `1px solid ${epubStageTheme.cardBorder}` : 'none'}
+          style:box-shadow={!isFullscreen ? epubStageTheme.cardShadow : 'none'}
         >
           <EpubNativeViewer
             bind:this={epubRef}

@@ -308,3 +308,102 @@ describe('readerCssBuilder — readium-css adoption (U3)', () => {
     // the file; that exception is asserted by the R1b test above, not here.
   });
 });
+
+describe('readerCssBuilder — editorial typography & surface polish', () => {
+  const base: ReaderCssOptions = {
+    fontSize: 100,
+    zoomLevel: 100,
+    themeMode: 'paper',
+    lineHeight: 1.8,
+    letterSpacing: 0,
+    paragraphSpacing: 1,
+    textAlign: 'left',
+    direction: 'ltr',
+    hyphenation: false,
+    margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
+  };
+
+  it('gives blockquotes editorial padding, radius, nested reset, and balanced paragraph edges', () => {
+    const css = buildReaderOverrideCss(base);
+
+    const bq = css.match(/body blockquote\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(bq).toContain('margin: 1.1em 0 !important');
+    expect(bq).toContain('padding: 0.75em 1.15em !important');
+    expect(bq).toContain('border-radius: 0 6px 6px 0 !important');
+
+    const nested = css.match(/body blockquote blockquote\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(nested).toContain('border-left: none !important');
+    expect(nested).toContain('background-color: transparent !important');
+
+    expect(css).toMatch(/body blockquote p:first-child[^]*?\{[^}]*margin-top: 0 !important/);
+    expect(css).toMatch(/body blockquote p:last-child[^]*?\{[^}]*margin-bottom: 0 !important/);
+  });
+
+  it('uses color-mix themed border and surface on blockquote across all four themes', () => {
+    const expectedTextColors: Record<string, string> = {
+      paper: '#333',
+      sepia: '#5b4636',
+      night: '#c8ccd8',
+      oled: '#b8bcc8',
+    };
+    for (const [theme, textColor] of Object.entries(expectedTextColors)) {
+      const css = getThemeStyles(theme);
+      expect(css).toContain(
+        `border-left: 2.5px solid color-mix(in srgb, ${textColor} 28%, transparent) !important`,
+      );
+      expect(css).toContain(
+        `background-color: color-mix(in srgb, ${textColor} 4.5%, transparent) !important`,
+      );
+    }
+  });
+
+  it('neutralizes hardcoded publisher background-color on prose containers without touching semantic surfaces', () => {
+    const css = buildReaderOverrideCss(base);
+    const neutralize =
+      css.match(
+        /body div,\s*body section,\s*body aside[^]*?\{[^}]*background-color: transparent !important[^}]*\}/,
+      )?.[0] ?? '';
+    expect(neutralize).not.toBe('');
+    for (const sel of [
+      'body div',
+      'body section',
+      'body aside',
+      'body p',
+      'body header',
+      'body h1',
+      'body h6',
+    ]) {
+      expect(neutralize).toContain(sel);
+    }
+    for (const preserved of ['mark', 'code', 'pre', 'table', 'th', 'td', 'blockquote']) {
+      expect(neutralize).not.toContain(preserved);
+    }
+  });
+
+  it('applies break-inside/page-break-inside on blockquote/figure/figcaption and break-after/page-break-after on headings', () => {
+    const css = buildReaderOverrideCss(base);
+
+    const inside =
+      css.match(/body h1,[^]*?body blockquote, body figure, body figcaption[^]*?\{[^}]*\}/)?.[0] ??
+      '';
+    expect(inside).toContain('break-inside: avoid !important');
+    expect(inside).toContain('page-break-inside: avoid !important');
+
+    const after =
+      css.match(
+        /body h1, body h2, body h3, body h4, body h5, body h6\s*\{[^}]*break-after: avoid !important[^}]*\}/,
+      )?.[0] ?? '';
+    expect(after).toContain('break-after: avoid !important');
+    expect(after).toContain('page-break-after: avoid !important');
+  });
+
+  it('applies micro-typography rules (optimizeLegibility, font-kerning, balanced headings)', () => {
+    const css = buildReaderOverrideCss(base);
+
+    expect(css).toContain('text-rendering: optimizeLegibility !important');
+    expect(css).toContain('font-kerning: normal !important');
+    expect(css).toMatch(
+      /body h1, body h2, body h3, body h4\s*\{[^}]*text-wrap: balance !important/,
+    );
+  });
+});
