@@ -31,7 +31,10 @@
     sanitizeEpubHtml,
     stripFragment,
   } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
-  import { resolveEpubLink } from '$lib/features/reader/viewer-epub/epubLinkResolver';
+  import {
+    isFootnoteReference,
+    resolveEpubLink,
+  } from '$lib/features/reader/viewer-epub/epubLinkResolver';
   import { pageBoxKey, type PageBox } from '$lib/features/reader/viewer-epub/readerPagination';
   import {
     chapterPagePosition,
@@ -58,6 +61,12 @@
     type TurnPosition,
   } from '$lib/features/reader/viewer-epub/epubPageTurnFeedback';
   import { createPageTurnSound } from '$lib/features/reader/viewer-epub/epubPageTurnSound';
+  import {
+    createEpubJumpHistory,
+    type EpubJumpPoint,
+    type EpubJumpReason,
+  } from '$lib/features/reader/viewer-epub/useEpubJumpHistory.svelte';
+  import ReaderJumpBackPill from '$lib/features/reader/chrome/ReaderJumpBackPill.svelte';
 
   /**
    * How long a turn is queued for while a chapter's layout settles and any
@@ -129,6 +138,7 @@
     ) => void;
     onselectionclear?: (reason?: string) => void;
     isFullscreen?: boolean;
+    chromeVisible?: boolean;
     onIframeMouseMove?: (x: number, y: number) => void;
     onIframeMouseLeave?: () => void;
     onIframeClick?: (x: number, isLink: boolean) => void;
@@ -156,6 +166,7 @@
       contrast: 100,
       epub: { fontSize: 100, fontFamily: 'serif' },
       selectionColor: '#33bbff',
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
       paragraphSpacing: 0.5,
@@ -178,6 +189,7 @@
     persistedHighlights = [],
     onHighlightAction,
     isFullscreen = false,
+    chromeVisible = true,
     onIframeMouseMove,
     onIframeMouseLeave,
     onIframeClick,
@@ -240,12 +252,16 @@
     getSpineHrefs: () => spine.getSpineHrefs(),
     getTotalChapters: () => totalChapters,
   });
+  const jumpHistory = createEpubJumpHistory();
+  let lastEmittedCfi: string | null = null;
+  let pendingJumpScrollTop: { chapterIndex: number; scrollTop: number } | null = null;
 
   let fontSize = $derived(readerSettings.epub.fontSize ?? 100);
   // `''` means the book's own face — never coerce it to 'serif', or the
   // "Predeterminada" option stops being able to restore the publisher font.
   let fontFamily = $derived(readerSettings.epub.fontFamily?.trim() ?? '');
   let themeMode: ReaderThemeMode = $derived(readerSettings.themeMode);
+  let publisherStyles = $derived(readerSettings.publisherStyles ?? true);
   let lineHeight = $derived(readerSettings.lineHeight);
   let letterSpacing = $derived(readerSettings.letterSpacing);
   let paragraphSpacing = $derived(readerSettings.paragraphSpacing);
@@ -340,6 +356,7 @@
     getFontSize: () => fontSize,
     getFontFamily: () => fontFamily,
     getThemeMode: () => themeMode,
+    getPublisherStyles: () => publisherStyles,
     getLineHeight: () => lineHeight,
     getLetterSpacing: () => letterSpacing,
     getParagraphSpacing: () => paragraphSpacing,
@@ -411,6 +428,7 @@
     setLastContinueLocation: (v) => (lastContinueLocation = v),
     getOnTocReady: () => onTocReady,
     onLocationChange: (cfi, pct) => {
+      lastEmittedCfi = cfi;
       onLocationChange?.(cfi, pct);
     },
     onLocationContext: (ctx) => onLocationContext?.(ctx),
@@ -423,6 +441,12 @@
     handlePaginationKey: (direction) => {
       if (direction === 'next') goToNext();
       else goToPrev();
+    },
+    handleJumpBackKey: () => {
+      if (!imageViewer) void jumpBack();
+    },
+    onBeforeJump: (reason) => {
+      pushCurrentJumpPoint(reason);
     },
     handleExternalTocNavigate: (id) => navigation.handleExternalTocNavigate(id),
     orderForSpine: (spineIdx) => navigation.orderForSpine(spineIdx),
@@ -510,6 +534,7 @@
           fontSize,
           zoomTheme.zoomLevel,
           fontFamily,
+          publisherStyles,
           lineHeight,
           letterSpacing,
           paragraphSpacing,
@@ -1052,6 +1077,7 @@
     void fontSize;
     void fontFamily;
     void themeMode;
+    void publisherStyles;
     void lineHeight;
     void letterSpacing;
     void paragraphSpacing;
@@ -1217,21 +1243,129 @@
     }
   }
 
-  function navigateToLinkTarget(targetSpineIndex: number | null, fragment: string | null): void {
+  function navigateToLinkTarget(
+    targetSpineIndex: number | null,
+    fragment: string | null,
+    reason: EpubJumpReason = 'link',
+  ): void {
+    const savedScroll = linkPopover?.returnScroll;
     closeLinkPopover(false);
     if (targetSpineIndex === null || targetSpineIndex === currentSpineIndex) {
-      if (fragment) bridge.scrollToFragment(fragment);
+      if (!fragment) return;
+      pushCurrentJumpPoint(reason, savedScroll);
+      bridge.scrollToFragment(fragment);
       return;
     }
     const orderPos = navigation.orderForSpine(targetSpineIndex);
     if (orderPos < 0) return;
     if (orderPos === navigation.currentChapterIndex) {
-      if (fragment) bridge.scrollToFragment(fragment);
+      if (!fragment) return;
+      pushCurrentJumpPoint(reason, savedScroll);
+      bridge.scrollToFragment(fragment);
       return;
     }
+    pushCurrentJumpPoint(reason, savedScroll);
     navigation.goToChapter(orderPos);
     navigation.pendingFragment = fragment;
   }
+
+  function resolveJumpLabel(chapterIndex: number): string {
+    const toc = spine.getToc();
+    const targetSpine = navigation.resolve(chapterIndex).spine;
+    const direct = toc.find(
+      (entry) => entry.index === targetSpine && entry.label.trim().length > 0,
+    );
+    if (direct) return direct.label.trim();
+    for (let pos = chapterIndex - 1; pos >= 0; pos -= 1) {
+      const sp = navigation.resolve(pos).spine;
+      const ancestor = toc.find((entry) => entry.index === sp && entry.label.trim().length > 0);
+      if (ancestor) return ancestor.label.trim();
+    }
+    return t('reader.jumpBackPageFallback', { page: displayCurrentPage });
+  }
+
+  function captureCurrentJumpPoint(
+    reason: EpubJumpReason,
+    scrollTopOverride?: number,
+  ): EpubJumpPoint | null {
+    if (lastRenderedChapter < 0) return null;
+    const chapterIndex = lastRenderedChapter;
+    const cfi = bookmarkProbe.cfiAtPageTop() ?? lastEmittedCfi;
+    const page = paginatedMeasured ? pagination.currentPage : displayCurrentPage;
+    const scrollTop = scrollTopOverride ?? zoomContainerEl?.scrollTop ?? 0;
+    const label = resolveJumpLabel(chapterIndex);
+    return { chapterIndex, cfi, page, scrollTop, label, reason };
+  }
+
+  function pushCurrentJumpPoint(reason: EpubJumpReason, scrollTopOverride?: number): void {
+    const point = captureCurrentJumpPoint(reason, scrollTopOverride);
+    if (point) jumpHistory.push(point);
+  }
+
+  /** Pop the jump-back stack and restore the saved reading position without pushing. */
+  export function jumpBack(): boolean {
+    const target = jumpHistory.pop();
+    if (!target) return false;
+    closeLinkPopover(false);
+    clearIframeSelection();
+    onselectionclear?.('jump-back');
+
+    const sameChapter =
+      target.chapterIndex === lastRenderedChapter &&
+      target.chapterIndex === navigation.currentChapterIndex;
+    if (sameChapter) {
+      if (paginated) {
+        if (target.cfi) {
+          bridge.scrollToCfi(target.cfi, { align: 'top' });
+          pagination.syncPageFromScroll();
+        } else if (target.page >= 1) {
+          pagination.goToPage(target.page);
+        }
+      } else if (target.cfi) {
+        bridge.scrollToCfi(target.cfi, { align: 'top' });
+      } else if (zoomContainerEl) {
+        zoomContainerEl.scrollTop = target.scrollTop;
+      }
+      bridge.emitPreciseLocation();
+      return true;
+    }
+
+    if (target.cfi) {
+      bridge.markTopAlignCfi(target.cfi);
+      navigation.pendingCfiScroll = target.cfi;
+      pendingJumpScrollTop = null;
+    } else if (paginated) {
+      entryPage = { position: target.chapterIndex, page: Math.max(1, target.page) };
+      pendingJumpScrollTop = null;
+    } else {
+      pendingJumpScrollTop = { chapterIndex: target.chapterIndex, scrollTop: target.scrollTop };
+    }
+    navigation.goToChapter(target.chapterIndex);
+    navigation.clearPendingFragment();
+    return true;
+  }
+
+  $effect(() => {
+    const rendered = lastRenderedChapter;
+    const pending = pendingJumpScrollTop;
+    if (!pending || rendered !== pending.chapterIndex) return;
+    pendingJumpScrollTop = null;
+    requestAnimationFrame(() => {
+      if (zoomContainerEl && !paginated) {
+        zoomContainerEl.scrollTop = pending.scrollTop;
+        bridge.emitPreciseLocation();
+      }
+    });
+  });
+
+  $effect(() => {
+    void bookId;
+    untrack(() => {
+      jumpHistory.clear();
+      lastEmittedCfi = null;
+      pendingJumpScrollTop = null;
+    });
+  });
 
   function handleIframeLinkClick(
     anchor: HTMLAnchorElement,
@@ -1239,6 +1373,7 @@
     frame: HTMLIFrameElement,
   ): void {
     const rawHref = anchor.getAttribute('href');
+    const isNoteRef = isFootnoteReference(anchor);
     const spineHrefs = spine.getSpineHrefs();
     const currentHref =
       spineHrefs[currentSpineIndex] ??
@@ -1280,7 +1415,7 @@
           x,
           y,
           text: t('reader.linkInternalFallback'),
-          isFootnote: false,
+          isFootnote: isNoteRef,
           loading: false,
           targetSpineIndex: null,
           fragment: resolved.fragment,
@@ -1303,7 +1438,7 @@
         x,
         y,
         text: hasFragment ? t('reader.linkLoading') : fallbackText,
-        isFootnote: hasFragment,
+        isFootnote: isNoteRef || hasFragment,
         loading: hasFragment,
         targetSpineIndex: resolved.targetSpineIndex,
         fragment: resolved.fragment,
@@ -1573,7 +1708,12 @@
             <button
               type="button"
               class="cursor-pointer rounded-full bg-(--color-accent-blue) px-3 py-1.5 text-xs font-medium text-(--color-accent-on) hover:opacity-90"
-              onclick={() => navigateToLinkTarget(popover.targetSpineIndex, popover.fragment)}
+              onclick={() =>
+                navigateToLinkTarget(
+                  popover.targetSpineIndex,
+                  popover.fragment,
+                  popover.isFootnote ? 'footnote' : 'link',
+                )}
             >
               {popover.isFootnote ? t('reader.footnoteGoTo') : t('reader.linkGoToSection')}
             </button>
@@ -1616,5 +1756,13 @@
         {t}
       />
     {/if}
+    <ReaderJumpBackPill
+      target={jumpHistory.current}
+      {isFullscreen}
+      {chromeVisible}
+      onJumpBack={() => void jumpBack()}
+      onDismiss={() => jumpHistory.clear()}
+      {t}
+    />
   {/if}
 </div>

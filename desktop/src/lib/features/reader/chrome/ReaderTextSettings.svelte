@@ -172,10 +172,13 @@
   onselect: (value: string) => void,
   testid: string,
   style = '',
+  dimmed = false,
 )}
   <!-- Atom-backed select (bits-ui). The testid sits on a wrapper because the
     atom renders a button trigger, not a native <select>. -->
-  <div class="flex items-center justify-between gap-3">
+  <div
+    class="flex items-center justify-between gap-3 transition-opacity {dimmed ? 'opacity-60' : ''}"
+  >
     <span class="text-sm text-(--color-text-muted)">{label}</span>
     <div class="shrink-0" data-testid={testid}>
       <Dropdown
@@ -215,11 +218,14 @@
   onincrement: () => void,
   decrementDisabled = false,
   incrementDisabled = false,
+  dimmed = false,
 )}
   <!-- One row shape for every numeric setting: a visible label, then −/value/+.
     The label is what tells the two minus signs apart; the buttons share a fixed
     width so the three rows align as a column instead of zig-zagging. -->
-  <div class="flex items-center justify-between gap-3">
+  <div
+    class="flex items-center justify-between gap-3 transition-opacity {dimmed ? 'opacity-60' : ''}"
+  >
     <span class="text-sm text-(--color-text-muted)">{label}</span>
     <div
       class="flex shrink-0 items-center rounded-full border border-(--color-edge) bg-(--color-home-card) p-0.5"
@@ -354,6 +360,31 @@
         {#if format === 'epub'}
           <div class="flex flex-col gap-4">
             {@render sectionTitle(t('reader.section_typography'))}
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex flex-col gap-0.5">
+                <span class="text-sm font-medium text-(--color-primary)">{t('reader.publisher_styles')}</span>
+                <span class="text-xs text-(--color-text-muted)" data-testid="publisher-styles-hint">
+                  {readerSettings.publisherStyles
+                    ? t('reader.publisher_styles_on')
+                    : t('reader.publisher_styles_off')}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="publisher-styles-toggle"
+                class="mt-0.5 flex shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-reader-chrome)"
+                onclick={() =>
+                  onSettingsChange({
+                    ...readerSettings,
+                    publisherStyles: !readerSettings.publisherStyles,
+                  })}
+                role="switch"
+                aria-checked={readerSettings.publisherStyles}
+                aria-label={t('reader.publisher_styles')}
+              >
+                <SwitchTrack checked={readerSettings.publisherStyles} />
+              </button>
+            </div>
             {@render selectRow(
               t('reader.font'),
               readerSettings.epub.fontFamily,
@@ -379,6 +410,7 @@
               () => textSettings.changeLineHeight(1),
               readerSettings.lineHeight <= Math.min(...LINE_HEIGHT_PRESETS),
               readerSettings.lineHeight >= Math.max(...LINE_HEIGHT_PRESETS),
+              readerSettings.publisherStyles,
             )}
             {@render stepperRow(
               t('reader.letter_spacing'),
@@ -390,6 +422,7 @@
               () => textSettings.changeLetterSpacing(1),
               readerSettings.letterSpacing <= -2,
               readerSettings.letterSpacing >= 10,
+              readerSettings.publisherStyles,
             )}
           </div>
           <div class="flex flex-col gap-4">
@@ -411,8 +444,15 @@
                 value: a,
                 label: alignLabel(a),
               })),
-              (v) => onSettingsChange({ ...readerSettings, textAlign: v as ReaderTextAlign }),
+              (v) =>
+                onSettingsChange({
+                  ...readerSettings,
+                  textAlign: v as ReaderTextAlign,
+                  publisherStyles: false,
+                }),
               'alignment-select',
+              '',
+              readerSettings.publisherStyles,
             )}
             {@render marginSlider(
               t('reader.margin_horizontal'),
@@ -432,8 +472,15 @@
               t('reader.paragraph_spacing'),
               String(readerSettings.paragraphSpacing),
               PARAGRAPH_SPACING_PRESETS.map((p) => ({ value: String(p), label: `${p}em` })),
-              (v) => onSettingsChange({ ...readerSettings, paragraphSpacing: Number(v) }),
+              (v) =>
+                onSettingsChange({
+                  ...readerSettings,
+                  paragraphSpacing: Number(v),
+                  publisherStyles: false,
+                }),
               'spacing-select',
+              '',
+              readerSettings.publisherStyles,
             )}
           </div>
           <div class="flex flex-col gap-4">

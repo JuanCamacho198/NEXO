@@ -278,10 +278,14 @@ describe('useEpubRender — pure helpers', () => {
         margins: { top: 1, bottom: 1, left: 1, right: 1 },
       };
 
-      it('alignment reaches text elements, not only body', () => {
+      it('alignment reaches prose blocks without overriding headings', () => {
         const css = buildReaderOverrideCss({ ...base, textAlign: 'center' });
-        // A body-only rule loses to any EPUB stylesheet that sets it on p/div.
-        expect(css).toMatch(/body p,\s*body div[^{]*\{[^}]*text-align: center !important/);
+        // A body-only rule loses to any EPUB stylesheet that sets it on p/li,
+        // while headings (h1..h6) must keep their natural/publisher alignment.
+        const alignBlock =
+          css.match(/body p:where[^{]*\{[^}]*text-align: center !important[^}]*\}/)?.[0] ?? '';
+        expect(alignBlock).not.toBe('');
+        expect(alignBlock).not.toContain('h1');
       });
 
       it('paragraph spacing carries !important or the book stylesheet wins', () => {

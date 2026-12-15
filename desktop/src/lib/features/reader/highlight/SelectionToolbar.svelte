@@ -18,6 +18,7 @@
   import BookPlus from 'lucide-svelte/icons/book-plus';
   import Copy from 'lucide-svelte/icons/copy';
   import Quote from 'lucide-svelte/icons/quote';
+  import Share2 from 'lucide-svelte/icons/share-2';
   import Languages from 'lucide-svelte/icons/languages';
   import { pushToast, type ToastType } from '$lib/shared/stores/ToastQueue.svelte';
   import LookupPanel from './LookupPanel.svelte';
@@ -71,6 +72,7 @@
      */
     viewport?: { width: number; height: number };
     onCopy: () => void;
+    onShare?: () => void;
     onShareQuote?: () => void;
     onAddToDictionary: (data: SelectionData) => Promise<DictionaryCaptureFeedback>;
     onTranslate: (data: SelectionData) => Promise<TranslationOutcome>;
@@ -101,6 +103,7 @@
     selectionData,
     viewport = undefined,
     onCopy,
+    onShare,
     onShareQuote,
     onAddToDictionary,
     onTranslate,
@@ -264,6 +267,25 @@
    */
   const TOOLBAR_COLLAPSED_WIDTH = 240;
 
+  /**
+   * The pill's own width, computed rather than measured: every piece has a
+   * fixed size (28px swatches, 32px actions, 4px gaps, 10px padding, a 1px
+   * divider with 4px margins, a 1px border each side). Optional actions
+   * (Quote Card, Share) widen the pill and the reserved placement box so the
+   * rounded pill never clips or overflows.
+   */
+  const PILL_WIDTH_FULL = 5 * 28 + 4 * 2 + 9 + 4 * 32 + 5 * 4 + 2 * 10 + 2;
+  const PILL_WIDTH_COLLAPSED = 28 + 9 + 4 * 32 + 5 * 4 + 2 * 10 + 2;
+  const EXTRA_ACTION_WIDTH = 32 + 4;
+  const extraActionsCount = $derived((onShareQuote ? 1 : 0) + (onShare ? 1 : 0));
+  const extraActionsWidth = $derived(extraActionsCount * EXTRA_ACTION_WIDTH);
+  const effectiveMaxWidth = $derived(
+    Math.max(TOOLBAR_MAX_WIDTH, PILL_WIDTH_FULL + extraActionsWidth + 8),
+  );
+  const effectiveCollapsedWidth = $derived(
+    Math.max(TOOLBAR_COLLAPSED_WIDTH, PILL_WIDTH_COLLAPSED + extraActionsWidth + 8),
+  );
+
   const TOOLBAR_EDGE_PADDING = 16;
   /**
    * The gap between the menu and the selected line.
@@ -359,8 +381,8 @@
    */
   const toolbarLayout = $derived(
     resolveFloatingMenuLayout(
-      { naturalWidth: TOOLBAR_MAX_WIDTH, availableWidth: toolbarAvailableWidth },
-      { collapsedWidth: TOOLBAR_COLLAPSED_WIDTH },
+      { naturalWidth: effectiveMaxWidth, availableWidth: toolbarAvailableWidth },
+      { collapsedWidth: effectiveCollapsedWidth },
     ),
   );
 
@@ -384,7 +406,13 @@
    * one can use.
    */
   const actionsRowMinWidthClass = $derived(
-    toolbarWrapped ? (onShareQuote ? 'min-w-46' : 'min-w-37') : '',
+    toolbarWrapped
+      ? extraActionsCount >= 2
+        ? 'min-w-55'
+        : extraActionsCount === 1
+          ? 'min-w-46'
+          : 'min-w-37'
+      : '',
   );
 
   /**
@@ -517,7 +545,7 @@
   const tooltipsAllowed = $derived(showsTooltips(panelState));
 
   const placementMenuSize = $derived({
-    width: toolbarCollapsed ? TOOLBAR_COLLAPSED_WIDTH : TOOLBAR_MAX_WIDTH,
+    width: toolbarCollapsed ? effectiveCollapsedWidth : effectiveMaxWidth,
     height:
       (toolbarWrapped ? TOOLBAR_HEIGHT_ESTIMATE * 2 : TOOLBAR_HEIGHT_ESTIMATE) +
       (reservesPanelSpace
@@ -611,7 +639,8 @@
     // text, so the caret would point into the panel: it steps aside.
     if (toolbarWrapped || lookup.open) return null;
     const pillLeft = toolbarX + pillOffset;
-    const pillWidth = toolbarCollapsed ? PILL_WIDTH_COLLAPSED : PILL_WIDTH_FULL;
+    const pillWidth =
+      (toolbarCollapsed ? PILL_WIDTH_COLLAPSED : PILL_WIDTH_FULL) + extraActionsWidth;
     const centre = (selectionWindowBounds.left + selectionWindowBounds.right) / 2;
     const x = Math.max(pillLeft + 18, Math.min(centre, pillLeft + pillWidth - 18));
     const above = toolbarPlacement.placement === 'above';
@@ -685,16 +714,6 @@
    * `actionsRowMinWidthClass` is folded in for the same reason it exists: the
    * wrapped row keeps a usable width instead of collapsing to its longest
    * label. */
-  /**
-   * The pill's own width, computed rather than measured: every piece has a
-   * fixed size (28px swatches, 32px actions, 4px gaps, 10px padding, a 1px
-   * divider with 4px margins, a 1px border each side). The placement reserves
-   * a wider box (380 / 240) so the result panels have room; the pill is
-   * centred inside it with this offset instead of being stretched across it.
-   */
-  const PILL_WIDTH_FULL = 5 * 28 + 4 * 2 + 9 + 4 * 32 + 5 * 4 + 2 * 10 + 2;
-  const PILL_WIDTH_COLLAPSED = 28 + 9 + 4 * 32 + 5 * 4 + 2 * 10 + 2;
-  const SHARE_ACTION_WIDTH = 32 + 4;
   const pillOffset = $derived(
     toolbarWrapped
       ? 0
@@ -703,7 +722,7 @@
           Math.round(
             (placementMenuSize.width -
               (toolbarCollapsed ? PILL_WIDTH_COLLAPSED : PILL_WIDTH_FULL) -
-              (onShareQuote ? SHARE_ACTION_WIDTH : 0)) /
+              extraActionsWidth) /
               2,
           ),
         ),
@@ -950,6 +969,28 @@
           role="tooltip"
         >
           {t('quote.share')}
+        </span>
+      </div>
+    {/if}
+
+    {#if onShare}
+      <div class="group relative">
+        <button
+          type="button"
+          class={MENU_ICON_BUTTON}
+          onclick={onShare}
+          aria-label={t('reader.share')}
+          title={t('reader.share')}
+        >
+          <Share2 size={16} strokeWidth={2} aria-hidden="true" />
+        </button>
+        <span
+          class="pointer-events-none absolute top-full left-1/2 mt-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-black/85 px-2 py-1 text-xs font-medium text-white shadow-lg transition-opacity duration-150 {tooltipsAllowed
+            ? 'group-hover:opacity-100 group-focus-within:opacity-100 opacity-0'
+            : 'opacity-0'}"
+          role="tooltip"
+        >
+          {t('reader.share')}
         </span>
       </div>
     {/if}

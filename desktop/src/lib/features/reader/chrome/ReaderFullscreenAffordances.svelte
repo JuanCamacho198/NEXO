@@ -2,7 +2,6 @@
   import { fade, fly } from 'svelte/transition';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
-  import Share2 from 'lucide-svelte/icons/share-2';
   import type { MessageKey } from '$lib/shared/i18n';
 
   type Props = {
@@ -12,11 +11,9 @@
     prevDisabled: boolean;
     nextDisabled: boolean;
     chromeVisible: boolean;
-    selectedText: string;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onPrev: () => void;
     onNext: () => void;
-    onShare: () => void;
     onMouseMove: (event: MouseEvent) => void;
   };
 
@@ -27,15 +24,13 @@
     prevDisabled,
     nextDisabled,
     chromeVisible,
-    selectedText,
     t,
     onPrev,
     onNext,
-    onShare,
     onMouseMove,
   }: Props = $props();
 
-  const EXIT_HINT_MS = 3000;
+  const EXIT_HINT_MS = 1800;
 
   // How to get out, said once on the way in (as browsers and video players
   // do), then out of the way of the page.
@@ -62,7 +57,7 @@
   }
 
   const EDGE_BUTTON =
-    'fixed top-1/2 z-40 flex size-12 -translate-y-1/2 items-center justify-center rounded-full border border-(--color-highlight-menu-border) bg-(--color-highlight-menu-bg)/85 text-(--color-text-inverse) shadow-[0_12px_28px_-14px_rgba(0,0,0,0.6)] backdrop-blur transition-opacity duration-300 hover:bg-(--color-highlight-menu-bg) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)';
+    'fixed top-1/2 z-40 flex size-12 -translate-y-1/2 items-center justify-center rounded-full border border-(--color-highlight-menu-border) bg-(--color-highlight-menu-bg)/85 text-(--color-text-inverse) shadow-[0_12px_28px_-14px_rgba(0,0,0,0.6)] backdrop-blur transition-opacity duration-200 hover:bg-(--color-highlight-menu-bg) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)';
 </script>
 
 {#if isFullscreen && hasBook}
@@ -110,23 +105,13 @@
   >
     <ChevronRight size={22} strokeWidth={2} aria-hidden="true" />
   </button>
-  {#if selectedText}
-    <button
-      type="button"
-      class="fixed bottom-20 left-1/2 z-40 flex -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full bg-(--color-brand) px-4 py-2 text-sm font-semibold text-(--color-brand-on) shadow-lg transition-opacity hover:opacity-90"
-      onclick={onShare}
-    >
-      <Share2 size={16} strokeWidth={2} aria-hidden="true" />
-      {t('reader.share')}
-    </button>
-  {/if}
   {#if exitHintVisible}
     <div
       class="pointer-events-none fixed top-20 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-(--color-highlight-menu-border) bg-(--color-highlight-menu-bg) py-2 pr-4 pl-2 text-sm text-(--color-text-inverse) shadow-[0_18px_40px_-16px_rgba(0,0,0,0.6)]"
       aria-live="polite"
       data-testid="fullscreen-exit-hint"
-      in:fly={{ y: -8, duration: 200 }}
-      out:fade={{ duration: 300 }}
+      in:fly={{ y: -8, duration: 180 }}
+      out:fade={{ duration: 200 }}
     >
       <kbd
         class="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-sans text-xs font-semibold"

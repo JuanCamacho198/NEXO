@@ -89,6 +89,28 @@ function cases(): Array<{ name: string; opts: ReaderCssOptions }> {
       margins: { top: 1, bottom: 4, left: 0, right: 6 },
     },
   });
+  out.push({
+    name: 'publisher-styles-on-paper',
+    opts: {
+      ...base,
+      publisherStyles: true,
+      lineHeight: 2.2,
+      letterSpacing: 3,
+      paragraphSpacing: 2,
+      textAlign: 'justify',
+    },
+  });
+  out.push({
+    name: 'publisher-styles-off-justify',
+    opts: {
+      ...base,
+      publisherStyles: false,
+      lineHeight: 2.0,
+      letterSpacing: 1,
+      paragraphSpacing: 1.5,
+      textAlign: 'justify',
+    },
+  });
   return out;
 }
 
@@ -121,11 +143,11 @@ describe('readerCssBuilder — extraction parity (U2)', () => {
   describe('the builder reproduces the frozen pre-extraction output byte for byte', () => {
     const all = cases();
 
-    it('covers the whole branch matrix (99 cases)', () => {
+    it('covers the whole branch matrix (101 cases)', () => {
       // Guards the guard: an empty or truncated fixture would make the loop
       // below vacuously green.
-      expect(all).toHaveLength(99);
-      expect(Object.keys(fixture.buildReaderOverrideCss)).toHaveLength(99);
+      expect(all).toHaveLength(101);
+      expect(Object.keys(fixture.buildReaderOverrideCss)).toHaveLength(101);
     });
 
     it.each(all)('$name', ({ name, opts }) => {
@@ -428,5 +450,153 @@ describe('readerCssBuilder — editorial typography & surface polish', () => {
     expect(css).toMatch(
       /body h1, body h2, body h3, body h4\s*\{[^}]*text-wrap: balance !important/,
     );
+  });
+});
+
+describe('readerCssBuilder — publisherStyles and heading alignment protection', () => {
+  const base: ReaderCssOptions = {
+    fontSize: 110,
+    zoomLevel: 100,
+    themeMode: 'sepia',
+    lineHeight: 2.2,
+    letterSpacing: 3,
+    paragraphSpacing: 2,
+    textAlign: 'justify',
+    direction: 'ltr',
+    hyphenation: true,
+    margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
+  };
+
+  it('omits forced line-height, letter-spacing, text-align, paragraphSpacing, and text-indent when publisherStyles is true', () => {
+    const css = buildReaderOverrideCss({ ...base, publisherStyles: true });
+
+    // Theme, fontSize, margins, direction, hyphenation, and spacer collapse remain active.
+    expect(css).toContain('background: #f5eedd');
+    expect(css).toContain('font-size: 110% !important');
+    expect(css).toContain('padding: 2.5rem 2rem 2.5rem 2rem !important');
+    expect(css).toContain('direction: ltr !important');
+    expect(css).toContain('hyphens: auto !important');
+    expect(css).toContain('body p[data-nexo-spacer="true"]');
+
+    // Publisher-controlled typography overrides are omitted.
+    expect(css).not.toContain('line-height: 2.2 !important');
+    expect(css).not.toContain('letter-spacing: 3px !important');
+    expect(css).not.toContain('text-align: justify !important');
+    expect(css).not.toContain('margin-bottom: 2em !important');
+    expect(css).not.toContain('body p, body div { text-indent: 0 !important; }');
+  });
+
+  it('applies typography overrides when publisherStyles is false without forcing text-align on h1..h6', () => {
+    const css = buildReaderOverrideCss({ ...base, publisherStyles: false });
+
+    expect(css).toContain('line-height: 2.2 !important');
+    expect(css).toContain('letter-spacing: 3px !important');
+    expect(css).toContain('margin-bottom: 2em !important');
+    expect(css).toContain('body p, body div { text-indent: 0 !important; }');
+
+    const alignRule =
+      css.match(/body p:where[^{]*\{[^}]*text-align: justify !important[^}]*\}/)?.[0] ?? '';
+    expect(alignRule).not.toBe('');
+    for (const heading of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
+      expect(alignRule).not.toContain(heading);
+    }
+    expect(css).toContain('body .epigraph p');
+    expect(css).toContain('body [epub\\:type~="epigraph"] p');
+    expect(css).toContain('body [role~="doc-epigraph"] p');
+    expect(css).toContain('text-align: inherit !important');
+
+    // Every emitted rule still parses cleanly in CSSOM.
+    const parsed = parseCssRules(css);
+    expect(parsed.length).toBeGreaterThan(0);
+  });
+});
+
+describe('readerCssBuilder — EPUB 3 footnotes & ReadiumCSS editorial blocks', () => {
+  const base: ReaderCssOptions = {
+    fontSize: 100,
+    zoomLevel: 100,
+    themeMode: 'paper',
+    lineHeight: 1.8,
+    letterSpacing: 0,
+    paragraphSpacing: 1,
+    textAlign: 'left',
+    direction: 'ltr',
+    hyphenation: false,
+    margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
+  };
+
+  it('hides inline EPUB 3 footnote/rearnote <aside> elements via CSS without hiding endnotes sections', () => {
+    const css = buildReaderOverrideCss(base);
+    const hideBlock = css.match(/body aside\[epub\\:type~="footnote"\][^]*?\{[^}]*\}/)?.[0] ?? '';
+    expect(hideBlock).toContain('display: none !important');
+    expect(hideBlock).toContain('body aside[epub\\:type~="rearnote"]');
+    expect(hideBlock).toContain('body aside[role~="doc-footnote"]');
+    expect(hideBlock).toContain('body aside[role~="doc-rearnote"]');
+    // Dedicated endnotes chapters must remain visible.
+    expect(css).not.toContain('section[epub\\:type~="endnotes"]');
+    expect(css).not.toContain('section[role~="doc-endnotes"]');
+
+    const noterefBlock = css.match(/body a\[epub\\:type~="noteref"\][^]*?\{[^}]*\}/)?.[0] ?? '';
+    expect(noterefBlock).toContain('body a[role~="doc-noteref"]');
+    expect(noterefBlock).toContain('vertical-align: super');
+    expect(noterefBlock).toContain('font-size: 0.78em');
+    expect(noterefBlock).not.toContain('!important');
+  });
+
+  it('keeps figcaption attached to figure and keeps inline prose images inline', () => {
+    const css = buildReaderOverrideCss(base);
+    const caption = css.match(/body figcaption\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(caption).toContain('break-before: avoid !important');
+    expect(caption).toContain('page-break-before: avoid !important');
+    expect(caption).toContain('opacity: 0.85');
+
+    const inlineImg =
+      css.match(/body :is\(p, li, span, a\) img:not\([^)]+\):not\([^)]+\)\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(inlineImg).toContain('display: inline');
+    expect(inlineImg).toContain('vertical-align: middle');
+  });
+
+  it('styles <pre> with tab-size/wrap and bounds tall code blocks in paginated mode', () => {
+    const scrollCss = buildReaderOverrideCss(base);
+    const preRule = scrollCss.match(/body pre\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(preRule).toContain('tab-size: 4 !important');
+    expect(preRule).toContain('white-space: pre-wrap !important');
+    expect(preRule).toContain('overflow-wrap: break-word !important');
+
+    const pagedCss = buildReaderOverrideCss({
+      ...base,
+      pagination: { width: 1100, height: 600 },
+    });
+    expect(pagedCss).toMatch(
+      /body pre\s*\{\s*max-height: max\(1px, calc\(600px - 2\.5rem - 2\.5rem\)\) !important;\s*overflow: auto !important;/,
+    );
+    expect(pagedCss).toMatch(/body figure\s*\{\s*margin: 1em auto !important;/);
+  });
+
+  it('protects list indentation and nested li > p spacing', () => {
+    const css = buildReaderOverrideCss(base);
+    expect(css).toMatch(/body ul,\s*body ol\s*\{[^}]*padding-inline-start: 1\.5em/);
+    expect(css).toMatch(/body li > p\s*\{[^}]*text-indent: 0 !important/);
+    expect(css).toMatch(/body li > p:last-child\s*\{[^}]*margin-bottom: 0 !important/);
+  });
+
+  it('normalizes thematic <hr> dividers with color-mix across all four themes', () => {
+    const css = buildReaderOverrideCss(base);
+    const hrRule =
+      css.match(
+        /body hr:not\(\[style\*="background"\]\):not\(\[style\*="height"\]\)\s*\{[^}]*\}/,
+      )?.[0] ?? '';
+    expect(hrRule).toContain('border: none');
+    expect(hrRule).toContain(
+      'border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent)',
+    );
+    expect(hrRule).toContain('margin: 1.5em auto');
+    expect(hrRule).toContain('width: 35%');
+
+    for (const theme of ['paper', 'sepia', 'night', 'oled']) {
+      expect(getThemeStyles(theme)).toContain('hr { border-color: color-mix(in srgb,');
+    }
+
+    expect(parseCssRules(css).length).toBeGreaterThan(0);
   });
 });

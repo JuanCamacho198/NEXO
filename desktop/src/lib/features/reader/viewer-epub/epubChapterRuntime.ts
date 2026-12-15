@@ -1076,6 +1076,31 @@ export function attachChapterSelectionAndKeys(
       postClear('escape');
       return;
     }
+    if (
+      ev.key === 'ArrowLeft' &&
+      ev.altKey &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !ev.shiftKey &&
+      !ev.repeat
+    ) {
+      const target = ev.target as Element | null;
+      if (
+        target &&
+        typeof target.closest === 'function' &&
+        target.closest(
+          'input, textarea, select, button, [contenteditable], [role="textbox"], [role="searchbox"], [role="combobox"]',
+        )
+      ) {
+        return;
+      }
+      ev.preventDefault();
+      postToParent(win, {
+        type: 'epub-jump-back-key',
+        pageNumber: CHAPTER_INDEX,
+      });
+      return;
+    }
     if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const html = doc.documentElement;

@@ -293,6 +293,7 @@ export function buildChapterSrcdoc(
     fontSize: 100,
     zoomLevel: 100,
     themeMode: 'paper',
+    publisherStyles: true,
     lineHeight: 1.8,
     letterSpacing: 0,
     paragraphSpacing: 0.5,
@@ -370,6 +371,7 @@ export type EpubRenderDeps = {
   getFontSize: () => number;
   getFontFamily: () => string;
   getThemeMode: () => string;
+  getPublisherStyles?: () => boolean;
   getLineHeight: () => number;
   getLetterSpacing: () => number;
   getParagraphSpacing: () => number;
@@ -510,6 +512,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       fontSize: deps.getFontSize(),
       zoomLevel: deps.getZoomLevel(),
       themeMode: deps.getThemeMode(),
+      publisherStyles: deps.getPublisherStyles?.() ?? true,
       lineHeight: deps.getLineHeight(),
       letterSpacing: deps.getLetterSpacing(),
       paragraphSpacing: deps.getParagraphSpacing(),
@@ -608,6 +611,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       fontSize: deps.getFontSize(),
       zoomLevel: deps.getZoomLevel(),
       themeMode: deps.getThemeMode(),
+      publisherStyles: deps.getPublisherStyles?.() ?? true,
       lineHeight: deps.getLineHeight(),
       letterSpacing: deps.getLetterSpacing(),
       paragraphSpacing: deps.getParagraphSpacing(),

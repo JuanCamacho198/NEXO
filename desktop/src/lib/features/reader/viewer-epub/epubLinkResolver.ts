@@ -37,6 +37,32 @@ export type ResolvedEpubLink =
 
 const EXTERNAL_SCHEME_RE = /^(https?:|mailto:|tel:)/i;
 const UNSAFE_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+const EPUB_OPS_NS = 'http://www.idpf.org/2007/ops';
+
+function hasAttributeToken(value: string | null | undefined, token: string): boolean {
+  if (!value) return false;
+  return value.trim().toLowerCase().split(/\s+/).includes(token);
+}
+
+/**
+ * True when an anchor carries EPUB 3 (`epub:type~="noteref"`) or DPUB-ARIA
+ * (`role~="doc-noteref"`) footnote reference semantics.
+ *
+ * Checks both the literal HTML5 attribute name (`epub:type`, produced by
+ * `DOMParser.parseFromString(..., 'text/html')`) and the XML namespace
+ * (`http://www.idpf.org/2007/ops`, produced by XHTML parsers).
+ */
+export function isFootnoteReference(anchor: Element | null | undefined): boolean {
+  if (!anchor) return false;
+  if (hasAttributeToken(anchor.getAttribute('epub:type'), 'noteref')) return true;
+  if (
+    typeof anchor.getAttributeNS === 'function' &&
+    hasAttributeToken(anchor.getAttributeNS(EPUB_OPS_NS, 'type'), 'noteref')
+  ) {
+    return true;
+  }
+  return hasAttributeToken(anchor.getAttribute('role'), 'doc-noteref');
+}
 
 function safeDecode(value: string): string {
   try {

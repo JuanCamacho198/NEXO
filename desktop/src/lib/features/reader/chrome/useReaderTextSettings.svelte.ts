@@ -57,7 +57,7 @@ export function useReaderTextSettings(deps: UseReaderTextSettingsDeps): {
     const current = s.letterSpacing;
     const next = Math.max(-2, Math.min(10, current + delta));
     if (next !== current) {
-      deps.onSettingsChange({ ...s, letterSpacing: next });
+      deps.onSettingsChange({ ...s, letterSpacing: next, publisherStyles: false });
       notifyChange();
     }
   }
@@ -101,21 +101,21 @@ export function useReaderTextSettings(deps: UseReaderTextSettingsDeps): {
     const nextIndex = Math.max(0, Math.min(LINE_HEIGHT_PRESETS.length - 1, currentIndex + delta));
     const next = LINE_HEIGHT_PRESETS[nextIndex];
     if (next === undefined || next === s.lineHeight) return;
-    deps.onSettingsChange({ ...s, lineHeight: next });
+    deps.onSettingsChange({ ...s, lineHeight: next, publisherStyles: false });
     notifyChange();
   }
 
   function cycleAlignment(): void {
     const s = deps.getSettings();
     const next = cyclePreset(s.textAlign, ALIGN_CYCLE);
-    deps.onSettingsChange({ ...s, textAlign: next });
+    deps.onSettingsChange({ ...s, textAlign: next, publisherStyles: false });
     notifyChange();
   }
 
   function cycleParagraphSpacing(): void {
     const s = deps.getSettings();
     const next = cyclePreset(s.paragraphSpacing, PARAGRAPH_SPACING_PRESETS);
-    deps.onSettingsChange({ ...s, paragraphSpacing: next });
+    deps.onSettingsChange({ ...s, paragraphSpacing: next, publisherStyles: false });
     notifyChange();
   }
 
@@ -126,6 +126,7 @@ export function useReaderTextSettings(deps: UseReaderTextSettingsDeps): {
       contrast: 100,
       selectionColor: '#3388ff',
       epub: { fontSize: 100, fontFamily: 'serif' },
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
       paragraphSpacing: 0.5,

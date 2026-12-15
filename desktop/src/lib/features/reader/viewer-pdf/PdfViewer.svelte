@@ -90,6 +90,7 @@
     contrast: 100,
     epub: { fontSize: 100, fontFamily: 'serif' },
     selectionColor: 'var(--color-accent-blue)',
+    publisherStyles: true,
     lineHeight: 1.8,
     letterSpacing: 0,
     paragraphSpacing: 0.5,

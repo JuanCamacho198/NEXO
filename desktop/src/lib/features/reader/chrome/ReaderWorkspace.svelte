@@ -609,9 +609,9 @@
     nav.handleTocNavigate(entry);
   }
 
-  async function handleShareText(): Promise<void> {
-    if (!selectedText) return;
-    const text = selectedText;
+  async function handleShareText(explicitText?: string): Promise<void> {
+    const text = explicitText ?? selectedText;
+    if (!text) return;
     if (navigator.share) {
       try {
         await navigator.share({ text });
@@ -620,6 +620,7 @@
     }
     try {
       await navigator.clipboard.writeText(text);
+      pushToast('success', t('reader.copiedToClipboard'));
     } catch {}
   }
 
@@ -1089,7 +1090,7 @@
     {searchPanelOpen}
     {showTextSettings}
     {isFullscreen}
-    visible={isFullscreen ? chrome.chromeVisible : true}
+    visible={isFullscreen ? chrome.topBarVisible : true}
     isOffline={connectionStatus.offline}
     {t}
     {onBackToHome}
@@ -1178,6 +1179,7 @@
             onselection={handleViewerSelection}
             onselectionclear={handleSelectionClear}
             {isFullscreen}
+            chromeVisible={isFullscreen ? chrome.bottomBarVisible : true}
             hasSelectionMenu={showToolbar}
             onSettingsChange={handleTextSettingsChange}
             persistedHighlights={highlightsState.persistedHighlights}
@@ -1202,6 +1204,7 @@
         containerRect={selectionContainer}
         selectionData={lastSelectionData}
         onCopy={handleCopy}
+        onShare={() => void handleShareText()}
         onShareQuote={() => {
           openQuoteCard(selectedText);
           dismissToolbar('quote-share');
@@ -1244,6 +1247,7 @@
           onDefine={() => handleDefine(highlightLookupData())}
           onChangeLanguages={handleChangeLanguages}
           onCopy={handleMenuCopy}
+          onShare={() => void handleShareText(highlightMenuState.highlightMenu.text)}
           onShareQuote={() => openQuoteCard(highlightMenuState.highlightMenu.text)}
           onTag={handleMenuTag}
           onNote={handleMenuNote}
@@ -1296,7 +1300,7 @@
     totalPdfPages={nav.totalPdfPages}
     viewerKind={viewer.kind}
     {isFullscreen}
-    visible={isFullscreen ? chrome.chromeVisible : true}
+    visible={isFullscreen ? chrome.bottomBarVisible : true}
     currentPage={headerCurrentPage}
     totalPages={headerTotalPages}
     zoomPercent={headerZoomPercent}
@@ -1323,11 +1327,9 @@
     prevDisabled={nav.prevDisabled}
     nextDisabled={nav.nextDisabled}
     chromeVisible={chrome.chromeVisible}
-    {selectedText}
     {t}
     onPrev={goPrevPage}
     onNext={goNextPage}
-    onShare={() => void handleShareText()}
     onMouseMove={(e) => chrome.handleWorkspaceMouseMove(e)}
   />
   {#if searchPanelOpen && activeReadingBook}

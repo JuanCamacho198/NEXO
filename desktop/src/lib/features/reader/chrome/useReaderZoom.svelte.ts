@@ -92,6 +92,7 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
     contrast: 100,
     selectionColor: '#3388ff',
     epub: { fontSize: 100, fontFamily: 'serif' },
+    publisherStyles: true,
     lineHeight: 1.8,
     letterSpacing: 0,
     paragraphSpacing: 0.5,

@@ -77,4 +77,29 @@ describe('resolveFootnoteNote (U5)', () => {
     const note = resolveFootnoteNote('#long', doc);
     expect(note?.text.length).toBe(600);
   });
+
+  it('extracts text via textContent from hidden EPUB 3 <aside epub:type="footnote"> elements', () => {
+    const doc = docOf(
+      '<p>Body text<a href="#fn1" epub:type="noteref" role="doc-noteref">1</a>.</p>' +
+        '<aside epub:type="footnote" role="doc-footnote" id="fn1" style="display: none">' +
+        '<p>1. Hidden EPUB 3 footnote body.</p>' +
+        '</aside>',
+    );
+    expect(resolveFootnoteNote('#fn1', doc)).toEqual({
+      id: 'fn1',
+      text: '1. Hidden EPUB 3 footnote body.',
+    });
+  });
+
+  it('extracts text from hidden EPUB 3 rearnote <aside> with multiple paragraphs', () => {
+    const doc = docOf(
+      '<aside epub:type="rearnote" role="doc-rearnote" id="rn1" style="display: none">' +
+        '<p>First line.</p><p>Second line.</p>' +
+        '</aside>',
+    );
+    expect(resolveFootnoteNote('#rn1', doc)).toEqual({
+      id: 'rn1',
+      text: 'First line.Second line.',
+    });
+  });
 });

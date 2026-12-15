@@ -112,6 +112,10 @@ export type EpubBridgeDeps = {
   syncIframeHeight: () => void;
   /** A page-turn intent forwarded from the chapter frame (paginated mode). */
   handlePaginationKey?: (direction: 'next' | 'prev') => void;
+  /** Alt+Left jump-back shortcut forwarded from the chapter frame. */
+  handleJumpBackKey?: () => void;
+  /** Called right before a non-linear TOC or search jump commits. */
+  onBeforeJump?: (reason: 'toc' | 'search') => void;
   handleExternalTocNavigate: (id: string | null) => boolean;
   /** Reading-order position of a spine document, or -1 (see `epubReadingOrder.ts`). */
   orderForSpine: (spineIndex: number) => number;
@@ -179,7 +183,8 @@ export function mapIframeMessageToError(
 
 export function createEpubBridge(deps: EpubBridgeDeps): {
   scrollToFragment(fragment: string | null): void;
-  scrollToCfi(cfi: string): void;
+  scrollToCfi(cfi: string, opts?: { align?: 'top' | 'center' }): void;
+  markTopAlignCfi(cfi: string): void;
   emitPreciseLocation(): void;
   handleIframeMessage(event: MessageEvent): void;
   initReader(): Promise<void>;
@@ -265,8 +270,14 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
 
   /** The saved reading position this open is restoring; jumps to it align to the top. */
   let resumeCfi: string | null = null;
+  /** One-shot CFI (e.g. jump-back restore) that should align to the top edge in scroll mode. */
+  let topAlignCfi: string | null = null;
 
-  function scrollToCfi(cfi: string): void {
+  function markTopAlignCfi(cfi: string): void {
+    topAlignCfi = cfi;
+  }
+
+  function scrollToCfi(cfi: string, opts?: { align?: 'top' | 'center' }): void {
     const metadata = deps.getMetadata();
     const iframeEl = deps.getIframeEl();
     // The restore is CONSUMED by the attempt, whatever it resolves to. Leaving
@@ -322,7 +333,9 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
         const box = iframeEl.getBoundingClientRect();
         const scale = iframeEl.offsetWidth > 0 ? box.width / iframeEl.offsetWidth : 1;
         if (region) {
-          const inset = cfi === resumeCfi ? 0 : (region.bottom - region.top - rect.height) / 2;
+          const alignTop = opts?.align === 'top' || cfi === resumeCfi || cfi === topAlignCfi;
+          if (cfi === topAlignCfi) topAlignCfi = null;
+          const inset = alignTop ? 0 : (region.bottom - region.top - rect.height) / 2;
           container.scrollTop += (rect.top - region.top - inset) * scale;
         }
       } else if (targetNode) {
@@ -451,6 +464,11 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
       // intent here so the viewer performs a real page turn instead of the
       // browser's few-dozen-pixel native scroll.
       deps.handlePaginationKey?.(event.data.direction === 'next' ? 'next' : 'prev');
+      return;
+    }
+
+    if (event.data.type === 'epub-jump-back-key') {
+      deps.handleJumpBackKey?.();
       return;
     }
 
@@ -693,6 +711,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
   $effect(() => {
     const nav = deps.getExternalTocNavigate();
     if (nav?.id && deps.getMetadata()) {
+      untrack(() => deps.onBeforeJump?.('toc'));
       deps.handleExternalTocNavigate(nav.id);
     }
   });
@@ -701,8 +720,9 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
   $effect(() => {
     const target = deps.getSearchTargetLocator();
     if (!target || !target.startsWith('epubcfi(') || !deps.getMetadata()) return;
+    untrack(() => deps.onBeforeJump?.('search'));
     const result = deps.handleSearchTargetLocator(target, {
-      currentChapterIndex: deps.getCurrentChapterIndex(),
+      currentChapterIndex: untrack(() => deps.getCurrentChapterIndex()),
     });
     if (!result) return;
     if (result.needsScroll && !result.navigated) {
@@ -769,6 +789,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
   return {
     scrollToFragment,
     scrollToCfi,
+    markTopAlignCfi,
     emitPreciseLocation,
     handleIframeMessage,
     initReader,

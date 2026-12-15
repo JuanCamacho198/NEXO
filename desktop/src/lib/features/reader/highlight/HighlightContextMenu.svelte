@@ -6,6 +6,7 @@
   import ImageUp from 'lucide-svelte/icons/image-up';
   import Languages from 'lucide-svelte/icons/languages';
   import NotebookPen from 'lucide-svelte/icons/notebook-pen';
+  import Share2 from 'lucide-svelte/icons/share-2';
   import Tag from 'lucide-svelte/icons/tag';
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import type { MessageKey } from '$lib/shared/i18n';
@@ -54,6 +55,7 @@
     onDefine?: () => Promise<DefinitionResult>;
     onChangeLanguages?: (next: LanguagePair & { changed: 'source' | 'target' }) => Promise<void>;
     onCopy: () => void;
+    onShare?: () => void;
     onShareQuote?: () => void;
     onTag: () => void;
     onNote: () => void;
@@ -74,6 +76,7 @@
     onDefine,
     onChangeLanguages,
     onCopy,
+    onShare,
     onShareQuote,
     onTag,
     onNote,
@@ -102,7 +105,7 @@
   // 28px swatches, 32px actions, 2px gaps, 9px dividers, 8px padding, a 1px
   // border. The row is centred in the box, so a few pixels of slack never
   // shows as an empty strip at one end.
-  const actionCount = $derived(onShareQuote ? 4 : 3); // note, tag, [share], copy
+  const actionCount = $derived(3 + (onShareQuote ? 1 : 0) + (onShare ? 1 : 0)); // note, tag, [quote], [share], copy
   const LOOKUP_ACTIONS = 2; // translate, define
   const rowWidth = (swatches: number): number => {
     const lookupWidth = hasLookup ? LOOKUP_ACTIONS * 32 + 9 : 0;
@@ -179,6 +182,11 @@
 
   function handleShareClick(): void {
     onShareQuote?.();
+    onClose();
+  }
+
+  function handleShareTextClick(): void {
+    onShare?.();
     onClose();
   }
 
@@ -360,6 +368,9 @@
     {@render action(t('highlight.tag'), Tag, onTag, { bind: true })}
     {#if onShareQuote}
       {@render action(t('quote.shareHighlight'), ImageUp, handleShareClick)}
+    {/if}
+    {#if onShare}
+      {@render action(t('reader.share'), Share2, handleShareTextClick)}
     {/if}
     {@render action(t('reader.copiar'), Copy, handleCopyClick)}
 
