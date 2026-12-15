@@ -362,6 +362,7 @@
               <ReaderWorkspace
                 activeReadingBook={libraryState.getBookById(readerState.activeReadingBookId)}
                 readerSettings={settingsState.readerSettings}
+                onReaderSettingsChange={settingsState.handleReaderSettingsChange}
                 percentage={readerState.percentage}
                 searchResponse={searchState.searchResponse}
                 searchTargetLocator={searchState.searchTargetLocator}
@@ -391,6 +392,7 @@
     <ReaderWorkspace
       activeReadingBook={libraryState.getBookById(readerState.activeReadingBookId)}
       readerSettings={settingsState.readerSettings}
+      onReaderSettingsChange={settingsState.handleReaderSettingsChange}
       percentage={readerState.percentage}
       searchResponse={searchState.searchResponse}
       searchTargetLocator={searchState.searchTargetLocator}

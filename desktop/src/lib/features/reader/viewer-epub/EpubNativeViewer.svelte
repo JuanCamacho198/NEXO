@@ -1,25 +1,37 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { openUrl } from '@tauri-apps/plugin-opener';
   import type { MessageKey } from '$lib/shared/i18n';
   import type {
     ReaderSettings,
     ReaderThemeMode,
     ReaderTextAlign,
     ReaderDirection,
+    ReaderColumns,
   } from '$lib/shared/types';
   import { logger } from '$lib/shared/logger/Logger';
   import { debugState } from '$lib/shared/debug/debugState.svelte';
   import type { HighlightActionKind, HighlightActionOpts } from '$lib/shared/types/book';
   import { createEpubSpine } from '$lib/features/reader/viewer-epub/useEpubSpine.svelte';
   import { createEpubNavigation } from '$lib/features/reader/viewer-epub/useEpubNavigation.svelte';
-  import { createEpubRender } from '$lib/features/reader/viewer-epub/useEpubRender.svelte';
+  import {
+    createEpubRender,
+    type EpubChapterContent,
+  } from '$lib/features/reader/viewer-epub/useEpubRender.svelte';
   import { createEpubHighlights } from '$lib/features/reader/viewer-epub/useEpubHighlights.svelte';
   import { createEpubDictionaryMarks } from '$lib/features/reader/viewer-epub/useEpubDictionaryMarks.svelte';
   import { createEpubZoomTheme } from '$lib/features/reader/viewer-epub/useEpubZoomTheme.svelte';
   import { createEpubBridge } from '$lib/features/reader/viewer-epub/useEpubBridge.svelte';
   import { createEpubPagination } from '$lib/features/reader/viewer-epub/useEpubPagination.svelte';
   import { createEpubBookmarkProbe } from '$lib/features/reader/viewer-epub/epubVisiblePosition';
-  import { stripFragment } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
+  import {
+    findFragmentElement,
+    resolveFootnoteNote,
+    sanitizeEpubHtml,
+    stripFragment,
+  } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
+  import { resolveEpubLink } from '$lib/features/reader/viewer-epub/epubLinkResolver';
   import { pageBoxKey, type PageBox } from '$lib/features/reader/viewer-epub/readerPagination';
   import {
     chapterPagePosition,
@@ -28,7 +40,6 @@
   } from '$lib/features/reader/viewer-epub/epubChapterPages';
   import { createPageMeasurer } from '$lib/features/reader/viewer-epub/epubPageMeasurer';
   import { canTurn, type TurnBounds } from '$lib/features/reader/viewer-epub/epubPageTurn';
-  import { resolveFootnoteNote } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
   import { resolveReaderArrowIntent } from '$lib/features/reader/viewer-epub/keyboardNav';
   import { attachFrameZoomWheel } from '$lib/features/reader/viewer-epub/epubZoomWheel';
   import {
@@ -36,6 +47,17 @@
     isSelectionClick,
   } from '$lib/features/reader/viewer-epub/epubImageFit';
   import EpubImageViewer from '$lib/features/reader/viewer-epub/EpubImageViewer.svelte';
+  import { createEpubSearchHighlights } from '$lib/features/reader/viewer-epub/search/useEpubSearchHighlights.svelte';
+  import { createEpubSearchSource } from '$lib/features/reader/viewer-epub/search/epubSearchSource';
+  import type { EpubSearchSource } from '$lib/features/reader/viewer-epub/search/epubBookSearch';
+  import type { EpubSearchHighlight } from '$lib/features/reader/viewer-epub/search/epubSearchHighlights';
+  import {
+    createPageTurnFeedback,
+    type PageTurnDelta,
+    type PageTurnMotion,
+    type TurnPosition,
+  } from '$lib/features/reader/viewer-epub/epubPageTurnFeedback';
+  import { createPageTurnSound } from '$lib/features/reader/viewer-epub/epubPageTurnSound';
 
   /**
    * How long a turn is queued for while a chapter's layout settles and any
@@ -73,6 +95,8 @@
     initialLocation?: string;
     initialPercentage?: number;
     searchTargetLocator?: string | null;
+    /** In-book search hits to paint on the chapter on screen; temporary, never saved. */
+    searchHighlight?: EpubSearchHighlight | null;
     onLocationChange?: (cfiLocation: string, percentage: number) => void;
     onLocationContext?: (ctx: { locator: string; percentage: number }) => void;
     readerSettings?: ReaderSettings;
@@ -123,6 +147,7 @@
     initialLocation = '',
     initialPercentage = 0,
     searchTargetLocator = null,
+    searchHighlight = null,
     onLocationChange,
     onLocationContext,
     readerSettings = {
@@ -133,12 +158,15 @@
       selectionColor: '#33bbff',
       lineHeight: 1.8,
       letterSpacing: 0,
-      paragraphSpacing: 1,
+      paragraphSpacing: 0.5,
       textAlign: 'left' as ReaderTextAlign,
       direction: 'ltr' as ReaderDirection,
-      hyphenation: false,
+      hyphenation: true,
       verticalScrolling: false,
       paginated: false,
+      pageTurnAnimation: 'none',
+      pageTurnSound: false,
+      columns: 'one',
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -179,8 +207,28 @@
    * handled elsewhere, a cover, or before the first render).
    */
   let pageText = $state('');
-  // U5: footnote popover. Viewport-space anchor + parent scroll to restore.
-  let footnote = $state<{ x: number; y: number; text: string; returnScroll: number } | null>(null);
+  // U5: inline link & footnote popover. Viewport-space anchor + parent scroll to restore.
+  type LinkPopoverState =
+    | {
+        kind: 'internal';
+        x: number;
+        y: number;
+        text: string;
+        isFootnote: boolean;
+        loading: boolean;
+        targetSpineIndex: number | null;
+        fragment: string | null;
+        returnScroll: number;
+      }
+    | {
+        kind: 'external';
+        x: number;
+        y: number;
+        url: string;
+        returnScroll: number;
+      };
+  let linkPopover = $state<LinkPopoverState | null>(null);
+  let linkPopoverRequestId = 0;
   // Image viewer state. The URL is resolved in the chapter frame (its `src` is
   // already an `asset:` URL by the time the click arrives), so the parent only
   // carries it and the alt text across.
@@ -208,6 +256,7 @@
   // Paginated mode (phase 1). The flag is a persisted reader setting; the
   // geometry lives in `pagination` below.
   let paginated = $derived(readerSettings.paginated ?? false);
+  let columns: ReaderColumns = $derived(readerSettings.columns ?? 'one');
 
   let currentSpineIndex = $derived(navigation.currentSpineIndex);
   // The page box the pagination CSS and the pinned iframe height must agree on.
@@ -234,6 +283,15 @@
   }
   void getToc;
   void getSpineHrefs;
+
+  createEpubSearchHighlights({
+    getIframeEl: () => iframeEl,
+    getSearchHighlight: () => searchHighlight,
+    getRenderedSpineIndex: () =>
+      lastRenderedChapter >= 0 ? navigation.resolve(lastRenderedChapter).spine : -1,
+    getSpineHrefs: () => spine.getSpineHrefs(),
+    getIsLoading: () => isLoading,
+  });
 
   const highlights = createEpubHighlights({
     getMetadata: () => metadata,
@@ -290,6 +348,7 @@
     getHyphenation: () => hyphenation,
     getMargins: () => margins,
     getPageBox: () => (paginated ? pageBox : null),
+    getColumns: () => columns,
     getCurrentChapterIndex: () => navigation.currentChapterIndex,
     setCurrentChapterIndex: (v: number) => (navigation.currentChapterIndex = v),
     getCurrentSpineIndex: () => currentSpineIndex,
@@ -457,6 +516,7 @@
           textAlign,
           direction,
           hyphenation,
+          columns,
           margins.top,
           margins.right,
           margins.bottom,
@@ -590,6 +650,36 @@
   }
   void renderChapter;
 
+  let turnAnimation: Animation | null = null;
+  const pageTurnSound = createPageTurnSound();
+  const turnFeedback = createPageTurnFeedback({
+    isPaginated: () => paginated,
+    getAnimation: () => readerSettings.pageTurnAnimation,
+    prefersReducedMotion: () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    animate: (motion: PageTurnMotion) => {
+      const el = zoomContainerEl;
+      if (!el || typeof el.animate !== 'function') return;
+      turnAnimation?.cancel();
+      turnAnimation = el.animate(motion.keyframes, motion.options);
+    },
+    isSoundOn: () => readerSettings.pageTurnSound,
+    playSound: () => pageTurnSound.play(),
+  });
+
+  function turnPosition(): TurnPosition {
+    return { document: navigation.currentChapterIndex, page: pagination.currentPage };
+  }
+
+  /** Every turn the reader asks for (keys, clicks, wheel, Next/Prev) runs through here. */
+  function readerTurn(delta: PageTurnDelta, run: () => void): void {
+    const before = turnPosition();
+    run();
+    turnFeedback.afterTurn(delta, before, turnPosition());
+  }
+
   export function goToPrev(): void {
     // A restore in flight owns the offset. The press is QUEUED rather than
     // applied (from a position the restore is about to overwrite) or dropped
@@ -602,8 +692,10 @@
     // Paginated mode turns a screen at a time. At the chapter's first page the
     // turn falls through to the chapter itself, so the reader can keep going
     // backwards across a boundary instead of hitting a dead stop.
-    if (paginated && pagination.goToPrevPage()) return;
-    stepBackOneDocument();
+    readerTurn(-1, () => {
+      if (paginated && pagination.goToPrevPage()) return;
+      stepBackOneDocument();
+    });
   }
 
   /**
@@ -632,8 +724,10 @@
       deferTurn(1);
       return;
     }
-    if (paginated && pagination.goToNextPage()) return;
-    navigation.goToNext();
+    readerTurn(1, () => {
+      if (paginated && pagination.goToNextPage()) return;
+      navigation.goToNext();
+    });
   }
 
   /**
@@ -674,15 +768,19 @@
           requestAnimationFrame(retry);
         } else {
           turnQueued = false;
-          if (delta === 1) navigation.goToNext();
-          else stepBackOneDocument();
+          readerTurn(delta, () => {
+            if (delta === 1) navigation.goToNext();
+            else stepBackOneDocument();
+          });
         }
         return;
       }
       turnQueued = false;
-      if (delta === 1 ? pagination.goToNextPage() : pagination.goToPrevPage()) return;
-      if (delta === 1) navigation.goToNext();
-      else stepBackOneDocument();
+      readerTurn(delta, () => {
+        if (delta === 1 ? pagination.goToNextPage() : pagination.goToPrevPage()) return;
+        if (delta === 1) navigation.goToNext();
+        else stepBackOneDocument();
+      });
     };
     requestAnimationFrame(retry);
   }
@@ -744,6 +842,18 @@
       spine.getSpineHrefs()[currentSpineIndex] ??
       stripFragment(spine.getToc()[navigation.currentChapterIndex]?.href ?? ''),
   });
+  /** What the in-book search reads; null until the book's spine is known. */
+  export function getSearchSource(): EpubSearchSource | null {
+    const spineHrefs = spine.getSpineHrefs();
+    if (!metadata || spineHrefs.length === 0) return null;
+    return createEpubSearchSource({
+      bookId,
+      resourcesPath: metadata.resourcesPath,
+      spineHrefs,
+      toc: spine.getToc(),
+      readingOrder: navigation.readingOrder,
+    });
+  }
   /** CFI of the first character on screen: what "bookmark this page" saves. */
   export function getBookmarkCfi(): string | null {
     return bookmarkProbe.cfiAtPageTop();
@@ -948,6 +1058,7 @@
     void textAlign;
     void direction;
     void hyphenation;
+    void columns;
     void margins.top;
     void margins.right;
     void margins.bottom;
@@ -959,7 +1070,8 @@
         render.getEpoch() > 0
       )
         return;
-      footnote = null;
+      linkPopoverRequestId += 1;
+      linkPopover = null;
       render.renderChapter(navigation.currentChapterIndex);
       return;
     }
@@ -1041,6 +1153,7 @@
         pagination.resetForChapter(
           entry === 'end' ? { atEnd: true } : typeof entry === 'number' ? { atPage: entry } : {},
         );
+        turnFeedback.onDocumentRendered(lastRenderedChapter);
       } else {
         pagination.restoreAfterRerender();
       }
@@ -1051,10 +1164,10 @@
     // The image viewer owns the keyboard while it is open; its own handler runs
     // first and stops propagation, so this is a belt against a missed stop.
     if (imageViewer) return;
-    if (e.key === 'Escape' && footnote) {
-      // First Esc closes the note; the immersive chrome exits on the next one.
+    if (e.key === 'Escape' && linkPopover) {
+      // First Esc closes the link/footnote popover; immersive chrome exits on the next one.
       e.stopImmediatePropagation();
-      closeFootnote();
+      closeLinkPopover();
       return;
     }
     // U4 (selection-menu): one Esc, one layer. Selection menu before the
@@ -1080,14 +1193,163 @@
 
   // U1 (fullscreen): the chapter iframe swallows mouse events, so the
   // workspace-level mousemove never fires over book text. Forward
-  // viewport-space coords. U5 (reading-quality): footnote `#` links open
-  // inline instead of jumping chapters. One effect, one click pipeline:
-  // highlights win, then footnotes, then tercile paging.
-  function closeFootnote(restoreScroll = true): void {
-    const returnScroll = footnote?.returnScroll;
-    footnote = null;
+  // viewport-space coords. U5 (reading-quality): EVERY `<a href>` click is
+  // intercepted so the `about:srcdoc` iframe never navigates natively to
+  // `asset.localhost` (cross-origin crash). One effect, one click pipeline:
+  // highlights win, then links/footnotes, then tercile paging.
+  function closeLinkPopover(restoreScroll = true): void {
+    linkPopoverRequestId += 1;
+    const returnScroll = linkPopover?.returnScroll;
+    linkPopover = null;
     if (restoreScroll && returnScroll !== undefined && zoomContainerEl) {
       zoomContainerEl.scrollTop = returnScroll;
+    }
+  }
+
+  async function openExternalLink(url: string): Promise<void> {
+    closeLinkPopover(false);
+    try {
+      await openUrl(url);
+    } catch {
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    }
+  }
+
+  function navigateToLinkTarget(targetSpineIndex: number | null, fragment: string | null): void {
+    closeLinkPopover(false);
+    if (targetSpineIndex === null || targetSpineIndex === currentSpineIndex) {
+      if (fragment) bridge.scrollToFragment(fragment);
+      return;
+    }
+    const orderPos = navigation.orderForSpine(targetSpineIndex);
+    if (orderPos < 0) return;
+    if (orderPos === navigation.currentChapterIndex) {
+      if (fragment) bridge.scrollToFragment(fragment);
+      return;
+    }
+    navigation.goToChapter(orderPos);
+    navigation.pendingFragment = fragment;
+  }
+
+  function handleIframeLinkClick(
+    anchor: HTMLAnchorElement,
+    e: MouseEvent,
+    frame: HTMLIFrameElement,
+  ): void {
+    const rawHref = anchor.getAttribute('href');
+    const spineHrefs = spine.getSpineHrefs();
+    const currentHref =
+      spineHrefs[currentSpineIndex] ??
+      stripFragment(spine.getToc()[navigation.currentChapterIndex]?.href ?? '');
+    const resolved = resolveEpubLink(rawHref, currentHref, spineHrefs, currentSpineIndex);
+    const rect = frame.getBoundingClientRect();
+    const x = rect.left + e.clientX;
+    const y = rect.top + e.clientY;
+    const returnScroll = zoomContainerEl?.scrollTop ?? 0;
+
+    if (resolved.kind === 'external') {
+      linkPopoverRequestId += 1;
+      linkPopover = { kind: 'external', x, y, url: resolved.url, returnScroll };
+      return;
+    }
+
+    if (resolved.kind === 'same-chapter') {
+      linkPopoverRequestId += 1;
+      const doc = frame.contentDocument;
+      if (!doc) return;
+      const note = resolveFootnoteNote(`#${resolved.fragment}`, doc);
+      if (note) {
+        linkPopover = {
+          kind: 'internal',
+          x,
+          y,
+          text: note.text,
+          isFootnote: true,
+          loading: false,
+          targetSpineIndex: null,
+          fragment: resolved.fragment,
+          returnScroll,
+        };
+        return;
+      }
+      if (findFragmentElement(resolved.fragment, doc)) {
+        linkPopover = {
+          kind: 'internal',
+          x,
+          y,
+          text: t('reader.linkInternalFallback'),
+          isFootnote: false,
+          loading: false,
+          targetSpineIndex: null,
+          fragment: resolved.fragment,
+          returnScroll,
+        };
+      }
+      return;
+    }
+
+    if (resolved.kind === 'cross-chapter') {
+      const reqId = ++linkPopoverRequestId;
+      const targetTocEntry = spine
+        .getToc()
+        .find((entry) => entry.index === resolved.targetSpineIndex);
+      const fallbackText = targetTocEntry?.label?.trim() || t('reader.linkInternalFallback');
+      const hasFragment = resolved.fragment !== null;
+
+      linkPopover = {
+        kind: 'internal',
+        x,
+        y,
+        text: hasFragment ? t('reader.linkLoading') : fallbackText,
+        isFootnote: hasFragment,
+        loading: hasFragment,
+        targetSpineIndex: resolved.targetSpineIndex,
+        fragment: resolved.fragment,
+        returnScroll,
+      };
+
+      if (!hasFragment || !resolved.fragment) return;
+      const fragmentToResolve = resolved.fragment;
+      const targetSpineIdx = resolved.targetSpineIndex;
+
+      void invoke<EpubChapterContent>('get_epub_chapter', {
+        bookId,
+        chapterIndex: targetSpineIdx,
+      })
+        .then((chapterData) => {
+          if (reqId !== linkPopoverRequestId) return;
+          const parser = new DOMParser();
+          const targetDoc = parser.parseFromString(sanitizeEpubHtml(chapterData.html), 'text/html');
+          const note = resolveFootnoteNote(`#${fragmentToResolve}`, targetDoc);
+          if (reqId !== linkPopoverRequestId || !linkPopover || linkPopover.kind !== 'internal') {
+            return;
+          }
+          linkPopover = {
+            ...linkPopover,
+            text: note?.text ?? fallbackText,
+            loading: false,
+          };
+        })
+        .catch((err) => {
+          logger.warn(
+            'epub-link: failed to fetch cross-chapter footnote target',
+            {
+              targetSpineIdx,
+              error: err instanceof Error ? err.message : String(err),
+            },
+            'reader',
+          );
+          if (reqId !== linkPopoverRequestId || !linkPopover || linkPopover.kind !== 'internal') {
+            return;
+          }
+          linkPopover = {
+            ...linkPopover,
+            text: fallbackText,
+            loading: false,
+          };
+        });
     }
   }
 
@@ -1128,20 +1390,16 @@
       } catch {
         return;
       }
-      const anchor = target?.closest?.('a[href^="#"]') as HTMLAnchorElement | null;
-      if (anchor && frame.contentDocument) {
-        const note = resolveFootnoteNote(anchor.getAttribute('href'), frame.contentDocument);
-        if (note) {
-          e.preventDefault();
-          const rect = frame.getBoundingClientRect();
-          footnote = {
-            x: rect.left + e.clientX,
-            y: rect.top + e.clientY,
-            text: note.text,
-            returnScroll: zoomContainerEl?.scrollTop ?? 0,
-          };
-          return;
-        }
+      const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (anchor) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleIframeLinkClick(anchor, e, frame);
+        return;
+      }
+      if (linkPopover) {
+        closeLinkPopover(false);
+        return;
       }
       if (!onIframeClick) return;
       const isLink = !!target?.closest?.('a');
@@ -1244,7 +1502,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div
-  class="flex flex-col h-full w-full min-h-0 outline-none relative"
+  class="flex flex-col h-full w-full min-h-0 outline-none relative overflow-hidden"
   tabindex="-1"
   role="presentation"
   class:w-full={isFullscreen}
@@ -1288,26 +1546,66 @@
         title="chapter"
       ></iframe>
     </div>
-    {#if footnote}
+    {#if linkPopover}
+      {@const popover = linkPopover}
       {@const vw = typeof window !== 'undefined' ? window.innerWidth : 1024}
       {@const vh = typeof window !== 'undefined' ? window.innerHeight : 768}
       <div
         role="dialog"
-        aria-label={t('reader.footnoteBack')}
+        data-testid="epub-link-popover"
+        aria-label={popover.kind === 'external'
+          ? t('reader.linkOpenExternal')
+          : t('reader.footnoteBack')}
         class="fixed z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-(--color-border) bg-(--color-surface) p-4 shadow-xl"
-        style="left: {Math.max(16, Math.min(footnote.x, vw - 336))}px; top: {Math.max(
+        style="left: {Math.max(16, Math.min(popover.x, vw - 336))}px; top: {Math.max(
           16,
-          Math.min(footnote.y + 12, vh - 220),
+          Math.min(popover.y + 12, vh - 220),
         )}px;"
       >
-        <p class="text-sm leading-relaxed text-(--color-text)">{footnote.text}</p>
-        <button
-          type="button"
-          class="mt-3 cursor-pointer rounded-full bg-(--color-accent-blue) px-3 py-1.5 text-xs font-medium text-(--color-accent-on) hover:opacity-90"
-          onclick={() => closeFootnote()}
-        >
-          {t('reader.footnoteBack')}
-        </button>
+        {#if popover.kind === 'internal'}
+          <p
+            class="max-h-48 overflow-y-auto text-sm leading-relaxed text-(--color-text)"
+            class:opacity-60={popover.loading}
+          >
+            {popover.text}
+          </p>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="cursor-pointer rounded-full bg-(--color-accent-blue) px-3 py-1.5 text-xs font-medium text-(--color-accent-on) hover:opacity-90"
+              onclick={() => navigateToLinkTarget(popover.targetSpineIndex, popover.fragment)}
+            >
+              {popover.isFootnote ? t('reader.footnoteGoTo') : t('reader.linkGoToSection')}
+            </button>
+            <button
+              type="button"
+              class="cursor-pointer rounded-full border border-(--color-border) bg-transparent px-3 py-1.5 text-xs font-medium text-(--color-text) hover:bg-(--color-border)/20"
+              onclick={() => closeLinkPopover(true)}
+            >
+              {popover.isFootnote ? t('reader.footnoteBack') : t('reader.linkClose')}
+            </button>
+          </div>
+        {:else}
+          <p class="break-all text-xs leading-relaxed text-(--color-text-muted)">
+            {popover.url}
+          </p>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="cursor-pointer rounded-full bg-(--color-accent-blue) px-3 py-1.5 text-xs font-medium text-(--color-accent-on) hover:opacity-90"
+              onclick={() => void openExternalLink(popover.url)}
+            >
+              {t('reader.linkOpenExternal')}
+            </button>
+            <button
+              type="button"
+              class="cursor-pointer rounded-full border border-(--color-border) bg-transparent px-3 py-1.5 text-xs font-medium text-(--color-text) hover:bg-(--color-border)/20"
+              onclick={() => closeLinkPopover(false)}
+            >
+              {t('reader.linkClose')}
+            </button>
+          </div>
+        {/if}
       </div>
     {/if}
     {#if imageViewer}

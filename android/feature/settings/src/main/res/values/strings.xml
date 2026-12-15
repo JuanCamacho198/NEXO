@@ -290,6 +290,10 @@
 	<string name="privacy_policy_changes_body">This policy changes when the app\'s data practices change, and the date above is the copy shipped inside the build you installed. Because the text lives in the app, the policy you can read is always the one that applies to the version running on your device.</string>
 	<string name="licenses_product_title">NEXO</string>
 	<string name="licenses_product_body">NEXO is released under the Apache License 2.0. You may use, modify and redistribute it, including commercially, provided the copyright notice and this licence travel with it. The full text is in the LICENSE file of the project repository.</string>
+	<string name="licenses_sounds_title">Sounds</string>
+	<string name="licenses_sounds_body">Page-turn sounds: “RPG Audio” by Kenney (kenney.nl), released under Creative Commons Zero (CC0 1.0), public domain.</string>
+	<string name="licenses_fonts_title">Fonts</string>
+	<string name="licenses_fonts_body">Bundled reading fonts, all released under the SIL Open Font License 1.1 (OFL-1.1): Literata by TypeTogether, Atkinson Hyperlegible by the Braille Institute of America, and OpenDyslexic by Abbie Gonzalez.</string>
 	<string name="licenses_third_party_title">Third-party libraries</string>
 	<string name="licenses_third_party_count">%1$d libraries ship inside this build. Each notice belongs to its author and is listed under the licence it was published with.</string>
 	<string name="licenses_unavailable_body">The licence inventory could not be read from this build. Every distributed library is still covered by its own licence; this list only formats that attribution.</string>

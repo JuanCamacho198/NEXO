@@ -235,7 +235,9 @@ fun LicensesScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item { ProductLicenseBlock() }
+            item { CreditBlock(R.string.licenses_product_title, R.string.licenses_product_body) }
+            item { CreditBlock(R.string.licenses_sounds_title, R.string.licenses_sounds_body) }
+            item { CreditBlock(R.string.licenses_fonts_title, R.string.licenses_fonts_body) }
 
             item {
                 LicenseSectionHeader(
@@ -267,20 +269,23 @@ fun LicensesScreen(
     }
 }
 
-/** NEXO's own licence, kept discrete from the library notices. */
+/** NEXO's own licence and bundled media credits, kept discrete from the library notices. */
 @Composable
-private fun ProductLicenseBlock() {
+private fun CreditBlock(
+    titleRes: Int,
+    bodyRes: Int,
+) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = stringResource(R.string.licenses_product_title),
+            text = stringResource(titleRes),
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            text = stringResource(R.string.licenses_product_body),
+            text = stringResource(bodyRes),
             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

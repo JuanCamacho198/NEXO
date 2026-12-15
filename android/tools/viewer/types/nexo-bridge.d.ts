@@ -217,6 +217,8 @@ interface Window {
   nexoApplyView(view: NexoViewSettings): void;
   /** Kotlin → viewer: next (`delta > 0`) or previous page; steps `|delta|` times. */
   nexoPageStep(delta: unknown): void;
+  /** Kotlin → viewer: scroll one viewport down (`direction > 0`) or up (`direction < 0`). */
+  nexoScrollScreen(direction: unknown): void;
   /** Kotlin → viewer: what is under this viewport point, a PDF link or plain page. */
   nexoTapKind(x: unknown, y: unknown): 'link' | 'page';
 }

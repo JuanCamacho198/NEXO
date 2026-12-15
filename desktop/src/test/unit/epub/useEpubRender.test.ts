@@ -176,7 +176,7 @@ describe('useEpubRender — pure helpers', () => {
       expect(css).toContain('font-size: 200%');
       expect(css).toContain('hyphens: auto');
     });
-    it('justify forces hyphenation + pretty wrap even when the setting is off (U1)', () => {
+    it('disables hyphenation on justified text when the setting is off', () => {
       const css = buildReaderOverrideCss({
         fontSize: 100,
         zoomLevel: 100,
@@ -189,7 +189,24 @@ describe('useEpubRender — pure helpers', () => {
         hyphenation: false,
         margins: { top: 1, bottom: 1, left: 1, right: 1 },
       });
-      expect(css).toContain('hyphens: auto');
+      expect(css).toContain('hyphens: none !important;');
+      expect(css).not.toContain('hyphens: auto');
+      expect(css).toContain('text-wrap: pretty');
+    });
+    it('enables hyphenation on justified text when the setting is on', () => {
+      const css = buildReaderOverrideCss({
+        fontSize: 100,
+        zoomLevel: 100,
+        themeMode: 'paper',
+        lineHeight: 1.7,
+        letterSpacing: 0,
+        paragraphSpacing: 1,
+        textAlign: 'justify',
+        direction: 'ltr',
+        hyphenation: true,
+        margins: { top: 1, bottom: 1, left: 1, right: 1 },
+      });
+      expect(css).toContain('hyphens: auto !important;');
       expect(css).toContain('text-wrap: pretty');
     });
     it('left path keeps explicit hyphenation control (U1)', () => {
@@ -275,7 +292,7 @@ describe('useEpubRender — pure helpers', () => {
       it('paragraph spacing of 0 still emits !important and skips the indent reset', () => {
         const css = buildReaderOverrideCss({ ...base, paragraphSpacing: 0 });
         expect(css).toMatch(/margin-bottom: 0em !important/);
-        expect(css).not.toContain('text-indent: 0');
+        expect(css).not.toContain('body p, body div { text-indent: 0 !important; }');
       });
 
       it('margins feed both axes independently into the padding', () => {
@@ -322,7 +339,7 @@ describe('useEpubRender — pure helpers', () => {
         hyphenation: false,
         margins: { top: 1, bottom: 1, left: 1, right: 1 },
       });
-      expect(tight).not.toContain('text-indent: 0');
+      expect(tight).not.toContain('body p, body div { text-indent: 0 !important; }');
     });
 
     // ── CSS polish: fragmentation / hyphenation / i18n (S1-S3) ──
@@ -530,26 +547,25 @@ describe('useEpubRender — pure helpers', () => {
       expect(hl?.textContent ?? '').toContain('::highlight(epub-hl-yellow)');
     });
 
-    it('injects spine + bridge + resize + highlight + selection scripts in order', () => {
+    it('strips all <script> tags and emits zero inline scripts for strict production CSP', () => {
+      const htmlWithScripts = fixtureHtml.replace(
+        '<p>Chapter content</p>',
+        '<script>alert("xss")</script><script src="evil.js"></script><p>Chapter content</p>',
+      );
       const spine = ['OEBPS/Text/ch1.xhtml', 'OEBPS/Text/ch2.xhtml'];
       const srcdoc = buildChapterSrcdoc(
-        chapterData as any,
+        { ...chapterData, html: htmlWithScripts } as any,
         RESOURCES,
         spine,
         'OEBPS/Text/chapter1.xhtml',
         0,
       );
-      expect(srcdoc).toContain('__cfiBridge');
-      expect(srcdoc).toContain('__epubHighlightOverlay');
-      expect(srcdoc).toContain('epub-selection');
-      // The pagination key routing lives in the same injected script as the
-      // selection bridge (it reads the same `CHAPTER_INDEX` closure variable),
-      // so a chapter render must carry it too.
-      expect(srcdoc).toContain('epub-pagination-key');
-      expect(srcdoc).toContain('epub-resize');
-      expect(srcdoc).toContain('setSpine');
-      // spine JSON injected
-      expect(srcdoc).toContain(JSON.stringify(spine).slice(1, 10));
+      const parser = new DOMParser();
+      const parsed = parser.parseFromString(srcdoc, 'text/html');
+      expect(parsed.querySelectorAll('script')).toHaveLength(0);
+      expect(srcdoc.toLowerCase()).not.toContain('<script');
+      expect(srcdoc).not.toContain('alert("xss")');
+      expect(srcdoc).toContain('Chapter content');
     });
 
     it('strips missing @font-face rules after probe (Neutraface 403 scenario)', () => {
@@ -584,7 +600,7 @@ describe('useEpubRender — pure helpers', () => {
       expect(srcdoc).toContain('Chapter content');
     });
 
-    it('preserves chapter href and spine index in injected script (CHAPTER_HREF / CHAPTER_INDEX)', () => {
+    it('preserves chapter content and overrides without injecting runtime scripts into srcdoc', () => {
       const srcdoc = buildChapterSrcdoc(
         chapterData as any,
         RESOURCES,
@@ -592,9 +608,35 @@ describe('useEpubRender — pure helpers', () => {
         'OEBPS/Text/chapter1.xhtml',
         5,
       );
-      expect(srcdoc).toContain('CHAPTER_HREF');
-      expect(srcdoc).toContain('CHAPTER_INDEX');
-      expect(srcdoc).toContain('OEBPS/Text/chapter1.xhtml');
+      expect(srcdoc).toContain('id="nexo-reader-overrides"');
+      expect(srcdoc).toContain('id="nexo-highlight-styles"');
+      expect(srcdoc).not.toMatch(/<script\b/i);
+    });
+
+    it('tags empty/NBSP spacer paragraphs with data-nexo-spacer without removing DOM nodes or tagging media paragraphs', () => {
+      const htmlWithSpacers = `<!DOCTYPE html><html><head></head><body>
+        <p id="p0">Opening paragraph</p>
+        <p id="p1" class="calibre2">&nbsp;</p>
+        <p id="p2" class="calibre2">   </p>
+        <p id="p3"><img src="images/plate.jpg" alt="plate" /></p>
+        <p id="p4">Closing paragraph</p>
+      </body></html>`;
+      const srcdoc = buildChapterSrcdoc(
+        { ...chapterData, html: htmlWithSpacers } as any,
+        RESOURCES,
+        ['OEBPS/Text/chapter1.xhtml'],
+        'OEBPS/Text/chapter1.xhtml',
+        0,
+      );
+      const doc = new DOMParser().parseFromString(srcdoc, 'text/html');
+      const paragraphs = Array.from(doc.body.querySelectorAll('p'));
+      // All 5 <p> nodes remain in the DOM at identical indices (CFI stability)
+      expect(paragraphs.map((p) => p.id)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4']);
+      expect(paragraphs[0].getAttribute('data-nexo-spacer')).toBeNull();
+      expect(paragraphs[1].getAttribute('data-nexo-spacer')).toBe('true');
+      expect(paragraphs[2].getAttribute('data-nexo-spacer')).toBe('true');
+      expect(paragraphs[3].getAttribute('data-nexo-spacer')).toBeNull();
+      expect(paragraphs[4].getAttribute('data-nexo-spacer')).toBeNull();
     });
   });
 });

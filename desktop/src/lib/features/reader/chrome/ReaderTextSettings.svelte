@@ -15,6 +15,7 @@
   import ThemeSwatches from './ThemeSwatches.svelte';
   import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
   import ReaderDrawerHeader from './ReaderDrawerHeader.svelte';
+  import ReaderReadingSection from './ReaderReadingSection.svelte';
   import { READER_DRAWER, READER_DRAWER_FLY_X, READER_DRAWER_SCRIM } from './readerDrawer';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
   import {
@@ -447,7 +448,6 @@
               (v) => onSettingsChange({ ...readerSettings, direction: v as ReaderSettings['direction'] }),
               'direction-select',
             )}
-            {@render toggleRow(t('reader.hyphenation'), readerSettings.hyphenation, () => onSettingsChange({ ...readerSettings, hyphenation: !readerSettings.hyphenation }), t('reader.hyphenation'))}
             <!-- The page field counts the current chapter unless this is on, and
               then it counts the whole book in whatever unit the reading mode
               uses. Same row shape as the switch above it. -->
@@ -464,6 +464,7 @@
               t('reader.book_page_totals_tooltip'),
             )}
           </div>
+          <ReaderReadingSection {readerSettings} {onSettingsChange} {t} />
         {/if}
         <!-- U1: the showHeader/showFooter/verticalScrolling switches lived here.
           Removed: they persisted but no viewer reads them, so every toggle

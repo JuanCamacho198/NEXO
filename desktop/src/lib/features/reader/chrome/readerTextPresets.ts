@@ -70,6 +70,7 @@ export const FONT_FAMILY_PRESETS: readonly ReaderFontPreset[] = [
   { value: 'Literata', labelKey: 'reader.fontLiterata', selfHosted: true },
   { value: 'Manrope', labelKey: 'reader.fontManrope', selfHosted: true },
   { value: 'Atkinson Hyperlegible', labelKey: 'reader.fontAtkinson', selfHosted: true },
+  { value: 'OpenDyslexic', labelKey: 'reader.fontOpenDyslexic', selfHosted: true },
   { value: 'serif', labelKey: 'reader.fontSerifGeneric' },
   { value: 'sans-serif', labelKey: 'reader.fontSansGeneric' },
   { value: 'monospace', labelKey: 'reader.fontMonoGeneric' },

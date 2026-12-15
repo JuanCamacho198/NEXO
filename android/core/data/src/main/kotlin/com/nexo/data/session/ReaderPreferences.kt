@@ -4,8 +4,10 @@ import android.content.Context
 import com.nexo.domain.model.FontSizePreset
 import com.nexo.domain.model.LayoutPreferences
 import com.nexo.domain.model.LineHeightPreset
+import com.nexo.domain.model.PageTurnAnimation
 import com.nexo.domain.model.PdfFit
 import com.nexo.domain.model.PdfViewSettings
+import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.domain.model.ReaderTheme
 import com.nexo.domain.model.ScrollMode
@@ -139,6 +141,21 @@ class ReaderPreferences(
                 ),
             customHighlightColors = customColors,
             pdf = pdf,
+            pageTurnAnimation =
+                safeValueOf(
+                    PageTurnAnimation.entries,
+                    prefs.getString(KEY_PAGE_TURN_ANIMATION, null) ?: "",
+                    defaults.pageTurnAnimation,
+                ),
+            pageTurnSound = prefs.getBoolean(KEY_PAGE_TURN_SOUND, defaults.pageTurnSound),
+            volumeKeysTurnPages = prefs.getBoolean(KEY_VOLUME_KEYS, defaults.volumeKeysTurnPages),
+            hyphenation = prefs.getBoolean(KEY_HYPHENATION, defaults.hyphenation),
+            columns =
+                safeValueOf(
+                    ReaderColumns.entries,
+                    prefs.getString(KEY_COLUMNS, null) ?: "",
+                    defaults.columns,
+                ),
         )
     }
 
@@ -166,6 +183,11 @@ class ReaderPreferences(
                 .putString(KEY_PDF_THEME, settings.pdf.theme.name)
                 .putString(KEY_PDF_SCROLL_MODE, settings.pdf.scrollMode.name)
                 .putInt(KEY_PDF_BRIGHTNESS, settings.pdf.brightnessPercent)
+                .putString(KEY_PAGE_TURN_ANIMATION, settings.pageTurnAnimation.name)
+                .putBoolean(KEY_PAGE_TURN_SOUND, settings.pageTurnSound)
+                .putBoolean(KEY_VOLUME_KEYS, settings.volumeKeysTurnPages)
+                .putBoolean(KEY_HYPHENATION, settings.hyphenation)
+                .putString(KEY_COLUMNS, settings.columns.name)
 
         if (settings.customHighlightColors != null) {
             val arr = JSONArray()
@@ -206,5 +228,10 @@ class ReaderPreferences(
         private const val KEY_PDF_THEME = "pdf_theme"
         private const val KEY_PDF_SCROLL_MODE = "pdf_scroll_mode"
         private const val KEY_PDF_BRIGHTNESS = "pdf_brightness"
+        private const val KEY_PAGE_TURN_ANIMATION = "page_turn_animation"
+        private const val KEY_PAGE_TURN_SOUND = "page_turn_sound"
+        private const val KEY_VOLUME_KEYS = "volume_keys_turn_pages"
+        private const val KEY_HYPHENATION = "hyphenation"
+        private const val KEY_COLUMNS = "columns"
     }
 }

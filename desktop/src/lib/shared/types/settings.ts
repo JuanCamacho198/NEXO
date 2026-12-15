@@ -26,6 +26,9 @@ export const READER_DIRECTION_SETTING_KEY = 'reader.direction' as const;
 export const READER_HYPHENATION_SETTING_KEY = 'reader.hyphenation' as const;
 export const READER_VERTICAL_SCROLLING_SETTING_KEY = 'reader.verticalScrolling' as const;
 export const READER_PAGINATED_SETTING_KEY = 'reader.paginated' as const;
+export const READER_PAGE_TURN_ANIMATION_SETTING_KEY = 'reader.pageTurnAnimation' as const;
+export const READER_PAGE_TURN_SOUND_SETTING_KEY = 'reader.pageTurnSound' as const;
+export const READER_COLUMNS_SETTING_KEY = 'reader.columns' as const;
 export const READER_MARGINS_SETTING_KEY = 'reader.margins' as const; // deprecated — kept for reading legacy entries
 export const READER_MARGIN_TOP_SETTING_KEY = 'reader.margins.top' as const;
 export const READER_MARGIN_BOTTOM_SETTING_KEY = 'reader.margins.bottom' as const;
@@ -47,6 +50,10 @@ export type ReaderThemeMode = 'paper' | 'sepia' | 'night' | 'oled';
 
 export type ReaderTextAlign = 'left' | 'center' | 'right' | 'justify';
 export type ReaderDirection = 'ltr' | 'rtl';
+/** How a page turn looks in paginated mode. `none` is the instant turn the reader always had. */
+export type ReaderPageTurnAnimation = 'none' | 'slide' | 'fade';
+/** Column layout in paginated mode: `'auto'` uses two columns above 1000 px, one otherwise. */
+export type ReaderColumns = 'auto' | 'one' | 'two';
 /**
  * How the reader reports their position.
  *
@@ -82,7 +89,7 @@ export type ReaderSettings = {
   // New layout fields (merged from ReaderLayoutSettings)
   lineHeight: number; // 1.0–3.0, step 0.1, default 1.8
   letterSpacing: number; // -2 to 10 px, default 0
-  paragraphSpacing: number; // 0 to 4 em, default 1
+  paragraphSpacing: number; // 0 to 4 em, default 0.5
   textAlign: ReaderTextAlign;
   direction: ReaderDirection;
   hyphenation: boolean;
@@ -97,6 +104,12 @@ export type ReaderSettings = {
    * make `false` mean two different things across stored settings.
    */
   paginated: boolean;
+  /** Paginated mode only; scroll mode keeps the value but never animates. */
+  pageTurnAnimation: ReaderPageTurnAnimation;
+  /** Paper sound on each turn; pages mode only, off by default. */
+  pageTurnSound: boolean;
+  /** Column layout in paginated mode; scroll mode always stays single column. */
+  columns: ReaderColumns;
   margins: {
     top: number; // 0.5–4 rem
     bottom: number;

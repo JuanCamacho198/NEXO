@@ -524,6 +524,12 @@ window.nexoPageStep = (delta) => {
   }
 };
 
+window.nexoScrollScreen = (direction) => {
+  const d = Math.sign(Number(direction));
+  if (!d) return;
+  container.scrollTop += d * container.clientHeight;
+};
+
 window.nexoTapKind = (x, y) => {
   const px = Number(x);
   const py = Number(y);

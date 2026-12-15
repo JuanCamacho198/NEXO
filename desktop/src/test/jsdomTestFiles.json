@@ -177,6 +177,10 @@
     "src/test/unit/sync/SyncView.test.ts",
     "src/test/unit/sync/continuityFixture.golden.test.ts",
     "src/test/unit/ui/AddonInstallConfirmDialog.test.ts",
-    "src/test/unit/ui/FeedbackDialog.test.ts"
+    "src/test/unit/ui/FeedbackDialog.test.ts",
+    "src/test/unit/components/SearchPanelLive.test.ts",
+    "src/test/unit/epub/search/chapterMatcher.test.ts",
+    "src/test/unit/epub/search/epubBookSearch.test.ts",
+    "src/test/unit/epub/search/epubSearchHighlights.test.ts"
   ]
 }

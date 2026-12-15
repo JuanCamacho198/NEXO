@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -352,29 +353,60 @@ fun FontChoices(
         when (settings.fontName) {
             ReaderSettings.FONT_ORIGINAL -> ReaderSettings.FONT_ORIGINAL
             ReaderSettings.FONT_SANS -> ReaderSettings.FONT_SANS
+            ReaderSettings.FONT_LITERATA -> ReaderSettings.FONT_LITERATA
+            ReaderSettings.FONT_ATKINSON -> ReaderSettings.FONT_ATKINSON
+            ReaderSettings.FONT_OPENDYSLEXIC -> ReaderSettings.FONT_OPENDYSLEXIC
             else -> ReaderSettings.FONT_SERIF
         }
-    SegmentedRow(modifier = modifier, height = 64.dp) {
-        FontSegment(
-            selected = current == ReaderSettings.FONT_ORIGINAL,
-            label = stringResource(R.string.reader_font_original),
-            onClick = { onSettingsChanged(settings.copy(fontName = ReaderSettings.FONT_ORIGINAL)) },
-        ) { tint ->
-            Icon(NexoIcons.BookOpen, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+    Column(
+        modifier = modifier.fillMaxWidth().selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SegmentedRow(height = 64.dp) {
+            FontSegment(
+                selected = current == ReaderSettings.FONT_ORIGINAL,
+                label = stringResource(R.string.reader_font_original),
+                onClick = { onSettingsChanged(settings.copy(fontName = ReaderSettings.FONT_ORIGINAL)) },
+            ) { tint ->
+                Icon(NexoIcons.BookOpen, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            }
+            FontSegment(
+                selected = current == ReaderSettings.FONT_SERIF,
+                label = stringResource(R.string.reader_font_serif),
+                onClick = { onSettingsChanged(settings.copy(fontName = ReaderSettings.FONT_SERIF)) },
+            ) { tint ->
+                Text(stringResource(R.string.reader_appearance_sample), fontSize = 20.sp, fontFamily = FontFamily.Serif, color = tint)
+            }
+            FontSegment(
+                selected = current == ReaderSettings.FONT_SANS,
+                label = stringResource(R.string.reader_font_sans),
+                onClick = { onSettingsChanged(settings.copy(fontName = ReaderSettings.FONT_SANS)) },
+            ) { tint ->
+                Text(stringResource(R.string.reader_appearance_sample), fontSize = 20.sp, fontFamily = FontFamily.SansSerif, color = tint)
+            }
         }
-        FontSegment(
-            selected = current == ReaderSettings.FONT_SERIF,
-            label = stringResource(R.string.reader_font_serif),
-            onClick = { onSettingsChanged(settings.copy(fontName = ReaderSettings.FONT_SERIF)) },
-        ) { tint ->
-            Text(stringResource(R.string.reader_appearance_sample), fontSize = 20.sp, fontFamily = FontFamily.Serif, color = tint)
-        }
-        FontSegment(
-            selected = current == ReaderSettings.FONT_SANS,
-            label = stringResource(R.string.reader_font_sans),
-            onClick = { onSettingsChanged(settings.copy(fontName = ReaderSettings.FONT_SANS)) },
-        ) { tint ->
-            Text(stringResource(R.string.reader_appearance_sample), fontSize = 20.sp, fontFamily = FontFamily.SansSerif, color = tint)
+        SegmentedRow(height = 64.dp) {
+            FontSegment(
+                selected = current == ReaderSettings.FONT_LITERATA,
+                label = stringResource(R.string.reader_font_literata),
+                onClick = { onSettingsChanged(settings.copy(fontName = ReaderSettings.FONT_LITERATA)) },
+            ) { tint ->
+                Text(stringResource(R.string.reader_appearance_sample), fontSize = 20.sp, fontFamily = FontFamily.Serif, color = tint)
+            }
+            FontSegment(
+                selected = current == ReaderSettings.FONT_ATKINSON,
+                label = stringResource(R.string.reader_font_atkinson),
+                onClick = { onSettingsChanged(settings.copy(fontName = ReaderSettings.FONT_ATKINSON)) },
+            ) { tint ->
+                Text(stringResource(R.string.reader_appearance_sample), fontSize = 20.sp, fontFamily = FontFamily.SansSerif, color = tint)
+            }
+            FontSegment(
+                selected = current == ReaderSettings.FONT_OPENDYSLEXIC,
+                label = stringResource(R.string.reader_font_opendyslexic),
+                onClick = { onSettingsChanged(settings.copy(fontName = ReaderSettings.FONT_OPENDYSLEXIC)) },
+            ) { tint ->
+                Text(stringResource(R.string.reader_appearance_sample), fontSize = 20.sp, fontFamily = FontFamily.SansSerif, color = tint)
+            }
         }
     }
 }
@@ -387,9 +419,18 @@ private fun RowScope.FontSegment(
     glyph: @Composable (Color) -> Unit,
 ) {
     Segment(selected = selected, onClick = onClick) { tint ->
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) { glyph(tint) }
-            Text(text = label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -530,7 +571,7 @@ fun TextLayoutGroup(
 // ── Building blocks ────────────────────────────────────────────────
 
 @Composable
-private fun SegmentedRow(
+internal fun SegmentedRow(
     modifier: Modifier = Modifier,
     height: Dp = ControlHeight,
     containerColor: Color = ReaderSheetColors.SurfaceRaised,
@@ -551,12 +592,13 @@ private fun SegmentedRow(
 }
 
 @Composable
-private fun RowScope.TextSegment(
+internal fun RowScope.TextSegment(
     selected: Boolean,
     label: String,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
-    Segment(selected = selected, onClick = onClick) { tint ->
+    Segment(selected = selected, onClick = onClick, enabled = enabled) { tint ->
         Text(text = label, style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1)
     }
 }
@@ -566,6 +608,7 @@ private fun RowScope.Segment(
     selected: Boolean,
     onClick: () -> Unit,
     contentDescription: String? = null,
+    enabled: Boolean = true,
     content: @Composable (Color) -> Unit,
 ) {
     val background by animateColorAsState(
@@ -583,7 +626,7 @@ private fun RowScope.Segment(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(11.dp))
                 .background(background)
-                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
                 .then(
                     if (contentDescription != null) {
                         Modifier.semantics { this.contentDescription = contentDescription }

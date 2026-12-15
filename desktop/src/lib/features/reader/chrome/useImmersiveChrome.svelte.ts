@@ -2,6 +2,12 @@ import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { hasEditableContext } from '$lib/features/reader/viewer-epub/keyboardNav';
 import { logger } from '$lib/shared/logger/Logger';
+import {
+  defaultSettleWindow,
+  enterWindowFullscreenSafe,
+  exitWindowFullscreenSafe,
+  type FullscreenAppWindow,
+} from '$lib/shared/shortcuts/fullscreen';
 
 // Symmetric edge bands: the top band clears the titlebar / traffic-light region
 // and the bottom band clears the revealed bar. Both are 72 so the same distance
@@ -11,10 +17,8 @@ export const BOTTOM_BAND = 72;
 
 export type ImmersiveChromeDeps = {
   getPanelOpen: () => boolean;
-  appWindow?: {
-    isFullscreen: () => Promise<boolean>;
-    setFullscreen: (v: boolean) => Promise<void>;
-  };
+  appWindow?: FullscreenAppWindow;
+  settleWindow?: () => Promise<void>;
 };
 
 export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
@@ -42,6 +46,7 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
 } {
   const appWindow =
     deps.appWindow ?? (getCurrentWebviewWindow() as unknown as ImmersiveChromeDeps['appWindow']);
+  const settleWindow = deps.settleWindow ?? defaultSettleWindow;
 
   let isFullscreen = $state(false);
   // Single shared visibility value. Header and footer both read this one state
@@ -122,17 +127,20 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
   // calls are queued because a quick in-and-out must land in order.
   let windowQueue: Promise<void> = Promise.resolve();
   let ownsWindowFullscreen = false;
+  let wasMaximizedBeforeFullscreen = false;
 
   function syncWindowFullscreen(enter: boolean): void {
     windowQueue = windowQueue.then(async () => {
       try {
         if (enter) {
           if (ownsWindowFullscreen || (await appWindow!.isFullscreen())) return;
-          await appWindow!.setFullscreen(true);
+          wasMaximizedBeforeFullscreen = await enterWindowFullscreenSafe(appWindow!, settleWindow);
           ownsWindowFullscreen = true;
         } else if (ownsWindowFullscreen) {
           ownsWindowFullscreen = false;
-          await appWindow!.setFullscreen(false);
+          const restoreMaximized = wasMaximizedBeforeFullscreen;
+          wasMaximizedBeforeFullscreen = false;
+          await exitWindowFullscreenSafe(appWindow!, restoreMaximized, settleWindow);
         }
       } catch {
         logger.warn('Tauri window fullscreen API not available', {}, 'reader');
@@ -167,10 +175,21 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
     if (isFullscreen) toggleFullscreen();
   }
 
+  let wasMaximizedBeforeWindowFullscreen = false;
+
   async function toggleWindowFullscreen(): Promise<void> {
     try {
       const cur = await appWindow!.isFullscreen();
-      await appWindow!.setFullscreen(!cur);
+      if (!cur) {
+        wasMaximizedBeforeWindowFullscreen = await enterWindowFullscreenSafe(
+          appWindow!,
+          settleWindow,
+        );
+      } else {
+        const restoreMaximized = wasMaximizedBeforeWindowFullscreen;
+        wasMaximizedBeforeWindowFullscreen = false;
+        await exitWindowFullscreenSafe(appWindow!, restoreMaximized, settleWindow);
+      }
     } catch {
       logger.warn('Tauri window fullscreen API not available', {}, 'reader');
     }

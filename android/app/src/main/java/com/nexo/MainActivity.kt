@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.ActionMode
+import android.view.KeyEvent
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -79,6 +80,7 @@ import com.nexo.presentation.notification.NotificationToastBus
 import com.nexo.presentation.notification.UpdatePromptRequests
 import com.nexo.presentation.notification.UpdatesScreenRequests
 import com.nexo.presentation.screen.LaunchSplash
+import com.nexo.presentation.screen.readium.ReaderVolumeKeys
 import com.nexo.presentation.screen.readium.evictRestoredReadiumNavigatorFragments
 import com.nexo.presentation.screen.readium.installReadiumDummyFragmentFactories
 import com.nexo.presentation.viewmodel.AuthViewModel
@@ -479,6 +481,10 @@ class MainActivity : AppCompatActivity() {
             ),
         )
     }
+
+    // Ahead of the view tree, so a reader-bound volume key never reaches the
+    // window's default handler (which would show the system volume panel).
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = ReaderVolumeKeys.handle(event) || super.dispatchKeyEvent(event)
 
     // ── ActionMode override (debug only) ──────────────────────────────
     //

@@ -11,11 +11,7 @@
 import { untrack } from 'svelte';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { createChapterCache, createFontProbeMemo } from './epubChapterCache';
-import { IFRAME_CFI_BRIDGE_SCRIPT } from '$lib/features/reader/viewer-epub/cfiBridgeIframe';
-import { IFRAME_QUOTE_SCRIPT } from '$lib/features/reader/viewer-epub/epubQuoteIframe';
-import { IFRAME_HIGHLIGHT_OVERLAY_SCRIPT } from '$lib/features/reader/viewer-epub/epubHighlightOverlayIframe';
-import { IFRAME_DICTIONARY_MARKS_SCRIPT } from '$lib/features/reader/viewer-epub/epubDictionaryMarksIframe';
-import { buildChapterSelectionScript } from '$lib/features/reader/viewer-epub/epubSelectionScript';
+import { mountEpubChapterRuntime } from '$lib/features/reader/viewer-epub/epubChapterRuntime';
 import { buildReaderFontFaceCss } from '$lib/features/reader/viewer-epub/readerFontFaces';
 import {
   buildReaderOverrideCss,
@@ -45,6 +41,7 @@ import { setReaderError } from '$lib/stores/readerErrorState.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { createCoalescingRenderer } from '$lib/features/reader/viewer-epub/epubRenderCoalescer';
 import { extractPageText } from '$lib/features/reader/viewer-epub/epubPageText';
+import type { ReaderColumns } from '$lib/shared/types/settings';
 
 // ─── Types ─────────────────────────────────────────────────────
 export interface EpubChapterContent {
@@ -281,6 +278,16 @@ export function buildChapterSrcdoc(
   // written once, before the srcdoc is handed to the frame.
   const imageOnly = isImageOnlyDocument(doc);
   markChapterImages(doc);
+  // Tag empty/whitespace-only Calibre spacer paragraphs without removing DOM
+  // nodes so every CFI index stays byte-identical.
+  if (doc.body) {
+    for (const p of doc.body.querySelectorAll('p')) {
+      if (p.querySelector('img, svg, video, audio, object, iframe, hr, table, canvas')) continue;
+      if (/^[\s\u00A0]*$/.test(p.textContent ?? '')) {
+        p.setAttribute('data-nexo-spacer', 'true');
+      }
+    }
+  }
   // Reader overrides — use provided opts or fall back to defaults (for golden tests)
   const cssOpts = readerCssOpts ?? {
     fontSize: 100,
@@ -288,12 +295,13 @@ export function buildChapterSrcdoc(
     themeMode: 'paper',
     lineHeight: 1.8,
     letterSpacing: 0,
-    paragraphSpacing: 1,
+    paragraphSpacing: 0.5,
     textAlign: 'left',
     direction: 'ltr',
-    hyphenation: false,
+    hyphenation: true,
     margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
     fontFamily: 'serif',
+    columns: 'one',
   };
   let readerCss = buildReaderOverrideCss(
     imageOnly ? { ...cssOpts, layout: 'image-only' } : cssOpts,
@@ -330,65 +338,19 @@ export function buildChapterSrcdoc(
   ).join('\n');
   doc.head.appendChild(highlightStyle);
 
-  const errorScript = doc.createElement('script');
-  errorScript.textContent = `window.onerror = function(msg, url, line, col){ try{ window.parent.postMessage({type:'epub-srcdoc-error', kind:'js', msg: String(msg), line: line, col: col, url: String(url)}, '*'); }catch(e){} }; window.addEventListener('unhandledrejection', function(e){ try{ var m = e.reason && e.reason.message ? e.reason.message : String(e.reason); window.parent.postMessage({type:'epub-srcdoc-error', kind:'rejection', msg: m, line: 0, col: 0, url: location.href}, '*'); }catch(_){} });`;
-  doc.head.prepend(errorScript);
-  const bridgeScript = doc.createElement('script');
-  bridgeScript.textContent = IFRAME_CFI_BRIDGE_SCRIPT;
-
-  const quoteScript = doc.createElement('script');
-  quoteScript.textContent = IFRAME_QUOTE_SCRIPT;
-
-  const spineScript = doc.createElement('script');
-  spineScript.textContent = `
-      (function() {
-        try {
-          window.__cfiBridge.setSpine(${JSON.stringify(spineHrefs)});
-        } catch (e) {
-          console.warn('epub-cfi: failed to set spine', e);
-        }
-      })();
-    `;
-
-  const resizeScript = doc.createElement('script');
-  resizeScript.textContent = `
-      (function() {
-        function notifyResize() {
-          window.parent.postMessage({ type: 'epub-resize' }, '*');
-        }
-        window.addEventListener('load', notifyResize);
-        if (document.readyState === 'complete') notifyResize();
-        if (typeof ResizeObserver !== 'undefined') {
-          new ResizeObserver(notifyResize).observe(document.body);
-        }
-      })();
-    `;
-
-  const highlightOverlayScript = doc.createElement('script');
-  highlightOverlayScript.textContent = IFRAME_HIGHLIGHT_OVERLAY_SCRIPT;
-
-  const dictionaryMarksScript = doc.createElement('script');
-  dictionaryMarksScript.textContent = IFRAME_DICTIONARY_MARKS_SCRIPT;
-
-  const selectionScript = doc.createElement('script');
-  selectionScript.textContent = buildChapterSelectionScript({
-    chapterHref: normalizeHref(currentChapterHref),
-    chapterIndex,
-    chapterTitle: chapterTitle ?? null,
-  });
-
+  // Strip all <script> tags from the EPUB chapter HTML and emit ZERO inline
+  // executable <script> tags in `about:srcdoc`. Under Tauri's strict production
+  // CSP (`default-src 'self'`), any inline script in `about:srcdoc` is blocked,
+  // and off-screen page measurement (`sandbox="allow-same-origin"`) logs
+  // script-blocked errors for every <script> tag present. The chapter runtime
+  // (CFI bridge, quote, highlight overlay, dictionary marks, resize, selection,
+  // pagination keys, error forwarding) is mounted directly from the parent ES
+  // module on `iframe.onload` via `mountEpubChapterRuntime`.
+  void spineHrefs;
+  void chapterTitle;
   for (const script of doc.querySelectorAll('script')) {
     script.remove();
   }
-
-  doc.body.appendChild(errorScript);
-  doc.body.appendChild(bridgeScript);
-  doc.body.appendChild(quoteScript);
-  doc.body.appendChild(spineScript);
-  doc.body.appendChild(highlightOverlayScript);
-  doc.body.appendChild(dictionaryMarksScript);
-  doc.body.appendChild(resizeScript);
-  doc.body.appendChild(selectionScript);
 
   return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
 }
@@ -421,6 +383,7 @@ export type EpubRenderDeps = {
    * height can never disagree about what a page is.
    */
   getPageBox?: () => { width: number; height: number } | null;
+  getColumns?: () => ReaderColumns;
   getCurrentChapterIndex: () => number;
   setCurrentChapterIndex: (v: number) => void;
   getCurrentSpineIndex: () => number;
@@ -479,6 +442,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
 
   // Epoch guard — plain vars NOT $state (prevents ping-pong BUILD v4)
   let renderEpoch = 0;
+  let detachChapterRuntime: (() => void) | null = null;
   const chapterCache = createChapterCache((bookId, chapterIndex) =>
     invoke<EpubChapterContent>('get_epub_chapter', { bookId, chapterIndex }),
   );
@@ -555,6 +519,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       margins: deps.getMargins(),
       fontFamily: deps.getFontFamily(),
       pagination: currentPageBox(),
+      columns: deps.getColumns?.() ?? 'one',
       // Derived from the live document, not from render-time state: this builder
       // runs again on every settings, zoom and theme change, and it REPLACES
       // the whole `<style>` text. Omitting the layout there measured as the
@@ -652,6 +617,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       margins: deps.getMargins(),
       fontFamily: deps.getFontFamily(),
       pagination: currentPageBox(),
+      columns: deps.getColumns?.() ?? 'one',
     };
   }
 
@@ -728,7 +694,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
     const tocHrefForLog = tocEntry?.href ?? '';
     const spineHrefForLog = deps.getSpineHrefs()[spineIndex] ?? `(spine ${spineIndex})`;
     const frag = extractFragment(tocHrefForLog);
-    if (frag) deps.setPendingFragment(frag);
+    if (frag && !deps.getPendingFragment()) deps.setPendingFragment(frag);
     logger.debug(
       'epub-hl: renderChapter called',
       {
@@ -794,7 +760,17 @@ export function createEpubRender(deps: EpubRenderDeps): {
         metadata.language ?? null,
       );
 
+      detachChapterRuntime?.();
+      detachChapterRuntime = null;
+
       iframeEl.onload = () => {
+        detachChapterRuntime?.();
+        detachChapterRuntime = mountEpubChapterRuntime(iframeEl, {
+          spineHrefs,
+          chapterHref,
+          chapterIndex: spineIndex,
+          chapterTitle: tocEntry?.label ?? null,
+        });
         syncIframeHeight();
         const zoomContainerEl = deps.getZoomContainerEl();
         if (zoomContainerEl) zoomContainerEl.scrollTop = 0;

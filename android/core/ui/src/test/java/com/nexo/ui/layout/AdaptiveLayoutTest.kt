@@ -51,6 +51,13 @@ class AdaptiveLayoutTest {
     }
 
     @Test
+    fun readerCap_relaxesForTwoColumnsOnWideScreens() {
+        assertEquals(411, AdaptiveLayout.readerMaxWidthDp(411, allowTwoColumns = true))
+        assertEquals(1024, AdaptiveLayout.readerMaxWidthDp(1024, allowTwoColumns = true))
+        assertEquals(1280, AdaptiveLayout.readerMaxWidthDp(1600, allowTwoColumns = true))
+    }
+
+    @Test
     fun twoPane_onlyAtExpanded() {
         // At medium the two panes would each be narrower than the phone layout.
         assertFalse(AdaptiveLayout.showsListAndDetail(600))

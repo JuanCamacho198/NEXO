@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.domain.model.ReaderColumns
+import com.nexo.domain.model.ScrollMode
 import com.nexo.presentation.screen.ReadiumPdfReaderContent
 import com.nexo.presentation.screen.ReadiumReaderContent
 import com.nexo.presentation.screen.pdfjs.PdfJsReaderContent
@@ -34,7 +36,9 @@ import com.nexo.presentation.viewmodel.reader.SessionUiState
 import com.nexo.presentation.viewmodel.reader.SettingsUiState
 import com.nexo.presentation.viewmodel.reader.readerEngine
 import com.nexo.ui.components.molecules.SelectionOverlay
+import com.nexo.ui.layout.AdaptiveLayout
 import com.nexo.ui.layout.rememberReaderMaxWidth
+import com.nexo.ui.layout.rememberWindowWidthDp
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 @Composable
@@ -152,10 +156,19 @@ fun ReaderScreenContentHost(
                     }
                 ReaderEngine.READIUM, null ->
                     if (sessionUiState.chapters.isNotEmpty() && readiumPublication != null) {
-                        // Past 600dp the text column is capped so a tablet does not turn a
-                        // book into one 1200dp-wide line. Null at phone widths: the column
-                        // keeps filling the screen exactly as before.
-                        val readerMaxWidth = rememberReaderMaxWidth()
+                        // Past 600dp a single text column is capped so a tablet does not turn a
+                        // book into one 1200dp-wide line; two-column paginated spreads relax the
+                        // cap so wide screens can actually display two columns. Null at phone widths.
+                        val settings = settingsUiState.readerSettings
+                        val paginated = !(settings.scrollMode == ScrollMode.VERTICAL || settings.verticalScroll)
+                        val windowWidthDp = rememberWindowWidthDp()
+                        val allowTwoColumns =
+                            paginated &&
+                                (
+                                    settings.columns == ReaderColumns.TWO ||
+                                        (settings.columns == ReaderColumns.AUTO && windowWidthDp >= AdaptiveLayout.TWO_COLUMN_MIN_WIDTH_DP)
+                                )
+                        val readerMaxWidth = rememberReaderMaxWidth(allowTwoColumns = allowTwoColumns)
                         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                             Box(
                                 modifier =

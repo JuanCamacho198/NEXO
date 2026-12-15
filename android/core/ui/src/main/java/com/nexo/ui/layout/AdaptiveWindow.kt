@@ -43,10 +43,10 @@ fun rememberGridColumnCount(): Int {
  * the column should keep filling it.
  */
 @Composable
-fun rememberReaderMaxWidth(): androidx.compose.ui.unit.Dp? {
+fun rememberReaderMaxWidth(allowTwoColumns: Boolean = false): androidx.compose.ui.unit.Dp? {
     val widthDp = rememberWindowWidthDp()
-    return remember(widthDp) {
-        val capped = AdaptiveLayout.readerMaxWidthDp(widthDp)
+    return remember(widthDp, allowTwoColumns) {
+        val capped = AdaptiveLayout.readerMaxWidthDp(widthDp, allowTwoColumns = allowTwoColumns)
         if (capped >= widthDp) null else capped.dp
     }
 }

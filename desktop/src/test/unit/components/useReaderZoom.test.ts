@@ -226,17 +226,41 @@ describe('useReaderZoom', () => {
     zoom.cleanup();
   });
 
-  it('cleanup clears persistTimer and pendingWheelFrame', () => {
+  it('handleTextSettingsChange notifies onSettingsChange immediately', () => {
+    const persistMock = vi.fn().mockResolvedValue({});
+    const onSettingsChange = vi.fn();
+    const zoom = createReaderZoom({
+      getActiveBook: () => ({ format: 'epub', filePath: 'a.epub', id: 'b1' }) as never,
+      getRefs: () => ({ pdf: null, epub: null }),
+      persist: persistMock,
+      onSettingsChange,
+    });
+    const next = {
+      ...zoom.localReaderSettings,
+      columns: 'two' as const,
+    };
+    zoom.handleTextSettingsChange(next);
+    expect(onSettingsChange).toHaveBeenCalledTimes(1);
+    expect(onSettingsChange).toHaveBeenCalledWith(next);
+    expect(zoom.localReaderSettings.columns).toBe('two');
+    // Still debounced for persistence until timer or cleanup
+    expect(persistMock).not.toHaveBeenCalled();
+    zoom.cleanup();
+  });
+
+  it('cleanup flushes pending persist immediately and clears timers and pendingWheelFrame', () => {
     const persistMock = vi.fn().mockResolvedValue({});
     const zoom = createReaderZoom({
       getActiveBook: () => ({ format: 'pdf', filePath: 'a.pdf', id: 'b1' }) as never,
       getRefs: () => ({ pdf: null, epub: null }),
       persist: persistMock,
     });
-    zoom.handleTextSettingsChange({
+    const updated = {
       ...zoom.localReaderSettings,
+      columns: 'two' as const,
       epub: { fontSize: 110, fontFamily: 'serif' },
-    });
+    };
+    zoom.handleTextSettingsChange(updated);
     expect(zoom._persistTimer).not.toBeNull();
     const e = {
       ctrlKey: true,
@@ -250,8 +274,12 @@ describe('useReaderZoom', () => {
     expect(zoom._persistTimer).toBeNull();
     expect(zoom._pendingWheelFrame).toBeNull();
     expect(zoom._pendingWheelDelta).toBe(0);
+    expect(persistMock).toHaveBeenCalledTimes(1);
+    expect(persistMock).toHaveBeenCalledWith(updated);
+    // Calling cleanup again or advancing timers does not double-persist
+    zoom.cleanup();
     vi.advanceTimersByTime(500);
-    expect(persistMock).not.toHaveBeenCalled();
+    expect(persistMock).toHaveBeenCalledTimes(1);
   });
 
   it('PDF zoom reads and writes the viewer scale, never epub.fontSize', () => {

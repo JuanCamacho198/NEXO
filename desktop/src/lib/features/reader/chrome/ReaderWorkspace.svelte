@@ -4,6 +4,8 @@
   import PdfViewer from '../viewer-pdf/PdfViewer.svelte';
   import EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
   import SearchPanel from '../panels/SearchPanel.svelte';
+  import { createEpubLiveSearch } from '../viewer-epub/search/useEpubLiveSearch.svelte';
+  import type { BookSearchHit } from '../viewer-epub/search/epubBookSearch';
   import SelectionToolbar from '../highlight/SelectionToolbar.svelte';
   import ReaderTextSettings from './ReaderTextSettings.svelte';
   import ReaderTocPanel from './ReaderTocPanel.svelte';
@@ -58,6 +60,7 @@
   import { createReaderNavigation } from './useReaderNavigation.svelte';
   import BookmarkSidebar from './BookmarkSidebar.svelte';
   import PageBookmarkRibbon from './PageBookmarkRibbon.svelte';
+  import { getReaderStageTheme } from './readerStageTheme';
   import { createBookmarkHere } from './useBookmarkHere.svelte';
   import { createViewerSelection, type ViewerSelection } from '../viewer-shared/Viewer';
   import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
@@ -84,6 +87,7 @@
   type Props = {
     activeReadingBook?: ActiveBook | null;
     readerSettings?: ReaderSettings;
+    onReaderSettingsChange?: (settings: ReaderSettings) => void;
     percentage?: number;
     searchResponse?: SearchBookTextResponse | null;
     searchTargetLocator?: string | null;
@@ -123,6 +127,7 @@
   let {
     activeReadingBook = null,
     readerSettings = undefined,
+    onReaderSettingsChange = undefined,
     percentage = 0,
     searchResponse = null,
     searchTargetLocator = null,
@@ -208,10 +213,12 @@
 
   const zoom = createReaderZoom({
     getViewer: () => viewer,
+    onSettingsChange: (updated) => onReaderSettingsChange?.(updated),
   });
   // libraryPort used for file I/O via viewerPort/pdfStreaming — keep reference to satisfy 2nd dep requirement
   void libraryPort;
   let localReaderSettings = $derived(zoom.localReaderSettings);
+  let epubStageTheme = $derived(getReaderStageTheme(localReaderSettings?.themeMode));
   $effect(() => {
     return () => {
       zoom.cleanup();
@@ -389,6 +396,25 @@
   });
 
   let searchPanelOpen = $state(false);
+  // EPUB search runs here, over the chapters, not through the text index the
+  // PDF flow fills: nothing ever indexes an EPUB's text.
+  const epubSearch = createEpubLiveSearch({
+    getSource: () => epubRef?.getSearchSource?.() ?? null,
+    onActivate: (hit: BookSearchHit) => {
+      const cfi = hit.cfi ?? `epubcfi(/6/${hit.spineIndex + 1}!)`;
+      jumpTarget = null;
+      void tick().then(() => (jumpTarget = cfi));
+    },
+  });
+  const epubSearchHighlight = $derived(
+    searchPanelOpen && viewer.kind === 'epub' && epubSearch.results.length > 0
+      ? { query: epubSearch.searchedQuery, active: epubSearch.activeHit }
+      : null,
+  );
+  $effect(() => {
+    void activeReadingBook?.id;
+    untrack(() => epubSearch.reset());
+  });
   let showTextSettings = $state(false);
   let workspaceRoot: HTMLElement | null = $state(null);
   let panelOpen = $derived(
@@ -1030,6 +1056,7 @@
   }
   function toggleSearch(): void {
     searchPanelOpen = !searchPanelOpen;
+    if (!searchPanelOpen) epubSearch.reset();
     syncDebugReaderInfo();
   }
   // The drawer closes through a named path (not an inline assignment) so the
@@ -1037,15 +1064,21 @@
   // `searchPanelOpen`, and a bare assignment would leave it stale.
   function closeSearch(): void {
     searchPanelOpen = false;
+    epubSearch.reset();
     syncDebugReaderInfo();
   }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
-  class="flex flex-col bg-(--color-bg-deep) {isFullscreen
-    ? 'fixed inset-0 z-40 h-screen w-screen overflow-hidden bg-[#f8f5ec]'
-    : 'h-full min-h-0'} {chrome.cursorHidden ? 'cursor-none' : ''}"
+  class="flex flex-col {isFullscreen
+    ? 'fixed inset-0 z-40 h-screen w-screen overflow-hidden'
+    : 'h-full min-h-0 bg-(--color-bg-deep)'} {isFullscreen && viewer.kind !== 'epub'
+    ? 'bg-(--color-bg-deep)'
+    : ''} {chrome.cursorHidden ? 'cursor-none' : ''}"
+  style:background-color={isFullscreen && viewer.kind === 'epub'
+    ? epubStageTheme.cardBg
+    : undefined}
   bind:this={workspaceRoot}
   onmouseleave={handleWorkspaceMouseLeave}
 >
@@ -1107,9 +1140,12 @@
       </div>
     {:else if viewer.kind === 'epub'}
       <div
-        class="relative flex min-h-0 min-w-0 flex-1"
+        class="relative flex min-h-0 min-w-0 flex-1 transition-colors duration-200"
         class:px-10={!isFullscreen}
         class:py-6={!isFullscreen}
+        data-testid="reader-epub-stage"
+        data-reader-theme={localReaderSettings?.themeMode ?? 'paper'}
+        style:background-color={epubStageTheme.stageBg}
       >
         <!-- On the card's top edge, outside its rounded clip so the fold shows. -->
         <PageBookmarkRibbon
@@ -1118,10 +1154,13 @@
           placement={isFullscreen ? 'top-0 right-8' : 'top-6 right-18'}
         />
         <div
-          class="relative overflow-hidden bg-white flex flex-col h-full min-h-0 w-full"
+          class="relative overflow-hidden flex flex-col h-full min-h-0 w-full transition-colors duration-200"
           data-tour="reader-page"
+          data-testid="reader-epub-card"
           class:rounded-xl={!isFullscreen}
-          class:shadow-lg={!isFullscreen}
+          style:background-color={epubStageTheme.cardBg}
+          style:border={!isFullscreen ? `1px solid ${epubStageTheme.cardBorder}` : 'none'}
+          style:box-shadow={!isFullscreen ? epubStageTheme.cardShadow : 'none'}
         >
           <EpubNativeViewer
             bind:this={epubRef}
@@ -1130,6 +1169,7 @@
             initialLocation={readerState.cfiLocation}
             initialPercentage={percentage}
             searchTargetLocator={jumpTarget}
+            searchHighlight={epubSearchHighlight}
             readerSettings={localReaderSettings}
             onLocationContext={onReaderLocationContext}
             onLocationChange={nav.handleEpubLocationChange}
@@ -1295,7 +1335,8 @@
       open={searchPanelOpen}
       onClose={closeSearch}
       bookId={activeReadingBook.id}
-      disabledReason={searchUnavailableReason}
+      disabledReason={viewer.kind === 'epub' ? null : searchUnavailableReason}
+      live={viewer.kind === 'epub' ? epubSearch : null}
       {isSearching}
       response={searchResponse}
       onSearch={(query, page) => onSearch?.(query, page)}

@@ -48,8 +48,10 @@ import com.nexo.ui.components.molecules.reader.settings.sections.FontChoices
 import com.nexo.ui.components.molecules.reader.settings.sections.MarginControls
 import com.nexo.ui.components.molecules.reader.settings.sections.PdfBrightnessSlider
 import com.nexo.ui.components.molecules.reader.settings.sections.PdfReadingModeChoices
+import com.nexo.ui.components.molecules.reader.settings.sections.PdfReadingOptionsSection
 import com.nexo.ui.components.molecules.reader.settings.sections.PdfZoomControls
 import com.nexo.ui.components.molecules.reader.settings.sections.ReadingModeChoices
+import com.nexo.ui.components.molecules.reader.settings.sections.ReadingOptionsSection
 import com.nexo.ui.components.molecules.reader.settings.sections.TextLayoutGroup
 import com.nexo.ui.components.molecules.reader.settings.sections.TextSizeStepper
 import com.nexo.ui.components.molecules.reader.settings.sections.ThemeSwatches
@@ -176,6 +178,9 @@ fun SplitSettingsSheet(
                     SectionGap()
                     AppearanceSectionLabel(stringResource(R.string.pdf_brightness_section))
                     PdfBrightnessSlider(settings.pdf, onPdfChanged = { onSettingsChanged(settings.copy(pdf = it)) })
+
+                    SectionGap()
+                    PdfReadingOptionsSection(settings, onSettingsChanged)
                 } else {
                     AppearanceSectionLabel(stringResource(R.string.reader_appearance_text_size))
                     TextSizeStepper(settings, onSettingsChanged)
@@ -198,6 +203,9 @@ fun SplitSettingsSheet(
 
                     SectionGap()
                     TextLayoutGroup(settings, onSettingsChanged)
+
+                    SectionGap()
+                    ReadingOptionsSection(settings, onSettingsChanged)
                 }
 
                 Spacer(Modifier.height(12.dp))

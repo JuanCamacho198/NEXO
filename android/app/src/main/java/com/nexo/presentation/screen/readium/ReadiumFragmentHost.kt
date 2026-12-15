@@ -24,6 +24,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commit
+import com.nexo.domain.model.ReaderSettings
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +33,10 @@ import org.readium.r2.navigator.HyperlinkNavigator
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.epub.EpubPreferences
+import org.readium.r2.navigator.epub.css.FontStyle
+import org.readium.r2.navigator.epub.css.FontWeight
+import org.readium.r2.navigator.preferences.FontFamily
+import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
@@ -39,6 +44,7 @@ import org.readium.r2.shared.util.AbsoluteUrl
 
 private const val FRAGMENT_COMMIT_MS = 200L
 private const val TAG = "ReadiumReaderContent"
+private val LITERATA_WEIGHT_RANGE = 200..900
 
 data class FragmentHostState(
     val navigatorFragment: MutableState<EpubNavigatorFragment?>,
@@ -146,6 +152,7 @@ fun rememberFragmentHost(
                 configuration =
                     EpubNavigatorFragment.Configuration().apply {
                         selectionActionModeCallback = NoNativeSelectionToolbar
+                        registerBundledFonts()
                     },
             )
         fragmentManager.fragmentFactory = factory
@@ -169,6 +176,8 @@ fun rememberFragmentHost(
             Log.w(TAG, "Failed to collect currentLocator from EpubNavigatorFragment", e)
         }
     }
+
+    rememberBundledFontsBridge(navigatorFragment.value)
 
     // ── Clean up ──────────────────────────────────────────────────
     DisposableEffect(Unit) {
@@ -255,4 +264,68 @@ private object NoNativeSelectionToolbar : ActionMode.Callback {
     ): Boolean = false
 
     override fun onDestroyActionMode(mode: ActionMode) = Unit
+}
+
+@OptIn(ExperimentalReadiumApi::class)
+private fun EpubNavigatorFragment.Configuration.registerBundledFonts() {
+    servedAssets = servedAssets + "fonts/.*"
+
+    addFontFamilyDeclaration(FontFamily(ReaderSettings.FONT_LITERATA)) {
+        addFontFace {
+            addSource("fonts/literata-latin-wght-normal.woff2", preload = false)
+            setFontStyle(FontStyle.NORMAL)
+            setFontWeight(LITERATA_WEIGHT_RANGE)
+        }
+        addFontFace {
+            addSource("fonts/literata-latin-wght-italic.woff2", preload = false)
+            setFontStyle(FontStyle.ITALIC)
+            setFontWeight(LITERATA_WEIGHT_RANGE)
+        }
+    }
+
+    addFontFamilyDeclaration(FontFamily(ReaderSettings.FONT_ATKINSON)) {
+        addFontFace {
+            addSource("fonts/atkinson-hyperlegible-latin-400-normal.woff2", preload = false)
+            setFontStyle(FontStyle.NORMAL)
+            setFontWeight(FontWeight.NORMAL)
+        }
+        addFontFace {
+            addSource("fonts/atkinson-hyperlegible-latin-400-italic.woff2", preload = false)
+            setFontStyle(FontStyle.ITALIC)
+            setFontWeight(FontWeight.NORMAL)
+        }
+        addFontFace {
+            addSource("fonts/atkinson-hyperlegible-latin-700-normal.woff2", preload = false)
+            setFontStyle(FontStyle.NORMAL)
+            setFontWeight(FontWeight.BOLD)
+        }
+        addFontFace {
+            addSource("fonts/atkinson-hyperlegible-latin-700-italic.woff2", preload = false)
+            setFontStyle(FontStyle.ITALIC)
+            setFontWeight(FontWeight.BOLD)
+        }
+    }
+
+    addFontFamilyDeclaration(FontFamily(ReaderSettings.FONT_OPENDYSLEXIC)) {
+        addFontFace {
+            addSource("fonts/opendyslexic-latin-400-normal.woff2", preload = false)
+            setFontStyle(FontStyle.NORMAL)
+            setFontWeight(FontWeight.NORMAL)
+        }
+        addFontFace {
+            addSource("fonts/opendyslexic-latin-400-italic.woff2", preload = false)
+            setFontStyle(FontStyle.ITALIC)
+            setFontWeight(FontWeight.NORMAL)
+        }
+        addFontFace {
+            addSource("fonts/opendyslexic-latin-700-normal.woff2", preload = false)
+            setFontStyle(FontStyle.NORMAL)
+            setFontWeight(FontWeight.BOLD)
+        }
+        addFontFace {
+            addSource("fonts/opendyslexic-latin-700-italic.woff2", preload = false)
+            setFontStyle(FontStyle.ITALIC)
+            setFontWeight(FontWeight.BOLD)
+        }
+    }
 }

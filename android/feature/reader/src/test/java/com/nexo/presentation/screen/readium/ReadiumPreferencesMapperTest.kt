@@ -3,6 +3,7 @@ package com.nexo.presentation.screen.readium
 import com.nexo.domain.model.FontSizePreset
 import com.nexo.domain.model.LayoutPreferences
 import com.nexo.domain.model.LineHeightPreset
+import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.domain.model.ReaderTheme
 import org.junit.Assert.assertEquals
@@ -10,6 +11,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.readium.r2.navigator.preferences.ColumnCount
 import org.readium.r2.navigator.preferences.TextAlign
 import org.robolectric.RobolectricTestRunner
 import org.readium.r2.navigator.preferences.FontFamily as ReadiumFontFamily
@@ -81,5 +83,34 @@ class ReadiumPreferencesMapperTest {
         assertEquals(1.4, pageMarginsFor(LayoutPreferences(leftMargin = 16, rightMargin = 16)), 0.0001)
         assertEquals(0.7, pageMarginsFor(LayoutPreferences(leftMargin = 8, rightMargin = 8)), 0.0001)
         assertEquals(2.8, pageMarginsFor(LayoutPreferences(leftMargin = 32, rightMargin = 32)), 0.0001)
+    }
+
+    @Test
+    fun toEpubPreferences_mapsHyphenation() {
+        assertEquals(true, ReaderSettings().toEpubPreferences().hyphens)
+        assertEquals(false, ReaderSettings(hyphenation = false).toEpubPreferences().hyphens)
+    }
+
+    @Test
+    fun toEpubPreferences_mapsColumns() {
+        assertEquals(ColumnCount.AUTO, ReaderSettings(columns = ReaderColumns.AUTO).toEpubPreferences().columnCount)
+        assertEquals(ColumnCount.ONE, ReaderSettings(columns = ReaderColumns.ONE).toEpubPreferences().columnCount)
+        assertEquals(ColumnCount.TWO, ReaderSettings(columns = ReaderColumns.TWO).toEpubPreferences().columnCount)
+    }
+
+    @Test
+    fun toEpubPreferences_mapsBundledFonts() {
+        assertEquals(
+            ReadiumFontFamily(ReaderSettings.FONT_LITERATA),
+            ReaderSettings(fontName = ReaderSettings.FONT_LITERATA).toEpubPreferences().fontFamily,
+        )
+        assertEquals(
+            ReadiumFontFamily(ReaderSettings.FONT_ATKINSON),
+            ReaderSettings(fontName = ReaderSettings.FONT_ATKINSON).toEpubPreferences().fontFamily,
+        )
+        assertEquals(
+            ReadiumFontFamily(ReaderSettings.FONT_OPENDYSLEXIC),
+            ReaderSettings(fontName = ReaderSettings.FONT_OPENDYSLEXIC).toEpubPreferences().fontFamily,
+        )
     }
 }

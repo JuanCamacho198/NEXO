@@ -308,3 +308,125 @@ describe('readerCssBuilder — readium-css adoption (U3)', () => {
     // the file; that exception is asserted by the R1b test above, not here.
   });
 });
+
+describe('readerCssBuilder — editorial typography & surface polish', () => {
+  const base: ReaderCssOptions = {
+    fontSize: 100,
+    zoomLevel: 100,
+    themeMode: 'paper',
+    lineHeight: 1.8,
+    letterSpacing: 0,
+    paragraphSpacing: 1,
+    textAlign: 'left',
+    direction: 'ltr',
+    hyphenation: false,
+    margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
+  };
+
+  it('resets paragraph margin-top to 0 alongside configured paragraphSpacing margin-bottom', () => {
+    const css = buildReaderOverrideCss({ ...base, paragraphSpacing: 0.5 });
+    const pRule = css.match(/body p, body div > p, body p \+ p\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(pRule).toContain('margin-top: 0 !important');
+    expect(pRule).toContain('margin-bottom: 0.5em !important');
+  });
+
+  it('collapses Calibre spacer paragraphs while keeping a single 0.65em pause', () => {
+    const css = buildReaderOverrideCss(base);
+
+    const spacer = css.match(/body p\[data-nexo-spacer="true"\]\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(spacer).toContain('margin: 0 !important');
+    expect(spacer).toContain('padding: 0 !important');
+    expect(spacer).toContain('height: 0.65em !important');
+    expect(spacer).toContain('line-height: 0.65 !important');
+
+    const consecutive =
+      css.match(
+        /body p\[data-nexo-spacer="true"\] \+ p\[data-nexo-spacer="true"\]\s*\{[^}]*\}/,
+      )?.[0] ?? '';
+    expect(consecutive).toContain('display: none !important');
+  });
+
+  it('gives blockquotes clean Kindle-style indentation without forced borders or background', () => {
+    const css = buildReaderOverrideCss(base);
+
+    const bq = css.match(/body blockquote\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(bq).toContain('margin: 0.35em 0 0.35em 1.25em !important');
+    expect(bq).toContain('padding: 0 !important');
+    expect(bq).toContain('border: none !important');
+    expect(bq).toContain('border-radius: 0 !important');
+    expect(bq).toContain('background-color: transparent !important');
+
+    const nested = css.match(/body blockquote blockquote\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(nested).toContain('margin: 0 0 0 0.75em !important');
+    expect(nested).toContain('padding: 0 !important');
+    expect(nested).toContain('border: none !important');
+    expect(nested).toContain('background-color: transparent !important');
+
+    const innerP = css.match(/body blockquote p\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(innerP).toContain('margin-top: 0 !important');
+    expect(innerP).toContain('margin-bottom: 0.25em !important');
+    expect(innerP).toContain('text-indent: 0 !important');
+
+    expect(css).toMatch(/body blockquote p:last-child\s*\{[^}]*margin-bottom: 0 !important/);
+  });
+
+  it('keeps blockquote borderless with transparent background across all four themes', () => {
+    for (const theme of ['paper', 'sepia', 'night', 'oled']) {
+      const css = getThemeStyles(theme);
+      const bq = css.match(/blockquote\s*\{[^}]*\}/)?.[0] ?? '';
+      expect(bq).toContain('background-color: transparent !important');
+      expect(bq).toContain('border: none !important');
+      expect(bq).not.toContain('border-left:');
+    }
+  });
+
+  it('neutralizes hardcoded publisher background-color on prose containers without touching semantic surfaces', () => {
+    const css = buildReaderOverrideCss(base);
+    const neutralize =
+      css.match(
+        /body div,\s*body section,\s*body aside[^]*?\{[^}]*background-color: transparent !important[^}]*\}/,
+      )?.[0] ?? '';
+    expect(neutralize).not.toBe('');
+    for (const sel of [
+      'body div',
+      'body section',
+      'body aside',
+      'body p',
+      'body header',
+      'body h1',
+      'body h6',
+    ]) {
+      expect(neutralize).toContain(sel);
+    }
+    for (const preserved of ['mark', 'code', 'pre', 'table', 'th', 'td', 'blockquote']) {
+      expect(neutralize).not.toContain(preserved);
+    }
+  });
+
+  it('applies break-inside/page-break-inside on blockquote/figure/figcaption and break-after/page-break-after on headings', () => {
+    const css = buildReaderOverrideCss(base);
+
+    const inside =
+      css.match(/body h1,[^]*?body blockquote, body figure, body figcaption[^]*?\{[^}]*\}/)?.[0] ??
+      '';
+    expect(inside).toContain('break-inside: avoid !important');
+    expect(inside).toContain('page-break-inside: avoid !important');
+
+    const after =
+      css.match(
+        /body h1, body h2, body h3, body h4, body h5, body h6\s*\{[^}]*break-after: avoid !important[^}]*\}/,
+      )?.[0] ?? '';
+    expect(after).toContain('break-after: avoid !important');
+    expect(after).toContain('page-break-after: avoid !important');
+  });
+
+  it('applies micro-typography rules (optimizeLegibility, font-kerning, balanced headings)', () => {
+    const css = buildReaderOverrideCss(base);
+
+    expect(css).toContain('text-rendering: optimizeLegibility !important');
+    expect(css).toContain('font-kerning: normal !important');
+    expect(css).toMatch(
+      /body h1, body h2, body h3, body h4\s*\{[^}]*text-wrap: balance !important/,
+    );
+  });
+});

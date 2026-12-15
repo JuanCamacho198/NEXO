@@ -24,10 +24,31 @@
  * non-zero, which `Math.round` would silently round down.
  */
 
+import type { ReaderColumns } from '$lib/shared/types/settings';
+
 /** A viewport page box, in CSS pixels. */
 export interface PageBox {
   width: number;
   height: number;
+}
+
+/**
+ * Reading-area width threshold (in CSS px) above which `'auto'` columns switches
+ * from 1 column to a 2-column spread in paginated mode.
+ */
+export const TWO_COLUMN_MIN_WIDTH_PX = 1000;
+
+/**
+ * Resolve the effective column count for paginated mode.
+ *
+ * - `'one'` -> 1
+ * - `'two'` -> 2
+ * - `'auto'` (or omitted) -> 2 when the reading area is wider than 1000 px, else 1.
+ */
+export function resolveColumnCount(columns: ReaderColumns | undefined, pageWidth: number): 1 | 2 {
+  if (columns === 'one') return 1;
+  if (columns === 'two') return 2;
+  return Number.isFinite(pageWidth) && pageWidth > TWO_COLUMN_MIN_WIDTH_PX ? 2 : 1;
 }
 
 /**
@@ -64,16 +85,45 @@ export function derivePageCount(scrollWidth: number, pageWidth: number): number 
 export const PAGE_EPSILON = 1e-3;
 
 /**
+ * True when the inline offset sits at the maximum scroll position of a chapter
+ * whose last spread has an odd trailing column (e.g. 3 columns in 2-column mode,
+ * so `scrollWidth = 1.5 * pageWidth` and the browser clamps `scrollLeft` to
+ * `0.5 * pageWidth`).
+ */
+export function isAtMaxScroll(scrollLeft: number, pageWidth: number, scrollWidth: number): boolean {
+  if (
+    pageWidth <= 0 ||
+    !Number.isFinite(scrollLeft) ||
+    !Number.isFinite(scrollWidth) ||
+    scrollWidth <= pageWidth
+  ) {
+    return false;
+  }
+  return scrollLeft > 0 && scrollLeft + pageWidth >= scrollWidth - 1;
+}
+
+/**
  * Which page a reader is on, 1-based, from the container's inline scroll
  * offset. Clamped into `[1, pageCount]` so a bounce or an overshoot can never
  * render "page 0" or "page 27 of 26".
+ *
+ * When `scrollWidth` is provided and the offset is clamped at the end of an
+ * odd-column 2-column spread, returns `pageCount`.
  */
 export function pageFromScrollLeft(
   scrollLeft: number,
   pageWidth: number,
   pageCount: number,
+  scrollWidth?: number,
 ): number {
   if (pageWidth <= 0 || pageCount <= 0) return 1;
+  if (
+    scrollWidth !== undefined &&
+    pageCount > 1 &&
+    isAtMaxScroll(scrollLeft, pageWidth, scrollWidth)
+  ) {
+    return pageCount;
+  }
   const index = Math.floor(scrollLeft / pageWidth + PAGE_EPSILON);
   return Math.min(Math.max(index + 1, 1), pageCount);
 }
@@ -184,9 +234,13 @@ export function resolveTurnOrigin(
   pageWidth: number,
   pageCount: number,
   navigationPage: number,
+  scrollWidth?: number,
 ): number {
-  if (isOnGrid(scrollLeft, pageWidth)) {
-    return pageFromScrollLeft(scrollLeft, pageWidth, pageCount);
+  if (
+    isOnGrid(scrollLeft, pageWidth) ||
+    (scrollWidth !== undefined && isAtMaxScroll(scrollLeft, pageWidth, scrollWidth))
+  ) {
+    return pageFromScrollLeft(scrollLeft, pageWidth, pageCount, scrollWidth);
   }
   return navigationPage;
 }

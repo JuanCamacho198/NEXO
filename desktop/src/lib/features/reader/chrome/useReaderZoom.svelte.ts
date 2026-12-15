@@ -22,6 +22,7 @@ export type ReaderZoomDeps = {
   getActiveBook?: () => unknown;
   getRefs?: () => unknown;
   persist?: (s: ReaderSettings) => Promise<unknown>;
+  onSettingsChange?: (s: ReaderSettings) => void;
   settingsPort?: SettingsPort;
 };
 
@@ -93,12 +94,15 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
     epub: { fontSize: 100, fontFamily: 'serif' },
     lineHeight: 1.8,
     letterSpacing: 0,
-    paragraphSpacing: 1,
+    paragraphSpacing: 0.5,
     textAlign: 'left',
     direction: 'ltr',
-    hyphenation: false,
+    hyphenation: true,
     verticalScrolling: false,
     paginated: false,
+    pageTurnAnimation: 'none',
+    pageTurnSound: false,
+    columns: 'one',
     margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
     showHeader: true,
     showFooter: true,
@@ -107,14 +111,20 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
   });
   let localReaderSettings = $state<ReaderSettings>(getDefaultReaderSettings());
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingPersist: ReaderSettings | null = null;
   let pendingWheelDelta = 0;
   let pendingWheelFrame: number | null = null;
 
   function handleTextSettingsChange(updated: ReaderSettings): void {
     localReaderSettings = updated;
+    deps.onSettingsChange?.(updated);
+    pendingPersist = updated;
     if (persistTimer) clearTimeout(persistTimer);
     persistTimer = setTimeout(() => {
-      void persist(updated);
+      const toSave = pendingPersist;
+      persistTimer = null;
+      pendingPersist = null;
+      if (toSave) void persist(toSave);
     }, 500);
   }
 
@@ -203,6 +213,11 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
     if (persistTimer) {
       clearTimeout(persistTimer);
       persistTimer = null;
+    }
+    if (pendingPersist) {
+      const toSave = pendingPersist;
+      pendingPersist = null;
+      void persist(toSave);
     }
     if (pendingWheelFrame !== null) {
       cancelAnimationFrame(pendingWheelFrame);

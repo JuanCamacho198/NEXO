@@ -17,6 +17,10 @@ import {
   mapIframeMessageToError,
 } from '$lib/features/reader/viewer-epub/useEpubBridge.svelte';
 import { buildChapterSrcdoc } from '$lib/features/reader/viewer-epub/useEpubRender.svelte';
+import {
+  attachIframeErrorForwarding,
+  type ChapterFrameWindow,
+} from '$lib/features/reader/viewer-epub/epubChapterRuntime';
 
 describe('truncateIframeMsg / basename', () => {
   it('passes short messages through, truncates 500-char to 200', () => {
@@ -76,8 +80,8 @@ describe('mapIframeMessageToError', () => {
   });
 });
 
-describe('injected errorScript (task 1.1)', () => {
-  it('captures onerror AND unhandledrejection with kind discriminator', () => {
+describe('parent-mounted iframe error forwarding (task 1.1)', () => {
+  it('emits zero inline <script> tags in srcdoc and forwards onerror + unhandledrejection with kind discriminator', () => {
     const srcdoc = buildChapterSrcdoc(
       {
         index: 0,
@@ -91,8 +95,46 @@ describe('injected errorScript (task 1.1)', () => {
       'OEBPS/Text/ch1.xhtml',
       0,
     );
-    expect(srcdoc).toContain('unhandledrejection');
-    expect(srcdoc).toContain("kind:'js'");
-    expect(srcdoc).toContain("kind:'rejection'");
+    expect(srcdoc).not.toMatch(/<script\b/i);
+
+    const posted: unknown[] = [];
+    const listeners: Record<string, Array<(e: unknown) => void>> = {};
+    const fakeWin = {
+      onerror: null,
+      location: { href: 'about:srcdoc' },
+      parent: { postMessage: (msg: unknown) => posted.push(msg) },
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        (listeners[type] ??= []).push(fn);
+      },
+      removeEventListener: (type: string, fn: (e: unknown) => void) => {
+        listeners[type] = (listeners[type] ?? []).filter((f) => f !== fn);
+      },
+    } as unknown as ChapterFrameWindow;
+
+    const detach = attachIframeErrorForwarding(fakeWin);
+    fakeWin.onerror?.('Boom', 'OEBPS/Text/ch1.xhtml', 12, 3);
+    for (const fn of listeners['unhandledrejection'] ?? []) {
+      fn({ reason: new Error('Async boom') });
+    }
+    detach();
+
+    expect(posted).toEqual([
+      {
+        type: 'epub-srcdoc-error',
+        kind: 'js',
+        msg: 'Boom',
+        line: 12,
+        col: 3,
+        url: 'OEBPS/Text/ch1.xhtml',
+      },
+      {
+        type: 'epub-srcdoc-error',
+        kind: 'rejection',
+        msg: 'Async boom',
+        line: 0,
+        col: 0,
+        url: 'about:srcdoc',
+      },
+    ]);
   });
 });
