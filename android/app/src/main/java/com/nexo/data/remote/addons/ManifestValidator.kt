@@ -15,6 +15,9 @@ enum class AddonFetchErrorCode {
     INVALID_MANIFEST,
     NETWORK,
 
+    /** Host resolved to (or is) a disallowed local/private/metadata address. */
+    BLOCKED_ADDRESS,
+
     /** Reserved protocol types (`audiobook`, `comic`) are declared but not implemented. */
     UNSUPPORTED_TYPE,
     ;

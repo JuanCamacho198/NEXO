@@ -3,7 +3,9 @@ package com.nexo.di.modules
 import android.content.Context
 import com.nexo.BuildConfig
 import com.nexo.data.remote.addons.AddonCatalogProvider
+import com.nexo.data.remote.addons.AddonGuardedDns
 import com.nexo.data.remote.addons.AddonHttpTransport
+import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonProtocolTransport
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.addons.CuratedCatalogProvider
@@ -11,6 +13,7 @@ import com.nexo.data.remote.addons.InstalledAddonRow
 import com.nexo.data.remote.addons.KtorAddonHttpTransport
 import com.nexo.data.remote.addons.LibraryMetadataService
 import com.nexo.data.remote.addons.PersistentAddonConsentStore
+import com.nexo.data.remote.addons.PersistentAddonNetworkPolicyStore
 import com.nexo.data.remote.addons.catalogProvidersWithAddons
 import com.nexo.data.remote.addons.protocol.AddonClient
 import com.nexo.data.remote.addons.protocol.CircuitBreaker
@@ -357,8 +360,53 @@ class NetworkModule(
         )
     }
 
+    /**
+     * Dedicated addon client. Mirrors the catalog client config (JSON,
+     * timeouts, identified UA) but disables automatic redirect following at
+     * both the Ktor and OkHttp layers so [KtorAddonHttpTransport] re-vets
+     * every hop (SSRF guard) before sending the next request.
+     */
+    val addonHttpClient: HttpClient by lazy {
+        HttpClient(OkHttp) {
+            followRedirects = false
+            install(ContentNegotiation) {
+                json(
+                    Json {
+                        ignoreUnknownKeys = true
+                        isLenient = true
+                    },
+                )
+            }
+            install(HttpTimeout) {
+                requestTimeoutMillis = 15_000
+                connectTimeoutMillis = 10_000
+                socketTimeoutMillis = 15_000
+            }
+            defaultRequest {
+                header(HttpHeaders.UserAgent, ANDROID_USER_AGENT)
+            }
+            engine {
+                config {
+                    followRedirects(false)
+                    followSslRedirects(false)
+                    dns(AddonGuardedDns(allowLocal = { addonNetworkPolicyStore.allowLocalNetwork() }))
+                }
+            }
+        }
+    }
+
+    /** Durable opt-in for LAN/loopback addon endpoints; defaults to false. */
+    private val addonNetworkPolicyStore: AddonNetworkPolicyStore by lazy {
+        PersistentAddonNetworkPolicyStore(context)
+    }
+
     /** The addon network layer, shared by the registry and the deep-link flows. */
-    val addonHttpTransport: AddonHttpTransport by lazy { KtorAddonHttpTransport(catalogHttpClient) }
+    val addonHttpTransport: AddonHttpTransport by lazy {
+        KtorAddonHttpTransport(
+            client = addonHttpClient,
+            allowLocal = { addonNetworkPolicyStore.allowLocalNetwork() },
+        )
+    }
 
     val addonRegistry: AddonRegistry by lazy {
         AddonRegistry(
@@ -392,7 +440,10 @@ class NetworkModule(
     // mutates (install/enable/disable/uninstall), so addon sources stop or
     // start contributing immediately; rows are re-read after restart (A1/A4).
     val addonTransport: KtorAddonHttpTransport by lazy {
-        KtorAddonHttpTransport(catalogHttpClient)
+        KtorAddonHttpTransport(
+            client = addonHttpClient,
+            allowLocal = { addonNetworkPolicyStore.allowLocalNetwork() },
+        )
     }
 
     // One response cache and one circuit breaker for the whole process: the
