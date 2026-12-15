@@ -61,6 +61,9 @@ import com.nexo.ui.theme.NexoTheme
  *   `OutlinedTextFieldDefaults.shape` when `null`.
  * @param visualTransformation Visual transform applied to the value
  *   (e.g. `PasswordVisualTransformation`). Default `None`.
+ * @param minLines Minimum visible lines for multi-line fields (default 1).
+ * @param maxLines Maximum visible lines before the field scrolls; defaults
+ *   to 1 when [singleLine] and unbounded otherwise.
  *
  * **Visual**: outlined Material 3 field. Border is `colorScheme.primary`
  * when focused, `colorScheme.outline` when unfocused, and
@@ -92,6 +95,8 @@ fun NexoTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
 ) {
     val isError = !errorMessage.isNullOrBlank()
 
@@ -108,6 +113,8 @@ fun NexoTextField(
         enabled = enabled,
         readOnly = readOnly,
         singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
         isError = isError,
         label = label?.let { { Text(it) } },
         placeholder = placeholder?.let { { Text(it) } },
