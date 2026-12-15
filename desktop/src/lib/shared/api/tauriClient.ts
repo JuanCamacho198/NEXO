@@ -51,6 +51,7 @@ import {
   READER_SELECTION_COLOR_SETTING_KEY,
   READER_EPUB_FONT_SIZE_SETTING_KEY,
   READER_EPUB_FONT_FAMILY_SETTING_KEY,
+  READER_PUBLISHER_STYLES_SETTING_KEY,
   READER_LINE_HEIGHT_SETTING_KEY,
   READER_LETTER_SPACING_SETTING_KEY,
   READER_PARAGRAPH_SPACING_SETTING_KEY,
@@ -584,6 +585,7 @@ const DEFAULT_READER_SETTINGS: ReaderSettings = {
     fontSize: 100,
     fontFamily: 'serif',
   },
+  publisherStyles: true,
   lineHeight: 1.8,
   letterSpacing: 0,
   paragraphSpacing: 0.5,
@@ -712,6 +714,7 @@ export const sanitizeReaderSettings = (input?: Partial<ReaderSettings> | null): 
       fontFamily: sanitizeFontFamily(next.epub?.fontFamily),
     },
     // New layout fields
+    publisherStyles: sanitizeBoolean(next.publisherStyles, DEFAULT_READER_SETTINGS.publisherStyles),
     lineHeight: sanitizeRangedFloat(next.lineHeight, 1.0, 3.0, DEFAULT_READER_SETTINGS.lineHeight),
     letterSpacing: sanitizeRangedNumber(
       next.letterSpacing,
@@ -786,6 +789,11 @@ const buildReaderSettingsPayload = (settings: ReaderSettings): AppSettingDto[] =
       updatedAt: now,
     },
     // New layout fields
+    {
+      key: READER_PUBLISHER_STYLES_SETTING_KEY,
+      valueJson: JSON.stringify(settings.publisherStyles),
+      updatedAt: now,
+    },
     {
       key: READER_LINE_HEIGHT_SETTING_KEY,
       valueJson: JSON.stringify(settings.lineHeight),
@@ -911,6 +919,32 @@ export const upsertLocaleSetting = async (locale: UiLocale): Promise<void> => {
 export const getReaderSettings = async (): Promise<ReaderSettings> => {
   const settings = await getSettings();
 
+  const rawPublisherStyles = readSettingValue(settings, READER_PUBLISHER_STYLES_SETTING_KEY);
+  const rawLineHeight = readSettingValue(settings, READER_LINE_HEIGHT_SETTING_KEY);
+  const rawLetterSpacing = readSettingValue(settings, READER_LETTER_SPACING_SETTING_KEY);
+  const rawParagraphSpacing = readSettingValue(settings, READER_PARAGRAPH_SPACING_SETTING_KEY);
+  const rawTextAlign = readSettingValue(settings, READER_TEXT_ALIGN_SETTING_KEY);
+
+  // Safe migration for existing installs written before `reader.publisherStyles`
+  // existed: if the key is absent, infer `false` when the user already persisted
+  // any non-default typography override so their reading view does not jump on
+  // upgrade; otherwise default to `true` (parity with Android `editorValues`).
+  let resolvedPublisherStyles: boolean;
+  if (typeof rawPublisherStyles === 'boolean') {
+    resolvedPublisherStyles = rawPublisherStyles;
+  } else {
+    const hasCustomTypography =
+      sanitizeRangedFloat(rawLineHeight, 1.0, 3.0, DEFAULT_READER_SETTINGS.lineHeight) !==
+        DEFAULT_READER_SETTINGS.lineHeight ||
+      sanitizeRangedNumber(rawLetterSpacing, -2, 10, DEFAULT_READER_SETTINGS.letterSpacing) !==
+        DEFAULT_READER_SETTINGS.letterSpacing ||
+      sanitizeRangedFloat(rawParagraphSpacing, 0, 4, DEFAULT_READER_SETTINGS.paragraphSpacing) !==
+        DEFAULT_READER_SETTINGS.paragraphSpacing ||
+      sanitizeEnum(rawTextAlign, TEXT_ALIGN_MODES, DEFAULT_READER_SETTINGS.textAlign) !==
+        DEFAULT_READER_SETTINGS.textAlign;
+    resolvedPublisherStyles = !hasCustomTypography;
+  }
+
   return sanitizeReaderSettings({
     themeMode: sanitizeThemeMode(readSettingValue(settings, READER_THEME_MODE_SETTING_KEY)),
     brightness: readSettingValue(settings, READER_BRIGHTNESS_SETTING_KEY) as number,
@@ -921,10 +955,11 @@ export const getReaderSettings = async (): Promise<ReaderSettings> => {
       fontFamily: readSettingValue(settings, READER_EPUB_FONT_FAMILY_SETTING_KEY) as string,
     },
     // New layout fields
-    lineHeight: readSettingValue(settings, READER_LINE_HEIGHT_SETTING_KEY) as number,
-    letterSpacing: readSettingValue(settings, READER_LETTER_SPACING_SETTING_KEY) as number,
-    paragraphSpacing: readSettingValue(settings, READER_PARAGRAPH_SPACING_SETTING_KEY) as number,
-    textAlign: readSettingValue(settings, READER_TEXT_ALIGN_SETTING_KEY) as ReaderTextAlign,
+    publisherStyles: resolvedPublisherStyles,
+    lineHeight: rawLineHeight as number,
+    letterSpacing: rawLetterSpacing as number,
+    paragraphSpacing: rawParagraphSpacing as number,
+    textAlign: rawTextAlign as ReaderTextAlign,
     direction: readSettingValue(settings, READER_DIRECTION_SETTING_KEY) as ReaderDirection,
     hyphenation: readSettingValue(settings, READER_HYPHENATION_SETTING_KEY) as boolean,
     verticalScrolling: readSettingValue(settings, READER_VERTICAL_SCROLLING_SETTING_KEY) as boolean,

@@ -61,6 +61,7 @@ const readerSettings: ReaderSettings = {
   contrast: 1,
   selectionColor: '#fde68a',
   epub: { fontSize: 100, fontFamily: '' },
+  publisherStyles: true,
   lineHeight: 1.8,
   letterSpacing: 0,
   paragraphSpacing: 1,

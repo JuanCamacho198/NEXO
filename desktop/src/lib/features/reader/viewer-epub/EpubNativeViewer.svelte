@@ -156,6 +156,7 @@
       contrast: 100,
       epub: { fontSize: 100, fontFamily: 'serif' },
       selectionColor: '#33bbff',
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
       paragraphSpacing: 0.5,
@@ -246,6 +247,7 @@
   // "Predeterminada" option stops being able to restore the publisher font.
   let fontFamily = $derived(readerSettings.epub.fontFamily?.trim() ?? '');
   let themeMode: ReaderThemeMode = $derived(readerSettings.themeMode);
+  let publisherStyles = $derived(readerSettings.publisherStyles ?? true);
   let lineHeight = $derived(readerSettings.lineHeight);
   let letterSpacing = $derived(readerSettings.letterSpacing);
   let paragraphSpacing = $derived(readerSettings.paragraphSpacing);
@@ -340,6 +342,7 @@
     getFontSize: () => fontSize,
     getFontFamily: () => fontFamily,
     getThemeMode: () => themeMode,
+    getPublisherStyles: () => publisherStyles,
     getLineHeight: () => lineHeight,
     getLetterSpacing: () => letterSpacing,
     getParagraphSpacing: () => paragraphSpacing,
@@ -510,6 +513,7 @@
           fontSize,
           zoomTheme.zoomLevel,
           fontFamily,
+          publisherStyles,
           lineHeight,
           letterSpacing,
           paragraphSpacing,
@@ -1052,6 +1056,7 @@
     void fontSize;
     void fontFamily;
     void themeMode;
+    void publisherStyles;
     void lineHeight;
     void letterSpacing;
     void paragraphSpacing;

@@ -47,6 +47,7 @@ function makeSettings(overrides: Partial<ReaderSettings> = {}): ReaderSettings {
     contrast: 100,
     selectionColor: '#3388ff',
     epub: { fontSize: 100, fontFamily: 'serif' },
+    publisherStyles: true,
     lineHeight: 1.8,
     letterSpacing: 0,
     paragraphSpacing: 1,
@@ -552,6 +553,71 @@ describe('ReaderTextSettings — columns & hyphenation in Reading section', () =
     await fireEvent.click(sw);
     expect(scrollProps.onSettingsChange).toHaveBeenCalledWith(
       expect.objectContaining({ hyphenation: false }),
+    );
+  });
+});
+
+describe('ReaderTextSettings — publisherStyles toggle and auto-disable (Fase 1)', () => {
+  it('renders the publisher styles toggle with ON/OFF hint and toggles it', async () => {
+    const props = {
+      ...makeProps('epub'),
+      readerSettings: makeSettings({ publisherStyles: true }),
+    };
+    const { unmount } = render(ReaderTextSettings, props);
+    const toggle = screen.getByTestId('publisher-styles-toggle');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('publisher-styles-hint')).toHaveTextContent(
+      'reader.publisher_styles_on',
+    );
+    await fireEvent.click(toggle);
+    expect(props.onSettingsChange).toHaveBeenCalledWith(
+      expect.objectContaining({ publisherStyles: false }),
+    );
+    unmount();
+
+    const offProps = {
+      ...makeProps('epub'),
+      readerSettings: makeSettings({ publisherStyles: false }),
+    };
+    render(ReaderTextSettings, offProps);
+    expect(screen.getByTestId('publisher-styles-toggle')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByTestId('publisher-styles-hint')).toHaveTextContent(
+      'reader.publisher_styles_off',
+    );
+  });
+
+  it('auto-disables publisherStyles when changing lineHeight, letterSpacing, textAlign, or paragraphSpacing', async () => {
+    const props = {
+      ...makeProps('epub'),
+      readerSettings: makeSettings({
+        publisherStyles: true,
+        lineHeight: 1.8,
+        letterSpacing: 0,
+        textAlign: 'left',
+        paragraphSpacing: 0.5,
+      }),
+    };
+    const { container } = render(ReaderTextSettings, props);
+
+    // Controls remain interactive (not disabled) even when publisherStyles is true.
+    await fireEvent.click(screen.getByTestId('line-height-inc'));
+    expect(props.onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lineHeight: 2.0, publisherStyles: false }),
+    );
+
+    await fireEvent.click(screen.getByTestId('letter-spacing-inc'));
+    expect(props.onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ letterSpacing: 1, publisherStyles: false }),
+    );
+
+    await chooseOption(container, 'alignment-select', 'reader.alignJustify');
+    expect(props.onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ textAlign: 'justify', publisherStyles: false }),
+    );
+
+    await chooseOption(container, 'spacing-select', '1em');
+    expect(props.onSettingsChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ paragraphSpacing: 1, publisherStyles: false }),
     );
   });
 });

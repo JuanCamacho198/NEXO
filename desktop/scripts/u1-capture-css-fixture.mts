@@ -96,6 +96,28 @@ function cases(): Array<{ name: string; opts: Record<string, unknown> }> {
       margins: { top: 1, bottom: 4, left: 0, right: 6 },
     },
   });
+  out.push({
+    name: 'publisher-styles-on-paper',
+    opts: {
+      ...base,
+      publisherStyles: true,
+      lineHeight: 2.2,
+      letterSpacing: 3,
+      paragraphSpacing: 2,
+      textAlign: 'justify',
+    },
+  });
+  out.push({
+    name: 'publisher-styles-off-justify',
+    opts: {
+      ...base,
+      publisherStyles: false,
+      lineHeight: 2.0,
+      letterSpacing: 1,
+      paragraphSpacing: 1.5,
+      textAlign: 'justify',
+    },
+  });
   return out;
 }
 

@@ -59,6 +59,7 @@ describe('tauriClient reader settings', () => {
         fontSize: 75,
         fontFamily: 'serif',
       },
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
       paragraphSpacing: 0.5,
@@ -125,6 +126,7 @@ describe('tauriClient reader settings', () => {
         fontSize: 150,
         fontFamily: 'Literata',
       },
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
       paragraphSpacing: 0.5,
@@ -166,6 +168,7 @@ describe('tauriClient reader settings', () => {
         fontSize: 200,
         fontFamily: 'Merriweather',
       },
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
       paragraphSpacing: 0.5,
@@ -190,8 +193,11 @@ describe('tauriClient reader settings', () => {
       { settings: Array<{ key: string; valueJson: string }> },
     ];
     expect(command).toBe('upsertSettings');
-    // 25 since `reader.columns` joined the payload.
-    expect(args.settings).toHaveLength(25);
+    // 26 since `reader.publisherStyles` joined the payload.
+    expect(args.settings).toHaveLength(26);
+    expect(args.settings.find((entry) => entry.key === 'reader.publisherStyles')?.valueJson).toBe(
+      JSON.stringify(true),
+    );
     expect(args.settings.find((entry) => entry.key === 'reader.themeMode')?.valueJson).toBe(
       JSON.stringify('sepia'),
     );
@@ -242,12 +248,88 @@ describe('tauriClient reader settings', () => {
       JSON.stringify('serif'),
     );
     // Verify new layout fields are persisted
+    expect(args.settings.find((entry) => entry.key === 'reader.publisherStyles')?.valueJson).toBe(
+      JSON.stringify(true),
+    );
     expect(args.settings.find((entry) => entry.key === 'reader.lineHeight')?.valueJson).toBe(
       JSON.stringify(1.8),
     );
     expect(args.settings.find((entry) => entry.key === 'reader.textAlign')?.valueJson).toBe(
       JSON.stringify('left'),
     );
+  });
+
+  it('migrates missing reader.publisherStyles to true when typography overrides are default', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        key: 'reader.lineHeight',
+        valueJson: JSON.stringify(1.8),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        key: 'reader.textAlign',
+        valueJson: JSON.stringify('left'),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        key: 'reader.paragraphSpacing',
+        valueJson: JSON.stringify(0.5),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        key: 'reader.letterSpacing',
+        valueJson: JSON.stringify(0),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+
+    const settings = await getReaderSettings();
+    expect(settings.publisherStyles).toBe(true);
+  });
+
+  it('migrates missing reader.publisherStyles to false when user previously saved custom lineHeight or textAlign', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        key: 'reader.lineHeight',
+        valueJson: JSON.stringify(2.2),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect((await getReaderSettings()).publisherStyles).toBe(false);
+
+    invokeMock.mockResolvedValueOnce([
+      {
+        key: 'reader.textAlign',
+        valueJson: JSON.stringify('justify'),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect((await getReaderSettings()).publisherStyles).toBe(false);
+  });
+
+  it('respects explicit stored reader.publisherStyles true or false even alongside custom overrides', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        key: 'reader.publisherStyles',
+        valueJson: JSON.stringify(true),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        key: 'reader.lineHeight',
+        valueJson: JSON.stringify(2.2),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect((await getReaderSettings()).publisherStyles).toBe(true);
+
+    invokeMock.mockResolvedValueOnce([
+      {
+        key: 'reader.publisherStyles',
+        valueJson: JSON.stringify(false),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect((await getReaderSettings()).publisherStyles).toBe(false);
   });
 
   /**

@@ -89,6 +89,28 @@ function cases(): Array<{ name: string; opts: ReaderCssOptions }> {
       margins: { top: 1, bottom: 4, left: 0, right: 6 },
     },
   });
+  out.push({
+    name: 'publisher-styles-on-paper',
+    opts: {
+      ...base,
+      publisherStyles: true,
+      lineHeight: 2.2,
+      letterSpacing: 3,
+      paragraphSpacing: 2,
+      textAlign: 'justify',
+    },
+  });
+  out.push({
+    name: 'publisher-styles-off-justify',
+    opts: {
+      ...base,
+      publisherStyles: false,
+      lineHeight: 2.0,
+      letterSpacing: 1,
+      paragraphSpacing: 1.5,
+      textAlign: 'justify',
+    },
+  });
   return out;
 }
 
@@ -121,11 +143,11 @@ describe('readerCssBuilder — extraction parity (U2)', () => {
   describe('the builder reproduces the frozen pre-extraction output byte for byte', () => {
     const all = cases();
 
-    it('covers the whole branch matrix (99 cases)', () => {
+    it('covers the whole branch matrix (101 cases)', () => {
       // Guards the guard: an empty or truncated fixture would make the loop
       // below vacuously green.
-      expect(all).toHaveLength(99);
-      expect(Object.keys(fixture.buildReaderOverrideCss)).toHaveLength(99);
+      expect(all).toHaveLength(101);
+      expect(Object.keys(fixture.buildReaderOverrideCss)).toHaveLength(101);
     });
 
     it.each(all)('$name', ({ name, opts }) => {
@@ -428,5 +450,63 @@ describe('readerCssBuilder — editorial typography & surface polish', () => {
     expect(css).toMatch(
       /body h1, body h2, body h3, body h4\s*\{[^}]*text-wrap: balance !important/,
     );
+  });
+});
+
+describe('readerCssBuilder — publisherStyles and heading alignment protection', () => {
+  const base: ReaderCssOptions = {
+    fontSize: 110,
+    zoomLevel: 100,
+    themeMode: 'sepia',
+    lineHeight: 2.2,
+    letterSpacing: 3,
+    paragraphSpacing: 2,
+    textAlign: 'justify',
+    direction: 'ltr',
+    hyphenation: true,
+    margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
+  };
+
+  it('omits forced line-height, letter-spacing, text-align, paragraphSpacing, and text-indent when publisherStyles is true', () => {
+    const css = buildReaderOverrideCss({ ...base, publisherStyles: true });
+
+    // Theme, fontSize, margins, direction, hyphenation, and spacer collapse remain active.
+    expect(css).toContain('background: #f5eedd');
+    expect(css).toContain('font-size: 110% !important');
+    expect(css).toContain('padding: 2.5rem 2rem 2.5rem 2rem !important');
+    expect(css).toContain('direction: ltr !important');
+    expect(css).toContain('hyphens: auto !important');
+    expect(css).toContain('body p[data-nexo-spacer="true"]');
+
+    // Publisher-controlled typography overrides are omitted.
+    expect(css).not.toContain('line-height: 2.2 !important');
+    expect(css).not.toContain('letter-spacing: 3px !important');
+    expect(css).not.toContain('text-align: justify !important');
+    expect(css).not.toContain('margin-bottom: 2em !important');
+    expect(css).not.toContain('body p, body div { text-indent: 0 !important; }');
+  });
+
+  it('applies typography overrides when publisherStyles is false without forcing text-align on h1..h6', () => {
+    const css = buildReaderOverrideCss({ ...base, publisherStyles: false });
+
+    expect(css).toContain('line-height: 2.2 !important');
+    expect(css).toContain('letter-spacing: 3px !important');
+    expect(css).toContain('margin-bottom: 2em !important');
+    expect(css).toContain('body p, body div { text-indent: 0 !important; }');
+
+    const alignRule =
+      css.match(/body p:where[^{]*\{[^}]*text-align: justify !important[^}]*\}/)?.[0] ?? '';
+    expect(alignRule).not.toBe('');
+    for (const heading of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
+      expect(alignRule).not.toContain(heading);
+    }
+    expect(css).toContain('body .epigraph p');
+    expect(css).toContain('body [epub\\:type~="epigraph"] p');
+    expect(css).toContain('body [role~="doc-epigraph"] p');
+    expect(css).toContain('text-align: inherit !important');
+
+    // Every emitted rule still parses cleanly in CSSOM.
+    const parsed = parseCssRules(css);
+    expect(parsed.length).toBeGreaterThan(0);
   });
 });

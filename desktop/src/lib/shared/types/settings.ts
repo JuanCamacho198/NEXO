@@ -18,6 +18,7 @@ export const READER_EPUB_FONT_SIZE_SETTING_KEY = 'reader.epub.fontSize' as const
 export const READER_EPUB_FONT_FAMILY_SETTING_KEY = 'reader.epub.fontFamily' as const;
 
 // New layout setting keys
+export const READER_PUBLISHER_STYLES_SETTING_KEY = 'reader.publisherStyles' as const;
 export const READER_LINE_HEIGHT_SETTING_KEY = 'reader.lineHeight' as const;
 export const READER_LETTER_SPACING_SETTING_KEY = 'reader.letterSpacing' as const;
 export const READER_PARAGRAPH_SPACING_SETTING_KEY = 'reader.paragraphSpacing' as const;
@@ -87,6 +88,12 @@ export type ReaderSettings = {
   };
 
   // New layout fields (merged from ReaderLayoutSettings)
+  /**
+   * Respect the book's own stylesheet for line height, letter spacing,
+   * paragraph spacing, and text alignment (ReadiumCSS `publisherStyles` /
+   * Android `editorValues` parity). Default `true`.
+   */
+  publisherStyles: boolean;
   lineHeight: number; // 1.0–3.0, step 0.1, default 1.8
   letterSpacing: number; // -2 to 10 px, default 0
   paragraphSpacing: number; // 0 to 4 em, default 0.5

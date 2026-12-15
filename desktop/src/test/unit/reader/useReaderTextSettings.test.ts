@@ -17,6 +17,7 @@ const baseSettings = (overrides: Partial<ReaderSettings> = {}): ReaderSettings =
   contrast: 100,
   selectionColor: '#3388ff',
   epub: { fontSize: 100, fontFamily: 'serif' },
+  publisherStyles: true,
   lineHeight: 1.8,
   letterSpacing: 0,
   paragraphSpacing: 1,
@@ -101,18 +102,44 @@ describe('useReaderTextSettings brightness/contrast setters', () => {
     hook.cleanup();
   });
 
-  it('resetToDefaults restores brightness and contrast to 100', () => {
+  it('resetToDefaults restores brightness, contrast, and publisherStyles', () => {
     const onChange = vi.fn();
     const hook = useReaderTextSettings({
-      getSettings: () => baseSettings({ brightness: 70, contrast: 130 }),
+      getSettings: () => baseSettings({ brightness: 70, contrast: 130, publisherStyles: false }),
       onSettingsChange: onChange,
     });
 
     hook.resetToDefaults();
 
     expect(onChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ brightness: 100, contrast: 100 }),
+      expect.objectContaining({ brightness: 100, contrast: 100, publisherStyles: true }),
     );
+    hook.cleanup();
+  });
+
+  it('auto-disables publisherStyles when changing lineHeight, letterSpacing, alignment, or paragraphSpacing', () => {
+    const onChange = vi.fn();
+    const hook = useReaderTextSettings({
+      getSettings: () => baseSettings({ publisherStyles: true, lineHeight: 1.8, letterSpacing: 0 }),
+      onSettingsChange: onChange,
+    });
+
+    hook.changeLineHeight(1);
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lineHeight: 2.0, publisherStyles: false }),
+    );
+
+    hook.changeLetterSpacing(1);
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ letterSpacing: 1, publisherStyles: false }),
+    );
+
+    hook.cycleAlignment();
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ publisherStyles: false }));
+
+    hook.cycleParagraphSpacing();
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ publisherStyles: false }));
+
     hook.cleanup();
   });
 });

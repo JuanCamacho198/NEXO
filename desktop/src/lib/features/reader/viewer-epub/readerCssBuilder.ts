@@ -34,6 +34,14 @@ export interface ReaderCssOptions {
   fontSize: number;
   zoomLevel: number;
   themeMode: string;
+  /**
+   * When `true`, respect the book's own stylesheet for line height, letter
+   * spacing, paragraph spacing, and text alignment (ReadiumCSS
+   * `publisherStyles` parity). Theme, fontSize/zoom, margins, pagination,
+   * columns, direction, hyphenation, user fontFamily, and structural guards
+   * still apply.
+   */
+  publisherStyles?: boolean;
   lineHeight: number;
   letterSpacing: number;
   paragraphSpacing: number;
@@ -508,9 +516,60 @@ export function getThemeScrollbarColor(themeMode: string): string {
 }
 
 export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
+  const usePublisherStyles = opts.publisherStyles === true;
   const hyphensValue = opts.hyphenation ? 'auto' : 'none';
   const effectiveFontSize = (opts.fontSize * opts.zoomLevel) / 100;
   const themeCss = getThemeStyles(opts.themeMode);
+  const customBodyTypographyCss = usePublisherStyles
+    ? ''
+    : `
+        line-height: ${opts.lineHeight} !important;
+        letter-spacing: ${opts.letterSpacing}px !important;`;
+  const customElementTypographyCss = usePublisherStyles
+    ? ''
+    : `
+      /* Alignment targets prose blocks only (ReadiumCSS parity): headings
+        (h1..h6), figures, captions, explicit author alignments, and epigraph /
+        dedication / verse blocks keep their natural or publisher alignment. */
+      body p:where(:not([align]):not([style*="text-align"])),
+      body li:where(:not([align]):not([style*="text-align"])),
+      body dd:where(:not([align]):not([style*="text-align"])),
+      body dt:where(:not([align]):not([style*="text-align"])) {
+        text-align: ${opts.textAlign} !important;
+      }
+      body figure p,
+      body figcaption p,
+      body center p,
+      body [epub\\:type~="epigraph"] p,
+      body [role~="doc-epigraph"] p,
+      body .epigraph p,
+      body .dedication p,
+      body .poetry p,
+      body .verse p {
+        text-align: inherit !important;
+      }
+      /* Line height needs the same reach, for exactly the same reason, and it
+        was the last setting still written only on body. The book sets
+        line-height: 1.25 on p, on .noindent and on .center, so a declaration on
+        the element beat the inherited one and the control did nothing:
+        measured in the chapter iframe, body resolved 49.92px at 2.4x while
+        every paragraph stayed at 22.75px (18.2px x 1.25) - and stepping to 2.0x
+        moved body to 41.6px and left the paragraphs at 22.75px. */
+      body p, body div, body li, body dd, body dt, body blockquote,
+      body h1, body h2, body h3, body h4, body h5, body h6 {
+        line-height: ${opts.lineHeight} !important;
+      }
+      /* Paragraph spacing carried no !important and was the only rule in this
+        block without it, so the book's own stylesheet won and the control did
+        nothing. Covers div-wrapped paragraphs too, which many EPUBs use. */
+      body p, body div > p, body p + p {
+        margin-top: 0 !important;
+        margin-bottom: ${opts.paragraphSpacing}em !important;
+      }`;
+  const customIndentResetCss =
+    !usePublisherStyles && opts.paragraphSpacing > 0
+      ? 'body p, body div { text-indent: 0 !important; }'
+      : '';
   const columnCount: 1 | 2 =
     opts.pagination && opts.layout !== 'image-only'
       ? resolveColumnCount(opts.columns ?? 'one', opts.pagination.width)
@@ -562,9 +621,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         min-height: 100% !important;
         max-height: none !important;
         overflow: visible !important;
-        font-size: ${effectiveFontSize}% !important;
-        line-height: ${opts.lineHeight} !important;
-        letter-spacing: ${opts.letterSpacing}px !important;
+        font-size: ${effectiveFontSize}% !important;${customBodyTypographyCss}
         direction: ${opts.direction} !important;
         hyphens: ${hyphensValue} !important;
         text-wrap: pretty !important;
@@ -580,32 +637,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         max-width: min(65ch, 100%) !important;
         margin: 0 auto !important;
         box-sizing: border-box !important;
-      }
-      /* Alignment must reach the text elements, not just body: EPUB stylesheets
-        routinely set text-align on p/div/headings, and those descend from body,
-        so a body-only rule loses. */
-      body p, body div, body li, body dd, body dt, body blockquote,
-      body h1, body h2, body h3, body h4, body h5, body h6 {
-        text-align: ${opts.textAlign} !important;
-      }
-      /* Line height needs the same reach, for exactly the same reason, and it
-        was the last setting still written only on body. The book sets
-        line-height: 1.25 on p, on .noindent and on .center, so a declaration on
-        the element beat the inherited one and the control did nothing:
-        measured in the chapter iframe, body resolved 49.92px at 2.4x while
-        every paragraph stayed at 22.75px (18.2px x 1.25) - and stepping to 2.0x
-        moved body to 41.6px and left the paragraphs at 22.75px. */
-      body p, body div, body li, body dd, body dt, body blockquote,
-      body h1, body h2, body h3, body h4, body h5, body h6 {
-        line-height: ${opts.lineHeight} !important;
-      }
-      /* Paragraph spacing carried no !important and was the only rule in this
-        block without it, so the book's own stylesheet won and the control did
-        nothing. Covers div-wrapped paragraphs too, which many EPUBs use. */
-      body p, body div > p, body p + p {
-        margin-top: 0 !important;
-        margin-bottom: ${opts.paragraphSpacing}em !important;
-      }
+      }${customElementTypographyCss}
       /* Collapse Calibre empty/NBSP spacer paragraphs without removing DOM
          nodes (preserves CFI stability): one intentional blank line stays a
          crisp 0.65em pause; consecutive stacked spacers collapse to one. */
@@ -620,7 +652,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
       }
       /* U6: spacing XOR indent. Book stylesheets that indent would double
         up with our paragraph spacing, so indent loses when spacing is on. */
-      ${opts.paragraphSpacing > 0 ? 'body p, body div { text-indent: 0 !important; }' : ''}
+      ${customIndentResetCss}
       /* Micro-typography: balance chapter/part headings so titles do not strand
          a single orphan word on the last line. */
       body h1, body h2, body h3, body h4 {

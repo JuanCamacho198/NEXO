@@ -25,6 +25,7 @@ const { tauriClientMock, pickFileMock, pickFolderMock, importBookMock } = vi.hoi
           fontSize: 100,
           fontFamily: 'serif',
         },
+        publisherStyles: true,
         lineHeight: 1.8,
         letterSpacing: 0,
         paragraphSpacing: 1,
