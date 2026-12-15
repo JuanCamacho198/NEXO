@@ -34,7 +34,7 @@ The install URL points at the manifest and must use `https`. A non-HTTPS URL, in
 
 | Rule | Value |
 |------|-------|
-| Scheme | `https` only, no loopback exemption |
+| Scheme | `https` only; reachable addresses follow the network address policy below |
 | Size cap | 65536 bytes (64 KiB) uncompressed, checked before parsing |
 | Content type | `application/json`, or any type ending in `+json`; parameters ignored |
 | Encoding | valid UTF-8; invalid bytes are a manifest error, not a replacement glyph |
@@ -42,6 +42,47 @@ The install URL points at the manifest and must use `https`. A non-HTTPS URL, in
 
 Validation order is fixed and visible in the error code you get: size, content type,
 JSON parse, then shape.
+
+### Network address policy
+
+Every addon request is guarded, not only the manifest: manifest fetch, catalog, meta,
+stream and template endpoints, and every redirect hop.
+
+The host is classified before any DNS lookup. A literal IP, `localhost` or `*.localhost`,
+and non-canonical IPv4 literals such as `127.1`, `0x7f000001` or octal forms are
+classified without resolving; malformed IP-like hosts fail closed. A domain name is
+resolved, and every returned address must be allowed; an empty result or a single
+disallowed address rejects the request.
+
+- `blocked`, always rejected even with the opt-in on: `0.0.0.0/8`, the cloud metadata
+  addresses `169.254.169.254` and `fd00:ec2::254`, multicast (`224.0.0.0/4`, `ff00::/8`),
+  reserved and broadcast (`240.0.0.0/4`), documentation and benchmark ranges
+  (`192.0.0.0/24`, `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `198.18.0.0/15`,
+  `192.88.99.0/24`, `2001:db8::/32`, `2001:2::/48`), the unspecified address `::`, and
+  IPv6 prefixes that embed IPv4 (NAT64 `64:ff9b::/96` and `64:ff9b:1::/48`, 6to4
+  `2002::/16`, Teredo `2001::/32`). IPv4-mapped IPv6 (`::ffff:a.b.c.d`) is classified by
+  its embedded IPv4.
+- `lan`, allowed only when the user turns on the local-network opt-in (desktop setting
+  `addons.allowLocalNetwork` in `app_settings`; Android SharedPreferences
+  `addon_network_policy`): `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`,
+  `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16` (except the metadata address above),
+  `fc00::/7` (except `fd00:ec2::254`), `fe80::/10`, and `localhost` / `*.localhost`.
+- `public`, all remaining addresses. IPv6 outside `2000::/3` is `blocked` unless it is
+  `::1` or one of the LAN prefixes above.
+
+Connections are made only to vetted addresses, so DNS rebinding cannot swap in a private
+address after the check: desktop pins the connection to the resolved addresses, and
+Android resolves through the same guard at connect time.
+
+Redirects are followed manually, at most 5 hops. Every hop re-enters the full guard
+(scheme, host, resolution). A redirect to `http://` is rejected with
+`ADDON_FETCH_HTTPS_REQUIRED`; a redirect to a disallowed address with
+`ADDON_FETCH_BLOCKED_ADDRESS`. More than 5 hops, a redirect without `Location`, or an
+invalid `Location` is `ADDON_FETCH_NETWORK`.
+
+A disallowed destination rejects the request with `ADDON_FETCH_BLOCKED_ADDRESS`. Plain
+`http://` is not available even for loopback or LAN in this revision; self-hosted servers
+without TLS are out of scope here.
 
 ## 3. Manifest v3 fields
 
@@ -118,8 +159,10 @@ template makes a resource routable, but it does not replace the declaration.
 
 Shape limits are hard: exceeding one is `ADDON_FETCH_INVALID_MANIFEST`, never a
 truncation. Two limits have their own code: the size cap (`ADDON_FETCH_TOO_LARGE`) and a
-reserved type (`ADDON_FETCH_UNSUPPORTED_TYPE`). Response payloads are the exception:
-over-long strings are truncated and excess items are counted as skipped (section 7).
+reserved type (`ADDON_FETCH_UNSUPPORTED_TYPE`). A disallowed destination is
+`ADDON_FETCH_BLOCKED_ADDRESS` (see the network address policy in section 2). Response
+payloads are the exception: over-long strings are truncated and excess items are counted
+as skipped (section 7).
 
 ## 4. What NEXO ignores
 
@@ -608,6 +651,7 @@ valid; any failure exits `1` and prints the stable code on stderr:
 | `ADDON_FETCH_INVALID_MANIFEST` | not UTF-8 JSON, or a field breaks the shape |
 | `ADDON_FETCH_UNSUPPORTED_TYPE` | a reserved type was declared |
 | `ADDON_FETCH_NETWORK` | transport failure, non-2xx status, or timeout |
+| `ADDON_FETCH_BLOCKED_ADDRESS` | the destination is a disallowed address; no request was made (section 2) |
 
 A valid manifest prints the summary it parsed, so a mistake in `nexo` is visible
 immediately:
