@@ -471,6 +471,12 @@ export const messagesEs: Record<MessageKey, string> = {
     '{{name}} podrá obtener datos del catálogo desde su propio servidor. No se concede ningún acceso hasta que lo permitas.',
   'addons.consent.allow': 'Permitir',
   'addons.consent.deny': 'Denegar',
+  'addons.localNetwork.label': 'Permitir que los complementos accedan a tu red local',
+  'addons.localNetwork.description':
+    'Permite que los complementos se conecten a servidores en tu red local o localhost, como un Calibre-Web o Kavita autoalojado. Déjalo desactivado a menos que ejecutes tu propio servidor.',
+  'addons.localNetwork.warning':
+    'Esto solo permite direcciones de red local. Las direcciones de metadatos de la nube siempre siguen bloqueadas.',
+  'addons.localNetwork.saveFailed': 'No se pudo guardar la preferencia de red local',
   'addons.libraryMeta.label': 'Permitir que {{name}} vea tu biblioteca',
   'addons.libraryMeta.granted': 'Uso compartido de tu biblioteca permitido',
   'addons.libraryMeta.title': '¿Permitir que {{name}} sepa qué libros tienes?',

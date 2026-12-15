@@ -464,6 +464,12 @@ export const messagesEn = {
     '{{name}} will be able to fetch catalog data from its own server. No access is granted until you allow it.',
   'addons.consent.allow': 'Allow',
   'addons.consent.deny': 'Deny',
+  'addons.localNetwork.label': 'Allow add-ons to reach your local network',
+  'addons.localNetwork.description':
+    'Lets add-ons connect to servers on your local network or localhost, such as a self-hosted Calibre-Web or Kavita. Leave this off unless you run your own server.',
+  'addons.localNetwork.warning':
+    'This only allows local network addresses. Cloud metadata addresses always stay blocked.',
+  'addons.localNetwork.saveFailed': 'Could not save the local network preference',
   'addons.libraryMeta.label': 'Let {{name}} see your library',
   'addons.libraryMeta.granted': 'Library sharing allowed',
   'addons.libraryMeta.title': 'Let {{name}} know which books you own?',
