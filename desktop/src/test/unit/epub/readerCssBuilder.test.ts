@@ -323,23 +323,39 @@ describe('readerCssBuilder — editorial typography & surface polish', () => {
     margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
   };
 
-  it('gives blockquotes editorial padding, radius, nested reset, and balanced paragraph edges', () => {
+  it('resets paragraph margin-top to 0 alongside configured paragraphSpacing margin-bottom', () => {
+    const css = buildReaderOverrideCss({ ...base, paragraphSpacing: 0.5 });
+    const pRule = css.match(/body p, body div > p, body p \+ p\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(pRule).toContain('margin-top: 0 !important');
+    expect(pRule).toContain('margin-bottom: 0.5em !important');
+  });
+
+  it('gives blockquotes refined editorial padding, consecutive collapse, nested reset, and compact inner paragraphs', () => {
     const css = buildReaderOverrideCss(base);
 
     const bq = css.match(/body blockquote\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(bq).toContain('margin: 1.1em 0 !important');
-    expect(bq).toContain('padding: 0.75em 1.15em !important');
-    expect(bq).toContain('border-radius: 0 6px 6px 0 !important');
+    expect(bq).toContain('margin: 0.65em 0 !important');
+    expect(bq).toContain('padding: 0.1em 0 0.1em 1em !important');
+    expect(bq).toContain('border-radius: 0 !important');
+
+    const sibling = css.match(/body blockquote \+ blockquote\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(sibling).toContain('margin-top: -0.45em !important');
+    expect(sibling).toContain('padding-top: 0.35em !important');
 
     const nested = css.match(/body blockquote blockquote\s*\{[^}]*\}/)?.[0] ?? '';
     expect(nested).toContain('border-left: none !important');
     expect(nested).toContain('background-color: transparent !important');
 
+    const innerP = css.match(/body blockquote p\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(innerP).toContain('margin-top: 0.25em !important');
+    expect(innerP).toContain('margin-bottom: 0.25em !important');
+    expect(innerP).toContain('text-indent: 0 !important');
+
     expect(css).toMatch(/body blockquote p:first-child[^]*?\{[^}]*margin-top: 0 !important/);
     expect(css).toMatch(/body blockquote p:last-child[^]*?\{[^}]*margin-bottom: 0 !important/);
   });
 
-  it('uses color-mix themed border and surface on blockquote across all four themes', () => {
+  it('uses restrained color-mix left border and transparent background on blockquote across all four themes', () => {
     const expectedTextColors: Record<string, string> = {
       paper: '#333',
       sepia: '#5b4636',
@@ -349,11 +365,9 @@ describe('readerCssBuilder — editorial typography & surface polish', () => {
     for (const [theme, textColor] of Object.entries(expectedTextColors)) {
       const css = getThemeStyles(theme);
       expect(css).toContain(
-        `border-left: 2.5px solid color-mix(in srgb, ${textColor} 28%, transparent) !important`,
+        `border-left: 2px solid color-mix(in srgb, ${textColor} 22%, transparent) !important`,
       );
-      expect(css).toContain(
-        `background-color: color-mix(in srgb, ${textColor} 4.5%, transparent) !important`,
-      );
+      expect(css).toContain('background-color: transparent !important');
     }
   });
 

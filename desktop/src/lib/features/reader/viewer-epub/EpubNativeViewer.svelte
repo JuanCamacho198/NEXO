@@ -148,7 +148,7 @@
       selectionColor: '#33bbff',
       lineHeight: 1.8,
       letterSpacing: 0,
-      paragraphSpacing: 1,
+      paragraphSpacing: 0.5,
       textAlign: 'left' as ReaderTextAlign,
       direction: 'ltr' as ReaderDirection,
       hyphenation: true,
@@ -156,7 +156,7 @@
       paginated: false,
       pageTurnAnimation: 'none',
       pageTurnSound: false,
-      columns: 'auto',
+      columns: 'one',
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -226,7 +226,7 @@
   // Paginated mode (phase 1). The flag is a persisted reader setting; the
   // geometry lives in `pagination` below.
   let paginated = $derived(readerSettings.paginated ?? false);
-  let columns: ReaderColumns = $derived(readerSettings.columns ?? 'auto');
+  let columns: ReaderColumns = $derived(readerSettings.columns ?? 'one');
 
   let currentSpineIndex = $derived(navigation.currentSpineIndex);
   // The page box the pagination CSS and the pinned iframe height must agree on.

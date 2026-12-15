@@ -89,7 +89,7 @@ export type ReaderSettings = {
   // New layout fields (merged from ReaderLayoutSettings)
   lineHeight: number; // 1.0–3.0, step 0.1, default 1.8
   letterSpacing: number; // -2 to 10 px, default 0
-  paragraphSpacing: number; // 0 to 4 em, default 1
+  paragraphSpacing: number; // 0 to 4 em, default 0.5
   textAlign: ReaderTextAlign;
   direction: ReaderDirection;
   hyphenation: boolean;

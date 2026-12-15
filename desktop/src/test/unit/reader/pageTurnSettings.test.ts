@@ -82,14 +82,14 @@ describe('columns preference', () => {
     invokeMock.mockReset();
   });
 
-  it('defaults to auto, including on a database written before the key existed', async () => {
-    expect(getDefaultReaderSettings().columns).toBe('auto');
+  it('defaults to one, including on a database written before the key existed', async () => {
+    expect(getDefaultReaderSettings().columns).toBe('one');
     invokeMock.mockResolvedValueOnce([]);
-    expect((await getReaderSettings()).columns).toBe('auto');
+    expect((await getReaderSettings()).columns).toBe('one');
   });
 
-  it('falls back to auto for an unknown value', () => {
-    expect(sanitizeReaderSettings({ columns: 'three' as never }).columns).toBe('auto');
+  it('falls back to one for an unknown value', () => {
+    expect(sanitizeReaderSettings({ columns: 'three' as never }).columns).toBe('one');
   });
 
   it('round-trips through the per-device settings store', async () => {

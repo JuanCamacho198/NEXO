@@ -285,13 +285,13 @@ export function buildChapterSrcdoc(
     themeMode: 'paper',
     lineHeight: 1.8,
     letterSpacing: 0,
-    paragraphSpacing: 1,
+    paragraphSpacing: 0.5,
     textAlign: 'left',
     direction: 'ltr',
     hyphenation: true,
     margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
     fontFamily: 'serif',
-    columns: 'auto',
+    columns: 'one',
   };
   let readerCss = buildReaderOverrideCss(
     imageOnly ? { ...cssOpts, layout: 'image-only' } : cssOpts,
@@ -509,7 +509,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       margins: deps.getMargins(),
       fontFamily: deps.getFontFamily(),
       pagination: currentPageBox(),
-      columns: deps.getColumns?.() ?? 'auto',
+      columns: deps.getColumns?.() ?? 'one',
       // Derived from the live document, not from render-time state: this builder
       // runs again on every settings, zoom and theme change, and it REPLACES
       // the whole `<style>` text. Omitting the layout there measured as the
@@ -607,7 +607,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       margins: deps.getMargins(),
       fontFamily: deps.getFontFamily(),
       pagination: currentPageBox(),
-      columns: deps.getColumns?.() ?? 'auto',
+      columns: deps.getColumns?.() ?? 'one',
     };
   }
 

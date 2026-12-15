@@ -87,6 +87,7 @@
   type Props = {
     activeReadingBook?: ActiveBook | null;
     readerSettings?: ReaderSettings;
+    onReaderSettingsChange?: (settings: ReaderSettings) => void;
     percentage?: number;
     searchResponse?: SearchBookTextResponse | null;
     searchTargetLocator?: string | null;
@@ -126,6 +127,7 @@
   let {
     activeReadingBook = null,
     readerSettings = undefined,
+    onReaderSettingsChange = undefined,
     percentage = 0,
     searchResponse = null,
     searchTargetLocator = null,
@@ -211,6 +213,7 @@
 
   const zoom = createReaderZoom({
     getViewer: () => viewer,
+    onSettingsChange: (updated) => onReaderSettingsChange?.(updated),
   });
   // libraryPort used for file I/O via viewerPort/pdfStreaming — keep reference to satisfy 2nd dep requirement
   void libraryPort;

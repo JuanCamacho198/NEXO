@@ -292,7 +292,7 @@ describe('useEpubRender — pure helpers', () => {
       it('paragraph spacing of 0 still emits !important and skips the indent reset', () => {
         const css = buildReaderOverrideCss({ ...base, paragraphSpacing: 0 });
         expect(css).toMatch(/margin-bottom: 0em !important/);
-        expect(css).not.toContain('text-indent: 0');
+        expect(css).not.toContain('body p, body div { text-indent: 0 !important; }');
       });
 
       it('margins feed both axes independently into the padding', () => {
@@ -339,7 +339,7 @@ describe('useEpubRender — pure helpers', () => {
         hyphenation: false,
         margins: { top: 1, bottom: 1, left: 1, right: 1 },
       });
-      expect(tight).not.toContain('text-indent: 0');
+      expect(tight).not.toContain('body p, body div { text-indent: 0 !important; }');
     });
 
     // ── CSS polish: fragmentation / hyphenation / i18n (S1-S3) ──
