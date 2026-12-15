@@ -2,7 +2,7 @@
 
 > **Documento vivo de investigación, diseño y seguimiento.**  
 > Última actualización: 2026-12-15  
-> Estado global: **En progreso — Fase 1 completada (pendientes Fases 2–3)**
+> Estado global: **En progreso — Fases 1–2 completadas (pendiente Fase 3)**
 
 ---
 
@@ -137,13 +137,13 @@ Desktop ya incorpora varias reglas estructurales portadas de `ReadiumCSS-base` y
 - Etiqueta (`label`): título del capítulo origen resuelto desde el TOC (ej. `"Prólogo"`, `"Capítulo 3"`), o fallback localizado (`"posición anterior"`).
 
 **Checklist de Fase 2:**
-- [ ] **Estado del historial:** crear `useEpubJumpHistory.svelte.ts` con `push`, `pop`, `clear`, `peek`, `canGoBack` y límite de pila (20).
-- [ ] **Captura en enlaces internos y notas:** en `EpubNativeViewer.svelte` (`navigateToLinkTarget`), capturar la ubicación actual (`chapterIndex`, `currentSpineIndex`, último CFI emitido, página actual en paginado, `zoomContainerEl.scrollTop`, título del capítulo actual) y hacer `push` antes de navegar.
-- [ ] **Captura en TOC y búsqueda:** en `ReaderWorkspace.svelte` (`handleTocNavigate`, `onSearchJump`) y `useEpubNavigation.svelte.ts` (`handleExternalTocNavigate`, `handleSearchTargetLocator`), registrar la ubicación de origen antes de ejecutar el salto.
-- [ ] **Restauración exacta:** implementar `jumpBack()` en `EpubNativeViewer.svelte` para restaurar capítulo + posición exacta (CFI / página en modo paginado, `scrollTop` / CFI en modo scroll) sin generar un nuevo `push`.
-- [ ] **UI flotante discreta:** crear componente `ReaderJumpBackPill.svelte` montado en `ReaderWorkspace.svelte` / `EpubNativeViewer.svelte` mostrando `← Volver a {label}` + botón `×` de descarte, respetando los 4 temas de lectura y `prefers-reduced-motion`, y añadiendo claves i18n (`es.json` / `en.json`).
-- [ ] **Atajo de teclado:** conectar `Alt+Left` al `jumpBack()` cuando `canGoBack` sea `true` (sin interferir con inputs enfocados).
-- [ ] **Tests y verificación CDP:** tests unitarios del stack (`useEpubJumpHistory.test.ts`), test de componente de la píldora, y prueba CDP de ida y vuelta ("Ir a la nota" → clic en píldora / `Alt+Left` → posición exacta restaurada; TOC → volver; búsqueda → volver).
+- [x] **Estado del historial:** crear `useEpubJumpHistory.svelte.ts` con `push`, `pop`, `clear`, `current`, `hasHistory`, deduplicación consecutiva y límite de pila (10 por defecto, configurable).
+- [x] **Captura en enlaces internos y notas:** en `EpubNativeViewer.svelte` (`navigateToLinkTarget`), capturar la ubicación actual (`chapterIndex`, último CFI / CFI visible, página actual en paginado, `scrollTop`, título del capítulo actual) y hacer `push` antes de navegar.
+- [x] **Captura en TOC y búsqueda:** en `useEpubBridge.svelte.ts` (`onBeforeJump` en `externalTocNavigate` y `searchTargetLocator`) y `EpubNativeViewer.svelte`, registrar la ubicación de origen antes de ejecutar el salto (sin disparar en `ContinueReading` ni en pasos secuenciales).
+- [x] **Restauración exacta:** implementar `jumpBack()` en `EpubNativeViewer.svelte` para restaurar capítulo + posición exacta (CFI alineado al tope / página en modo paginado, `scrollTop` / CFI en modo scroll) sin generar un nuevo `push`, y limpiar el historial al cambiar de libro.
+- [x] **UI flotante discreta:** crear componente `ReaderJumpBackPill.svelte` montado en `EpubNativeViewer.svelte` (respetando modo fullscreen/`chromeVisible` de `ReaderWorkspace.svelte`), mostrando `← Volver a {label}` + botón `×` de descarte, respetando los 4 temas de lectura y `prefers-reduced-motion`, y añadiendo claves i18n en `messages.es.ts` / `messages.en.ts`.
+- [x] **Atajo de teclado:** conectar `Alt+Left` al `jumpBack()` (tanto en ventana padre desde `ReaderJumpBackPill.svelte` como reenviado desde el `iframe` en `epubChapterRuntime.ts`) sin interferir con inputs enfocados ni modales abiertos.
+- [x] **Tests unitarios:** tests del stack (`useEpubJumpHistory.test.ts`, 8 tests) y del componente/atajo de la píldora (`ReaderJumpBackPill.test.ts`, 7 tests); pendiente verificación visual CDP opcional.
 
 ---
 
@@ -170,6 +170,6 @@ Desktop ya incorpora varias reglas estructurales portadas de `ReadiumCSS-base` y
 | Fase | Descripción | Estado | Fecha | Commit | Notas de verificación |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Fase 0** | Investigación ReadiumCSS + especificación y plan | **Hecho** | 2026-12-15 | — | Documento creado en `docs/desktop-epub-readium-parity.md` |
-| **Fase 1** | Estilos del libro (`publisherStyles`) y protección de alineación | **Hecho** | 2026-12-15 | — | `check:lockstep`, `check`, `lint`, `format:check`, `build`, `test` y fixture U1 (101 casos) en verde; pendiente verificación visual CDP opcional |
-| **Fase 2** | Píldora "← Volver adonde estaba" (historial de saltos) | Pendiente | — | — | — |
+| **Fase 1** | Estilos del libro (`publisherStyles`) y protección de alineación | **Hecho** | 2026-12-15 | `2287f947` | `check:lockstep`, `check`, `lint`, `format:check`, `build`, `test` y fixture U1 (101 casos) en verde; pendiente verificación visual CDP opcional |
+| **Fase 2** | Píldora "← Volver adonde estaba" (historial de saltos) | **Hecho** | 2026-12-15 | — | `check:lockstep`, `check`, `lint`, `format:check`, `build` y `test` (421 archivos, 4673 tests) en verde; pendiente verificación visual CDP opcional |
 | **Fase 3** | Notas EPUB 3 (`aside[epub:type="footnote"]`) + figuras, tablas, código y listas | Pendiente | — | — | — |

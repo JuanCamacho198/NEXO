@@ -1567,6 +1567,10 @@ export const messagesEs: Record<MessageKey, string> = {
   'reader.linkClose': 'Cerrar',
   'reader.linkInternalFallback': 'Enlace interno del libro',
   'reader.linkLoading': 'Cargando nota…',
+  'reader.jumpBack': 'Volver',
+  'reader.jumpBackTo': 'Volver a {{label}}',
+  'reader.jumpBackDismiss': 'Ocultar botón de regreso',
+  'reader.jumpBackPageFallback': 'pág. {{page}}',
   'reader.toolbar': 'Barra de herramientas del lector',
   'settings.privacy.title': 'Privacidad y telemetría',
   'settings.privacy.description':

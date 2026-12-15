@@ -1178,6 +1178,7 @@
             onselection={handleViewerSelection}
             onselectionclear={handleSelectionClear}
             {isFullscreen}
+            chromeVisible={isFullscreen ? chrome.chromeVisible : true}
             hasSelectionMenu={showToolbar}
             onSettingsChange={handleTextSettingsChange}
             persistedHighlights={highlightsState.persistedHighlights}

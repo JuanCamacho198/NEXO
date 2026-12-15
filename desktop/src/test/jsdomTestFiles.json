@@ -42,6 +42,7 @@
     "src/test/unit/components/ReaderChromeBreakpoints.test.ts",
     "src/test/unit/components/ReaderChromeIcons.test.ts",
     "src/test/unit/components/ReaderFooter.test.ts",
+    "src/test/unit/components/ReaderJumpBackPill.test.ts",
     "src/test/unit/components/ReaderTextSettings.test.ts",
     "src/test/unit/components/ReaderTocPanel.test.ts",
     "src/test/unit/components/ReaderWorkspace.epub.test.ts",

@@ -1091,6 +1091,10 @@ export const messagesEn = {
   'reader.linkClose': 'Close',
   'reader.linkInternalFallback': 'Internal book link',
   'reader.linkLoading': 'Loading note…',
+  'reader.jumpBack': 'Back',
+  'reader.jumpBackTo': 'Back to {{label}}',
+  'reader.jumpBackDismiss': 'Dismiss return button',
+  'reader.jumpBackPageFallback': 'p. {{page}}',
   'reader.toolbar': 'Reader toolbar',
 
   'settings.localPreferences': 'Local preferences',
