@@ -1082,6 +1082,12 @@ export const messagesEn = {
   'reader.fitPage': 'Fit to page',
   'reader.fullscreenHint': 'Press F to toggle fullscreen',
   'reader.footnoteBack': 'Back to text',
+  'reader.footnoteGoTo': 'Go to note',
+  'reader.linkGoToSection': 'Go to section',
+  'reader.linkOpenExternal': 'Open link',
+  'reader.linkClose': 'Close',
+  'reader.linkInternalFallback': 'Internal book link',
+  'reader.linkLoading': 'Loading note…',
   'reader.toolbar': 'Reader toolbar',
 
   'settings.localPreferences': 'Local preferences',

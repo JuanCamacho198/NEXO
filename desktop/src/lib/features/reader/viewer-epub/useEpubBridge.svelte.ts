@@ -10,7 +10,10 @@ import { onMount, untrack } from 'svelte';
 import { debugState } from '$lib/shared/debug/debugState.svelte';
 import { clearReaderError } from '$lib/stores/readerErrorState.svelte';
 import { locatorFromCfi, locatorToJson, normalizeHref } from '$lib/shared/sync/LocatorCodec';
-import { stripFragment } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
+import {
+  findFragmentElement,
+  stripFragment,
+} from '$lib/features/reader/viewer-epub/epubViewerHelpers';
 import type { EpubChapterMeta } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
 import { isInlineColumnLayout } from '$lib/features/reader/viewer-epub/readerPagination';
 import { createLocationEcho } from '$lib/features/reader/viewer-epub/epubLocationEcho';
@@ -210,7 +213,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
       return;
     }
     const doc = iframeEl.contentDocument;
-    const target = doc.getElementById(fragment);
+    const target = doc.getElementById(fragment) ?? findFragmentElement(fragment, doc);
     if (!target) {
       logger.warn('epub-frag: fragment not found', { fragment }, 'reader');
       deps.setPendingFragment(null);
@@ -223,16 +226,35 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
           // which fights the page grid; a page layout wants an immediate,
           // exact landing.
           const paginated = isInlineColumnLayout(doc);
-          target.scrollIntoView({ block: 'start', behavior: paginated ? 'auto' : 'smooth' });
+          const rawRect = target.getBoundingClientRect();
+          const scrollTarget =
+            rawRect.height === 0 &&
+            rawRect.width === 0 &&
+            target.parentElement &&
+            target.parentElement !== doc.body
+              ? target.parentElement
+              : target;
           if (paginated) {
-            snapToPageGrid();
+            const root = doc.documentElement;
+            const pageWidth = root.clientWidth;
+            if (pageWidth > 0) {
+              const rect = scrollTarget.getBoundingClientRect();
+              root.scrollLeft = Math.max(
+                0,
+                Math.floor((rect.left + root.scrollLeft) / pageWidth) * pageWidth,
+              );
+            } else {
+              scrollTarget.scrollIntoView({ block: 'start', behavior: 'auto' });
+              snapToPageGrid();
+            }
             return;
           }
+          scrollTarget.scrollIntoView({ block: 'start', behavior: 'smooth' });
           if (zoomContainerEl) {
-            const rect = target.getBoundingClientRect();
+            const rect = scrollTarget.getBoundingClientRect();
             const containerRect = zoomContainerEl.getBoundingClientRect();
             if (rect.top < containerRect.top || rect.bottom > containerRect.bottom) {
-              target.scrollIntoView({ block: 'center', behavior: 'auto' });
+              scrollTarget.scrollIntoView({ block: 'center', behavior: 'auto' });
             }
           }
         });

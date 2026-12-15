@@ -1558,6 +1558,12 @@ export const messagesEs: Record<MessageKey, string> = {
   'reader.fitPage': 'Ajustar a la página',
   'reader.fullscreenHint': 'Pulsa F para pantalla completa',
   'reader.footnoteBack': 'Volver al texto',
+  'reader.footnoteGoTo': 'Ir a la nota',
+  'reader.linkGoToSection': 'Ir a la sección',
+  'reader.linkOpenExternal': 'Abrir enlace',
+  'reader.linkClose': 'Cerrar',
+  'reader.linkInternalFallback': 'Enlace interno del libro',
+  'reader.linkLoading': 'Cargando nota…',
   'reader.toolbar': 'Barra de herramientas del lector',
   'settings.privacy.title': 'Privacidad y telemetría',
   'settings.privacy.description':

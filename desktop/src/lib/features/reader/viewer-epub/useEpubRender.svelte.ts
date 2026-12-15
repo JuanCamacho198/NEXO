@@ -694,7 +694,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
     const tocHrefForLog = tocEntry?.href ?? '';
     const spineHrefForLog = deps.getSpineHrefs()[spineIndex] ?? `(spine ${spineIndex})`;
     const frag = extractFragment(tocHrefForLog);
-    if (frag) deps.setPendingFragment(frag);
+    if (frag && !deps.getPendingFragment()) deps.setPendingFragment(frag);
     logger.debug(
       'epub-hl: renderChapter called',
       {

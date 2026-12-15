@@ -1046,8 +1046,12 @@ export function attachChapterSelectionAndKeys(
       return;
     }
     setTimeout(() => {
-      const sel = win.getSelection();
-      if (!sel || sel.isCollapsed || !sel.toString().trim()) postClear('inside-click');
+      try {
+        const sel = win.getSelection?.();
+        if (!sel || sel.isCollapsed || !sel.toString().trim()) postClear('inside-click');
+      } catch {
+        // Ignore torn-down frame after chapter swap or unmount
+      }
     }, 0);
   };
 

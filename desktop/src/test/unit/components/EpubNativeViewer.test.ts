@@ -6,13 +6,17 @@ import {
   type EpubViewerApi,
 } from '$lib/features/reader/viewer-epub/epubViewerHandle';
 
-// Mock Tauri invoke
+// Mock Tauri invoke & opener
 const mockInvoke = vi.fn();
+const mockOpenUrl = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
   convertFileSrc: vi.fn(
     (path: string) => `tauri://asset.localhost/${String(path).replace(/\\/g, '/')}`,
   ),
+}));
+vi.mock('@tauri-apps/plugin-opener', () => ({
+  openUrl: (...args: unknown[]) => mockOpenUrl(...args),
 }));
 
 const t = (key: string) => key;
@@ -592,6 +596,121 @@ describe('EpubNativeViewer', () => {
       viewer.goToNext?.();
       await vi.waitFor(() => expect(handle.getCanGoNext()).toBe(false));
       expect(handle.getCanGoPrev()).toBe(true);
+    });
+  });
+
+  describe('EPUB link & cross-chapter footnote interception', () => {
+    it('intercepts cross-chapter footnote clicks, prevents navigation, and shows note popover', async () => {
+      mockInvoke.mockImplementation((cmd: string, args?: { chapterIndex?: number }) => {
+        if (cmd === 'parse_epub') {
+          return Promise.resolve({
+            title: 'El gen',
+            author: 'Siddhartha Mukherjee',
+            language: 'es',
+            publisher: null,
+            chapters: [
+              { index: 0, id: '0', label: 'Capítulo 1', href: 'index_split_010.html' },
+              { index: 1, id: '1', label: 'Notas', href: 'index_split_056.html' },
+            ],
+            spineHrefs: ['index_split_010.html', 'index_split_056.html'],
+            totalChapters: 2,
+            resourcesPath: '/tmp/resources',
+          });
+        }
+        if (cmd === 'get_epub_chapter' && args?.chapterIndex === 0) {
+          return Promise.resolve({
+            index: 0,
+            html: '<!DOCTYPE html><html><body><p>Texto principal <a id="fn-link" href="index_split_056.html#filepos1507590">[1]</a></p></body></html>',
+            mime: 'application/xhtml+xml',
+            chapterBasePath: '',
+            chapterPath: 'index_split_010.html',
+          });
+        }
+        if (cmd === 'get_epub_chapter' && args?.chapterIndex === 1) {
+          return Promise.resolve({
+            index: 1,
+            html: '<!DOCTYPE html><html><body><p><a id="filepos1507590"></a>[1] Philip Larkin, poema citado en el prólogo.</p></body></html>',
+            mime: 'application/xhtml+xml',
+            chapterBasePath: '',
+            chapterPath: 'index_split_056.html',
+          });
+        }
+        if (cmd === 'index_epub_text') return Promise.resolve();
+        return Promise.reject(new Error(`Unknown command: ${cmd}`));
+      });
+
+      render(EpubNativeViewer, {
+        filePath: '/test/el-gen.epub',
+        bookId: 'el-gen-book',
+        t,
+      });
+
+      const iframe = (await screen.findByTitle('chapter')) as HTMLIFrameElement;
+      const doc = iframe.contentDocument!;
+      doc.open();
+      doc.write(
+        '<!DOCTYPE html><html><body><p>Texto principal <a id="fn-link" href="index_split_056.html#filepos1507590">[1]</a></p></body></html>',
+      );
+      doc.close();
+      iframe.dispatchEvent(new Event('load'));
+
+      const anchor = doc.getElementById('fn-link') as HTMLAnchorElement;
+      const clickEvent = new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 40,
+        clientY: 60,
+      });
+      anchor.dispatchEvent(clickEvent);
+
+      // Must prevent default so the iframe NEVER navigates natively
+      expect(clickEvent.defaultPrevented).toBe(true);
+
+      // Popover opens and resolves the cross-chapter Calibre footnote text
+      const popover = await screen.findByTestId('epub-link-popover');
+      expect(popover).toBeInTheDocument();
+      await vi.waitFor(() => {
+        expect(popover.textContent).toContain('[1] Philip Larkin, poema citado en el prólogo.');
+      });
+
+      // Has "Go to note" and "Back to text" buttons
+      const goToBtn = screen.getByRole('button', { name: 'reader.footnoteGoTo' });
+      expect(goToBtn).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'reader.footnoteBack' })).toBeInTheDocument();
+
+      // Clicking "Go to note" closes the popover and navigates to target chapter (index 1)
+      await fireEvent.click(goToBtn);
+      expect(screen.queryByTestId('epub-link-popover')).toBeNull();
+    });
+
+    it('intercepts external links and opens them via plugin-opener on confirmation', async () => {
+      render(EpubNativeViewer, {
+        filePath: '/test/book.epub',
+        bookId: 'test-book',
+        t,
+      });
+
+      const iframe = (await screen.findByTitle('chapter')) as HTMLIFrameElement;
+      const doc = iframe.contentDocument!;
+      doc.open();
+      doc.write(
+        '<!DOCTYPE html><html><body><p><a id="ext-link" href="https://example.com/paper">Paper</a></p></body></html>',
+      );
+      doc.close();
+      iframe.dispatchEvent(new Event('load'));
+
+      const anchor = doc.getElementById('ext-link') as HTMLAnchorElement;
+      const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true });
+      anchor.dispatchEvent(clickEvent);
+
+      expect(clickEvent.defaultPrevented).toBe(true);
+      const popover = await screen.findByTestId('epub-link-popover');
+      expect(popover.textContent).toContain('https://example.com/paper');
+
+      const openBtn = screen.getByRole('button', { name: 'reader.linkOpenExternal' });
+      await fireEvent.click(openBtn);
+      expect(mockOpenUrl).toHaveBeenCalledWith('https://example.com/paper');
+      expect(screen.queryByTestId('epub-link-popover')).toBeNull();
     });
   });
 });
