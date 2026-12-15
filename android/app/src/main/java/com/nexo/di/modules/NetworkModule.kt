@@ -396,7 +396,7 @@ class NetworkModule(
     }
 
     /** Durable opt-in for LAN/loopback addon endpoints; defaults to false. */
-    private val addonNetworkPolicyStore: AddonNetworkPolicyStore by lazy {
+    val addonNetworkPolicyStore: AddonNetworkPolicyStore by lazy {
         PersistentAddonNetworkPolicyStore(context)
     }
 

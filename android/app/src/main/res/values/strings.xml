@@ -949,6 +949,9 @@
 
     <string name="settings_addons_title">Catalog addons</string>
     <string name="settings_addons_description">Install catalogs from a manifest URL (HTTPS only)</string>
+    <string name="settings_addons_local_network_label">Allow local network access</string>
+    <string name="settings_addons_local_network_description">Let installed addons reach servers on your local network, such as a self-hosted Calibre-Web or Kavita instance.</string>
+    <string name="settings_addons_local_network_warning">Turn this on only if you run your own server. It never unlocks cloud metadata addresses.</string>
     <string name="settings_addons_url_label">Manifest URL</string>
     <string name="settings_addons_url_placeholder">https://example.com/manifest.json</string>
     <string name="settings_addons_install">Install</string>

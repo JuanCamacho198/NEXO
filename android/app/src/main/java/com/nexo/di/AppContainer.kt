@@ -253,6 +253,8 @@ class AppContainer(
         )
     }
     val addonRegistry: com.nexo.data.remote.addons.AddonRegistry by lazy { networkModule.addonRegistry }
+    val addonNetworkPolicyStore: com.nexo.data.remote.addons.AddonNetworkPolicyStore
+        by lazy { networkModule.addonNetworkPolicyStore }
 
     /** U5: ephemeral per-addon reading-link resolve for the detail sheet. */
     val addonResolveForBook: suspend (String, com.nexo.data.remote.catalog.CatalogBook) -> com.nexo.domain.access.LegalAccess

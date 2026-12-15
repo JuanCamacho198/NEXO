@@ -952,6 +952,9 @@
 
     <string name="settings_addons_title">Complementos de catálogo</string>
     <string name="settings_addons_description">Instala catálogos desde una URL de manifiesto (solo HTTPS)</string>
+    <string name="settings_addons_local_network_label">Permitir acceso a la red local</string>
+    <string name="settings_addons_local_network_description">Permite que los complementos instalados accedan a servidores de tu red local, como una instancia propia de Calibre-Web o Kavita.</string>
+    <string name="settings_addons_local_network_warning">Actívalo solo si ejecutas tu propio servidor. Nunca habilita direcciones de metadatos en la nube.</string>
     <string name="settings_addons_url_label">URL del manifiesto</string>
     <string name="settings_addons_url_placeholder">https://ejemplo.com/manifest.json</string>
     <string name="settings_addons_install">Instalar</string>

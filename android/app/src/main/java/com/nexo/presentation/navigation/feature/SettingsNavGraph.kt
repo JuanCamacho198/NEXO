@@ -146,6 +146,10 @@ fun NavGraphBuilder.settingsGraph(
             onLibraryMetaConsentChange = { addonId, granted ->
                 appContainer.addonRegistry.setLibraryMetaConsent(addonId, granted)
             },
+            allowLocalNetwork = { appContainer.addonNetworkPolicyStore.allowLocalNetwork() },
+            onAllowLocalNetworkChange = { enabled ->
+                appContainer.addonNetworkPolicyStore.setAllowLocalNetwork(enabled)
+            },
             onNavigateToLegal = {
                 navController.navigate(NexoDestination.SettingsLegal.route)
             },
