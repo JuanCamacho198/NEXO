@@ -169,7 +169,7 @@ data class ReaderSettings(
     val pageTurnSound: Boolean = false,
     val volumeKeysTurnPages: Boolean = false,
     val hyphenation: Boolean = true,
-    val columns: ReaderColumns = ReaderColumns.AUTO,
+    val columns: ReaderColumns = ReaderColumns.ONE,
 ) {
     companion object {
         const val PREFS_KEY = "reader_settings"

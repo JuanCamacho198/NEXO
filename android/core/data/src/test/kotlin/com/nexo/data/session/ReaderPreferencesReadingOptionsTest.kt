@@ -107,16 +107,17 @@ class ReaderPreferencesReadingOptionsTest {
     }
 
     @Test
-    fun `columns default to auto`() {
-        assertEquals(ReaderColumns.AUTO, ReaderSettings().columns)
-        assertEquals(ReaderColumns.AUTO, preferences().load().columns)
+    fun `columns default to one`() {
+        assertEquals(ReaderColumns.ONE, ReaderSettings().columns)
+        assertEquals(ReaderColumns.ONE, preferences().load().columns)
     }
 
     @Test
     fun `columns round-trip and fall back for unknown values`() {
+        assertEquals(ReaderColumns.AUTO, preferences(mapOf("columns" to "AUTO")).load().columns)
         assertEquals(ReaderColumns.ONE, preferences(mapOf("columns" to "ONE")).load().columns)
         assertEquals(ReaderColumns.TWO, preferences(mapOf("columns" to "TWO")).load().columns)
-        assertEquals(ReaderColumns.AUTO, preferences(mapOf("columns" to "THREE")).load().columns)
+        assertEquals(ReaderColumns.ONE, preferences(mapOf("columns" to "THREE")).load().columns)
         preferences().save(ReaderSettings(columns = ReaderColumns.TWO))
         verify { editor.putString("columns", "TWO") }
     }
