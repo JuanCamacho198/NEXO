@@ -17,6 +17,8 @@ const t = (key: string, params?: Record<string, string | number>) => {
     'highlight.color.yellow': 'Yellow',
     'highlight.color.red': 'Red',
     'reader.copiar': 'Copy',
+    'reader.share': 'Share',
+    'quote.share': 'Share quote',
     'reader.copiedToClipboard': 'Copied to clipboard',
     'reader.addToDictionary': 'Add to Dictionary',
     'reader.addedToDictionary': 'Saved',
@@ -283,6 +285,31 @@ describe('SelectionToolbar', () => {
     expect(tooltips[1]).toHaveTextContent('Define');
     expect(tooltips[2]).toHaveTextContent('Add to Dictionary');
     expect(tooltips[3]).toHaveTextContent('Copy');
+  });
+
+  it('renders Share action alongside Quote Card and Copy when onShare is provided', async () => {
+    const onShare = vi.fn();
+    const onShareQuote = vi.fn();
+    const { getByLabelText, getAllByRole } = render(SelectionToolbar, {
+      ...baseProps(),
+      onShare,
+      onShareQuote,
+    });
+
+    const shareBtn = getByLabelText('Share');
+    expect(shareBtn).toBeTruthy();
+    await fireEvent.click(shareBtn);
+    expect(onShare).toHaveBeenCalledOnce();
+
+    const tooltips = getAllByRole('tooltip').map((el) => el.textContent?.trim());
+    expect(tooltips).toEqual([
+      'Translate',
+      'Define',
+      'Add to Dictionary',
+      'Share quote',
+      'Share',
+      'Copy',
+    ]);
   });
 
   // The pill is compact and centred inside the box the placement reserved,

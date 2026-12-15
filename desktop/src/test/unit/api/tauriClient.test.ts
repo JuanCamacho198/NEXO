@@ -259,26 +259,26 @@ describe('tauriClient reader settings', () => {
     );
   });
 
-  it('migrates missing reader.publisherStyles to true when typography overrides are default', async () => {
+  it('defaults missing reader.publisherStyles to true even when legacy typography rows exist', async () => {
     invokeMock.mockResolvedValueOnce([
       {
         key: 'reader.lineHeight',
-        valueJson: JSON.stringify(1.8),
+        valueJson: JSON.stringify(2.2),
         updatedAt: '2026-01-01T00:00:00.000Z',
       },
       {
         key: 'reader.textAlign',
-        valueJson: JSON.stringify('left'),
+        valueJson: JSON.stringify('justify'),
         updatedAt: '2026-01-01T00:00:00.000Z',
       },
       {
         key: 'reader.paragraphSpacing',
-        valueJson: JSON.stringify(0.5),
+        valueJson: JSON.stringify(1.5),
         updatedAt: '2026-01-01T00:00:00.000Z',
       },
       {
         key: 'reader.letterSpacing',
-        valueJson: JSON.stringify(0),
+        valueJson: JSON.stringify(2),
         updatedAt: '2026-01-01T00:00:00.000Z',
       },
     ]);
@@ -287,24 +287,9 @@ describe('tauriClient reader settings', () => {
     expect(settings.publisherStyles).toBe(true);
   });
 
-  it('migrates missing reader.publisherStyles to false when user previously saved custom lineHeight or textAlign', async () => {
-    invokeMock.mockResolvedValueOnce([
-      {
-        key: 'reader.lineHeight',
-        valueJson: JSON.stringify(2.2),
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      },
-    ]);
-    expect((await getReaderSettings()).publisherStyles).toBe(false);
-
-    invokeMock.mockResolvedValueOnce([
-      {
-        key: 'reader.textAlign',
-        valueJson: JSON.stringify('justify'),
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      },
-    ]);
-    expect((await getReaderSettings()).publisherStyles).toBe(false);
+  it('defaults missing reader.publisherStyles to true when no settings are stored', async () => {
+    invokeMock.mockResolvedValueOnce([]);
+    expect((await getReaderSettings()).publisherStyles).toBe(true);
   });
 
   it('respects explicit stored reader.publisherStyles true or false even alongside custom overrides', async () => {

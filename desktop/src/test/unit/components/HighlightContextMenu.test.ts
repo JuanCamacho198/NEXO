@@ -15,6 +15,7 @@ const t = (key: string, params?: Record<string, string | number>) => {
     'highlight.color.red': 'Red',
     'highlight.customColor': 'Custom color',
     'reader.copiar': 'Copy',
+    'reader.share': 'Share',
     'highlight.tag': 'Tag',
     'highlight.note': 'Note',
     'reader.eliminar_destacado': 'Delete highlight',
@@ -176,5 +177,31 @@ describe('HighlightContextMenu', () => {
     });
     expect(queryByLabelText('Translate')).toBeNull();
     expect(queryByLabelText('Define')).toBeNull();
+  });
+
+  it('renders Share action when onShare is provided, invokes it and closes menu, and widens width', async () => {
+    const onShare = vi.fn();
+    const onClose = vi.fn();
+    const { container, getByLabelText } = render(HighlightContextMenu, {
+      highlightId: 'hl-1',
+      position: { x: 100, y: 100 },
+      assignedTags: [],
+      onCopy: () => undefined,
+      onShare,
+      onTag: () => undefined,
+      onNote: () => undefined,
+      onDelete: () => undefined,
+      onClose,
+      t,
+    });
+
+    const menu = container.querySelector('[role="menu"]') as HTMLElement;
+    const width = Number(/width:\s*(\d+)px/.exec(menu.getAttribute('style') ?? '')?.[1]);
+    // Base width without onShare/onShareQuote is 204px; adding Share widens it so nothing clips.
+    expect(width).toBeGreaterThan(204);
+
+    await fireEvent.click(getByLabelText('Share'));
+    expect(onShare).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

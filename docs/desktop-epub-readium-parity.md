@@ -111,9 +111,8 @@ Desktop ya incorpora varias reglas estructurales portadas de `ReadiumCSS-base` y
 **Decisión de diseño sobre el valor por defecto (`default`):**
 - En Android (`ReaderSettings.kt:163`), `editorValues` es **`true`** por defecto para que todo libro recién abierto respete su maquetación editorial.
 - **Trade-off en Desktop:** usuarios existentes de Desktop ya pueden tener guardados valores personalizados de `lineHeight`, `textAlign`, `paragraphSpacing` o `letterSpacing`. Si ponemos `publisherStyles = true` a ciegas sin migración, esos usuarios verán cambiar su lectura al actualizar.
-- **Estrategia recomendada:**
-  - Default para instalaciones nuevas y `resetToDefaults()`: **`publisherStyles: true`** (paridad con Android).
-  - En lectura de preferencias (`tauriClient.ts`): si la clave `reader.publisherStyles` **no existe aún** en SQLite, inferir `false` **solo si** el usuario ya persistió algún valor distinto de los defaults históricos (`lineHeight !== 1.8`, `textAlign !== 'left'`, `paragraphSpacing !== 0.5`, `letterSpacing !== 0`); en caso contrario, `true`. Así no rompemos a usuarios actuales y los nuevos obtienen paridad con Android.
+- **Estrategia final:**
+  - Default para instalaciones nuevas, existentes sin la clave y `resetToDefaults()`: **`publisherStyles: true`** incondicionalmente cuando `reader.publisherStyles` no está presente en SQLite (paridad exacta con Android `editorValues`). Los valores explícitos `true`/`false` guardados por el usuario siempre se respetan.
 
 **Checklist de Fase 1:**
 - [x] **Modelo y persistencia:** añadir `READER_PUBLISHER_STYLES_SETTING_KEY = 'reader.publisherStyles'` y `publisherStyles: boolean` en `desktop/src/lib/shared/types/settings.ts`.

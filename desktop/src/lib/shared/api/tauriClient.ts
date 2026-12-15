@@ -925,25 +925,12 @@ export const getReaderSettings = async (): Promise<ReaderSettings> => {
   const rawParagraphSpacing = readSettingValue(settings, READER_PARAGRAPH_SPACING_SETTING_KEY);
   const rawTextAlign = readSettingValue(settings, READER_TEXT_ALIGN_SETTING_KEY);
 
-  // Safe migration for existing installs written before `reader.publisherStyles`
-  // existed: if the key is absent, infer `false` when the user already persisted
-  // any non-default typography override so their reading view does not jump on
-  // upgrade; otherwise default to `true` (parity with Android `editorValues`).
-  let resolvedPublisherStyles: boolean;
-  if (typeof rawPublisherStyles === 'boolean') {
-    resolvedPublisherStyles = rawPublisherStyles;
-  } else {
-    const hasCustomTypography =
-      sanitizeRangedFloat(rawLineHeight, 1.0, 3.0, DEFAULT_READER_SETTINGS.lineHeight) !==
-        DEFAULT_READER_SETTINGS.lineHeight ||
-      sanitizeRangedNumber(rawLetterSpacing, -2, 10, DEFAULT_READER_SETTINGS.letterSpacing) !==
-        DEFAULT_READER_SETTINGS.letterSpacing ||
-      sanitizeRangedFloat(rawParagraphSpacing, 0, 4, DEFAULT_READER_SETTINGS.paragraphSpacing) !==
-        DEFAULT_READER_SETTINGS.paragraphSpacing ||
-      sanitizeEnum(rawTextAlign, TEXT_ALIGN_MODES, DEFAULT_READER_SETTINGS.textAlign) !==
-        DEFAULT_READER_SETTINGS.textAlign;
-    resolvedPublisherStyles = !hasCustomTypography;
-  }
+  // Default to `true` (parity with Android `editorValues`) whenever the key is
+  // not yet persisted in SQLite; explicit stored `true`/`false` values are kept.
+  const resolvedPublisherStyles =
+    typeof rawPublisherStyles === 'boolean'
+      ? rawPublisherStyles
+      : DEFAULT_READER_SETTINGS.publisherStyles;
 
   return sanitizeReaderSettings({
     themeMode: sanitizeThemeMode(readSettingValue(settings, READER_THEME_MODE_SETTING_KEY)),
