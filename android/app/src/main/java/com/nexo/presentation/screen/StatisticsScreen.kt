@@ -60,9 +60,10 @@ import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.DailyReadingActivity
 import com.nexo.presentation.viewmodel.StatisticsUiState
 import com.nexo.presentation.viewmodel.StatisticsViewModel
+import com.nexo.ui.components.atoms.DelayedSkeleton
 import com.nexo.ui.components.atoms.NexoEmptyState
 import com.nexo.ui.components.atoms.NexoErrorState
-import com.nexo.ui.components.atoms.NexoLoadingIndicator
+import com.nexo.ui.components.atoms.NexoSkeletonBox
 import com.nexo.ui.components.molecules.NexoTopAppBar
 import com.nexo.ui.components.molecules.TopLevelVariant
 import com.nexo.ui.icons.NexoIcons
@@ -112,6 +113,18 @@ fun StatisticsScreen(
     )
 }
 
+private val StatisticsSkeletonBlocks = listOf(168.dp, 120.dp, 200.dp)
+private val StatisticsSkeletonHeight = StatisticsSkeletonBlocks.fold(0.dp) { total, block -> total + block } + NexoDimens.spacingLg * (StatisticsSkeletonBlocks.size - 1)
+
+@Composable
+private fun StatisticsSkeleton() {
+    Column(verticalArrangement = Arrangement.spacedBy(NexoDimens.spacingLg)) {
+        StatisticsSkeletonBlocks.forEach { block ->
+            NexoSkeletonBox(modifier = Modifier.fillMaxWidth().height(block), radius = 16.dp)
+        }
+    }
+}
+
 @Composable
 private fun StatisticsContent(
     uiState: StatisticsUiState,
@@ -153,7 +166,11 @@ private fun StatisticsContent(
         when {
             uiState.isLoading -> {
                 item {
-                    NexoLoadingIndicator(modifier = Modifier.fillMaxWidth().height(200.dp))
+                    DelayedSkeleton(
+                        placeholderHeight = StatisticsSkeletonHeight,
+                        loadingDescription = stringResource(R.string.skeleton_loading_description),
+                        modifier = Modifier.padding(horizontal = ScreenInset),
+                    ) { StatisticsSkeleton() }
                 }
             }
 

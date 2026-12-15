@@ -175,6 +175,7 @@
     <string name="dictionary_title">Dictionary</string>
     <string name="dictionary_word_count">%1$d words</string>
     <!-- U5: legal empty state + universal sources -->
+    <string name="skeleton_loading_description">Loading…</string>
     <string name="discover_loading">Loading…</string>
     <!-- S2: Gutendex topic shelf titles (rotation roster; terms probed live) -->
     <!-- discover-screen U1: shell, states, connectivity -->

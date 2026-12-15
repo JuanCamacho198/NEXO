@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +26,7 @@ import com.nexo.domain.model.Book
 import com.nexo.presentation.screen.HomeTags
 import com.nexo.presentation.viewmodel.HomeUiState
 import com.nexo.presentation.viewmodel.HomeViewModel
+import com.nexo.ui.components.atoms.DelayedSkeleton
 import com.nexo.ui.components.atoms.NexoEmptyState
 import com.nexo.ui.components.molecules.ContinueReadingSkeleton
 import com.nexo.ui.components.molecules.ContinueReadingSkeletonHeight
@@ -36,9 +36,6 @@ import com.nexo.ui.motion.rememberEntranceProgress
 import com.nexo.ui.motion.staggeredEnter
 import com.nexo.ui.theme.NexoDimens
 import com.nexo.ui.theme.NexoTheme
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 
 /**
  * Render mode for a Home section that owns an empty state.
@@ -82,24 +79,13 @@ internal fun homeSectionRenderState(
         else -> HomeSectionRenderState.CONTENT
     }
 
-internal const val SKELETON_DELAY_MILLIS = 400L
-
-internal fun skeletonVisibility(
-    loading: Boolean,
-    delayMillis: Long = SKELETON_DELAY_MILLIS,
-): Flow<Boolean> =
-    flow {
-        emit(false)
-        if (loading) {
-            delay(delayMillis)
-            emit(true)
-        }
-    }
-
 @Composable
 private fun DelayedSkeleton(skeleton: @Composable () -> Unit) {
-    val visible by remember { skeletonVisibility(loading = true) }.collectAsState(initial = false)
-    if (visible) skeleton() else Spacer(modifier = Modifier.fillMaxWidth().height(ContinueReadingSkeletonHeight))
+    DelayedSkeleton(
+        placeholderHeight = ContinueReadingSkeletonHeight,
+        loadingDescription = stringResource(R.string.skeleton_loading_description),
+        skeleton = skeleton,
+    )
 }
 
 @Composable
