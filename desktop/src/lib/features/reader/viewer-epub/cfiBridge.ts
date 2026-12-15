@@ -78,19 +78,79 @@ export function assertLockstep(): void {
   }
 }
 
+export interface CfiBridgeInstance {
+  setSpine(hrefs: string[] | null | undefined): void;
+  getSpineIndex(chapterHref: string): number | null;
+  getChapterBaseCFI(chapterHref: string): string | null;
+  rangeToCFI(
+    range: Range | null | undefined,
+    chapterHref: string,
+    doc: Document | null | undefined,
+  ): string | null;
+  cfiToRange(
+    cfi: string | null | undefined,
+    chapterHref: string,
+    doc: Document | null | undefined,
+  ): Range | null;
+}
+
+/**
+ * Create an isolated CFI bridge instance with its own spine registry.
+ * Mounted directly onto each chapter iframe's `contentWindow.__cfiBridge` from
+ * the parent module so `about:srcdoc` needs zero inline `<script>` tags under
+ * strict production CSP (`script-src 'self'`).
+ */
+export function createCfiBridge(initialSpine?: string[] | null): CfiBridgeInstance {
+  let localSpine: string[] = [];
+
+  function setLocalSpine(hrefs: string[] | null | undefined): void {
+    if (!hrefs || !Array.isArray(hrefs)) {
+      localSpine = [];
+      return;
+    }
+    localSpine = hrefs.map((h) => normalizeHref(h));
+  }
+
+  function getLocalSpineIndex(chapterHref: string): number | null {
+    if (typeof chapterHref !== 'string' || chapterHref.length === 0) return null;
+    const normalized = normalizeHref(chapterHref);
+    const idx = localSpine.indexOf(normalized);
+    if (idx < 0) return null;
+    return idx + 1;
+  }
+
+  function getLocalChapterBaseCFI(chapterHref: string): string | null {
+    const idx = getLocalSpineIndex(chapterHref);
+    if (idx === null) return null;
+    return `epubcfi(/6/${idx}!)`;
+  }
+
+  function getLocalChapterBasePrefix(chapterHref: string): string | null {
+    const idx = getLocalSpineIndex(chapterHref);
+    if (idx === null) return null;
+    return `epubcfi(/6/${idx}!`;
+  }
+
+  if (initialSpine) setLocalSpine(initialSpine);
+
+  return {
+    setSpine: setLocalSpine,
+    getSpineIndex: getLocalSpineIndex,
+    getChapterBaseCFI: getLocalChapterBaseCFI,
+    rangeToCFI: (range, chapterHref, doc) =>
+      rangeToCFIWithPrefix(range, chapterHref, doc, getLocalChapterBasePrefix),
+    cfiToRange: (cfi, chapterHref, doc) =>
+      cfiToRangeWithSpine(cfi, chapterHref, doc, getLocalSpineIndex),
+  };
+}
+
 /**
  * Spine registry: maps a chapter href (1:1 with the EPUB's spine order)
- * to its 1-based index. The parent (or a build step) calls
- * {@link setSpine} once at iframe init with the full ordered list of
- * chapter hrefs. Subsequent calls to {@link getChapterBaseCFI} or
- * {@link rangeToCFI} use this registry to compute the spine index.
- *
- * The registry is intentionally a module-private variable (not a prop on
- * each function) so the iframe-side bridge -- which is inlined as a
- * `<script>` in the srcdoc -- does not need to thread the spine through
- * every call site.
+ * to its 1-based index. The parent calls {@link setSpine} with the full
+ * ordered list of chapter hrefs. Subsequent calls to {@link getChapterBaseCFI}
+ * or {@link rangeToCFI} use this registry to compute the spine index.
  */
-let spineHrefs: string[] = [];
+const defaultBridge = createCfiBridge();
 
 /**
  * Register the ordered list of chapter hrefs from the EPUB's spine.
@@ -103,11 +163,7 @@ let spineHrefs: string[] = [];
  *                EPUB spine. `null`/`undefined` resets the registry.
  */
 export function setSpine(hrefs: string[] | null | undefined): void {
-  if (!hrefs || !Array.isArray(hrefs)) {
-    spineHrefs = [];
-    return;
-  }
-  spineHrefs = hrefs.map((h) => normalizeHref(h));
+  defaultBridge.setSpine(hrefs);
 }
 
 /**
@@ -117,11 +173,7 @@ export function setSpine(hrefs: string[] | null | undefined): void {
  * @param chapterHref - The chapter's href inside the EPUB.
  */
 export function getSpineIndex(chapterHref: string): number | null {
-  if (typeof chapterHref !== 'string' || chapterHref.length === 0) return null;
-  const normalized = normalizeHref(chapterHref);
-  const idx = spineHrefs.indexOf(normalized);
-  if (idx < 0) return null;
-  return idx + 1; // 1-based per EPUB CFI spec
+  return defaultBridge.getSpineIndex(chapterHref);
 }
 
 /**
@@ -138,20 +190,7 @@ export function getSpineIndex(chapterHref: string): number | null {
  * @returns The base CFI, or `null` if the chapter is not registered.
  */
 export function getChapterBaseCFI(chapterHref: string): string | null {
-  const idx = getSpineIndex(chapterHref);
-  if (idx === null) return null;
-  return `epubcfi(/6/${idx}!)`;
-}
-
-/**
- * Internal: like {@link getChapterBaseCFI} but without the trailing
- * `)`. Used by {@link rangeToCFI} to compose the final CFI without
- * stripping a char off the public-facing format.
- */
-function getChapterBasePrefix(chapterHref: string): string | null {
-  const idx = getSpineIndex(chapterHref);
-  if (idx === null) return null;
-  return `epubcfi(/6/${idx}!`;
+  return defaultBridge.getChapterBaseCFI(chapterHref);
 }
 
 /**
@@ -285,12 +324,21 @@ export function rangeToCFI(
   chapterHref: string,
   doc: Document | null | undefined,
 ): string | null {
+  return defaultBridge.rangeToCFI(range, chapterHref, doc);
+}
+
+function rangeToCFIWithPrefix(
+  range: Range | null | undefined,
+  chapterHref: string,
+  doc: Document | null | undefined,
+  getBasePrefix: (href: string) => string | null,
+): string | null {
   try {
     if (!range || !doc || typeof chapterHref !== 'string' || chapterHref.length === 0) {
       return null;
     }
 
-    const base = getChapterBasePrefix(chapterHref);
+    const base = getBasePrefix(chapterHref);
     if (!base) {
       logger.warn('epub-cfi: chapter not in spine registry', { chapterHref }, 'reader');
       return null;
@@ -532,6 +580,15 @@ export function cfiToRange(
   chapterHref: string,
   doc: Document | null | undefined,
 ): Range | null {
+  return defaultBridge.cfiToRange(cfi, chapterHref, doc);
+}
+
+function cfiToRangeWithSpine(
+  cfi: string | null | undefined,
+  chapterHref: string,
+  doc: Document | null | undefined,
+  lookupSpineIndex: (href: string) => number | null,
+): Range | null {
   try {
     if (!cfi || !doc || typeof chapterHref !== 'string' || chapterHref.length === 0) {
       return null;
@@ -544,7 +601,7 @@ export function cfiToRange(
     }
 
     // Sanity-check the spine index matches the registered chapter.
-    const registeredIdx = getSpineIndex(chapterHref);
+    const registeredIdx = lookupSpineIndex(chapterHref);
     if (registeredIdx === null || registeredIdx !== parsed.spineIndex) {
       logger.warn(
         'epub-cfi: spine index mismatch',

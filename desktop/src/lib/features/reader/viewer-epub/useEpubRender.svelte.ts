@@ -11,11 +11,7 @@
 import { untrack } from 'svelte';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { createChapterCache, createFontProbeMemo } from './epubChapterCache';
-import { IFRAME_CFI_BRIDGE_SCRIPT } from '$lib/features/reader/viewer-epub/cfiBridgeIframe';
-import { IFRAME_QUOTE_SCRIPT } from '$lib/features/reader/viewer-epub/epubQuoteIframe';
-import { IFRAME_HIGHLIGHT_OVERLAY_SCRIPT } from '$lib/features/reader/viewer-epub/epubHighlightOverlayIframe';
-import { IFRAME_DICTIONARY_MARKS_SCRIPT } from '$lib/features/reader/viewer-epub/epubDictionaryMarksIframe';
-import { buildChapterSelectionScript } from '$lib/features/reader/viewer-epub/epubSelectionScript';
+import { mountEpubChapterRuntime } from '$lib/features/reader/viewer-epub/epubChapterRuntime';
 import { buildReaderFontFaceCss } from '$lib/features/reader/viewer-epub/readerFontFaces';
 import {
   buildReaderOverrideCss,
@@ -332,65 +328,19 @@ export function buildChapterSrcdoc(
   ).join('\n');
   doc.head.appendChild(highlightStyle);
 
-  const errorScript = doc.createElement('script');
-  errorScript.textContent = `window.onerror = function(msg, url, line, col){ try{ window.parent.postMessage({type:'epub-srcdoc-error', kind:'js', msg: String(msg), line: line, col: col, url: String(url)}, '*'); }catch(e){} }; window.addEventListener('unhandledrejection', function(e){ try{ var m = e.reason && e.reason.message ? e.reason.message : String(e.reason); window.parent.postMessage({type:'epub-srcdoc-error', kind:'rejection', msg: m, line: 0, col: 0, url: location.href}, '*'); }catch(_){} });`;
-  doc.head.prepend(errorScript);
-  const bridgeScript = doc.createElement('script');
-  bridgeScript.textContent = IFRAME_CFI_BRIDGE_SCRIPT;
-
-  const quoteScript = doc.createElement('script');
-  quoteScript.textContent = IFRAME_QUOTE_SCRIPT;
-
-  const spineScript = doc.createElement('script');
-  spineScript.textContent = `
-      (function() {
-        try {
-          window.__cfiBridge.setSpine(${JSON.stringify(spineHrefs)});
-        } catch (e) {
-          console.warn('epub-cfi: failed to set spine', e);
-        }
-      })();
-    `;
-
-  const resizeScript = doc.createElement('script');
-  resizeScript.textContent = `
-      (function() {
-        function notifyResize() {
-          window.parent.postMessage({ type: 'epub-resize' }, '*');
-        }
-        window.addEventListener('load', notifyResize);
-        if (document.readyState === 'complete') notifyResize();
-        if (typeof ResizeObserver !== 'undefined') {
-          new ResizeObserver(notifyResize).observe(document.body);
-        }
-      })();
-    `;
-
-  const highlightOverlayScript = doc.createElement('script');
-  highlightOverlayScript.textContent = IFRAME_HIGHLIGHT_OVERLAY_SCRIPT;
-
-  const dictionaryMarksScript = doc.createElement('script');
-  dictionaryMarksScript.textContent = IFRAME_DICTIONARY_MARKS_SCRIPT;
-
-  const selectionScript = doc.createElement('script');
-  selectionScript.textContent = buildChapterSelectionScript({
-    chapterHref: normalizeHref(currentChapterHref),
-    chapterIndex,
-    chapterTitle: chapterTitle ?? null,
-  });
-
+  // Strip all <script> tags from the EPUB chapter HTML and emit ZERO inline
+  // executable <script> tags in `about:srcdoc`. Under Tauri's strict production
+  // CSP (`default-src 'self'`), any inline script in `about:srcdoc` is blocked,
+  // and off-screen page measurement (`sandbox="allow-same-origin"`) logs
+  // script-blocked errors for every <script> tag present. The chapter runtime
+  // (CFI bridge, quote, highlight overlay, dictionary marks, resize, selection,
+  // pagination keys, error forwarding) is mounted directly from the parent ES
+  // module on `iframe.onload` via `mountEpubChapterRuntime`.
+  void spineHrefs;
+  void chapterTitle;
   for (const script of doc.querySelectorAll('script')) {
     script.remove();
   }
-
-  doc.body.appendChild(errorScript);
-  doc.body.appendChild(bridgeScript);
-  doc.body.appendChild(quoteScript);
-  doc.body.appendChild(spineScript);
-  doc.body.appendChild(highlightOverlayScript);
-  doc.body.appendChild(dictionaryMarksScript);
-  doc.body.appendChild(resizeScript);
-  doc.body.appendChild(selectionScript);
 
   return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
 }
@@ -482,6 +432,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
 
   // Epoch guard — plain vars NOT $state (prevents ping-pong BUILD v4)
   let renderEpoch = 0;
+  let detachChapterRuntime: (() => void) | null = null;
   const chapterCache = createChapterCache((bookId, chapterIndex) =>
     invoke<EpubChapterContent>('get_epub_chapter', { bookId, chapterIndex }),
   );
@@ -799,7 +750,17 @@ export function createEpubRender(deps: EpubRenderDeps): {
         metadata.language ?? null,
       );
 
+      detachChapterRuntime?.();
+      detachChapterRuntime = null;
+
       iframeEl.onload = () => {
+        detachChapterRuntime?.();
+        detachChapterRuntime = mountEpubChapterRuntime(iframeEl, {
+          spineHrefs,
+          chapterHref,
+          chapterIndex: spineIndex,
+          chapterTitle: tocEntry?.label ?? null,
+        });
         syncIframeHeight();
         const zoomContainerEl = deps.getZoomContainerEl();
         if (zoomContainerEl) zoomContainerEl.scrollTop = 0;

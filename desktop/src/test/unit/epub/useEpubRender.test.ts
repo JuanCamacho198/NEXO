@@ -547,26 +547,25 @@ describe('useEpubRender — pure helpers', () => {
       expect(hl?.textContent ?? '').toContain('::highlight(epub-hl-yellow)');
     });
 
-    it('injects spine + bridge + resize + highlight + selection scripts in order', () => {
+    it('strips all <script> tags and emits zero inline scripts for strict production CSP', () => {
+      const htmlWithScripts = fixtureHtml.replace(
+        '<p>Chapter content</p>',
+        '<script>alert("xss")</script><script src="evil.js"></script><p>Chapter content</p>',
+      );
       const spine = ['OEBPS/Text/ch1.xhtml', 'OEBPS/Text/ch2.xhtml'];
       const srcdoc = buildChapterSrcdoc(
-        chapterData as any,
+        { ...chapterData, html: htmlWithScripts } as any,
         RESOURCES,
         spine,
         'OEBPS/Text/chapter1.xhtml',
         0,
       );
-      expect(srcdoc).toContain('__cfiBridge');
-      expect(srcdoc).toContain('__epubHighlightOverlay');
-      expect(srcdoc).toContain('epub-selection');
-      // The pagination key routing lives in the same injected script as the
-      // selection bridge (it reads the same `CHAPTER_INDEX` closure variable),
-      // so a chapter render must carry it too.
-      expect(srcdoc).toContain('epub-pagination-key');
-      expect(srcdoc).toContain('epub-resize');
-      expect(srcdoc).toContain('setSpine');
-      // spine JSON injected
-      expect(srcdoc).toContain(JSON.stringify(spine).slice(1, 10));
+      const parser = new DOMParser();
+      const parsed = parser.parseFromString(srcdoc, 'text/html');
+      expect(parsed.querySelectorAll('script')).toHaveLength(0);
+      expect(srcdoc.toLowerCase()).not.toContain('<script');
+      expect(srcdoc).not.toContain('alert("xss")');
+      expect(srcdoc).toContain('Chapter content');
     });
 
     it('strips missing @font-face rules after probe (Neutraface 403 scenario)', () => {
@@ -601,7 +600,7 @@ describe('useEpubRender — pure helpers', () => {
       expect(srcdoc).toContain('Chapter content');
     });
 
-    it('preserves chapter href and spine index in injected script (CHAPTER_HREF / CHAPTER_INDEX)', () => {
+    it('preserves chapter content and overrides without injecting runtime scripts into srcdoc', () => {
       const srcdoc = buildChapterSrcdoc(
         chapterData as any,
         RESOURCES,
@@ -609,9 +608,9 @@ describe('useEpubRender — pure helpers', () => {
         'OEBPS/Text/chapter1.xhtml',
         5,
       );
-      expect(srcdoc).toContain('CHAPTER_HREF');
-      expect(srcdoc).toContain('CHAPTER_INDEX');
-      expect(srcdoc).toContain('OEBPS/Text/chapter1.xhtml');
+      expect(srcdoc).toContain('id="nexo-reader-overrides"');
+      expect(srcdoc).toContain('id="nexo-highlight-styles"');
+      expect(srcdoc).not.toMatch(/<script\b/i);
     });
   });
 });

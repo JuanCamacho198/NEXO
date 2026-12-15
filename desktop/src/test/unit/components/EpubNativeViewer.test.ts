@@ -205,9 +205,9 @@ describe('EpubNativeViewer', () => {
     });
   });
 
-  // ─── Selection script injection ──────────────────────────
-  describe('Selection Script Injection (1.1)', () => {
-    it('injects selection detection script into srcdoc', async () => {
+  // ─── Chapter srcdoc CSP hygiene ──────────────────────────
+  describe('Chapter srcdoc CSP hygiene (1.1)', () => {
+    it('renders CSP-clean srcdoc with zero inline scripts and preserves book styles', async () => {
       render(EpubNativeViewer, {
         filePath: '/test/book.epub',
         bookId: 'test-book',
@@ -216,15 +216,11 @@ describe('EpubNativeViewer', () => {
 
       await screen.findByTitle('chapter');
 
-      // The iframe should have srcdoc with the selection script
       const iframe = document.querySelector('iframe');
       expect(iframe).toBeTruthy();
 
       const srcdoc = iframe?.getAttribute('srcdoc') || '';
-      expect(srcdoc).toContain('mouseup');
-      expect(srcdoc).toContain('window.parent.postMessage');
-      expect(srcdoc).toContain('epub-selection');
-      expect(srcdoc).toContain('epub-resize');
+      expect(srcdoc).not.toMatch(/<script\b/i);
       expect(srcdoc).toContain('nexo-reader-overrides');
       expect(srcdoc).toContain('OEBPS/css/book.css');
       expect(srcdoc).toContain('font-weight: 700');

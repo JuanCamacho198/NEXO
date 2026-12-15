@@ -136,26 +136,21 @@ describe('epubQuoteIframe lockstep (REQ-DRE-005)', () => {
     expect(quote.endsWith('\u2026')).toBe(true);
   });
 
-  it('useEpubRender injects the fragment and carries the chapter title into the payload', () => {
+  it('useEpubRender mounts the chapter runtime and carries the chapter title into the payload', () => {
     const renderSource = readFileSync(
       join(process.cwd(), 'src/lib/features/reader/viewer-epub/useEpubRender.svelte.ts'),
       'utf8',
     );
-    // The selection script was extracted to its own module (the viewer was far
-    // over the 300-line budget); the payload assertions follow it there. What
-    // stays here is that the viewer actually injects both scripts, and that the
-    // chapter title reaches the payload the selection script builds.
-    const selectionSource = readFileSync(
-      join(process.cwd(), 'src/lib/features/reader/viewer-epub/epubSelectionScript.ts'),
+    const runtimeSource = readFileSync(
+      join(process.cwd(), 'src/lib/features/reader/viewer-epub/epubChapterRuntime.ts'),
       'utf8',
     );
-    expect(renderSource).toContain('IFRAME_QUOTE_SCRIPT');
-    expect(renderSource).toContain('buildChapterSelectionScript');
-    expect(selectionSource).toContain('window.__epubQuote');
-    expect(selectionSource).toContain('__epubQuote.extract(range, document)');
-    expect(selectionSource).toContain('CHAPTER_TITLE');
-    expect(selectionSource).toContain('chapterTitle: CHAPTER_TITLE');
-    // The CFI bridge stays untouched: its lockstep twin is not imported here.
-    expect(renderSource).toContain('IFRAME_CFI_BRIDGE_SCRIPT');
+    expect(renderSource).toContain('mountEpubChapterRuntime');
+    expect(renderSource).toContain('chapterTitle:');
+    expect(runtimeSource).toContain('win.__epubQuote');
+    expect(runtimeSource).toContain('__epubQuote.extract(range, doc)');
+    expect(runtimeSource).toContain('CHAPTER_TITLE');
+    expect(runtimeSource).toContain('chapterTitle: CHAPTER_TITLE');
+    expect(runtimeSource).toContain('mountCfiBridgeOnWindow');
   });
 });

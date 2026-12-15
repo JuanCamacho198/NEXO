@@ -9,8 +9,9 @@
  * column count is read the way `derivePageCount` reads the live one.
  *
  * The frame:
- *  - is sandboxed WITHOUT scripts, so the bridge, selection and highlight
- *    scripts the srcdoc carries never run here;
+ *  - is sandboxed WITHOUT scripts (`allow-same-origin`) and receives HTML with
+ *    all `<script>` tags stripped, so Chromium/WebView2 never logs
+ *    `"Blocked script execution in 'about:srcdoc'"` during off-screen layout;
  *  - sits in the viewport at opacity 0 behind the app, not off-screen, because
  *    Chromium throttles the lifecycle of frames outside the viewport;
  *  - waits for web fonts and images before reading, because both change how
@@ -65,6 +66,18 @@ function imagesSettled(doc: Document): Promise<void> {
   ).then(() => undefined);
 }
 
+/**
+ * Strip any `<script>` tags defensively before feeding HTML into the
+ * `sandbox="allow-same-origin"` measurement iframe, so the browser never logs
+ * `"Blocked script execution in 'about:srcdoc'"`.
+ */
+export function stripScriptsForMeasure(html: string): string {
+  return html
+    .replace(/<script\b[^>]*\/>/gi, '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<script\b[^>]*>/gi, '');
+}
+
 export function createPageMeasurer(): PageMeasurer {
   let frame: HTMLIFrameElement | null = null;
   let queue: Promise<unknown> = Promise.resolve();
@@ -91,8 +104,13 @@ export function createPageMeasurer(): PageMeasurer {
     el.style.width = `${Math.round(box.width)}px`;
     el.style.height = `${Math.round(box.height)}px`;
     // The reader's own frame is found by this id (the e2e harness looks for
-    // it); a copy here must never be mistaken for it.
-    const html = srcdoc.replace(/id=(["'])nexo-reader-overrides\1/, 'id="nexo-measure-overrides"');
+    // it); a copy here must never be mistaken for it. Strip any <script> tags
+    // defensively so `sandbox="allow-same-origin"` never logs script-blocked
+    // errors.
+    const html = stripScriptsForMeasure(srcdoc).replace(
+      /id=(["'])nexo-reader-overrides\1/,
+      'id="nexo-measure-overrides"',
+    );
     // Only OUR document counts as loaded: emptying the frame between measures
     // fires a load of its own that a measure queued behind must not take.
     const loaded = new Promise<boolean>((resolve) => {
