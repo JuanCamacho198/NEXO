@@ -428,7 +428,7 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #faf8f5; color: #333; }
         a { color: #3366cc; }
         h1, h2, h3, h4, h5, h6 { color: #1a1a1a !important; }
-        blockquote { color: #5a544a !important; border-left: 2px solid color-mix(in srgb, #333 22%, transparent) !important; background-color: transparent !important; }
+        blockquote { color: #5a544a !important; background-color: transparent !important; border: none !important; }
         code { color: #7a3b2e !important; background: #efe9dd !important; }
         pre { color: #333 !important; background: #f3efe8 !important; border: 1px solid #e2dacb !important; }
         hr { border-color: #d8d0c4 !important; }
@@ -440,7 +440,7 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #f5eedd; color: #5b4636; }
         a { color: #8b6914; }
         h1, h2, h3, h4, h5, h6 { color: #3f2f22 !important; }
-        blockquote { color: #6b563d !important; border-left: 2px solid color-mix(in srgb, #5b4636 22%, transparent) !important; background-color: transparent !important; }
+        blockquote { color: #6b563d !important; background-color: transparent !important; border: none !important; }
         code { color: #6b3b1f !important; background: #e9dcc0 !important; }
         pre { color: #5b4636 !important; background: #efe3cb !important; border: 1px solid #d6c49a !important; }
         hr { border-color: #d6c49a !important; }
@@ -452,7 +452,7 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #0f1320; color: #c8ccd8; }
         a { color: #7bb8ff; }
         h1, h2, h3, h4, h5, h6 { color: #eef1f8 !important; }
-        blockquote { color: #9aa3bd !important; border-left: 2px solid color-mix(in srgb, #c8ccd8 22%, transparent) !important; background-color: transparent !important; }
+        blockquote { color: #9aa3bd !important; background-color: transparent !important; border: none !important; }
         code { color: #ffb86b !important; background: #1a2238 !important; }
         pre { color: #c8ccd8 !important; background: #151b2e !important; border: 1px solid #2c3a55 !important; }
         hr { border-color: #2c3a55 !important; }
@@ -464,7 +464,7 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #000000; color: #b8bcc8; }
         a { color: #7bb8ff; }
         h1, h2, h3, h4, h5, h6 { color: #e8ebf4 !important; }
-        blockquote { color: #8f97ad !important; border-left: 2px solid color-mix(in srgb, #b8bcc8 22%, transparent) !important; background-color: transparent !important; }
+        blockquote { color: #8f97ad !important; background-color: transparent !important; border: none !important; }
         code { color: #ffb86b !important; background: #0d0f14 !important; }
         pre { color: #b8bcc8 !important; background: #0a0c10 !important; border: 1px solid #22262f !important; }
         hr { border-color: #22262f !important; }
@@ -606,6 +606,18 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         margin-top: 0 !important;
         margin-bottom: ${opts.paragraphSpacing}em !important;
       }
+      /* Collapse Calibre empty/NBSP spacer paragraphs without removing DOM
+         nodes (preserves CFI stability): one intentional blank line stays a
+         crisp 0.65em pause; consecutive stacked spacers collapse to one. */
+      body p[data-nexo-spacer="true"] {
+        margin: 0 !important;
+        padding: 0 !important;
+        height: 0.65em !important;
+        line-height: 0.65 !important;
+      }
+      body p[data-nexo-spacer="true"] + p[data-nexo-spacer="true"] {
+        display: none !important;
+      }
       /* U6: spacing XOR indent. Book stylesheets that indent would double
         up with our paragraph spacing, so indent loses when spacing is on. */
       ${opts.paragraphSpacing > 0 ? 'body p, body div { text-indent: 0 !important; }' : ''}
@@ -622,40 +634,28 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
       body h1, body h2, body h3, body h4, body h5, body h6 {
         background-color: transparent !important;
       }
-      /* Editorial blockquote spacing & reset: clean typographic left accent,
-         compact padding, consecutive blockquote collapse for multi-line
-         epigraphs/poems, and reset inner paragraph spacing. */
+      /* Kindle / Apple Books / Kobo style blockquote: clean indentation,
+         no forced left border or gray box (Calibre uses nested blockquotes
+         purely for indentation, including headings and poems). */
       body blockquote {
-        margin: 0.65em 0 !important;
-        padding: 0.1em 0 0.1em 1em !important;
-        border-top: none !important;
-        border-right: none !important;
-        border-bottom: none !important;
+        margin: 0.35em 0 0.35em 1.25em !important;
+        padding: 0 !important;
+        border: none !important;
         border-radius: 0 !important;
-        box-sizing: border-box !important;
-      }
-      body blockquote + blockquote {
-        margin-top: -0.45em !important;
-        padding-top: 0.35em !important;
+        background-color: transparent !important;
       }
       body blockquote blockquote {
-        margin: 0.45em 0 !important;
-        padding: 0.1em 0 0.1em 0.9em !important;
-        border-left: none !important;
+        margin: 0 0 0 0.75em !important;
+        padding: 0 !important;
+        border: none !important;
         background-color: transparent !important;
-        border-radius: 0 !important;
       }
       body blockquote p {
-        margin-top: 0.25em !important;
+        margin-top: 0 !important;
         margin-bottom: 0.25em !important;
         text-indent: 0 !important;
       }
-      body blockquote p:first-child,
-      body blockquote > :first-child {
-        margin-top: 0 !important;
-      }
-      body blockquote p:last-child,
-      body blockquote > :last-child {
+      body blockquote p:last-child {
         margin-bottom: 0 !important;
       }
       body pre {

@@ -612,5 +612,31 @@ describe('useEpubRender — pure helpers', () => {
       expect(srcdoc).toContain('id="nexo-highlight-styles"');
       expect(srcdoc).not.toMatch(/<script\b/i);
     });
+
+    it('tags empty/NBSP spacer paragraphs with data-nexo-spacer without removing DOM nodes or tagging media paragraphs', () => {
+      const htmlWithSpacers = `<!DOCTYPE html><html><head></head><body>
+        <p id="p0">Opening paragraph</p>
+        <p id="p1" class="calibre2">&nbsp;</p>
+        <p id="p2" class="calibre2">   </p>
+        <p id="p3"><img src="images/plate.jpg" alt="plate" /></p>
+        <p id="p4">Closing paragraph</p>
+      </body></html>`;
+      const srcdoc = buildChapterSrcdoc(
+        { ...chapterData, html: htmlWithSpacers } as any,
+        RESOURCES,
+        ['OEBPS/Text/chapter1.xhtml'],
+        'OEBPS/Text/chapter1.xhtml',
+        0,
+      );
+      const doc = new DOMParser().parseFromString(srcdoc, 'text/html');
+      const paragraphs = Array.from(doc.body.querySelectorAll('p'));
+      // All 5 <p> nodes remain in the DOM at identical indices (CFI stability)
+      expect(paragraphs.map((p) => p.id)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4']);
+      expect(paragraphs[0].getAttribute('data-nexo-spacer')).toBeNull();
+      expect(paragraphs[1].getAttribute('data-nexo-spacer')).toBe('true');
+      expect(paragraphs[2].getAttribute('data-nexo-spacer')).toBe('true');
+      expect(paragraphs[3].getAttribute('data-nexo-spacer')).toBeNull();
+      expect(paragraphs[4].getAttribute('data-nexo-spacer')).toBeNull();
+    });
   });
 });

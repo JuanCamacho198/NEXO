@@ -278,6 +278,16 @@ export function buildChapterSrcdoc(
   // written once, before the srcdoc is handed to the frame.
   const imageOnly = isImageOnlyDocument(doc);
   markChapterImages(doc);
+  // Tag empty/whitespace-only Calibre spacer paragraphs without removing DOM
+  // nodes so every CFI index stays byte-identical.
+  if (doc.body) {
+    for (const p of doc.body.querySelectorAll('p')) {
+      if (p.querySelector('img, svg, video, audio, object, iframe, hr, table, canvas')) continue;
+      if (/^[\s\u00A0]*$/.test(p.textContent ?? '')) {
+        p.setAttribute('data-nexo-spacer', 'true');
+      }
+    }
+  }
   // Reader overrides — use provided opts or fall back to defaults (for golden tests)
   const cssOpts = readerCssOpts ?? {
     fontSize: 100,
