@@ -568,6 +568,20 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrentTransfers.error.clientUnavailable':
     'No se pudo contactar tu cliente de torrents. Verifica que esté activo y que el endpoint sea correcto.',
   'addons.torrentTransfers.error.generic': 'La transferencia por torrent falló.',
+  'addons.torrentTransfers.import.pending': 'Esperando para importar a la biblioteca',
+  'addons.torrentTransfers.import.imported': 'Importado a la biblioteca',
+  'addons.torrentTransfers.import.notFound':
+    'No se encontró el archivo finalizado en la carpeta de descargas del torrent.',
+  'addons.torrentTransfers.import.unreadable': 'No se pudo leer el archivo finalizado.',
+  'addons.torrentTransfers.import.tooLarge':
+    'El archivo finalizado es demasiado grande para importarlo.',
+  'addons.torrentTransfers.import.unsafePath': 'La ruta del archivo finalizado no es segura.',
+  'addons.torrentTransfers.import.unsupportedFormat':
+    'El archivo finalizado no es EPUB, PDF ni CBZ.',
+  'addons.torrentTransfers.import.failed':
+    'No se pudo importar el archivo finalizado a la biblioteca.',
+  'addons.torrentTransfers.import.notReady': 'El torrent aún no ha terminado de descargarse.',
+  'addons.torrentTransfers.import.retry': 'Reintentar importación',
   'addons.readSheet.empty.title': 'Sin acceso de lectura',
   'addons.readSheet.empty.body': 'Este complemento no ofrece opciones de lectura para este título.',
   'settings.torrent.title': 'Soporte de torrents (uTorrent)',

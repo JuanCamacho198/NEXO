@@ -42,6 +42,27 @@
       transfer.status === 'done'
     );
   }
+  function showImportState(transfer: TorrentTransfer): boolean {
+    return (
+      transfer.importStatus !== undefined &&
+      (transfer.status === 'done' || transfer.status === 'seeding')
+    );
+  }
+  function importMessageKey(transfer: TorrentTransfer): MessageKey {
+    switch (transfer.importStatus) {
+      case 'imported':
+        return 'addons.torrentTransfers.import.imported';
+      case 'not_found':
+        return 'addons.torrentTransfers.import.notFound';
+      case 'error':
+        return errorKey(transfer.importErrorCode ?? '');
+      default:
+        return 'addons.torrentTransfers.import.pending';
+    }
+  }
+  function canRetryImport(transfer: TorrentTransfer): boolean {
+    return transfer.importStatus === 'not_found' || transfer.importStatus === 'error';
+  }
 </script>
 
 {#if store.transfers.length > 0 || store.lastErrorCode !== null}
@@ -76,6 +97,22 @@
             <p role="status" class="m-0 text-xs text-(--color-text-muted)">
               {t(errorKey(transfer.errorCode ?? null))}
             </p>
+          {/if}
+          {#if showImportState(transfer)}
+            <div class="flex items-center gap-2">
+              <p role="status" class="m-0 text-xs text-(--color-text-muted)">
+                {t(importMessageKey(transfer))}
+              </p>
+              {#if canRetryImport(transfer)}
+                <button
+                  type="button"
+                  class="text-sm"
+                  onclick={() => void store.retryImport(transfer.infoHash)}
+                >
+                  {t('addons.torrentTransfers.import.retry')}
+                </button>
+              {/if}
+            </div>
           {/if}
           <div class="flex gap-2">
             {#if transfer.status === 'paused'}

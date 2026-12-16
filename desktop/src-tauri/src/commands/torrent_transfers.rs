@@ -22,6 +22,10 @@
 //! `code`; [`TorrentError`] maps onto stable client error codes that a later
 //! health surface can refine.
 use crate::commands::addon_consent::has_addon_torrent_consent;
+use crate::commands::torrent_import::{
+    attempt_transfer_imports, load_torrent_download_dir, transfer_is_complete_for_import,
+    TorrentImportStatus,
+};
 use crate::commands::torrent_settings::{
     build_utorrent_client, credential_store_for, load_torrent_settings,
 };
@@ -120,7 +124,7 @@ pub struct TorrentTransferError {
     pub recoverable: bool,
 }
 impl TorrentTransferError {
-    fn new(code: &str, message: impl Into<String>, recoverable: bool) -> Self {
+    pub(crate) fn new(code: &str, message: impl Into<String>, recoverable: bool) -> Self {
         Self { code: code.to_string(), message: message.into(), recoverable }
     }
     fn invalid_input(message: impl Into<String>) -> Self {
@@ -133,7 +137,7 @@ impl TorrentTransferError {
             false,
         )
     }
-    fn store_error(message: impl Into<String>) -> Self {
+    pub(crate) fn store_error(message: impl Into<String>) -> Self {
         Self::new("TORRENT_STORE_ERROR", message, true)
     }
     fn store_not_ready() -> Self {
@@ -236,6 +240,12 @@ pub struct TorrentTransferDto {
     pub upload_speed_bps: u64,
     pub eta_seconds: u64,
     pub error_code: Option<String>,
+    pub import_status: TorrentImportStatus,
+    pub import_error_code: Option<String>,
+    pub import_book_id: Option<String>,
+    pub import_file_name: Option<String>,
+    pub import_attempted_at: Option<i64>,
+    pub imported_at: Option<i64>,
     pub added_at: i64,
     pub updated_at: i64,
 }
@@ -280,6 +290,12 @@ pub struct TorrentTransferRow {
     pub upload_speed_bps: u64,
     pub eta_seconds: u64,
     pub updated_at: i64,
+    pub import_status: TorrentImportStatus,
+    pub import_error_code: Option<String>,
+    pub import_book_id: Option<String>,
+    pub import_file_name: Option<String>,
+    pub import_attempted_at: Option<i64>,
+    pub imported_at: Option<i64>,
 }
 fn utf16_len(value: &str) -> usize {
     value.encode_utf16().count()
@@ -609,6 +625,9 @@ fn row_from_db(row: &rusqlite::Row<'_>) -> rusqlite::Result<TorrentTransferRow> 
     }
     let sources_json: String = row.get(8)?;
     let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
+    let import_status_text: String = row.get(19)?;
+    let import_status = TorrentImportStatus::from_db_str(&import_status_text)
+        .unwrap_or(TorrentImportStatus::Pending);
     Ok(TorrentTransferRow {
         info_hash: row.get(0)?,
         addon_id: row.get(1)?,
@@ -629,6 +648,12 @@ fn row_from_db(row: &rusqlite::Row<'_>) -> rusqlite::Result<TorrentTransferRow> 
         upload_speed_bps: row.get(16)?,
         eta_seconds: row.get(17)?,
         updated_at: row.get(18)?,
+        import_status,
+        import_error_code: row.get(20)?,
+        import_book_id: row.get(21)?,
+        import_file_name: row.get(22)?,
+        import_attempted_at: row.get(23)?,
+        imported_at: row.get(24)?,
     })
 }
 pub fn load_transfer_rows(conn: &Connection) -> rusqlite::Result<Vec<TorrentTransferRow>> {
@@ -636,7 +661,8 @@ pub fn load_transfer_rows(conn: &Connection) -> rusqlite::Result<Vec<TorrentTran
         "SELECT info_hash, addon_id, book_id, name, title, format_hint, file_idx,
                 file_must_include, sources_json, added_at, last_status, error_code,
                 progress_percent, downloaded_bytes, total_bytes, download_speed_bps,
-                upload_speed_bps, eta_seconds, updated_at
+                upload_speed_bps, eta_seconds, updated_at, import_status, import_error_code,
+                import_book_id, import_file_name, import_attempted_at, imported_at
          FROM torrent_transfers
          ORDER BY added_at ASC, info_hash ASC",
     )?;
@@ -651,7 +677,8 @@ pub fn load_transfer_row(
         "SELECT info_hash, addon_id, book_id, name, title, format_hint, file_idx,
                 file_must_include, sources_json, added_at, last_status, error_code,
                 progress_percent, downloaded_bytes, total_bytes, download_speed_bps,
-                upload_speed_bps, eta_seconds, updated_at
+                upload_speed_bps, eta_seconds, updated_at, import_status, import_error_code,
+                import_book_id, import_file_name, import_attempted_at, imported_at
          FROM torrent_transfers WHERE info_hash = ?1",
         params![info_hash],
         row_from_db,
@@ -761,6 +788,12 @@ fn row_to_dto(row: TorrentTransferRow) -> TorrentTransferDto {
         upload_speed_bps: row.upload_speed_bps,
         eta_seconds: row.eta_seconds,
         error_code: row.error_code,
+        import_status: row.import_status,
+        import_error_code: row.import_error_code,
+        import_book_id: row.import_book_id,
+        import_file_name: row.import_file_name,
+        import_attempted_at: row.import_attempted_at,
+        imported_at: row.imported_at,
         added_at: row.added_at,
         updated_at: row.updated_at,
     }
@@ -816,15 +849,24 @@ pub fn reconcile_rows_with_torrents(
         apply_torrent_snapshot(row, matched, now);
     }
 }
-/// Fetch the client list and reconcile the registry snapshot.
-pub async fn fetch_and_reconcile(
+/// Fetch the client list and reconcile the registry snapshot, keeping the
+/// client list so the import handoff can read each matched torrent's save path.
+pub async fn fetch_and_reconcile_with_list(
     client: &dyn TorrentClient,
     mut rows: Vec<TorrentTransferRow>,
     now: i64,
-) -> Result<Vec<TorrentTransferRow>, TorrentTransferError> {
+) -> Result<(Vec<TorrentTransferRow>, Vec<Torrent>), TorrentTransferError> {
     let torrents = client.list_torrents().await.map_err(TorrentTransferError::from)?;
     reconcile_rows_with_torrents(&mut rows, &torrents, now);
-    Ok(rows)
+    Ok((rows, torrents))
+}
+/// Fetch the client list and reconcile the registry snapshot.
+pub async fn fetch_and_reconcile(
+    client: &dyn TorrentClient,
+    rows: Vec<TorrentTransferRow>,
+    now: i64,
+) -> Result<Vec<TorrentTransferRow>, TorrentTransferError> {
+    Ok(fetch_and_reconcile_with_list(client, rows, now).await?.0)
 }
 #[derive(Debug)]
 enum PauseDecision {
@@ -932,7 +974,14 @@ pub fn finished_transfers_for_import(conn: &Connection) -> AppResult<Vec<Torrent
         .map(row_to_dto)
         .collect())
 }
-fn snapshot_from_state(state: &AppState) -> Result<Vec<TorrentTransferDto>, TorrentTransferError> {
+pub(crate) fn import_pending_for_row(row: &TorrentTransferRow) -> bool {
+    transfer_is_complete_for_import(row.last_status)
+        && row.import_status == TorrentImportStatus::Pending
+        && counts_as_registry_row(row)
+}
+pub(crate) fn snapshot_from_state(
+    state: &AppState,
+) -> Result<Vec<TorrentTransferDto>, TorrentTransferError> {
     let repo = state
         .repository
         .lock()
@@ -941,7 +990,7 @@ fn snapshot_from_state(state: &AppState) -> Result<Vec<TorrentTransferDto>, Torr
         .map_err(|error| TorrentTransferError::store_error(error.to_string()))?;
     Ok(rows_to_dtos(rows))
 }
-fn emit_snapshot(app: &AppHandle, transfers: &[TorrentTransferDto]) {
+pub(crate) fn emit_snapshot(app: &AppHandle, transfers: &[TorrentTransferDto]) {
     let _ = app.emit(TORRENT_TRANSFER_EVENT, transfers);
 }
 fn publish_snapshot(app: &AppHandle) {
@@ -964,7 +1013,7 @@ fn poller_should_continue(app: &AppHandle) -> bool {
     let Ok(rows) = load_transfer_rows(repo.connection()) else {
         return false;
     };
-    rows.iter().any(|row| row.last_status.is_poll_active())
+    rows.iter().any(|row| row.last_status.is_poll_active() || import_pending_for_row(row))
 }
 /// Ensure the bounded background poller is running (idempotent: one loop).
 pub fn ensure_torrent_poller(app: &AppHandle) {
@@ -1062,9 +1111,9 @@ async fn poll_once_inner(
             .map_err(|error| TorrentTransferError::store_error(error.to_string()))?;
         let has_targets = rows.iter().any(|row| {
             if reconcile_paused {
-                !row.last_status.is_terminal()
+                !row.last_status.is_terminal() || import_pending_for_row(row)
             } else {
-                row.last_status.is_poll_active()
+                row.last_status.is_poll_active() || import_pending_for_row(row)
             }
         });
         if !settings.enabled || !settings.consent_acknowledged || !has_targets {
@@ -1081,8 +1130,8 @@ async fn poll_once_inner(
         build_utorrent_client(&repo, &store).map_err(TorrentTransferError::from)?
     };
     let now = Utc::now().timestamp();
-    let updated = fetch_and_reconcile(&client, rows, now).await?;
-    let dtos = {
+    let (updated, torrents) = fetch_and_reconcile_with_list(&client, rows, now).await?;
+    let (dtos, pending_imports, download_dir) = {
         let repo = state
             .repository
             .lock()
@@ -1094,7 +1143,39 @@ async fn poll_once_inner(
         }
         let rows = load_transfer_rows(conn)
             .map_err(|error| TorrentTransferError::store_error(error.to_string()))?;
-        rows_to_dtos(rows)
+        let pending_imports: Vec<TorrentTransferRow> =
+            rows.iter().filter(|row| import_pending_for_row(row)).cloned().collect();
+        let download_dir = load_torrent_download_dir(&repo);
+        (rows_to_dtos(rows), pending_imports, download_dir)
+    };
+    if pending_imports.is_empty() {
+        emit_snapshot(app, &dtos);
+        return Ok(dtos);
+    }
+    let books_dir = crate::layout::resolved_books_dir(&state.app_data_dir);
+    if let Err(error) = attempt_transfer_imports(
+        state.repository.as_ref(),
+        &books_dir,
+        Some(app),
+        &client,
+        &pending_imports,
+        &torrents,
+        download_dir.as_deref(),
+        Utc::now().timestamp(),
+    )
+    .await
+    {
+        eprintln!("[nexo] torrent transfer import pass failed: {}", error.code);
+    }
+    let dtos = {
+        let repo = state
+            .repository
+            .lock()
+            .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
+        rows_to_dtos(
+            load_transfer_rows(repo.connection())
+                .map_err(|error| TorrentTransferError::store_error(error.to_string()))?,
+        )
     };
     emit_snapshot(app, &dtos);
     Ok(dtos)

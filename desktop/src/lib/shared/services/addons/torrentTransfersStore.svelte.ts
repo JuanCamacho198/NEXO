@@ -15,6 +15,13 @@ export const TORRENT_TRANSFER_EVENT = 'torrent-transfer://update';
 export const TORRENT_TRANSFER_POLL_MS = 4000;
 export type TorrentTransferStatus =
   'queued' | 'downloading' | 'seeding' | 'error' | 'paused' | 'checking' | 'done';
+export type TorrentImportStatus = 'pending' | 'imported' | 'not_found' | 'error';
+const IMPORT_STATUSES: readonly TorrentImportStatus[] = [
+  'pending',
+  'imported',
+  'not_found',
+  'error',
+];
 const STATUSES: readonly TorrentTransferStatus[] = [
   'queued',
   'downloading',
@@ -42,6 +49,10 @@ export interface TorrentTransfer {
   uploadSpeedBps: number;
   etaSeconds: number;
   errorCode?: string;
+  importStatus?: TorrentImportStatus;
+  importErrorCode?: string;
+  importBookId?: string;
+  importFileName?: string;
   addedAt: number;
   updatedAt: number;
 }
@@ -82,6 +93,11 @@ function parseStatus(raw: unknown): TorrentTransferStatus {
   return typeof raw === 'string' && (STATUSES as readonly string[]).includes(raw)
     ? (raw as TorrentTransferStatus)
     : 'error';
+}
+function parseImportStatus(raw: unknown): TorrentImportStatus | undefined {
+  return typeof raw === 'string' && (IMPORT_STATUSES as readonly string[]).includes(raw)
+    ? (raw as TorrentImportStatus)
+    : undefined;
 }
 function numberOr(value: unknown, fallback = 0): number {
   const numeric = typeof value === 'number' ? value : Number(value);
@@ -129,6 +145,14 @@ function normalizeTransfer(raw: unknown): TorrentTransfer | null {
   if (fileMustInclude !== undefined) transfer.fileMustInclude = fileMustInclude;
   const errorCode = optionalString(record.errorCode);
   if (errorCode !== undefined) transfer.errorCode = errorCode;
+  const importStatus = parseImportStatus(record.importStatus);
+  if (importStatus !== undefined) transfer.importStatus = importStatus;
+  const importErrorCode = optionalString(record.importErrorCode);
+  if (importErrorCode !== undefined) transfer.importErrorCode = importErrorCode;
+  const importBookId = optionalString(record.importBookId);
+  if (importBookId !== undefined) transfer.importBookId = importBookId;
+  const importFileName = optionalString(record.importFileName);
+  if (importFileName !== undefined) transfer.importFileName = importFileName;
   return transfer;
 }
 export function normalizeTorrentTransferList(raw: unknown): TorrentTransfer[] {
@@ -180,9 +204,26 @@ export function torrentTransferErrorMessageKey(code: string): MessageKey {
       return 'addons.torrentTransfers.error.notInClient';
     case 'TORRENT_TRANSFER_CLIENT_ERROR':
       return 'addons.torrentTransfers.error.clientReported';
+    case 'TORRENT_IMPORT_FILE_NOT_FOUND':
+      return 'addons.torrentTransfers.import.notFound';
+    case 'TORRENT_IMPORT_UNREADABLE':
+      return 'addons.torrentTransfers.import.unreadable';
+    case 'TORRENT_IMPORT_TOO_LARGE':
+      return 'addons.torrentTransfers.import.tooLarge';
+    case 'TORRENT_IMPORT_UNSAFE_PATH':
+      return 'addons.torrentTransfers.import.unsafePath';
+    case 'TORRENT_IMPORT_UNSUPPORTED_FORMAT':
+      return 'addons.torrentTransfers.import.unsupportedFormat';
+    case 'TORRENT_IMPORT_PIPELINE_FAILED':
+      return 'addons.torrentTransfers.import.failed';
+    case 'TORRENT_IMPORT_NOT_READY':
+      return 'addons.torrentTransfers.import.notReady';
     default:
       if (code.startsWith('TORRENT_CLIENT_') || code.startsWith('TORRENT_STORE_')) {
         return 'addons.torrentTransfers.error.clientUnavailable';
+      }
+      if (code.startsWith('TORRENT_IMPORT_')) {
+        return 'addons.torrentTransfers.import.failed';
       }
       return 'addons.torrentTransfers.error.generic';
   }
@@ -315,6 +356,9 @@ export class TorrentTransfersStore {
   }
   async cancel(infoHash: string): Promise<boolean> {
     return this.runTransferAction('cancelTorrentTransfer', infoHash);
+  }
+  async retryImport(infoHash: string): Promise<boolean> {
+    return this.runTransferAction('importFinishedTorrentTransfer', infoHash);
   }
   private async runTransferAction(command: string, infoHash: string): Promise<boolean> {
     this.lastErrorCode = null;

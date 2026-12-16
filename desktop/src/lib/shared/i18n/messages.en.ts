@@ -561,6 +561,19 @@ export const messagesEn = {
   'addons.torrentTransfers.error.clientUnavailable':
     'Could not reach your torrent client. Check that it is running and the endpoint settings are correct.',
   'addons.torrentTransfers.error.generic': 'The torrent transfer failed.',
+  'addons.torrentTransfers.import.pending': 'Waiting to import into the library',
+  'addons.torrentTransfers.import.imported': 'Imported into the library',
+  'addons.torrentTransfers.import.notFound':
+    'Finished file not found in the torrent download folder.',
+  'addons.torrentTransfers.import.unreadable': 'Could not read the finished file.',
+  'addons.torrentTransfers.import.tooLarge': 'The finished file is too large to import.',
+  'addons.torrentTransfers.import.unsafePath': 'The finished file path is not safe.',
+  'addons.torrentTransfers.import.unsupportedFormat':
+    'The finished file is not an EPUB, PDF, or CBZ.',
+  'addons.torrentTransfers.import.failed':
+    'The finished file could not be imported into the library.',
+  'addons.torrentTransfers.import.notReady': 'The torrent has not finished downloading yet.',
+  'addons.torrentTransfers.import.retry': 'Retry import',
   'settings.torrent.title': 'Torrent support (uTorrent)',
   'settings.torrent.description':
     'Deliver torrent options from addons to a local uTorrent WebUI you control. Off by default.',

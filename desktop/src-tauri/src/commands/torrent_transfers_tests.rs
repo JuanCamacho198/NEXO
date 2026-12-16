@@ -26,6 +26,7 @@ fn test_connection() -> Connection {
     conn.execute_batch(include_str!("../../migrations/0004_desktop_feature_parity.sql")).unwrap();
     conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
     conn.execute_batch(include_str!("../../migrations/0023_torrent_transfers.sql")).unwrap();
+    conn.execute_batch(include_str!("../../migrations/0024_torrent_import.sql")).unwrap();
     conn
 }
 fn test_repo() -> LibraryRepository {
@@ -398,6 +399,7 @@ fn reconcile_matches_registry_by_hash_across_restart_and_ignores_user_torrents()
             .unwrap();
         conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0023_torrent_transfers.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0024_torrent_import.sql")).unwrap();
         let repo = LibraryRepository::new(conn);
         enable_all(&repo, ADDON_A);
         let request = sample_request(ADDON_A, HASH);
@@ -466,6 +468,12 @@ fn progress_mapping_covers_every_status_and_keeps_terminal_rows() {
         upload_speed_bps: 0,
         eta_seconds: 0,
         updated_at: 1,
+        import_status: TorrentImportStatus::Pending,
+        import_error_code: None,
+        import_book_id: None,
+        import_file_name: None,
+        import_attempted_at: None,
+        imported_at: None,
     };
     let cases = [
         (TorrentStatus::Queued, 64, 0, TorrentTransferStatus::Queued),

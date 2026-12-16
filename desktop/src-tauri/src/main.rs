@@ -388,7 +388,8 @@ fn main() {
             commands::resumeTorrentTransfer,
             commands::cancelTorrentTransfer,
             commands::stopAddonTorrentTransfers,
-            commands::stopAllTorrentTransfers
+            commands::stopAllTorrentTransfers,
+            commands::importFinishedTorrentTransfer
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
