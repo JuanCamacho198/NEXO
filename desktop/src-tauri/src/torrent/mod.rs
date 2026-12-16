@@ -20,4 +20,6 @@ pub use model::{
     TorrentStatus,
 };
 pub use port::{normalize_file_selection, TorrentClient, TorrentClientSettings, TorrentFuture};
-pub use utorrent::{UTorrentClient, DEFAULT_UTORRENT_ENDPOINT, MAX_RESPONSE_BYTES};
+pub use utorrent::{
+    validate_endpoint, UTorrentClient, DEFAULT_UTORRENT_ENDPOINT, MAX_RESPONSE_BYTES,
+};

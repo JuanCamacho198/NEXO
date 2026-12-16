@@ -535,6 +535,77 @@ export const messagesEn = {
     'Only public-domain works can be downloaded in the app; everything else opens externally.',
   'addons.readSheet.empty.title': 'No reading access',
   'addons.readSheet.empty.body': 'This addon has no readable options for this title.',
+  'settings.torrent.title': 'Torrent support (uTorrent)',
+  'settings.torrent.description':
+    'Deliver torrent options from addons to a local uTorrent WebUI you control. Off by default.',
+  'settings.torrent.warning':
+    'Legal responsibility: only download content you have the legal right to download. When torrent support is on and you allow torrents for an addon, NEXO sends your local torrent client only the validated info hash (or rebuilt magnet link), trackers, and file-selection metadata — never your library or your files.',
+  'settings.torrent.master.label': 'Enable torrent support',
+  'settings.torrent.master.description':
+    'Allows NEXO to offer torrent downloads through your local torrent client when an addon also has per-addon torrent consent. Turning this off hides all torrent options and pauses or stops torrents NEXO started.',
+  'settings.torrent.consentAck.label':
+    'I understand I am responsible for downloading only content I have the legal right to download',
+  'settings.torrent.consentAck.description': 'Required before torrent support can be turned on.',
+  'settings.torrent.ackRequired':
+    'Confirm the legal responsibility acknowledgement before enabling torrent support.',
+  'settings.torrent.endpoint.title': 'uTorrent endpoint',
+  'settings.torrent.endpoint.description':
+    'Classic uTorrent WebUI address on this computer (default http://127.0.0.1:8080/gui/). Public addresses are always blocked.',
+  'settings.torrent.endpoint.host': 'Host',
+  'settings.torrent.endpoint.hostPlaceholder': '127.0.0.1',
+  'settings.torrent.endpoint.port': 'Port',
+  'settings.torrent.endpoint.basePath': 'Base path',
+  'settings.torrent.endpoint.basePathPlaceholder': '/gui/',
+  'settings.torrent.endpoint.current': 'Endpoint: {{endpoint}}',
+  'settings.torrent.endpoint.errors.hostRequired': 'Host is required.',
+  'settings.torrent.endpoint.errors.hostInvalid':
+    'Host must be a loopback IP, localhost, or a bracketed IPv6 literal — no scheme, path, or credentials.',
+  'settings.torrent.endpoint.errors.portInvalid':
+    'Port must be a whole number between 1 and 65535.',
+  'settings.torrent.endpoint.errors.basePathInvalid':
+    'Base path must be a path such as /gui/ without query strings, fragments, whitespace, or parent segments.',
+  'settings.torrent.save': 'Save settings',
+  'settings.torrent.saveFailed': 'Could not save torrent settings',
+  'settings.torrent.allowLan.label': 'Allow uTorrent on a LAN host',
+  'settings.torrent.allowLan.description':
+    'Off by default. Only turn this on if uTorrent runs on another device in your private local network. Public and cloud metadata addresses stay blocked.',
+  'settings.torrent.allowLan.warning':
+    'LAN access is a separate opt-in for the torrent client only; it never relaxes the addon network guard.',
+  'settings.torrent.allowLan.saveFailed': 'Could not save the LAN opt-in',
+  'settings.torrent.credentials.title': 'uTorrent credentials',
+  'settings.torrent.credentials.description':
+    'Stored encrypted with the operating system credential protection (DPAPI) and never shown again. The username is required; the password may be left blank if your uTorrent user has no password.',
+  'settings.torrent.credentials.username': 'Username',
+  'settings.torrent.credentials.password': 'Password',
+  'settings.torrent.credentials.passwordPlaceholder': 'Leave blank if no password (write-only)',
+  'settings.torrent.credentials.save': 'Save credentials',
+  'settings.torrent.credentials.clear': 'Clear credentials',
+  'settings.torrent.credentials.statusNone': 'No credentials stored.',
+  'settings.torrent.credentials.statusUsernameOnly': 'Username stored; no password stored.',
+  'settings.torrent.credentials.statusStored': 'Credentials stored securely.',
+  'settings.torrent.credentials.usernameRequired': 'Enter a username before saving credentials.',
+  'settings.torrent.credentials.saveFailed': 'Could not save credentials',
+  'settings.torrent.credentials.clearFailed': 'Could not clear credentials',
+  'settings.torrent.test.button': 'Test connection',
+  'settings.torrent.test.testing': 'Testing…',
+  'settings.torrent.test.ok': 'Connected to uTorrent successfully.',
+  'settings.torrent.test.endpointRejected':
+    'The endpoint was rejected by the local-address guard or is not a valid loopback/LAN address.',
+  'settings.torrent.test.authFailed': 'Authentication failed. Check the username and password.',
+  'settings.torrent.test.unreachable': 'The uTorrent client is unreachable.',
+  'settings.torrent.test.connectionRefused':
+    'Connection refused. Is uTorrent running and is the WebUI enabled on this port?',
+  'settings.torrent.test.timeout': 'The connection timed out.',
+  'settings.torrent.test.wrongPort':
+    'The endpoint responded, but it does not look like the uTorrent WebUI.',
+  'settings.torrent.test.badToken': 'uTorrent rejected the session token negotiation.',
+  'settings.torrent.test.unexpectedStatus': 'uTorrent returned an unexpected HTTP status.',
+  'settings.torrent.test.failed': 'Connection test failed.',
+  'settings.torrent.test.missingCredentials':
+    'Save a username (and password if set) before testing the connection.',
+  'settings.torrent.test.credentialStoreError':
+    'The credential store is unavailable, so stored credentials could not be read.',
+  'settings.torrent.test.invalidConfig': 'The torrent client configuration is invalid.',
   'settings.data.exportHighlights': 'Export highlights',
   'settings.data.exportHighlightsDescription': 'Highlights and notes · JSON or Markdown',
   'settings.data.allBooks': 'All books',

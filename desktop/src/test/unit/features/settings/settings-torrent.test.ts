@@ -1,0 +1,449 @@
+/**
+ * Settings → Torrent UI state and component behavior (T9).
+ *
+ * Covers defaults off, consent acknowledgement gating the master switch,
+ * endpoint validation, write-only credential fields, typed test-connection
+ * results, and the composition wiring in SettingsPanel / liveComposite.
+ */
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { invoke } from '@tauri-apps/api/core';
+import SettingsTorrentSection from '$lib/features/settings/components/SettingsTorrentSection.svelte';
+import {
+  createSettingsTorrentState,
+  endpointValidationMessageKey,
+  torrentConnectionMessageKey,
+} from '$lib/features/settings/useSettingsTorrent.svelte';
+import {
+  DEFAULT_TORRENT_SETTINGS,
+  normalizeTorrentSettings,
+  resetTorrentMasterSwitchForTests,
+  type TorrentConnectionResult,
+  type TorrentCredentialsInput,
+  type TorrentCredentialsStatus,
+  type TorrentSettings,
+  type TorrentSettingsInput,
+} from '$lib/shared/services/addons/torrentSettings';
+import { resetTorrentTransfersForTests } from '$lib/shared/services/addons/torrentTransfers';
+import type { MessageKey } from '$lib/shared/i18n';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const readSource = (rel: string): string => readFileSync(resolve(here, rel), 'utf8');
+const t = (key: MessageKey): string => key;
+
+function echoSettings(
+  input: TorrentSettingsInput,
+  flags: Pick<TorrentSettings, 'hasStoredUsername' | 'hasStoredPassword'> = {
+    hasStoredUsername: false,
+    hasStoredPassword: false,
+  },
+): TorrentSettings {
+  return normalizeTorrentSettings({ ...input, ...flags });
+}
+
+function hooked(overrides: Partial<Parameters<typeof createSettingsTorrentState>[0]> = {}) {
+  const get = vi.fn(async () => ({ ...DEFAULT_TORRENT_SETTINGS }));
+  const save = vi.fn(async (input: TorrentSettingsInput) => echoSettings(input));
+  const saveCredentials = vi.fn(
+    async (_input: TorrentCredentialsInput): Promise<TorrentCredentialsStatus> => ({
+      hasStoredUsername: true,
+      hasStoredPassword: true,
+    }),
+  );
+  const clearCredentials = vi.fn(async (): Promise<TorrentCredentialsStatus> => ({
+    hasStoredUsername: false,
+    hasStoredPassword: false,
+  }));
+  const testConnection = vi.fn(async (): Promise<TorrentConnectionResult> => ({
+    status: 'ok',
+    detail: null,
+  }));
+  const pushToast = vi.fn();
+  const state = createSettingsTorrentState({
+    get,
+    save,
+    saveCredentials,
+    clearCredentials,
+    testConnection,
+    pushToast,
+    t,
+    ...overrides,
+  });
+  return { state, get, save, saveCredentials, clearCredentials, testConnection, pushToast };
+}
+
+afterEach(() => {
+  resetTorrentMasterSwitchForTests();
+  resetTorrentTransfersForTests();
+  vi.mocked(invoke).mockReset();
+});
+
+describe('settings torrent state', () => {
+  it('refresh defaults to off, loopback endpoint and empty write-only fields', async () => {
+    const { state } = hooked();
+    await state.refresh();
+    expect(state.enabled).toBe(false);
+    expect(state.consentAcknowledged).toBe(false);
+    expect(state.allowLan).toBe(false);
+    expect(state.endpointHost).toBe('127.0.0.1');
+    expect(state.endpointPort).toBe(8080);
+    expect(state.endpointBasePath).toBe('/gui/');
+    expect(state.endpointPreview).toBe('http://127.0.0.1:8080/gui/');
+    expect(state.username).toBe('');
+    expect(state.password).toBe('');
+    expect(state.hasStoredUsername).toBe(false);
+    expect(state.hasStoredPassword).toBe(false);
+    expect(state.credentialsStatus).toBe('none');
+  });
+
+  it('master switch stays off until the legal acknowledgement is confirmed', async () => {
+    const { state, save, pushToast } = hooked();
+    await state.refresh();
+    await state.handleToggleEnabled(true);
+    expect(save).not.toHaveBeenCalled();
+    expect(state.enabled).toBe(false);
+    expect(state.lastErrorKey).toBe('settings.torrent.ackRequired');
+    expect(pushToast).toHaveBeenCalledWith('error', 'settings.torrent.ackRequired');
+  });
+
+  it('acknowledging then enabling persists both flags; disabling saves off', async () => {
+    const { state, save } = hooked();
+    await state.refresh();
+    await state.handleToggleConsentAcknowledged(true);
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false, consentAcknowledged: true }),
+    );
+    expect(state.consentAcknowledged).toBe(true);
+    await state.handleToggleEnabled(true);
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: true, consentAcknowledged: true }),
+    );
+    expect(state.enabled).toBe(true);
+    await state.handleToggleEnabled(false);
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false, consentAcknowledged: true }),
+    );
+    expect(state.enabled).toBe(false);
+  });
+
+  it('turning the master switch off falls back to the last saved endpoint when fields are invalid', async () => {
+    const { state, save } = hooked({
+      get: vi.fn(async () => ({
+        ...DEFAULT_TORRENT_SETTINGS,
+        enabled: true,
+        consentAcknowledged: true,
+      })),
+    });
+    await state.refresh();
+    state.setEndpointHost('127.0.0.1/evil');
+    expect(state.endpointValidationError).toBe('hostInvalid');
+    await state.handleToggleEnabled(false);
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ enabled: false, endpointHost: '127.0.0.1' }),
+    );
+    expect(state.enabled).toBe(false);
+  });
+
+  it('unchecking the acknowledgement also turns the master switch off', async () => {
+    const { state, save } = hooked({
+      get: vi.fn(async () => ({
+        ...DEFAULT_TORRENT_SETTINGS,
+        enabled: true,
+        consentAcknowledged: true,
+      })),
+    });
+    await state.refresh();
+    await state.handleToggleConsentAcknowledged(false);
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false, consentAcknowledged: false }),
+    );
+    expect(state.enabled).toBe(false);
+    expect(state.consentAcknowledged).toBe(false);
+  });
+
+  it('LAN opt-in persists on toggle (off by default)', async () => {
+    const { state, save } = hooked();
+    await state.refresh();
+    await state.handleToggleAllowLan(true);
+    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ allowLan: true }));
+    expect(state.allowLan).toBe(true);
+  });
+
+  it('endpoint validation blocks saving invalid fields and reports the key', async () => {
+    const { state, save, pushToast } = hooked();
+    await state.refresh();
+    state.setEndpointHost('127.0.0.1/evil');
+    expect(state.endpointValidationError).toBe('hostInvalid');
+    expect(endpointValidationMessageKey('hostInvalid')).toBe(
+      'settings.torrent.endpoint.errors.hostInvalid',
+    );
+    await state.handleSaveSettings();
+    expect(save).not.toHaveBeenCalled();
+    expect(state.lastErrorKey).toBe('settings.torrent.endpoint.errors.hostInvalid');
+    expect(pushToast).toHaveBeenCalledWith('error', 'settings.torrent.endpoint.errors.hostInvalid');
+
+    state.setEndpointHost('127.0.0.1');
+    state.setEndpointPort(0);
+    expect(state.endpointValidationError).toBe('portInvalid');
+    state.setEndpointPort(8080);
+    expect(state.endpointValidationError).toBeNull();
+    await state.handleSaveSettings();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('credential save is write-only, allows a blank password, and clears inputs', async () => {
+    const { state, saveCredentials, pushToast } = hooked();
+    await state.refresh();
+    await state.handleSaveCredentials();
+    expect(saveCredentials).not.toHaveBeenCalled();
+    expect(state.lastErrorKey).toBe('settings.torrent.credentials.usernameRequired');
+    expect(pushToast).toHaveBeenCalledWith(
+      'error',
+      'settings.torrent.credentials.usernameRequired',
+    );
+
+    state.setUsername('admin');
+    state.setPassword('secret');
+    await state.handleSaveCredentials();
+    expect(saveCredentials).toHaveBeenLastCalledWith({ username: 'admin', password: 'secret' });
+    expect(state.hasStoredUsername).toBe(true);
+    expect(state.hasStoredPassword).toBe(true);
+    expect(state.credentialsStatus).toBe('stored');
+    expect(state.username).toBe('');
+    expect(state.password).toBe('');
+
+    state.setUsername('guest');
+    await state.handleSaveCredentials();
+    expect(saveCredentials).toHaveBeenLastCalledWith({ username: 'guest', password: '' });
+  });
+
+  it('clear credentials resets stored flags and fields', async () => {
+    const { state, clearCredentials } = hooked({
+      get: vi.fn(async () => ({
+        ...DEFAULT_TORRENT_SETTINGS,
+        hasStoredUsername: true,
+        hasStoredPassword: true,
+      })),
+    });
+    await state.refresh();
+    state.setUsername('admin');
+    state.setPassword('secret');
+    await state.handleClearCredentials();
+    expect(clearCredentials).toHaveBeenCalledTimes(1);
+    expect(state.hasStoredUsername).toBe(false);
+    expect(state.hasStoredPassword).toBe(false);
+    expect(state.credentialsStatus).toBe('none');
+    expect(state.username).toBe('');
+    expect(state.password).toBe('');
+  });
+
+  it('test connection refuses invalid endpoints without calling the backend', async () => {
+    const { state, testConnection, pushToast } = hooked();
+    await state.refresh();
+    state.setEndpointHost('http://127.0.0.1');
+    await state.handleTestConnection();
+    expect(testConnection).not.toHaveBeenCalled();
+    expect(state.lastErrorKey).toBe('settings.torrent.endpoint.errors.hostInvalid');
+    expect(pushToast).toHaveBeenCalled();
+    expect(state.testResult).toBeNull();
+  });
+
+  it('test connection saves pending settings and credentials first, then stores typed result', async () => {
+    const order: string[] = [];
+    const { state } = hooked({
+      save: vi.fn(async (input: TorrentSettingsInput) => {
+        order.push('save');
+        return echoSettings(input);
+      }),
+      saveCredentials: vi.fn(async (input: TorrentCredentialsInput) => {
+        order.push(`saveCredentials:${input.username}:${input.password}`);
+        return { hasStoredUsername: true, hasStoredPassword: true };
+      }),
+      testConnection: vi.fn(async (): Promise<TorrentConnectionResult> => {
+        order.push('test');
+        return { status: 'timeout', detail: 'timed out' };
+      }),
+    });
+    await state.refresh();
+    state.setEndpointHost('localhost');
+    state.setUsername('admin');
+    state.setPassword('secret');
+    await state.handleTestConnection();
+    expect(order).toEqual(['save', 'saveCredentials:admin:secret', 'test']);
+    expect(state.testResult).toEqual({ status: 'timeout', detail: 'timed out' });
+    expect(torrentConnectionMessageKey('timeout')).toBe('settings.torrent.test.timeout');
+    expect(state.username).toBe('');
+    expect(state.password).toBe('');
+  });
+
+  it('test connection stores typed missing-credentials failures from the backend', async () => {
+    const { state } = hooked({
+      get: vi.fn(async () => ({
+        ...DEFAULT_TORRENT_SETTINGS,
+        hasStoredUsername: true,
+        hasStoredPassword: true,
+      })),
+      testConnection: vi.fn(async (): Promise<TorrentConnectionResult> => ({
+        status: 'missingCredentials',
+        detail: 'none',
+      })),
+    });
+    await state.refresh();
+    await state.handleTestConnection();
+    expect(state.testResult?.status).toBe('missingCredentials');
+    expect(torrentConnectionMessageKey('missingCredentials')).toBe(
+      'settings.torrent.test.missingCredentials',
+    );
+  });
+});
+
+describe('SettingsTorrentSection component', () => {
+  function installBackend(): { current: TorrentSettings; calls: string[] } {
+    const backend = {
+      current: { ...DEFAULT_TORRENT_SETTINGS } as TorrentSettings,
+      calls: [] as string[],
+    };
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      backend.calls.push(cmd);
+      switch (cmd) {
+        case 'getTorrentSettings':
+          return backend.current;
+        case 'saveTorrentSettings': {
+          const input = (args as { input: TorrentSettingsInput }).input;
+          backend.current = echoSettings(input, {
+            hasStoredUsername: backend.current.hasStoredUsername,
+            hasStoredPassword: backend.current.hasStoredPassword,
+          });
+          return backend.current;
+        }
+        case 'saveTorrentCredentials':
+          backend.current = {
+            ...backend.current,
+            hasStoredUsername: true,
+            hasStoredPassword: true,
+          };
+          return { hasStoredUsername: true, hasStoredPassword: true };
+        case 'clearTorrentCredentials':
+          backend.current = {
+            ...backend.current,
+            hasStoredUsername: false,
+            hasStoredPassword: false,
+          };
+          return { hasStoredUsername: false, hasStoredPassword: false };
+        case 'testTorrentConnection':
+          return { status: 'connectionRefused', detail: 'refused' };
+        default:
+          throw new Error(`unexpected command ${cmd}`);
+      }
+    });
+    return backend;
+  }
+
+  it('renders warnings, defaults off, gates enabling on acknowledgement and shows typed test result', async () => {
+    const user = userEvent.setup();
+    const backend = installBackend();
+    render(SettingsTorrentSection, { t });
+    const master = screen.getByTestId('torrent-master-switch') as HTMLButtonElement;
+    await waitFor(() => expect(master.disabled).toBe(false));
+    expect(master.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText('settings.torrent.warning')).toBeTruthy();
+    expect(screen.getByText('settings.torrent.allowLan.warning')).toBeTruthy();
+    expect((screen.getByTestId('torrent-endpoint-host') as HTMLInputElement).value).toBe(
+      '127.0.0.1',
+    );
+    expect((screen.getByTestId('torrent-endpoint-port') as HTMLInputElement).value).toBe('8080');
+    expect((screen.getByTestId('torrent-endpoint-base-path') as HTMLInputElement).value).toBe(
+      '/gui/',
+    );
+
+    await user.click(master);
+    expect(master.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('torrent-error').textContent).toBe('settings.torrent.ackRequired');
+    expect(backend.current.enabled).toBe(false);
+
+    await user.click(screen.getByTestId('torrent-consent-ack'));
+    await waitFor(() => expect(backend.current.consentAcknowledged).toBe(true));
+    await user.click(master);
+    await waitFor(() => expect(master.getAttribute('aria-checked')).toBe('true'));
+    expect(backend.current.enabled).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'settings.torrent.test.button' }));
+    const result = await screen.findByTestId('torrent-test-result');
+    expect(result.getAttribute('data-status')).toBe('connectionRefused');
+    expect(result.textContent).toContain('settings.torrent.test.connectionRefused');
+  });
+
+  it('shows endpoint validation errors, disables save, and keeps credentials write-only', async () => {
+    const user = userEvent.setup();
+    const backend = installBackend();
+    render(SettingsTorrentSection, { t });
+    const master = screen.getByTestId('torrent-master-switch') as HTMLButtonElement;
+    await waitFor(() => expect(master.disabled).toBe(false));
+
+    const hostInput = screen.getByTestId('torrent-endpoint-host') as HTMLInputElement;
+    await user.clear(hostInput);
+    await user.type(hostInput, '127.0.0.1/evil');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'settings.torrent.endpoint.errors.hostInvalid',
+    );
+    const saveButton = screen.getByRole('button', { name: 'settings.torrent.save' });
+    expect((saveButton as HTMLButtonElement).disabled).toBe(true);
+    const saveCallsBefore = backend.calls.filter((cmd) => cmd === 'saveTorrentSettings').length;
+    await user.click(saveButton);
+    expect(backend.calls.filter((cmd) => cmd === 'saveTorrentSettings').length).toBe(
+      saveCallsBefore,
+    );
+
+    await user.clear(hostInput);
+    await user.type(hostInput, 'localhost');
+    await user.type(screen.getByTestId('torrent-username'), 'admin');
+    await user.type(screen.getByTestId('torrent-password'), 'secret');
+    await user.click(screen.getByRole('button', { name: 'settings.torrent.credentials.save' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('torrent-credentials-status').textContent).toBe(
+        'settings.torrent.credentials.statusStored',
+      ),
+    );
+    expect((screen.getByTestId('torrent-username') as HTMLInputElement).value).toBe('');
+    expect((screen.getByTestId('torrent-password') as HTMLInputElement).value).toBe('');
+  });
+});
+
+describe('settings torrent composition wiring', () => {
+  it('mounts the section in SettingsPanel and wires liveComposite to the live master switch', () => {
+    const panel = readSource('../../../../lib/features/settings/components/SettingsPanel.svelte');
+    expect(panel).toContain('SettingsTorrentSection');
+    expect(panel).toContain('<SettingsTorrentSection {t} />');
+    const live = readSource('../../../../lib/shared/services/catalog/liveComposite.ts');
+    expect(live).toContain('torrentMasterEnabled: isTorrentMasterEnabled');
+    expect(live).toContain('hydrateTorrentMasterSwitch');
+    const component = readSource(
+      '../../../../lib/features/settings/components/SettingsTorrentSection.svelte',
+    );
+    expect(component).toContain('settings.torrent.warning');
+    expect(component).toContain('settings.torrent.allowLan.warning');
+    expect(component).toContain('role="switch"');
+    expect(component).toContain('type="password"');
+  });
+
+  it('ships English and neutral Spanish strings for every torrent settings surface', () => {
+    const en = readSource('../../../../lib/shared/i18n/messages.en.ts');
+    const es = readSource('../../../../lib/shared/i18n/messages.es.ts');
+    for (const key of [
+      'settings.torrent.warning',
+      'settings.torrent.consentAck.label',
+      'settings.torrent.allowLan.warning',
+      'settings.torrent.test.connectionRefused',
+      'settings.torrent.credentials.description',
+    ]) {
+      expect(en).toContain(`'${key}'`);
+      expect(es).toContain(`'${key}'`);
+    }
+    expect(en).toContain('legal right');
+    expect(es).toContain('derecho legal');
+  });
+});

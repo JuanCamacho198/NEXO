@@ -61,11 +61,42 @@ export type {
   StreamVisibilityFlags,
 } from './AddonCatalogProvider';
 export {
+  isTorrentStopAllQueued,
   queuedTorrentWithdrawals,
   registerTorrentTransferController,
   stopAddonTorrents,
+  stopAllTorrents,
 } from './torrentTransfers';
 export type { TorrentTransferController, TorrentWithdrawalHook } from './torrentTransfers';
+export {
+  DEFAULT_TORRENT_SETTINGS,
+  TORRENT_DEFAULT_BASE_PATH,
+  TORRENT_DEFAULT_ENDPOINT,
+  TORRENT_DEFAULT_HOST,
+  TORRENT_DEFAULT_PORT,
+  buildTorrentEndpoint,
+  clearTorrentCredentials,
+  getTorrentSettings,
+  hydrateTorrentMasterSwitch,
+  isTorrentMasterEnabled,
+  normalizeConnectionResult,
+  normalizeCredentialStatus,
+  normalizeTorrentSettings,
+  saveTorrentCredentials,
+  saveTorrentSettings,
+  testTorrentConnection,
+  validateTorrentEndpoint,
+} from './torrentSettings';
+export type {
+  TorrentConnectionResult,
+  TorrentConnectionStatus,
+  TorrentCredentialsInput,
+  TorrentCredentialsStatus,
+  TorrentEndpointValidationError,
+  TorrentSettings,
+  TorrentSettingsDeps,
+  TorrentSettingsInput,
+} from './torrentSettings';
 export {
   LIBRARY_META_CACHE_TTL_MS,
   LibraryMetadataService,

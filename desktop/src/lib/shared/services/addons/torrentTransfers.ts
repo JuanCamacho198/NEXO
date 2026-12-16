@@ -3,12 +3,19 @@
  *
  * The internal torrent transfer registry (which knows the hashes NEXO started
  * and how to pause/stop them in the local client) arrives in T11. Until a
- * controller binds here, withdrawals are queued by addon id; binding a
- * controller replays the queue so a consent withdrawal is never lost.
+ * controller binds here, withdrawals are queued by addon id (or as a global
+ * stop-all signal for the master switch being turned off); binding a
+ * controller replays the queue so a withdrawal is never lost.
  *
- * Backend note: `has_addon_torrent_consent` in `addon_consent.rs` is the
- * canonical backend consent check for torrent commands (T11); this seam only
- * reacts to a renderer-side withdrawal after that consent row is persisted.
+ * T11 contract: the bound controller MUST implement both `stopAddonTorrents`
+ * and `stopAllTorrents`. `stopAllTorrents` pauses or stops every torrent NEXO
+ * started across all addons (idempotent, never touching user-added torrents)
+ * and is invoked when the global torrent master switch is turned off.
+ *
+ * Backend note: `has_addon_torrent_consent` in `addon_consent.rs` and the
+ * persisted `torrent.enabled` setting are the canonical backend checks for
+ * torrent commands (T11); this seam only reacts to a renderer-side withdrawal
+ * after consent/settings are persisted.
  */
 export type TorrentWithdrawalHook = (addonId: string) => void | Promise<void>;
 
@@ -18,10 +25,19 @@ export interface TorrentTransferController {
    * Implementations must be idempotent and never touch user-added torrents.
    */
   stopAddonTorrents(addonId: string): void | Promise<void>;
+
+  /**
+   * Pause or stop every torrent transfer NEXO started across all addons.
+   * Required by the T11 contract when the global master switch is turned off;
+   * optional only so existing per-addon-only test stubs keep compiling. When
+   * absent, the global stop signal stays queued for the next capable controller.
+   */
+  stopAllTorrents?(): void | Promise<void>;
 }
 
 let controller: TorrentTransferController | null = null;
 const queued = new Set<string>();
+let stopAllQueued = false;
 
 async function invokeStop(active: TorrentTransferController, addonId: string): Promise<void> {
   try {
@@ -31,15 +47,31 @@ async function invokeStop(active: TorrentTransferController, addonId: string): P
   }
 }
 
+async function invokeStopAll(active: TorrentTransferController): Promise<boolean> {
+  if (typeof active.stopAllTorrents !== 'function') return false;
+  try {
+    await active.stopAllTorrents();
+    return true;
+  } catch {
+    // A failing controller must not break the master-switch withdrawal.
+    return true;
+  }
+}
+
 /**
  * Bind (or unbind) the T11 transfer controller. Binding a controller replays
- * every withdrawal that happened while none was registered.
+ * every withdrawal that happened while none was registered (including a queued
+ * global master-switch stop).
  */
 export async function registerTorrentTransferController(
   next: TorrentTransferController | null,
 ): Promise<void> {
   controller = next;
   if (next === null) return;
+  if (stopAllQueued && typeof next.stopAllTorrents === 'function') {
+    stopAllQueued = false;
+    await invokeStopAll(next);
+  }
   const pending = [...queued];
   queued.clear();
   await Promise.all(pending.map((addonId) => invokeStop(next, addonId)));
@@ -54,13 +86,32 @@ export async function stopAddonTorrents(addonId: string): Promise<void> {
   await invokeStop(controller, addonId);
 }
 
+/**
+ * Global withdrawal when the torrent master switch is turned off: pause or
+ * stop every NEXO-started torrent, or queue the signal until T11 binds.
+ */
+export async function stopAllTorrents(): Promise<void> {
+  if (controller === null) {
+    stopAllQueued = true;
+    return;
+  }
+  const handled = await invokeStopAll(controller);
+  if (!handled) stopAllQueued = true;
+}
+
 /** Addon ids whose withdrawal is waiting for a controller (diagnostics/tests). */
 export function queuedTorrentWithdrawals(): readonly string[] {
   return [...queued];
+}
+
+/** Whether the global master-off stop is waiting for a capable controller. */
+export function isTorrentStopAllQueued(): boolean {
+  return stopAllQueued;
 }
 
 /** Clear the seam state between tests. */
 export function resetTorrentTransfersForTests(): void {
   controller = null;
   queued.clear();
+  stopAllQueued = false;
 }

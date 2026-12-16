@@ -368,7 +368,12 @@ fn main() {
             commands::listTranslationHistory,
             commands::clearTranslationHistory,
             commands::setActiveUser,
-            commands::clearActiveUser
+            commands::clearActiveUser,
+            commands::getTorrentSettings,
+            commands::saveTorrentSettings,
+            commands::saveTorrentCredentials,
+            commands::clearTorrentCredentials,
+            commands::testTorrentConnection
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

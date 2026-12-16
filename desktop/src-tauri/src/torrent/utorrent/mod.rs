@@ -69,30 +69,41 @@ struct UTorrentConfig {
     request_timeout: Duration,
 }
 
+/// Validate an endpoint against the torrent endpoint guard without requiring
+/// credentials. Settings validation and T11 reuse this before building a client.
+pub fn validate_endpoint(endpoint: &str, allow_lan: bool) -> Result<(), TorrentError> {
+    parse_endpoint(endpoint, allow_lan).map(|_| ())
+}
+
+fn parse_endpoint(raw: &str, allow_lan: bool) -> Result<Url, TorrentError> {
+    let raw = raw.trim();
+    let endpoint = if raw.is_empty() { DEFAULT_UTORRENT_ENDPOINT } else { raw };
+    let mut url = Url::parse(endpoint)
+        .map_err(|_| TorrentError::InvalidConfig("endpoint is not a valid URL".to_string()))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(TorrentError::InvalidConfig(
+            "endpoint must not embed credentials; use separate settings".to_string(),
+        ));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(TorrentError::InvalidConfig(
+            "endpoint must not include a query string or fragment".to_string(),
+        ));
+    }
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(TorrentError::InvalidConfig("endpoint must use http or https".to_string()));
+    }
+    validate_endpoint_host(&url, allow_lan)?;
+    let normalized_path = normalize_base_path(url.path());
+    url.set_path(&normalized_path);
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
+}
+
 impl UTorrentConfig {
     fn from_settings(settings: &TorrentClientSettings) -> Result<Self, TorrentError> {
-        let raw = settings.endpoint().trim();
-        let endpoint = if raw.is_empty() { DEFAULT_UTORRENT_ENDPOINT } else { raw };
-        let mut url = Url::parse(endpoint)
-            .map_err(|_| TorrentError::InvalidConfig("endpoint is not a valid URL".to_string()))?;
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err(TorrentError::InvalidConfig(
-                "endpoint must not embed credentials; use separate settings".to_string(),
-            ));
-        }
-        if url.query().is_some() || url.fragment().is_some() {
-            return Err(TorrentError::InvalidConfig(
-                "endpoint must not include a query string or fragment".to_string(),
-            ));
-        }
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(TorrentError::InvalidConfig("endpoint must use http or https".to_string()));
-        }
-        validate_endpoint_host(&url, settings.allow_lan())?;
-        let normalized_path = normalize_base_path(url.path());
-        url.set_path(&normalized_path);
-        url.set_query(None);
-        url.set_fragment(None);
+        let url = parse_endpoint(settings.endpoint(), settings.allow_lan())?;
 
         let username = settings.username();
         if username.is_empty() || username.bytes().all(|byte| byte.is_ascii_whitespace()) {

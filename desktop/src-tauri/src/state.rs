@@ -15,6 +15,7 @@ pub struct AppState {
     pub queue_worker: Arc<Mutex<Option<QueueWorkerRuntime>>>,
     pub logger: Arc<Mutex<Logger>>,
     pub active_user: ActiveUser,
+    pub app_data_dir: PathBuf,
 }
 
 /// Single source of truth for which account is active on the desktop.
@@ -94,8 +95,9 @@ impl AppState {
             queue_repository,
             job_service,
             queue_worker: Arc::new(Mutex::new(Some(worker))),
-            logger: Arc::new(Mutex::new(Logger::new(app_data_dir))),
+            logger: Arc::new(Mutex::new(Logger::new(app_data_dir.clone()))),
             active_user: ActiveUser::new(),
+            app_data_dir,
         }
     }
 

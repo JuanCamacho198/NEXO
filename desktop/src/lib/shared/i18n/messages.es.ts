@@ -544,6 +544,81 @@ export const messagesEs: Record<MessageKey, string> = {
     'Solo las obras de dominio público pueden descargarse en la aplicación; el resto se abre externamente.',
   'addons.readSheet.empty.title': 'Sin acceso de lectura',
   'addons.readSheet.empty.body': 'Este complemento no ofrece opciones de lectura para este título.',
+  'settings.torrent.title': 'Soporte de torrents (uTorrent)',
+  'settings.torrent.description':
+    'Entrega opciones de torrent de los complementos a un WebUI local de uTorrent que tú controlas. Desactivado por defecto.',
+  'settings.torrent.warning':
+    'Responsabilidad legal: descarga solo contenido que tengas derecho legal a descargar. Cuando el soporte de torrents está activo y permites torrents para un complemento, NEXO envía a tu cliente de torrent local solo el info hash validado (o el enlace magnet reconstruido), los trackers y los metadatos de selección de archivos; nunca tu biblioteca ni tus archivos.',
+  'settings.torrent.master.label': 'Activar soporte de torrents',
+  'settings.torrent.master.description':
+    'Permite que NEXO ofrezca descargas por torrent a través de tu cliente local cuando un complemento también tiene consentimiento de torrents por complemento. Al desactivarlo se ocultan todas las opciones de torrent y se pausan o detienen los torrents que NEXO inició.',
+  'settings.torrent.consentAck.label':
+    'Entiendo que soy responsable de descargar solo contenido que tengo derecho legal a descargar',
+  'settings.torrent.consentAck.description':
+    'Es necesario antes de activar el soporte de torrents.',
+  'settings.torrent.ackRequired':
+    'Confirma el acuse de responsabilidad legal antes de activar el soporte de torrents.',
+  'settings.torrent.endpoint.title': 'Endpoint de uTorrent',
+  'settings.torrent.endpoint.description':
+    'Dirección del WebUI clásico de uTorrent en este equipo (por defecto http://127.0.0.1:8080/gui/). Las direcciones públicas siempre se bloquean.',
+  'settings.torrent.endpoint.host': 'Host',
+  'settings.torrent.endpoint.hostPlaceholder': '127.0.0.1',
+  'settings.torrent.endpoint.port': 'Puerto',
+  'settings.torrent.endpoint.basePath': 'Ruta base',
+  'settings.torrent.endpoint.basePathPlaceholder': '/gui/',
+  'settings.torrent.endpoint.current': 'Endpoint: {{endpoint}}',
+  'settings.torrent.endpoint.errors.hostRequired': 'El host es obligatorio.',
+  'settings.torrent.endpoint.errors.hostInvalid':
+    'El host debe ser una IP de loopback, localhost o una dirección IPv6 entre corchetes, sin esquema, ruta ni credenciales.',
+  'settings.torrent.endpoint.errors.portInvalid':
+    'El puerto debe ser un número entero entre 1 y 65535.',
+  'settings.torrent.endpoint.errors.basePathInvalid':
+    'La ruta base debe ser una ruta como /gui/ sin consultas, fragmentos, espacios ni segmentos padre.',
+  'settings.torrent.save': 'Guardar ajustes',
+  'settings.torrent.saveFailed': 'No se pudieron guardar los ajustes de torrents',
+  'settings.torrent.allowLan.label': 'Permitir uTorrent en un host de la red local',
+  'settings.torrent.allowLan.description':
+    'Desactivado por defecto. Actívalo solo si uTorrent se ejecuta en otro dispositivo de tu red local privada. Las direcciones públicas y de metadatos de la nube siguen bloqueadas.',
+  'settings.torrent.allowLan.warning':
+    'El acceso a la red local es una opción separada solo para el cliente de torrent; nunca relaja el guard de red de los complementos.',
+  'settings.torrent.allowLan.saveFailed': 'No se pudo guardar la opción de acceso a la red local',
+  'settings.torrent.credentials.title': 'Credenciales de uTorrent',
+  'settings.torrent.credentials.description':
+    'Se guardan cifradas con la protección de credenciales del sistema operativo (DPAPI) y nunca se vuelven a mostrar. El usuario es obligatorio; la contraseña puede quedarse vacía si tu usuario de uTorrent no tiene contraseña.',
+  'settings.torrent.credentials.username': 'Usuario',
+  'settings.torrent.credentials.password': 'Contraseña',
+  'settings.torrent.credentials.passwordPlaceholder':
+    'Déjala vacía si no hay contraseña (solo escritura)',
+  'settings.torrent.credentials.save': 'Guardar credenciales',
+  'settings.torrent.credentials.clear': 'Borrar credenciales',
+  'settings.torrent.credentials.statusNone': 'No hay credenciales guardadas.',
+  'settings.torrent.credentials.statusUsernameOnly':
+    'Usuario guardado; no hay contraseña guardada.',
+  'settings.torrent.credentials.statusStored': 'Credenciales guardadas de forma segura.',
+  'settings.torrent.credentials.usernameRequired':
+    'Introduce un usuario antes de guardar las credenciales.',
+  'settings.torrent.credentials.saveFailed': 'No se pudieron guardar las credenciales',
+  'settings.torrent.credentials.clearFailed': 'No se pudieron borrar las credenciales',
+  'settings.torrent.test.button': 'Probar conexión',
+  'settings.torrent.test.testing': 'Probando…',
+  'settings.torrent.test.ok': 'Conexión con uTorrent correcta.',
+  'settings.torrent.test.endpointRejected':
+    'El endpoint fue rechazado por el guard de direcciones locales o no es una dirección loopback/LAN válida.',
+  'settings.torrent.test.authFailed': 'La autenticación falló. Revisa el usuario y la contraseña.',
+  'settings.torrent.test.unreachable': 'No se puede alcanzar el cliente de uTorrent.',
+  'settings.torrent.test.connectionRefused':
+    'Conexión rechazada. ¿Está uTorrent en ejecución y el WebUI activo en este puerto?',
+  'settings.torrent.test.timeout': 'La conexión agotó el tiempo de espera.',
+  'settings.torrent.test.wrongPort':
+    'El endpoint respondió, pero no parece ser el WebUI de uTorrent.',
+  'settings.torrent.test.badToken': 'uTorrent rechazó la negociación del token de sesión.',
+  'settings.torrent.test.unexpectedStatus': 'uTorrent devolvió un estado HTTP inesperado.',
+  'settings.torrent.test.failed': 'La prueba de conexión falló.',
+  'settings.torrent.test.missingCredentials':
+    'Guarda un usuario (y la contraseña si existe) antes de probar la conexión.',
+  'settings.torrent.test.credentialStoreError':
+    'El almacén de credenciales no está disponible, por lo que no se pudieron leer las credenciales guardadas.',
+  'settings.torrent.test.invalidConfig': 'La configuración del cliente de torrents no es válida.',
   'settings.data.exportHighlights': 'Exportar resaltados',
   'settings.data.exportHighlightsDescription': 'Resaltados y notas · JSON o Markdown',
   'settings.data.allBooks': 'Todos los libros',

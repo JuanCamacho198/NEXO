@@ -69,6 +69,7 @@ pub mod secrets;
 pub mod session;
 pub mod settings;
 pub mod storage;
+pub mod torrent_settings;
 pub mod translate;
 pub mod translation;
 pub mod update_feed;
@@ -129,6 +130,8 @@ pub use session::*;
 pub use settings::*;
 #[allow(unused_imports)]
 pub use storage::*;
+#[allow(unused_imports)]
+pub use torrent_settings::*;
 #[allow(unused_imports)]
 pub use translate::*;
 #[allow(unused_imports)]
