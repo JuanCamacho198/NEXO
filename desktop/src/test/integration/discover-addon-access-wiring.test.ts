@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
 import DiscoverScreen from '$lib/features/discover/DiscoverScreen.svelte';
@@ -32,6 +32,7 @@ const t = (key: MessageKey): string => key;
 const ADDON_ID = '0123456789abcdef';
 const EPUB_URL = 'https://archive.org/download/item/book.epub';
 const PDF_URL = 'https://archive.org/download/item/book.pdf';
+const EXTERNAL_URL = 'https://archive.org/details/item';
 
 const ADDON_MANIFEST: AddonManifestV3 = {
   id: 'org.example.internet-archive',
@@ -68,8 +69,8 @@ const GUTENDEX_BOOK: CatalogBook = {
 };
 
 const STREAM_ACCESS: AddonAccessResolution = {
-  canDownloadInApp: false,
-  downloadUrl: null,
+  canDownloadInApp: true,
+  downloadUrl: EPUB_URL,
   owned: false,
   options: [
     {
@@ -78,6 +79,8 @@ const STREAM_ACCESS: AddonAccessResolution = {
       url: EPUB_URL,
       opensInApp: false,
       accessType: 'public-domain',
+      label: 'EPUB · 2.1 MB',
+      downloadable: true,
     },
     {
       group: 'FREE',
@@ -85,6 +88,18 @@ const STREAM_ACCESS: AddonAccessResolution = {
       url: PDF_URL,
       opensInApp: false,
       accessType: 'public-domain',
+      label: 'PDF · 28.2 MB',
+      downloadable: true,
+    },
+    {
+      group: 'FREE',
+      titleKey: 'discover.accessOpen',
+      url: EXTERNAL_URL,
+      opensInApp: false,
+      accessType: 'borrow',
+      label: 'Read online',
+      downloadable: false,
+      externalUrl: EXTERNAL_URL,
     },
   ],
 };
@@ -159,11 +174,17 @@ afterEach(() => {
 });
 
 describe('Discover addon access wiring', () => {
-  it('opens addon access for an addon detail: consent prompt, grant, stream links, dismiss', async () => {
+  it('opens addon access for an addon detail: consent prompt, grant, stream labels, download choice, dismiss', async () => {
     const user = userEvent.setup();
+    const startDownloadSpy = vi.spyOn(discoverState, 'startDownloadUrl');
     render(DiscoverScreen, { t });
 
     await vi.waitFor(() => expect(liveCatalogProvider.listSources).toHaveBeenCalled());
+    // Cold start: Discover refreshes installed addons on mount so the sheet
+    // header can resolve the addon name before the Addons screen is visited.
+    await vi.waitFor(() =>
+      expect(invokeLog.some((entry) => entry.cmd === 'listInstalledAddons')).toBe(true),
+    );
 
     await discoverState.openDetail(ADDON_BOOK);
 
@@ -185,13 +206,32 @@ describe('Discover addon access wiring', () => {
     expect(consentWrites().at(-1)).toEqual({ id: ADDON_ID, granted: true });
     expect(addonConsent.hasConsent(ADDON_ID)).toBe(true);
     expect(screen.getByText('Internet Archive')).toBeInTheDocument();
-    expect(document.querySelector(`a[href="${EPUB_URL}"]`)).not.toBeNull();
-    expect(document.querySelector(`a[href="${PDF_URL}"]`)).not.toBeNull();
-    // The generic web-search fallback stays available alongside addon access.
-    expect(screen.getByRole('link', { name: 'discover.accessWebSearch' })).toBeInTheDocument();
+    // Opening the sheet never auto-downloads: every direct option waits for a click.
+    expect(startDownloadSpy).not.toHaveBeenCalled();
+    expect(screen.getByText('EPUB · 2.1 MB')).toBeInTheDocument();
+    expect(screen.getByText('PDF · 28.2 MB')).toBeInTheDocument();
+    expect(document.querySelector(`a[href="${EPUB_URL}"]`)).toBeNull();
+    expect(document.querySelector(`a[href="${PDF_URL}"]`)).toBeNull();
+    // External streams keep opening in the browser.
+    const externalLink = document.querySelector(`a[href="${EXTERNAL_URL}"]`);
+    expect(externalLink).not.toBeNull();
+    expect(externalLink?.textContent).toContain('Read online');
+    // The generic web-search fallback is suppressed for addon-sourced books.
+    expect(screen.queryByRole('link', { name: 'discover.accessWebSearch' })).toBeNull();
+    expect(screen.queryByText('discover.accessTitle')).toBeNull();
+
+    startDownloadSpy.mockImplementation(async () => {
+      discoverState.downloadState = 'imported';
+    });
+    const pdfRow = screen.getByText('PDF · 28.2 MB').closest('li');
+    expect(pdfRow).not.toBeNull();
+    await user.click(
+      within(pdfRow as HTMLElement).getByRole('button', { name: 'discover.download' }),
+    );
+    await vi.waitFor(() => expect(startDownloadSpy).toHaveBeenCalledWith(ADDON_BOOK, PDF_URL));
 
     discoverState.dismissDetail();
-    await vi.waitFor(() => expect(document.querySelector(`a[href="${EPUB_URL}"]`)).toBeNull());
+    await vi.waitFor(() => expect(document.querySelector(`a[href="${EXTERNAL_URL}"]`)).toBeNull());
     await vi.waitFor(() => expect(screen.queryByText('addons.readSheet.legalNotice')).toBeNull());
   });
 
@@ -210,6 +250,7 @@ describe('Discover addon access wiring', () => {
       'href',
       'https://www.gutenberg.org/ebooks/1342',
     );
+    expect(screen.getByText('discover.accessTitle')).toBeInTheDocument();
   });
 
   it('shows retry on a resolve error and re-resolves through the sheet handler', async () => {
@@ -225,7 +266,7 @@ describe('Discover addon access wiring', () => {
     await vi.waitFor(() => expect(screen.getByText('addons.readSheet.error')).toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'discover.retry' }));
 
-    await vi.waitFor(() => expect(document.querySelector(`a[href="${EPUB_URL}"]`)).not.toBeNull());
+    await vi.waitFor(() => expect(screen.getByText('EPUB · 2.1 MB')).toBeInTheDocument());
     expect(resolveSpy).toHaveBeenCalledTimes(2);
   });
 });

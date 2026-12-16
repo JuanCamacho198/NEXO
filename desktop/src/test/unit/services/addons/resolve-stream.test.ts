@@ -206,7 +206,107 @@ describe('resolveAddonAccess through the stream resource', () => {
       'https://a.example/pd.epub',
       'https://a.example/buy.epub',
     ]);
+    expect(resolution.options.map((option) => option.label)).toEqual([
+      'EPUB · Public domain',
+      'EPUB · Purchase',
+    ]);
+    expect(resolution.options.every((option) => option.downloadable === true)).toBe(true);
     expect(resolution.owned).toBe(false);
+  });
+
+  it('labels options by trimmed title, falling back to the format name', async () => {
+    const { client } = addonClient(() => ({
+      status: 200,
+      body: {
+        streams: [
+          {
+            url: 'https://a.example/1.epub',
+            title: '  EPUB · 2.1 MB  ',
+            behaviorHints: { accessType: 'borrow' },
+          },
+          {
+            url: 'https://a.example/2.pdf',
+            title: '   ',
+            behaviorHints: { accessType: 'purchase' },
+          },
+          { url: 'https://a.example/3.epub', behaviorHints: { accessType: 'purchase' } },
+        ],
+      },
+    }));
+    const provider = providerWith([ADDON_A_DESCRIPTOR], client, {
+      consent: await consentFor([ADDON_A]),
+    });
+
+    const resolution = await provider.resolveAddonAccess(BOOK);
+
+    const labelByUrl = Object.fromEntries(
+      resolution.options.map((option) => [option.url, option.label]),
+    );
+    expect(labelByUrl['https://a.example/1.epub']).toBe('EPUB · 2.1 MB');
+    expect(labelByUrl['https://a.example/2.pdf']).toBe('PDF');
+    expect(labelByUrl['https://a.example/3.epub']).toBe('EPUB');
+  });
+
+  it('any non-owned direct download is downloadable in-app, whatever its accessType', async () => {
+    const { client } = addonClient(() => ({
+      status: 200,
+      body: { streams: [{ url: 'https://a.example/unknown.epub' }] },
+    }));
+    const provider = providerWith([ADDON_A_DESCRIPTOR], client, {
+      consent: await consentFor([ADDON_A]),
+      isOwned: async () => false,
+    });
+
+    const resolution = await provider.resolveAddonAccess(BOOK);
+
+    expect(resolution.canDownloadInApp).toBe(true);
+    expect(resolution.downloadUrl).toBe('https://a.example/unknown.epub');
+    expect(resolution.options).toEqual([
+      {
+        group: 'FREE',
+        titleKey: 'discover.accessOpen',
+        url: 'https://a.example/unknown.epub',
+        opensInApp: false,
+        accessType: 'unknown',
+        label: 'EPUB',
+        downloadable: true,
+      },
+    ]);
+  });
+
+  it('an external stream stays a browser link and is never downloadable', async () => {
+    const { client } = addonClient(() => ({
+      status: 200,
+      body: {
+        streams: [
+          {
+            name: 'Read online',
+            externalUrl: 'https://a.example/read',
+            behaviorHints: { accessType: 'borrow', format: 'pdf' },
+          },
+        ],
+      },
+    }));
+    const provider = providerWith([ADDON_A_DESCRIPTOR], client, {
+      consent: await consentFor([ADDON_A]),
+    });
+
+    const resolution = await provider.resolveAddonAccess(BOOK);
+
+    expect(resolution.canDownloadInApp).toBe(false);
+    expect(resolution.downloadUrl).toBeNull();
+    expect(resolution.options).toEqual([
+      {
+        group: 'SUBSCRIBE',
+        titleKey: 'discover.accessOpen',
+        url: 'https://a.example/read',
+        opensInApp: false,
+        accessType: 'borrow',
+        label: 'PDF',
+        downloadable: false,
+        externalUrl: 'https://a.example/read',
+      },
+    ]);
   });
 
   it('checks consent before any transport call and keeps CONSENT_REQUIRED', async () => {
@@ -364,6 +464,8 @@ describe('owned books', () => {
     expect(resolution.canDownloadInApp).toBe(false);
     expect(resolution.downloadUrl).toBeNull();
     expect(resolution.options).toHaveLength(2);
+    // Owned options stay listed, but none is offered as an in-app download.
+    expect(resolution.options.every((option) => option.downloadable === false)).toBe(true);
   });
 
   it('an unowned item is never flagged owned', async () => {

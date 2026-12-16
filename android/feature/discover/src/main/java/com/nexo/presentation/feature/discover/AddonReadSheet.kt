@@ -57,15 +57,15 @@ sealed interface AddonReadState {
 
 /**
  * Addon items bottom sheet for the resolved book (U5): the addon's
- * external options plus the legal notice, with loading / empty /
- * downloading / error states.
+ * resolved options (each with its own title) plus the legal notice, with
+ * loading / empty / downloading / error states.
  *
  * Consent gating is explicit: [AddonReadState.ConsentRequired] renders the
  * disclosure copy with allow/deny actions ([onAllowConsent] records the
  * U4 consent durably through the persistent store); every other state
- * renders only after consent exists. Links stay web-only external opens:
- * [onOpenExternal] only observes the open (e.g. analytics) — the sheet
- * always performs the external open itself.
+ * renders only after consent exists. External options open in the browser
+ * ([onOpenExternal] only observes the open, e.g. analytics); direct
+ * downloadable streams invoke [onDownloadOption] with their URL.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +75,7 @@ fun AddonReadSheet(
     onAllowConsent: () -> Unit,
     onDenyConsent: () -> Unit,
     onOpenExternal: (String) -> Unit = {},
+    onDownloadOption: (String) -> Unit = {},
     onRetry: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -103,12 +104,22 @@ fun AddonReadSheet(
             )
             NexoDivider()
             when (state) {
-                AddonReadState.Resolving, AddonReadState.Downloading -> {
+                AddonReadState.Resolving -> {
                     repeat(ADDON_READ_SKELETON_ROWS) {
                         NexoSkeletonBox(modifier = Modifier.fillMaxWidth())
                     }
                     Text(
                         text = stringResource(R.string.addon_read_resolving),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+                AddonReadState.Downloading -> {
+                    repeat(ADDON_READ_SKELETON_ROWS) {
+                        NexoSkeletonBox(modifier = Modifier.fillMaxWidth())
+                    }
+                    Text(
+                        text = stringResource(R.string.addon_read_downloading),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )
@@ -120,6 +131,7 @@ fun AddonReadSheet(
                             onOpenExternal(url)
                             uriHandler.openUri(url)
                         },
+                        onDownloadOption = onDownloadOption,
                     )
                     AddonLegalNotice()
                 } AddonReadState.Empty -> {

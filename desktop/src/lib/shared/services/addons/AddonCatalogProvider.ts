@@ -511,16 +511,30 @@ function groupOfAccessType(accessType: AccessType): AccessGroup {
 }
 
 /**
- * One stream → one option. `externalUrl` is set only for a stream that opens
- * in the browser; a `download` stream keeps its file URL in `url`.
+ * Human label for a stream: the addon's own title when non-blank, else the
+ * format name (`EPUB`/`PDF`) so an option is never anonymous.
  */
-function toStreamOption(stream: BookStream): AccessOption {
+function streamLabelOf(stream: BookStream): string {
+  const title = stream.title?.trim();
+  if (title !== undefined && title !== '') return title;
+  return stream.format.toUpperCase();
+}
+
+/**
+ * One stream → one option. `externalUrl` is set only for a stream that opens
+ * in the browser; a `download` stream keeps its file URL in `url` and is
+ * marked `downloadable` unless the book is already owned. `label` carries the
+ * addon's human title (or its format).
+ */
+function toStreamOption(stream: BookStream, owned: boolean): AccessOption {
   const option: AccessOption = {
     group: groupOfAccessType(stream.accessType),
     titleKey: 'discover.accessOpen',
     url: stream.url,
     opensInApp: false,
     accessType: stream.accessType,
+    label: streamLabelOf(stream),
+    downloadable: stream.source === 'download' && !owned,
   };
   if (stream.source === 'external') option.externalUrl = stream.url;
   return option;
@@ -746,16 +760,14 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
     // sorted, and the product rule is global across addons.
     const ordered = uniqueByUrl(orderStreams(streams));
     const owned = await this.ownedByLocalCatalog(book.id);
-    const downloadable = ordered.find(
-      (stream) => stream.source === 'download' && stream.accessType === 'public-domain',
-    );
+    const downloadable = ordered.find((stream) => stream.source === 'download');
     const canDownloadInApp = downloadable !== undefined && !owned;
 
     return {
       canDownloadInApp,
-      downloadUrl: canDownloadInApp ? downloadable.url : null,
+      downloadUrl: canDownloadInApp && downloadable !== undefined ? downloadable.url : null,
       owned,
-      options: ordered.map(toStreamOption),
+      options: ordered.map((stream) => toStreamOption(stream, owned)),
     };
   }
 

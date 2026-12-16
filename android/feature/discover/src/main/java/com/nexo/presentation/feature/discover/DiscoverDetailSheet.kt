@@ -106,6 +106,7 @@ fun DiscoverDetailSheet(
     onDenyAddonConsent: () -> Unit = {},
     onDismissAddonRead: () -> Unit = {},
     onRetryAddonRead: () -> Unit = {},
+    onDownloadAddonStream: (String) -> Unit = {},
     onRetryAccess: () -> Unit = {},
     /**
      * Human-readable byte count for the download progress line. The feature owns
@@ -190,6 +191,7 @@ fun DiscoverDetailSheet(
             state = addonRead,
             onAllowConsent = onAllowAddonConsent,
             onDenyConsent = onDenyAddonConsent,
+            onDownloadOption = onDownloadAddonStream,
             onRetry = onRetryAddonRead,
             onDismiss = onDismissAddonRead,
         )

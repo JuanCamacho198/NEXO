@@ -40,11 +40,24 @@ export interface AccessOption {
   externalUrl?: string;
   /** Addon stream provenance (additive); absent for links built here. */
   accessType?: AccessType;
+  /**
+   * Addon stream provenance (additive): human-readable stream label (e.g.
+   * `EPUB · 2.1 MB`) when the addon supplied or implied one. Absent for links
+   * built here; the render boundary falls back to `titleKey`.
+   */
+  label?: string;
+  /**
+   * Addon stream provenance (additive): true when the option is a direct file
+   * NEXO can download in-app (a non-owned `download` stream). False or absent
+   * for external links.
+   */
+  downloadable?: boolean;
 }
 
 /**
  * Resolved access for `bookId`. `downloadUrl` is non-null only when
- * `canDownloadInApp` is true (public-domain `https` download).
+ * `canDownloadInApp` is true (for the built-in resolver, a public-domain
+ * `https` download; for addon streams, the first non-owned direct download).
  */
 export interface LegalAccess {
   bookId: string;

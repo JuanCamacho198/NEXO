@@ -37,7 +37,7 @@ import type { AddonReadState } from '$lib/features/addons/useAddonReadSheet.svel
 const sheetHarness = vi.hoisted(() => ({
   machine: null as unknown,
   deps: null as unknown,
-  calls: { close: 0, retry: 0, allow: 0, deny: 0, cancelDownload: 0 },
+  calls: { close: 0, retry: 0, allow: 0, deny: 0, downloadOption: 0, cancelDownload: 0 },
 }));
 
 vi.mock('$lib/features/addons/useAddonReadSheet.svelte', async (importOriginal) => {
@@ -71,6 +71,10 @@ vi.mock('$lib/features/addons/useAddonReadSheet.svelte', async (importOriginal) 
           sheetHarness.calls.deny += 1;
           return machine.deny();
         },
+        downloadOption: (url: string) => {
+          sheetHarness.calls.downloadOption += 1;
+          return machine.downloadOption(url);
+        },
         cancelDownload: () => {
           sheetHarness.calls.cancelDownload += 1;
           machine.cancelDownload();
@@ -83,6 +87,7 @@ vi.mock('$lib/features/addons/useAddonReadSheet.svelte', async (importOriginal) 
 interface SheetMachine {
   readonly state: AddonReadState;
   open: (book: CatalogBook, addonId: string) => Promise<void>;
+  downloadOption: (url: string) => Promise<void>;
 }
 
 const ADDON_ID = 'a1b2c3d4e5f60718';
@@ -152,7 +157,14 @@ function registeredAddonRow(): Record<string, unknown> {
 }
 
 beforeEach(async () => {
-  sheetHarness.calls = { close: 0, retry: 0, allow: 0, deny: 0, cancelDownload: 0 };
+  sheetHarness.calls = {
+    close: 0,
+    retry: 0,
+    allow: 0,
+    deny: 0,
+    downloadOption: 0,
+    cancelDownload: 0,
+  };
   invokeLog.length = 0;
   vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
     invokeLog.push({ cmd, args: args as Record<string, unknown> | undefined });

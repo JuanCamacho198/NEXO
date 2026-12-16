@@ -405,6 +405,8 @@ class AddonFanoutTest {
             val access = provider.resolveAccess(book)
             assertTrue(access.canDownloadInApp)
             assertEquals("https://files.example/1342.epub", access.downloadUrl)
+            assertTrue(access.options.single().downloadable)
+            assertEquals("EPUB", access.options.single().title)
             assertEquals(
                 listOf("https://space.example/book/1342", "https://space.example/resolve/1342"),
                 transport.calls,

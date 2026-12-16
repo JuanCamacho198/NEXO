@@ -17,6 +17,7 @@
   import type { ReaderBook } from '$lib/shared/types';
   import { openableLibraryBook } from './discoverLibraryMatch';
   import { filterBooksBySource } from './discoverSourceFilter';
+  import { addonsState } from '$lib/features/addons/addonsStore.svelte';
   import { createDiscoverAddonReadSheet } from './discoverAddonAccess';
   import DiscoverCard from './DiscoverCard.svelte';
   import DiscoverDetail from './DiscoverDetail.svelte';
@@ -99,6 +100,14 @@
     sources = discoverState.refreshSources();
     sourceCount = sources.length;
   }
+
+  // Cold start: the read sheet's addon-name port reads `addonsState.installed`,
+  // otherwise refreshed only when the Addons screen mounts. One startup read
+  // here keeps the sheet header showing the real addon name. The effect reads
+  // no reactive state, so it runs once.
+  $effect(() => {
+    void addonsState.refresh();
+  });
 
   // Browse-first load: every rail resolves through an explicit featured ordering
   // or a non-empty term search, and each rail fails without affecting the others.
@@ -248,6 +257,7 @@
       onAddonAllow={() => void addonReadSheet.allow()}
       onAddonDeny={() => void addonReadSheet.deny()}
       onAddonCancel={() => addonReadSheet.cancelDownload()}
+      onAddonDownloadOption={(url) => void addonReadSheet.downloadOption(url)}
     />
   {/if}
 

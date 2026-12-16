@@ -10,6 +10,7 @@ import com.nexo.data.remote.addons.protocol.BookStream
 import com.nexo.data.remote.addons.protocol.CatalogRequest
 import com.nexo.data.remote.addons.protocol.IdRequest
 import com.nexo.data.remote.addons.protocol.StreamAccessType
+import com.nexo.data.remote.addons.protocol.StreamFormat
 import com.nexo.data.remote.addons.protocol.StreamSource
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.CatalogSourceInfo
@@ -33,6 +34,9 @@ import kotlinx.coroutines.coroutineScope
  * U4 external-open link title (localized copy, if any, belongs to U5).
  */
 private const val TITLE_OPEN_EXTERNAL = "Open"
+
+private const val TITLE_FORMAT_EPUB = "EPUB"
+private const val TITLE_FORMAT_PDF = "PDF"
 
 /**
  * One [CatalogProvider] for every installed addon: the port stays
@@ -133,6 +137,9 @@ class AddonCatalogProvider(
      *   failing is a dropped contribution, never an error.
      * - `AddonDeliveryGuard.assertDeliverableStream` has already dropped every
      *   torrent; this class adds no second filtering path.
+     * - Every direct `url` stream from a consented addon is downloadable in-app
+     *   regardless of its declared `accessType`; `externalUrl` streams stay
+     *   external. The first downloadable stream becomes [LegalAccess.downloadUrl].
      * - An owned book keeps its options but is never downloaded again.
      */
     suspend fun resolveAccess(book: CatalogBook): LegalAccess {
@@ -145,7 +152,7 @@ class AddonCatalogProvider(
         if (streams.isEmpty()) return emptyAccess(book.id)
 
         val owned = ownedByLocalCatalog(book.id)
-        val downloadable = streams.firstOrNull { it.source == StreamSource.DOWNLOAD && it.accessType == StreamAccessType.PUBLIC_DOMAIN }
+        val downloadable = streams.firstOrNull { it.source == StreamSource.DOWNLOAD }
         val canDownloadInApp = downloadable != null && !owned
         return LegalAccess(
             bookId = book.id,
@@ -258,6 +265,11 @@ class AddonCatalogProvider(
     /**
      * One stream → one option. A loan behaves like a lending subscription:
      * there is deliberately no separate LEND group.
+     *
+     * The visible label is the stream's own `title` when present; otherwise a
+     * direct download falls back to its format (`EPUB` / `PDF`) and an external
+     * link to the generic open label. `downloadable` marks every direct `url`
+     * stream (owned flags are applied separately so the row stays visible).
      */
     private fun toAccessOption(
         stream: BookStream,
@@ -269,7 +281,25 @@ class AddonCatalogProvider(
                 StreamAccessType.BORROW -> AccessGroup.SUBSCRIBE
                 else -> AccessGroup.FREE
             }
-        return AccessOption(group, TITLE_OPEN_EXTERNAL, stream.url, opensInApp = false, owned = owned)
+        return AccessOption(
+            group = group,
+            title = streamTitle(stream),
+            url = stream.url,
+            opensInApp = false,
+            owned = owned,
+            downloadable = stream.source == StreamSource.DOWNLOAD,
+        )
+    }
+
+    /** Own title → direct-download format label → generic external label. */
+    private fun streamTitle(stream: BookStream): String {
+        val ownTitle = stream.title?.trim()?.takeIf { it.isNotEmpty() }
+        if (ownTitle != null) return ownTitle
+        if (stream.source != StreamSource.DOWNLOAD) return TITLE_OPEN_EXTERNAL
+        return when (stream.format) {
+            StreamFormat.EPUB -> TITLE_FORMAT_EPUB
+            StreamFormat.PDF -> TITLE_FORMAT_PDF
+        }
     }
 
     /** Local catalog match on the provenance item id; a failed lookup owns nothing. */
