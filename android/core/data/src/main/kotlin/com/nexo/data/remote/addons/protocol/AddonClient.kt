@@ -396,7 +396,10 @@ class AddonClient(
     private fun readStreams(
         body: Any?,
         addon: AddonDescriptorV3,
-    ): List<BookStream> = AddonPayloads.parseStreamPayload(body).streams.map { it.copy(addonId = addon.id, addedAt = addon.addedAt) }
+    ): List<BookStream> =
+        AddonPayloads.parseStreamPayload(body).streams.map {
+            it.copy(addonId = addon.id, addedAt = addon.addedAt, addonPosition = addon.position)
+        }
 
     private suspend fun <T> collect(spec: FanoutSpec<T>): FanoutResult<T> {
         val jobs = mutableListOf<Job<T>>()

@@ -21,6 +21,39 @@
   - `HIGHLIGHT` / `BOOKMARK` / `READING_SESSION` **per `id`** — atomic enqueue, never coalesced across ids (each highlight/bookmark/session is its own row). `entityId == id`, payload contains `id`.
   - Processor gated by `hasLiveSession` — `SupabaseProgressSync.processOutbox` (Android) / `SyncOutboxService.flush` (Desktop) with circuit-breaker on 400/401 (60→120→240→300s cap).
 
+## Addon sync (`user_addons`)
+
+- **Table** `public.user_addons`, PK `(user_id, addon_id)` where `addon_id` is the shared
+  registry id (`sha256(url)` first 16 lowercase hex on both clients). Columns: `url`,
+  `manifest_json` (validated v3 manifest snapshot), `enabled`, `position` (lower = higher
+  priority), `stream_consent`, `library_meta_consent`, `updated_at` (client LWW stamp),
+  `deleted_at` (uninstall tombstone), `synced_at` (server cursor via `set_synced_at`).
+  RLS own-row policies; `lww_write_guard` (`lww_skip_stale_or_undelete`); tombstones
+  pruned by `prune_soft_deleted` (30 days).
+- **Push**: outbox entity `ADDON` carries the full row snapshot, coalesced per addon
+  (desktop `AddonSyncQueue.ts`, Android `AddonOutbox.kt` + `SyncEntityType.ADDON`); blind
+  upsert on `user_id,addon_id` (server trigger drops stale writes). Uninstall writes a
+  `deleted_at` tombstone and clears local consents.
+- **Pull**: keyset-paged by `(synced_at, addon_id)` (500/page), gated by the live session;
+  cursor stored beside existing account sync cursors. Apply is LWW (`remote.updated_at >
+  local.updated_at`), validates `addon_id == sha256(url)[0:16]`, HTTPS, and the manifest
+  snapshot before touching local state; tombstones delete the local addon and both
+  consent scopes; never performs network I/O.
+- **Consents**: `stream_consent` / `library_meta_consent` sync with the row (Desktop
+  `addon_consent` SQLite, Android `PersistentAddonConsentStore` SharedPreferences with
+  per-addon stamps); every consent mutation bumps `updated_at` and queues an `ADDON` row.
+- **Priority**: `position ASC, addon_id ASC` is the addon priority tiebreak in catalog
+  fan-out and stream option ordering (accessType/format product order stays first).
+  Desktop passes `position` into the protocol `addedAt` tiebreak; Android carries an
+  explicit `position` on its descriptor.
+- **Never synced**: `addons.allowLocalNetwork`, `addon_network_policy`, credentials,
+  caches, circuit breakers, health, downloaded files, and `/configure` settings (no
+  protocol config yet — additive follow-up when it lands).
+- **Known limitation**: outbox rows are account-scoped, so mutations performed while
+  signed out are not queued. First-sync reconciliation pushes existing local rows
+  (including their updated `updated_at`); an uninstall performed while signed out leaves
+  no tombstone and the remote row can reappear after signing in.
+
 ## CFI-First Derived Page (LWW+Version, PR1+PR4)
 
 - Canonical state: `cfiLocation` / `cfiRange` + `percentage` + `locatorJson` (Readium `{"href","type":"application/xhtml+xml","locations":{"fragment":"epubcfi(...)","progression":0.42}}`).

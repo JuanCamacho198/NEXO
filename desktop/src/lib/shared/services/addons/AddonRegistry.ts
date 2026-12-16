@@ -21,6 +21,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 import { addonIdFromUrl } from './addonId';
 import { addonConsent } from './AddonConsent';
+import { enqueueAddonEvent, type AddonSyncEvent } from './AddonSyncQueue';
 import {
   AddonFetchError,
   AddonFetchErrorCode,
@@ -63,22 +64,27 @@ export interface InstalledAddonRow {
   manifest: AddonManifestV3 | AddonManifest;
   enabled: boolean;
   addedAt: number;
+  position: number;
+  updatedAt: number;
 }
 
 /** Raw persistence row; mirrors Rust `InstalledAddonDto` / Room `AddonEntity`. */
-interface RegistryStoreRow {
+export interface RegistryStoreRow {
   id: string;
   url: string;
   manifestJson: string;
   enabled: boolean;
   addedAt: number;
+  position: number;
+  updatedAt: number;
 }
 
 export interface AddonRegistryStore {
   listInstalled(): Promise<RegistryStoreRow[]>;
   upsert(row: RegistryStoreRow): Promise<void>;
-  setEnabled(id: string, enabled: boolean): Promise<void>;
+  setEnabled(id: string, enabled: boolean, updatedAt: number): Promise<void>;
   uninstall(id: string): Promise<void>;
+  setPositions?(orderedIds: string[], updatedAt: number): Promise<RegistryStoreRow[]>;
 }
 
 /** Default store: the thin Rust CRUD commands (desktop only). */
@@ -91,12 +97,16 @@ class TauriAddonRegistryStore implements AddonRegistryStore {
     await invoke('upsertInstalledAddon', { addon: row });
   }
 
-  async setEnabled(id: string, enabled: boolean): Promise<void> {
-    await invoke('setAddonEnabled', { id, enabled });
+  async setEnabled(id: string, enabled: boolean, updatedAt: number): Promise<void> {
+    await invoke('setAddonEnabled', { id, enabled, updatedAt });
   }
 
   async uninstall(id: string): Promise<void> {
     await invoke('deleteInstalledAddon', { id });
+  }
+
+  async setPositions(orderedIds: string[], updatedAt: number): Promise<RegistryStoreRow[]> {
+    return invoke<RegistryStoreRow[]>('setAddonPositions', { orderedIds, updatedAt });
   }
 }
 
@@ -255,8 +265,9 @@ function parseStoredManifest(manifestJson: string): AddonManifestV3 | null {
 }
 
 function compareRows(left: ParsedRow, right: ParsedRow): number {
-  if (left.row.addedAt !== right.row.addedAt) return left.row.addedAt - right.row.addedAt;
-  return left.row.id.localeCompare(right.row.id);
+  if (left.row.position !== right.row.position) return left.row.position - right.row.position;
+  if (left.row.id === right.row.id) return 0;
+  return left.row.id < right.row.id ? -1 : 1;
 }
 
 export class AddonRegistry {
@@ -267,6 +278,10 @@ export class AddonRegistry {
   private readonly listeners = new Set<(version: number) => void>();
   private readonly clients = new Map<string, AddonClient>();
   private readonly onUninstalled: ((addonId: string) => Promise<void>) | undefined;
+  private readonly onMutation: ((event: AddonSyncEvent) => Promise<void>) | undefined;
+  private readonly readConsents: (
+    addonId: string,
+  ) => Promise<{ stream: boolean; libraryMeta: boolean }>;
   private mutationVersion = 0;
 
   constructor(
@@ -282,6 +297,10 @@ export class AddonRegistry {
        * clear (tests, one-off registries).
        */
       onUninstalled?: (addonId: string) => Promise<void>;
+      /** Sync hook: enqueues the full-row outbox payload after every mutation. */
+      onMutation?: (event: AddonSyncEvent) => Promise<void>;
+      /** Consent snapshot reader included in pushed addon rows. */
+      readConsents?: (addonId: string) => Promise<{ stream: boolean; libraryMeta: boolean }>;
     } = {},
   ) {
     this.store = options.store ?? new TauriAddonRegistryStore();
@@ -289,6 +308,9 @@ export class AddonRegistry {
     this.resourceTransport = options.resourceTransport ?? createAddonResourceTransport();
     this.now = options.now ?? (() => Date.now());
     this.onUninstalled = options.onUninstalled;
+    this.onMutation = options.onMutation;
+    this.readConsents =
+      options.readConsents ?? (async () => ({ stream: false, libraryMeta: false }));
   }
 
   async install(url: string): Promise<AddonManifestV3> {
@@ -324,19 +346,23 @@ export class AddonRegistry {
       manifest,
       enabled: row.enabled,
       addedAt: row.addedAt,
+      position: row.position,
+      updatedAt: row.updatedAt,
     }));
   }
 
   /**
-   * The rows as protocol descriptors, in install order. This is the only shape
-   * the router and the fan-out client ever see.
+   * The rows as protocol descriptors, ordered by priority. The protocol sorts
+   * candidates/streams by `addedAt` as its addon tiebreak; desktop passes the
+   * local `position` rank there so user priority (position ASC, id ASC) drives
+   * catalog fan-out and stream option ordering without changing the package.
    */
   async listDescriptors(): Promise<AddonDescriptor[]> {
     const rows = await this.readRows();
     return rows.map(({ row, manifest }) => ({
       id: row.id,
       installUrl: row.url,
-      addedAt: row.addedAt,
+      addedAt: row.position,
       enabled: row.enabled,
       manifest,
     }));
@@ -356,14 +382,30 @@ export class AddonRegistry {
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<void> {
+    const existing = (await this.store.listInstalled()).find((row) => row.id === id);
+    const updatedAt = this.now();
     try {
-      await this.store.setEnabled(id, enabled);
+      await this.store.setEnabled(id, enabled, updatedAt);
+      if (existing) {
+        await this.emitMutation({
+          addonId: existing.id,
+          url: existing.url,
+          manifestJson: existing.manifestJson,
+          enabled,
+          position: existing.position,
+          updatedAt,
+          deletedAt: null,
+        });
+      }
     } finally {
       this.notifyChanged();
     }
   }
 
   async uninstall(id: string): Promise<void> {
+    const existing = (await this.store.listInstalled()).find((row) => row.id === id);
+    const consent = existing ? await this.readConsents(id) : null;
+    const updatedAt = this.now();
     try {
       await this.store.uninstall(id);
     } finally {
@@ -375,8 +417,65 @@ export class AddonRegistry {
       } catch {
         // A consent-clearing failure must not report the uninstall as failed.
       }
+      if (existing) {
+        await this.emitMutation({
+          addonId: existing.id,
+          url: existing.url,
+          manifestJson: existing.manifestJson,
+          enabled: existing.enabled,
+          position: existing.position,
+          updatedAt,
+          deletedAt: updatedAt,
+          streamConsent: consent?.stream ?? false,
+          libraryMetaConsent: consent?.libraryMeta ?? false,
+        });
+      }
       this.notifyChanged();
     }
+  }
+
+  /** Move an installed addon one slot up or down in the priority list. */
+  async reorderAddon(id: string, direction: 'up' | 'down'): Promise<void> {
+    const orderedIds = (await this.store.listInstalled())
+      .slice()
+      .sort((left, right) => {
+        if (left.position !== right.position) return left.position - right.position;
+        if (left.id === right.id) return 0;
+        return left.id < right.id ? -1 : 1;
+      })
+      .map((row) => row.id);
+    const index = orderedIds.indexOf(id);
+    if (index < 0) return;
+    const target = direction === 'up' ? index - 1 : index + 1;
+    if (target < 0 || target >= orderedIds.length) return;
+    const next = orderedIds.slice();
+    [next[index], next[target]] = [next[target], next[index]];
+    await this.setAddonPositions(next);
+  }
+
+  /** Persist a complete priority ordering and push the affected rows. */
+  async setAddonPositions(orderedIds: string[]): Promise<void> {
+    if (!this.store.setPositions) return;
+    const updatedAt = this.now();
+    const affected = await this.store.setPositions(orderedIds, updatedAt);
+    for (const row of affected) {
+      await this.emitMutation({
+        addonId: row.id,
+        url: row.url,
+        manifestJson: row.manifestJson,
+        enabled: row.enabled,
+        position: row.position,
+        updatedAt: row.updatedAt > 0 ? row.updatedAt : updatedAt,
+        deletedAt: null,
+      });
+    }
+    if (affected.length > 0) this.notifyChanged();
+  }
+
+  /** Pull applied remote rows outside the registry: rebuild clients + listeners. */
+  notifyExternalChange(): void {
+    this.clients.clear();
+    this.notifyChanged();
   }
 
   /**
@@ -407,18 +506,64 @@ export class AddonRegistry {
       );
     }
     const addonId = await addonIdFromUrl(url);
-    const existing = (await this.store.listInstalled()).find((row) => row.id === addonId);
+    const installed = await this.store.listInstalled();
+    const existing = installed.find((row) => row.id === addonId);
+    const now = this.now();
+    const nextPosition =
+      installed.length === 0 ? 0 : Math.max(...installed.map((row) => row.position)) + 1;
+    const position = existing ? existing.position : nextPosition;
+    const enabled = existing ? existing.enabled : true;
     await this.store.upsert({
       id: addonId,
       url,
       manifestJson,
-      enabled: existing ? existing.enabled : true,
-      addedAt: existing ? existing.addedAt : this.now(),
+      enabled,
+      addedAt: existing ? existing.addedAt : now,
+      position,
+      updatedAt: now,
+    });
+    await this.emitMutation({
+      addonId,
+      url,
+      manifestJson,
+      enabled,
+      position,
+      updatedAt: now,
+      deletedAt: null,
     });
     // A reinstalled manifest invalidates that addon's cached pages and breaker.
     this.clients.delete(addonId);
     this.notifyChanged();
     return manifest;
+  }
+
+  private async emitMutation(
+    event: Omit<AddonSyncEvent, 'streamConsent' | 'libraryMetaConsent'> & {
+      streamConsent?: boolean;
+      libraryMetaConsent?: boolean;
+    },
+  ): Promise<void> {
+    if (!this.onMutation) return;
+    try {
+      const consents =
+        event.streamConsent !== undefined && event.libraryMetaConsent !== undefined
+          ? { stream: event.streamConsent, libraryMeta: event.libraryMetaConsent }
+          : await this.readConsents(event.addonId);
+      const resolved: AddonSyncEvent = {
+        addonId: event.addonId,
+        url: event.url,
+        manifestJson: event.manifestJson,
+        enabled: event.enabled,
+        position: event.position,
+        updatedAt: event.updatedAt,
+        deletedAt: event.deletedAt,
+        streamConsent: consents.stream,
+        libraryMetaConsent: consents.libraryMeta,
+      };
+      await this.onMutation(resolved);
+    } catch {
+      // A sync-queue failure must never fail the local registry mutation.
+    }
   }
 
   private async readRows(): Promise<ParsedRow[]> {
@@ -450,6 +595,14 @@ export function getAddonRegistry(): AddonRegistry {
     // Uninstall revokes both consent scopes in the same operation, so a
     // reinstall never inherits `stream` OR `library_meta`.
     onUninstalled: (addonId) => addonConsent.forget(addonId),
+    onMutation: (event) => enqueueAddonEvent(event),
+    readConsents: async (addonId) => {
+      await addonConsent.ensureLoaded();
+      return {
+        stream: addonConsent.hasConsent(addonId),
+        libraryMeta: addonConsent.hasLibraryMetaConsent(addonId),
+      };
+    },
   });
   return sharedRegistry;
 }

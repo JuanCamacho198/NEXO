@@ -28,12 +28,24 @@ interface CatchUpCursorStore {
         userId: String,
         epochMillis: Long,
     )
+
+    /** False until this account completed its first addon reconciliation + full pull. */
+    fun isAddonReconciled(userId: String): Boolean = false
+
+    fun setAddonReconciled(userId: String) {}
 }
 
 class InMemoryCatchUpCursorStore : CatchUpCursorStore {
     private val cursors = ConcurrentHashMap<String, Long>()
     private val markers = ConcurrentHashMap<String, String>()
     private val readingMarkers = ConcurrentHashMap<String, String>()
+    private val addonReconciled = ConcurrentHashMap.newKeySet<String>()
+
+    override fun isAddonReconciled(userId: String): Boolean = userId in addonReconciled
+
+    override fun setAddonReconciled(userId: String) {
+        addonReconciled.add(userId)
+    }
 
     override fun getReadingDataMarker(userId: String): String? = readingMarkers[userId]
 
@@ -95,7 +107,15 @@ class SharedPreferencesCatchUpCursorStore(
         prefs.edit().putString(readingMarkerKey(userId), syncedAt).apply()
     }
 
+    override fun isAddonReconciled(userId: String): Boolean = prefs.getBoolean(addonReconciledKey(userId), false)
+
+    override fun setAddonReconciled(userId: String) {
+        prefs.edit().putBoolean(addonReconciledKey(userId), true).apply()
+    }
+
     private fun readingMarkerKey(userId: String) = "reading_data_synced_until:$userId"
+
+    private fun addonReconciledKey(userId: String) = "addon_reconciled:$userId"
 
     private fun key(userId: String) = "last_pull:$userId"
 

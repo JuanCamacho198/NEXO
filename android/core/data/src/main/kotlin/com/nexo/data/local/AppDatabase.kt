@@ -56,7 +56,7 @@ import com.nexo.data.local.entity.TranslationCacheEntity
         CollectionEntity::class,
         CollectionBookEntity::class,
     ],
-    version = 42,
+    version = 43,
     exportSchema = true,
 )
 @TypeConverters(NotificationConverters::class)

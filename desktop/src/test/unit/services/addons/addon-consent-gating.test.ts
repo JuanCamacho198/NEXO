@@ -190,6 +190,8 @@ describe('search/getDetails stay ungated (regression)', () => {
       manifest: SPACE_MANIFEST,
       enabled: true,
       addedAt: 1,
+      position: 0,
+      updatedAt: 1,
     };
   }
 

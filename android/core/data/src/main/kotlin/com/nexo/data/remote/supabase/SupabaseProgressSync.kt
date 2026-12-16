@@ -73,6 +73,7 @@ class SupabaseProgressSync(
     private val clock: () -> Long = System::currentTimeMillis,
     private val stampClock: () -> Long = System::currentTimeMillis,
     private val collectionSync: CollectionSync? = null,
+    private val addonSync: AddonSync? = null,
 ) {
     private val outboxCommit: OutboxCommit = outboxCommit ?: OutboxCommit(outboxDao)
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -218,10 +219,17 @@ class SupabaseProgressSync(
         if (!hasLiveSession()) return false
         val session = sessionManager.ensureFreshSession().getOrNull() ?: return false
         val userId = session.userId
-        pushPendingBeforePull()
-        val startedAt = clock()
-        val sinceIso = userStatePullSince(catchUpCursor.getReadingDataMarker(userId))
         return try {
+            val userStateSince = userStatePullSince(catchUpCursor.getUserStateMarker(userId))
+            val addonReconciled = catchUpCursor.isAddonReconciled(userId)
+            val addonsSince = if (addonReconciled) userStateSince else null
+            if (!addonReconciled && addonSync != null) {
+                addonSync.reconcileLocal(userId)
+                catchUpCursor.setAddonReconciled(userId)
+            }
+            pushPendingBeforePull()
+            val startedAt = clock()
+            val sinceIso = userStatePullSince(catchUpCursor.getReadingDataMarker(userId))
             val changes = outboxCommit.retryOnceIfSessionRejected { dataSource.fetchChangesSince(userId, sinceIso) }
             logRowsForMissingBooks(changes, userId)
             changes.progress.forEach { applyRemoteProgress(it) }
@@ -232,11 +240,12 @@ class SupabaseProgressSync(
                 changes.progress.map { it.syncedAt } + changes.bookmarks.map { it.syncedAt } +
                     changes.highlights.map { it.syncedAt } + changes.sessions.map { it.syncedAt },
             )?.let { catchUpCursor.setReadingDataMarker(userId, it) }
-            val userStateSince = userStatePullSince(catchUpCursor.getUserStateMarker(userId))
             val userBooks = outboxCommit.retryOnceIfSessionRejected { dataSource.fetchUserBookChanges(userId, userStateSince) }
             userBooks.forEach { applyRemoteUserBookState(it, userId) }
             val collectionsUntil = outboxCommit.retryOnceIfSessionRejected { collectionSync?.pull(userId, userStateSince) }
-            maxSyncedAt(userBooks.map { it.syncedAt } + collectionsUntil)?.let { catchUpCursor.setUserStateMarker(userId, it) }
+            val addonsUntil = outboxCommit.retryOnceIfSessionRejected { addonSync?.pull(userId, addonsSince) }
+            maxSyncedAt(userBooks.map { it.syncedAt } + collectionsUntil + addonsUntil)
+                ?.let { catchUpCursor.setUserStateMarker(userId, it) }
             catchUpCursor.set(userId, startedAt)
             true
         } catch (e: CancellationException) {
@@ -410,6 +419,7 @@ class SupabaseProgressSync(
                 SyncEntityType.READING_SESSION.name -> processSessionItem(item, authSession.userId)
                 SyncEntityType.BOOK_STATE.name -> processBookStateItem(item, authSession.userId)
                 SyncEntityType.COLLECTION.name, SyncEntityType.COLLECTION_BOOK.name -> processCollectionItem(item, authSession.userId)
+                SyncEntityType.ADDON.name -> processAddonItem(item, authSession.userId)
             }
         }
 
@@ -472,6 +482,28 @@ class SupabaseProgressSync(
     ) {
         if (!hasLiveSession()) return
         val sync = collectionSync
+        if (sync == null) {
+            commitOutbox(item) { ApplyOutcome.Ok }
+            return
+        }
+        commitOutbox(item) {
+            try {
+                sync.push(item, userId)
+                ApplyOutcome.Ok
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ApplyOutcome.Retryable(e)
+            }
+        }
+    }
+
+    private suspend fun processAddonItem(
+        item: com.nexo.data.local.entity.SyncOutboxEntity,
+        userId: String,
+    ) {
+        if (!hasLiveSession()) return
+        val sync = addonSync
         if (sync == null) {
             commitOutbox(item) { ApplyOutcome.Ok }
             return

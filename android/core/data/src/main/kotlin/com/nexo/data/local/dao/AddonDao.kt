@@ -12,7 +12,7 @@ import com.nexo.data.local.entity.AddonEntity
  */
 @Dao
 interface AddonDao {
-    @Query("SELECT * FROM installed_addons ORDER BY added_at ASC")
+    @Query("SELECT * FROM installed_addons ORDER BY position ASC, id ASC")
     suspend fun getAll(): List<AddonEntity>
 
     @Query("SELECT * FROM installed_addons WHERE id = :id LIMIT 1")

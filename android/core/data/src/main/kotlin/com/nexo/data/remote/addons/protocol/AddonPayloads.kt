@@ -63,6 +63,8 @@ data class BookStream(
      * reads the registry.
      */
     val addedAt: Long? = null,
+    /** Registry priority (`position`) for the addon tie-break; null falls back to [addedAt]. */
+    val addonPosition: Int? = null,
 )
 
 data class CatalogPayload(
@@ -288,17 +290,30 @@ object AddonPayloads {
                 if (byFormat != 0) {
                     byFormat
                 } else {
-                    val byAddedAt =
-                        (left.addedAt ?: UNSTAMPED_ADDON_ADDED_AT).compareTo(right.addedAt ?: UNSTAMPED_ADDON_ADDED_AT)
-                    if (byAddedAt != 0) byAddedAt else compareAddonIds(left.addonId, right.addonId)
+                    val byPriority = compareStreamPriority(left, right)
+                    if (byPriority != 0) byPriority else compareAddonIds(left.addonId, right.addonId)
                 }
             }
+        }
+
+    private fun compareStreamPriority(
+        left: BookStream,
+        right: BookStream,
+    ): Int =
+        when {
+            left.addonPosition != null && right.addonPosition != null ->
+                left.addonPosition.compareTo(right.addonPosition)
+            left.addonPosition == null && right.addonPosition == null ->
+                (left.addedAt ?: UNSTAMPED_ADDON_ADDED_AT).compareTo(right.addedAt ?: UNSTAMPED_ADDON_ADDED_AT)
+            else ->
+                (left.addonPosition ?: Int.MAX_VALUE).compareTo(right.addonPosition ?: Int.MAX_VALUE)
         }
 
     /**
      * The product order of the option list, not install order: `public-domain` →
      * `borrow` → `purchase` → `unknown`, then `epub` → `pdf`, then addon
-     * `addedAt`, then addon `id`. Stable, so ties keep the fan-out order.
+     * priority (`position`, legacy `addedAt` when unset), then addon `id`.
+     * Stable, so ties keep the fan-out order.
      */
     fun orderStreams(streams: List<BookStream>): List<BookStream> = streams.sortedWith(COMPARE_STREAMS)
 

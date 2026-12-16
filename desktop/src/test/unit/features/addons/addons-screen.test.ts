@@ -61,6 +61,8 @@ interface FakeAddonRow {
   manifest: AddonManifest;
   enabled: boolean;
   addedAt: number;
+  position: number;
+  updatedAt: number;
 }
 
 /** In-memory registry behind the real factory: both surfaces share one. */
@@ -93,7 +95,18 @@ function sharedAddonRegistry(): {
       const id = await registryAddonIdFromUrl(url);
       const existing = rows.find((r) => r.id === id);
       if (existing) existing.manifest = manifest;
-      else rows.push({ id, url, manifest, enabled: true, addedAt: (clock += 1) });
+      else {
+        const stamp = (clock += 1);
+        rows.push({
+          id,
+          url,
+          manifest,
+          enabled: true,
+          addedAt: stamp,
+          position: rows.length,
+          updatedAt: stamp,
+        });
+      }
       notify();
       return manifest;
     },
@@ -222,6 +235,8 @@ describe('addons installed list (presentational)', () => {
             manifest: SPACE_MANIFEST,
             enabled: true,
             addedAt: 1,
+            position: 0,
+            updatedAt: 1,
           },
         ],
         onToggle,
@@ -258,6 +273,8 @@ describe('addons installed list (presentational)', () => {
             manifest: SPACE_MANIFEST,
             enabled: true,
             addedAt: 1,
+            position: 0,
+            updatedAt: 1,
           },
         ],
         installOutcome: { kind: 'error' as const, code: 'ADDON_FETCH_INVALID_MANIFEST' },
@@ -287,6 +304,8 @@ describe('addons installed list (presentational)', () => {
             manifest: SPACE_MANIFEST,
             enabled: false,
             addedAt: 1,
+            position: 0,
+            updatedAt: 1,
           },
         ],
         installOutcome: { kind: 'offline' as const },

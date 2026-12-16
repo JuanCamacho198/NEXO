@@ -268,4 +268,4 @@ internal fun MetaPreview.toLibraryMeta(): LibraryMeta =
         coverUrl = poster,
     )
 
-internal fun InstalledAddonRow.toDescriptor(): AddonDescriptorV3 = AddonDescriptorV3(id, url, addedAt, enabled, manifest)
+internal fun InstalledAddonRow.toDescriptor(): AddonDescriptorV3 = AddonDescriptorV3(id, url, addedAt, enabled, manifest, position)

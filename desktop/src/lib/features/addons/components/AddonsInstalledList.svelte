@@ -6,6 +6,8 @@
   import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Puzzle from 'lucide-svelte/icons/puzzle';
+  import ChevronUp from 'lucide-svelte/icons/chevron-up';
+  import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import { panelClass } from '$lib/shared/ui/emberStyles';
   import AddonInstallForm from './AddonInstallForm.svelte';
 
@@ -40,6 +42,7 @@
     onInstall: () => void;
     onToggle: (id: string, enabled: boolean) => void;
     onUninstall: (id: string) => void;
+    onReorder?: (id: string, direction: 'up' | 'down') => void;
     /** Slice 8 fill point: per-addon consent control. */
     consentControl?: Snippet<[{ addon: InstalledAddonRow; granted: boolean }]>;
     /** Slice 9 fill point: capability badges. */
@@ -60,6 +63,7 @@
     onInstall,
     onToggle,
     onUninstall,
+    onReorder,
     consentControl,
     capabilityBadges,
   }: Props = $props();
@@ -106,7 +110,7 @@
     </div>
   {:else}
     <ul class="flex max-w-3xl flex-col divide-y divide-(--color-edge) {frame}">
-      {#each installed as addon (addon.id)}
+      {#each installed as addon, index (addon.id)}
         <li class="flex flex-col gap-3 py-4">
           <div class="flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
@@ -126,6 +130,28 @@
               </div>
             </div>
             <div class="flex shrink-0 items-center gap-2">
+              <div class="flex items-center gap-1">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('addons.reorder.up', { name: addon.manifest.name })}
+                  title={t('addons.reorder.up', { name: addon.manifest.name })}
+                  disabled={isBusy || index === 0}
+                  onclick={() => onReorder?.(addon.id, 'up')}
+                >
+                  <ChevronUp size={16} strokeWidth={2} />
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('addons.reorder.down', { name: addon.manifest.name })}
+                  title={t('addons.reorder.down', { name: addon.manifest.name })}
+                  disabled={isBusy || index === installed.length - 1}
+                  onclick={() => onReorder?.(addon.id, 'down')}
+                >
+                  <ChevronDown size={16} strokeWidth={2} />
+                </Button>
+              </div>
               <Button
                 variant="secondary"
                 size="sm"

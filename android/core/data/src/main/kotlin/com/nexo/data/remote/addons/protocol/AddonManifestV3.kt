@@ -68,4 +68,6 @@ data class AddonDescriptorV3(
     val addedAt: Long,
     val enabled: Boolean,
     val manifest: AddonManifestV3,
+    /** Registry priority (`position`); null keeps the legacy addedAt ordering for hand-built descriptors. */
+    val position: Int? = null,
 )

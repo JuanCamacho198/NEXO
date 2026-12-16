@@ -14,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -114,6 +116,8 @@ fun AddonManagementRoute(
         onInstall = viewModel::install,
         onToggle = viewModel::toggle,
         onUninstall = viewModel::uninstall,
+        onMoveUp = viewModel::moveUp,
+        onMoveDown = viewModel::moveDown,
         onConsentChange = viewModel::setConsent,
         onLibraryMetaConsentChange = viewModel::setLibraryMetaConsent,
         onAllowLocalNetworkChange = viewModel::setAllowLocalNetwork,
@@ -167,6 +171,8 @@ fun AddonManagementScreen(
     onUninstall: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onMoveUp: (String) -> Unit = {},
+    onMoveDown: (String) -> Unit = {},
     onConsentChange: (String, Boolean) -> Unit = { _, _ -> },
     onLibraryMetaConsentChange: (String, Boolean) -> Unit = { _, _ -> },
     onNavigateToLegal: () -> Unit = {},
@@ -232,14 +238,18 @@ fun AddonManagementScreen(
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        uiState.installed.forEach { row ->
+                        uiState.installed.forEachIndexed { index, row ->
                             AddonRow(
                                 row = row,
                                 isBusy = uiState.isBusy,
+                                canMoveUp = index > 0,
+                                canMoveDown = index < uiState.installed.lastIndex,
                                 hasConsent = row.id in uiState.consentedIds,
                                 hasLibraryMetaConsent = row.id in uiState.libraryMetaIds,
                                 onToggle = onToggle,
                                 onUninstall = onUninstall,
+                                onMoveUp = onMoveUp,
+                                onMoveDown = onMoveDown,
                                 onConsentChange = onConsentChange,
                                 onLibraryMetaConsentChange = onLibraryMetaConsentChange,
                                 onOpenCapabilities = onOpenCapabilities,
@@ -348,10 +358,14 @@ fun BuiltInSourcesSection(
 private fun AddonRow(
     row: InstalledAddonRow,
     isBusy: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     hasConsent: Boolean,
     hasLibraryMetaConsent: Boolean,
     onToggle: (String, Boolean) -> Unit,
     onUninstall: (String) -> Unit,
+    onMoveUp: (String) -> Unit,
+    onMoveDown: (String) -> Unit,
     onConsentChange: (String, Boolean) -> Unit,
     onLibraryMetaConsentChange: (String, Boolean) -> Unit,
     onOpenCapabilities: (String) -> Unit,
@@ -420,6 +434,36 @@ private fun AddonRow(
                     Text(
                         text = stringResource(R.string.settings_addons_uninstall),
                         color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val moveUpLabel = stringResource(R.string.settings_addons_move_up)
+                val moveDownLabel = stringResource(R.string.settings_addons_move_down)
+                IconButton(
+                    onClick = { onMoveUp(row.id) },
+                    enabled = !isBusy && canMoveUp,
+                    modifier = Modifier.semantics { contentDescription = moveUpLabel },
+                ) {
+                    Icon(
+                        imageVector = NexoIcons.ChevronUp,
+                        contentDescription = moveUpLabel,
+                    )
+                }
+                IconButton(
+                    onClick = { onMoveDown(row.id) },
+                    enabled = !isBusy && canMoveDown,
+                    modifier = Modifier.semantics { contentDescription = moveDownLabel },
+                ) {
+                    Icon(
+                        imageVector = NexoIcons.ChevronDown,
+                        contentDescription = moveDownLabel,
                     )
                 }
             }

@@ -65,7 +65,7 @@ class AddonCatalogProvider(
     private val descriptors: List<AddonDescriptorV3> =
         addons
             .filter { it.enabled }
-            .map { row -> AddonDescriptorV3(row.id, row.url, row.addedAt, row.enabled, row.manifest) }
+            .map { row -> AddonDescriptorV3(row.id, row.url, row.addedAt, row.enabled, row.manifest, row.position) }
 
     override fun listSources(): List<CatalogSourceInfo> =
         descriptors.map { addon ->

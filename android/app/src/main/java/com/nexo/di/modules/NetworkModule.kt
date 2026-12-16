@@ -15,6 +15,7 @@ import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.remote.addons.AddonCatalogProvider
 import com.nexo.data.remote.addons.AddonGuardedDns
 import com.nexo.data.remote.addons.AddonNetworkPolicyStore
+import com.nexo.data.remote.addons.AddonOutbox
 import com.nexo.data.remote.addons.AddonProtocolTransport
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.addons.CuratedCatalogProvider
@@ -53,6 +54,7 @@ import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.drive.InMemoryDriveTokenStore
 import com.nexo.data.remote.drive.KtorAuthApi
 import com.nexo.data.remote.drive.driveOAuthRedirectUri
+import com.nexo.data.remote.supabase.AddonSync
 import com.nexo.data.remote.supabase.CatchUpCursorStore
 import com.nexo.data.remote.supabase.ClockOffsetTracker
 import com.nexo.data.remote.supabase.SharedPreferencesCatchUpCursorStore
@@ -88,6 +90,7 @@ import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogFileSource
 import com.nexo.domain.repository.AuthRepository
 import com.nexo.domain.session.ActiveUserProvider
+import com.nexo.domain.sync.OutboxDrainScheduler
 import com.nexo.presentation.navigation.CollectionInstallController
 import com.nexo.presentation.navigation.InstallDeepLinkController
 import dagger.Module
@@ -369,6 +372,7 @@ object NetworkModule {
         catchUpCursor: CatchUpCursorStore,
         collectionDao: com.nexo.data.local.dao.CollectionDao,
         clockOffset: ClockOffsetTracker,
+        addonSync: AddonSync,
     ): SupabaseProgressSync =
         SupabaseProgressSync(
             outboxDao = outboxDao,
@@ -385,6 +389,7 @@ object NetworkModule {
             collectionSync =
                 com.nexo.data.remote.supabase
                     .CollectionSync(collectionDao),
+            addonSync = addonSync,
         )
 
     @Provides
@@ -559,19 +564,58 @@ object NetworkModule {
             allowLocal = { addonNetworkPolicyStore.allowLocalNetwork() },
         )
 
+    /** U5: durable consent (survives process restart); shared by registry and sync. */
+    @Provides
+    @Singleton
+    fun provideAddonConsentStore(
+        @ApplicationContext context: Context,
+    ): PersistentAddonConsentStore = PersistentAddonConsentStore(context)
+
+    @Provides
+    @Singleton
+    fun provideAddonOutbox(
+        outboxDao: SyncOutboxDao,
+        installedAddonDao: AddonDao,
+        consentStore: PersistentAddonConsentStore,
+        sessionManager: SessionManager,
+        drainScheduler: OutboxDrainScheduler,
+    ): AddonOutbox =
+        AddonOutbox(
+            outboxDao = outboxDao,
+            addonDao = installedAddonDao,
+            consent = consentStore,
+            currentUserId = { sessionManager.getCurrentSession().getOrNull()?.userId },
+            drainScheduler = drainScheduler,
+        )
+
+    @Provides
+    @Singleton
+    fun provideAddonSync(
+        installedAddonDao: AddonDao,
+        consentStore: PersistentAddonConsentStore,
+        addonOutbox: AddonOutbox,
+        addonRegistry: AddonRegistry,
+    ): AddonSync =
+        AddonSync(
+            addonDao = installedAddonDao,
+            consent = consentStore,
+            outbox = addonOutbox,
+            onChanged = { addonRegistry.notifyExternalChange() },
+        )
+
     @Provides
     @Singleton
     fun provideAddonRegistry(
-        @ApplicationContext context: Context,
         installedAddonDao: AddonDao,
         transport: KtorAddonHttpTransport,
+        consentStore: PersistentAddonConsentStore,
+        addonOutbox: AddonOutbox,
     ): AddonRegistry =
         AddonRegistry(
             installedAddonDao,
             transport,
-            // U5: durable consent (survives process restart); delivers the
-            // persistence deferred from U4's in-memory default.
-            PersistentAddonConsentStore(context),
+            consentStore,
+            syncOutbox = addonOutbox,
         )
 
     /** One response cache for the whole process, shared across catalog rebuilds. */

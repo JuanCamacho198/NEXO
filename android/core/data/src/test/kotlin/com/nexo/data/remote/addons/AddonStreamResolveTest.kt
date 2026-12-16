@@ -293,4 +293,43 @@ class AddonStreamResolveTest {
             assertEquals(LegalAccess("gutenberg:1342", false, null, emptyList()), access)
             assertEquals(listOf(url), transport.calls)
         }
+
+    @Test
+    fun `stream options follow addon priority position before install time`() =
+        runTest {
+            val consent =
+                InMemoryAddonConsentStore().apply {
+                    recordConsent(STREAM_ADDON_A)
+                    recordConsent(STREAM_ADDON_B)
+                }
+            val transport =
+                FanoutTransport(
+                    mapOf(
+                        "https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json" to
+                            streamsEnvelope(
+                                """{"name":"A","url":"https://cdn.example/a.epub","behaviorHints":{"accessType":"public-domain","format":"epub"}}""",
+                            ),
+                        "https://$STREAM_ADDON_B.example/stream/book/gutenberg:1342.json" to
+                            streamsEnvelope(
+                                """{"name":"B","url":"https://cdn.example/b.epub","behaviorHints":{"accessType":"public-domain","format":"epub"}}""",
+                            ),
+                    ),
+                )
+            val provider =
+                providerFor(
+                    listOf(
+                        addonRow(STREAM_ADDON_A, "A", addedAt = 1, manifest = streamManifest(STREAM_ADDON_A)).copy(position = 1),
+                        addonRow(STREAM_ADDON_B, "B", addedAt = 2, manifest = streamManifest(STREAM_ADDON_B)).copy(position = 0),
+                    ),
+                    transport,
+                    consent = consent,
+                )
+
+            val access = provider.resolveAccess(book())
+
+            assertEquals(
+                listOf("https://cdn.example/b.epub", "https://cdn.example/a.epub"),
+                access.options.map { it.url },
+            )
+        }
 }

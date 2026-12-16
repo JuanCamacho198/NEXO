@@ -1,11 +1,16 @@
-//! Addon registry CRUD — thin Tauri commands over `installed_addons` (0017).
+//! Addon registry CRUD — thin Tauri commands over `installed_addons` (0017, 0036).
 //! No user_books/outbox/sync access: isolation is structural.
 
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use super::{lock_repository, CommandError};
 use crate::state::AppState;
+
+fn now_millis() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,13 +20,38 @@ pub struct InstalledAddonDto {
     pub manifest_json: String,
     pub enabled: bool,
     pub added_at: i64,
+    #[serde(default)]
+    pub position: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// Remote `user_addons` row after TS validation, applied with local LWW.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteAddonApplyDto {
+    pub addon_id: String,
+    pub url: String,
+    pub manifest_json: String,
+    pub enabled: bool,
+    pub position: i64,
+    #[serde(default)]
+    pub added_at: Option<i64>,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub deleted: bool,
+    #[serde(default)]
+    pub stream_consent: bool,
+    #[serde(default)]
+    pub library_meta_consent: bool,
 }
 
 pub fn list_installed_addons(
     conn: &rusqlite::Connection,
 ) -> rusqlite::Result<Vec<InstalledAddonDto>> {
     let mut statement = conn.prepare(
-        "SELECT id, url, manifest_json, enabled, added_at FROM installed_addons ORDER BY added_at ASC, id ASC",
+        "SELECT id, url, manifest_json, enabled, added_at, position, updated_at
+         FROM installed_addons ORDER BY position ASC, id ASC",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(InstalledAddonDto {
@@ -30,40 +60,65 @@ pub fn list_installed_addons(
             manifest_json: row.get(2)?,
             enabled: row.get::<_, i64>(3)? != 0,
             added_at: row.get(4)?,
+            position: row.get(5)?,
+            updated_at: row.get(6)?,
         })
     })?;
     rows.collect()
 }
 
-/// UPSERT keyed by url-hash id. Reinstall semantics: update url/manifest,
-/// preserve the existing `enabled` flag and original `added_at` (install order).
+/// UPSERT keyed by url-hash id. Reinstall semantics: update url/manifest and
+/// the LWW stamp, preserve the existing `enabled` flag, `added_at` and priority
+/// position (so a reinstall never reorders the user's list).
 pub fn upsert_installed_addon(
     conn: &rusqlite::Connection,
     addon: &InstalledAddonDto,
 ) -> rusqlite::Result<()> {
-    let existing: Option<(bool, i64)> = conn
-        .query_row(
-            "SELECT enabled, added_at FROM installed_addons WHERE id = ?1",
-            [&addon.id],
-            |row| Ok((row.get::<_, i64>(0)? != 0, row.get(1)?)),
-        )
-        .map(Some)
-        .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e) })?;
+    let existing: Option<i64> = conn
+        .query_row("SELECT added_at FROM installed_addons WHERE id = ?1", [&addon.id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let updated_at = if addon.updated_at > 0 { addon.updated_at } else { addon.added_at };
     match existing {
-        Some((enabled, added_at)) => {
+        Some(_) => {
             conn.execute(
-                "UPDATE installed_addons SET url = ?2, manifest_json = ?3, enabled = ?4, added_at = ?5 WHERE id = ?1",
-                rusqlite::params![addon.id, addon.url, addon.manifest_json, enabled as i64, added_at],
+                "UPDATE installed_addons
+                 SET url = ?2, manifest_json = ?3, updated_at = ?4
+                 WHERE id = ?1",
+                rusqlite::params![addon.id, addon.url, addon.manifest_json, updated_at],
             )?;
         }
         None => {
             conn.execute(
-                "INSERT INTO installed_addons (id, url, manifest_json, enabled, added_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                rusqlite::params![addon.id, addon.url, addon.manifest_json, addon.enabled as i64, addon.added_at],
+                "INSERT INTO installed_addons (id, url, manifest_json, enabled, added_at, position, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    addon.id,
+                    addon.url,
+                    addon.manifest_json,
+                    addon.enabled as i64,
+                    addon.added_at,
+                    addon.position,
+                    updated_at
+                ],
             )?;
         }
     }
     Ok(())
+}
+
+pub fn set_addon_enabled_at(
+    conn: &rusqlite::Connection,
+    id: &str,
+    enabled: bool,
+    updated_at: i64,
+) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE installed_addons SET enabled = ?2, updated_at = ?3 WHERE id = ?1",
+        rusqlite::params![id, enabled as i64, updated_at],
+    )?;
+    Ok(changed > 0)
 }
 
 pub fn set_addon_enabled(
@@ -71,25 +126,143 @@ pub fn set_addon_enabled(
     id: &str,
     enabled: bool,
 ) -> rusqlite::Result<bool> {
-    let changed = conn.execute(
-        "UPDATE installed_addons SET enabled = ?2 WHERE id = ?1",
-        rusqlite::params![id, enabled as i64],
-    )?;
-    Ok(changed > 0)
+    set_addon_enabled_at(conn, id, enabled, now_millis())
+}
+
+/// Assign positions from `ordered_ids`; only rows whose position changes get
+/// their `updated_at` bumped. Returns the affected rows (for outbox enqueue).
+pub fn set_addon_positions(
+    conn: &rusqlite::Connection,
+    ordered_ids: &[String],
+    updated_at: i64,
+) -> rusqlite::Result<Vec<InstalledAddonDto>> {
+    let tx = conn.unchecked_transaction()?;
+    let mut affected: Vec<String> = Vec::new();
+    for (index, id) in ordered_ids.iter().enumerate() {
+        let current: Option<i64> = tx
+            .query_row("SELECT position FROM installed_addons WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(current) = current else { continue };
+        let next = index as i64;
+        if current != next {
+            tx.execute(
+                "UPDATE installed_addons SET position = ?2, updated_at = ?3 WHERE id = ?1",
+                rusqlite::params![id, next, updated_at],
+            )?;
+            if !affected.contains(id) {
+                affected.push(id.clone());
+            }
+        }
+    }
+    tx.commit()?;
+    if affected.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = list_installed_addons(conn)?;
+    Ok(rows.into_iter().filter(|row| affected.contains(&row.id)).collect())
+}
+
+/// Move one addon up or down by one slot. `direction` is "up" or "down".
+pub fn reorder_addon(
+    conn: &rusqlite::Connection,
+    id: &str,
+    direction: &str,
+    updated_at: i64,
+) -> rusqlite::Result<Vec<InstalledAddonDto>> {
+    let rows = list_installed_addons(conn)?;
+    let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+    let Some(index) = ids.iter().position(|candidate| candidate == id) else {
+        return Ok(Vec::new());
+    };
+    let target = match direction {
+        "up" if index > 0 => index - 1,
+        "down" if index + 1 < ids.len() => index + 1,
+        _ => return Ok(Vec::new()),
+    };
+    let mut ordered = ids;
+    ordered.swap(index, target);
+    set_addon_positions(conn, &ordered, updated_at)
 }
 
 pub fn delete_installed_addon(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<bool> {
-    // Uninstall revokes consent in the SAME transaction (unchecked_transaction
-    // works on the shared `&Connection`, same pattern as commands/outbox.rs):
-    // either both rows go or neither does, so a crash or a failing consent
-    // revoke can never leave an orphaned grant behind. A reinstall therefore
-    // always starts denied (0018, fail-closed). Any error rolls back and
-    // propagates; the happy path is unchanged.
+    // Uninstall revokes both consent scopes in the SAME transaction: either the
+    // addon row and its grants go or nothing does, so a reinstall always starts
+    // denied (fail-closed). Any error rolls back and propagates.
     let tx = conn.unchecked_transaction()?;
     let changed = tx.execute("DELETE FROM installed_addons WHERE id = ?1", [&id])?;
-    super::addon_consent::delete_addon_consent(&tx, id)?;
+    super::addon_consent::delete_addon_consents_for(&tx, id)?;
     tx.commit()?;
     Ok(changed > 0)
+}
+
+/// Apply one validated remote `user_addons` row with local last-write-wins.
+/// Equal/older remote stamps are a no-op; tombstones delete the row and both
+/// consent scopes; live rows replace registry fields and both consent booleans
+/// without bumping past the remote LWW stamp.
+pub fn apply_remote_addon(
+    conn: &rusqlite::Connection,
+    remote: &RemoteAddonApplyDto,
+) -> rusqlite::Result<bool> {
+    let local: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT added_at, updated_at FROM installed_addons WHERE id = ?1",
+            [&remote.addon_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((_, local_updated_at)) = local {
+        if remote.updated_at <= local_updated_at {
+            return Ok(false);
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+    if remote.deleted {
+        let rows_deleted =
+            tx.execute("DELETE FROM installed_addons WHERE id = ?1", [&remote.addon_id])?;
+        let consents_deleted =
+            super::addon_consent::delete_addon_consents_for(&tx, &remote.addon_id)?;
+        tx.commit()?;
+        return Ok(rows_deleted > 0 || consents_deleted > 0);
+    }
+    let added_at = match local {
+        Some((added_at, _)) => added_at,
+        None => remote.added_at.unwrap_or_else(now_millis),
+    };
+    tx.execute(
+        "INSERT INTO installed_addons (id, url, manifest_json, enabled, added_at, position, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(id) DO UPDATE SET
+           url = excluded.url,
+           manifest_json = excluded.manifest_json,
+           enabled = excluded.enabled,
+           position = excluded.position,
+           updated_at = excluded.updated_at",
+        rusqlite::params![
+            remote.addon_id,
+            remote.url,
+            remote.manifest_json,
+            remote.enabled as i64,
+            added_at,
+            remote.position,
+            remote.updated_at
+        ],
+    )?;
+    super::addon_consent::set_addon_consent(
+        &tx,
+        &remote.addon_id,
+        remote.stream_consent,
+        remote.updated_at,
+    )?;
+    super::addon_consent::set_addon_consent(
+        &tx,
+        &format!("{}#library_meta", remote.addon_id),
+        remote.library_meta_consent,
+        remote.updated_at,
+    )?;
+    tx.commit()?;
+    Ok(true)
 }
 
 #[allow(non_snake_case)]
@@ -119,11 +292,40 @@ pub fn setAddonEnabled(
     state: State<'_, AppState>,
     id: String,
     enabled: bool,
+    updated_at: Option<i64>,
 ) -> Result<(), CommandError> {
     let repository = lock_repository(&state)?;
-    set_addon_enabled(repository.connection(), &id, enabled)
+    let stamp = updated_at.unwrap_or_else(now_millis);
+    set_addon_enabled_at(repository.connection(), &id, enabled, stamp)
         .map_err(|e| CommandError::from(crate::error::AppError::Database(e)))?;
     Ok(())
+}
+
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub fn reorderAddon(
+    state: State<'_, AppState>,
+    id: String,
+    direction: String,
+    updated_at: Option<i64>,
+) -> Result<Vec<InstalledAddonDto>, CommandError> {
+    let repository = lock_repository(&state)?;
+    let stamp = updated_at.unwrap_or_else(now_millis);
+    reorder_addon(repository.connection(), &id, &direction, stamp)
+        .map_err(|e| CommandError::from(crate::error::AppError::Database(e)))
+}
+
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub fn setAddonPositions(
+    state: State<'_, AppState>,
+    ordered_ids: Vec<String>,
+    updated_at: Option<i64>,
+) -> Result<Vec<InstalledAddonDto>, CommandError> {
+    let repository = lock_repository(&state)?;
+    let stamp = updated_at.unwrap_or_else(now_millis);
+    set_addon_positions(repository.connection(), &ordered_ids, stamp)
+        .map_err(|e| CommandError::from(crate::error::AppError::Database(e)))
 }
 
 #[allow(non_snake_case)]
@@ -135,6 +337,22 @@ pub fn deleteInstalledAddon(state: State<'_, AppState>, id: String) -> Result<()
     Ok(())
 }
 
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub fn applyRemoteAddon(
+    state: State<'_, AppState>,
+    addon: RemoteAddonApplyDto,
+) -> Result<bool, CommandError> {
+    if addon.addon_id.trim().is_empty() {
+        return Err(CommandError::from(crate::error::AppError::InvalidInput(
+            "addon_id must be non-empty".to_string(),
+        )));
+    }
+    let repository = lock_repository(&state)?;
+    apply_remote_addon(repository.connection(), &addon)
+        .map_err(|e| CommandError::from(crate::error::AppError::Database(e)))
+}
+
 #[cfg(test)]
 mod addon_registry_tests {
     use super::*;
@@ -144,9 +362,8 @@ mod addon_registry_tests {
         conn.execute_batch(include_str!("../../migrations/0001_init.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0002_books.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0017_addon_registry.sql")).unwrap();
-        // delete_installed_addon also revokes the 0018 consent row on the same
-        // connection, so the fixture must carry the consent table.
         conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0036_addon_sync_fields.sql")).unwrap();
         conn
     }
 
@@ -157,77 +374,171 @@ mod addon_registry_tests {
             manifest_json: manifest.to_string(),
             enabled,
             added_at,
+            position: 0,
+            updated_at: added_at,
+        }
+    }
+
+    fn row_at(
+        id: &str,
+        url: &str,
+        enabled: bool,
+        added_at: i64,
+        position: i64,
+        updated_at: i64,
+    ) -> InstalledAddonDto {
+        InstalledAddonDto {
+            id: id.to_string(),
+            url: url.to_string(),
+            manifest_json: "{\"v\":1}".to_string(),
+            enabled,
+            added_at,
+            position,
+            updated_at,
         }
     }
 
     #[test]
-    fn insert_then_list_preserves_order() {
+    fn migration_backfills_stamp_and_priority_by_install_order() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../migrations/0001_init.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0002_books.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0017_addon_registry.sql")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO installed_addons (id, url, manifest_json, enabled, added_at) VALUES
+             ('b', 'https://b.example/m.json', '{}', 1, 200),
+             ('a', 'https://a.example/m.json', '{}', 1, 100),
+             ('c', 'https://c.example/m.json', '{}', 1, 200)",
+        )
+        .unwrap();
+        conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0036_addon_sync_fields.sql")).unwrap();
+
+        let rows = list_installed_addons(&conn).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b", "c"],
+            "positions follow (added_at, id) ascending"
+        );
+        assert_eq!(rows[0].position, 0);
+        assert_eq!(rows[1].position, 1);
+        assert_eq!(rows[2].position, 2);
+        assert_eq!(rows[0].updated_at, 100);
+        assert_eq!(rows[1].updated_at, 200);
+    }
+
+    #[test]
+    fn insert_then_list_orders_by_position_not_install_time() {
         let conn = registry_connection();
-        upsert_installed_addon(&conn, &row("b", "https://b.example/m.json", "{}", true, 200))
+        upsert_installed_addon(&conn, &row_at("b", "https://b.example/m.json", true, 200, 0, 200))
             .unwrap();
-        upsert_installed_addon(&conn, &row("a", "https://a.example/m.json", "{}", true, 100))
+        upsert_installed_addon(&conn, &row_at("a", "https://a.example/m.json", true, 100, 1, 100))
             .unwrap();
         let rows = list_installed_addons(&conn).unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].id, "a", "install order is added_at ASC");
+        assert_eq!(rows[0].id, "b", "lower position comes first");
         assert!(rows[0].enabled);
     }
 
     #[test]
-    fn reinstall_updates_manifest_and_preserves_enabled() {
+    fn reinstall_updates_manifest_and_preserves_enabled_position_stamp() {
         let conn = registry_connection();
-        upsert_installed_addon(
-            &conn,
-            &row("x", "https://x.example/m.json", "{\"v\":1}", false, 100),
-        )
-        .unwrap();
-        upsert_installed_addon(
-            &conn,
-            &row("x", "https://x.example/m.json", "{\"v\":2}", true, 999),
-        )
-        .unwrap();
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", false, 100, 3, 100))
+            .unwrap();
+        let mut updated = row_at("x", "https://x.example/m.json", true, 999, 0, 555);
+        updated.manifest_json = "{\"v\":2}".to_string();
+        upsert_installed_addon(&conn, &updated).unwrap();
         let rows = list_installed_addons(&conn).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].manifest_json, "{\"v\":2}", "manifest updated");
         assert!(!rows[0].enabled, "enabled must be preserved on reinstall");
-        assert_eq!(rows[0].added_at, 100, "original added_at preserved (install order)");
+        assert_eq!(rows[0].added_at, 100, "original added_at preserved");
+        assert_eq!(rows[0].position, 3, "reinstall must not reorder the list");
+        assert_eq!(rows[0].updated_at, 555, "reinstall bumps the LWW stamp");
     }
 
     #[test]
-    fn set_enabled_toggles_and_reports_missing() {
+    fn set_enabled_toggles_bumps_stamp_and_reports_missing() {
         let conn = registry_connection();
-        upsert_installed_addon(&conn, &row("x", "https://x.example/m.json", "{}", true, 1))
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", true, 1, 0, 1))
             .unwrap();
-        assert!(set_addon_enabled(&conn, "x", false).unwrap());
-        assert!(!list_installed_addons(&conn).unwrap()[0].enabled);
-        assert!(!set_addon_enabled(&conn, "missing", true).unwrap());
+        assert!(set_addon_enabled_at(&conn, "x", false, 777).unwrap());
+        let rows = list_installed_addons(&conn).unwrap();
+        assert!(!rows[0].enabled);
+        assert_eq!(rows[0].updated_at, 777);
+        assert!(!set_addon_enabled_at(&conn, "missing", true, 777).unwrap());
     }
 
     #[test]
-    fn uninstall_removes_only_target_row() {
+    fn reorder_moves_rows_and_bumps_only_affected_stamps() {
         let conn = registry_connection();
-        upsert_installed_addon(&conn, &row("x", "https://x.example/m.json", "{}", true, 1))
+        upsert_installed_addon(&conn, &row_at("a", "https://a.example/m.json", true, 1, 0, 10))
             .unwrap();
-        upsert_installed_addon(&conn, &row("y", "https://y.example/m.json", "{}", true, 2))
+        upsert_installed_addon(&conn, &row_at("b", "https://b.example/m.json", true, 2, 1, 20))
             .unwrap();
+        upsert_installed_addon(&conn, &row_at("c", "https://c.example/m.json", true, 3, 2, 30))
+            .unwrap();
+
+        let affected = reorder_addon(&conn, "b", "up", 900).unwrap();
+        assert_eq!(affected.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["b", "a"]);
+        let rows = list_installed_addons(&conn).unwrap();
+        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["b", "a", "c"]);
+        assert_eq!(rows[0].updated_at, 900);
+        assert_eq!(rows[1].updated_at, 900);
+        assert_eq!(rows[2].updated_at, 30, "untouched row keeps its stamp");
+
+        assert!(reorder_addon(&conn, "b", "up", 901).unwrap().is_empty());
+        assert!(reorder_addon(&conn, "c", "down", 901).unwrap().is_empty());
+        let moved = reorder_addon(&conn, "b", "down", 902).unwrap();
+        assert_eq!(moved.len(), 2);
+        let rows = list_installed_addons(&conn).unwrap();
+        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn set_positions_assigns_ordered_ids() {
+        let conn = registry_connection();
+        upsert_installed_addon(&conn, &row_at("a", "https://a.example/m.json", true, 1, 0, 10))
+            .unwrap();
+        upsert_installed_addon(&conn, &row_at("b", "https://b.example/m.json", true, 2, 1, 20))
+            .unwrap();
+        let affected =
+            set_addon_positions(&conn, &["b".to_string(), "a".to_string()], 500).unwrap();
+        assert_eq!(affected.len(), 2);
+        let rows = list_installed_addons(&conn).unwrap();
+        assert_eq!(rows[0].id, "b");
+        assert_eq!(rows[0].position, 0);
+        assert_eq!(rows[1].id, "a");
+        assert_eq!(rows[1].position, 1);
+    }
+
+    #[test]
+    fn uninstall_removes_only_target_row_and_both_consent_scopes() {
+        let conn = registry_connection();
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", true, 1, 0, 1))
+            .unwrap();
+        upsert_installed_addon(&conn, &row_at("y", "https://y.example/m.json", true, 2, 1, 2))
+            .unwrap();
+        crate::commands::addon_consent::set_addon_consent(&conn, "x", true, 1_000).unwrap();
+        crate::commands::addon_consent::set_addon_consent(&conn, "x#library_meta", true, 1_000)
+            .unwrap();
+        crate::commands::addon_consent::set_addon_consent(&conn, "y", true, 1_000).unwrap();
         assert!(delete_installed_addon(&conn, "x").unwrap());
         let rows = list_installed_addons(&conn).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "y");
+        let consents = crate::commands::addon_consent::list_addon_consents(&conn).unwrap();
+        assert_eq!(consents.len(), 1);
+        assert_eq!(consents[0].addon_id, "y");
         assert!(!delete_installed_addon(&conn, "x").unwrap(), "double delete reports false");
     }
 
-    /// Uninstall revokes consent in the SAME transaction: when the consent
-    /// revoke fails, the uninstall must fail AND the addon row must survive
-    /// (rollback — nothing partially deleted, no orphaned consent either).
     #[test]
     fn uninstall_rolls_back_when_consent_revoke_fails() {
         let conn = registry_connection();
-        upsert_installed_addon(&conn, &row("x", "https://x.example/m.json", "{}", true, 1))
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", true, 1, 0, 1))
             .unwrap();
         crate::commands::addon_consent::set_addon_consent(&conn, "x", true, 1_000).unwrap();
-        // Break the consent revoke: with no addon_consent table the second
-        // DELETE fails, so the uninstall must fail atomically.
         conn.execute_batch("DROP TABLE addon_consent;").unwrap();
 
         let result = delete_installed_addon(&conn, "x");
@@ -238,7 +549,76 @@ mod addon_registry_tests {
         assert_eq!(rows[0].id, "x");
     }
 
-    /// Scope isolation: registry writes never touch user_books or sync_outbox.
+    #[test]
+    fn apply_remote_row_lww_tombstone_and_consents() {
+        let conn = registry_connection();
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", true, 50, 0, 100))
+            .unwrap();
+        crate::commands::addon_consent::set_addon_consent(&conn, "x", true, 100).unwrap();
+
+        let mut remote = RemoteAddonApplyDto {
+            addon_id: "x".to_string(),
+            url: "https://x.example/m.json".to_string(),
+            manifest_json: "{\"v\":3}".to_string(),
+            enabled: false,
+            position: 4,
+            added_at: Some(999),
+            updated_at: 100,
+            deleted: false,
+            stream_consent: false,
+            library_meta_consent: true,
+        };
+        assert!(!apply_remote_addon(&conn, &remote).unwrap(), "equal stamp is a no-op");
+        remote.updated_at = 90;
+        assert!(!apply_remote_addon(&conn, &remote).unwrap(), "older stamp is ignored");
+
+        remote.updated_at = 200;
+        assert!(apply_remote_addon(&conn, &remote).unwrap());
+        let rows = list_installed_addons(&conn).unwrap();
+        assert_eq!(rows[0].added_at, 50, "existing added_at preserved");
+        assert!(!rows[0].enabled);
+        assert_eq!(rows[0].position, 4);
+        assert_eq!(rows[0].updated_at, 200);
+        let consents = crate::commands::addon_consent::list_addon_consents(&conn).unwrap();
+        assert!(!consents.iter().find(|c| c.addon_id == "x").unwrap().granted);
+        assert!(consents.iter().find(|c| c.addon_id == "x#library_meta").unwrap().granted);
+
+        remote.updated_at = 300;
+        remote.deleted = true;
+        assert!(apply_remote_addon(&conn, &remote).unwrap());
+        assert!(list_installed_addons(&conn).unwrap().is_empty());
+        assert!(
+            crate::commands::addon_consent::list_addon_consents(&conn).unwrap().is_empty(),
+            "tombstone clears both consent scopes"
+        );
+    }
+
+    #[test]
+    fn apply_remote_new_row_inserts_and_sets_consents() {
+        let conn = registry_connection();
+        let remote = RemoteAddonApplyDto {
+            addon_id: "new".to_string(),
+            url: "https://new.example/m.json".to_string(),
+            manifest_json: "{}".to_string(),
+            enabled: true,
+            position: 2,
+            added_at: None,
+            updated_at: 500,
+            deleted: false,
+            stream_consent: true,
+            library_meta_consent: false,
+        };
+        assert!(apply_remote_addon(&conn, &remote).unwrap());
+        let rows = list_installed_addons(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].position, 2);
+        assert_eq!(rows[0].updated_at, 500);
+        let consents = crate::commands::addon_consent::list_addon_consents(&conn).unwrap();
+        assert_eq!(consents.len(), 2);
+        assert!(consents.iter().find(|c| c.addon_id == "new").unwrap().granted);
+        assert!(!consents.iter().find(|c| c.addon_id == "new#library_meta").unwrap().granted);
+    }
+
     #[test]
     fn registry_writes_leave_user_books_and_outbox_untouched() {
         let conn = registry_connection();
@@ -252,6 +632,7 @@ mod addon_registry_tests {
         upsert_installed_addon(&conn, &row("x", "https://x.example/m.json", "{\"v\":2}", false, 1))
             .unwrap();
         set_addon_enabled(&conn, "x", true).unwrap();
+        set_addon_positions(&conn, &["x".to_string()], 400).unwrap();
         delete_installed_addon(&conn, "x").unwrap();
         let books_after: i64 =
             conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0)).unwrap();

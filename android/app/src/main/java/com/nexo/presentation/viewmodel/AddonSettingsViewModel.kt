@@ -2,6 +2,7 @@ package com.nexo.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nexo.data.remote.addons.AddonMoveDirection
 import com.nexo.data.remote.addons.AddonRegistryLike
 import com.nexo.data.remote.addons.InstalledAddonRow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -105,6 +106,32 @@ class AddonSettingsViewModel(
             _uiState.value = _uiState.value.copy(isBusy = true)
             try {
                 registry.uninstall(id)
+                _uiState.value = _uiState.value.copy(installed = registry.listInstalled())
+            } finally {
+                _uiState.value = _uiState.value.copy(isBusy = false)
+            }
+        }
+    }
+
+    /** Moves [id] one slot up in the installed priority list; first row is a no-op. */
+    fun moveUp(id: String) = move(id, AddonMoveDirection.UP)
+
+    /** Moves [id] one slot down in the installed priority list; last row is a no-op. */
+    fun moveDown(id: String) = move(id, AddonMoveDirection.DOWN)
+
+    private fun move(
+        id: String,
+        direction: AddonMoveDirection,
+    ) {
+        val installed = _uiState.value.installed
+        val index = installed.indexOfFirst { it.id == id }
+        if (index < 0) return
+        if (direction == AddonMoveDirection.UP && index == 0) return
+        if (direction == AddonMoveDirection.DOWN && index == installed.lastIndex) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isBusy = true)
+            try {
+                registry.move(id, direction)
                 _uiState.value = _uiState.value.copy(installed = registry.listInstalled())
             } finally {
                 _uiState.value = _uiState.value.copy(isBusy = false)

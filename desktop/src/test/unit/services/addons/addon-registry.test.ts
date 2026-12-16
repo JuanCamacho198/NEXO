@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   AddonFetchErrorCode,
@@ -26,6 +26,8 @@ interface FakeRow {
   manifestJson: string;
   enabled: boolean;
   addedAt: number;
+  position: number;
+  updatedAt: number;
 }
 
 /** Mirrors the Rust/Room UPSERT semantics: reinstall preserves enabled + addedAt. */
@@ -44,13 +46,28 @@ function fakeStore() {
         rows.push({ ...row });
       }
     },
-    async setEnabled(id: string, enabled: boolean): Promise<void> {
+    async setEnabled(id: string, enabled: boolean, updatedAt: number): Promise<void> {
       const row = rows.find((r) => r.id === id);
-      if (row) row.enabled = enabled;
+      if (row) {
+        row.enabled = enabled;
+        row.updatedAt = updatedAt;
+      }
     },
     async uninstall(id: string): Promise<void> {
       const i = rows.findIndex((r) => r.id === id);
       if (i >= 0) rows.splice(i, 1);
+    },
+    async setPositions(orderedIds: string[], updatedAt: number): Promise<FakeRow[]> {
+      const affected: FakeRow[] = [];
+      orderedIds.forEach((id, index) => {
+        const row = rows.find((r) => r.id === id);
+        if (row && row.position !== index) {
+          row.position = index;
+          row.updatedAt = updatedAt;
+          affected.push({ ...row });
+        }
+      });
+      return affected;
     },
   };
 }
@@ -205,6 +222,114 @@ describe('AddonRegistry.manage', () => {
     const rows = await registry.listInstalled();
     expect(rows[0].addedAt).toBeLessThanOrEqual(rows[1].addedAt);
     expect(rows[0].manifest.name).toBe('My Addon');
+  });
+});
+
+describe('AddonRegistry priority + sync mutations', () => {
+  function syncedRegistry() {
+    const store = fakeStore();
+    let clock = 1000;
+    const events: Array<Record<string, unknown>> = [];
+    const registry = new AddonRegistry({
+      store,
+      transport: okTransport(),
+      now: () => clock,
+      onMutation: async (event) => {
+        events.push(event as unknown as Record<string, unknown>);
+      },
+      readConsents: async () => ({ stream: true, libraryMeta: false }),
+    });
+    return {
+      store,
+      events,
+      registry,
+      setClock: (next: number) => {
+        clock = next;
+      },
+    };
+  }
+
+  it('assigns increasing positions on install and emits full-row mutation events', async () => {
+    const { store, events, registry } = syncedRegistry();
+    await registry.install('https://one.example/m.json');
+    await registry.install('https://two.example/m.json');
+    expect(store.rows.map((row) => row.position)).toEqual([0, 1]);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({
+      addonId: store.rows[0].id,
+      enabled: true,
+      position: 0,
+      updatedAt: 1000,
+      deletedAt: null,
+      streamConsent: true,
+      libraryMetaConsent: false,
+    });
+    expect(events[1]).toMatchObject({ position: 1 });
+  });
+
+  it('reorders rows, persists positions and emits events only for changed rows', async () => {
+    const { store, events, registry, setClock } = syncedRegistry();
+    await registry.install('https://one.example/m.json');
+    await registry.install('https://two.example/m.json');
+    const firstId = store.rows[0].id;
+    const secondId = store.rows[1].id;
+    events.length = 0;
+    setClock(5000);
+
+    await registry.reorderAddon(secondId, 'up');
+
+    expect(store.rows.find((row) => row.id === secondId)?.position).toBe(0);
+    expect(store.rows.find((row) => row.id === firstId)?.position).toBe(1);
+    expect(store.rows.every((row) => row.updatedAt === 5000)).toBe(true);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({ addonId: secondId, position: 0, updatedAt: 5000 });
+    expect(events[1]).toMatchObject({ addonId: firstId, position: 1, updatedAt: 5000 });
+    const rows = await registry.listInstalled();
+    expect(rows[0].id).toBe(secondId);
+    expect(rows[0].position).toBe(0);
+    expect(rows[1].id).toBe(firstId);
+    expect(rows[1].position).toBe(1);
+
+    const setPositions = vi.spyOn(store, 'setPositions');
+    await registry.reorderAddon(rows[0].id, 'up');
+    await registry.reorderAddon(rows[1].id, 'down');
+    expect(setPositions).not.toHaveBeenCalled();
+  });
+
+  it('enable/disable and uninstall emit updated stamps and tombstones', async () => {
+    const { store, events, registry, setClock } = syncedRegistry();
+    await registry.install('https://one.example/m.json');
+    const id = store.rows[0].id;
+    events.length = 0;
+    setClock(6000);
+
+    await registry.setEnabled(id, false);
+    expect(events[0]).toMatchObject({ addonId: id, enabled: false, updatedAt: 6000 });
+    expect(store.rows[0].updatedAt).toBe(6000);
+
+    events.length = 0;
+    setClock(7000);
+    await registry.uninstall(id);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      addonId: id,
+      deletedAt: 7000,
+      updatedAt: 7000,
+      url: 'https://one.example/m.json',
+    });
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('listDescriptors passes local position as the protocol priority tiebreak', async () => {
+    const { store, registry } = syncedRegistry();
+    await registry.install('https://one.example/m.json');
+    await registry.install('https://two.example/m.json');
+    const firstId = store.rows[0].id;
+    const secondId = store.rows[1].id;
+    await registry.reorderAddon(secondId, 'up');
+    const descriptors = await registry.listDescriptors();
+    expect(descriptors.map((d) => d.id)).toEqual([secondId, firstId]);
+    expect(descriptors.map((d) => d.addedAt)).toEqual([0, 1]);
   });
 });
 

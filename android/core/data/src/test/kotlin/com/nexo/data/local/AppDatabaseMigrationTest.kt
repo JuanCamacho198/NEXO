@@ -1026,4 +1026,46 @@ class AppDatabaseMigrationTest {
         assertEquals(1L, query(db, "SELECT COUNT(*) FROM books"))
         db.close()
     }
+
+    @Test
+    fun `migration 42 to 43 adds addon position and updated stamp and backfills deterministically`() {
+        val dbPath =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext
+                .getDatabasePath("migration-42-43")
+                .absolutePath
+        helper.createDatabase(dbPath, 42).use { db ->
+            db.execSQL(
+                "INSERT INTO installed_addons (id, url, manifest_json, enabled, added_at) VALUES " +
+                    "('cccccccccccccccc', 'https://c.example/m.json', '{}', 1, 300), " +
+                    "('bbbbbbbbbbbbbbbb', 'https://b.example/m.json', '{}', 1, 100), " +
+                    "('aaaaaaaaaaaaaaaa', 'https://a.example/m.json', '{}', 0, 100)",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(dbPath, 43, true, AppDatabaseMigrations.MIGRATION_42_43)
+
+        val columns = columnNames(db, "installed_addons")
+        assertTrue("installed_addons is missing position", columns.contains("position"))
+        assertTrue("installed_addons is missing updated_at_epoch_millis", columns.contains("updated_at_epoch_millis"))
+
+        val rows = mutableListOf<Triple<String, Int, Long>>()
+        db
+            .query("SELECT id, position, updated_at_epoch_millis FROM installed_addons ORDER BY position ASC")
+            .use { cursor ->
+                while (cursor.moveToNext()) {
+                    rows.add(Triple(cursor.getString(0), cursor.getInt(1), cursor.getLong(2)))
+                }
+            }
+        assertEquals(
+            listOf(
+                Triple("aaaaaaaaaaaaaaaa", 0, 100L),
+                Triple("bbbbbbbbbbbbbbbb", 1, 100L),
+                Triple("cccccccccccccccc", 2, 300L),
+            ),
+            rows,
+        )
+        db.close()
+    }
 }

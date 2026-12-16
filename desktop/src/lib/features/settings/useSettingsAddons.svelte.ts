@@ -12,6 +12,7 @@ export type AddonsDeps = {
     install(url: string): Promise<unknown>;
     setEnabled(id: string, enabled: boolean): Promise<void>;
     uninstall(id: string): Promise<void>;
+    reorderAddon?: (id: string, direction: 'up' | 'down') => Promise<void>;
     /** Registry-mutation hook: fires after install/enable/disable/uninstall. */
     onChanged?: (listener: (version: number) => void) => () => void;
   };
@@ -37,6 +38,7 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
   handleInstall: () => Promise<void>;
   handleToggle: (id: string, enabled: boolean) => Promise<void>;
   handleUninstall: (id: string) => Promise<void>;
+  handleReorder: (id: string, direction: 'up' | 'down') => Promise<void>;
 } {
   const registry = deps.registry ?? new DefaultAddonRegistry();
   // t/pushToast resolve PER CALL (not once at construction) so the app-wide
@@ -46,7 +48,10 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
     (deps.t ?? ((k: MessageKey) => k))(key, params);
   const notify = (kind: 'success' | 'error', message: string): void =>
     (deps.pushToast ?? defaultPushToast)(kind, message);
-  registry.onChanged?.(() => deps.onAddonsChanged?.());
+  registry.onChanged?.(() => {
+    deps.onAddonsChanged?.();
+    void refresh();
+  });
 
   let url = $state('');
   let installed = $state<InstalledAddonRow[]>([]);
@@ -113,6 +118,28 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
     }
   }
 
+  async function handleReorder(id: string, direction: 'up' | 'down'): Promise<void> {
+    if (!registry.reorderAddon) return;
+    isBusy = true;
+    try {
+      // Optimistic swap so the row moves immediately; refresh reconciles state.
+      const rows = installed.slice();
+      const index = rows.findIndex((row) => row.id === id);
+      const target = direction === 'up' ? index - 1 : index + 1;
+      if (index >= 0 && target >= 0 && target < rows.length) {
+        [rows[index], rows[target]] = [rows[target], rows[index]];
+        installed = rows;
+      }
+      await registry.reorderAddon(id, direction);
+      await refresh();
+    } catch (e) {
+      notify('error', e instanceof Error ? e.message : translate('addons.reorder.failed'));
+      await refresh();
+    } finally {
+      isBusy = false;
+    }
+  }
+
   return {
     get url() {
       return url;
@@ -133,5 +160,6 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
     handleInstall,
     handleToggle,
     handleUninstall,
+    handleReorder,
   };
 }

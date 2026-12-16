@@ -19,6 +19,8 @@ const ROW: InstalledAddonRow = {
   },
   enabled: true,
   addedAt: 1,
+  position: 0,
+  updatedAt: 1,
 };
 
 function fakeRegistry() {
@@ -37,6 +39,14 @@ function fakeRegistry() {
     }),
     uninstall: vi.fn(async (id: string) => {
       rows = rows.filter((r) => r.id !== id);
+    }),
+    reorderAddon: vi.fn(async (id: string, direction: 'up' | 'down') => {
+      const index = rows.findIndex((r) => r.id === id);
+      const target = direction === 'up' ? index - 1 : index + 1;
+      if (index < 0 || target < 0 || target >= rows.length) return;
+      const next = rows.slice();
+      [next[index], next[target]] = [next[target], next[index]];
+      rows = next.map((row, position) => ({ ...row, position }));
     }),
   };
 }
@@ -104,6 +114,18 @@ describe('useSettingsAddons', () => {
     await d.handleUninstall('addon-id-1');
     expect(registry.uninstall).toHaveBeenCalledWith('addon-id-1');
     expect(d.installed).toHaveLength(0);
+  });
+
+  it('handleReorder persists the swap and refreshes the installed order', async () => {
+    const registry = fakeRegistry();
+    const SECOND: InstalledAddonRow = { ...ROW, id: 'addon-id-2', position: 1 };
+    registry.setRows([ROW, SECOND]);
+    const d = createSettingsAddons({ registry });
+    await d.refresh();
+    await d.handleReorder('addon-id-2', 'up');
+    expect(registry.reorderAddon).toHaveBeenCalledWith('addon-id-2', 'up');
+    expect(d.installed.map((row) => row.id)).toEqual(['addon-id-2', 'addon-id-1']);
+    expect(d.isBusy).toBe(false);
   });
 
   it('tracks installOutcome idle → installing → idle on success', async () => {

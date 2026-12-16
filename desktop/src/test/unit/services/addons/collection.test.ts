@@ -70,6 +70,8 @@ interface FakeRow {
   manifestJson: string;
   enabled: boolean;
   addedAt: number;
+  position: number;
+  updatedAt: number;
 }
 
 /** Mirrors the Rust UPSERT: every column is written, so preservation must be real. */
@@ -253,6 +255,8 @@ describe('installCollection', () => {
         manifestJson: JSON.stringify(manifestJson('org.example.catalog')),
         enabled: false,
         addedAt: 111,
+        position: 0,
+        updatedAt: 111,
       },
     ]);
     const registry = registryWith(store);

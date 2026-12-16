@@ -8,6 +8,7 @@
 //! No user_books/outbox/sync access: the table is a separate consent namespace,
 //! so isolation is structural.
 
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -64,6 +65,51 @@ pub fn delete_addon_consent(conn: &rusqlite::Connection, addon_id: &str) -> rusq
     Ok(())
 }
 
+/// Delete both scope rows (`stream` + scope-qualified `library_meta`) for one
+/// addon. Uninstall and remote tombstones use this so no scope inherits.
+pub fn delete_addon_consents_for(
+    conn: &rusqlite::Connection,
+    addon_id: &str,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "DELETE FROM addon_consent WHERE addon_id = ?1 OR addon_id = ?1 || '#library_meta'",
+        [addon_id],
+    )
+}
+
+const LIBRARY_META_KEY_SUFFIX: &str = "#library_meta";
+
+fn base_addon_id(store_key: &str) -> &str {
+    store_key.strip_suffix(LIBRARY_META_KEY_SUFFIX).unwrap_or(store_key)
+}
+
+/// Local user consent mutation: writes the scoped consent row and bumps the
+/// owning addon's LWW stamp so the change is pushed with a newer `updated_at`.
+pub fn set_addon_consent_and_bump_addon(
+    conn: &rusqlite::Connection,
+    store_key: &str,
+    granted: bool,
+    updated_at: i64,
+) -> rusqlite::Result<Option<i64>> {
+    let tx = conn.unchecked_transaction()?;
+    set_addon_consent(&tx, store_key, granted, updated_at)?;
+    let base = base_addon_id(store_key);
+    let changed = tx.execute(
+        "UPDATE installed_addons SET updated_at = MAX(updated_at, ?2) WHERE id = ?1",
+        rusqlite::params![base, updated_at],
+    )?;
+    let stamp: Option<i64> = if changed > 0 {
+        tx.query_row("SELECT updated_at FROM installed_addons WHERE id = ?1", [base], |row| {
+            row.get(0)
+        })
+        .optional()?
+    } else {
+        None
+    };
+    tx.commit()?;
+    Ok(stamp)
+}
+
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
 pub fn listAddonConsents(state: State<'_, AppState>) -> Result<Vec<AddonConsentDto>, CommandError> {
@@ -78,10 +124,10 @@ pub fn setAddonConsent(
     state: State<'_, AppState>,
     id: String,
     granted: bool,
-) -> Result<(), CommandError> {
+) -> Result<Option<i64>, CommandError> {
     let repository = lock_repository(&state)?;
-    let updated_at = chrono::Utc::now().timestamp();
-    set_addon_consent(repository.connection(), &id, granted, updated_at)
+    let updated_at = chrono::Utc::now().timestamp_millis();
+    set_addon_consent_and_bump_addon(repository.connection(), &id, granted, updated_at)
         .map_err(|e| CommandError::from(crate::error::AppError::Database(e)))
 }
 
@@ -98,6 +144,7 @@ mod addon_consent_tests {
         conn.execute_batch(include_str!("../../migrations/0002_books.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0017_addon_registry.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0036_addon_sync_fields.sql")).unwrap();
         conn
     }
 
@@ -108,6 +155,8 @@ mod addon_consent_tests {
             manifest_json: "{\"v\":1}".to_string(),
             enabled: true,
             added_at: 1,
+            position: 0,
+            updated_at: 1,
         }
     }
 
@@ -208,6 +257,35 @@ mod addon_consent_tests {
             conn.query_row("SELECT COUNT(*) FROM sync_outbox", [], |row| row.get(0)).unwrap();
         assert_eq!(books_before, books_after);
         assert_eq!(outbox_before, outbox_after);
+    }
+
+    /// Local consent mutation bumps the owning addon stamp for both scopes.
+    #[test]
+    fn consent_mutation_bumps_owning_addon_stamp() {
+        let conn = consent_connection();
+        upsert_installed_addon(&conn, &installed_row("addon-a")).unwrap();
+        let stamp =
+            set_addon_consent_and_bump_addon(&conn, "addon-a#library_meta", true, 5_000).unwrap();
+        assert_eq!(stamp, Some(5_000));
+        let rows = crate::commands::addon_registry::list_installed_addons(&conn).unwrap();
+        assert_eq!(rows[0].updated_at, 5_000);
+        let rows = list_addon_consents(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].addon_id, "addon-a#library_meta");
+        assert!(rows[0].granted);
+    }
+
+    /// The addon-scope deleter removes both stream and library_meta rows.
+    #[test]
+    fn delete_addon_consents_for_removes_both_scopes() {
+        let conn = consent_connection();
+        set_addon_consent(&conn, "addon-a", true, 1_000).unwrap();
+        set_addon_consent(&conn, "addon-a#library_meta", true, 1_000).unwrap();
+        set_addon_consent(&conn, "addon-b", true, 1_000).unwrap();
+        assert_eq!(delete_addon_consents_for(&conn, "addon-a").unwrap(), 2);
+        let rows = list_addon_consents(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].addon_id, "addon-b");
     }
 
     /// The IPC DTO keeps the camelCase wire shape the TS store reads.

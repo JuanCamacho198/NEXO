@@ -29,6 +29,8 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 
+import { enqueueAddonAfterConsent } from './AddonSyncQueue';
+
 /**
  * `stream` is the original slice-8 grant; `library_meta` is the metadata-addon
  * disclosure added with library enrichment. Stored as separate rows.
@@ -132,7 +134,35 @@ export class AddonConsentService implements AddonConsentGate, LibraryMetaConsent
   private libraryMeta: Map<string, boolean> | null = null;
   private loading: Promise<void> | null = null;
 
-  constructor(private readonly store: AddonConsentStore = new InMemoryAddonConsentStore()) {}
+  constructor(
+    private readonly store: AddonConsentStore = new InMemoryAddonConsentStore(),
+    private readonly onChanged?: (
+      addonId: string,
+      stream: boolean,
+      libraryMeta: boolean,
+    ) => Promise<void>,
+  ) {}
+
+  /** Re-read the durable snapshot after a remote pull rewrote consent rows. */
+  async reload(): Promise<void> {
+    this.loading = null;
+    this.stream = null;
+    this.libraryMeta = null;
+    await this.ensureLoaded();
+  }
+
+  private async notifyChanged(addonId: string): Promise<void> {
+    if (!this.onChanged) return;
+    try {
+      await this.onChanged(
+        addonId,
+        this.stream?.get(addonId) ?? false,
+        this.libraryMeta?.get(addonId) ?? false,
+      );
+    } catch {
+      // Sync queue failures must never fail the local consent mutation.
+    }
+  }
 
   /**
    * Load the durable snapshot once (memoized: concurrent callers share the
@@ -179,6 +209,7 @@ export class AddonConsentService implements AddonConsentGate, LibraryMetaConsent
     await this.ensureLoaded();
     await this.store.set(addonId, true);
     this.stream?.set(addonId, true);
+    await this.notifyChanged(addonId);
   }
 
   /** Withdraw durably: snapshot + store, re-blocking immediately. */
@@ -186,6 +217,7 @@ export class AddonConsentService implements AddonConsentGate, LibraryMetaConsent
     await this.ensureLoaded();
     await this.store.set(addonId, false);
     this.stream?.set(addonId, false);
+    await this.notifyChanged(addonId);
   }
 
   /** Grant the library-metadata disclosure. Never implied by `grant`. */
@@ -193,6 +225,7 @@ export class AddonConsentService implements AddonConsentGate, LibraryMetaConsent
     await this.ensureLoaded();
     await this.store.set(addonId, true, 'library_meta');
     this.libraryMeta?.set(addonId, true);
+    await this.notifyChanged(addonId);
   }
 
   /** Withdraw the library-metadata disclosure; the `stream` grant is untouched. */
@@ -200,6 +233,7 @@ export class AddonConsentService implements AddonConsentGate, LibraryMetaConsent
     await this.ensureLoaded();
     await this.store.set(addonId, false, 'library_meta');
     this.libraryMeta?.set(addonId, false);
+    await this.notifyChanged(addonId);
   }
 
   /**
@@ -215,4 +249,5 @@ export class AddonConsentService implements AddonConsentGate, LibraryMetaConsent
 /** Production singleton: durable Tauri store, shared by every consumer. */
 export const addonConsent: AddonConsentService = new AddonConsentService(
   new TauriAddonConsentStore(),
+  (addonId, stream, libraryMeta) => enqueueAddonAfterConsent(addonId, stream, libraryMeta),
 );
