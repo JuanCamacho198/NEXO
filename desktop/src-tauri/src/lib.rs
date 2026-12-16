@@ -1,3 +1,4 @@
+pub mod addon;
 pub mod commands;
 pub mod db;
 pub mod error;
