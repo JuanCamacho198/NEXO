@@ -54,8 +54,18 @@ export type {
   CollectionInstallResult,
   ParsedCollection,
 } from './collection';
-export { AddonFanoutCatalogProvider } from './AddonCatalogProvider';
-export type { AddonFanoutCatalogOptions, AddonFailureListener } from './AddonCatalogProvider';
+export { AddonFanoutCatalogProvider, visibleStreamOptions } from './AddonCatalogProvider';
+export type {
+  AddonFanoutCatalogOptions,
+  AddonFailureListener,
+  StreamVisibilityFlags,
+} from './AddonCatalogProvider';
+export {
+  queuedTorrentWithdrawals,
+  registerTorrentTransferController,
+  stopAddonTorrents,
+} from './torrentTransfers';
+export type { TorrentTransferController, TorrentWithdrawalHook } from './torrentTransfers';
 export {
   LIBRARY_META_CACHE_TTL_MS,
   LibraryMetadataService,

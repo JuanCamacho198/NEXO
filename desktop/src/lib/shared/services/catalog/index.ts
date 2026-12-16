@@ -16,6 +16,7 @@ export type {
   CatalogSourceKind,
   PagedResult,
   AddonAccessResolution,
+  TorrentAccessOption,
 } from './CatalogProvider';
 export {
   CatalogError,

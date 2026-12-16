@@ -527,6 +527,13 @@ export const messagesEs: Record<MessageKey, string> = {
     '{{name}} recibirá los identificadores de los libros que ya están en tu biblioteca —su ISBN o el id de catálogo que publicó— para poder añadir descripción, géneros y portada. Solo se envían los libros que ese complemento declara. Es independiente del acceso a la red y está desactivado por defecto.',
   'addons.libraryMeta.description':
     'Permite que los complementos de metadatos enriquezcan los libros que ya tienes.',
+  'addons.torrent.label': 'Permitir torrents para {{name}}',
+  'addons.torrent.granted': 'Descargas por torrent permitidas',
+  'addons.torrent.title': '¿Permitir que este complemento ofrezca descargas por torrent?',
+  'addons.torrent.body':
+    '{{name}} podrá ofrecer opciones de torrent. NEXO envía solo el info hash validado, los trackers y los metadatos de selección de archivos a tu cliente de torrent local, nunca tu biblioteca ni tus archivos. Eres responsable de descargar solo contenido que tengas derecho legal a descargar. Esto es independiente del acceso a la red y del uso compartido de la biblioteca, y está desactivado por defecto.',
+  'addons.torrent.warning':
+    'Responsabilidad legal: descarga solo contenido que tengas derecho a descargar. Cuando los torrents están permitidos y el soporte de torrents está activo, NEXO entrega a tu cliente de torrent local el info hash validado (o un enlace magnet reconstruido), los trackers y los metadatos; no envía tu biblioteca ni tus archivos.',
   'addons.capabilities.title': 'Capacidades',
   'addons.capabilities.detail': 'Lo que este complemento puede hacer.',
   'addons.capabilities.resolve': 'Resolver acceso de lectura',

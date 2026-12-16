@@ -137,6 +137,10 @@ async function buildComposite(): Promise<CompositeCatalogProvider> {
     // `stream` is the one consent-gated resource; the same per-addon gate the
     // v2 adapters receive, so a grant covers both paths for one addon.
     consent: addonConsent,
+    // Torrent options need the separate `torrent` scope; the master switch
+    // (T9 settings) is intentionally omitted here, so it defaults to off
+    // until T9 wires it in.
+    torrentConsent: addonConsent,
     isOwned: isOwnedSourceItem,
   });
   // `listSources` is a synchronous port method, so the roster is loaded once

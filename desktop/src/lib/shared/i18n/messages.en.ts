@@ -518,6 +518,13 @@ export const messagesEn = {
   'addons.libraryMeta.body':
     '{{name}} will receive the identifiers of books already in your library — their ISBN or the catalog id it published — so it can add a description, genres and a cover. Only books it declares are sent. This is separate from network access and is off by default.',
   'addons.libraryMeta.description': 'Lets metadata addons enrich books you already own.',
+  'addons.torrent.label': 'Allow torrents for {{name}}',
+  'addons.torrent.granted': 'Torrent downloads allowed',
+  'addons.torrent.title': 'Allow this addon to offer torrent downloads?',
+  'addons.torrent.body':
+    '{{name}} will be able to offer torrent options. NEXO sends only the validated info hash, trackers, and file selection metadata to your local torrent client — never your library or your files. You are responsible for downloading only content you have the legal right to download. This is separate from network access and library sharing, and is off by default.',
+  'addons.torrent.warning':
+    'Legal responsibility: only download content you have the right to download. When torrents are allowed and torrent support is on, NEXO hands your local torrent client the validated info hash (or rebuilt magnet link), trackers, and metadata; it does not send your library or your files.',
   'addons.capabilities.title': 'Capabilities',
   'addons.capabilities.detail': 'What this addon is allowed to do.',
   'addons.capabilities.resolve': 'Resolve reading access',

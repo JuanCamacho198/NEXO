@@ -195,6 +195,21 @@
             onToggle={(id: string, next: boolean) =>
               void consentState.handleLibraryMetaToggle(id, next)}
           />
+          <!--
+            The torrent scope is a THIRD, independent grant: it permits offering
+            torrent delivery options (still gated by the global master switch in
+            T9) and withdrawing it invokes the transfer withdrawal seam.
+          -->
+          <AddonConsentToggle
+            {t}
+            scope="torrent"
+            addonId={addon.id}
+            addonName={addon.manifest.name}
+            granted={consentState.torrentById[addon.id] ?? false}
+            disabled={addonsState.isBusy}
+            onToggle={(id: string, next: boolean) =>
+              void consentState.handleTorrentToggle(id, next)}
+          />
         {/snippet}
         {#snippet capabilityBadges(addon)}
           <AddonCapabilityBadges
