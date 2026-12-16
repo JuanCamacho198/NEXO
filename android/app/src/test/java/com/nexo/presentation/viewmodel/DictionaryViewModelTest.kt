@@ -256,7 +256,11 @@ class DictionaryViewModelTest {
             vm.onSearchQueryChanged("indice")
             advanceUntilIdle()
 
-            assertEquals(listOf("1", "2"), vm.uiState.value.filteredWords.map { it.id })
+            assertEquals(
+                listOf("1", "2"),
+                vm.uiState.value.filteredWords
+                    .map { it.id },
+            )
             assertTrue(vm.uiState.value.isFiltering)
         }
 
@@ -275,14 +279,19 @@ class DictionaryViewModelTest {
             vm.onSortChanged(DictionarySort.ALPHABETICAL)
             advanceUntilIdle()
 
-            assertEquals(listOf("3", "2", "1"), vm.uiState.value.filteredWords.map { it.id })
+            assertEquals(
+                listOf("3", "2", "1"),
+                vm.uiState.value.filteredWords
+                    .map { it.id },
+            )
             assertEquals(
                 listOf(
                     DictionarySectionKey.Letter("#"),
                     DictionarySectionKey.Letter("A"),
                     DictionarySectionKey.Letter("Z"),
                 ),
-                vm.uiState.value.sections.map { it.key },
+                vm.uiState.value.sections
+                    .map { it.key },
             )
         }
 
@@ -299,7 +308,9 @@ class DictionaryViewModelTest {
             val vm = viewModel(repo)
             advanceUntilIdle()
 
-            val keys = vm.uiState.value.sections.map { it.key }
+            val keys =
+                vm.uiState.value.sections
+                    .map { it.key }
             assertEquals(DictionarySectionKey.Today, keys[0])
             assertEquals(DictionarySectionKey.Yesterday, keys[1])
             assertEquals(DictionarySectionKey.LastSevenDays, keys[2])
@@ -322,7 +333,11 @@ class DictionaryViewModelTest {
             vm.onSearchQueryChanged("sin")
             advanceUntilIdle()
 
-            assertEquals(listOf("2"), vm.uiState.value.filteredWords.map { it.id })
+            assertEquals(
+                listOf("2"),
+                vm.uiState.value.filteredWords
+                    .map { it.id },
+            )
 
             vm.onClearFilters()
             advanceUntilIdle()
@@ -345,7 +360,10 @@ class DictionaryViewModelTest {
             advanceUntilIdle()
 
             assertEquals(entry, vm.uiState.value.pendingDeletion)
-            assertTrue(vm.uiState.value.filteredWords.isEmpty())
+            assertTrue(
+                vm.uiState.value.filteredWords
+                    .isEmpty(),
+            )
             assertEquals(0, vm.uiState.value.totalWordCount)
             assertTrue(repo.deletedIds.isEmpty())
 

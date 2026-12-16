@@ -58,7 +58,6 @@ import com.nexo.ui.components.atoms.NexoTextField
 import com.nexo.ui.components.molecules.NexoCardSurface
 import com.nexo.ui.components.molecules.NexoChip
 import com.nexo.ui.icons.NexoIcons
-import com.nexo.ui.theme.NexoDimens
 import com.nexo.ui.theme.nexoColors
 
 private const val QUOTE_COLLAPSE_THRESHOLD_CHARS = 220

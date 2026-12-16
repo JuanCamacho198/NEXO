@@ -95,8 +95,7 @@ internal object DictionaryListBuilder {
                 words.sortedWith(compareBy<DictionaryWord> { fold(it.word) }.thenBy { it.word })
         }
 
-    private fun DictionaryWord.matches(foldedQuery: String): Boolean =
-        fold(word).contains(foldedQuery) || definition?.let { fold(it).contains(foldedQuery) } == true
+    private fun DictionaryWord.matches(foldedQuery: String): Boolean = fold(word).contains(foldedQuery) || definition?.let { fold(it).contains(foldedQuery) } == true
 
     private fun recencyKey(
         epochMillis: Long,
