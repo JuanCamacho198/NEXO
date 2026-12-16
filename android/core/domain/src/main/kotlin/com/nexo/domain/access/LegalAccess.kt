@@ -1,11 +1,14 @@
 package com.nexo.domain.access
 
 /**
- * U3 legal-access model: grouped external options for a catalog book.
+ * U3 legal-access model: grouped access options for a catalog book.
  *
  * Only three groups exist by decision — there is intentionally no lending
- * branch. All [AccessOption.url] values are `https` web links; the only
- * in-app path is a public-domain download gated by [LegalAccess.canDownloadInApp].
+ * branch. Built-in [AccessOption.url] values are `https` web links; the only
+ * built-in in-app path is a public-domain download gated by
+ * [LegalAccess.canDownloadInApp]. Addon stream options may carry the stream's
+ * own display [AccessOption.title] and mark direct file streams through
+ * [AccessOption.downloadable].
  */
 enum class AccessGroup {
     FREE,
@@ -14,10 +17,17 @@ enum class AccessGroup {
 }
 
 /**
- * One external web option. [opensInApp] is true only for the gated
- * public-domain download; every other option opens externally. [owned] is true
- * when the shelf already holds this item (a `books.source_item_id` match):
- * flagged, never hidden — the link stays, the re-download does not.
+ * One access option. [opensInApp] is true only for the gated public-domain
+ * download from the built-in resolver; every other option opens externally
+ * (addon stream options keep it false and use [downloadable] instead).
+ *
+ * [downloadable] is true when the option points at a direct in-app
+ * downloadable file (an addon `url` stream); the built-in resolver leaves it
+ * false and keeps its [LegalAccess.canDownloadInApp] contract.
+ *
+ * [owned] is true when the shelf already holds this item (a
+ * `books.source_item_id` match): flagged, never hidden — the link stays, the
+ * re-download does not.
  */
 data class AccessOption(
     val group: AccessGroup,
@@ -25,6 +35,7 @@ data class AccessOption(
     val url: String,
     val opensInApp: Boolean = false,
     val owned: Boolean = false,
+    val downloadable: Boolean = false,
 )
 
 /**

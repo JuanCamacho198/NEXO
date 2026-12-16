@@ -152,6 +152,8 @@ class AddonStreamResolveTest {
                 access.options.map { it.url },
             )
             assertEquals(listOf(AccessGroup.FREE, AccessGroup.SUBSCRIBE, AccessGroup.BUY), access.options.map { it.group })
+            assertEquals(listOf("EPUB", "Open", "Open"), access.options.map { it.title })
+            assertEquals(listOf(true, false, false), access.options.map { it.downloadable })
             assertFalse(access.options.any { it.opensInApp })
         }
 
@@ -184,8 +186,85 @@ class AddonStreamResolveTest {
 
             assertEquals(listOf("gutenberg:1342"), looked)
             assertTrue(access.options.single().owned)
+            assertTrue(access.options.single().downloadable)
             assertFalse(access.canDownloadInApp)
             assertNull(access.downloadUrl)
+        }
+
+    @Test
+    fun `a direct url stream is downloadable regardless of its declared access type`() =
+        runTest {
+            val consent = InMemoryAddonConsentStore().apply { recordConsent(STREAM_ADDON_A) }
+            val transport =
+                FanoutTransport(
+                    mapOf(
+                        "https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json" to
+                            streamsEnvelope(
+                                """{"title":"EPUB · 2.1 MB","url":"https://archive.org/download/x/x.epub","behaviorHints":{"accessType":"rented","format":"epub"}}""",
+                            ),
+                    ),
+                )
+            val provider = providerFor(listOf(addonRow(STREAM_ADDON_A, "A", manifest = streamManifest(STREAM_ADDON_A))), transport, consent = consent)
+
+            val access = provider.resolveAccess(book())
+
+            val option = access.options.single()
+            assertTrue(option.downloadable)
+            assertFalse(option.opensInApp)
+            assertEquals("EPUB · 2.1 MB", option.title)
+            assertTrue(access.canDownloadInApp)
+            assertEquals("https://archive.org/download/x/x.epub", access.downloadUrl)
+        }
+
+    @Test
+    fun `an external stream is not downloadable and falls back to the open label without a title`() =
+        runTest {
+            val consent = InMemoryAddonConsentStore().apply { recordConsent(STREAM_ADDON_A) }
+            val transport =
+                FanoutTransport(
+                    mapOf(
+                        "https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json" to
+                            streamsEnvelope(
+                                """{"name":"Lender","externalUrl":"https://lend.example/y","behaviorHints":{"accessType":"borrow","format":"pdf"}}""",
+                            ),
+                    ),
+                )
+            val provider = providerFor(listOf(addonRow(STREAM_ADDON_A, "A", manifest = streamManifest(STREAM_ADDON_A))), transport, consent = consent)
+
+            val access = provider.resolveAccess(book())
+
+            val option = access.options.single()
+            assertFalse(option.downloadable)
+            assertEquals("Open", option.title)
+            assertFalse(access.canDownloadInApp)
+            assertNull(access.downloadUrl)
+        }
+
+    @Test
+    fun `titleless download streams fall back to their format label in product order`() =
+        runTest {
+            val consent = InMemoryAddonConsentStore().apply { recordConsent(STREAM_ADDON_A) }
+            val transport =
+                FanoutTransport(
+                    mapOf(
+                        "https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json" to
+                            streamsEnvelope(
+                                """{"url":"https://archive.org/download/x/y.pdf","behaviorHints":{"accessType":"unknown","format":"pdf"}}""",
+                                """{"url":"https://archive.org/download/x/y.epub","behaviorHints":{"accessType":"unknown","format":"epub"}}""",
+                            ),
+                    ),
+                )
+            val provider = providerFor(listOf(addonRow(STREAM_ADDON_A, "A", manifest = streamManifest(STREAM_ADDON_A))), transport, consent = consent)
+
+            val access = provider.resolveAccess(book())
+
+            assertEquals(listOf("EPUB", "PDF"), access.options.map { it.title })
+            assertEquals(
+                listOf("https://archive.org/download/x/y.epub", "https://archive.org/download/x/y.pdf"),
+                access.options.map { it.url },
+            )
+            assertEquals("https://archive.org/download/x/y.epub", access.downloadUrl)
+            assertTrue(access.options.all { it.downloadable })
         }
 
     @Test

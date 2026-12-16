@@ -10,6 +10,8 @@ import com.nexo.data.remote.catalog.CatalogSourceKind
 import com.nexo.data.remote.catalog.PagedResult
 import com.nexo.data.remote.catalog.addonSource
 import com.nexo.debug.SentryMetrics
+import com.nexo.domain.access.AccessGroup
+import com.nexo.domain.access.AccessOption
 import com.nexo.domain.access.LegalAccess
 import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.connectivity.FakeConnectivityObserver
@@ -32,10 +34,12 @@ import com.nexo.testutil.MainDispatcherRule
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -2080,6 +2084,7 @@ class DiscoverViewModelTest {
         provider: DetailConsentProvider,
         backend: ConsentBackend,
         resolve: (suspend (String, CatalogBook) -> LegalAccess)? = null,
+        downloadAndImportBookUseCase: DownloadAndImportBookUseCase? = null,
     ): DiscoverViewModel =
         DiscoverViewModel(
             catalogProvider = provider,
@@ -2087,6 +2092,7 @@ class DiscoverViewModelTest {
             addonConsent = backend::lookup,
             onAddonConsentChange = backend::write,
             addonResolve = resolve,
+            downloadAndImportBookUseCase = downloadAndImportBookUseCase,
         )
 
     @Test
@@ -2228,4 +2234,179 @@ class DiscoverViewModelTest {
             vm.dismissAddonRead()
             assertEquals(AddonReadState.Hidden, vm.uiState.value.addonRead)
         }
+
+    private fun addonStreamAccess(): LegalAccess =
+        LegalAccess(
+            bookId = "addon:abcdef1234567890:1",
+            canDownloadInApp = true,
+            downloadUrl = ADDON_DOWNLOAD_URL,
+            options =
+                listOf(
+                    AccessOption(
+                        group = AccessGroup.FREE,
+                        title = "EPUB · 2.1 MB",
+                        url = ADDON_DOWNLOAD_URL,
+                        downloadable = true,
+                    ),
+                    AccessOption(
+                        group = AccessGroup.SUBSCRIBE,
+                        title = "Borrow",
+                        url = "https://lend.example/y",
+                    ),
+                ),
+        )
+
+    @Test
+    fun openAddonRead_withConsentAndTitles_exposesTitlesAndDownloadable() =
+        runTest {
+            val backend = ConsentBackend().apply { consented.add("abcdef1234567890") }
+            val vm =
+                consentViewModel(
+                    DetailConsentProvider(consentAddonBook()),
+                    backend,
+                    resolve = { _, _ -> addonStreamAccess() },
+                )
+            vm.openDetail("addon:abcdef1234567890:1")
+            advanceUntilIdle()
+            vm.openAddonRead("abcdef1234567890", "Test Addon")
+            advanceUntilIdle()
+
+            val loaded = vm.uiState.value.addonRead as AddonReadState.Loaded
+            assertEquals(listOf("EPUB · 2.1 MB", "Borrow"), loaded.access.options.map { it.title })
+            assertEquals(listOf(true, false), loaded.access.options.map { it.downloadable })
+        }
+
+    @Test
+    fun downloadAddonStream_startsUseCaseWithSelectedUrl_andMarksOptionOwned() =
+        runTest {
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            val requested = slot<CatalogBook>()
+            coEvery { useCase.invoke(any(), capture(requested)) } returns
+                flowOf(
+                    DownloadImportState.Idle,
+                    DownloadImportState.Downloading(512L, 2048L),
+                    DownloadImportState.Importing,
+                    DownloadImportState.Success(importedBook()),
+                )
+            val vm =
+                consentViewModel(
+                    DetailConsentProvider(consentAddonBook()),
+                    ConsentBackend().apply { consented.add("abcdef1234567890") },
+                    resolve = { _, _ -> addonStreamAccess() },
+                    downloadAndImportBookUseCase = useCase,
+                )
+            vm.openDetail("addon:abcdef1234567890:1")
+            advanceUntilIdle()
+            vm.openAddonRead("abcdef1234567890", "Test Addon")
+            advanceUntilIdle()
+
+            vm.downloadAddonStream(ADDON_DOWNLOAD_URL)
+
+            coVerify(exactly = 1) { useCase.invoke(any(), any()) }
+            assertEquals(ADDON_DOWNLOAD_URL, requested.captured.downloadUrl)
+            val state = vm.uiState.value.addonRead
+            assertTrue(state is AddonReadState.Loaded)
+            val access = (state as AddonReadState.Loaded).access
+            assertFalse(access.canDownloadInApp)
+            assertNull(access.downloadUrl)
+            assertTrue(access.options.all { it.owned })
+        }
+
+    @Test
+    fun downloadAddonStream_failure_mapsAddonReadToError() =
+        runTest {
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            coEvery { useCase.invoke(any(), any()) } returns
+                flowOf(
+                    DownloadImportState.Idle,
+                    DownloadImportState.Failure(CatalogErrorCode.NETWORK_ERROR),
+                )
+            val vm =
+                consentViewModel(
+                    DetailConsentProvider(consentAddonBook()),
+                    ConsentBackend().apply { consented.add("abcdef1234567890") },
+                    resolve = { _, _ -> addonStreamAccess() },
+                    downloadAndImportBookUseCase = useCase,
+                )
+            vm.openDetail("addon:abcdef1234567890:1")
+            advanceUntilIdle()
+            vm.openAddonRead("abcdef1234567890", "Test Addon")
+            advanceUntilIdle()
+
+            vm.downloadAddonStream(ADDON_DOWNLOAD_URL)
+
+            assertEquals(AddonReadState.Error, vm.uiState.value.addonRead)
+        }
+
+    @Test
+    fun downloadAddonStream_rejectsUrlsOutsideLoadedDownloadableOptions() =
+        runTest {
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            val access =
+                addonStreamAccess().copy(
+                    options =
+                        listOf(
+                            AccessOption(AccessGroup.FREE, "EPUB", ADDON_DOWNLOAD_URL, downloadable = true),
+                            AccessOption(AccessGroup.FREE, "Owned", "https://archive.org/download/owned.epub", owned = true, downloadable = true),
+                            AccessOption(AccessGroup.SUBSCRIBE, "Borrow", "https://lend.example/y"),
+                        ),
+                )
+            val vm =
+                consentViewModel(
+                    DetailConsentProvider(consentAddonBook()),
+                    ConsentBackend().apply { consented.add("abcdef1234567890") },
+                    resolve = { _, _ -> access },
+                    downloadAndImportBookUseCase = useCase,
+                )
+            vm.openDetail("addon:abcdef1234567890:1")
+            advanceUntilIdle()
+            vm.openAddonRead("abcdef1234567890", "Test Addon")
+            advanceUntilIdle()
+
+            vm.downloadAddonStream("https://evil.example/arbitrary.epub")
+            vm.downloadAddonStream("https://lend.example/y")
+            vm.downloadAddonStream("https://archive.org/download/owned.epub")
+
+            coVerify(exactly = 0) { useCase.invoke(any(), any()) }
+            assertTrue(vm.uiState.value.addonRead is AddonReadState.Loaded)
+        }
+
+    @Test
+    fun dismissAddonRead_whileDownloading_keepsSheetHiddenOnCompletion() =
+        runTest {
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            val gate = CompletableDeferred<Unit>()
+            coEvery { useCase.invoke(any(), any()) } returns
+                flow {
+                    emit(DownloadImportState.Downloading(0L, null))
+                    gate.await()
+                    emit(DownloadImportState.Success(importedBook()))
+                }
+            val vm =
+                consentViewModel(
+                    DetailConsentProvider(consentAddonBook()),
+                    ConsentBackend().apply { consented.add("abcdef1234567890") },
+                    resolve = { _, _ -> addonStreamAccess() },
+                    downloadAndImportBookUseCase = useCase,
+                )
+            vm.openDetail("addon:abcdef1234567890:1")
+            advanceUntilIdle()
+            vm.openAddonRead("abcdef1234567890", "Test Addon")
+            advanceUntilIdle()
+
+            vm.downloadAddonStream(ADDON_DOWNLOAD_URL)
+            assertEquals(AddonReadState.Downloading, vm.uiState.value.addonRead)
+            vm.dismissAddonRead()
+            assertEquals(AddonReadState.Hidden, vm.uiState.value.addonRead)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(AddonReadState.Hidden, vm.uiState.value.addonRead)
+            coVerify(exactly = 1) { useCase.invoke(any(), any()) }
+        }
+
+    private companion object {
+        const val ADDON_DOWNLOAD_URL = "https://archive.org/download/x/x.epub"
+    }
 }

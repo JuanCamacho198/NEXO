@@ -242,6 +242,7 @@ class DiscoverViewModel(
     private var railsJob: Job? = null
     private var downloadJob: Job? = null
     private var downloadingBookId: String? = null
+    private var pendingAddonDownloadAccess: LegalAccess? = null
 
     /**
      * Monotonic token identifying the newest search. A cancelled job compares
@@ -316,10 +317,18 @@ class DiscoverViewModel(
         // Opening a different book supersedes any download in flight for the
         // previous one; reopening the same book keeps its progress/outcome.
         if (downloadingBookId != id) {
+            val hadAddonDownload = _uiState.value.addonRead == AddonReadState.Downloading
             downloadJob?.cancel()
             downloadJob = null
             downloadingBookId = null
-            _uiState.update { it.copy(download = DownloadImportState.Idle) }
+            pendingAddonDownloadAccess = null
+            _uiState.update {
+                it.copy(
+                    download = DownloadImportState.Idle,
+                    addonRead = if (hadAddonDownload) AddonReadState.Hidden else it.addonRead,
+                    addonReadName = if (hadAddonDownload) "" else it.addonReadName,
+                )
+            }
         }
         viewModelScope.launch {
             _uiState.update {
@@ -408,7 +417,14 @@ class DiscoverViewModel(
         resolveAddonRead(addonId, book)
     }
 
-    /** U5: hides the addon items sheet (resolve job keeps its outcome). */
+    /**
+     * U5: hides the addon items sheet (resolve job keeps its outcome).
+     *
+     * An in-flight addon download keeps running in the background: the job is
+     * owned by [viewModelScope] and its terminal state is only written while
+     * [addonRead] is still [AddonReadState.Downloading], so dismissing never
+     * re-opens the sheet; the imported book still lands in the library.
+     */
     fun dismissAddonRead() {
         pendingAddonReadId = null
         _uiState.update { it.copy(addonRead = AddonReadState.Hidden, addonReadName = "") }
@@ -585,12 +601,116 @@ class DiscoverViewModel(
         }
     }
 
+    /**
+     * Starts (or retries) the in-app download of one downloadable addon stream
+     * from the currently [AddonReadState.Loaded] addon sheet.
+     *
+     * Fail-closed: without an open detail book, a loaded addon access, an
+     * injected [downloadAndImportBookUseCase], or a URL listed as a
+     * non-owned downloadable option in that access, nothing happens. Shares
+     * [downloadJob]/[downloadingBookId] with [startDownload] so only one
+     * import runs at a time. On success/duplicate the loaded options are
+     * updated as owned; on failure the sheet maps to [AddonReadState.Error].
+     */
+    fun downloadAddonStream(url: String) {
+        val useCase = downloadAndImportBookUseCase
+        if (useCase == null) {
+            DebugLog.warn(TAG, "downloadAddonStream ignored: download unavailable")
+            return
+        }
+        val state = _uiState.value
+        val book = state.detail
+        if (book == null) {
+            DebugLog.warn(TAG, "downloadAddonStream ignored: no detail open")
+            return
+        }
+        val access = (state.addonRead as? AddonReadState.Loaded)?.access
+        if (access == null) {
+            DebugLog.warn(TAG, "downloadAddonStream ignored: addon options not loaded")
+            return
+        }
+        val option = access.options.firstOrNull { it.url == url && it.downloadable && !it.owned }
+        if (option == null) {
+            DebugLog.warn(TAG, "downloadAddonStream ignored: url is not a downloadable option")
+            return
+        }
+        if (downloadJob?.isActive == true) {
+            DebugLog.warn(TAG, "downloadAddonStream ignored: download already in flight for ${book.id}")
+            return
+        }
+
+        downloadingBookId = book.id
+        pendingAddonDownloadAccess = access
+        SentryMetrics.count(
+            "discover_download_start",
+            mapOf("provider" to book.provider),
+        )
+        _uiState.update { it.copy(addonRead = AddonReadState.Downloading) }
+        val request = book.copy(downloadUrl = option.url)
+        downloadJob =
+            viewModelScope.launch(mainDispatcher) {
+                try {
+                    useCase(activeUser.requireUserId(), request).collect { downloadState ->
+                        if (downloadState is DownloadImportState.Idle) return@collect
+                        emitDownloadTerminal(downloadState, book.provider)
+                        val terminal =
+                            downloadState is DownloadImportState.Success ||
+                                downloadState is DownloadImportState.Duplicate ||
+                                downloadState is DownloadImportState.Failure
+                        _uiState.update { current ->
+                            val nextAddonRead =
+                                when {
+                                    current.addonRead != AddonReadState.Downloading -> current.addonRead
+                                    downloadState is DownloadImportState.Success ||
+                                        downloadState is DownloadImportState.Duplicate ->
+                                        AddonReadState.Loaded(
+                                            access.copy(
+                                                canDownloadInApp = false,
+                                                downloadUrl = null,
+                                                options = access.options.map { it.copy(owned = true) },
+                                            ),
+                                        )
+                                    downloadState is DownloadImportState.Failure -> AddonReadState.Error
+                                    else -> current.addonRead
+                                }
+                            current.copy(addonRead = nextAddonRead)
+                        }
+                        if (terminal) pendingAddonDownloadAccess = null
+                    }
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (_: Throwable) {
+                    pendingAddonDownloadAccess = null
+                    _uiState.update { current ->
+                        if (current.addonRead == AddonReadState.Downloading) {
+                            current.copy(addonRead = AddonReadState.Error)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+    }
+
     /** User-initiated cancel: stops the job and returns the CTA to Idle. */
     fun cancelDownload() {
+        val addonDownload = _uiState.value.addonRead == AddonReadState.Downloading
+        val previousAccess = pendingAddonDownloadAccess
         downloadJob?.cancel()
         downloadJob = null
         downloadingBookId = null
-        _uiState.update { it.copy(download = DownloadImportState.Idle) }
+        pendingAddonDownloadAccess = null
+        _uiState.update {
+            it.copy(
+                download = DownloadImportState.Idle,
+                addonRead =
+                    if (addonDownload) {
+                        previousAccess?.let { access -> AddonReadState.Loaded(access) } ?: AddonReadState.Hidden
+                    } else {
+                        it.addonRead
+                    },
+            )
+        }
     }
 
     fun retry() {

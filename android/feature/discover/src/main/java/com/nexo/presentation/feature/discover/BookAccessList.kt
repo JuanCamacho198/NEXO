@@ -140,24 +140,44 @@ fun ProviderLogo(
 }
 
 /**
- * External-open CTA for one access option: provider logo, option title and
- * an explicit open-in-browser action. Links stay web-only (`https`,
- * external open) — this button never downloads in-app.
+ * Access CTA for one option: provider logo, option title and the trailing
+ * action. A downloadable option (an addon direct-file stream) invokes
+ * [onDownloadOption] when supplied and is never downloadable while [owned];
+ * an owned downloadable row renders the neutral owned state instead. Every
+ * other option keeps the web-only external-open behaviour.
  */
 @Composable
 fun AccessCtaButton(
     option: AccessOption,
     onOpenExternal: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onDownloadOption: ((String) -> Unit)? = null,
 ) {
     val colors = nexoColors
+    val ownedDownload = option.downloadable && option.owned
+    val downloadAction = if (option.downloadable && !ownedDownload) onDownloadOption else null
+    val onClick: (() -> Unit)? =
+        when {
+            ownedDownload -> null
+            downloadAction != null -> {
+                { downloadAction(option.url) }
+            }
+            else -> {
+                { onOpenExternal(option.url) }
+            }
+        }
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { onOpenExternal(option.url) }
-                .padding(12.dp),
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                ).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ProviderLogo(label = option.title)
@@ -169,25 +189,43 @@ fun AccessCtaButton(
             color = colors.textPrimary,
             modifier = Modifier.weight(1f),
         )
-        Icon(
-            imageVector = Icons.Rounded.OpenInNew,
-            contentDescription = stringResource(R.string.read_access_open),
-            tint = colors.textSecondary,
-            modifier = Modifier.size(16.dp),
-        )
+        when {
+            ownedDownload ->
+                Text(
+                    text = stringResource(R.string.discover_imported),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            downloadAction != null ->
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = stringResource(R.string.access_action_download),
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            else ->
+                Icon(
+                    imageVector = Icons.Rounded.OpenInNew,
+                    contentDescription = stringResource(R.string.read_access_open),
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+        }
     }
 }
 
 /**
  * Grouped access rows: FREE / BUY / SUBSCRIBE sections in that order, each
- * with its localized header and external-open rows. Groups without options
- * are skipped (no empty headers).
+ * with its localized header and access rows. Groups without options are
+ * skipped (no empty headers). [onDownloadOption] enables the in-app download
+ * action for downloadable addon stream options.
  */
 @Composable
 fun BookAccessList(
     access: LegalAccess,
     onOpenExternal: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onDownloadOption: ((String) -> Unit)? = null,
 ) {
     val colors = nexoColors
     Column(
@@ -204,7 +242,11 @@ fun BookAccessList(
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 rows.forEach { option ->
-                    AccessCtaButton(option = option, onOpenExternal = onOpenExternal)
+                    AccessCtaButton(
+                        option = option,
+                        onOpenExternal = onOpenExternal,
+                        onDownloadOption = onDownloadOption,
+                    )
                 }
             }
         }

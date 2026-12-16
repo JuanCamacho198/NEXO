@@ -203,6 +203,7 @@ fun DiscoverScreen(
         onDenyAddonConsent = viewModel::denyAccessConsent,
         onDismissAddonRead = viewModel::dismissAddonRead,
         onRetryAddonRead = viewModel::retryAddonRead,
+        onDownloadAddonStream = viewModel::downloadAddonStream,
         onRetryAccess = {
             uiState.detail?.id?.let(viewModel::openDetail)
         },

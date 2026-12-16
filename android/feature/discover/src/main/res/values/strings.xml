@@ -8,6 +8,8 @@
     <string name="addon_consent_body">“%1$s” can see this book\'s title, author and identifiers to find where to read it. Links open in your browser; nothing downloads without your action.</string>
     <string name="addon_consent_deny">Not now</string>
     <string name="addon_consent_title">Share book details with this addon?</string>
+    <string name="access_action_download">Download</string>
+    <string name="addon_read_downloading">Downloading…</string>
     <string name="addon_read_empty_body">“%1$s” offers no reading options for this title right now.</string>
     <string name="addon_read_empty_title">No options from this addon</string>
     <string name="addon_read_legal_notice">External source: links open in your browser. Availability and rights depend on the provider and your region.</string>

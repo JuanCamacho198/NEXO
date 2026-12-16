@@ -8,6 +8,8 @@
     <string name="addon_consent_body">«%1$s» puede ver el título, el autor y los identificadores de este libro para buscar dónde leerlo. Los enlaces se abren en tu navegador; nada se descarga sin tu acción.</string>
     <string name="addon_consent_deny">Ahora no</string>
     <string name="addon_consent_title">¿Compartir los datos del libro con este complemento?</string>
+    <string name="access_action_download">Descargar</string>
+    <string name="addon_read_downloading">Descargando…</string>
     <string name="addon_read_empty_body">«%1$s» no ofrece opciones de lectura para este título ahora.</string>
     <string name="addon_read_empty_title">Sin opciones de este complemento</string>
     <string name="addon_read_legal_notice">Fuente externa: los enlaces se abren en tu navegador. La disponibilidad y los derechos dependen del proveedor y de tu región.</string>
