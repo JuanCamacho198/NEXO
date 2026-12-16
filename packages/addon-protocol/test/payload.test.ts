@@ -5,7 +5,9 @@ import { SHAPES } from '../src/constants';
 import type { AddonShape } from '../src/manifest';
 import {
   type BookStream,
+  type TorrentStream,
   assertDeliverableStream,
+  dedupeStreams,
   orderStreams,
   parseCatalogPayload,
   parseMetaPayload,
@@ -699,6 +701,227 @@ describe('orderStreams', () => {
     ]);
 
     expect(ordered.map((entry) => entry.source)).toEqual(['torrent', 'download']);
+  });
+});
+
+describe('dedupeStreams', () => {
+  const HASH = '8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70';
+  const OTHER_HASH = '0123456789abcdef0123456789abcdef01234567';
+
+  function torrent(overrides: Partial<TorrentStream> = {}): TorrentStream {
+    return {
+      source: 'torrent',
+      infoHash: HASH,
+      accessType: 'public-domain',
+      format: 'epub',
+      sources: [],
+      ...overrides,
+    };
+  }
+
+  function label(entry: { source: string } & Record<string, unknown>): string {
+    return entry.source === 'torrent'
+      ? `${entry.source}/${String(entry.infoHash)}/${String(entry.addonId)}`
+      : `${entry.source}/${String(entry.url)}/${String(entry.addonId)}`;
+  }
+
+  it('collapses the same infoHash from two addons by install order and records contributors', () => {
+    const late = torrent({ addonId: 'late', addedAt: 200, name: 'Late title' });
+    const early = torrent({ addonId: 'early', addedAt: 100, name: 'Early title' });
+
+    const deduped = dedupeStreams([late, early]);
+
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]).toMatchObject({
+      source: 'torrent',
+      infoHash: HASH,
+      addonId: 'early',
+      addedAt: 100,
+      name: 'Early title',
+      contributors: ['early', 'late'],
+    });
+  });
+
+  it('uses the addon id as the install-order tie breaker', () => {
+    const b = torrent({ addonId: 'b-addon', addedAt: 10 });
+    const a = torrent({ addonId: 'a-addon', addedAt: 10 });
+
+    const deduped = dedupeStreams([b, a]);
+
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]).toMatchObject({ addonId: 'a-addon', contributors: ['a-addon', 'b-addon'] });
+  });
+
+  it('honors product priority before install order when picking the winner', () => {
+    const freeEarly = torrent({
+      addonId: 'early-borrow',
+      addedAt: 100,
+      accessType: 'borrow',
+      name: 'Borrowed copy',
+    });
+    const paidLate = torrent({
+      addonId: 'late-free',
+      addedAt: 200,
+      accessType: 'public-domain',
+      name: 'Free copy',
+    });
+
+    const deduped = dedupeStreams([freeEarly, paidLate]);
+
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]).toMatchObject({
+      addonId: 'late-free',
+      accessType: 'public-domain',
+      name: 'Free copy',
+      contributors: ['late-free', 'early-borrow'],
+    });
+  });
+
+  it('collapses three addons and keeps contributors unique in winner-first order', () => {
+    const third = torrent({ addonId: 'third', addedAt: 300 });
+    const first = torrent({ addonId: 'first', addedAt: 100 });
+    const second = torrent({ addonId: 'second', addedAt: 200 });
+    const duplicate = torrent({ addonId: 'first', addedAt: 100 });
+
+    const deduped = dedupeStreams([third, duplicate, second, first]);
+
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]).toMatchObject({
+      addonId: 'first',
+      contributors: ['first', 'second', 'third'],
+    });
+  });
+
+  it('treats infoHash case differences as the same torrent', () => {
+    const upper = assertDeliverableStream({ infoHash: HASH.toUpperCase(), name: 'Upper' });
+    const lower = assertDeliverableStream({ infoHash: HASH, name: 'Lower' });
+    expect(upper).not.toBeNull();
+    expect(lower).not.toBeNull();
+
+    const deduped = dedupeStreams([
+      { ...(upper as TorrentStream), addonId: 'upper', addedAt: 200 },
+      { ...(lower as TorrentStream), addonId: 'lower', addedAt: 100 },
+    ]);
+
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]).toMatchObject({
+      infoHash: HASH,
+      addonId: 'lower',
+      name: 'Lower',
+      contributors: ['lower', 'upper'],
+    });
+
+    // Defensive: a hand-built option with uppercase hex still groups by hash.
+    const handBuilt = dedupeStreams([
+      torrent({ infoHash: HASH.toUpperCase(), addonId: 'a', addedAt: 1 }),
+      torrent({ infoHash: HASH, addonId: 'b', addedAt: 2 }),
+    ]);
+    expect(handBuilt).toHaveLength(1);
+    expect(handBuilt[0]).toMatchObject({ infoHash: HASH, contributors: ['a', 'b'] });
+  });
+
+  it('keeps different infoHash options separate', () => {
+    const first = torrent({ infoHash: HASH, addonId: 'a', addedAt: 1 });
+    const second = torrent({ infoHash: OTHER_HASH, addonId: 'b', addedAt: 2 });
+
+    const deduped = dedupeStreams([first, second]);
+
+    expect(deduped).toHaveLength(2);
+    expect(deduped.map((entry) => label(entry as never))).toEqual([
+      `torrent/${HASH}/a`,
+      `torrent/${OTHER_HASH}/b`,
+    ]);
+    expect(deduped[0]).toMatchObject({ contributors: ['a'] });
+    expect(deduped[1]).toMatchObject({ contributors: ['b'] });
+  });
+
+  it('leaves direct url and external options untouched in the merged order', () => {
+    const duplicateUrl = stream({ addonId: 'web-a', url: 'https://cdn.test/b.epub' });
+    const sameUrlAgain = stream({ addonId: 'web-b', url: 'https://cdn.test/b.epub' });
+    const external = stream({
+      addonId: 'web-c',
+      source: 'external',
+      url: 'https://example.org/borrow/1',
+      accessType: 'borrow',
+    });
+    const torrentLate = torrent({ addonId: 'tor-late', addedAt: 200 });
+    const torrentEarly = torrent({ addonId: 'tor-early', addedAt: 100 });
+
+    const input = [duplicateUrl, external, torrentLate, sameUrlAgain, torrentEarly];
+    const deduped = dedupeStreams(input);
+
+    expect(deduped.map((entry) => label(entry as never))).toEqual([
+      `torrent/${HASH}/tor-early`,
+      'external/https://example.org/borrow/1/web-c',
+      'download/https://cdn.test/b.epub/web-a',
+      'download/https://cdn.test/b.epub/web-b',
+    ]);
+    expect(deduped[0]).toMatchObject({ contributors: ['tor-early', 'tor-late'] });
+    expect(deduped[1]).toBe(external);
+    expect(deduped[2]).toBe(duplicateUrl);
+    expect(deduped[3]).toBe(sameUrlAgain);
+    expect(input).toHaveLength(5);
+  });
+
+  it('merges metadata from the winner and unions validated sources without losing fields', () => {
+    const winner = torrent({
+      addonId: 'winner',
+      addedAt: 100,
+      name: 'Winner name',
+      title: 'Winner title',
+      format: 'pdf',
+      formatHint: 'winner.pdf',
+      accessType: 'borrow',
+      fileIdx: 2,
+      fileMustInclude: 'winner.pdf',
+      sources: ['https://tracker-a.example.org/announce'],
+    });
+    const loser = torrent({
+      addonId: 'loser',
+      addedAt: 200,
+      name: 'Loser name',
+      title: 'Loser title',
+      format: 'pdf',
+      accessType: 'borrow',
+      formatHint: 'loser.pdf',
+      fileIdx: 0,
+      fileMustInclude: 'loser.epub',
+      sources: [
+        'https://tracker-a.example.org/announce',
+        'https://tracker-b.example.org/announce',
+      ],
+    });
+
+    const [deduped] = dedupeStreams([loser, winner]);
+
+    expect(deduped).toEqual({
+      ...winner,
+      infoHash: HASH,
+      sources: [
+        'https://tracker-a.example.org/announce',
+        'https://tracker-b.example.org/announce',
+      ],
+      contributors: ['winner', 'loser'],
+    });
+  });
+
+  it('returns an empty list for empty input and never mutates the caller list', () => {
+    expect(dedupeStreams([])).toEqual([]);
+
+    const input = [torrent({ addonId: 'a', addedAt: 1 })];
+    const snapshot = structuredClone(input);
+    dedupeStreams(input);
+    expect(input).toEqual(snapshot);
+  });
+
+  it('omits undefined addon ids from contributors', () => {
+    const deduped = dedupeStreams([
+      torrent({ addedAt: 1 }),
+      torrent({ addedAt: 2, addonId: 'later' }),
+    ]);
+
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]).toMatchObject({ contributors: ['later'] });
   });
 });
 

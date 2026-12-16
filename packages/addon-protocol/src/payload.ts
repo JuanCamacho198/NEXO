@@ -92,6 +92,11 @@ export interface BookStream {
  */
 export interface TorrentStream {
   addonId?: string;
+  /**
+   * Every addon that offered this option, winning `addonId` first. Only
+   * populated by cross-addon dedupe (`dedupeStreams`); the parser never sets it.
+   */
+  contributors?: string[];
   source: 'torrent';
   infoHash: string;
   name?: string;
@@ -539,4 +544,59 @@ function compareStreams(a: StreamDelivery, b: StreamDelivery): number {
  */
 export function orderStreams(streams: StreamDelivery[]): StreamDelivery[] {
   return [...streams].sort(compareStreams);
+}
+
+type DedupedTorrentStream = TorrentStream & { contributors: string[] };
+
+function mergeTorrentSources(winner: DedupedTorrentStream, source: readonly string[]): void {
+  for (const url of source) {
+    if (winner.sources.length >= MAX_TORRENT_SOURCES) return;
+    if (!winner.sources.includes(url)) winner.sources.push(url);
+  }
+}
+
+/**
+ * Cross-addon option list: applies the product order, then collapses torrent
+ * options sharing an `infoHash` into one option.
+ *
+ * The winner is the first torrent in product order — the same rule
+ * `orderStreams` uses, so the better-ranked addon wins. Display fields
+ * (`name`, `title`, `format`, `formatHint`) and file selection (`fileIdx`,
+ * `fileMustInclude`) come from the winner; `sources` are unioned winner-first
+ * and capped so no validated source URL is lost. `addonId` stays the winner and
+ * `contributors` lists every addon that offered the hash, winner first.
+ *
+ * Direct `url`/`externalUrl` options pass through untouched; any URL dedupe
+ * stays with the caller's existing behavior.
+ */
+export function dedupeStreams(streams: StreamDelivery[]): StreamDelivery[] {
+  const ordered = orderStreams(streams);
+  const byInfoHash = new Map<string, DedupedTorrentStream>();
+  const result: StreamDelivery[] = [];
+
+  for (const stream of ordered) {
+    if (stream.source !== 'torrent') {
+      result.push(stream);
+      continue;
+    }
+    const key = stream.infoHash.toLowerCase();
+    const winner = byInfoHash.get(key);
+    if (winner === undefined) {
+      const merged: DedupedTorrentStream = {
+        ...stream,
+        infoHash: key,
+        sources: [...stream.sources],
+        contributors: stream.addonId === undefined ? [] : [stream.addonId],
+      };
+      byInfoHash.set(key, merged);
+      result.push(merged);
+      continue;
+    }
+    if (stream.addonId !== undefined && !winner.contributors.includes(stream.addonId)) {
+      winner.contributors.push(stream.addonId);
+    }
+    mergeTorrentSources(winner, stream.sources);
+  }
+
+  return result;
 }

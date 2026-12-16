@@ -12,7 +12,7 @@ import { TtlCache } from './cache';
 import { TYPE_BOOK } from './constants';
 import type { AddonManifestV3, AddonShape } from './manifest';
 import {
-  orderStreams,
+  dedupeStreams,
   parseCatalogPayload,
   parseMetaPayload,
   parseStreamPayload,
@@ -339,7 +339,7 @@ export function createAddonClient(opts: AddonClientOptions): AddonClient {
         extraFor: () => ({}),
         read: readStreams,
       });
-      return { ...result, items: orderStreams(result.items) as StreamItem[] };
+      return { ...result, items: dedupeStreams(result.items) as StreamItem[] };
     },
   };
 }
