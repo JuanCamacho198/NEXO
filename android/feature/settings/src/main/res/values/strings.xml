@@ -85,6 +85,8 @@
     <string name="settings_addons_local_network_label">Allow local network access</string>
     <string name="settings_addons_local_network_description">Let installed addons reach servers on your local network, such as a self-hosted Calibre-Web or Kavita instance.</string>
     <string name="settings_addons_local_network_warning">Turn this on only if you run your own server. It never unlocks cloud metadata addresses.</string>
+    <string name="settings_addons_move_down">Move down</string>
+    <string name="settings_addons_move_up">Move up</string>
     <string name="settings_addons_state_disabled">Disabled</string>
     <string name="settings_addons_state_enabled">Enabled</string>
     <string name="settings_addons_title">Catalog addons</string>

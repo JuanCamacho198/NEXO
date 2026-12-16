@@ -46,7 +46,7 @@ class CatchUpPullTest {
         coEvery { dataSource.fetchChangesSince(any(), any()) } returns noChanges
     }
 
-    private fun TestScope.newSync() =
+    private fun TestScope.newSync(addonSync: AddonSync? = null) =
         SupabaseProgressSync(
             outboxDao = FakeSyncOutboxDao(),
             bookDao = bookDao,
@@ -59,7 +59,26 @@ class CatchUpPullTest {
             ioDispatcher = StandardTestDispatcher(testScheduler),
             catchUpCursor = cursor,
             clock = { now },
+            addonSync = addonSync,
         )
+
+    @Test
+    fun addonsReconcileOnceThenPullWithTheSharedUserStateMarker() =
+        runTest {
+            val addonSync = mockk<AddonSync>(relaxed = true)
+            coEvery { addonSync.reconcileLocal(TEST_USER_ID) } returns 1
+            coEvery { addonSync.pull(TEST_USER_ID, any()) } returns null
+            cursor.setUserStateMarker(TEST_USER_ID, "2026-12-11T10:00:00.500Z")
+            val sync = newSync(addonSync)
+
+            assertTrue(sync.catchUp())
+            assertTrue(sync.catchUp())
+
+            coVerify(exactly = 1) { addonSync.reconcileLocal(TEST_USER_ID) }
+            coVerify(exactly = 1) { addonSync.pull(TEST_USER_ID, null) }
+            coVerify(exactly = 1) { addonSync.pull(TEST_USER_ID, "2026-12-11T09:59:55.500Z") }
+            assertTrue(cursor.isAddonReconciled(TEST_USER_ID))
+        }
 
     @Test
     fun asksForRowsTheServerWroteSinceTheMarkerMinusTheFiveSecondOverlap() =

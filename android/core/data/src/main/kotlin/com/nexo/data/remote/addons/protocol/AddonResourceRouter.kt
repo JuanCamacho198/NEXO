@@ -71,16 +71,31 @@ object AddonResourceRouter {
     }
 
     /**
-     * Ascending `addedAt`, then ascending `id`. Plain code-unit comparison on
-     * purpose: locale-aware collation would make the order depend on the host.
+     * Ascending registry `position`, then ascending `id`; descriptors without a
+     * position fall back to legacy `addedAt` ordering. Plain code-unit
+     * comparison on purpose: locale-aware collation would make the order depend
+     * on the host.
      */
     private val COMPARE_ADDONS =
         Comparator<AddonDescriptorV3> { left, right ->
-            if (left.addedAt != right.addedAt) {
+            val byPriority = compareAddonPriority(left.position, right.position)
+            if (byPriority != 0) {
+                byPriority
+            } else if (left.position == null && right.position == null && left.addedAt != right.addedAt) {
                 left.addedAt.compareTo(right.addedAt)
             } else {
                 left.id.compareTo(right.id)
             }
+        }
+
+    private fun compareAddonPriority(
+        left: Int?,
+        right: Int?,
+    ): Int =
+        when {
+            left != null && right != null -> left.compareTo(right)
+            left == null && right == null -> 0
+            else -> (left ?: Int.MAX_VALUE).compareTo(right ?: Int.MAX_VALUE)
         }
 
     fun selectAddons(

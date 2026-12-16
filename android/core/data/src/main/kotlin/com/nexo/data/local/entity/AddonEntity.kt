@@ -25,4 +25,8 @@ data class AddonEntity(
     val enabled: Boolean,
     @ColumnInfo(name = "added_at")
     val addedAt: Long,
+    @ColumnInfo(name = "position", defaultValue = "0")
+    val position: Int = 0,
+    @ColumnInfo(name = "updated_at_epoch_millis", defaultValue = "0")
+    val updatedAtEpochMillis: Long = addedAt,
 )

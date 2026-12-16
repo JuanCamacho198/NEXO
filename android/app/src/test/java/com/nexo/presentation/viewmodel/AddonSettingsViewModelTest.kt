@@ -1,5 +1,6 @@
 package com.nexo.presentation.viewmodel
 
+import com.nexo.data.remote.addons.AddonMoveDirection
 import com.nexo.data.remote.addons.AddonRegistryLike
 import com.nexo.data.remote.addons.InstalledAddonRow
 import com.nexo.testutil.MainDispatcherRule
@@ -52,6 +53,7 @@ class AddonSettingsViewModelTest {
         val installedUrls = mutableListOf<String>()
         val toggles = mutableListOf<Pair<String, Boolean>>()
         val uninstalled = mutableListOf<String>()
+        val moves = mutableListOf<Pair<String, AddonMoveDirection>>()
         var installError: Exception? = null
 
         override suspend fun listInstalled(): List<InstalledAddonRow> = rows.toList()
@@ -85,6 +87,19 @@ class AddonSettingsViewModelTest {
         override suspend fun uninstall(id: String) {
             uninstalled.add(id)
             rows = rows.filter { it.id != id }.toMutableList()
+        }
+
+        override suspend fun move(
+            id: String,
+            direction: AddonMoveDirection,
+        ) {
+            moves.add(id to direction)
+            val index = rows.indexOfFirst { it.id == id }
+            if (index < 0) return
+            val target = if (direction == AddonMoveDirection.UP) index - 1 else index + 1
+            if (target !in rows.indices) return
+            val reordered = rows.toMutableList().apply { add(target, removeAt(index)) }
+            rows = reordered.mapIndexed { position, row -> row.copy(position = position) }.toMutableList()
         }
     }
 
@@ -147,6 +162,66 @@ class AddonSettingsViewModelTest {
             vm.install()
             advanceUntilIdle()
             assertEquals(0, registry.installedUrls.size)
+        }
+
+    @Test
+    fun `moveUp and moveDown reorder through the registry and refresh state`() =
+        runTest {
+            val registry = FakeAddonRegistry(manifest, preview)
+            registry.rows.add(InstalledAddonRow("id-1", "https://example.com/m1.json", manifest, true, 1, position = 0))
+            registry.rows.add(InstalledAddonRow("id-2", "https://example.com/m2.json", manifest, true, 2, position = 1))
+            val vm = AddonSettingsViewModel(registry)
+            vm.refresh()
+            advanceUntilIdle()
+
+            vm.moveDown("id-1")
+            advanceUntilIdle()
+
+            assertEquals(listOf("id-1" to AddonMoveDirection.DOWN), registry.moves)
+            assertEquals(
+                listOf("id-2", "id-1"),
+                vm.uiState.value.installed
+                    .map { it.id },
+            )
+            assertFalse(vm.uiState.value.isBusy)
+
+            vm.moveUp("id-1")
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("id-1" to AddonMoveDirection.DOWN, "id-1" to AddonMoveDirection.UP),
+                registry.moves,
+            )
+            assertEquals(
+                listOf("id-1", "id-2"),
+                vm.uiState.value.installed
+                    .map { it.id },
+            )
+        }
+
+    @Test
+    fun `move at the bounds is a no-op and never calls the registry`() =
+        runTest {
+            val registry = FakeAddonRegistry(manifest, preview)
+            registry.rows.add(InstalledAddonRow("id-1", "https://example.com/m1.json", manifest, true, 1, position = 0))
+            registry.rows.add(InstalledAddonRow("id-2", "https://example.com/m2.json", manifest, true, 2, position = 1))
+            val vm = AddonSettingsViewModel(registry)
+            vm.refresh()
+            advanceUntilIdle()
+
+            vm.moveUp("id-1")
+            vm.moveDown("id-2")
+            vm.moveUp("missing")
+            vm.moveDown("missing")
+            advanceUntilIdle()
+
+            assertTrue(registry.moves.isEmpty())
+            assertEquals(
+                listOf("id-1", "id-2"),
+                vm.uiState.value.installed
+                    .map { it.id },
+            )
+            assertFalse(vm.uiState.value.isBusy)
         }
 
     @Test

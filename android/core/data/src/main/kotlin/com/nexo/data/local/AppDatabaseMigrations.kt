@@ -1339,6 +1339,26 @@ object AppDatabaseMigrations {
             }
         }
 
+    /**
+     * Addon sync priority + LWW stamp on installed_addons. Existing rows keep
+     * their install order: position becomes the 0-based rank by (added_at, id),
+     * and updated_at starts at added_at so first-sync can push them.
+     */
+    val MIGRATION_42_43 =
+        object : Migration(42, 43) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE installed_addons ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE installed_addons ADD COLUMN updated_at_epoch_millis INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("UPDATE installed_addons SET updated_at_epoch_millis = added_at")
+                connection.execSQL(
+                    "UPDATE installed_addons SET position = (" +
+                        "SELECT COUNT(*) FROM installed_addons a " +
+                        "WHERE a.added_at < installed_addons.added_at " +
+                        "OR (a.added_at = installed_addons.added_at AND a.id < installed_addons.id))",
+                )
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1382,5 +1402,6 @@ object AppDatabaseMigrations {
             MIGRATION_39_40,
             MIGRATION_40_41,
             MIGRATION_41_42,
+            MIGRATION_42_43,
         )
 }

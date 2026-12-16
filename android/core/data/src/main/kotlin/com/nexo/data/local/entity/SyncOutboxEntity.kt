@@ -49,4 +49,5 @@ enum class SyncEntityType {
     BOOK_STATE,
     COLLECTION,
     COLLECTION_BOOK,
+    ADDON,
 }

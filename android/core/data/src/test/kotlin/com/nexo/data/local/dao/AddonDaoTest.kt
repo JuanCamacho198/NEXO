@@ -59,15 +59,28 @@ class AddonDaoTest {
     @Test
     fun `insert getById getAll roundtrip`() =
         runBlocking {
-            dao.upsertPreservingEnabled(entity(urlA()))
-            dao.upsertPreservingEnabled(entity(urlB()))
+            dao.upsertPreservingEnabled(entity(urlA()).copy(position = 0))
+            dao.upsertPreservingEnabled(entity(urlB()).copy(position = 1))
 
             val byId = dao.getById(AddonId.fromUrl(urlA()))
             assertEquals(urlA(), byId?.url)
 
             val all = dao.getAll()
             assertEquals(2, all.size)
-            assertTrue(all[0].addedAt <= all[1].addedAt)
+            assertEquals(listOf(urlA(), urlB()), all.map { it.url })
+        }
+
+    @Test
+    fun `getAll orders by position then id`() =
+        runBlocking {
+            val urlC = "https://c.example.com/m.json"
+            dao.upsert(entity(urlA()).copy(position = 2))
+            dao.upsert(entity(urlB()).copy(position = 0))
+            dao.upsert(entity(urlC).copy(position = 1))
+
+            val all = dao.getAll()
+
+            assertEquals(listOf(urlB(), urlC, urlA()), all.map { it.url })
         }
 
     @Test

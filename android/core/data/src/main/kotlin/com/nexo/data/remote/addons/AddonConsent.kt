@@ -31,12 +31,35 @@ interface AddonConsentStore {
         addonId: String,
         granted: Boolean,
     )
+
+    /** Last local consent mutation stamp for [addonId], 0 when never stamped. */
+    fun consentUpdatedAt(addonId: String): Long = 0L
+
+    /** Replaces both consent scopes and the stamp with a remote snapshot. */
+    fun setConsentSnapshot(
+        addonId: String,
+        streamConsent: Boolean,
+        libraryMetaConsent: Boolean,
+        updatedAtMillis: Long,
+    ) {
+        if (streamConsent) recordConsent(addonId) else revokeConsent(addonId)
+        setLibraryMetaConsent(addonId, libraryMetaConsent)
+    }
+
+    /** Removes both consent scopes and the stamp (uninstall / remote tombstone). */
+    fun clearConsent(addonId: String) {
+        revokeConsent(addonId)
+        setLibraryMetaConsent(addonId, false)
+    }
 }
 
 /** Process-local [AddonConsentStore]: consent recorded once per addon id. */
-class InMemoryAddonConsentStore : AddonConsentStore {
+class InMemoryAddonConsentStore(
+    private val now: () -> Long = { System.currentTimeMillis() },
+) : AddonConsentStore {
     private val consentedIds = mutableSetOf<String>()
     private val libraryMetaIds = mutableSetOf<String>()
+    private val updatedAt = mutableMapOf<String, Long>()
 
     @Synchronized
     override fun hasConsent(addonId: String): Boolean = addonId in consentedIds
@@ -44,11 +67,13 @@ class InMemoryAddonConsentStore : AddonConsentStore {
     @Synchronized
     override fun recordConsent(addonId: String) {
         consentedIds.add(addonId)
+        updatedAt[addonId] = now()
     }
 
     @Synchronized
     override fun revokeConsent(addonId: String) {
         consentedIds.remove(addonId)
+        updatedAt[addonId] = now()
     }
 
     @Synchronized
@@ -60,5 +85,28 @@ class InMemoryAddonConsentStore : AddonConsentStore {
         granted: Boolean,
     ) {
         if (granted) libraryMetaIds.add(addonId) else libraryMetaIds.remove(addonId)
+        updatedAt[addonId] = now()
+    }
+
+    @Synchronized
+    override fun consentUpdatedAt(addonId: String): Long = updatedAt[addonId] ?: 0L
+
+    @Synchronized
+    override fun setConsentSnapshot(
+        addonId: String,
+        streamConsent: Boolean,
+        libraryMetaConsent: Boolean,
+        updatedAtMillis: Long,
+    ) {
+        if (streamConsent) consentedIds.add(addonId) else consentedIds.remove(addonId)
+        if (libraryMetaConsent) libraryMetaIds.add(addonId) else libraryMetaIds.remove(addonId)
+        updatedAt[addonId] = updatedAtMillis
+    }
+
+    @Synchronized
+    override fun clearConsent(addonId: String) {
+        consentedIds.remove(addonId)
+        libraryMetaIds.remove(addonId)
+        updatedAt.remove(addonId)
     }
 }

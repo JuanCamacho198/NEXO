@@ -227,6 +227,7 @@ class GoogleDriveSyncService(
                 SyncEntityType.BOOK_STATE.name,
                 SyncEntityType.COLLECTION.name,
                 SyncEntityType.COLLECTION_BOOK.name,
+                SyncEntityType.ADDON.name,
                 -> {
                     // Drive is cold only — Supabase owns all hot state. Leave these rows for
                     // SupabaseProgressSync; consuming them here silently lost rating/status/

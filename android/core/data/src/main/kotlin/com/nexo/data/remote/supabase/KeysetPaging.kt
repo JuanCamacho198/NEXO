@@ -4,7 +4,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 
 /** Last row seen by a keyset page: the ordering timestamp (`updated_at` or `synced_at`) plus the row id. */
-internal data class KeysetCursor(
+data class KeysetCursor(
     val updatedAt: String,
     val id: String,
 )

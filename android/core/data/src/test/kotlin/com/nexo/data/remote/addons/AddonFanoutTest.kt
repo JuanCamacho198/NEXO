@@ -412,4 +412,30 @@ class AddonFanoutTest {
                 transport.calls,
             )
         }
+
+    @Test
+    fun `search fan-out follows addon priority position, not install time`() =
+        runTest {
+            val transport =
+                FanoutTransport(
+                    mapOf(
+                        "https://$ADDON_A.example/catalog/book/main/search=dune.json" to
+                            catalogEnvelope("gutenberg:1" to "From A"),
+                        "https://$ADDON_B.example/catalog/book/main/search=dune.json" to
+                            catalogEnvelope("gutenberg:2" to "From B"),
+                    ),
+                )
+            val provider =
+                providerFor(
+                    listOf(
+                        addonRow(ADDON_A, "A", addedAt = 1).copy(position = 2),
+                        addonRow(ADDON_B, "B", addedAt = 2).copy(position = 0),
+                    ),
+                    transport,
+                )
+
+            val page = provider.search("dune", 1)
+
+            assertEquals(listOf("gutenberg:2", "gutenberg:1"), page.results.map { it.id })
+        }
 }

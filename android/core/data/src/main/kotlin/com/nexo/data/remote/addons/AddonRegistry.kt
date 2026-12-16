@@ -7,7 +7,16 @@ import com.nexo.data.remote.addons.protocol.AddonManifestParserV3
 import com.nexo.data.remote.addons.protocol.AddonManifestV3
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.isHttpSuccess
+import com.nexo.data.remote.supabase.AddonPush
+import com.nexo.data.remote.supabase.isoTimestamp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The stored column is always JSON, whatever shape the addon served. */
@@ -28,7 +37,14 @@ data class InstalledAddonRow(
     val manifest: AddonManifestV3,
     val enabled: Boolean,
     val addedAt: Long,
+    val position: Int? = null,
 )
+
+/** Direction for [AddonRegistryLike.move]; bounds are a no-op. */
+enum class AddonMoveDirection {
+    UP,
+    DOWN,
+}
 
 /**
  * A fetched-but-not-installed manifest: the parsed v3 view the confirm dialog
@@ -66,6 +82,16 @@ interface AddonRegistryLike {
     )
 
     suspend fun uninstall(id: String)
+
+    /** Priority reorder within the installed list; boundaries are a no-op. */
+    suspend fun move(
+        id: String,
+        direction: AddonMoveDirection,
+    ) = Unit
+
+    suspend fun moveUp(id: String) = move(id, AddonMoveDirection.UP)
+
+    suspend fun moveDown(id: String) = move(id, AddonMoveDirection.DOWN)
 }
 
 /**
@@ -81,32 +107,47 @@ class AddonRegistry(
     private val transport: AddonHttpTransport,
     val consent: AddonConsentStore = InMemoryAddonConsentStore(),
     private val now: () -> Long = { System.currentTimeMillis() },
+    private val syncOutbox: AddonOutbox? = null,
+    private val syncScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : AddonRegistryLike {
     private val changeListeners = mutableListOf<(Int) -> Unit>()
     private var mutationVersion = 0
+    private val consentSyncMutex = Mutex()
+    private val pendingSyncJobs = mutableListOf<Job>()
 
     /** Live-composite hook: fires after every registry mutation. */
     fun addOnChangedListener(listener: (Int) -> Unit) {
         changeListeners.add(listener)
     }
 
+    /** Called by the sync apply path after remote rows changed locally. */
+    fun notifyExternalChange() = notifyChanged()
+
     private fun notifyChanged() {
         mutationVersion += 1
         for (listener in changeListeners.toList()) listener(mutationVersion)
     }
+
+    private fun nextStamp(previous: Long): Long = maxOf(now(), previous + 1)
 
     /**
      * U4: record capability-disclosure consent for [addonId] (idempotent —
      * recorded once per addon). Called after the disclosure surface (U5 UI);
      * until recorded, the addon's `stream` resource stays unanswered.
      */
-    fun recordAddonConsent(addonId: String) = consent.recordConsent(addonId)
+    fun recordAddonConsent(addonId: String) {
+        consent.recordConsent(addonId)
+        launchConsentSync(addonId)
+    }
 
     /** U4: true once disclosure consent was recorded for [addonId]. */
     fun hasAddonConsent(addonId: String): Boolean = consent.hasConsent(addonId)
 
     /** U4: withdraw disclosure consent for [addonId] (resolve goes empty again). */
-    fun revokeAddonConsent(addonId: String) = consent.revokeConsent(addonId)
+    fun revokeAddonConsent(addonId: String) {
+        consent.revokeConsent(addonId)
+        launchConsentSync(addonId)
+    }
 
     /**
      * `library_meta` scope: may [addonId] be told which books the reader owns, so
@@ -117,7 +158,39 @@ class AddonRegistry(
     fun setLibraryMetaConsent(
         addonId: String,
         granted: Boolean,
-    ) = consent.setLibraryMetaConsent(addonId, granted)
+    ) {
+        consent.setLibraryMetaConsent(addonId, granted)
+        launchConsentSync(addonId)
+    }
+
+    private fun launchConsentSync(addonId: String) {
+        val job =
+            syncScope.launch {
+                consentSyncMutex.withLock {
+                    val row = dao.getById(addonId) ?: return@withLock
+                    val stamp = nextStamp(maxOf(row.updatedAtEpochMillis, consent.consentUpdatedAt(addonId)))
+                    consent.setConsentSnapshot(
+                        addonId,
+                        consent.hasConsent(addonId),
+                        consent.hasLibraryMetaConsent(addonId),
+                        stamp,
+                    )
+                    dao.upsert(row.copy(updatedAtEpochMillis = stamp))
+                    syncOutbox?.enqueueCurrent(addonId)
+                }
+            }
+        synchronized(pendingSyncJobs) { pendingSyncJobs += job }
+        job.invokeOnCompletion { synchronized(pendingSyncJobs) { pendingSyncJobs.remove(job) } }
+    }
+
+    /** Awaits queued consent-sync writes (tests / orderly shutdown). */
+    suspend fun awaitPendingSync() {
+        while (true) {
+            val jobs = synchronized(pendingSyncJobs) { pendingSyncJobs.toList() }
+            if (jobs.isEmpty()) return
+            jobs.joinAll()
+        }
+    }
 
     /** install(url): HTTPS check → fetch → validate → addonId → upsert preserving enabled. */
     override suspend fun install(url: String): AddonManifestV3 {
@@ -162,6 +235,10 @@ class AddonRegistry(
         }
         val addonId = AddonId.fromUrl(url)
         val existing = dao.getById(addonId)
+        val timestamp = now()
+        val previousStamp = maxOf(existing?.updatedAtEpochMillis ?: 0L, consent.consentUpdatedAt(addonId))
+        val stamp = existing?.let { nextStamp(previousStamp) } ?: timestamp
+        val position = existing?.position ?: ((dao.getAll().maxOfOrNull { it.position } ?: -1) + 1)
         dao.upsert(
             AddonEntity(
                 id = addonId,
@@ -170,18 +247,21 @@ class AddonRegistry(
                 // on disk and is adapted on read, and no field is lost on the way.
                 manifestJson = preview.rawJson,
                 enabled = existing?.enabled ?: true,
-                addedAt = existing?.addedAt ?: now(),
+                addedAt = existing?.addedAt ?: timestamp,
+                position = position,
+                updatedAtEpochMillis = stamp,
             ),
         )
+        syncOutbox?.enqueueCurrent(addonId)
         notifyChanged()
         return manifest
     }
 
-    /** Rows in install order (addedAt, then id tiebreak) with parsed manifests. */
+    /** Rows in priority order (position, then id tiebreak) with parsed manifests. */
     override suspend fun listInstalled(): List<InstalledAddonRow> =
         withContext(Dispatchers.IO) { dao.getAll() }
             .mapNotNull { row -> row.toInstalledAddon() }
-            .sortedWith(compareBy({ it.addedAt }, { it.id }))
+            .sortedWith(compareBy({ it.position ?: Int.MAX_VALUE }, { it.id }))
 
     private fun AddonEntity.toInstalledAddon(): InstalledAddonRow? {
         val bytes = manifestJson.toByteArray(Charsets.UTF_8)
@@ -194,6 +274,7 @@ class AddonRegistry(
             manifest = manifest,
             enabled = enabled,
             addedAt = addedAt,
+            position = position,
         )
     }
 
@@ -202,7 +283,33 @@ class AddonRegistry(
         enabled: Boolean,
     ) {
         try {
-            dao.setEnabled(id, enabled)
+            val existing = dao.getById(id) ?: return
+            if (existing.enabled == enabled) return
+            val stamp = nextStamp(maxOf(existing.updatedAtEpochMillis, consent.consentUpdatedAt(id)))
+            dao.upsert(existing.copy(enabled = enabled, updatedAtEpochMillis = stamp))
+            syncOutbox?.enqueueCurrent(id)
+        } finally {
+            notifyChanged()
+        }
+    }
+
+    override suspend fun move(
+        id: String,
+        direction: AddonMoveDirection,
+    ) {
+        try {
+            val ordered = dao.getAll().sortedWith(compareBy({ it.position }, { it.id }))
+            val index = ordered.indexOfFirst { it.id == id }
+            if (index < 0) return
+            val target = if (direction == AddonMoveDirection.UP) index - 1 else index + 1
+            if (target !in ordered.indices) return
+            val reordered = ordered.toMutableList().apply { add(target, removeAt(index)) }
+            for ((newPosition, row) in reordered.withIndex()) {
+                if (row.position == newPosition) continue
+                val stamp = nextStamp(maxOf(row.updatedAtEpochMillis, consent.consentUpdatedAt(row.id)))
+                dao.upsert(row.copy(position = newPosition, updatedAtEpochMillis = stamp))
+                syncOutbox?.enqueueCurrent(row.id)
+            }
         } finally {
             notifyChanged()
         }
@@ -210,7 +317,26 @@ class AddonRegistry(
 
     override suspend fun uninstall(id: String) {
         try {
+            val existing = dao.getById(id) ?: return
+            val stamp = nextStamp(maxOf(existing.updatedAtEpochMillis, consent.consentUpdatedAt(id)))
+            val streamConsent = consent.hasConsent(id)
+            val libraryMetaConsent = consent.hasLibraryMetaConsent(id)
+            val deletedAt = isoTimestamp(stamp)
+            val tombstone =
+                AddonPush(
+                    addonId = existing.id,
+                    url = existing.url,
+                    manifestJson = existing.manifestJson,
+                    enabled = existing.enabled,
+                    position = existing.position,
+                    streamConsent = streamConsent,
+                    libraryMetaConsent = libraryMetaConsent,
+                    updatedAt = deletedAt,
+                    deletedAt = deletedAt,
+                )
             dao.delete(id)
+            consent.clearConsent(id)
+            syncOutbox?.enqueueTombstone(id, tombstone)
         } finally {
             notifyChanged()
         }
