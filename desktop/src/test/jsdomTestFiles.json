@@ -1,6 +1,7 @@
 {
   "jsdomTestFiles": [
     "src/test/integration/addons-read-sheet-wiring.test.ts",
+    "src/test/integration/discover-addon-access-wiring.test.ts",
     "src/test/integration/domain/reader/epub-real-file.test.ts",
     "src/test/integration/domain/reader/pdf-selection.test.ts",
     "src/test/integration/domain/reader/viewer-arrow-navigation.test.ts",
