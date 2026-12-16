@@ -843,6 +843,9 @@ pub(crate) mod tests {
         connection
             .execute_batch(include_str!("../../migrations/0035_book_provenance.sql"))
             .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0023_torrent_transfers.sql"))
+            .unwrap();
     }
 
     /// Every migration before addon provenance, so a new migration can be applied

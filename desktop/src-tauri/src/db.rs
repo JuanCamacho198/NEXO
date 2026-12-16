@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 36] = [
+const MIGRATIONS: [(&str, &str); 37] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -66,6 +66,7 @@ const MIGRATIONS: [(&str, &str); 36] = [
     ("0034_half_star_ratings", include_str!("../migrations/0034_half_star_ratings.sql")),
     ("0035_book_provenance", include_str!("../migrations/0035_book_provenance.sql")),
     ("0036_addon_sync_fields", include_str!("../migrations/0036_addon_sync_fields.sql")),
+    ("0037_torrent_transfers", include_str!("../migrations/0037_torrent_transfers.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {

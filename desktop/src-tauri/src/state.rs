@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use crate::logger::Logger;
@@ -16,6 +17,8 @@ pub struct AppState {
     pub logger: Arc<Mutex<Logger>>,
     pub active_user: ActiveUser,
     pub app_data_dir: PathBuf,
+    /// Running torrent transfer poller flag (T11); `None`/false means idle.
+    pub torrent_poller: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
 /// Single source of truth for which account is active on the desktop.
@@ -98,6 +101,7 @@ impl AppState {
             logger: Arc::new(Mutex::new(Logger::new(app_data_dir.clone()))),
             active_user: ActiveUser::new(),
             app_data_dir,
+            torrent_poller: Arc::new(Mutex::new(None)),
         }
     }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { MessageKey } from '$lib/shared/i18n';
   import type { AccessGroup } from '$lib/shared/services/catalog';
+  import type { TorrentAccessOption } from '$lib/shared/services/catalog/CatalogProvider';
   import type { AddonReadState } from '../useAddonReadSheet.svelte';
 
   type Props = {
@@ -12,6 +13,7 @@
     onDeny: () => void;
     onCancel: () => void;
     onDownloadOption?: (url: string) => void;
+    onStartTorrent?: (option: TorrentAccessOption) => void;
   };
 
   let {
@@ -23,6 +25,7 @@
     onDeny,
     onCancel,
     onDownloadOption = () => {},
+    onStartTorrent = () => {},
   }: Props = $props();
 
   const GROUP_ORDER: readonly AccessGroup[] = ['FREE', 'BUY', 'SUBSCRIBE'];
@@ -102,6 +105,29 @@
           </div>
         {/if}
       {/each}
+      {#if (state.access.torrentOptions?.length ?? 0) > 0}
+        <div class="mt-1">
+          <p class="m-0 text-micro font-medium text-(--color-text-muted)">
+            {t('addons.readSheet.torrent.title')}
+          </p>
+          <ul class="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
+            {#each state.access.torrentOptions ?? [] as option (option.infoHash)}
+              <li class="flex items-center gap-2">
+                <span class="text-sm">
+                  {option.title ?? option.name ?? option.infoHash}
+                </span>
+                <button
+                  type="button"
+                  class="text-sm text-(--color-primary)"
+                  onclick={() => onStartTorrent?.(option)}
+                >
+                  {t('addons.readSheet.torrent.start')}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
       <div class="flex gap-2">
         <button type="button" class="text-sm" onclick={() => onClose()}>
           {t('discover.dismiss')}

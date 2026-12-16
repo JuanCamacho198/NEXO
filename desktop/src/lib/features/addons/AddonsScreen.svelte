@@ -16,6 +16,11 @@
   import AddonLocalNetworkToggle from './components/AddonLocalNetworkToggle.svelte';
   import AddonCapabilityBadges from './components/AddonCapabilityBadges.svelte';
   import AddonReadSheet from './components/AddonReadSheet.svelte';
+  import TorrentTransfersPanel from './components/TorrentTransfersPanel.svelte';
+  import {
+    torrentTransfersStore,
+    type StartTorrentTransferInput,
+  } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
   import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import type { CatalogBook } from '$lib/shared/services/catalog/CatalogProvider';
@@ -114,6 +119,25 @@
         return { kind: 'failed', code: 'UPSTREAM_ERROR' };
       })();
       return { promise, cancel: () => discoverState.cancelDownload() };
+    },
+    // Explicit user click on a torrent option only; never auto-started. The
+    // backend re-checks master switch + per-addon consent before any I/O.
+    startTorrent: async (book, option) => {
+      const addonId = option.addonId ?? addonSourceIdOf(book.provider) ?? '';
+      const input: StartTorrentTransferInput = {
+        addonId,
+        bookId: book.id,
+        infoHash: option.infoHash,
+        sources: [...option.sources],
+        ...(option.name !== undefined ? { name: option.name } : {}),
+        ...(option.title !== undefined ? { title: option.title } : {}),
+        ...(option.formatHint !== undefined ? { formatHint: option.formatHint } : {}),
+        ...(option.fileIdx !== undefined ? { fileIdx: option.fileIdx } : {}),
+        ...(option.fileMustInclude !== undefined
+          ? { fileMustInclude: option.fileMustInclude }
+          : {}),
+      };
+      await torrentTransfersStore.start(input);
     },
   });
 </script>
@@ -248,5 +272,7 @@
     onDeny={() => void readSheet.deny()}
     onCancel={() => readSheet.cancelDownload()}
     onDownloadOption={(url) => void readSheet.downloadOption(url)}
+    onStartTorrent={(option) => void readSheet.startTorrent(option)}
   />
+  <TorrentTransfersPanel {t} />
 </section>

@@ -35,6 +35,7 @@ import { AddonRegistry, getAddonRegistry } from '../addons/AddonRegistry';
 import { AddonFanoutCatalogProvider } from '../addons/AddonCatalogProvider';
 import { addonConsent } from '../addons/AddonConsent';
 import { hydrateTorrentMasterSwitch, isTorrentMasterEnabled } from '../addons/torrentSettings';
+import { bindBackendTorrentTransferController } from '../addons/torrentTransfers';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { i18n } from '$lib/shared/i18n';
@@ -186,6 +187,10 @@ registry.onChanged(() => supplier.invalidate());
 // Hydrate the persisted torrent master switch once at startup. Fail-closed:
 // until this resolves, `isTorrentMasterEnabled()` answers false.
 void hydrateTorrentMasterSwitch();
+// T11: bind the backend torrent transfer controller so master-switch-off and
+// per-addon consent withdrawals stop NEXO-started transfers, replaying any
+// withdrawal queued while no controller was bound.
+void bindBackendTorrentTransferController();
 
 class LiveCatalogProvider implements CatalogProvider {
   constructor(private readonly supplier: CatalogProviderSupplier) {}

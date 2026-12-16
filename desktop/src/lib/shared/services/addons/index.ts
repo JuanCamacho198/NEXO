@@ -61,13 +61,38 @@ export type {
   StreamVisibilityFlags,
 } from './AddonCatalogProvider';
 export {
+  bindBackendTorrentTransferController,
+  createBackendTorrentTransferController,
   isTorrentStopAllQueued,
   queuedTorrentWithdrawals,
   registerTorrentTransferController,
   stopAddonTorrents,
   stopAllTorrents,
 } from './torrentTransfers';
-export type { TorrentTransferController, TorrentWithdrawalHook } from './torrentTransfers';
+export type {
+  BackendTorrentTransferControllerDeps,
+  TorrentTransferController,
+  TorrentTransferInvoke,
+  TorrentWithdrawalHook,
+} from './torrentTransfers';
+export {
+  TORRENT_TRANSFER_EVENT,
+  TORRENT_TRANSFER_POLL_MS,
+  TorrentTransfersStore,
+  isTorrentTransferActive,
+  normalizeTorrentTransferList,
+  parseTorrentTransferError,
+  torrentTransferErrorMessageKey,
+  torrentTransfersStore,
+} from './torrentTransfersStore.svelte';
+export type {
+  StartTorrentTransferInput,
+  TorrentTransfer,
+  TorrentTransferErrorInfo,
+  TorrentTransferListen,
+  TorrentTransferStatus,
+  TorrentTransfersDeps,
+} from './torrentTransfersStore.svelte';
 export {
   DEFAULT_TORRENT_SETTINGS,
   TORRENT_DEFAULT_BASE_PATH,

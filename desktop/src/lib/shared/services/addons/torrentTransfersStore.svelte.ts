@@ -1,0 +1,339 @@
+/**
+ * Torrent transfers store (T11).
+ *
+ * Mirrors the Rust transfer registry over IPC: initial snapshot from
+ * `getTorrentTransfers`, live snapshots on the `torrent-transfer://update`
+ * Tauri event, and a bounded poll fallback (`pollTorrentTransfers`) when the
+ * event listener is unavailable. Every mutation (start/pause/resume/cancel)
+ * goes through the backend commands; the renderer never talks to a torrent
+ * client directly and never auto-starts a transfer.
+ */
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { MessageKey } from '$lib/shared/i18n/messages.en';
+export const TORRENT_TRANSFER_EVENT = 'torrent-transfer://update';
+export const TORRENT_TRANSFER_POLL_MS = 4000;
+export type TorrentTransferStatus =
+  'queued' | 'downloading' | 'seeding' | 'error' | 'paused' | 'checking' | 'done';
+const STATUSES: readonly TorrentTransferStatus[] = [
+  'queued',
+  'downloading',
+  'seeding',
+  'error',
+  'paused',
+  'checking',
+  'done',
+];
+export interface TorrentTransfer {
+  infoHash: string;
+  addonId: string;
+  bookId?: string;
+  name?: string;
+  title?: string;
+  formatHint?: string;
+  fileIdx?: number;
+  fileMustInclude?: string;
+  sources: string[];
+  status: TorrentTransferStatus;
+  progressPercent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  downloadSpeedBps: number;
+  uploadSpeedBps: number;
+  etaSeconds: number;
+  errorCode?: string;
+  addedAt: number;
+  updatedAt: number;
+}
+export interface StartTorrentTransferInput {
+  addonId: string;
+  bookId?: string;
+  infoHash: string;
+  name?: string;
+  title?: string;
+  formatHint?: string;
+  fileIdx?: number;
+  fileMustInclude?: string;
+  sources: string[];
+}
+export interface TorrentTransferErrorInfo {
+  code: string;
+  message: string;
+  recoverable: boolean;
+}
+export type TorrentTransferInvoke = <T>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>;
+export type TorrentTransferListen = (
+  event: string,
+  handler: (event: { payload: unknown }) => void,
+) => Promise<UnlistenFn>;
+export interface TorrentTransfersDeps {
+  invoke?: TorrentTransferInvoke;
+  listen?: TorrentTransferListen;
+}
+export function isTorrentTransferActive(status: TorrentTransferStatus): boolean {
+  return (
+    status === 'queued' || status === 'downloading' || status === 'checking' || status === 'seeding'
+  );
+}
+function parseStatus(raw: unknown): TorrentTransferStatus {
+  return typeof raw === 'string' && (STATUSES as readonly string[]).includes(raw)
+    ? (raw as TorrentTransferStatus)
+    : 'error';
+}
+function numberOr(value: unknown, fallback = 0): number {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
+}
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+function normalizeTransfer(raw: unknown): TorrentTransfer | null {
+  if (raw === null || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.infoHash !== 'string' || record.infoHash.length === 0) return null;
+  if (typeof record.addonId !== 'string') return null;
+  const sources = Array.isArray(record.sources)
+    ? record.sources.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+  const transfer: TorrentTransfer = {
+    infoHash: record.infoHash.toLowerCase(),
+    addonId: record.addonId,
+    sources,
+    status: parseStatus(record.status),
+    progressPercent: Math.min(100, Math.max(0, numberOr(record.progressPercent))),
+    downloadedBytes: numberOr(record.downloadedBytes),
+    totalBytes: numberOr(record.totalBytes),
+    downloadSpeedBps: numberOr(record.downloadSpeedBps),
+    uploadSpeedBps: numberOr(record.uploadSpeedBps),
+    etaSeconds: numberOr(record.etaSeconds),
+    addedAt: numberOr(record.addedAt),
+    updatedAt: numberOr(record.updatedAt),
+  };
+  const bookId = optionalString(record.bookId);
+  if (bookId !== undefined) transfer.bookId = bookId;
+  const name = optionalString(record.name);
+  if (name !== undefined) transfer.name = name;
+  const title = optionalString(record.title);
+  if (title !== undefined) transfer.title = title;
+  const formatHint = optionalString(record.formatHint);
+  if (formatHint !== undefined) transfer.formatHint = formatHint;
+  const fileIdx = optionalNumber(record.fileIdx);
+  if (fileIdx !== undefined) transfer.fileIdx = fileIdx;
+  const fileMustInclude = optionalString(record.fileMustInclude);
+  if (fileMustInclude !== undefined) transfer.fileMustInclude = fileMustInclude;
+  const errorCode = optionalString(record.errorCode);
+  if (errorCode !== undefined) transfer.errorCode = errorCode;
+  return transfer;
+}
+export function normalizeTorrentTransferList(raw: unknown): TorrentTransfer[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(normalizeTransfer).filter((entry): entry is TorrentTransfer => entry !== null);
+}
+export function parseTorrentTransferError(error: unknown): TorrentTransferErrorInfo {
+  const fallback: TorrentTransferErrorInfo = {
+    code: 'TORRENT_UNKNOWN_ERROR',
+    message: 'torrent transfer failed',
+    recoverable: true,
+  };
+  if (typeof error === 'string') {
+    try {
+      const parsed = JSON.parse(error) as unknown;
+      if (parsed !== null && typeof parsed === 'object') {
+        return parseTorrentTransferError(parsed);
+      }
+    } catch {
+      // plain error string (for example a Tauri argument deserialization error)
+    }
+    return { ...fallback, message: error };
+  }
+  if (error !== null && typeof error === 'object') {
+    const record = error as Record<string, unknown>;
+    const code = typeof record.code === 'string' ? record.code : fallback.code;
+    const message = typeof record.message === 'string' ? record.message : fallback.message;
+    const recoverable =
+      typeof record.recoverable === 'boolean' ? record.recoverable : fallback.recoverable;
+    return { code, message, recoverable };
+  }
+  return fallback;
+}
+export function torrentTransferErrorMessageKey(code: string): MessageKey {
+  switch (code) {
+    case 'TORRENT_DISABLED':
+      return 'addons.torrentTransfers.error.disabled';
+    case 'TORRENT_CONSENT_ACKNOWLEDGEMENT_REQUIRED':
+      return 'addons.torrentTransfers.error.consentAck';
+    case 'TORRENT_ADDON_CONSENT_REQUIRED':
+      return 'addons.torrentTransfers.error.addonConsent';
+    case 'TORRENT_TRANSFER_NOT_FOUND':
+      return 'addons.torrentTransfers.error.notFound';
+    case 'TORRENT_INVALID_INPUT':
+      return 'addons.torrentTransfers.error.invalidInput';
+    case 'TORRENT_REGISTRY_FULL':
+      return 'addons.torrentTransfers.error.registryFull';
+    case 'TORRENT_TRANSFER_NOT_IN_CLIENT':
+      return 'addons.torrentTransfers.error.notInClient';
+    case 'TORRENT_TRANSFER_CLIENT_ERROR':
+      return 'addons.torrentTransfers.error.clientReported';
+    default:
+      if (code.startsWith('TORRENT_CLIENT_') || code.startsWith('TORRENT_STORE_')) {
+        return 'addons.torrentTransfers.error.clientUnavailable';
+      }
+      return 'addons.torrentTransfers.error.generic';
+  }
+}
+function startPayload(input: StartTorrentTransferInput): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    addonId: input.addonId,
+    infoHash: input.infoHash,
+    sources: input.sources,
+  };
+  if (input.bookId !== undefined) payload.bookId = input.bookId;
+  if (input.name !== undefined) payload.name = input.name;
+  if (input.title !== undefined) payload.title = input.title;
+  if (input.formatHint !== undefined) payload.formatHint = input.formatHint;
+  if (input.fileIdx !== undefined) payload.fileIdx = input.fileIdx;
+  if (input.fileMustInclude !== undefined) payload.fileMustInclude = input.fileMustInclude;
+  return payload;
+}
+export class TorrentTransfersStore {
+  transfers = $state<TorrentTransfer[]>([]);
+  loading = $state(false);
+  lastErrorCode = $state<string | null>(null);
+  private initialized = false;
+  private listenerStarted = false;
+  private eventsAvailable = false;
+  private unlisten: UnlistenFn | null = null;
+  private fallbackTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly runInvoke: TorrentTransferInvoke;
+  private readonly listenFn: TorrentTransferListen;
+  constructor(deps: TorrentTransfersDeps = {}) {
+    this.runInvoke = deps.invoke ?? (invoke as TorrentTransferInvoke);
+    this.listenFn = deps.listen ?? (listen as unknown as TorrentTransferListen);
+  }
+  get hasActive(): boolean {
+    return this.transfers.some((transfer) => isTorrentTransferActive(transfer.status));
+  }
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    this.initialized = true;
+    await this.refresh();
+    await this.startListening();
+    this.syncFallbackPolling();
+  }
+  async refresh(): Promise<void> {
+    this.loading = true;
+    try {
+      const raw = await this.runInvoke<unknown>('getTorrentTransfers');
+      this.apply(raw);
+    } catch (error) {
+      this.lastErrorCode = parseTorrentTransferError(error).code;
+    } finally {
+      this.loading = false;
+    }
+  }
+  private async startListening(): Promise<void> {
+    if (this.listenerStarted) return;
+    this.listenerStarted = true;
+    try {
+      this.unlisten = await this.listenFn(TORRENT_TRANSFER_EVENT, (event) => {
+        this.apply(event.payload);
+      });
+      this.eventsAvailable = true;
+    } catch {
+      this.eventsAvailable = false;
+    }
+  }
+  private apply(raw: unknown): void {
+    this.transfers = normalizeTorrentTransferList(raw);
+    this.syncFallbackPolling();
+  }
+  private upsert(transfer: TorrentTransfer): void {
+    const index = this.transfers.findIndex((entry) => entry.infoHash === transfer.infoHash);
+    if (index >= 0) {
+      const next = [...this.transfers];
+      next[index] = transfer;
+      this.transfers = next;
+    } else {
+      this.transfers = [...this.transfers, transfer];
+    }
+    this.syncFallbackPolling();
+  }
+  private syncFallbackPolling(): void {
+    if (this.eventsAvailable) return;
+    if (!this.hasActive) {
+      this.stopFallbackPolling();
+      return;
+    }
+    if (this.fallbackTimer !== null) return;
+    this.fallbackTimer = setInterval(() => {
+      void this.pollFallback();
+    }, TORRENT_TRANSFER_POLL_MS);
+  }
+  private stopFallbackPolling(): void {
+    if (this.fallbackTimer !== null) {
+      clearInterval(this.fallbackTimer);
+      this.fallbackTimer = null;
+    }
+  }
+  async pollFallback(): Promise<void> {
+    try {
+      const raw = await this.runInvoke<unknown>('pollTorrentTransfers');
+      this.apply(raw);
+    } catch (error) {
+      this.lastErrorCode = parseTorrentTransferError(error).code;
+    }
+  }
+  async start(input: StartTorrentTransferInput): Promise<TorrentTransfer | null> {
+    this.lastErrorCode = null;
+    try {
+      const raw = await this.runInvoke<unknown>('startTorrentTransfer', {
+        input: startPayload(input),
+      });
+      const transfer = normalizeTransfer(raw);
+      if (transfer === null) {
+        this.lastErrorCode = 'TORRENT_UNKNOWN_ERROR';
+        return null;
+      }
+      this.upsert(transfer);
+      return transfer;
+    } catch (error) {
+      this.lastErrorCode = parseTorrentTransferError(error).code;
+      return null;
+    }
+  }
+  async pause(infoHash: string): Promise<boolean> {
+    return this.runTransferAction('pauseTorrentTransfer', infoHash);
+  }
+  async resume(infoHash: string): Promise<boolean> {
+    return this.runTransferAction('resumeTorrentTransfer', infoHash);
+  }
+  async cancel(infoHash: string): Promise<boolean> {
+    return this.runTransferAction('cancelTorrentTransfer', infoHash);
+  }
+  private async runTransferAction(command: string, infoHash: string): Promise<boolean> {
+    this.lastErrorCode = null;
+    try {
+      const raw = await this.runInvoke<unknown>(command, { infoHash });
+      this.apply(raw);
+      return true;
+    } catch (error) {
+      this.lastErrorCode = parseTorrentTransferError(error).code;
+      return false;
+    }
+  }
+  dispose(): void {
+    this.stopFallbackPolling();
+    this.unlisten?.();
+    this.unlisten = null;
+    this.listenerStarted = false;
+    this.eventsAvailable = false;
+    this.initialized = false;
+  }
+}
+export const torrentTransfersStore = new TorrentTransfersStore();

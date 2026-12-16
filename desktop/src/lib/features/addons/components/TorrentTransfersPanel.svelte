@@ -1,0 +1,110 @@
+<script lang="ts">
+  import type { MessageKey } from '$lib/shared/i18n/messages.en';
+  import {
+    isTorrentTransferActive,
+    torrentTransferErrorMessageKey,
+    torrentTransfersStore,
+    type TorrentTransfer,
+    type TorrentTransferStatus,
+    type TorrentTransfersStore,
+  } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
+  type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+  type Props = {
+    t: Translate;
+    store?: TorrentTransfersStore;
+  };
+  let { t, store = torrentTransfersStore }: Props = $props();
+  const STATUS_KEY: Record<TorrentTransferStatus, MessageKey> = {
+    queued: 'addons.torrentTransfers.status.queued',
+    downloading: 'addons.torrentTransfers.status.downloading',
+    seeding: 'addons.torrentTransfers.status.seeding',
+    error: 'addons.torrentTransfers.status.error',
+    paused: 'addons.torrentTransfers.status.paused',
+    checking: 'addons.torrentTransfers.status.checking',
+    done: 'addons.torrentTransfers.status.done',
+  };
+  $effect(() => {
+    void store.init();
+    return () => store.dispose();
+  });
+  function labelOf(transfer: TorrentTransfer): string {
+    return transfer.title ?? transfer.name ?? transfer.infoHash;
+  }
+  function errorKey(code: string | null): MessageKey {
+    return torrentTransferErrorMessageKey(code ?? '');
+  }
+  function showProgress(transfer: TorrentTransfer): boolean {
+    return (
+      transfer.status === 'downloading' ||
+      transfer.status === 'seeding' ||
+      transfer.status === 'checking' ||
+      transfer.status === 'paused' ||
+      transfer.status === 'done'
+    );
+  }
+</script>
+
+{#if store.transfers.length > 0 || store.lastErrorCode !== null}
+  <section
+    aria-labelledby="torrent-transfers-heading"
+    class="flex max-w-2xl flex-col gap-2 rounded-lg border border-(--color-border) p-3"
+  >
+    <h2 id="torrent-transfers-heading" class="m-0 text-base font-semibold">
+      {t('addons.torrentTransfers.title')}
+    </h2>
+    {#if store.lastErrorCode !== null}
+      <p role="alert" class="m-0 text-sm text-(--color-text-muted)">
+        {t(errorKey(store.lastErrorCode))}
+      </p>
+    {/if}
+    <ul class="m-0 flex list-none flex-col gap-2 p-0">
+      {#each store.transfers as transfer (transfer.infoHash)}
+        <li class="flex flex-col gap-1">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-medium">{labelOf(transfer)}</span>
+            <span class="text-xs text-(--color-text-muted)">{t(STATUS_KEY[transfer.status])}</span>
+          </div>
+          {#if showProgress(transfer)}
+            <progress class="w-full" value={transfer.progressPercent} max="100">
+              {transfer.progressPercent}
+            </progress>
+            <span class="text-xs text-(--color-text-muted)">
+              {Math.round(transfer.progressPercent)}%
+            </span>
+          {/if}
+          {#if transfer.status === 'error'}
+            <p role="status" class="m-0 text-xs text-(--color-text-muted)">
+              {t(errorKey(transfer.errorCode ?? null))}
+            </p>
+          {/if}
+          <div class="flex gap-2">
+            {#if transfer.status === 'paused'}
+              <button
+                type="button"
+                class="text-sm"
+                onclick={() => void store.resume(transfer.infoHash)}
+              >
+                {t('addons.torrentTransfers.resume')}
+              </button>
+            {:else if isTorrentTransferActive(transfer.status)}
+              <button
+                type="button"
+                class="text-sm"
+                onclick={() => void store.pause(transfer.infoHash)}
+              >
+                {t('addons.torrentTransfers.pause')}
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="text-sm"
+              onclick={() => void store.cancel(transfer.infoHash)}
+            >
+              {t('addons.torrentTransfers.cancel')}
+            </button>
+          </div>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}

@@ -17,7 +17,15 @@
  * torrent commands (T11); this seam only reacts to a renderer-side withdrawal
  * after consent/settings are persisted.
  */
+import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 export type TorrentWithdrawalHook = (addonId: string) => void | Promise<void>;
+export type TorrentTransferInvoke = <T>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>;
+export interface BackendTorrentTransferControllerDeps {
+  invoke?: TorrentTransferInvoke;
+}
 
 export interface TorrentTransferController {
   /**
@@ -99,6 +107,34 @@ export async function stopAllTorrents(): Promise<void> {
   if (!handled) stopAllQueued = true;
 }
 
+/**
+ * Production T11 controller: pauses/stops NEXO-started transfers in the Rust
+ * registry through the backend commands. The backend only ever touches hashes
+ * in its own registry, so user-added torrents are never affected.
+ */
+export function createBackendTorrentTransferController(
+  deps: BackendTorrentTransferControllerDeps = {},
+): TorrentTransferController {
+  const runInvoke = deps.invoke ?? (tauriInvoke as TorrentTransferInvoke);
+  return {
+    async stopAddonTorrents(addonId: string): Promise<void> {
+      await runInvoke('stopAddonTorrentTransfers', { addonId });
+    },
+    async stopAllTorrents(): Promise<void> {
+      await runInvoke('stopAllTorrentTransfers');
+    },
+  };
+}
+/**
+ * Bind the production backend controller and replay any withdrawal queued
+ * while no controller was bound (T9 master-switch off or per-addon consent
+ * withdrawal before startup finished).
+ */
+export async function bindBackendTorrentTransferController(
+  deps: BackendTorrentTransferControllerDeps = {},
+): Promise<void> {
+  await registerTorrentTransferController(createBackendTorrentTransferController(deps));
+}
 /** Addon ids whose withdrawal is waiting for a controller (diagnostics/tests). */
 export function queuedTorrentWithdrawals(): readonly string[] {
   return [...queued];
