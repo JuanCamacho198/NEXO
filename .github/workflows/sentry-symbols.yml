@@ -22,8 +22,8 @@ on:
   push:
     branches: [main]
     # Only the desktop Rust build produces the debug files this uploads, so the pattern
-    # must not fire for every release tag: a bare `*-v*` would also match `android-v*`
-    # and `web-v*`. `v*` is kept so the historical bare tag still matches.
+    # must not fire for every release tag: a bare `*-v*` would also match `android-v*`.
+    # `v*` is kept so the historical bare tag still matches.
     tags: ['v*', 'desktop-v*']
   workflow_dispatch:
 

@@ -8,7 +8,6 @@
 #   desktop-v* → Tauri bundles (Windows .msi + NSIS .exe, macOS universal
 #                .dmg, Linux .AppImage + .deb + .rpm) via tauri-action
 #   android-v* → :app:assembleRelease + :app:bundleRelease → signed APK + AAB
-#   web-v*     → astro build → Cloudflare Workers deploy (+ dist tarball)
 #
 # Why tag push instead of `release: published`: release-please writes the tag
 # ref and the release record in the same operation. Tag push starts the build
@@ -41,8 +40,6 @@
 #   valid to 2056 — this is the FIRST release key, so the backup in
 #   ~/.nexo-keys/ must be kept forever; rotating keys later means keeping
 #   this one alongside the new key.
-# - Web: no executable; the deploy is the artifact. The dist tarball attached
-#   to the release pins the exact bytes that were deployed.
 #
 # Secrets:
 # - ANDROID_LOCAL_PROPERTIES (REQUIRED for the android job): verbatim content
@@ -90,9 +87,6 @@
 #   without it would upload the mapping to the wrong organization.
 #   `verifySentryMappingUpload` is NOT invoked here (it would re-introduce the
 #   hard requirement); `verifyReleaseMapping` (mapping.txt exists) always runs.
-# - CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID (optional): web deploy is
-#   token-gated with an `::notice::` skip when absent, same pattern as
-#   sentry-symbols.yml — the release record and tarball still ship.
 name: Release Builds
 
 on:
@@ -100,7 +94,6 @@ on:
     tags:
       - 'desktop-v*'
       - 'android-v*'
-      - 'web-v*'
 
 permissions:
   contents: write # attach assets to the component release
@@ -156,7 +149,7 @@ jobs:
           bun-version: '1.4.2'
 
       - name: Install dependencies (frozen lockfile)
-        # Root workspace: one bun.lock serves desktop, web and packages/*.
+        # Root workspace: one bun.lock serves desktop and packages/*.
         # tauri.conf.json's beforeBuildCommand (`bun run build`) runs inside
         # desktop/ and needs these installed first.
         run: bun install --frozen-lockfile
@@ -463,10 +456,10 @@ jobs:
     # is the entire reason this is a separate job.
     #
     # The `if` is spelled out rather than left to GitHub's implicit "skip a job
-    # whose needed job was skipped": on an `android-v*` / `web-v*` tag the
-    # `desktop` job is skipped and this job must be skipped with it. Naming the
-    # tag prefix keeps that scope readable instead of implicit, and is why it
-    # can never run for an android or web release.
+    # whose needed job was skipped": on an `android-v*` tag the `desktop` job
+    # is skipped and this job must be skipped with it. Naming the tag prefix
+    # keeps that scope readable instead of implicit, and is why it can never
+    # run for an android release.
     needs: [desktop]
     if: startsWith(github.ref_name, 'desktop-v') && needs.desktop.result == 'success'
     runs-on: ubuntu-latest
@@ -846,56 +839,3 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/dispatches" \
             -f event_type=app-release \
             -f "client_payload[tag]=${GITHUB_REF_NAME}"
-
-  web:
-    name: Web (build + deploy)
-    if: startsWith(github.ref_name, 'web-v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          # Pinned to match root `packageManager` (`bun@1.4.2`).
-          bun-version: '1.4.2'
-
-      - name: Install dependencies (frozen lockfile)
-        run: bun install --frozen-lockfile
-
-      - name: Build
-        # Same command as web-ci.yml (`--cwd web build`, includes the
-        # prebuild surface emitter).
-        run: bun run --cwd web build
-
-      - name: Attach dist tarball to the release
-        # The deploy target can move or be rolled back; the tarball pins the
-        # exact bytes this release shipped, and gives the release a concrete
-        # asset even when the Cloudflare token-gated deploy below skips.
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          tar -czf "${GITHUB_REF_NAME}.dist.tar.gz" -C web dist
-          gh release upload "${GITHUB_REF_NAME}" \
-            "${GITHUB_REF_NAME}.dist.tar.gz" --clobber
-
-      - name: Deploy to Cloudflare Workers
-        # Token-gated with a notice-skip, same pattern as sentry-symbols.yml:
-        # the deploy is additive to the release record (tarball already
-        # attached above), so a missing local/fork token must not redden the
-        # release. wrangler.jsonc at the repo root carries the Worker name
-        # (`nexo-addons`) and the assets directory (`./web/dist`).
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-            echo "::notice::CLOUDFLARE_API_TOKEN is empty — skipping Workers deploy (release + dist tarball still shipped)."
-            exit 0
-          fi
-          bunx wrangler@4 deploy --config wrangler.jsonc
