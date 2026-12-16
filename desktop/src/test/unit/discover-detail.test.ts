@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import DiscoverDetail from '$lib/features/discover/DiscoverDetail.svelte';
+import type { AddonReadState } from '$lib/features/addons/useAddonReadSheet.svelte';
 import { openableLibraryBook } from '$lib/features/discover/discoverLibraryMatch';
 import {
   DiscoverDomainState,
@@ -597,6 +599,52 @@ describe('DiscoverDetail access section (WU3)', () => {
       true,
     );
     expect(screen.queryByText('discover.accessDownload')).not.toBeInTheDocument();
+  });
+
+  it('hides the generic access section for addon-sourced books and forwards option downloads', async () => {
+    const user = userEvent.setup();
+    const onAddonDownloadOption = vi.fn();
+    const downloadUrl = 'https://archive.org/download/item/book.epub';
+    const addonState: AddonReadState = {
+      kind: 'Loaded',
+      addonName: 'Internet Archive',
+      access: {
+        canDownloadInApp: true,
+        downloadUrl,
+        owned: false,
+        options: [
+          {
+            group: 'FREE',
+            titleKey: 'discover.accessOpen',
+            url: downloadUrl,
+            opensInApp: false,
+            accessType: 'public-domain',
+            label: 'EPUB · 2.1 MB',
+            downloadable: true,
+          },
+        ],
+      },
+    };
+    render(DiscoverDetail, {
+      props: {
+        detail: fakeBook({
+          id: 'addon:0123456789abcdef:book-1',
+          provider: 'addon:0123456789abcdef' as CatalogBook['provider'],
+          isPublicDomain: false,
+          downloadUrl: null,
+        }),
+        detailStatus: 'loaded',
+        t,
+        onDismiss: vi.fn(),
+        addonState,
+        onAddonDownloadOption,
+      },
+    });
+    expect(await screen.findByText('Internet Archive')).toBeInTheDocument();
+    expect(screen.getByText('EPUB · 2.1 MB')).toBeInTheDocument();
+    expect(screen.queryByText('discover.accessTitle')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'discover.download' }));
+    expect(onAddonDownloadOption).toHaveBeenCalledWith(downloadUrl);
   });
 });
 

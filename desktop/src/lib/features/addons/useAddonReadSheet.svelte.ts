@@ -17,14 +17,15 @@
  *   promise settles with the terminal outcome (`imported` | `cancelled` |
  *   `failed`) and its `cancel` aborts the backend transfer.
  *
- * Transitions: `open` → `Resolving` → (`Loaded` with usable options |
- * `Empty` on zero usable options | `Error` | `ConsentRequired`); a
- * downloadable resolution auto-starts the single-machine download →
- * `Downloading` (backend byte progress) → `imported` maps to
- * `Loaded`/`Empty` by usable options, `cancelled` maps back to `Hidden`,
- * `failed` maps to `Error`. `ConsentRequired` allow/deny grants/revokes then
- * re-resolves. `retry` re-resolves the current book. `close` cancels any
- * in-flight task and returns to `Hidden`. Default `Hidden` composes nothing.
+ * Transitions: `open` → `Resolving` → (`Loaded` with usable options or an
+ * in-app download | `Empty` on zero usable options | `Error` |
+ * `ConsentRequired`). Opening never auto-downloads: a downloadable option
+ * starts the single-machine download only through `downloadOption(url)` →
+ * `Downloading` (backend byte progress) → `imported` maps to `Loaded`/`Empty`
+ * by usable options, `cancelled` maps back to `Hidden`, `failed` maps to
+ * `Error`. `ConsentRequired` allow/deny grants/revokes then re-resolves.
+ * `retry` re-resolves the current book. `close` cancels any in-flight task and
+ * returns to `Hidden`. Default `Hidden` composes nothing.
  */
 import type { CatalogBook } from '$lib/shared/services/catalog/CatalogProvider';
 import { isCatalogError, type CatalogErrorCode } from '$lib/shared/services/catalog/errors';
@@ -63,8 +64,18 @@ export interface AddonReadSheetDeps {
   ) => AddonReadDownloadTask;
 }
 
-function hasExternalOptions(access: AddonAccessResolution): boolean {
+function hasOptions(access: AddonAccessResolution): boolean {
   return access.options.length > 0;
+}
+
+function hasUsableAccess(access: AddonAccessResolution): boolean {
+  return hasOptions(access) || access.canDownloadInApp;
+}
+
+function isDownloadable(access: AddonAccessResolution, url: string): boolean {
+  const option = access.options.find((candidate) => candidate.url === url);
+  if (option !== undefined && (option.downloadable === true || option.opensInApp)) return true;
+  return access.canDownloadInApp && access.downloadUrl === url;
 }
 
 export function createAddonReadSheet(deps: AddonReadSheetDeps): {
@@ -74,6 +85,7 @@ export function createAddonReadSheet(deps: AddonReadSheetDeps): {
   retry: () => Promise<void>;
   allow: () => Promise<void>;
   deny: () => Promise<void>;
+  downloadOption: (url: string) => Promise<void>;
   cancelDownload: () => void;
 } {
   let state = $state<AddonReadState>({ kind: 'Hidden' });
@@ -104,7 +116,7 @@ export function createAddonReadSheet(deps: AddonReadSheetDeps): {
     if (gen !== generation) return;
     task = null;
     if (outcome.kind === 'imported') {
-      state = hasExternalOptions(access)
+      state = hasOptions(access)
         ? { kind: 'Loaded', addonName, access }
         : { kind: 'Empty', addonName };
     } else if (outcome.kind === 'cancelled') {
@@ -134,11 +146,7 @@ export function createAddonReadSheet(deps: AddonReadSheetDeps): {
     }
     if (gen !== generation) return;
     const addonName = deps.addonNameOf(addonId);
-    if (access.canDownloadInApp && access.downloadUrl !== null) {
-      await startDownload(gen, book, addonName, access, access.downloadUrl);
-      return;
-    }
-    state = hasExternalOptions(access)
+    state = hasUsableAccess(access)
       ? { kind: 'Loaded', addonName, access }
       : { kind: 'Empty', addonName };
   }
@@ -168,6 +176,15 @@ export function createAddonReadSheet(deps: AddonReadSheetDeps): {
     await open(current.book, current.addonId);
   }
 
+  async function downloadOption(url: string): Promise<void> {
+    if (current === null || state.kind !== 'Loaded') return;
+    const access = state.access;
+    if (!isDownloadable(access, url)) return;
+    const gen = generation;
+    const { book, addonId } = current;
+    await startDownload(gen, book, deps.addonNameOf(addonId), access, url);
+  }
+
   function cancelDownload(): void {
     task?.cancel();
   }
@@ -181,6 +198,7 @@ export function createAddonReadSheet(deps: AddonReadSheetDeps): {
     retry,
     allow,
     deny,
+    downloadOption,
     cancelDownload,
   };
 }

@@ -69,10 +69,22 @@ const EMPTY_ACCESS: AddonAccessResolution = {
   options: [],
 };
 
+const DOWNLOAD_URL = 'https://space.example/dl/1.epub';
+
 const DOWNLOAD_ACCESS: AddonAccessResolution = {
   canDownloadInApp: true,
-  downloadUrl: 'https://space.example/dl/1.epub',
-  options: OPTIONS_ACCESS.options,
+  downloadUrl: DOWNLOAD_URL,
+  options: [
+    {
+      group: 'FREE',
+      titleKey: 'discover.accessOpen',
+      url: DOWNLOAD_URL,
+      opensInApp: false,
+      label: 'EPUB · 2.1 MB',
+      downloadable: true,
+    },
+    ...OPTIONS_ACCESS.options,
+  ],
 };
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -91,7 +103,14 @@ function sheetHarness(
   } = {},
 ): {
   sheet: ReturnType<typeof createAddonReadSheet>;
-  calls: { resolve: number; download: number; cancel: number; grant: string[]; revoke: string[] };
+  calls: {
+    resolve: number;
+    download: number;
+    cancel: number;
+    grant: string[];
+    revoke: string[];
+    downloadUrls: string[];
+  };
   progress: { fn: ((downloaded: number, total: number | null) => void) | null };
   finishDownload: (outcome: AddonReadDownloadOutcome) => void;
 } {
@@ -101,6 +120,7 @@ function sheetHarness(
     cancel: 0,
     grant: [] as string[],
     revoke: [] as string[],
+    downloadUrls: [] as string[],
   };
   const progress: {
     fn: ((downloaded: number, total: number | null) => void) | null;
@@ -124,8 +144,9 @@ function sheetHarness(
       calls.resolve += 1;
       return overrides.resolve ? overrides.resolve(book) : Promise.resolve(OPTIONS_ACCESS);
     },
-    download: (_book, _url, onProgress): AddonReadDownloadTask => {
+    download: (_book, url, onProgress): AddonReadDownloadTask => {
       calls.download += 1;
+      calls.downloadUrls.push(url);
       progress.fn = onProgress;
       const gate = deferred<AddonReadDownloadOutcome>();
       finish = gate.resolve;
@@ -147,7 +168,10 @@ function sheetHarness(
 
 const noop = (): void => undefined;
 
-function renderSheet(state: AddonReadState): ReturnType<typeof render> {
+function renderSheet(
+  state: AddonReadState,
+  handlers: { onDownloadOption?: (url: string) => void } = {},
+): ReturnType<typeof render> {
   return render(AddonReadSheet, {
     t,
     state,
@@ -156,6 +180,7 @@ function renderSheet(state: AddonReadState): ReturnType<typeof render> {
     onAllow: noop,
     onDeny: noop,
     onCancel: noop,
+    ...handlers,
   } as Record<string, unknown>);
 }
 
@@ -186,6 +211,32 @@ describe('read-sheet state machine (real hook, injected ports)', () => {
     await sheet.open(BOOK, ADDON_ID);
 
     expect(sheet.state).toEqual({ kind: 'Empty', addonName: `Addon ${ADDON_ID}` });
+  });
+
+  it('open resolves a downloadable access to Loaded and never auto-downloads', async () => {
+    const { sheet, calls } = sheetHarness({ resolve: () => Promise.resolve(DOWNLOAD_ACCESS) });
+
+    await sheet.open(BOOK, ADDON_ID);
+
+    expect(sheet.state.kind).toBe('Loaded');
+    expect(calls).toMatchObject({ resolve: 1, download: 0 });
+    expect(calls.downloadUrls).toEqual([]);
+  });
+
+  it('open with only an in-app download (zero options) still lands on Loaded', async () => {
+    const { sheet, calls } = sheetHarness({
+      resolve: () =>
+        Promise.resolve({
+          canDownloadInApp: true,
+          downloadUrl: DOWNLOAD_URL,
+          options: [],
+        }),
+    });
+
+    await sheet.open(BOOK, ADDON_ID);
+
+    expect(sheet.state.kind).toBe('Loaded');
+    expect(calls.download).toBe(0);
   });
 
   it('Error with retry: a failed resolve retries into Loaded', async () => {
@@ -255,12 +306,14 @@ describe('read-sheet state machine (real hook, injected ports)', () => {
     expect(calls.download).toBe(0);
   });
 
-  it('Downloading reflects the backend transfer byte progress, then Loaded', async () => {
+  it('downloadOption reflects the backend transfer byte progress, then Loaded', async () => {
     const { sheet, calls, progress, finishDownload } = sheetHarness({
       resolve: () => Promise.resolve(DOWNLOAD_ACCESS),
     });
+    await sheet.open(BOOK, ADDON_ID);
+    expect(sheet.state.kind).toBe('Loaded');
 
-    const pending = sheet.open(BOOK, ADDON_ID);
+    const pending = sheet.downloadOption(DOWNLOAD_URL);
     await vi.waitFor(() => expect(sheet.state.kind).toBe('Downloading'));
     expect(sheet.state).toEqual({ kind: 'Downloading', downloaded: 0, total: null });
 
@@ -273,6 +326,7 @@ describe('read-sheet state machine (real hook, injected ports)', () => {
 
     expect(sheet.state.kind).toBe('Loaded');
     expect(calls.download).toBe(1);
+    expect(calls.downloadUrls).toEqual([DOWNLOAD_URL]);
   });
 
   it('imported with zero usable options lands on Empty', async () => {
@@ -280,12 +334,14 @@ describe('read-sheet state machine (real hook, injected ports)', () => {
       resolve: () =>
         Promise.resolve({
           canDownloadInApp: true,
-          downloadUrl: DOWNLOAD_ACCESS.downloadUrl,
+          downloadUrl: DOWNLOAD_URL,
           options: [],
         }),
     });
+    await sheet.open(BOOK, ADDON_ID);
+    expect(sheet.state.kind).toBe('Loaded');
 
-    const pending = sheet.open(BOOK, ADDON_ID);
+    const pending = sheet.downloadOption(DOWNLOAD_URL);
     await vi.waitFor(() => expect(sheet.state.kind).toBe('Downloading'));
     expect(sheet.state.kind).toBe('Downloading');
 
@@ -296,9 +352,27 @@ describe('read-sheet state machine (real hook, injected ports)', () => {
     expect(sheet.state).toEqual({ kind: 'Empty', addonName: `Addon ${ADDON_ID}` });
   });
 
+  it('downloadOption ignores non-downloadable URLs and non-Loaded states', async () => {
+    const { sheet, calls } = sheetHarness();
+
+    // Hidden: nothing open, nothing to start.
+    await sheet.downloadOption('https://shop.example/buy/1');
+    expect(calls.download).toBe(0);
+
+    await sheet.open(BOOK, ADDON_ID);
+    expect(sheet.state.kind).toBe('Loaded');
+
+    // External option in the Loaded list and an unknown URL are both ignored.
+    await sheet.downloadOption('https://shop.example/buy/1');
+    await sheet.downloadOption('https://unknown.example/file.epub');
+    expect(calls.download).toBe(0);
+    expect(sheet.state.kind).toBe('Loaded');
+  });
+
   it('cancelled maps back to Hidden; failed maps to Error', async () => {
     const first = sheetHarness({ resolve: () => Promise.resolve(DOWNLOAD_ACCESS) });
-    const pendingCancel = first.sheet.open(BOOK, ADDON_ID);
+    await first.sheet.open(BOOK, ADDON_ID);
+    const pendingCancel = first.sheet.downloadOption(DOWNLOAD_URL);
     await vi.waitFor(() => expect(first.sheet.state.kind).toBe('Downloading'));
     expect(first.sheet.state.kind).toBe('Downloading');
     first.finishDownload({ kind: 'cancelled' });
@@ -306,7 +380,8 @@ describe('read-sheet state machine (real hook, injected ports)', () => {
     expect(first.sheet.state).toEqual({ kind: 'Hidden' });
 
     const second = sheetHarness({ resolve: () => Promise.resolve(DOWNLOAD_ACCESS) });
-    const pendingFail = second.sheet.open(BOOK, ADDON_ID);
+    await second.sheet.open(BOOK, ADDON_ID);
+    const pendingFail = second.sheet.downloadOption(DOWNLOAD_URL);
     await vi.waitFor(() => expect(second.sheet.state.kind).toBe('Downloading'));
     second.finishDownload({ kind: 'failed', code: 'UPSTREAM_ERROR' });
     await pendingFail;
@@ -317,8 +392,9 @@ describe('read-sheet state machine (real hook, injected ports)', () => {
     const { sheet, calls, finishDownload } = sheetHarness({
       resolve: () => Promise.resolve(DOWNLOAD_ACCESS),
     });
+    await sheet.open(BOOK, ADDON_ID);
 
-    const pending = sheet.open(BOOK, ADDON_ID);
+    const pending = sheet.downloadOption(DOWNLOAD_URL);
     await vi.waitFor(() => expect(sheet.state.kind).toBe('Downloading'));
     expect(sheet.state.kind).toBe('Downloading');
 
@@ -336,8 +412,9 @@ describe('read-sheet state machine (real hook, injected ports)', () => {
     const { sheet, calls, finishDownload } = sheetHarness({
       resolve: () => Promise.resolve(DOWNLOAD_ACCESS),
     });
+    await sheet.open(BOOK, ADDON_ID);
 
-    const pending = sheet.open(BOOK, ADDON_ID);
+    const pending = sheet.downloadOption(DOWNLOAD_URL);
     await vi.waitFor(() => expect(sheet.state.kind).toBe('Downloading'));
     sheet.cancelDownload();
     expect(calls.cancel).toBe(1);
@@ -376,9 +453,17 @@ describe('read-sheet component (real component, every state)', () => {
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('Resolving shows the resolving copy', () => {
+  it('Resolving shows the resolving copy and labels the dialog as resolving', () => {
     const { container } = renderSheet({ kind: 'Resolving' });
     expect(container.textContent).toContain('addons.readSheet.resolving');
+    expect(screen.getByRole('dialog')).toHaveAttribute('aria-label', 'addons.readSheet.resolving');
+  });
+
+  it('Loaded labels the dialog with the access title instead of the resolving copy', () => {
+    renderSheet({ kind: 'Loaded', addonName: 'Space Books', access: OPTIONS_ACCESS });
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAttribute('aria-label', 'discover.accessTitle');
+    expect(dialog.getAttribute('aria-label')).not.toBe('addons.readSheet.resolving');
   });
 
   it('Downloading shows progress bytes and a cancel action', async () => {
@@ -410,6 +495,22 @@ describe('read-sheet component (real component, every state)', () => {
     expect(container.textContent).toContain('discover.accessGroupBuy');
     const link = container.querySelector('a[href="https://shop.example/buy/1"]');
     expect(link?.textContent).toContain('discover.accessOpen');
+  });
+
+  it('Loaded shows stream labels and downloads direct options through onDownloadOption', async () => {
+    const user = userEvent.setup();
+    const onDownloadOption = vi.fn();
+    const { container } = renderSheet(
+      { kind: 'Loaded', addonName: 'Internet Archive', access: DOWNLOAD_ACCESS },
+      { onDownloadOption },
+    );
+
+    expect(screen.getByText('EPUB · 2.1 MB')).toBeTruthy();
+    expect(container.querySelector(`a[href="${DOWNLOAD_URL}"]`)).toBeNull();
+    expect(container.querySelector('a[href="https://shop.example/buy/1"]')).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'discover.download' }));
+    expect(onDownloadOption).toHaveBeenCalledWith(DOWNLOAD_URL);
   });
 
   it('Empty shows the empty title and body', () => {
@@ -486,6 +587,7 @@ describe('addons screen hosts the sheet + badges (source-read pin)', () => {
     expect(source).toContain('discoverState.cancelDownload()');
     expect(source).toContain('<AddonReadSheet');
     expect(source).toContain('state={readSheet.state}');
+    expect(source).toContain('readSheet.downloadOption(url)');
     expect(source).toContain('{#snippet capabilityBadges(addon)}');
     expect(source).toContain('declaredCapabilities(addon.manifest)');
     expect(source).toContain('<AddonCapabilityBadges');

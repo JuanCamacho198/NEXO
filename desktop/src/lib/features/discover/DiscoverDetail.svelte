@@ -4,7 +4,7 @@
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Modal from '$lib/shared/ui/layout/Modal.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
-  import { resolveAccess, type CatalogBook } from '$lib/shared/services/catalog';
+  import { addonSourceIdOf, resolveAccess, type CatalogBook } from '$lib/shared/services/catalog';
   import type { DiscoverDetailStatus, DiscoverDownloadState } from './DiscoverDomainState.svelte';
   import DiscoverAccessSection from './DiscoverAccessSection.svelte';
   import AddonReadSheet from '$lib/features/addons/components/AddonReadSheet.svelte';
@@ -36,6 +36,7 @@
     onAddonAllow = () => {},
     onAddonDeny = () => {},
     onAddonCancel = () => {},
+    onAddonDownloadOption = () => {},
     measureOverflow,
   }: {
     detail: CatalogBook | null;
@@ -61,6 +62,7 @@
     onAddonAllow?: () => void;
     onAddonDeny?: () => void;
     onAddonCancel?: () => void;
+    onAddonDownloadOption?: (url: string) => void;
     /** Overflow probe forwarded to the synopsis clamp (jsdom does not lay out). */
     measureOverflow?: (element: HTMLElement) => boolean;
   } = $props();
@@ -103,6 +105,8 @@
       ? t('discover.externalOpenLibrary')
       : t('discover.externalGutenberg'),
   );
+  /** Addon-sourced books use the addon read sheet, never the generic links. */
+  const isAddonSourced = $derived(detail !== null && addonSourceIdOf(detail.provider) !== null);
   /** PD-gated access model: FREE/BUY/SUBSCRIBE options + in-app download flag. */
   const access = $derived(detail ? resolveAccess(detail) : null);
   // The in-app download is offered only for public-domain https downloads, so a
@@ -316,10 +320,11 @@
             onAllow={onAddonAllow}
             onDeny={onAddonDeny}
             onCancel={onAddonCancel}
+            onDownloadOption={onAddonDownloadOption}
           />
         </div>
       {/if}
-      {#if access !== null}
+      {#if access !== null && !isAddonSourced}
         <DiscoverAccessSection {access} {t} />
       {/if}
     {/if}

@@ -11,11 +11,25 @@
     onAllow: () => void;
     onDeny: () => void;
     onCancel: () => void;
+    onDownloadOption?: (url: string) => void;
   };
 
-  let { t, state, onClose, onRetry, onAllow, onDeny, onCancel }: Props = $props();
+  let {
+    t,
+    state,
+    onClose,
+    onRetry,
+    onAllow,
+    onDeny,
+    onCancel,
+    onDownloadOption = () => {},
+  }: Props = $props();
 
   const GROUP_ORDER: readonly AccessGroup[] = ['FREE', 'BUY', 'SUBSCRIBE'];
+
+  const dialogLabel = $derived(
+    state.kind === 'Resolving' ? t('addons.readSheet.resolving') : t('discover.accessTitle'),
+  );
 
   const GROUP_LABEL: Record<AccessGroup, MessageKey> = {
     FREE: 'discover.accessGroupFree',
@@ -27,13 +41,15 @@
 <!--
   AddonReadSheet — presentational sheet for the 7 read states (slice 9):
   Hidden composes nothing; Resolving/Downloading show progress; Loaded lists
-  the resolved access (grouped external options + legal notice); Empty shows
-  the no-options copy; Error shows the failure copy with retry; ConsentRequired
-  reuses the informed-consent copy with allow/deny. Purely presentational:
-  every value arrives via props and every action leaves through an on* callback.
+  the resolved access (grouped options with their labels, a Download action
+  for in-app files, external links for browser targets, and the legal notice);
+  Empty shows the no-options copy; Error shows the failure copy with retry;
+  ConsentRequired reuses the informed-consent copy with allow/deny. Purely
+  presentational: every value arrives via props and every action leaves
+  through an on* callback.
 -->
 {#if state.kind !== 'Hidden'}
-  <div role="dialog" aria-label={t('addons.readSheet.resolving')} class="flex flex-col gap-2">
+  <div role="dialog" aria-label={dialogLabel} class="flex flex-col gap-2">
     {#if state.kind === 'Resolving'}
       <p class="m-0 text-sm">{t('addons.readSheet.resolving')}</p>
     {:else if state.kind === 'Downloading'}
@@ -64,10 +80,22 @@
             </p>
             <ul class="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
               {#each options as option (option.url)}
-                <li>
-                  <a href={option.url} target="_blank" rel="noreferrer" class="text-sm">
-                    {t(option.titleKey)}
-                  </a>
+                {@const label = option.label ?? t(option.titleKey)}
+                <li class="flex items-center gap-2">
+                  {#if option.downloadable === true || option.opensInApp}
+                    <span class="text-sm">{label}</span>
+                    <button
+                      type="button"
+                      class="text-sm"
+                      onclick={() => onDownloadOption(option.url)}
+                    >
+                      {t('discover.download')}
+                    </button>
+                  {:else}
+                    <a href={option.url} target="_blank" rel="noreferrer" class="text-sm">
+                      {label}
+                    </a>
+                  {/if}
                 </li>
               {/each}
             </ul>

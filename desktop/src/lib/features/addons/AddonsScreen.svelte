@@ -230,5 +230,6 @@
     onAllow={() => void readSheet.allow()}
     onDeny={() => void readSheet.deny()}
     onCancel={() => readSheet.cancelDownload()}
+    onDownloadOption={(url) => void readSheet.downloadOption(url)}
   />
 </section>
