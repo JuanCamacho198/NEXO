@@ -1,6 +1,7 @@
 package com.nexo.presentation.screen.readium
 
 import android.graphics.RectF
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -14,6 +15,8 @@ import com.nexo.debug.DebugStateHolder
 import com.nexo.domain.model.Highlight
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.readium.r2.navigator.DecorableNavigator
@@ -25,6 +28,15 @@ import org.readium.r2.shared.publication.Publication
 internal const val DECORATION_GROUP = "com.nexo.highlights"
 
 private const val POLL_MS = 300L
+
+/**
+ * How long after the last touch on the page the bridge keeps asking for a
+ * selection. A long-press selects about half a second after the finger lands,
+ * so two seconds covers it with room; once a selection exists polling continues
+ * until it clears, which also covers handle drags (the handles are separate
+ * windows whose touches never reach the page).
+ */
+private const val SELECTION_WATCH_MS = 2_000L
 private const val TAP_PROBE_MS = 80L
 private const val ACTION_MODE_RETRIES = 20
 private const val ACTION_MODE_DELAY_MS = 50L
@@ -41,6 +53,8 @@ private const val DECOR_RETRY_DELAY_MS = 200L
  * @param publication current publication for readingOrder fallback
  * @param readingOrder reading order from host (single source; do not recompute)
  * @param viewModel ViewModel to forward selection/highlight events
+ * @param lastTouchAt uptime of the last pointer event on the reading view; polling
+ *   only runs around touches, so an idle book does not wake the WebView
  */
 @Composable
 fun rememberSelectionBridge(
@@ -49,6 +63,7 @@ fun rememberSelectionBridge(
     publication: Publication,
     readingOrder: List<Link>,
     viewModel: ReaderViewModel,
+    lastTouchAt: StateFlow<Long>,
 ) {
     val tapProbeScope = rememberCoroutineScope()
     val latestHighlights by rememberUpdatedState(highlights)
@@ -66,11 +81,14 @@ fun rememberSelectionBridge(
         Log.d("SelectionDebug", "CAST OK: SelectableNavigator=${selectable.hashCode()}")
         DebugLog.info("Readium", "SelectableNavigator acquired (hash=${selectable.hashCode()})")
         var lastSelection: Boolean = false
-        var pollCount = 0
         while (isActive) {
+            if (!lastSelection) {
+                // A selection only starts from a touch on the page. Polling an idle
+                // book every 300 ms cost a renderer round-trip and ~7 log lines a
+                // second (measured on the emulator) to learn nothing.
+                lastTouchAt.first { SystemClock.uptimeMillis() - it < SELECTION_WATCH_MS }
+            }
             delay(POLL_MS)
-            pollCount++
-            Log.d("SelectionDebug", "Poll #$pollCount — calling currentSelection()...")
             val sel: org.readium.r2.navigator.Selection? =
                 try {
                     selectable.currentSelection()
@@ -79,16 +97,6 @@ fun rememberSelectionBridge(
                     DebugLog.error("Readium", "currentSelection() threw: ${e::class.simpleName}: ${e.message}")
                     null
                 }
-            if (pollCount % 10 == 0) {
-                DebugLog.info(
-                    "Readium",
-                    "Poll #$pollCount: ${if (sel != null) "selection present" else "no selection"}",
-                )
-            }
-            Log.d(
-                "SelectionDebug",
-                "Poll #$pollCount — currentSelection() returned: ${if (sel != null) "non-null (locator=${sel.locator.href})" else "null"}",
-            )
             if (sel != null) {
                 Log.d(
                     "SelectionDebug",
@@ -104,16 +112,17 @@ fun rememberSelectionBridge(
                     lastSelection = false
                     continue
                 }
-                val text: String =
+                val rawText: String =
                     try {
                         val jsResult =
-                            frag.evaluateJavascript(
-                                "(function(){var s=window.getSelection();return s?s.toString():'';})()",
-                            )
-                        Log.d("SelectionDebug", "evaluateJavascript result: '$jsResult'")
+                            frag
+                                .evaluateJavascript(
+                                    "(function(){var s=window.getSelection();return s?s.toString():'';})()",
+                                )?.let(::decodeJsStringResult)
+                        Log.d("SelectionDebug", "evaluateJavascript result: len=${jsResult?.length ?: 0}")
                         if (jsResult.isNullOrBlank()) {
                             val fallback = sel.locator.text?.let { "${it.before ?: ""}${it.after ?: ""}" } ?: ""
-                            Log.d("SelectionDebug", "JS result empty, using locator.text fallback: '$fallback'")
+                            Log.d("SelectionDebug", "JS result empty, using locator.text fallback: len=${fallback.length}")
                             fallback
                         } else {
                             jsResult
@@ -121,14 +130,21 @@ fun rememberSelectionBridge(
                     } catch (e: Throwable) {
                         Log.e("SelectionDebug", "evaluateJavascript THREW: ${e::class.simpleName}: ${e.message}", e)
                         val fallback = sel.locator.text?.let { "${it.before ?: ""}${it.after ?: ""}" } ?: ""
-                        Log.d("SelectionDebug", "Using locator.text fallback after exception: '$fallback'")
+                        Log.d("SelectionDebug", "Using locator.text fallback after exception: len=${fallback.length}")
                         fallback
                     }
-                Log.d("SelectionDebug", "Calling interactionHolder.onReadiumSelection(text='${text.take(50)}', rect=$selRect)")
+                val text: String = normalizeSelectedText(rawText)
+                if (text != rawText) {
+                    Log.d("SelectionDebug", "Normalized selection text: len=${rawText.length} -> ${text.length}")
+                }
+                val usableRect = resolveSelectionRect(frag, selRect)
+                Log.d("SelectionDebug", "Resolved rect=$usableRect (readium rect=$selRect)")
+                logRectSpaces(frag, usableRect)
+                Log.d("SelectionDebug", "Calling interactionHolder.onReadiumSelection(len=${text.length}, rect=$usableRect)")
                 try {
                     viewModel.interactionHolder.onReadiumSelection(
                         locator = sel.locator,
-                        rect = selRect,
+                        rect = usableRect,
                         text = text,
                         existingHighlights = latestHighlights,
                     )
@@ -170,7 +186,9 @@ fun rememberSelectionBridge(
                             DebugLog.warn("Readium", "Decoration group mismatch (got ${event.group})")
                             return false
                         }
-                        val rect: RectF = event.rect ?: return false
+                        val reported: RectF = event.rect ?: return false
+                        val pageInset = frag.view?.let(ReadiumOverlaySpace::findWebView)?.let(ReadiumOverlaySpace::pageInsetTop) ?: 0
+                        val rect = ReadiumOverlaySpace.decorationRect(reported, pageInset)
                         val highlight = latestHighlights.firstOrNull { it.id == event.decoration.id }
                         if (highlight == null) {
                             val knownIds = latestHighlights.map { it.id }
@@ -293,3 +311,111 @@ fun rememberSelectionBridge(
         DebugStateHolder.recordApplied(decorations.size)
     }
 }
+
+/**
+ * Returns a selection rect NEXO can trust, preferring the value Readium itself
+ * starts from over the one it corrupts on the way out.
+ *
+ * Readium 3.2.0's `EpubNavigatorFragment.adjustedToViewport()` adds the WebView
+ * container's `paddingTop` to the selection rect's `top` ONLY, which inverts the
+ * rect and stretches it by that padding. See [ReadiumSelectionRectRepair] for
+ * the full trace and the measured numbers.
+ *
+ * The raw rect is read from the same page call Readium uses, so it is unpadded
+ * and symmetric. When it is unavailable (interface not ready, no selection, any
+ * parse failure) the delivered value is repaired instead, so the worst case is
+ * never worse than a locally-corrected rect.
+ */
+private suspend fun resolveSelectionRect(
+    frag: EpubNavigatorFragment,
+    readiumRect: RectF,
+): RectF {
+    val raw =
+        try {
+            ReadiumSelectionRectRepair.parseRawRect(
+                frag.evaluateJavascript(ReadiumSelectionRectRepair.selectionRectJs),
+            )
+        } catch (e: Throwable) {
+            Log.d("SelectionDebug", "raw rect JS failed: ${e::class.simpleName}: ${e.message}")
+            null
+        }
+    if (raw != null && raw.isSortedFinite()) return raw
+
+    val repaired = ReadiumSelectionRectRepair.repairTopOnlyPadding(readiumRect, LINE_HEIGHT_FALLBACK_PX)
+    if (repaired != readiumRect) {
+        Log.d("SelectionDebug", "Repaired Readium rect $readiumRect -> $repaired")
+    }
+    return repaired
+}
+
+/**
+ * A text line is a small fraction of a device-pixel viewport at any supported
+ * font size; this is the tolerance the repair uses to recognise a rect that
+ * carries Readium's padding defect rather than genuine multi-line extent.
+ */
+private const val LINE_HEIGHT_FALLBACK_PX = 96f
+
+/**
+ * TEMPORARY diagnostic — prints the candidate content-space origins discussed
+ * while locating the overlay translate. Remove once the anchor is settled.
+ */
+private fun logRectSpaces(
+    frag: EpubNavigatorFragment,
+    rect: android.graphics.RectF,
+) {
+    val container = frag.view ?: return
+    val containerLoc = IntArray(2)
+    container.getLocationOnScreen(containerLoc)
+    val (vw, vh) = containerLayoutSize(frag, container)
+    val rootLoc = IntArray(2)
+    frag
+        .requireActivity()
+        .window.decorView
+        .getLocationOnScreen(rootLoc)
+    val insets =
+        androidx.core.view.ViewCompat
+            .getRootWindowInsets(container)
+    val (sysTop, sysBottom) = systemBarInsets(insets)
+    val cutoutTop = insets?.displayCutout?.safeInsetTop ?: 0
+    Log.d(
+        "SelectionDebug",
+        "SPACES rect=$rect containerScreen=${containerLoc[0]},${containerLoc[1]} " +
+            "containerLocal=${container.paddingLeft},${container.paddingTop},${container.paddingRight},${container.paddingBottom} " +
+            "containerSize=${vw}x$vh decorScreen=${rootLoc[0]},${rootLoc[1]} " +
+            "sysTop=$sysTop sysBottom=$sysBottom cutout=$cutoutTop",
+    )
+}
+
+private fun containerLayoutSize(
+    frag: EpubNavigatorFragment,
+    container: android.view.View,
+): Pair<Int, Int> {
+    val webView = findWebView(container)
+    if (webView == null) return container.width to container.height
+    // The WebView's viewport is what the CSS coordinate space maps onto.
+    return webView.width to webView.height
+}
+
+private fun findWebView(view: android.view.View): android.webkit.WebView? {
+    if (view is android.webkit.WebView) return view
+    if (view is android.view.ViewGroup) {
+        for (i in 0 until view.childCount) {
+            findWebView(view.getChildAt(i))?.let { return it }
+        }
+    }
+    return null
+}
+
+private fun systemBarInsets(
+    insets: androidx.core.view.WindowInsetsCompat?,
+): Pair<Int, Int> {
+    if (insets == null) return 0 to 0
+    val bars =
+        insets.getInsets(
+            androidx.core.view.WindowInsetsCompat.Type
+                .systemBars(),
+        )
+    return bars.top to bars.bottom
+}
+
+private fun RectF.isSortedFinite(): Boolean = left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite() && bottom > top

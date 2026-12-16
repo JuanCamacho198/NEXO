@@ -23,6 +23,9 @@ android.exe
 .env
 .dev.vars
 
+# Supabase CLI local state (linked project, cached versions) — machine-specific
+supabase/.temp/
+
 # Web (Astro / Cloudflare local state)
 .astro/
 .wrangler/
@@ -51,6 +54,8 @@ docs/*
 !android/docs/
 !docs/release-update-feed.md
 !docs/storage-layout-and-sync.md
+!docs/desktop-csp-origins.md
+!docs/desktop-offline-capabilities.md
 openspec/
 CLAUDE.md
 
@@ -80,3 +85,9 @@ tauri-debug-err.log
 
 # License attributions are kept locally, not versioned.
 THIRD-PARTY-NOTICES.md
+
+.tmp
+
+# Supabase CLI scratch state (link metadata, versions, generated seed files).
+# Written by `supabase` on every command; never versioned.
+supabase/.temp/

@@ -1,5 +1,9 @@
 import type { LibraryBookDto } from '$lib/shared/types';
-import { getSafeProgressPercentage as getCanonicalProgress } from '$lib/shared/stores/HomeState';
+import type { MessageKey } from '$lib/shared/i18n';
+import {
+  getSafeProgressPercentage as getCanonicalProgress,
+  hasBookFile,
+} from '$lib/shared/stores/HomeState';
 
 // ─── View mode ───
 
@@ -40,7 +44,7 @@ export function formatProgress(progress: number): string {
 
 export function getBulkImportStatusKey(status: string): string {
   const map: Record<string, string> = {
-    importing: 'library.bulkImport.status.ingesting',
+    importing: 'library.bulkImport.status.importing',
     success: 'library.bulkImport.status.success',
     skipped: 'library.bulkImport.status.skipped',
     failed: 'library.bulkImport.status.failed',
@@ -71,12 +75,12 @@ export type ShelfFilter = 'all' | 'reading' | 'pending' | 'completed' | 'favorit
 export type ShelfSort = 'date_added' | 'last_read' | 'progress' | 'title' | 'author' | 'file_size';
 export type ShelfView = 'grid' | 'list';
 
-export const FILTER_OPTIONS: Array<{ key: ShelfFilter; label: string }> = [
-  { key: 'all', label: 'Todos' },
-  { key: 'reading', label: 'Leyendo' },
-  { key: 'pending', label: 'Pendientes' },
-  { key: 'completed', label: 'Completados' },
-  { key: 'favorites', label: 'Favoritos' },
+export const FILTER_OPTIONS: Array<{ key: ShelfFilter; labelKey: MessageKey }> = [
+  { key: 'all', labelKey: 'shelf.filterAll' },
+  { key: 'reading', labelKey: 'shelf.statusReading' },
+  { key: 'pending', labelKey: 'shelf.statusToRead' },
+  { key: 'completed', labelKey: 'shelf.statusCompleted' },
+  { key: 'favorites', labelKey: 'shelf.filterFavorites' },
 ];
 
 export const SORT_OPTIONS: Array<{ key: ShelfSort; label: string }> = [
@@ -92,12 +96,12 @@ export function getSafeProgressPercentage(book: LibraryBookDto): number {
 
 export const FAVORITES_COLLECTION_ID = 1;
 
-export function getStateLabel(book: ShelfBook): string {
+export function getStateLabel(book: ShelfBook, t: (key: MessageKey) => string): string {
   const progress = getSafeProgressPercentage(book);
-  if (book.readingStatus === 'completed' || progress >= 100) return 'Completado';
-  if (progress > 0) return 'En lectura';
-  if (book.collectionIds?.includes(FAVORITES_COLLECTION_ID)) return 'Favorito';
-  return 'Pendiente';
+  if (book.readingStatus === 'completed' || progress >= 100) return t('shelf.statusCompleted');
+  if (progress > 0) return t('shelf.statusReading');
+  if (book.collectionIds?.includes(FAVORITES_COLLECTION_ID)) return t('shelf.favorite');
+  return t('shelf.statusToRead');
 }
 
 export function getTimestamp(book: ShelfBook): number {
@@ -117,7 +121,10 @@ export function formatPercent(book: ShelfBook): string {
  * empty `file_path` for books that had never been downloaded here; those rows
  * have no file to open and render as "Página 0". A missing `filePath` (older
  * payloads) counts as absent so the caller fails closed.
+ *
+ * Delegates to `hasBookFile` in the shared HomeState leaf module so the home
+ * partition and the library shelf apply the same rule from one definition.
  */
 export function isRealBook(book: Pick<LibraryBookDto, 'filePath'> | undefined | null): boolean {
-  return typeof book?.filePath === 'string' && book.filePath.trim().length > 0;
+  return hasBookFile(book);
 }

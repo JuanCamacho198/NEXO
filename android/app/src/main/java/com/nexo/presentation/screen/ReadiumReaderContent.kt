@@ -2,34 +2,58 @@
 
 package com.nexo.presentation.screen
 
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.nexo.debug.DebugLog
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.presentation.screen.readium.FragmentHostView
+import com.nexo.presentation.screen.readium.VolumeKeyPagingEffect
+import com.nexo.presentation.screen.readium.rememberDictionaryMarksBridge
 import com.nexo.presentation.screen.readium.rememberFragmentHost
+import com.nexo.presentation.screen.readium.rememberPageTurnSound
+import com.nexo.presentation.screen.readium.rememberPageTurner
 import com.nexo.presentation.screen.readium.rememberSelectionBridge
+import com.nexo.presentation.screen.readium.rememberTapZonesBridge
 import com.nexo.presentation.screen.readium.toEpubPreferences
 import com.nexo.presentation.viewmodel.ReaderViewModel
+import com.nexo.presentation.viewmodel.reader.extractFragmentText
+import com.nexo.presentation.viewmodel.reader.htmlToPlainText
+import com.nexo.ui.components.molecules.NoteLinkSheet
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
+import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.util.Url
 
 private const val TAG = "ReadiumReaderContent"
 
@@ -51,11 +75,16 @@ fun ReadiumReaderContent(
     inspectHighlightsHtmlTrigger: SharedFlow<Unit> = MutableSharedFlow(),
     logWebViewTreeTrigger: SharedFlow<Unit> = MutableSharedFlow(),
     onShowChrome: (() -> Unit)? = null,
+    onToggleChrome: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current as FragmentActivity
     val fragmentManager = remember { context.supportFragmentManager }
     val containerId = remember { View.generateViewId() }
+
+    // A tapped in-book link waits here for the reader's choice (see NoteLinkSheet).
+    var pendingLink by remember { mutableStateOf<PendingLink?>(null) }
+    val linkScope = rememberCoroutineScope()
 
     val hostState =
         rememberFragmentHost(
@@ -65,6 +94,23 @@ fun ReadiumReaderContent(
             containerId = containerId,
             initialLocator = initialLocator,
             viewModel = viewModel,
+            initialPreferences = readerSettings.toEpubPreferences(),
+            onInternalLink = { link, noteHtml ->
+                val bookNote = noteHtml?.let(::htmlToPlainText)
+                pendingLink = PendingLink(link = link, preview = bookNote, isLoading = bookNote == null)
+                if (bookNote == null) {
+                    // The book does not mark this as a note: read the text the
+                    // link points at, so a plain [3] still shows its note.
+                    linkScope.launch {
+                        val text = withContext(Dispatchers.IO) { readLinkTargetText(publication, link) }
+                        pendingLink = pendingLink?.takeIf { it.link == link }?.copy(preview = text, isLoading = false)
+                    }
+                }
+            },
+            onExternalLink = { url ->
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    .onFailure { Log.w(TAG, "No app to open external link", it) }
+            },
         )
 
     rememberSelectionBridge(
@@ -73,10 +119,42 @@ fun ReadiumReaderContent(
         publication = publication,
         readingOrder = hostState.readingOrder,
         viewModel = viewModel,
+        lastTouchAt = hostState.lastTouchAt,
+    )
+
+    val dictionaryMarks by viewModel.dictionaryMarks.collectAsState()
+    rememberDictionaryMarksBridge(
+        navigatorFragment = hostState.navigatorFragment.value,
+        marks = dictionaryMarks,
+    )
+
+    // ── Tap zones (lateral navigation + center chrome toggle) ─────
+    // Registered after the selection bridge so the DecorableNavigator
+    // listener keeps first claim on taps. See ReadiumTapZones.
+    val currentOnToggleChrome by rememberUpdatedState(onToggleChrome)
+    val pageTurner = rememberPageTurner(hostState.navigatorFragment.value, readerSettings)
+    rememberTapZonesBridge(
+        navigatorFragment = hostState.navigatorFragment.value,
+        onToggleChrome = { currentOnToggleChrome?.invoke() },
+        turnPage = pageTurner?.let { it::turn },
+    )
+    var lastKeyTurnAt by remember { mutableLongStateOf(0L) }
+    VolumeKeyPagingEffect(
+        navigatorFragment = hostState.navigatorFragment.value,
+        settings = readerSettings,
+        pageTurner = pageTurner,
+        onKeyTurn = { lastKeyTurnAt = SystemClock.uptimeMillis() },
+    )
+    rememberPageTurnSound(
+        navigatorFragment = hostState.navigatorFragment.value,
+        settings = readerSettings,
+        lastInputAt = { maxOf(hostState.lastTouchAt.value, lastKeyTurnAt) },
     )
 
     // ── Settings sync (readerSettings → EpubPreferences) ──────────
-    LaunchedEffect(readerSettings) {
+    // Keyed on the fragment too: it is created after this effect first runs,
+    // and settings must reach it even if they do not change afterwards.
+    LaunchedEffect(readerSettings, hostState.navigatorFragment.value) {
         delay(300)
         val frag = hostState.navigatorFragment.value ?: return@LaunchedEffect
         try {
@@ -113,7 +191,7 @@ fun ReadiumReaderContent(
                                     var a = el.attributes[j];
                                     attrs[a.name] = a.value;
                                 }
-                                results.push({tag: el.tagName, bg: bg, attrs: attrs, text: el.textContent.substring(0, 50)});
+                                results.push({tag: el.tagName, bg: bg, attrs: attrs, textLen: el.textContent.length});
                             }
                         }
                         return JSON.stringify(results);
@@ -138,10 +216,13 @@ fun ReadiumReaderContent(
                         val obj = arr.optJSONObject(i) ?: continue
                         val tag = obj.optString("tag")
                         val bg = obj.optString("bg")
-                        val text = obj.optString("text")
+                        // `textLen` only: the JS dump deliberately does not
+                        // return the highlighted passage, so no book content
+                        // reaches DebugLog (and therefore Sentry).
+                        val textLen = obj.optInt("textLen", 0)
                         val attrs = obj.optJSONObject("attrs")
                         val attrsStr = attrs?.toString() ?: "{}"
-                        DebugLog.info("InspectHL", "tag=$tag, bg=$bg, attrs=$attrsStr, text=$text")
+                        DebugLog.info("InspectHL", "tag=$tag, bg=$bg, attrs=$attrsStr, textLen=$textLen")
                     }
                 } catch (t: Throwable) {
                     DebugLog.error("InspectHL", "Failed: ${t::class.simpleName}: ${t.message}")
@@ -234,8 +315,39 @@ fun ReadiumReaderContent(
 
     val currentOnShowChrome by rememberUpdatedState(onShowChrome)
 
-    Box(modifier = modifier) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    pendingLink?.let { pending ->
+        NoteLinkSheet(
+            preview = pending.preview,
+            isLoading = pending.isLoading,
+            onGo = {
+                pendingLink = null
+                val frag = hostState.navigatorFragment.value ?: return@NoteLinkSheet
+                viewModel.lifecycleHolder.markReturnPoint()
+                linkScope.launch {
+                    runCatching { frag.go(pending.link, animated = false) }
+                        .onFailure { Log.w(TAG, "Failed to follow in-book link", it) }
+                }
+                // Show the footer so "Back to where you were" is in reach.
+                currentOnShowChrome?.invoke()
+            },
+            onDismiss = { pendingLink = null },
+        )
+    }
+
+    // The engine has no vertical margin, so it is space around the reading view,
+    // painted with the page colour so it reads as part of the page.
+    Box(modifier = modifier.background(pageBackground(readerSettings))) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(
+                        vertical =
+                            readerSettings.layoutPrefs.verticalMargin
+                                .coerceAtLeast(0)
+                                .dp,
+                    ),
+        ) {
             hostState.FragmentHostView(viewModel = viewModel, modifier = Modifier.fillMaxSize())
         }
         if (currentOnShowChrome != null) {
@@ -243,6 +355,12 @@ fun ReadiumReaderContent(
         }
     }
 }
+
+private fun pageBackground(settings: ReaderSettings): Color =
+    runCatching {
+        val clean = settings.theme.bgHex.removePrefix("#")
+        Color((if (clean.length == 6) "FF$clean" else clean).toLong(16))
+    }.getOrDefault(Color.Transparent)
 
 // Private extension to find WebView — keeps import local without exposing internals
 private fun View.findWebView(): android.webkit.WebView? {
@@ -254,3 +372,33 @@ private fun View.findWebView(): android.webkit.WebView? {
     }
     return null
 }
+
+/** An in-book link the reader tapped, with its note text once known. */
+private data class PendingLink(
+    val link: Link,
+    val preview: String?,
+    val isLoading: Boolean,
+)
+
+/**
+ * Text of the element [link]'s fragment points at (a note body), read from the
+ * linked resource. Null for a link without a fragment, or when nothing readable
+ * is there.
+ */
+private suspend fun readLinkTargetText(
+    publication: Publication,
+    link: Link,
+): String? =
+    runCatching {
+        val href = link.href.toString()
+        val fragment = href.substringAfter('#', "").takeIf { it.isNotBlank() } ?: return@runCatching null
+        val url = Url(href.substringBefore('#')) ?: return@runCatching null
+        val resourceLink = publication.linkWithHref(url) ?: return@runCatching null
+        val html =
+            publication
+                .get(resourceLink)
+                ?.read()
+                ?.getOrNull()
+                ?.decodeToString() ?: return@runCatching null
+        extractFragmentText(html, fragment)
+    }.getOrNull()

@@ -25,14 +25,18 @@ const { tauriClientMock, pickFileMock, pickFolderMock, importBookMock } = vi.hoi
           fontSize: 100,
           fontFamily: 'serif',
         },
+        publisherStyles: true,
         lineHeight: 1.8,
         letterSpacing: 0,
         paragraphSpacing: 1,
         textAlign: 'left',
         direction: 'ltr',
-        hyphenation: false,
+        hyphenation: true,
         verticalScrolling: false,
         paginated: false,
+        pageTurnAnimation: 'none',
+        pageTurnSound: false,
+        columns: 'auto',
         margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
         showHeader: true,
         showFooter: true,
@@ -51,9 +55,12 @@ const { tauriClientMock, pickFileMock, pickFolderMock, importBookMock } = vi.hoi
         paragraphSpacing: 1,
         textAlign: 'left',
         direction: 'ltr',
-        hyphenation: false,
+        hyphenation: true,
         verticalScrolling: false,
         paginated: false,
+        pageTurnAnimation: 'none',
+        pageTurnSound: false,
+        columns: 'auto',
         margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
         showHeader: true,
         showFooter: true,
@@ -113,6 +120,22 @@ const { tauriClientMock, pickFileMock, pickFolderMock, importBookMock } = vi.hoi
 
 vi.mock('$lib/shared/api/tauriClient', () => tauriClientMock);
 
+vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
+  bookUserState: {
+    states: {},
+    collections: [],
+    refreshCollections: async () => [],
+    refreshMemberships: async () => undefined,
+    membershipIds: null,
+    loadState: async () => null,
+    setStatus: async () => undefined,
+    addBookToCollection: (bookId: string, collectionId: number) =>
+      tauriClientMock.addBookToCollection({ bookId, collectionId }),
+    removeBookFromCollection: (bookId: string, collectionId: number) =>
+      tauriClientMock.removeBookFromCollection({ bookId, collectionId }),
+  },
+}));
+
 // AppState.init() calls SyncService.setupOutboxProcessor() at boot; without a
 // mock the real outbox processor fires invoke('listSyncOutboxReady') in jsdom
 // and produces an unhandled rejection.
@@ -128,6 +151,7 @@ vi.mock('$lib/shared/services/SyncService', () => ({
 // Mock it to return null so it falls through to `loadPersistedAuth()`.
 vi.mock('$lib/shared/services/SupabaseAuthService', () => ({
   restoreSession: vi.fn(async () => null),
+  readStoredSession: vi.fn(async () => null),
   signInAnonymously: vi.fn(async () => undefined),
   signOut: vi.fn(async () => undefined),
   registerSupabaseCallbackHandler: vi.fn(async () => undefined),
@@ -220,6 +244,10 @@ const dictionary: Record<string, string> = {
   'home.myShelfTitle': 'My Shelf',
   'home.myShelfHint': 'Imported books',
   'home.myShelfPlaceholder': 'Import a book to populate your shelf',
+  'home.welcome.title': 'Start your library',
+  'home.welcome.body': 'Import an ePub or PDF, or try a sample book.',
+  'home.welcome.import': 'Import book',
+  'home.welcome.sample': 'Open sample book',
   'home.shelfTab.all': 'Todos',
   'home.shelfTab.favorites': 'Favoritos',
   'home.shelfTab.toRead': 'Planeo leer',
@@ -283,10 +311,6 @@ const dictionary: Record<string, string> = {
   'shelf.statusToRead': 'Por leer',
   'shelf.statusCompleted': 'Completado',
   'shelf.otherGenre': 'Otro',
-  'shelf.titleRequired': 'El título es obligatorio',
-  'shelf.genreTooLong': 'El género no puede exceder 80 caracteres',
-  'shelf.genreInvalidChars': 'El género contiene caracteres inválidos',
-  'shelf.saveError': 'Error al guardar',
   'shelf.viewToggleAria': 'Vista de estantería',
   'shelf.viewGrid': 'Vista en cuadrícula',
   'shelf.viewList': 'Vista en lista',
@@ -393,10 +417,14 @@ const configureLibrary = (books: LibraryBookDto[], sourceBooks?: BookDto[]): voi
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // These scenarios are not about the first-run library tour; its overlay
+  // would take focus from the shelf search.
+  localStorage.setItem('nexo.tours.completed.local', JSON.stringify(['library_v1']));
   // The library singleton persists across tests in this file. Without a
   // reset, a test renders the previous test's books before its own
   // loadLibrary resolves (the empty-state test saw "Progress B").
   libraryState.books = [];
+  libraryState.hasLoadedLibrary = false;
   libraryState.collections = [];
   tauriClientMock.getReaderSettings.mockResolvedValue(tauriClientMock.getDefaultReaderSettings());
   tauriClientMock.getReadingStats.mockResolvedValue(defaultStats);
@@ -452,16 +480,65 @@ describe('App desktop home redesign QA scenarios', () => {
     });
   });
 
-  it('shows empty-state messages for both sections when library is empty', async () => {
+  it('welcomes a new user instead of rendering empty sections', async () => {
     configureLibrary([]);
 
     render(App);
 
-    const continueSection = await screen.findByTestId('continue-section');
-    const shelfSection = await screen.findByTestId('shelf-section');
+    const welcome = await screen.findByTestId('home-welcome');
+    expect(welcome).toHaveTextContent('Start your library');
+    expect(screen.getByRole('button', { name: 'Import book' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open sample book' })).toBeInTheDocument();
+    expect(screen.queryByTestId('continue-section')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('shelf-section')).not.toBeInTheDocument();
+  });
 
-    expect(continueSection).toHaveTextContent('No in-progress books yet');
-    expect(shelfSection).toHaveTextContent('Import a book to populate your shelf');
+  it('does not render the empty state or welcome while the library is loading', async () => {
+    tauriClientMock.listLibraryBooks.mockReturnValue(new Promise(() => undefined));
+
+    render(App);
+
+    expect(await screen.findByTestId('home-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('home-welcome')).not.toBeInTheDocument();
+    expect(screen.queryByText('No in-progress books yet')).not.toBeInTheDocument();
+    expect(screen.queryByText('Import a book to populate your shelf')).not.toBeInTheDocument();
+  });
+
+  it('shows no skeleton in the first 400 ms of loading and skeletons after', async () => {
+    tauriClientMock.listLibraryBooks.mockReturnValue(new Promise(() => undefined));
+
+    render(App);
+
+    const region = await screen.findByTestId('home-loading');
+    expect(region).toHaveAttribute('data-skeleton', 'pending');
+    expect(screen.queryByTestId('home-welcome')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(region).toHaveAttribute('data-skeleton', 'visible'), {
+      timeout: 2000,
+    });
+    expect(within(region).getByRole('status')).toBeInTheDocument();
+    expect(screen.queryByTestId('home-welcome')).not.toBeInTheDocument();
+  });
+
+  it('renders no skeleton when the library is already local', async () => {
+    configureLibrary([makeLibraryBook({ id: 'shelf-a', title: 'Shelf A', progressPercentage: 0 })]);
+
+    render(App);
+
+    await screen.findByTestId('shelf-section');
+    await waitFor(() => {
+      expect(screen.queryByTestId('home-loading')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('home-shelf-loading')).not.toBeInTheDocument();
+    });
+  });
+
+  it('renders no welcome when the library has books', async () => {
+    configureLibrary([makeLibraryBook({ id: 'shelf-a', title: 'Shelf A', progressPercentage: 0 })]);
+
+    render(App);
+
+    await screen.findByTestId('shelf-section');
+    expect(screen.queryByTestId('home-welcome')).not.toBeInTheDocument();
   });
 
   it('opens shelf details modal and closes it via close action', async () => {
@@ -498,7 +575,9 @@ describe('App desktop home redesign QA scenarios', () => {
     await user.click(shelfButtons[0]);
     expect(await screen.findByRole('dialog', { name: 'Shelf A' })).toBeInTheDocument();
     const dialog = screen.getByRole('dialog', { name: 'Shelf A' });
-    await user.click(within(dialog).getByRole('button', { name: 'Read' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: /shelf.startReading|shelf.continueReading/ }),
+    );
 
     expect(await screen.findByRole('button', { name: 'reader.biblioteca' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Shelf A' })).not.toBeInTheDocument();
@@ -563,7 +642,9 @@ describe('App desktop home redesign QA scenarios', () => {
     const homeShelfButtons = screen.getAllByRole('button', { name: /Shelf A/i });
     await user.click(homeShelfButtons[0]);
     const shelfDialog = await screen.findByRole('dialog', { name: 'Shelf A' });
-    await user.click(within(shelfDialog).getByRole('button', { name: 'Read' }));
+    await user.click(
+      within(shelfDialog).getByRole('button', { name: /shelf.startReading|shelf.continueReading/ }),
+    );
     expect(await screen.findByRole('button', { name: 'reader.biblioteca' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'reader.biblioteca' }));

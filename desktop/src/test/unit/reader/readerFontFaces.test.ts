@@ -19,8 +19,9 @@ import { FONT_FAMILY_PRESETS } from '$lib/features/reader/chrome/readerTextPrese
  * in `public/`, and this test asserts they are really there.
  */
 describe('readerFontFaces — the offered faces must exist in the iframe', () => {
-  it('declares a face for every self-hosted preset', () => {
+  it('declares a face for every self-hosted preset, including OpenDyslexic', () => {
     const offered = FONT_FAMILY_PRESETS.filter((p) => p.selfHosted).map((p) => p.value);
+    expect(offered).toContain('OpenDyslexic');
     for (const family of offered) {
       expect(SELF_HOSTED_READER_FAMILIES).toContain(family);
     }

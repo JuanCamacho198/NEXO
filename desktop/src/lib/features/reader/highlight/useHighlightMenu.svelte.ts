@@ -12,6 +12,8 @@ export type HighlightMenuState = {
   color: string;
   text: string;
   position: { x: number; y: number } | null;
+  /** The highlight's on-screen box, when the viewer measured it (EPUB). */
+  anchor: { left: number; right: number; top: number; bottom: number } | null;
   assignedTags: TagDto[];
 };
 
@@ -22,7 +24,31 @@ export type HighlightMenuDeps = {
   listTagsForHighlightFn?: (id: string) => Promise<TagDto[]>;
   createTagFn?: (args: { name: string; color?: string }) => Promise<TagDto>;
   saveHighlightTagsFn?: (args: { highlightId: string; tagIds: string[] }) => Promise<TagDto[]>;
+  /**
+   * "The reader asked for the highlight menu."
+   *
+   * The composable does NOT decide that the menu is open: the workspace owns the
+   * single `OpenMenu` state and calls back here (through `setOpen`) once it has
+   * raised the menu. This callback is the workspace's chance to close the
+   * selection toolbar in the SAME step, so the two cannot both be on screen —
+   * the reported defect where selecting a run that contains a highlight raised
+   * both menus. Optional so a caller that has only one menu (tests, embeddings)
+   * keeps working.
+   */
+  onIntentOpen?: () => void;
+  /** "The reader dismissed the highlight menu." The workspace folds this into
+   * the same single state, so closing here cannot leave the other menu up. */
+  onIntentClose?: () => void;
+  /**
+   * A highlight was removed from the page and will be deleted for good after
+   * the undo window. The caller shows the "Deleted · Undo" message and calls
+   * `undo` if the reader asks for it.
+   */
+  onDeleted?: (undo: () => void) => void;
 };
+
+/** How long a deleted highlight can still be brought back. */
+export const HIGHLIGHT_UNDO_WINDOW_MS = 6000;
 
 export function createHighlightMenu(deps: HighlightMenuDeps): {
   highlightMenu: HighlightMenuState;
@@ -52,6 +78,17 @@ export function createHighlightMenu(deps: HighlightMenuDeps): {
   handleTagToggle(tagId: string): Promise<void>;
   handleColorPickerSelect(color: string): void;
   scheduleToolbarDismiss(dismiss: () => void): void;
+  /**
+   * Raise or drop this menu's own open flag.
+   *
+   * The workspace is the single owner of "which menu is open" and drives this:
+   * `setOpen(true)` shows the menu (after the workspace has closed the
+   * selection toolbar), `setOpen(false)` hides it and resets the sub-popovers.
+   * It is deliberately separate from `openHighlightMenu`, which ALSO loads the
+   * menu's data — the workspace calls `openHighlightMenu` for the intent, and
+   * this for the final visibility decision.
+   */
+  setOpen(open: boolean): void;
   cleanup(): void;
 } {
   const highlights = deps.highlights;
@@ -71,6 +108,7 @@ export function createHighlightMenu(deps: HighlightMenuDeps): {
     color: HIGHLIGHT_COLORS[0].hex,
     text: '',
     position: null,
+    anchor: null,
     assignedTags: [],
   });
   let allTags = $state<TagDto[]>([]);
@@ -114,8 +152,12 @@ export function createHighlightMenu(deps: HighlightMenuDeps): {
               x: typeof window !== 'undefined' ? window.innerWidth / 2 : 0,
               y: typeof window !== 'undefined' ? window.innerHeight / 2 : 0,
             },
+      anchor: opts?.anchor ?? null,
       assignedTags: [],
     };
+    // Notify the single owner BEFORE the data loads: the workspace closes the
+    // selection toolbar in the same step, so the two menus are never both up.
+    deps.onIntentOpen?.();
     void refreshTags();
     if (hl) {
       void refreshHighlightTags(id);
@@ -129,6 +171,33 @@ export function createHighlightMenu(deps: HighlightMenuDeps): {
       color: HIGHLIGHT_COLORS[0].hex,
       text: '',
       position: null,
+      anchor: null,
+      assignedTags: [],
+    };
+    showColorPicker = false;
+    showTagPopover = false;
+    showNoteModal = false;
+    deps.onIntentClose?.();
+  }
+
+  /**
+   * The final visibility decision, driven BY the workspace's single `OpenMenu`
+   * state. `open` false hides the menu (and its popovers); `open` true is a
+   * no-op because `openHighlightMenu` already loaded the data and set the flag.
+   * Kept idempotent so the workspace may call it on every state change.
+   */
+  function setOpen(open: boolean): void {
+    if (open) return;
+    if (!highlightMenu.open && !showColorPicker && !showTagPopover && !showNoteModal) {
+      return;
+    }
+    highlightMenu = {
+      open: false,
+      highlightId: null,
+      color: HIGHLIGHT_COLORS[0].hex,
+      text: '',
+      position: null,
+      anchor: null,
       assignedTags: [],
     };
     showColorPicker = false;
@@ -201,9 +270,56 @@ export function createHighlightMenu(deps: HighlightMenuDeps): {
     showNoteModal = true;
   }
 
+  // Undoable delete: the highlight leaves the page at once, and the real
+  // delete (database and sync) waits out the undo window. Leaving the book
+  // (cleanup) or deleting another one commits the pending delete first, so a
+  // delete is never lost — only delayed.
+  type PendingDelete = {
+    highlight: (typeof highlights.persistedHighlights)[number];
+    bookId: string | null;
+    index: number;
+    timer: ReturnType<typeof setTimeout>;
+  };
+  let pendingDelete: PendingDelete | null = null;
+
+  function commitPendingDelete(): void {
+    if (!pendingDelete) return;
+    const { highlight, bookId, timer } = pendingDelete;
+    pendingDelete = null;
+    clearTimeout(timer);
+    highlights.deleteHighlightById(highlight.id, { highlight, bookId });
+  }
+
+  function undoPendingDelete(): void {
+    if (!pendingDelete) return;
+    const { highlight, index, timer } = pendingDelete;
+    pendingDelete = null;
+    clearTimeout(timer);
+    const next = [...highlights.persistedHighlights];
+    next.splice(Math.min(index, next.length), 0, highlight);
+    highlights.persistedHighlights = next;
+  }
+
   function handleMenuDelete(): void {
-    if (!highlightMenu.highlightId) return;
-    deleteHighlightById(highlightMenu.highlightId);
+    const id = highlightMenu.highlightId;
+    if (!id) return;
+    const list = highlights.persistedHighlights;
+    const index = list.findIndex((h) => h.id === id);
+    if (index < 0 || !deps.onDeleted) {
+      deleteHighlightById(id);
+      return;
+    }
+    commitPendingDelete();
+    const highlight = list[index];
+    highlights.persistedHighlights = list.filter((h) => h.id !== id);
+    closeHighlightMenu();
+    pendingDelete = {
+      highlight,
+      bookId: highlights.activeBookId(),
+      index,
+      timer: setTimeout(commitPendingDelete, HIGHLIGHT_UNDO_WINDOW_MS),
+    };
+    deps.onDeleted(undoPendingDelete);
   }
 
   function handleNoteSave(note: string | null): void {
@@ -273,6 +389,7 @@ export function createHighlightMenu(deps: HighlightMenuDeps): {
   }
 
   function cleanup(): void {
+    commitPendingDelete();
     if (dismissTimer) {
       clearTimeout(dismissTimer);
       dismissTimer = null;
@@ -344,6 +461,7 @@ export function createHighlightMenu(deps: HighlightMenuDeps): {
     handleTagToggle,
     handleColorPickerSelect,
     scheduleToolbarDismiss,
+    setOpen,
     cleanup,
   };
 }

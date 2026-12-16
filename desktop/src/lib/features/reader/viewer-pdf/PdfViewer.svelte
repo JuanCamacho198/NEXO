@@ -1,5 +1,5 @@
 <script lang="ts">
-  import * as pdfjsLib from 'pdfjs-dist';
+  import { configurePdfWorker } from '$lib/shared/services/pdfjsConfig';
   import 'pdfjs-dist/web/pdf_viewer.css';
   import { onMount } from 'svelte';
   import type { MessageKey } from '$lib/shared/i18n';
@@ -21,6 +21,8 @@
     restoreScrollAnchor,
     canScrollElementInDirection,
   } from '$lib/features/reader/viewer-pdf/pdfSelection';
+  import { schedulePdfTextIndex } from '$lib/features/reader/viewer-pdf/pdfTextIndex';
+  import { createPdfViewMemory } from '$lib/features/reader/viewer-pdf/pdfViewMemory';
   import { createPdfDocumentState } from '$lib/features/reader/viewer-pdf/usePdfDocument.svelte';
   import { createPdfRenderState } from '$lib/features/reader/viewer-pdf/usePdfRender.svelte';
   import { createPdfSelectionState } from '$lib/features/reader/viewer-pdf/usePdfSelection.svelte';
@@ -29,7 +31,9 @@
   import { resolveFitScalePercent, type FitMode } from '$lib/features/reader/chrome/fitZoom';
   import { logger } from '$lib/shared/logger/Logger';
   import PdfSelectionOverlay from './PdfSelectionOverlay.svelte';
+  import PdfDictionaryMarks from './PdfDictionaryMarks.svelte';
   import PdfLoadingOverlay from './PdfLoadingOverlay.svelte';
+  import PageBookmarkRibbon from '../chrome/PageBookmarkRibbon.svelte';
   import type { TocEntry } from '../chrome/ReaderTocPanel.svelte';
   import { debugState } from '$lib/shared/debug/debugState.svelte';
   import { setReaderError, clearReaderError } from '$lib/stores/readerErrorState.svelte';
@@ -45,6 +49,9 @@
     filePath: string;
     bookId?: string;
     initialPage?: number;
+    /** The page on screen has a bookmark: its ribbon hangs from this page. */
+    pageBookmarked?: boolean;
+    bookmarkLabel?: string;
     onPageChange?: (page: number, total: number) => void;
     searchTargetLocator?: string | null;
     onSessionProgress?: (event: {
@@ -75,7 +82,6 @@
     onTocReady?: (entries: TocEntry[]) => void;
     externalTocNavigate?: TocEntry | null;
     persistedHighlights?: PersistedHighlight[];
-    preloadedBytes?: Uint8Array | null;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
   };
   const DEFAULT_READER_SETTINGS: ReaderSettings = {
@@ -84,14 +90,18 @@
     contrast: 100,
     epub: { fontSize: 100, fontFamily: 'serif' },
     selectionColor: 'var(--color-accent-blue)',
+    publisherStyles: true,
     lineHeight: 1.8,
     letterSpacing: 0,
-    paragraphSpacing: 1,
+    paragraphSpacing: 0.5,
     textAlign: 'left',
     direction: 'ltr',
-    hyphenation: false,
+    hyphenation: true,
     verticalScrolling: false,
     paginated: false,
+    pageTurnAnimation: 'none',
+    pageTurnSound: false,
+    columns: 'one',
     margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
     showHeader: true,
     showFooter: true,
@@ -100,7 +110,10 @@
   };
   let {
     filePath,
+    bookId,
     initialPage = 1,
+    pageBookmarked = false,
+    bookmarkLabel = '',
     onPageChange,
     searchTargetLocator = null,
     onSessionProgress,
@@ -113,12 +126,16 @@
     onTocReady,
     externalTocNavigate = null,
     persistedHighlights = [],
-    preloadedBytes = null,
     t,
   }: Props = $props();
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let textLayer: HTMLDivElement | undefined = $state();
+  let dictionaryMarksTick = $state(0);
+  let dictionaryMarksCounter = 0;
+  const bumpDictionaryMarks = (): void => {
+    dictionaryMarksTick = ++dictionaryMarksCounter;
+  };
   let viewerRoot: HTMLDivElement | undefined = $state();
   let canvasContainer: HTMLDivElement | undefined = $state();
   let currentPage = $state(1);
@@ -128,10 +145,12 @@
   let scale = $state(DEFAULT_PDF_SCALE);
   let navigationError = $state<string | null>(null);
   let isViewerFocused = $state(false);
+  // True from the first render until the reader moves: only then may a late
+  // `initialPage` (the phone's page, fetched while the PDF loads) still apply.
+  let awaitingFirstMove = $state(false);
 
   const docState = createPdfDocumentState({
     getFilePath: () => filePath,
-    getPreloadedBytes: () => preloadedBytes,
   });
   // svelte-ignore state_referenced_locally
   const outlineState = createPdfOutlineState({
@@ -150,6 +169,7 @@
     getTotalPages: () => docState.totalPages,
     getShowToc: () => tocOpen,
     getIsFullscreen: () => isFullscreen,
+    onTextLayerRendered: bumpDictionaryMarks,
   });
   // svelte-ignore state_referenced_locally
   const selectionState = createPdfSelectionState({
@@ -162,6 +182,13 @@
   });
   const zoomState = createPdfZoomThemeState({
     getReaderSettings: () => readerSettings,
+  });
+
+  const viewMemory = createPdfViewMemory({
+    getBookId: () => bookId,
+    getContainer: () => canvasContainer,
+    getPage: () => currentPage,
+    getScale: () => scale,
   });
 
   const isStaleNavigation = (id: number): boolean => renderState.isStaleNavigation(id);
@@ -225,6 +252,7 @@
     await renderState.cancelActiveRenderTask();
     outlineState.clearOutlineCache();
     navigationError = null;
+    awaitingFirstMove = false;
     scale = DEFAULT_PDF_SCALE;
     const result = await docState.loadPdf();
     if (result.error) {
@@ -233,6 +261,8 @@
     }
     if (!result.pdfDoc || docState.isStaleLoad(result.loadRequestId)) return;
     const targetPage = Math.min(Math.max(1, initialPage || 1), result.totalPages);
+    const view = viewMemory.begin(targetPage);
+    if (view.scale !== null) scale = zoomState.clampPdfScale(view.scale);
     const rendered = await renderState.renderPage(targetPage, {
       requestId: navRequestId,
       renderScale: scale,
@@ -244,10 +274,14 @@
     )
       return;
     currentPage = targetPage;
+    awaitingFirstMove = true;
+    requestAnimationFrame(view.restore);
     onPageChange?.(targetPage, result.totalPages);
     lastPercent = readProgressPercent(targetPage, result.totalPages);
     sessionStartAt = new Date().toISOString();
     clearReaderError();
+    if (bookId)
+      schedulePdfTextIndex(result.pdfDoc, bookId, () => docState.isStaleLoad(result.loadRequestId));
   }
 
   export const navigateToPage = async (
@@ -255,6 +289,7 @@
     options?: { flash?: boolean },
   ): Promise<boolean> => {
     if (!docState.pdfDoc || !isPageWithinBounds(targetPage, docState.totalPages)) return false;
+    awaitingFirstMove = false;
     selectionState.hideToolbar();
     navigationError = null;
     const navRequestId = renderState.bumpNavigationId();
@@ -271,6 +306,7 @@
         return false;
       }
       currentPage = targetPage;
+      viewMemory.touch();
       onPageChange?.(currentPage, docState.totalPages);
       emitSessionProgress(currentPage, docState.totalPages);
       if (options?.flash) {
@@ -337,37 +373,14 @@
     const navRequestId = renderState.bumpNavigationId();
     try {
       if (renderState.textLayerInstance) {
-        const viewport = renderState.currentPageObj.getViewport({ scale: nextScale });
-        const outputScale = window.devicePixelRatio || 1;
-        canvas.width = Math.round(viewport.width * outputScale);
-        canvas.height = Math.round(viewport.height * outputScale);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined;
-        const rc = { canvasContext: ctx, viewport, canvas, transform };
-        await renderState.cancelActiveRenderTask();
-        const task = renderState.currentPageObj.render(rc);
-        renderState.activeRenderTask = task;
-        try {
-          await task.promise;
-        } catch (err) {
-          const c =
-            typeof err === 'object' &&
-            err !== null &&
-            'name' in err &&
-            String((err as { name?: string }).name) === 'RenderingCancelledException';
-          if (c) return;
-          throw err;
-        }
-        renderState.activeRenderTask = null;
-        if (renderState.isStaleNavigation(navRequestId)) return;
+        const viewport = await renderState.redrawAtScale(nextScale, navRequestId);
+        if (!viewport || renderState.isStaleNavigation(navRequestId)) return;
         renderState.textLayerInstance.update({ viewport });
         for (const span of textLayer.querySelectorAll('span')) span.style.pointerEvents = 'auto';
+        bumpDictionaryMarks();
         if (!renderState.isStaleNavigation(navRequestId))
           restoreScrollAnchor(anchor, canvasContainer ?? null);
+        viewMemory.touch();
       } else {
         const rendered = await renderState.renderPage(currentPage, {
           requestId: navRequestId,
@@ -375,6 +388,7 @@
         });
         if (rendered && !renderState.isStaleNavigation(navRequestId))
           restoreScrollAnchor(anchor, canvasContainer ?? null);
+        viewMemory.touch();
       }
     } catch (err) {
       logger.error(
@@ -412,10 +426,7 @@
   }
 
   onMount(() => {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-      'pdfjs-dist/build/pdf.worker.min.mjs',
-      import.meta.url,
-    ).toString();
+    configurePdfWorker();
     const handleSelectionChange = (): void => {
       const sel = window.getSelection();
       if (!sel || !sel.toString().trim()) selectionState.clearSelectionUi();
@@ -426,6 +437,10 @@
       renderState.cleanup();
       document.removeEventListener('selectionchange', handleSelectionChange);
     };
+  });
+  $effect(() => {
+    const wanted = Math.max(1, initialPage || 1);
+    if (awaitingFirstMove && wanted !== currentPage) void navigateToPage(wanted);
   });
   $effect(() => {
     if (filePath && filePath !== docState.lastLoadedFilePath) {
@@ -508,6 +523,7 @@
     <div
       class="reader-scroll-surface flex-1 min-h-0 overflow-auto bg-(--pdf-reader-root-bg,var(--color-background))"
       bind:this={canvasContainer}
+      onscroll={viewMemory.touch}
       style="padding: 0; --reader-scrollbar-thumb: color-mix(in srgb, {readerThemePalette.textColor} 35%, transparent);"
     >
       <div class="flex min-h-full items-center justify-center">
@@ -516,7 +532,13 @@
           class:search-hit={flashSearchResult}
           style="isolation: isolate;"
         >
+          <!-- The ribbon hangs from this page's top edge and stays in view while
+            a tall page is scrolled. -->
+          <div class="pointer-events-none sticky top-0 z-30 h-0">
+            <PageBookmarkRibbon visible={pageBookmarked} label={bookmarkLabel} />
+          </div>
           <canvas bind:this={canvas} style="filter: {visualFilterStyle};"></canvas>
+          <PdfDictionaryMarks {textLayer} renderTick={dictionaryMarksTick} />
           <PdfSelectionOverlay
             {persistedHighlights}
             {currentPage}

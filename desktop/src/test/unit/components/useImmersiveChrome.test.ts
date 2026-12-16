@@ -16,10 +16,14 @@ vi.mock('$lib/features/reader/viewer-epub/keyboardNav', () => ({
 }));
 
 import {
+  BAR_HIDE_MS,
   BOTTOM_BAND,
   createImmersiveChrome,
+  CURSOR_HIDE_MS,
+  ENTER_PEEK_MS,
   TOP_BAND,
 } from '$lib/features/reader/chrome/useImmersiveChrome.svelte';
+import { FULLSCREEN_SETTLE_MS, toggleAppFullscreen } from '$lib/shared/shortcuts/fullscreen';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 
 describe('useImmersiveChrome', () => {
@@ -48,25 +52,54 @@ describe('useImmersiveChrome', () => {
     vi.restoreAllMocks();
   });
 
-  it('idle 2500 hides header when isFullscreen && !hoverTop && !panelOpen', () => {
-    let panelOpen = false;
-    const chrome = createImmersiveChrome({ getPanelOpen: () => panelOpen });
-    expect(chrome.headerVisible).toBe(true);
+  it('hides bars after 700ms when moving into center reading area even while mouse keeps moving', () => {
+    const chrome = createImmersiveChrome({ getPanelOpen: () => false });
+    expect(chrome.topBarVisible).toBe(true);
+    expect(chrome.bottomBarVisible).toBe(true);
     chrome.toggleFullscreen();
     expect(chrome.isFullscreen).toBe(true);
     expect((readerState as unknown as { isFullscreen: boolean }).isFullscreen).toBe(true);
-    // mouseY default 0 => hoverTop true (y<72) => idle timer should keep header visible
-    // move mouse to y=200 via rAF to make hoverTop false
+    // Move mouse to center (y=200) via rAF -> arms 700ms leave hide timer.
     chrome.handleWorkspaceMouseMove({ clientX: 500, clientY: 200 } as MouseEvent);
-    // rAF pending
     expect(chrome._pendingFrame).not.toBeNull();
     vi.advanceTimersByTime(16);
     expect(chrome._pendingFrame).toBeNull();
-    // now hoverTop false, panelOpen false, isFullscreen true => idle timer armed
-    expect(chrome._idleTimer).not.toBeNull();
-    expect(chrome.headerVisible).toBe(true);
-    vi.advanceTimersByTime(2500);
-    expect(chrome.headerVisible).toBe(false);
+    expect(chrome._barHideTimer).not.toBeNull();
+    expect(chrome.topBarVisible).toBe(true);
+    expect(chrome.bottomBarVisible).toBe(true);
+
+    // Keep moving mouse inside the center reading area at 400ms: MUST NOT reset barHideTimer!
+    vi.advanceTimersByTime(400);
+    chrome.handleWorkspaceMouseMove({ clientX: 520, clientY: 240 } as MouseEvent);
+    vi.advanceTimersByTime(16);
+    expect(chrome.topBarVisible).toBe(true);
+
+    // Remaining ~300ms elapses -> bars hide at 700ms from leaving band, cursor still visible.
+    vi.advanceTimersByTime(BAR_HIDE_MS - 400);
+    expect(chrome.topBarVisible).toBe(false);
+    expect(chrome.bottomBarVisible).toBe(false);
+    expect(chrome.chromeVisible).toBe(false);
+    expect(chrome.cursorHidden).toBe(false);
+
+    // Cursor hides CURSOR_HIDE_MS after the last mouse movement.
+    vi.advanceTimersByTime(CURSOR_HIDE_MS);
+    expect(chrome.cursorHidden).toBe(true);
+    chrome.cleanup();
+  });
+
+  it('peeks both bars for 1200ms on entering fullscreen then hides them smoothly', () => {
+    const chrome = createImmersiveChrome({ getPanelOpen: () => false });
+    chrome.toggleFullscreen();
+    expect(chrome.topBarVisible).toBe(true);
+    expect(chrome.bottomBarVisible).toBe(true);
+    expect(chrome.edgeNavVisible).toBe(true);
+    vi.advanceTimersByTime(ENTER_PEEK_MS - 100);
+    expect(chrome.topBarVisible).toBe(true);
+    expect(chrome.bottomBarVisible).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(chrome.topBarVisible).toBe(false);
+    expect(chrome.bottomBarVisible).toBe(false);
+    expect(chrome.edgeNavVisible).toBe(false);
     chrome.cleanup();
   });
 
@@ -190,16 +223,20 @@ describe('useImmersiveChrome', () => {
     chrome.cleanup();
   });
 
-  it('top-strip coords rescue a hidden header (U2)', () => {
+  it('top-strip coords rescue only topBarVisible (U2)', () => {
     const chrome = createImmersiveChrome({ getPanelOpen: () => false });
     chrome.toggleFullscreen();
     chrome.handleForwardedMouse(500, 200);
     vi.advanceTimersByTime(16);
-    vi.advanceTimersByTime(2500);
-    expect(chrome.headerVisible).toBe(false);
+    vi.advanceTimersByTime(BAR_HIDE_MS);
+    expect(chrome.topBarVisible).toBe(false);
+    expect(chrome.bottomBarVisible).toBe(false);
     chrome.handleForwardedMouse(500, 4);
     vi.advanceTimersByTime(16);
+    expect(chrome.topBarVisible).toBe(true);
     expect(chrome.headerVisible).toBe(true);
+    expect(chrome.bottomBarVisible).toBe(false);
+    expect(chrome.chromeVisible).toBe(true);
     chrome.cleanup();
   });
 
@@ -209,12 +246,60 @@ describe('useImmersiveChrome', () => {
     chrome.toggleFullscreen();
     chrome.handleForwardedMouse(500, 200);
     vi.advanceTimersByTime(16);
-    vi.advanceTimersByTime(2500);
+    vi.advanceTimersByTime(BAR_HIDE_MS);
     expect(chrome.headerVisible).toBe(false);
+    expect(chrome.cursorHidden).toBe(false);
+    vi.advanceTimersByTime(CURSOR_HIDE_MS - BAR_HIDE_MS);
     expect(chrome.cursorHidden).toBe(true);
     chrome.handleForwardedMouse(501, 200);
     vi.advanceTimersByTime(16);
     expect(chrome.cursorHidden).toBe(false);
+    chrome.cleanup();
+  });
+
+  it('takes the window fullscreen on the way in and gives it back on the way out', async () => {
+    const setFullscreen = vi.fn().mockResolvedValue(undefined);
+    const chrome = createImmersiveChrome({
+      getPanelOpen: () => false,
+      appWindow: { isFullscreen: vi.fn().mockResolvedValue(false), setFullscreen },
+    });
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setFullscreen).toHaveBeenLastCalledWith(true);
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setFullscreen).toHaveBeenLastCalledWith(false);
+    chrome.cleanup();
+  });
+
+  it('leaves a window that was already fullscreen (F11) as it found it', async () => {
+    const setFullscreen = vi.fn().mockResolvedValue(undefined);
+    const chrome = createImmersiveChrome({
+      getPanelOpen: () => false,
+      appWindow: { isFullscreen: vi.fn().mockResolvedValue(true), setFullscreen },
+    });
+    chrome.toggleFullscreen();
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setFullscreen).not.toHaveBeenCalled();
+    chrome.cleanup();
+  });
+
+  it('exitFullscreen releases everything, and is a no-op when windowed', async () => {
+    const setFullscreen = vi.fn().mockResolvedValue(undefined);
+    const chrome = createImmersiveChrome({
+      getPanelOpen: () => false,
+      appWindow: { isFullscreen: vi.fn().mockResolvedValue(false), setFullscreen },
+    });
+    chrome.exitFullscreen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setFullscreen).not.toHaveBeenCalled();
+    chrome.toggleFullscreen();
+    chrome.exitFullscreen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chrome.isFullscreen).toBe(false);
+    expect((readerState as unknown as { isFullscreen: boolean }).isFullscreen).toBe(false);
+    expect(setFullscreen).toHaveBeenLastCalledWith(false);
     chrome.cleanup();
   });
 
@@ -257,16 +342,21 @@ describe('useImmersiveChrome', () => {
     chrome.cleanup();
   });
 
-  it('bottom-band coords rescue a hidden chrome (twin of the top-strip test)', () => {
+  it('bottom-band coords rescue only bottomBarVisible (twin of the top-strip test)', () => {
     const chrome = createImmersiveChrome({ getPanelOpen: () => false });
     chrome.toggleFullscreen();
     chrome.handleForwardedMouse(500, 200);
     vi.advanceTimersByTime(16);
-    vi.advanceTimersByTime(2500);
+    vi.advanceTimersByTime(BAR_HIDE_MS);
     expect(chrome.chromeVisible).toBe(false);
+    expect(chrome.topBarVisible).toBe(false);
+    expect(chrome.bottomBarVisible).toBe(false);
     // Enter the bottom 72px band.
     chrome.handleForwardedMouse(500, window.innerHeight - BOTTOM_BAND + 1);
     vi.advanceTimersByTime(16);
+    expect(chrome.bottomBarVisible).toBe(true);
+    expect(chrome.topBarVisible).toBe(false);
+    expect(chrome.headerVisible).toBe(false);
     expect(chrome.chromeVisible).toBe(true);
     chrome.cleanup();
   });
@@ -288,55 +378,59 @@ describe('useImmersiveChrome', () => {
     chrome.cleanup();
   });
 
-  it('header and footer visibility stay equal at every step', () => {
+  it('splits topBarVisible and bottomBarVisible independently while keeping panels showing both', () => {
     let panelOpen = false;
     const chrome = createImmersiveChrome({ getPanelOpen: () => panelOpen });
     chrome.toggleFullscreen();
     // On fullscreen entry both bars enter visible.
-    expect(chrome.chromeVisible).toBe(chrome.headerVisible);
+    expect(chrome.topBarVisible).toBe(true);
+    expect(chrome.bottomBarVisible).toBe(true);
     expect(chrome.chromeVisible).toBe(true);
-    // After idle both hide.
+    // After moving to center and waiting 700ms both hide.
     chrome.handleForwardedMouse(500, 200);
     vi.advanceTimersByTime(16);
-    vi.advanceTimersByTime(2500);
-    expect(chrome.chromeVisible).toBe(chrome.headerVisible);
+    vi.advanceTimersByTime(BAR_HIDE_MS);
+    expect(chrome.topBarVisible).toBe(false);
+    expect(chrome.bottomBarVisible).toBe(false);
     expect(chrome.chromeVisible).toBe(false);
-    // Top-band entry rescues both.
+    // Top-band entry rescues ONLY topBarVisible.
     chrome.handleForwardedMouse(500, 4);
     vi.advanceTimersByTime(16);
-    expect(chrome.chromeVisible).toBe(chrome.headerVisible);
+    expect(chrome.topBarVisible).toBe(true);
+    expect(chrome.headerVisible).toBe(true);
+    expect(chrome.bottomBarVisible).toBe(false);
     expect(chrome.chromeVisible).toBe(true);
-    // Idle again, then bottom-band entry rescues both.
+    // Leave top band -> hides in 700ms, then bottom-band entry rescues ONLY bottomBarVisible.
     chrome.handleForwardedMouse(500, 200);
     vi.advanceTimersByTime(16);
-    vi.advanceTimersByTime(2500);
-    expect(chrome.chromeVisible).toBe(chrome.headerVisible);
-    expect(chrome.chromeVisible).toBe(false);
+    vi.advanceTimersByTime(BAR_HIDE_MS);
+    expect(chrome.topBarVisible).toBe(false);
+    expect(chrome.bottomBarVisible).toBe(false);
     chrome.handleForwardedMouse(500, window.innerHeight - 4);
     vi.advanceTimersByTime(16);
-    expect(chrome.chromeVisible).toBe(chrome.headerVisible);
+    expect(chrome.bottomBarVisible).toBe(true);
+    expect(chrome.topBarVisible).toBe(false);
+    expect(chrome.headerVisible).toBe(false);
     expect(chrome.chromeVisible).toBe(true);
-    // Panel open forces both visible and keeps them equal.
+    // Panel open forces both visible.
     chrome.handleForwardedMouse(500, 200);
     vi.advanceTimersByTime(16);
-    vi.advanceTimersByTime(2500);
-    expect(chrome.chromeVisible).toBe(chrome.headerVisible);
+    vi.advanceTimersByTime(BAR_HIDE_MS);
     panelOpen = true;
     chrome.resetIdleTimer();
-    expect(chrome.chromeVisible).toBe(chrome.headerVisible);
+    expect(chrome.topBarVisible).toBe(true);
+    expect(chrome.bottomBarVisible).toBe(true);
     expect(chrome.chromeVisible).toBe(true);
     chrome.cleanup();
   });
 
-  it('headerVisible alias is not writable and footerVisible does not exist (ADR-002)', () => {
+  it('visibility getters are read-only and headerVisible aliases topBarVisible', () => {
     const chrome = createImmersiveChrome({ getPanelOpen: () => false });
-    // The alias must read the shared value and expose no setter: having no
-    // setter is the type-level guarantee that the header and footer cannot be
-    // written to diverge.
+    expect(Object.getOwnPropertyDescriptor(chrome, 'topBarVisible')?.set).toBeUndefined();
+    expect(Object.getOwnPropertyDescriptor(chrome, 'bottomBarVisible')?.set).toBeUndefined();
     expect(Object.getOwnPropertyDescriptor(chrome, 'headerVisible')?.set).toBeUndefined();
     expect(Object.getOwnPropertyDescriptor(chrome, 'chromeVisible')?.set).toBeUndefined();
-    expect('footerVisible' in chrome).toBe(false);
-    expect(chrome.headerVisible).toBe(chrome.chromeVisible);
+    expect(chrome.headerVisible).toBe(chrome.topBarVisible);
     chrome.cleanup();
   });
 
@@ -348,6 +442,120 @@ describe('useImmersiveChrome', () => {
     vi.advanceTimersByTime(2500);
     expect(chrome.chromeVisible).toBe(true);
     expect(chrome.headerVisible).toBe(true);
+    chrome.cleanup();
+  });
+
+  it('unmaximizes before setFullscreen(true) and restores maximize after setFullscreen(false) when window was maximized', async () => {
+    const calls: string[] = [];
+    const isMaximized = vi.fn().mockResolvedValue(true);
+    const unmaximize = vi.fn().mockImplementation(async () => {
+      calls.push('unmaximize');
+    });
+    const maximize = vi.fn().mockImplementation(async () => {
+      calls.push('maximize');
+    });
+    const setFullscreen = vi.fn().mockImplementation(async (v: boolean) => {
+      calls.push(`setFullscreen(${v})`);
+    });
+
+    const chrome = createImmersiveChrome({
+      getPanelOpen: () => false,
+      appWindow: {
+        isFullscreen: vi.fn().mockResolvedValue(false),
+        setFullscreen,
+        isMaximized,
+        unmaximize,
+        maximize,
+      },
+    });
+
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(FULLSCREEN_SETTLE_MS + 10);
+    expect(calls).toEqual(['unmaximize', 'setFullscreen(true)']);
+
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(FULLSCREEN_SETTLE_MS + 10);
+    expect(calls).toEqual([
+      'unmaximize',
+      'setFullscreen(true)',
+      'setFullscreen(false)',
+      'maximize',
+    ]);
+    chrome.cleanup();
+  });
+
+  it('does not call unmaximize or maximize when window is not maximized', async () => {
+    const isMaximized = vi.fn().mockResolvedValue(false);
+    const unmaximize = vi.fn().mockResolvedValue(undefined);
+    const maximize = vi.fn().mockResolvedValue(undefined);
+    const setFullscreen = vi.fn().mockResolvedValue(undefined);
+
+    const chrome = createImmersiveChrome({
+      getPanelOpen: () => false,
+      appWindow: {
+        isFullscreen: vi.fn().mockResolvedValue(false),
+        setFullscreen,
+        isMaximized,
+        unmaximize,
+        maximize,
+      },
+    });
+
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setFullscreen).toHaveBeenLastCalledWith(true);
+    expect(unmaximize).not.toHaveBeenCalled();
+
+    chrome.toggleFullscreen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(setFullscreen).toHaveBeenLastCalledWith(false);
+    expect(maximize).not.toHaveBeenCalled();
+    chrome.cleanup();
+  });
+
+  it('toggleWindowFullscreen and toggleAppFullscreen unmaximize before entering and restore maximize on exit', async () => {
+    const calls: string[] = [];
+    let fs = false;
+    const mockWin = {
+      isFullscreen: vi.fn().mockImplementation(async () => fs),
+      setFullscreen: vi.fn().mockImplementation(async (v: boolean) => {
+        fs = v;
+        calls.push(`setFullscreen(${v})`);
+      }),
+      isMaximized: vi.fn().mockResolvedValue(true),
+      unmaximize: vi.fn().mockImplementation(async () => {
+        calls.push('unmaximize');
+      }),
+      maximize: vi.fn().mockImplementation(async () => {
+        calls.push('maximize');
+      }),
+    };
+
+    const settle = vi.fn().mockResolvedValue(undefined);
+    const chrome = createImmersiveChrome({
+      getPanelOpen: () => false,
+      appWindow: mockWin,
+      settleWindow: settle,
+    });
+
+    await chrome.toggleWindowFullscreen();
+    await chrome.toggleWindowFullscreen();
+    expect(calls).toEqual([
+      'unmaximize',
+      'setFullscreen(true)',
+      'setFullscreen(false)',
+      'maximize',
+    ]);
+
+    calls.length = 0;
+    await toggleAppFullscreen(mockWin, settle);
+    await toggleAppFullscreen(mockWin, settle);
+    expect(calls).toEqual([
+      'unmaximize',
+      'setFullscreen(true)',
+      'setFullscreen(false)',
+      'maximize',
+    ]);
     chrome.cleanup();
   });
 });

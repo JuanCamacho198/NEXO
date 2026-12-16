@@ -1,15 +1,17 @@
 package com.nexo.presentation.viewmodel
 
-import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.nexo.R
 import com.nexo.data.storage.CoverStorage
+import com.nexo.domain.event.UiEvent
+import com.nexo.domain.metadata.parseChipList
+import com.nexo.domain.metadata.sanitizeChipList
+import com.nexo.domain.metadata.sanitizeChipValue
 import com.nexo.domain.model.Book
 import com.nexo.domain.repository.LibraryRepository
-import com.nexo.presentation.UiEvent
+import com.nexo.domain.session.ActiveUserProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -28,35 +31,10 @@ internal const val MAX_GENRES = 5
 internal const val MAX_TAGS = 10
 
 /**
- * Parses a comma-separated metadata field (genre/tags stored as TEXT, design D2)
- * into its individual values, trimmed and with blanks dropped.
- */
-internal fun parseChipList(value: String?): List<String> =
-    value
-        ?.split(',')
-        ?.map { it.trim() }
-        ?.filter { it.isNotEmpty() }
-        ?: emptyList()
-
-/**
- * Sanitizes a single user-entered chip value: strips embedded commas, trims,
- * and rejects values that become empty (REQ-data-model-8).
- */
-internal fun sanitizeChipValue(value: String): String? = value.replace(",", "").trim().takeIf { it.isNotEmpty() }
-
-/**
  * Sanitizes a whole chip list: strips commas, trims, dedupes case-insensitively,
  * and caps at [max] (REQ-data-model-8 — "input con coma se normaliza; duplicados
  * se colapsan"; UI limits 5 genres / 10 tags).
  */
-internal fun sanitizeChipList(
-    values: List<String>,
-    max: Int,
-): List<String> =
-    values
-        .mapNotNull { sanitizeChipValue(it) }
-        .distinctBy { it.lowercase() }
-        .take(max)
 
 /**
  * Form state for the full-screen edit-metadata editor (design A9ymv).
@@ -79,7 +57,27 @@ data class EditBookMetadataUiState(
     val coverBytes: ByteArray? = null,
     val isSaving: Boolean = false,
     val isRefreshing: Boolean = false,
-)
+) {
+    /**
+     * Whether the form differs from the stored book. Compared against the same
+     * normalisation the form was seeded with (chip lists sanitised, nulls as
+     * empty strings), so merely opening the screen never reads as an edit.
+     * Drives the Save button and the discard-changes prompt on back.
+     */
+    val hasChanges: Boolean
+        get() {
+            val stored = book ?: return false
+            return coverBytes != null ||
+                title != stored.title ||
+                author != stored.author.orEmpty() ||
+                description != stored.description.orEmpty() ||
+                publisher != stored.publisher.orEmpty() ||
+                language != stored.language ||
+                publishedDate != stored.publishedDate ||
+                genres != sanitizeChipList(parseChipList(stored.genre), MAX_GENRES) ||
+                tags != sanitizeChipList(parseChipList(stored.tags), MAX_TAGS)
+        }
+}
 
 /**
  * Loads a book by id, exposes an editable form derived from it, sanitizes
@@ -94,8 +92,12 @@ data class EditBookMetadataUiState(
 class EditBookMetadataViewModel(
     private val bookId: String,
     private val libraryRepository: LibraryRepository,
+    private val activeUser: ActiveUserProvider,
     private val coverStorage: CoverStorage,
-    private val appContext: Context,
+    private val savedMessage: String,
+    private val saveFailedMessage: String,
+    private val refreshNoneMessage: String = "",
+    private val refreshFailedMessage: String = "",
     private val onSaved: () -> Unit = {},
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
 ) : ViewModel() {
@@ -112,31 +114,34 @@ class EditBookMetadataViewModel(
 
     init {
         viewModelScope.launch {
-            libraryRepository.observeBookById(bookId).collect { book ->
-                if (book == null) {
-                    _uiState.update { it.copy(isLoading = false) }
-                    return@collect
-                }
-                if (!seeded) {
-                    seeded = true
-                    _uiState.update {
-                        it.copy(
-                            book = book,
-                            isLoading = false,
-                            title = book.title,
-                            author = book.author.orEmpty(),
-                            description = book.description.orEmpty(),
-                            genres = sanitizeChipList(parseChipList(book.genre), MAX_GENRES),
-                            tags = sanitizeChipList(parseChipList(book.tags), MAX_TAGS),
-                            language = book.language,
-                            publisher = book.publisher.orEmpty(),
-                            publishedDate = book.publishedDate,
-                        )
+            activeUser.userId
+                .flatMapLatest { userId ->
+                    libraryRepository.observeBookById(bookId, userId.orEmpty())
+                }.collect { book ->
+                    if (book == null) {
+                        _uiState.update { it.copy(isLoading = false) }
+                        return@collect
                     }
-                } else {
-                    _uiState.update { it.copy(book = book, isLoading = false) }
+                    if (!seeded) {
+                        seeded = true
+                        _uiState.update {
+                            it.copy(
+                                book = book,
+                                isLoading = false,
+                                title = book.title,
+                                author = book.author.orEmpty(),
+                                description = book.description.orEmpty(),
+                                genres = sanitizeChipList(parseChipList(book.genre), MAX_GENRES),
+                                tags = sanitizeChipList(parseChipList(book.tags), MAX_TAGS),
+                                language = book.language,
+                                publisher = book.publisher.orEmpty(),
+                                publishedDate = book.publishedDate,
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(book = book, isLoading = false) }
+                    }
                 }
-            }
         }
     }
 
@@ -203,6 +208,7 @@ class EditBookMetadataViewModel(
             val result =
                 libraryRepository.updateBookMetadata(
                     bookId = book.id,
+                    userId = activeUser.requireUserId(),
                     title = current.title.trim().ifBlank { book.title },
                     author = current.author.trim().ifBlank { null },
                     description = current.description.trim().ifBlank { null },
@@ -219,14 +225,14 @@ class EditBookMetadataViewModel(
             result.fold(
                 onSuccess = {
                     _uiEvent.tryEmit(
-                        UiEvent.ShowSnackbar(appContext.getString(R.string.library_snackbar_metadata_saved)),
+                        UiEvent.ShowSnackbar(savedMessage),
                     )
                     onSaved()
                 },
                 onFailure = { error ->
                     _uiEvent.tryEmit(
                         UiEvent.ShowSnackbar(
-                            error.message ?: appContext.getString(R.string.edit_metadata_save_failed),
+                            error.message ?: saveFailedMessage,
                         ),
                     )
                 },
@@ -250,25 +256,26 @@ class EditBookMetadataViewModel(
         _uiState.update { it.copy(isRefreshing = true) }
 
         viewModelScope.launch(mainDispatcher) {
-            val result = libraryRepository.refreshLibraryMetadata(book.id)
+            val userId = activeUser.requireUserId()
+            val result = libraryRepository.refreshLibraryMetadata(book.id, userId)
             _uiState.update { it.copy(isRefreshing = false) }
 
             result.fold(
                 onSuccess = { changed ->
                     if (changed) {
-                        libraryRepository.getBookById(book.id)?.let(::fillBlankFields)
+                        libraryRepository.getBookById(book.id, userId)?.let(::fillBlankFields)
                         _uiEvent.tryEmit(
-                            UiEvent.ShowSnackbar(appContext.getString(R.string.library_snackbar_metadata_saved)),
+                            UiEvent.ShowSnackbar(savedMessage),
                         )
                     } else {
                         _uiEvent.tryEmit(
-                            UiEvent.ShowSnackbar(appContext.getString(R.string.edit_metadata_refresh_none)),
+                            UiEvent.ShowSnackbar(refreshNoneMessage),
                         )
                     }
                 },
                 onFailure = {
                     _uiEvent.tryEmit(
-                        UiEvent.ShowSnackbar(appContext.getString(R.string.edit_metadata_refresh_failed)),
+                        UiEvent.ShowSnackbar(refreshFailedMessage),
                     )
                 },
             )
@@ -291,8 +298,12 @@ class EditBookMetadataViewModel(
     class Factory(
         private val bookId: String,
         private val libraryRepository: LibraryRepository,
+        private val activeUser: ActiveUserProvider,
         private val coverStorage: CoverStorage,
-        private val appContext: Context,
+        private val savedMessage: String,
+        private val saveFailedMessage: String,
+        private val refreshNoneMessage: String = "",
+        private val refreshFailedMessage: String = "",
         private val onSaved: () -> Unit = {},
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -300,8 +311,12 @@ class EditBookMetadataViewModel(
             EditBookMetadataViewModel(
                 bookId = bookId,
                 libraryRepository = libraryRepository,
+                activeUser = activeUser,
                 coverStorage = coverStorage,
-                appContext = appContext,
+                savedMessage = savedMessage,
+                saveFailedMessage = saveFailedMessage,
+                refreshNoneMessage = refreshNoneMessage,
+                refreshFailedMessage = refreshFailedMessage,
                 onSaved = onSaved,
             ) as T
     }

@@ -17,6 +17,9 @@ import {
 } from './libraryCoverStrategy';
 import { handleRemoveBookFromDrive as removeFlow } from './libraryRemoveFlow';
 import type { BookDto, CollectionDto, LibraryBookDto, ReaderBook } from '$lib/shared/types';
+import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
+import { enqueueBookMetadataPush } from '$lib/shared/sync/bookMetadataPush';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 type MaybeCommandError = Error & {
   commandError?: { code: string; message: string; recoverable: boolean };
 };
@@ -30,6 +33,7 @@ class LibraryDomainState {
   shelfQueryState = $state(createShelfQueryState(''));
   collections = $state<CollectionDto[]>([]);
   isLoadingLibrary = $state(false);
+  hasLoadedLibrary = $state(false);
   readerError = $state<string | null>(null);
   editingBook = $state<ReaderBook | null>(null);
   pendingRemoveBook = $state<ReaderBook | null>(null);
@@ -70,12 +74,12 @@ class LibraryDomainState {
     return typeof book.coverPath === 'string' && book.coverPath.trim().length > 0;
   }
   shouldGeneratePdfCover(book: ReaderBook): boolean {
-    if (book.format.toLowerCase() !== 'pdf') return false;
+    if (parseBookFormat(book.format) !== 'pdf') return false;
     if (this.hasResolvedCoverPath(book)) return false;
     return book.filePath.trim().length > 0;
   }
   shouldGenerateEpubCover(book: ReaderBook): boolean {
-    if (book.format.toLowerCase() !== 'epub') return false;
+    if (parseBookFormat(book.format) !== 'epub') return false;
     if (this.hasResolvedCoverPath(book)) return false;
     if (book.coverUserDeleted) return false;
     return book.filePath.trim().length > 0;
@@ -109,7 +113,12 @@ class LibraryDomainState {
       );
       this.books = libraryRows.map((entry: LibraryBookDto) => ({
         ...entry,
-        filePath: filePathById.get(entry.id) ?? '',
+        // Both queries read the same `books` row with the same visibility
+        // predicate, so the catalog map is normally authoritative. Fall back
+        // to the library row's own path before concluding "no file": an empty
+        // value means a sync stub, and callers hide stubs. Fabricating '' here
+        // would hide a book that is actually readable.
+        filePath: filePathById.get(entry.id) ?? entry.filePath ?? '',
         collectionIds: entry.collectionIds ?? [],
       }));
       this._booksJustChanged = true;
@@ -132,6 +141,7 @@ class LibraryDomainState {
           typed.commandError?.message ?? (error instanceof Error ? error.message : 'Unknown error');
     } finally {
       this.isLoadingLibrary = false;
+      this.hasLoadedLibrary = true;
     }
   }
   _booksJustChanged = false;
@@ -178,10 +188,10 @@ class LibraryDomainState {
   }
   async handleStatusChange(
     book: ReaderBook,
-    status: 'to_read' | 'reading' | 'completed',
+    status: 'to_read' | 'reading' | 'completed' | null,
   ): Promise<void> {
     try {
-      await this.libraryPort.setReadingStatus(book.id, status);
+      await bookUserState.setStatus(book.id, status);
       await this.loadLibrary();
     } catch (e) {
       this.readerError = this.messageFrom(e);
@@ -190,41 +200,70 @@ class LibraryDomainState {
   handleEditBook(book: ReaderBook): void {
     this.editingBook = book;
   }
-  async handleDeleteCover(book: ReaderBook): Promise<void> {
+  async handleDeleteCover(book: Pick<LibraryBookDto, 'id'>): Promise<void> {
     await this.libraryPort.deleteBookCover(book.id);
     const f = this.books.find((b) => b.id === book.id);
-    if (f) f.coverPath = null;
+    // coverUserDeleted mirrors the backend flag: the EPUB pass must not restore the cover.
+    if (f) Object.assign(f, { coverPath: null, coverUserDeleted: true });
   }
+  // previewPath is the picked file: the stored copy can keep its old path and not repaint.
+  async handleReplaceCover(
+    bookId: string,
+    cover: { data: number[]; mimeType: string; previewPath: string },
+  ): Promise<void> {
+    await this.libraryPort.upsertBookCover({ bookId, data: cover.data, mimeType: cover.mimeType });
+    const f = this.books.find((b) => b.id === bookId);
+    if (f) Object.assign(f, { coverPath: cover.previewPath, coverUserDeleted: false });
+  }
+  /** @throws the save failure, so the editing surface can show it inline. */
   async handleSaveEditedBook(updatedBook: LibraryBookDto): Promise<void> {
-    try {
-      const rb = this.books.find((b) => b.id === updatedBook.id);
-      if (!rb) return;
-      const normalizedGenre =
-        typeof updatedBook.genre === 'string' && updatedBook.genre.trim().length > 0
-          ? updatedBook.genre.trim()
-          : null;
-      await this.libraryPort.upsertBook({
-        id: updatedBook.id,
-        title: updatedBook.title,
-        author: updatedBook.author || '',
-        filePath: rb.filePath,
-        format: rb.format,
-        syncStatus: 'local' as const,
-        currentPage: rb.currentPage,
-        totalPages: rb.totalPages,
-        createdAt: rb.createdAt,
-        updatedAt: rb.updatedAt,
-        genre: normalizedGenre,
-      });
-      this.books = this.books.map((b) =>
-        b.id === updatedBook.id
-          ? { ...b, title: updatedBook.title, author: updatedBook.author, genre: normalizedGenre }
-          : b,
-      );
-      this.editingBook = null;
-    } catch (e) {
-      this.readerError = this.messageFrom(e);
-    }
+    const rb = this.books.find((b) => b.id === updatedBook.id);
+    if (!rb) return;
+    const normalizedGenre =
+      typeof updatedBook.genre === 'string' && updatedBook.genre.trim().length > 0
+        ? updatedBook.genre.trim()
+        : null;
+    // upsertBook NULLs every column it is not sent: unedited fields keep the stored value.
+    const pick = <K extends 'language' | 'publicationDate'>(k: K): string | null =>
+      (k in updatedBook ? updatedBook[k] : rb[k]) ?? null;
+    const language = pick('language');
+    const publicationDate = pick('publicationDate');
+    await this.libraryPort.upsertBook({
+      id: updatedBook.id,
+      title: updatedBook.title,
+      author: updatedBook.author || '',
+      filePath: rb.filePath,
+      format: rb.format,
+      syncStatus: 'local' as const,
+      currentPage: rb.currentPage,
+      totalPages: rb.totalPages,
+      createdAt: rb.createdAt,
+      updatedAt: rb.updatedAt,
+      genre: normalizedGenre,
+      language,
+      publicationDate,
+    });
+    const descriptive = {
+      description: (updatedBook.description ?? rb.description ?? '').trim() || null,
+      publisher: (updatedBook.publisher ?? rb.publisher ?? '').trim() || null,
+      tags: updatedBook.tags ?? rb.tags ?? [],
+    };
+    await this.libraryPort.updateBookDescriptiveMetadata(updatedBook.id, descriptive);
+    await enqueueBookMetadataPush(updatedBook.id, descriptive).catch(() => {});
+    this.books = this.books.map((b) =>
+      b.id === updatedBook.id
+        ? {
+            ...b,
+            title: updatedBook.title,
+            author: updatedBook.author,
+            genre: normalizedGenre,
+            language: language ?? undefined,
+            publicationDate: publicationDate ?? undefined,
+            ...descriptive,
+          }
+        : b,
+    );
+    this.editingBook = null;
   }
   setShelfTab(tab: (typeof this.SHELF_TAB_OPTIONS)[number]['key']): void {
     this.shelfQueryState = updateShelfQueryState(this.shelfQueryState, { tab });
@@ -245,9 +284,22 @@ class LibraryDomainState {
   promoteBookForReading(bookId: string): void {
     this.books = promoteBookForReading(this.books, bookId);
   }
-  updateBookPage(bookId: string, page: number, total: number): void {
+  // The page change also stamps the book row in the database (`updated_at`),
+  // which is what Home reads as a PDF's last-read time.
+  updateBookPage(bookId: string, page: number, total: number, atIso?: string): void {
+    const updatedAt = atIso ?? new Date().toISOString();
     this.books = this.books.map((b) =>
-      b.id === bookId ? { ...b, currentPage: page, totalPages: total } : b,
+      b.id === bookId ? { ...b, currentPage: page, totalPages: total, updatedAt } : b,
+    );
+  }
+  /**
+   * Mirror a saved EPUB position into the loaded list, so Home shows the new
+   * progress and "last read" on return instead of the boot-time snapshot (the
+   * list is otherwise only reloaded on launch, sign-in and imports).
+   */
+  recordProgress(bookId: string, percentage: number, atIso: string): void {
+    this.books = this.books.map((b) =>
+      b.id === bookId ? { ...b, progressPercentage: percentage, progressUpdatedAt: atIso } : b,
     );
   }
   recordReaderOpenMetric(format: string): void {

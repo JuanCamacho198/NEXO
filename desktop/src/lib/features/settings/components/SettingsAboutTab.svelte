@@ -1,28 +1,20 @@
 <script lang="ts">
+  import { headingMarker } from '$lib/shared/ui/emberStyles';
   import { onMount } from 'svelte';
-  import Info from 'lucide-svelte/icons/info';
   import Star from 'lucide-svelte/icons/star';
   import { openUrl } from '@tauri-apps/plugin-opener';
+  import { invoke } from '@tauri-apps/api/core';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
   import type { MessageKey } from '$lib/shared/i18n';
   import type { UiLocale } from '$lib/shared/types';
   import {
-    checkForUpdates,
-    defaultPluginUpdatePorts,
     defaultUpdateCheckDeps,
     getInstalledAppVersion,
-    performPluginUpdateNow,
     resolveUpdateFeedUrl,
-    type PluginUpdatePorts,
     type UpdateCheckDeps,
-    type UpdateCheckState,
-    type UpdateErrorKind,
   } from '$lib/features/settings/update/updateChecker';
-  import {
-    defaultSuppressionStorage,
-    recordRemindLater,
-  } from '$lib/features/settings/update/updateSuppression';
+  import UpdatesSection from '$lib/features/settings/update/UpdatesSection.svelte';
   import {
     READING_QUOTES,
     quoteDisplayText,
@@ -33,16 +25,9 @@
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     locale: UiLocale;
     updateDeps?: Partial<UpdateCheckDeps>;
-    pluginPorts?: PluginUpdatePorts;
   };
 
-  let { t, locale, updateDeps, pluginPorts }: Props = $props();
-
-  type DialogModel = {
-    installedVersion: string;
-    feedVersion: string;
-    notes: string;
-  };
+  let { t, locale, updateDeps }: Props = $props();
 
   const REPOSITORY_URL = 'https://github.com/JuanCamacho198/NEXO';
   const ISSUES_URL = 'https://github.com/JuanCamacho198/NEXO/issues';
@@ -51,13 +36,14 @@
   let installedVersion = $state<string | null>(null);
   let versionFailed = $state(false);
   let feedEnabled = $state(false);
-  let checking = $state(false);
-  let manualOutcome = $state<UpdateCheckState | null>(null);
-  let dialog = $state<DialogModel | null>(null);
-  let installPhase = $state<'idle' | 'downloading' | 'installed' | 'failed'>('idle');
-  let downloadProgress = $state<string | null>(null);
   let versionCopied = $state(false);
   let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+  // T14 — diagnostics export. `'idle' | 'copying' | 'copied' | 'failed'`
+  // states the outcome in a live region instead of a toast: the support
+  // surface is where a user already is, and a toast would race the Settings
+  // overlay's own announcements.
+  let diagnosticsPhase = $state<'idle' | 'copying' | 'copied' | 'failed'>('idle');
+  let diagnosticsResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Rotation is deterministic: same day of year, same quote. Never localized
   // away — a quote is a factual attribution.
@@ -67,39 +53,6 @@
     ...defaultUpdateCheckDeps(resolveUpdateFeedUrl()),
     ...updateDeps,
   });
-
-  const ports = (): PluginUpdatePorts => pluginPorts ?? defaultPluginUpdatePorts();
-
-  const errorKeyFor = (kind: UpdateErrorKind): MessageKey => {
-    if (kind === 'OFFLINE') return 'update.errorOffline';
-    if (kind === 'MALFORMED') return 'update.errorMalformed';
-    return 'update.errorUnreachable';
-  };
-
-  const openDialogForAvailable = (
-    state: Extract<UpdateCheckState, { status: 'available' }>,
-  ): void => {
-    installPhase = 'idle';
-    downloadProgress = null;
-    dialog = {
-      installedVersion: state.installedVersion,
-      feedVersion: state.feedVersion,
-      notes: state.notes,
-    };
-  };
-
-  const runManualCheck = async (): Promise<void> => {
-    if (checking) return;
-    checking = true;
-    manualOutcome = { status: 'checking' };
-    try {
-      const state = await checkForUpdates(buildDeps(), { manual: true });
-      manualOutcome = state;
-      if (state?.status === 'available') openDialogForAvailable(state);
-    } finally {
-      checking = false;
-    }
-  };
 
   const copyVersion = async (): Promise<void> => {
     if (!installedVersion) return;
@@ -116,40 +69,41 @@
     }, 2000);
   };
 
-  const handleRemindLater = (): void => {
-    if (!dialog) return;
-    recordRemindLater(defaultSuppressionStorage(), dialog.feedVersion, Date.now());
-    dialog = null;
-  };
-
-  const handleUpdateNow = async (): Promise<void> => {
-    if (!dialog || installPhase === 'downloading') return;
-    installPhase = 'downloading';
-    downloadProgress = null;
+  /**
+   * Assemble the diagnostics bundle and copy it. The bundle is redacted by the
+   * Rust boundary (`commands/diagnostics.rs` scrubs secrets, absolute paths and
+   * reader content before the JSON crosses IPC), so this path never handles a
+   * raw log line — it copies what the command returned or nothing at all.
+   */
+  const exportDiagnostics = async (): Promise<void> => {
+    if (diagnosticsPhase === 'copying') return;
+    diagnosticsPhase = 'copying';
+    if (diagnosticsResetTimer) clearTimeout(diagnosticsResetTimer);
+    let text: string;
     try {
-      const outcome = await performPluginUpdateNow(ports(), (downloaded, total) => {
-        downloadProgress = total !== null ? `${downloaded} / ${total}` : `${downloaded}`;
-      });
-      if (outcome === 'noUpdateAnymore') {
-        dialog = null;
-        manualOutcome = installedVersion
-          ? { status: 'upToDate', installedVersion }
-          : { status: 'error', kind: 'UNREACHABLE' };
-        installPhase = 'idle';
-        return;
-      }
-      installPhase = 'installed';
+      const bundle = await invoke<unknown>('collectDiagnosticsBundle');
+      // `null`/`undefined` from the command serialises to `'null'`/`undefined`;
+      // both are treated as a failure below rather than pasted as a payload.
+      text = JSON.stringify(bundle, null, 2) ?? '';
     } catch {
-      // The plugin path (signature-verified download/install) is unavailable
-      // while the updater keypair stays blocked-until-decided; surface the
-      // feed-unreachable copy rather than a false up-to-date claim.
-      installPhase = 'failed';
-      manualOutcome = { status: 'error', kind: 'UNREACHABLE' };
+      diagnosticsPhase = 'failed';
+      return;
     }
-  };
-
-  const handleRelaunch = async (): Promise<void> => {
-    await ports().relaunchApp();
+    if (text.trim().length === 0 || text.trim() === 'null' || text.trim() === 'undefined') {
+      diagnosticsPhase = 'failed';
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      diagnosticsPhase = 'failed';
+      return;
+    }
+    diagnosticsPhase = 'copied';
+    diagnosticsResetTimer = setTimeout(() => {
+      diagnosticsPhase = 'idle';
+      diagnosticsResetTimer = null;
+    }, 3000);
   };
 
   onMount(() => {
@@ -174,15 +128,19 @@
     return () => {
       cancelled = true;
       if (copyResetTimer) clearTimeout(copyResetTimer);
+      if (diagnosticsResetTimer) clearTimeout(diagnosticsResetTimer);
     };
   });
 </script>
 
-<section class="space-y-5 w-full max-w-none">
+<section class="w-full max-w-5xl space-y-6">
   <header class="flex flex-col gap-1">
-    <h1 class="text-3xl font-semibold tracking-tight text-(--color-primary)">
-      {t('settings.tab.about')}
-    </h1>
+    <div class="flex items-center gap-3">
+      <div class="h-7 {headingMarker}" aria-hidden="true"></div>
+      <h1 class="m-0 text-[1.75rem] font-bold tracking-[-0.02em] text-(--color-primary)">
+        {t('settings.tab.about')}
+      </h1>
+    </div>
     <p class="text-sm text-(--color-text-muted)">{t('settings.about.subtitle')}</p>
   </header>
 
@@ -190,8 +148,10 @@
        carries no title so the app name keeps its existing span (not a
        heading) and the page h1 stays the sole top heading. -->
   <Panel>
-    <div class="flex items-center gap-3">
-      <Info size={32} strokeWidth={2} class="text-(--color-primary)" aria-hidden="true" />
+    <div class="flex items-center gap-4">
+      <span class="block h-12 w-[2.125rem] shrink-0 overflow-hidden" aria-hidden="true">
+        <img src="./nexo-logo-horizontal-dark.svg" alt="" class="h-12 w-auto max-w-none" />
+      </span>
       <div class="flex min-w-0 flex-col">
         <span class="text-xl font-semibold text-(--color-primary)"
           >{t('settings.about.appName')}</span
@@ -200,11 +160,12 @@
           <Button
             variant="ghost"
             size="sm"
+            class="-ml-3 self-start"
             onclick={() => void copyVersion()}
             aria-label={t('settings.about.copyVersion')}
           >
             <span>{t('settings.about.version', { version: installedVersion })}</span>
-            <span aria-live="polite">
+            <span class="ml-2 text-xs font-normal text-(--color-text-muted)" aria-live="polite">
               {versionCopied ? t('settings.about.versionCopied') : t('settings.about.copyVersion')}
             </span>
           </Button>
@@ -220,96 +181,13 @@
         </span>
       </div>
     </div>
-    <p class="mt-3 text-sm text-(--color-text-muted)">{t('settings.about.tagline')}</p>
-    {#if feedEnabled}
-      <div class="mt-3 flex flex-col gap-2">
-        <Button
-          onclick={() => void runManualCheck()}
-          variant="secondary"
-          size="sm"
-          disabled={checking}
-        >
-          {checking ? t('update.checking') : t('update.check')}
-        </Button>
-        {#if manualOutcome?.status === 'upToDate'}
-          <p class="text-xs text-(--color-text-muted)" role="status">
-            {t('update.upToDate')}
-          </p>
-        {:else if manualOutcome?.status === 'error'}
-          <p class="text-xs text-(--color-text-muted)" role="status">
-            {t(errorKeyFor(manualOutcome.kind))}
-          </p>
-        {/if}
-      </div>
-    {/if}
+    <p class="mt-4 text-sm leading-relaxed text-(--color-secondary)">
+      {t('settings.about.tagline')}
+    </p>
   </Panel>
 
-  <!-- Update notice: a status region, not a modal. It needs neither
-       interruption nor protected focus, and the Settings overlay already owns
-       Escape and focus, so a nested dialog would be a false aria-modal. -->
-  {#if dialog}
-    <!-- No Panel title: the h3 below must stay an h3 (heading-order test). -->
-    <Panel aria-labelledby="update-available-title">
-      <h3
-        id="update-available-title"
-        class="mt-0 mb-2 text-sm font-semibold text-(--color-primary)"
-      >
-        {t('update.availableTitle')}
-      </h3>
-      <p class="text-sm text-(--color-text-muted)" role="status">
-        {t('update.availableBody', {
-          version: dialog.feedVersion,
-          current: dialog.installedVersion,
-        })}
-      </p>
-      <h4 class="mt-3 mb-1 text-xs font-semibold text-(--color-primary)">{t('update.notes')}</h4>
-      <p class="text-sm text-(--color-text-muted)">{dialog.notes}</p>
-      {#if installPhase === 'installed'}
-        <p class="mt-3 text-sm text-(--color-text-muted)" role="status">
-          {t('update.relaunchConfirm')}
-        </p>
-        <div class="mt-2 flex gap-2">
-          <Button onclick={() => void handleRelaunch()} variant="primary" size="sm">
-            {t('update.now')}
-          </Button>
-          <Button
-            onclick={() => {
-              dialog = null;
-            }}
-            variant="ghost"
-            size="sm"
-          >
-            {t('update.later')}
-          </Button>
-        </div>
-      {:else}
-        <div class="mt-3 flex gap-2">
-          <Button
-            onclick={() => void handleUpdateNow()}
-            variant="primary"
-            size="sm"
-            disabled={installPhase === 'downloading'}
-          >
-            {installPhase === 'downloading'
-              ? (downloadProgress ?? t('update.checking'))
-              : t('update.now')}
-          </Button>
-          <Button onclick={handleRemindLater} variant="ghost" size="sm">
-            {t('update.later')}
-          </Button>
-        </div>
-        {#if installPhase === 'downloading'}
-          <p class="sr-only" role="status">
-            {t('update.downloading')}{downloadProgress ? ` ${downloadProgress}` : ''}
-          </p>
-        {/if}
-        {#if installPhase === 'failed' && manualOutcome?.status === 'error'}
-          <p class="mt-2 text-xs text-(--color-text-muted)" role="status">
-            {t(errorKeyFor(manualOutcome.kind))}
-          </p>
-        {/if}
-      {/if}
-    </Panel>
+  {#if feedEnabled}
+    <UpdatesSection {t} {locale} deps={buildDeps} />
   {/if}
 
   <!-- Daily quote: discrete, factual, verifiable. No protagonist heading, and
@@ -319,9 +197,14 @@
   {#if dailyQuote}
     {@const quote = dailyQuote}
     {@const display = quoteDisplayText(quote, locale)}
-    <Panel variant="surface">
-      <blockquote class="m-0">
-        <p class="whitespace-pre-line text-sm italic text-(--color-primary)">{display.text}</p>
+    <Panel>
+      <blockquote class="m-0 border-l-2 border-(--color-brand) pl-4">
+        <p
+          class="whitespace-pre-line text-[1.0625rem] leading-relaxed text-(--color-primary)"
+          style="font-family: var(--font-serif)"
+        >
+          {display.text}
+        </p>
       </blockquote>
       <div
         class="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-(--color-text-muted)"
@@ -332,7 +215,7 @@
         <span aria-hidden="true">·</span>
         <span>{quote.year}</span>
         {#if display.isTranslation}
-          <span class="rounded-full border border-(--color-border) px-1.5 py-0.5">
+          <span class="rounded-full border border-(--color-edge) px-2 py-0.5">
             {t('settings.about.quoteTranslated')}
           </span>
         {/if}
@@ -366,34 +249,74 @@
        Panel title: the license line is a span, not a heading. -->
   <Panel>
     <div class="flex items-center justify-between gap-3">
-      <span class="text-xs text-(--color-text-muted)">
+      <span class="text-sm text-(--color-text-muted)">
         {t('settings.about.license')}:
         <span class="font-medium text-(--color-primary)">{t('settings.about.licenseName')}</span>
       </span>
-      <Button variant="ghost" size="sm" onclick={() => void openUrl(LICENSE_URL)}>
+      <Button variant="link" size="sm" onclick={() => void openUrl(LICENSE_URL)}>
         {t('settings.about.viewLicense')}
       </Button>
     </div>
+    <p class="mt-3 mb-0 text-xs text-(--color-text-muted)" data-testid="about-sounds-credit">
+      {t('settings.about.sounds')}
+    </p>
+    <p class="mt-2 mb-0 text-xs text-(--color-text-muted)" data-testid="about-fonts-credit">
+      {t('settings.about.fonts')}
+    </p>
   </Panel>
 
   <!-- Support: real repository URLs, opened through the Tauri opener.
        No Panel title: the h3 below must stay an h3 (heading-order test). -->
   <Panel>
-    <h3 class="mt-0 mb-2 text-sm font-semibold text-(--color-primary)">
+    <h3 class="mt-0 mb-1 text-base font-semibold text-(--color-primary)">
       {t('settings.about.links')}
     </h3>
-    <p class="mt-2 text-xs text-(--color-primary)">{t('settings.about.starBody')}</p>
-    <Button class="mt-2" onclick={() => void openUrl(REPOSITORY_URL)} variant="accent" size="sm">
-      <Star size={14} strokeWidth={1.8} aria-hidden="true" />
-      <span class="ml-1.5">{t('settings.about.starCta')}</span>
-    </Button>
-    <div class="mt-2 flex gap-2">
-      <Button onclick={() => void openUrl(REPOSITORY_URL)} variant="ghost" size="sm">
+    <p class="m-0 text-sm text-(--color-text-muted)">{t('settings.about.starBody')}</p>
+    <div class="mt-4 flex flex-wrap items-center gap-2">
+      <Button onclick={() => void openUrl(REPOSITORY_URL)} variant="accent" size="sm">
+        <Star size={14} strokeWidth={1.8} aria-hidden="true" />
+        <span class="ml-1.5">{t('settings.about.starCta')}</span>
+      </Button>
+      <Button onclick={() => void openUrl(REPOSITORY_URL)} variant="secondary" size="sm">
         {t('settings.about.github')}
       </Button>
-      <Button onclick={() => void openUrl(ISSUES_URL)} variant="ghost" size="sm">
+      <Button onclick={() => void openUrl(ISSUES_URL)} variant="secondary" size="sm">
         {t('settings.about.reportIssue')}
       </Button>
+    </div>
+
+    <!-- T14: diagnostics reachable without the debug panel. This is the path a
+         user in trouble (or the person helping them) actually finds, so the
+         bundle is one click and copies to the clipboard rather than opening a
+         viewer. Redaction happens in Rust before IPC; this button cannot make
+         the payload less redacted, only fail closed. -->
+    <div class="mt-5 border-t border-(--color-edge) pt-5">
+      <h4 class="mt-0 mb-1 text-sm font-semibold text-(--color-primary)">
+        {t('settings.about.diagnostics')}
+      </h4>
+      <p class="text-sm leading-relaxed text-(--color-text-muted)">
+        {t('settings.about.diagnosticsBody')}
+      </p>
+      <div class="mt-3 flex flex-wrap items-center gap-2">
+        <Button
+          onclick={() => void exportDiagnostics()}
+          variant="secondary"
+          size="sm"
+          disabled={diagnosticsPhase === 'copying'}
+          data-testid="about-export-diagnostics"
+        >
+          {diagnosticsPhase === 'copying'
+            ? t('settings.about.diagnosticsExporting')
+            : t('settings.about.diagnosticsExport')}
+        </Button>
+        <span class="text-xs text-(--color-text-muted)" role="status" aria-live="polite">
+          {#if diagnosticsPhase === 'copied'}
+            {t('settings.about.diagnosticsCopied')}
+          {:else if diagnosticsPhase === 'failed'}
+            {t('settings.about.diagnosticsFailed')}
+          {/if}
+        </span>
+      </div>
     </div>
   </Panel>
 </section>

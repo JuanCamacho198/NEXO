@@ -139,6 +139,10 @@ export class MockViewerAdapter implements ViewerPort {
   async searchBookText(p: SearchBookTextInput): Promise<SearchBookTextResponse> {
     return { items: [], total: 0, page: p.page, pageSize: p.pageSize };
   }
+  async hasBookTextIndex(): Promise<boolean> {
+    return false;
+  }
+  async indexBookText(): Promise<void> {}
   async upsertRemoteHighlights(rows: RemoteHighlightRow[]): Promise<UpsertRemoteSummary> {
     let a = 0;
     for (const r of rows) {
@@ -174,7 +178,7 @@ export class MockViewerAdapter implements ViewerPort {
     for (const r of rows) this.#rs.push(r);
     return rows.length;
   }
-  async getReadingStats(): Promise<ReadingStatsSummaryDto> {
+  async getReadingStats(_bookId?: string, _userId = ''): Promise<ReadingStatsSummaryDto> {
     return {
       totalMinutesRead: 0,
       totalSessions: 0,
@@ -183,7 +187,12 @@ export class MockViewerAdapter implements ViewerPort {
       avgProgressPercentage: 0,
     };
   }
-  async getReadingStatsForRange(): Promise<ReadingStatsSummaryDto> {
+  async getReadingStatsForRange(
+    _from?: string,
+    _to?: string,
+    _bookId?: string,
+    _userId = '',
+  ): Promise<ReadingStatsSummaryDto> {
     return {
       totalMinutesRead: 0,
       totalSessions: 0,
@@ -197,6 +206,9 @@ export class MockViewerAdapter implements ViewerPort {
   }
   async getReadingStreak(): Promise<number> {
     return 0;
+  }
+  async listReadingSessionDays(): Promise<{ id: string; day: string; minutes: number }[]> {
+    return [];
   }
   async getLogs(): Promise<string[]> {
     return [];

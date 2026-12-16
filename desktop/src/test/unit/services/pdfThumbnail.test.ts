@@ -52,7 +52,7 @@ describe('extractPdfMetadata subject extraction', () => {
     handle.getMetadata.mockReset();
     handle.getPage.mockReset();
     handle.destroy.mockReset().mockResolvedValue(undefined);
-    vi.mocked(getFileBytes).mockResolvedValue([1, 2, 3]);
+    vi.mocked(getFileBytes).mockResolvedValue(new Uint8Array([1, 2, 3]));
     handle.getDocument.mockReturnValue({
       promise: Promise.resolve({ numPages: 1 }),
       destroy: handle.destroy,

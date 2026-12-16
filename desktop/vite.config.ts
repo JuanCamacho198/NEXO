@@ -6,6 +6,7 @@ import { fileURLToPath, URL } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
+import { createRequire } from "node:module";
 
 // Derived once at config-load time. Falls back to "unknown" so `vite dev` and
 // `vite build` don't crash when git isn't available (e.g. Docker scratch image).
@@ -102,12 +103,55 @@ function cfiLockstepPlugin() {
   };
 }
 
+// pdf.js fetches its JPEG 2000 / JBIG2 decoders, CMaps, standard fonts and ICC
+// profiles at runtime from the URLs in `pdfjsConfig.ts`. Served from
+// node_modules in dev and emitted under `pdfjs/` in the build.
+const PDFJS_ASSET_DIRS = ["wasm", "cmaps", "standard_fonts", "iccs"];
+const PDFJS_MIME: Record<string, string> = {
+  ".wasm": "application/wasm",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".bcmap": "application/octet-stream",
+  ".pfb": "application/octet-stream",
+  ".ttf": "font/ttf",
+  ".icc": "application/octet-stream",
+};
+
+function pdfjsAssetsPlugin() {
+  const pdfjsRoot = path.dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
+  const assetFiles = (): Array<{ rel: string; abs: string }> =>
+    PDFJS_ASSET_DIRS.flatMap((dir) =>
+      fs
+        .readdirSync(path.join(pdfjsRoot, dir))
+        .filter((name) => !name.startsWith("LICENSE") && !name.startsWith("quickjs"))
+        .map((name) => ({ rel: `pdfjs/${dir}/${name}`, abs: path.join(pdfjsRoot, dir, name) })),
+    );
+  return {
+    name: "pdfjs-assets",
+    configureServer(server: { middlewares: { use: (fn: (req: { url?: string }, res: { setHeader: (k: string, v: string) => void; end: (b: Buffer) => void }, next: () => void) => void) => void } }) {
+      server.middlewares.use((req, res, next) => {
+        const match = /^\/pdfjs\/([a-z_]+)\/([^/?#]+)/.exec(req.url ?? "");
+        if (!match || !PDFJS_ASSET_DIRS.includes(match[1])) return next();
+        const file = path.join(pdfjsRoot, match[1], decodeURIComponent(match[2]));
+        if (!file.startsWith(pdfjsRoot) || !fs.existsSync(file)) return next();
+        res.setHeader("Content-Type", PDFJS_MIME[path.extname(file)] ?? "application/octet-stream");
+        res.end(fs.readFileSync(file));
+      });
+    },
+    generateBundle(this: { emitFile: (f: { type: "asset"; fileName: string; source: Uint8Array }) => void }) {
+      for (const { rel, abs } of assetFiles()) {
+        this.emitFile({ type: "asset", fileName: rel, source: fs.readFileSync(abs) });
+      }
+    },
+  };
+}
+
 // In dev (no auth token / no upload), we pass an empty array to keep `dev`
 // fast. The release name is still injected via `__SENTRY_RELEASE__` so
 // `@sentry/browser` tags events correctly even without source-map upload.
 const plugins = sentryAuthToken
-  ? [tailwindcss(), svelte(), cfiLockstepPlugin(), sentryVitePlugin(sentryPluginOptions)]
-  : [tailwindcss(), svelte(), cfiLockstepPlugin()];
+  ? [tailwindcss(), svelte(), cfiLockstepPlugin(), pdfjsAssetsPlugin(), sentryVitePlugin(sentryPluginOptions)]
+  : [tailwindcss(), svelte(), cfiLockstepPlugin(), pdfjsAssetsPlugin()];
 
 export default defineConfig({
   // Tauri loads files from local bundle paths in production.

@@ -1,13 +1,17 @@
 // TRANSITION FACADE: LibraryRepository remains the stable public API while domain slices are extracted.
 // REMOVE ONLY AFTER VERIFY: remove facade delegation only when parity + serde contract checks are green in verify.
 
+pub mod book_descriptive;
+pub mod book_user_state;
 pub mod bookmarks;
 pub mod collections;
 pub mod covers;
+pub mod definition;
 pub mod dictionary;
 pub mod files;
 pub mod highlights;
 pub mod library;
+pub mod lookup_cache;
 pub mod metrics;
 pub mod notifications;
 pub mod progress;
@@ -17,6 +21,7 @@ pub mod search;
 pub mod settings;
 pub mod sql_text;
 pub mod tags;
+pub mod translation;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -28,13 +33,15 @@ use rusqlite::Connection;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     ActivityPoint, AddDictionaryWordInput, AppSettingDto, BookCoverDto, BookDeleteInput, BookDto,
-    BookImportInput, BookmarkDto, CollectionDto, CreateTagInput, DictionaryWordDto, HighlightDto,
-    IndexBookTextInput, LibraryBookDto, NotificationDto, ReadingProgressDto, ReadingSessionInput,
-    ReadingSessionSavedDto, ReadingStatsSummaryDto, RemoteHighlightRow, RemoteReadingSessionRow,
-    SaveBookmarkInput, SaveHighlightInput, SaveHighlightTagsInput, SaveProgressInput,
-    ScanFolderResultDto, SearchBookTextInput, SearchBookTextResponse, TagDto, UpdateHighlightInput,
-    UpsertRemoteSummary,
+    BookImportInput, BookTranslationSourceDto, BookmarkDto, CollectionDto, CreateTagInput,
+    DefinitionCacheEntryDto, DictionaryWordDto, HighlightDto, IndexBookTextInput, LibraryBookDto,
+    NotificationDto, ReadingProgressDto, ReadingSessionInput, ReadingSessionSavedDto,
+    ReadingStatsSummaryDto, RemoteHighlightRow, RemoteReadingSessionRow, SaveBookmarkInput,
+    SaveHighlightInput, SaveHighlightTagsInput, SaveProgressInput, ScanFolderResultDto,
+    SearchBookTextInput, SearchBookTextResponse, SessionDayDto, TagDto, TranslationCacheEntryDto,
+    TranslationPreferencesDto, UpdateHighlightInput, UpsertRemoteSummary,
 };
+pub use crate::models::{LibraryDefinitionResult, LibraryDefinitionSource};
 
 const MAX_SETTING_BATCH: usize = 100;
 const MAX_SEARCH_PAGE_SIZE: i64 = 200;
@@ -60,6 +67,12 @@ pub(crate) struct PendingHighlight {
 /// books cannot grow without bound. The oldest entries are dropped first, and
 /// the next pull re-defers them.
 const MAX_PENDING_HIGHLIGHTS: usize = 5_000;
+
+pub(crate) fn stamp_utc(updated_at_ms: Option<i64>) -> chrono::DateTime<chrono::Utc> {
+    updated_at_ms
+        .and_then(|ms| chrono::TimeZone::timestamp_millis_opt(&chrono::Utc, ms).single())
+        .unwrap_or_else(chrono::Utc::now)
+}
 
 pub struct LibraryRepository {
     connection: Connection,
@@ -162,6 +175,188 @@ impl LibraryRepository {
         user_id: Option<&str>,
     ) -> AppResult<()> {
         settings::save_daily_goal_minutes(self, minutes, user_id)
+    }
+
+    /// The stored pair for one account, or `None` when there is no row.
+    ///
+    /// `None` covers both "no active account" and "this account never chose a
+    /// pair" — the caller treats both as "infer", which is why no default row is
+    /// ever created.
+    pub fn get_translation_preferences(
+        &self,
+        user_id: &str,
+    ) -> AppResult<Option<TranslationPreferencesDto>> {
+        translation::get_translation_preferences(self, user_id)
+    }
+
+    pub fn save_translation_preferences(
+        &self,
+        user_id: &str,
+        source_language: Option<&str>,
+        target_language: Option<&str>,
+    ) -> AppResult<TranslationPreferencesDto> {
+        translation::save_translation_preferences(self, user_id, source_language, target_language)
+    }
+
+    /// The language a definition is written in, for one account (D6).
+    ///
+    /// Separate from `save_translation_preferences` because the two are written
+    /// from different controls; see the repository function for the reasoning.
+    pub fn save_definition_language(
+        &self,
+        user_id: &str,
+        definition_language: Option<&str>,
+    ) -> AppResult<TranslationPreferencesDto> {
+        translation::save_definition_language(self, user_id, definition_language)
+    }
+
+    // ─── Per-book source preference (T12/T13) ───
+    //
+    // The second level of the preference model. The book WINS over the account:
+    // `resolve_book_translation_source` reads this table first and only falls
+    // through to `translation_preferences` when the reader has made no choice for
+    // the book. Both are scoped by `user_id`, and the empty-user short-circuit is
+    // applied in `repository::translation`, not here.
+
+    /// This book's own source choice, or `None` when none was made.
+    ///
+    /// `None` also covers "no active account". Whether a language was chosen for
+    /// the BOOK or inherited from the ACCOUNT is provenance the caller needs
+    /// before it may offer to clear a choice, so this is the read that answers
+    /// that question — never a guess derived from the effective value.
+    pub fn get_book_translation_source(
+        &self,
+        user_id: &str,
+        book_id: &str,
+    ) -> AppResult<Option<BookTranslationSourceDto>> {
+        translation::get_book_translation_source(self, user_id, book_id)
+    }
+
+    /// The effective source for this book: the book's choice, else the account's
+    /// general preference, else `None` ("infer" — the frontend's own cascade).
+    pub fn resolve_book_translation_source(
+        &self,
+        user_id: &str,
+        book_id: &str,
+    ) -> AppResult<Option<String>> {
+        translation::resolve_book_translation_source(self, user_id, book_id)
+    }
+
+    /// Upsert this book's source choice. `None` clears it back to the account's
+    /// general preference. Requires an active account.
+    pub fn save_book_translation_source(
+        &self,
+        user_id: &str,
+        book_id: &str,
+        source_language: Option<&str>,
+    ) -> AppResult<BookTranslationSourceDto> {
+        translation::save_book_translation_source(self, user_id, book_id, source_language)
+    }
+
+    // ─── Translation cache / history (T4) ───
+    //
+    // Every method below short-circuits to "nothing" when `user_id` is empty.
+    // That is the option-A product decision and it is applied in
+    // `repository::translation`, not here: see `cache_owner` there. Anonymous
+    // translations still work, they are simply never persisted.
+
+    pub fn read_cached_translation(
+        &self,
+        user_id: &str,
+        source_language: &str,
+        target_language: &str,
+        original_text: &str,
+    ) -> AppResult<Option<String>> {
+        translation::read_cached_translation(
+            self,
+            user_id,
+            source_language,
+            target_language,
+            original_text,
+        )
+    }
+
+    pub fn cache_translation(
+        &self,
+        user_id: &str,
+        source_language: &str,
+        target_language: &str,
+        original_text: &str,
+        translated_text: &str,
+    ) -> AppResult<bool> {
+        translation::cache_translation(
+            self,
+            user_id,
+            source_language,
+            target_language,
+            original_text,
+            translated_text,
+        )
+    }
+
+    pub fn list_translation_history(
+        &self,
+        user_id: &str,
+    ) -> AppResult<Vec<TranslationCacheEntryDto>> {
+        translation::list_translation_history(self, user_id)
+    }
+
+    /// Delete every cached translation of ONE account. Returns rows deleted, `0`
+    /// when there is no active account.
+    pub fn clear_translation_history(&self, user_id: &str) -> AppResult<i64> {
+        translation::clear_translation_history(self, user_id)
+    }
+
+    /// Sweep one account's translation cache back to the documented cap.
+    pub fn prune_translation_cache(&self, user_id: &str) -> AppResult<i64> {
+        translation::prune_translation_cache(self, user_id, translation::TRANSLATION_CACHE_MAX_ROWS)
+    }
+
+    // ─── Definition cache (D4) ───
+    //
+    // Same option-A contract as the translation cache above, and the same place
+    // it is enforced: `repository::definition::cache_owner`, not here. With an
+    // empty `user_id` every method below is a silent no-op returning "nothing",
+    // so no caller has to remember the rule and none can opt out of it.
+
+    /// The cached definition for one account, or `None` on a miss.
+    ///
+    /// `None` covers both "no active account" and "this account never looked up
+    /// this exact word in this reader language" — the caller treats both as
+    /// "run the cascade".
+    pub fn read_cached_definition(
+        &self,
+        user_id: &str,
+        word: &str,
+        reader_language: &str,
+        word_language: &str,
+    ) -> AppResult<Option<LibraryDefinitionResult>> {
+        definition::read_cached_definition(self, user_id, word, reader_language, word_language)
+    }
+
+    /// Persist one resolved definition result for one account. Returns `false`
+    /// — not an error — when there is no active account, and `false` again when
+    /// the result is empty (see `repository::definition` for why an empty result
+    /// is deliberately never cached).
+    pub fn cache_definition(
+        &self,
+        user_id: &str,
+        word: &str,
+        reader_language: &str,
+        word_language: &str,
+        result: &LibraryDefinitionResult,
+    ) -> AppResult<bool> {
+        definition::cache_definition(self, user_id, word, reader_language, word_language, result)
+    }
+
+    /// The account's definition history, newest first. Empty for an anonymous
+    /// caller, for the same option-A reason.
+    pub fn list_definition_history(
+        &self,
+        user_id: &str,
+        limit: i64,
+    ) -> AppResult<Vec<DefinitionCacheEntryDto>> {
+        definition::list_definition_history(self, user_id, limit)
     }
 
     // ─── Notification history (NOTIF-02) ───
@@ -290,6 +485,14 @@ impl LibraryRepository {
         progress::save_progress(self, payload)
     }
 
+    pub fn save_progress_at(
+        &self,
+        payload: SaveProgressInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<()> {
+        progress::save_progress_at(self, payload, updated_at_ms)
+    }
+
     pub fn upsert_progress(&self, progress: ReadingProgressDto) -> AppResult<()> {
         progress::upsert_progress(self, progress)
     }
@@ -305,8 +508,20 @@ impl LibraryRepository {
         progress::save_reading_session(self, session)
     }
 
-    pub fn get_reading_stats(&self, book_id: Option<&str>) -> AppResult<ReadingStatsSummaryDto> {
-        progress::get_reading_stats(self, book_id)
+    pub fn save_reading_session_at(
+        &self,
+        session: ReadingSessionInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<ReadingSessionSavedDto> {
+        progress::save_reading_session_at(self, session, updated_at_ms)
+    }
+
+    pub fn get_reading_stats(
+        &self,
+        book_id: Option<&str>,
+        user_id: &str,
+    ) -> AppResult<ReadingStatsSummaryDto> {
+        progress::get_reading_stats(self, book_id, user_id)
     }
 
     pub fn get_reading_activity(
@@ -324,8 +539,9 @@ impl LibraryRepository {
         from: &str,
         to: &str,
         book_id: Option<&str>,
+        user_id: &str,
     ) -> AppResult<ReadingStatsSummaryDto> {
-        progress::get_reading_stats_for_range(self, from, to, book_id)
+        progress::get_reading_stats_for_range(self, from, to, book_id, user_id)
     }
 
     pub fn get_reading_streak(
@@ -337,6 +553,14 @@ impl LibraryRepository {
         progress::get_reading_streak(self, book_id, user_id, zone_offset_minutes)
     }
 
+    pub fn list_reading_session_days(
+        &self,
+        user_id: &str,
+        since_day: &str,
+    ) -> AppResult<Vec<SessionDayDto>> {
+        progress::list_reading_session_days(self, user_id, since_day)
+    }
+
     pub fn upsert_remote_reading_sessions(
         &self,
         rows: &[RemoteReadingSessionRow],
@@ -346,6 +570,10 @@ impl LibraryRepository {
 
     pub fn index_book_text(&mut self, payload: IndexBookTextInput) -> AppResult<()> {
         search::index_book_text(self, payload)
+    }
+
+    pub fn has_book_text_index(&self, book_id: &str) -> AppResult<bool> {
+        search::has_book_text_index(self, book_id)
     }
 
     pub fn search_book_text(
@@ -363,12 +591,32 @@ impl LibraryRepository {
         highlights::save_highlight(self, payload)
     }
 
+    pub fn save_highlight_at(
+        &self,
+        payload: SaveHighlightInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<HighlightDto> {
+        highlights::save_highlight_at(self, payload, updated_at_ms)
+    }
+
     pub fn update_highlight(&self, input: UpdateHighlightInput) -> AppResult<HighlightDto> {
         highlights::update_highlight(self, input)
     }
 
+    pub fn update_highlight_at(
+        &self,
+        input: UpdateHighlightInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<HighlightDto> {
+        highlights::update_highlight_at(self, input, updated_at_ms)
+    }
+
     pub fn delete_highlight(&self, id: &str) -> AppResult<()> {
         highlights::delete_highlight(self, id)
+    }
+
+    pub fn delete_highlight_at(&self, id: &str, updated_at_ms: Option<i64>) -> AppResult<()> {
+        highlights::delete_highlight_at(self, id, updated_at_ms)
     }
 
     pub fn upsert_remote_highlights(
@@ -454,28 +702,50 @@ impl LibraryRepository {
         bookmarks::save_bookmark(self, payload)
     }
 
+    pub fn save_bookmark_at(
+        &self,
+        payload: SaveBookmarkInput,
+        updated_at_ms: Option<i64>,
+    ) -> AppResult<BookmarkDto> {
+        bookmarks::save_bookmark_at(self, payload, updated_at_ms)
+    }
+
     pub fn delete_bookmark(&self, id: &str) -> AppResult<()> {
         bookmarks::delete_bookmark(self, id)
+    }
+
+    pub fn delete_bookmark_at(&self, id: &str, updated_at_ms: Option<i64>) -> AppResult<()> {
+        bookmarks::delete_bookmark_at(self, id, updated_at_ms)
     }
 
     pub fn create_collection(&self, name: &str, color: Option<&str>) -> AppResult<CollectionDto> {
         collections::create_collection(self, name, color)
     }
 
-    pub fn delete_collection(&self, id: i64) -> AppResult<()> {
-        collections::delete_collection(self, id)
+    pub fn delete_collection(&self, id: i64, updated_at: Option<&str>) -> AppResult<()> {
+        collections::delete_collection(self, id, updated_at)
     }
 
     pub fn list_collections(&self) -> AppResult<Vec<CollectionDto>> {
         collections::list_collections(self)
     }
 
-    pub fn add_book_to_collection(&self, book_id: &str, collection_id: i64) -> AppResult<()> {
-        collections::add_book_to_collection(self, book_id, collection_id)
+    pub fn add_book_to_collection(
+        &self,
+        book_id: &str,
+        collection_id: i64,
+        updated_at: Option<&str>,
+    ) -> AppResult<()> {
+        collections::add_book_to_collection(self, book_id, collection_id, updated_at)
     }
 
-    pub fn remove_book_from_collection(&self, book_id: &str, collection_id: i64) -> AppResult<()> {
-        collections::remove_book_from_collection(self, book_id, collection_id)
+    pub fn remove_book_from_collection(
+        &self,
+        book_id: &str,
+        collection_id: i64,
+        updated_at: Option<&str>,
+    ) -> AppResult<()> {
+        collections::remove_book_from_collection(self, book_id, collection_id, updated_at)
     }
 
     pub fn get_book_collections(&self, book_id: &str) -> AppResult<Vec<CollectionDto>> {
@@ -527,8 +797,9 @@ impl LibraryRepository {
     fn recompute_reading_stats_from_sessions(
         &self,
         book_id: Option<&str>,
+        user_id: &str,
     ) -> AppResult<ReadingStatsSummaryDto> {
-        reading_stats::recompute_reading_stats_from_sessions(self, book_id)
+        reading_stats::recompute_reading_stats_from_sessions(self, book_id, user_id)
     }
 
     fn reading_stats_drift_over_threshold(
@@ -561,7 +832,7 @@ impl LibraryRepository {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use chrono::Utc;
     use rusqlite::params;
 
@@ -614,12 +885,54 @@ mod tests {
             .execute_batch(include_str!("../../migrations/0020_drop_dictionary_favorite.sql"))
             .unwrap();
         connection.execute_batch(include_str!("../../migrations/0021_notifications.sql")).unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0022_bookmark_locator.sql"))
+            .unwrap();
+        connection.execute_batch(include_str!("../../migrations/0023_outbox_owner.sql")).unwrap();
+        connection
+            .execute_batch(include_str!(
+                "../../migrations/0024_translation_preferences_and_cache.sql"
+            ))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0025_definition_cache.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0026_definition_language.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0027_book_translation_source.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0028_backfill_book_language.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0029_highlight_rect_json.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0030_lookup_cache_lru.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0031_book_user_state_sync.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0032_book_descriptive_metadata.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0033_progress_current_chapter.sql"))
+            .unwrap();
     }
 
     pub(crate) fn new_repository() -> LibraryRepository {
         let connection = Connection::open_in_memory().unwrap();
         apply_test_migrations(&connection);
         LibraryRepository::new(connection)
+    }
+
+    /// A repository for tests that live outside this module (for example the
+    /// command-layer error tests), so the migration set stays defined once.
+    pub(crate) fn new_repository_for_tests() -> LibraryRepository {
+        new_repository()
     }
 
     pub(crate) fn insert_book(repository: &LibraryRepository, id: &str, file_path: &str) {

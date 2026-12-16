@@ -18,14 +18,30 @@
  * ones that must NOT win (the CJK font stacks) deliberately go without it, so an
  * explicit reader font pick — which carries `!important` — still beats them.
  */
-import type { PageBox } from '$lib/features/reader/viewer-epub/readerPagination';
-import { SOLO_IMAGE_ATTR, STACKED_IMAGE_ATTR } from '$lib/features/reader/viewer-epub/epubImageFit';
+import {
+  resolveColumnCount,
+  type PageBox,
+} from '$lib/features/reader/viewer-epub/readerPagination';
+import type { ReaderColumns } from '$lib/shared/types/settings';
+import {
+  IMAGE_PAIR_ATTR,
+  SOLO_IMAGE_ATTR,
+  STACKED_IMAGE_ATTR,
+} from '$lib/features/reader/viewer-epub/epubImageFit';
 
 export type { PageBox };
 export interface ReaderCssOptions {
   fontSize: number;
   zoomLevel: number;
   themeMode: string;
+  /**
+   * When `true`, respect the book's own stylesheet for line height, letter
+   * spacing, paragraph spacing, and text alignment (ReadiumCSS
+   * `publisherStyles` parity). Theme, fontSize/zoom, margins, pagination,
+   * columns, direction, hyphenation, user fontFamily, and structural guards
+   * still apply.
+   */
+  publisherStyles?: boolean;
   lineHeight: number;
   letterSpacing: number;
   paragraphSpacing: number;
@@ -45,6 +61,11 @@ export interface ReaderCssOptions {
    */
   pagination?: PaginationCssOptions | null;
   /**
+   * Column preference for paginated mode (`'auto' | 'one' | 'two'`).
+   * Ignored in scrolling mode and on `image-only` plates.
+   */
+  columns?: ReaderColumns;
+  /**
    * The chapter document holds images and no prose (see `epubImageFit.ts`).
    *
    * `image-only` drops the prose measure and the viewport-height cap so the
@@ -60,6 +81,18 @@ export interface ReaderCssOptions {
 
 /** The measured page box, in CSS pixels, that a column must occupy. */
 export type PaginationCssOptions = PageBox;
+
+/**
+ * The reader's vertical page inset, in `rem`, for paginated mode.
+ *
+ * It is stated separately from the page box because it is a READER SETTING, not
+ * a measurement: the box comes from the container, the inset from the margin
+ * slider. See `buildPaginationCss` for why it cannot stay on `body`.
+ */
+export interface PaginationPageInsets {
+  top: number;
+  bottom: number;
+}
 
 /**
  * Pagination stylesheet.
@@ -87,17 +120,60 @@ export type PaginationCssOptions = PageBox;
  * the inline axis while keeping the container scrollable, so the existing
  * `scroll` listener on the chapter still fires and still drives location
  * emission; only the axis it reads changes.
+ *
+ * ## Why the vertical inset lives on `html` and not on `body`
+ *
+ * `body` is the element that gets FRAGMENTED into columns, and a fragmented
+ * box's vertical padding is applied once to the flow — at the top of the first
+ * column and the bottom of the last one — not once per column. Measured on
+ * *Prisioneros de la geografía* (page box 1120x583, margins 4rem top/bottom):
+ * column 0 had a 159.5px top inset, and all 34 columns after it had a top inset
+ * of exactly 0. The vertical margin control therefore did nothing on every page
+ * except the chapter's first and last, which is what "the vertical margin does
+ * nothing" reported.
+ *
+ * `html` is the multicol CONTAINER: its content box is the column band, so
+ * padding there shifts and shortens every column at once. Its border box stays
+ * at the page height (`box-sizing: border-box`), and `body` is sized to the
+ * resulting content box instead of the raw page height. Measured after the
+ * move: every column reports the same top inset as column 0.
+ *
+ * `insets` is optional and absent means "no vertical inset", so a caller that
+ * has none gets byte-identical output to the pre-inset builder.
  */
-export function buildPaginationCss(opts: PaginationCssOptions): string {
+export function buildPaginationCss(
+  opts: PaginationCssOptions,
+  insets?: PaginationPageInsets | null,
+  columnCount: 1 | 2 = 1,
+): string {
   const w = Math.max(1, Math.round(opts.width));
   const h = Math.max(1, Math.round(opts.height));
+  const top = insets && Number.isFinite(insets.top) ? Math.max(0, insets.top) : 0;
+  const bottom = insets && Number.isFinite(insets.bottom) ? Math.max(0, insets.bottom) : 0;
+  const inset = top > 0 || bottom > 0;
+  // The band the columns may occupy inside the padded root. Written as the same
+  // expression `paginatedContentCeiling` uses, so a plate capped to "the page"
+  // fills exactly the column it is printed in.
+  const band = inset ? `calc(${h}px - ${top}rem - ${bottom}rem)` : `${h}px`;
+  // Two-column spreads use `column-count: 2` + `column-gap: 0` so two columns
+  // always sum to the exact viewport width `w` with zero step drift across
+  // turns; `body`'s inline padding provides the visual gutter between columns.
+  const columnSizing =
+    columnCount === 2
+      ? `column-count: 2 !important;\n        column-width: auto !important;`
+      : `column-width: ${w}px !important;`;
   return `
       html {
         height: ${h}px !important;
         max-height: ${h}px !important;
+        /* The inset must not grow the border box, or the page would be taller
+           than the viewport and the column step would drift out of phase. */
+        box-sizing: border-box !important;
+        ${inset ? `padding-top: ${top}rem !important;` : ''}
+        ${inset ? `padding-bottom: ${bottom}rem !important;` : ''}
         overflow-x: auto !important;
         overflow-y: hidden !important;
-        column-width: ${w}px !important;
+        ${columnSizing}
         column-gap: 0 !important;
         column-fill: auto !important;
         /* A page turn is a single offset assignment and must land exactly one
@@ -110,14 +186,24 @@ export function buildPaginationCss(opts: PaginationCssOptions): string {
         scroll-behavior: auto !important;
       }
       body {
-        height: ${h}px !important;
-        max-height: ${h}px !important;
+        /* The root's content box, not the raw page height: the vertical inset
+           is spent on the root now, and a body taller than the column band
+           would push the last line of every column out of it. */
+        height: ${band} !important;
+        max-height: ${band} !important;
         min-height: 0 !important;
         /* Scrolling mode centres the measure with max-width + margin; a column
            must fill the page box instead, or the text would be a narrow ribbon
            inside a wide column. */
         max-width: none !important;
         margin: 0 !important;
+        /* A fragmented box's vertical padding applies to the whole flow, not to
+           each column, so it belongs to the container above. Horizontal padding
+           is different: measured on every column of the same chapter, so the
+           left/right margins stay here where the reader's measure consumes
+           them. */
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
         overflow: visible !important;
         box-sizing: border-box !important;
       }
@@ -131,6 +217,50 @@ export function buildPaginationCss(opts: PaginationCssOptions): string {
         display: none;
       }
     `;
+}
+
+/**
+ * The prose measure, kept inside a paginated column.
+ *
+ * Scrolling mode holds a line to ~65 characters (`max-width: min(65ch, 100%)`
+ * on body). A column cannot use `max-width` — body is the fragmented box and
+ * must fill the page — so `buildPaginationCss` drops it, and on a wide window
+ * every line ran the whole page: measured on *Prisioneros de la geografía* at a
+ * 1120px page box, ~150 characters a line, twice what a reader can track.
+ *
+ * The same measure comes back as inline padding instead, which a column DOES
+ * honour on every fragment (see `buildPaginationCss`): each side gets at least
+ * the reader's margin, or half of what is left once the 65ch line is placed.
+ * The page box, the column width and the page step are untouched, so paging
+ * geometry cannot move. `ch` resolves against body's own font size, so the
+ * measure follows the reader's zoom exactly as in scrolling mode.
+ *
+ * Prose only: a plate or an image-only document has its measure released on
+ * purpose.
+ */
+function buildPaginatedMeasureCss(opts: ReaderCssOptions, columnCount: 1 | 2): string {
+  const pagination = opts.pagination;
+  if (!pagination || (opts.layout && opts.layout !== 'prose')) return '';
+  const w = Math.max(1, Math.round(pagination.width));
+  const left = Number.isFinite(opts.margins.left) ? Math.max(0, opts.margins.left) : 0;
+  const right = Number.isFinite(opts.margins.right) ? Math.max(0, opts.margins.right) : 0;
+  if (columnCount === 2) {
+    // Each column is half the page box; enforce at least a 1.25rem inner gutter
+    // per side so the two columns never touch even at 0rem user margins.
+    const colW = Math.max(1, Math.round(w / 2));
+    return `
+      body {
+        padding-left: max(${left}rem, 1.25rem, calc((${colW}px - 65ch) / 2)) !important;
+        padding-right: max(${right}rem, 1.25rem, calc((${colW}px - 65ch) / 2)) !important;
+      }
+`;
+  }
+  return `
+      body {
+        padding-left: max(${left}rem, calc((${w}px - 65ch) / 2)) !important;
+        padding-right: max(${right}rem, calc((${w}px - 65ch) / 2)) !important;
+      }
+`;
 }
 
 /**
@@ -197,7 +327,59 @@ function buildPaginatedMediaCeiling(opts: ReaderCssOptions): string {
         max-height: ${ceiling} !important;
         ${plateDisplay}
       }
-    `;
+${opts.layout === 'image-only' ? buildPaginatedPlateCss(ceiling) : ''}    `;
+}
+
+/**
+ * Plates in paginated mode: no blank page, and a two-image spread on one page.
+ *
+ * Measured on *Prisioneros de la geografía*, chapter 4's map document laid out
+ * as THREE pages: an empty one, then the left half of the map, then the right
+ * half. The stacked rule's block margin (`margin-block: 0.5em`) plus a plate
+ * capped to the full page height cannot fit the first column, so the browser
+ * pushed the plate to the next one (where the margin is truncated after the
+ * break) and left the first blank; and stacking put each half on a page of its
+ * own, so the map was never seen whole.
+ *
+ * In a column the plates lose their block margin, and the block holding the
+ * pair (see `IMAGE_PAIR_ATTR`) becomes one row the height of the page: the two
+ * halves sit side by side, each capped to the page height and to half its
+ * width, and whatever spacer the book put between them is hidden. Scrolling
+ * mode never sees these rules.
+ */
+function buildPaginatedPlateCss(ceiling: string): string {
+  return `
+      body img[${STACKED_IMAGE_ATTR}] {
+        margin-block: 0 !important;
+      }
+      body [${IMAGE_PAIR_ATTR}] {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        align-items: center !important;
+        justify-content: center !important;
+        height: ${ceiling} !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        break-inside: avoid !important;
+      }
+      body [${IMAGE_PAIR_ATTR}] > * {
+        flex: 0 1 auto !important;
+        min-width: 0 !important;
+        max-width: 50% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      body [${IMAGE_PAIR_ATTR}] > :not(:has(img)) {
+        display: none !important;
+      }
+      body [${IMAGE_PAIR_ATTR}] img {
+        max-width: 100% !important;
+        width: auto !important;
+        height: auto !important;
+        margin: 0 !important;
+      }
+`;
 }
 
 /**
@@ -243,6 +425,30 @@ function buildPaginatedTableFallback(opts: ReaderCssOptions): string {
     `;
 }
 
+/**
+ * Paginated fallback for tall code blocks (`<pre>`) and figure vertical rhythm.
+ *
+ * A `<pre>` carries `break-inside: avoid` (S1), so a code listing taller than
+ * the page box would otherwise be clipped by `html { overflow-y: hidden }`.
+ * Bounding its height to the column ceiling with `overflow: auto` lets the
+ * listing scroll inside its column without breaking pagination geometry.
+ */
+function buildPaginatedCodeFallback(opts: ReaderCssOptions): string {
+  const ceiling = paginatedContentCeiling(opts);
+  if (ceiling === null) return '';
+  return `
+      body pre {
+        max-height: ${ceiling} !important;
+        overflow: auto !important;
+        scrollbar-width: thin !important;
+        scrollbar-color: rgba(128, 128, 128, 0.45) transparent !important;
+      }
+      body figure {
+        margin: 1em auto !important;
+      }
+    `;
+}
+
 // NOTE (U5.4): the hex literals below are intentional. They style HTML
 // injected into the EPUB iframe, where the app's CSS tokens do not exist,
 // so var(--color-*) references would resolve to nothing.
@@ -254,10 +460,10 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #faf8f5; color: #333; }
         a { color: #3366cc; }
         h1, h2, h3, h4, h5, h6 { color: #1a1a1a !important; }
-        blockquote { color: #5a544a !important; border-left: 3px solid #d8d0c4 !important; background: #f3efe8 !important; }
+        blockquote { color: #5a544a !important; background-color: transparent !important; border: none !important; }
         code { color: #7a3b2e !important; background: #efe9dd !important; }
         pre { color: #333 !important; background: #f3efe8 !important; border: 1px solid #e2dacb !important; }
-        hr { border-color: #d8d0c4 !important; }
+        hr { border-color: color-mix(in srgb, #333 18%, transparent) !important; }
         table, th, td { border-color: #d8d0c4 !important; }
         th { background: #f3efe8 !important; }
         figcaption { color: #8a8478 !important; }
@@ -266,10 +472,10 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #f5eedd; color: #5b4636; }
         a { color: #8b6914; }
         h1, h2, h3, h4, h5, h6 { color: #3f2f22 !important; }
-        blockquote { color: #6b563d !important; border-left: 3px solid #d6c49a !important; background: #efe3cb !important; }
+        blockquote { color: #6b563d !important; background-color: transparent !important; border: none !important; }
         code { color: #6b3b1f !important; background: #e9dcc0 !important; }
         pre { color: #5b4636 !important; background: #efe3cb !important; border: 1px solid #d6c49a !important; }
-        hr { border-color: #d6c49a !important; }
+        hr { border-color: color-mix(in srgb, #5b4636 18%, transparent) !important; }
         table, th, td { border-color: #d6c49a !important; }
         th { background: #efe3cb !important; }
         figcaption { color: #97805a !important; }
@@ -278,10 +484,10 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #0f1320; color: #c8ccd8; }
         a { color: #7bb8ff; }
         h1, h2, h3, h4, h5, h6 { color: #eef1f8 !important; }
-        blockquote { color: #9aa3bd !important; border-left: 3px solid #2c3a55 !important; background: #151b2e !important; }
+        blockquote { color: #9aa3bd !important; background-color: transparent !important; border: none !important; }
         code { color: #ffb86b !important; background: #1a2238 !important; }
         pre { color: #c8ccd8 !important; background: #151b2e !important; border: 1px solid #2c3a55 !important; }
-        hr { border-color: #2c3a55 !important; }
+        hr { border-color: color-mix(in srgb, #c8ccd8 18%, transparent) !important; }
         table, th, td { border-color: #2c3a55 !important; }
         th { background: #151b2e !important; }
         figcaption { color: #7d86a0 !important; }
@@ -290,10 +496,10 @@ export function getThemeStyles(themeMode: string): string {
         body { background: #000000; color: #b8bcc8; }
         a { color: #7bb8ff; }
         h1, h2, h3, h4, h5, h6 { color: #e8ebf4 !important; }
-        blockquote { color: #8f97ad !important; border-left: 3px solid #22262f !important; background: #0a0c10 !important; }
+        blockquote { color: #8f97ad !important; background-color: transparent !important; border: none !important; }
         code { color: #ffb86b !important; background: #0d0f14 !important; }
         pre { color: #b8bcc8 !important; background: #0a0c10 !important; border: 1px solid #22262f !important; }
-        hr { border-color: #22262f !important; }
+        hr { border-color: color-mix(in srgb, #b8bcc8 18%, transparent) !important; }
         table, th, td { border-color: #22262f !important; }
         th { background: #0a0c10 !important; }
         figcaption { color: #737a8c !important; }
@@ -334,16 +540,84 @@ export function getThemeScrollbarColor(themeMode: string): string {
 }
 
 export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
-  const justify = opts.textAlign.toLowerCase() === 'justify';
-  // U1: justification without hyphenation rivers. Justify always hyphenates;
-  // explicit hyphenation still controls the left/center paths.
-  const hyphensValue = opts.hyphenation || justify ? 'auto' : 'none';
+  const usePublisherStyles = opts.publisherStyles === true;
+  const hyphensValue = opts.hyphenation ? 'auto' : 'none';
   const effectiveFontSize = (opts.fontSize * opts.zoomLevel) / 100;
   const themeCss = getThemeStyles(opts.themeMode);
+  const customBodyTypographyCss = usePublisherStyles
+    ? ''
+    : `
+        line-height: ${opts.lineHeight} !important;
+        letter-spacing: ${opts.letterSpacing}px !important;`;
+  const customElementTypographyCss = usePublisherStyles
+    ? ''
+    : `
+      /* Alignment targets prose blocks only (ReadiumCSS parity): headings
+        (h1..h6), figures, captions, explicit author alignments, and epigraph /
+        dedication / verse blocks keep their natural or publisher alignment. */
+      body p:where(:not([align]):not([style*="text-align"])),
+      body li:where(:not([align]):not([style*="text-align"])),
+      body dd:where(:not([align]):not([style*="text-align"])),
+      body dt:where(:not([align]):not([style*="text-align"])) {
+        text-align: ${opts.textAlign} !important;
+      }
+      body figure p,
+      body figcaption p,
+      body center p,
+      body [epub\\:type~="epigraph"] p,
+      body [role~="doc-epigraph"] p,
+      body .epigraph p,
+      body .dedication p,
+      body .poetry p,
+      body .verse p {
+        text-align: inherit !important;
+      }
+      /* Line height needs the same reach, for exactly the same reason, and it
+        was the last setting still written only on body. The book sets
+        line-height: 1.25 on p, on .noindent and on .center, so a declaration on
+        the element beat the inherited one and the control did nothing:
+        measured in the chapter iframe, body resolved 49.92px at 2.4x while
+        every paragraph stayed at 22.75px (18.2px x 1.25) - and stepping to 2.0x
+        moved body to 41.6px and left the paragraphs at 22.75px. */
+      body p, body div, body li, body dd, body dt, body blockquote,
+      body h1, body h2, body h3, body h4, body h5, body h6 {
+        line-height: ${opts.lineHeight} !important;
+      }
+      /* Paragraph spacing carried no !important and was the only rule in this
+        block without it, so the book's own stylesheet won and the control did
+        nothing. Covers div-wrapped paragraphs too, which many EPUBs use. */
+      body p, body div > p, body p + p {
+        margin-top: 0 !important;
+        margin-bottom: ${opts.paragraphSpacing}em !important;
+      }`;
+  const customIndentResetCss =
+    !usePublisherStyles && opts.paragraphSpacing > 0
+      ? 'body p, body div { text-indent: 0 !important; }'
+      : '';
+  const columnCount: 1 | 2 =
+    opts.pagination && opts.layout !== 'image-only'
+      ? resolveColumnCount(opts.columns ?? 'one', opts.pagination.width)
+      : 1;
   // Pagination wins over the scroll rules below by being emitted last: the
   // scroll path sets `height:auto`, `overflow-y:visible` and a centred
   // `max-width`, and every one of those must lose to the column box.
-  const paginationCss = opts.pagination ? buildPaginationCss(opts.pagination) : '';
+  //
+  // The vertical inset is passed in only for prose: `buildImageOnlyCss` gives a
+  // plate the whole page, and it can only do that if nothing reserves the top
+  // and bottom band. See `buildPaginationCss` for why the inset is the page
+  // box's business and not `body`'s.
+  const paginationCss = opts.pagination
+    ? buildPaginationCss(
+        opts.pagination,
+        opts.layout === 'image-only'
+          ? null
+          : {
+              top: Number.isFinite(opts.margins.top) ? Math.max(0, opts.margins.top) : 0,
+              bottom: Number.isFinite(opts.margins.bottom) ? Math.max(0, opts.margins.bottom) : 0,
+            },
+        columnCount,
+      )
+    : '';
   // Emitted LAST so it wins the cascade over both the scroll and the pagination
   // blocks above: an image-only document is a plate either way, and both blocks
   // centre `body` at the prose measure.
@@ -352,10 +626,12 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
   // (`max-height: none`) so a plate can be zoomed, which in a column would let a
   // plate grow taller than the page it is printed on. See the function.
   const paginatedMediaCss = buildPaginatedMediaCeiling(opts);
+  const paginatedMeasureCss = buildPaginatedMeasureCss(opts, columnCount);
   // Last of the paginated blocks: it has to win over the generic `body table`
   // rule above (`overflow-x: auto` with no height bound), which is what left a
   // table taller than the page with its bottom unreachable.
   const paginatedTableCss = buildPaginatedTableFallback(opts);
+  const paginatedCodeCss = buildPaginatedCodeFallback(opts);
 
   return `
       ${themeCss}
@@ -370,12 +646,12 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         min-height: 100% !important;
         max-height: none !important;
         overflow: visible !important;
-        font-size: ${effectiveFontSize}% !important;
-        line-height: ${opts.lineHeight} !important;
-        letter-spacing: ${opts.letterSpacing}px !important;
+        font-size: ${effectiveFontSize}% !important;${customBodyTypographyCss}
         direction: ${opts.direction} !important;
         hyphens: ${hyphensValue} !important;
         text-wrap: pretty !important;
+        text-rendering: optimizeLegibility !important;
+        font-kerning: normal !important;
         /* U6: long-session legibility. */
         orphans: 3 !important;
         widows: 3 !important;
@@ -386,24 +662,79 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         max-width: min(65ch, 100%) !important;
         margin: 0 auto !important;
         box-sizing: border-box !important;
+      }${customElementTypographyCss}
+      /* Collapse Calibre empty/NBSP spacer paragraphs without removing DOM
+         nodes (preserves CFI stability): one intentional blank line stays a
+         crisp 0.65em pause; consecutive stacked spacers collapse to one. */
+      body p[data-nexo-spacer="true"] {
+        margin: 0 !important;
+        padding: 0 !important;
+        height: 0.65em !important;
+        line-height: 0.65 !important;
       }
-      /* Alignment must reach the text elements, not just body: EPUB stylesheets
-        routinely set text-align on p/div/headings, and those descend from body,
-        so a body-only rule loses. */
-      body p, body div, body li, body dd, body dt, body blockquote,
-      body h1, body h2, body h3, body h4, body h5, body h6 {
-        text-align: ${opts.textAlign} !important;
+      body p[data-nexo-spacer="true"] + p[data-nexo-spacer="true"] {
+        display: none !important;
       }
-      /* Paragraph spacing carried no !important and was the only rule in this
-        block without it, so the book's own stylesheet won and the control did
-        nothing. Covers div-wrapped paragraphs too, which many EPUBs use. */
-      body p, body div > p, body p + p {
-        margin-bottom: ${opts.paragraphSpacing}em !important;
+      /* EPUB 3 / DPUB-ARIA inline footnotes: hide from main reading flow via
+         CSS only (never remove DOM nodes so CFI indices stay 100% intact).
+         Dedicated endnotes chapters (<section epub:type="endnotes">) remain
+         visible when navigated to directly. */
+      body aside[epub\\:type~="footnote"],
+      body aside[epub\\:type~="rearnote"],
+      body aside[role~="doc-footnote"],
+      body aside[role~="doc-rearnote"] {
+        display: none !important;
+      }
+      /* EPUB 3 / DPUB-ARIA footnote reference triggers: subtle superscript
+         styling without !important so publisher styling wins when present. */
+      body a[epub\\:type~="noteref"],
+      body a[role~="doc-noteref"] {
+        vertical-align: super;
+        font-size: 0.78em;
+        line-height: normal;
       }
       /* U6: spacing XOR indent. Book stylesheets that indent would double
         up with our paragraph spacing, so indent loses when spacing is on. */
-      ${opts.paragraphSpacing > 0 ? 'body p, body div { text-indent: 0 !important; }' : ''}
+      ${customIndentResetCss}
+      /* Micro-typography: balance chapter/part headings so titles do not strand
+         a single orphan word on the last line. */
+      body h1, body h2, body h3, body h4 {
+        text-wrap: balance !important;
+      }
+      /* Neutralize hardcoded publisher background-color boxes on prose
+         containers so beige/white publisher styles never clash with Paper,
+         Sepia, Night, or OLED themes. Preserves mark, code, pre, table, th,
+         td, blockquote, and custom highlight overlays. */
+      body div, body section, body aside, body p, body header,
+      body h1, body h2, body h3, body h4, body h5, body h6 {
+        background-color: transparent !important;
+      }
+      /* Kindle / Apple Books / Kobo style blockquote: clean indentation,
+         no forced left border or gray box (Calibre uses nested blockquotes
+         purely for indentation, including headings and poems). */
+      body blockquote {
+        margin: 0.35em 0 0.35em 1.25em !important;
+        padding: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+        background-color: transparent !important;
+      }
+      body blockquote blockquote {
+        margin: 0 0 0 0.75em !important;
+        padding: 0 !important;
+        border: none !important;
+        background-color: transparent !important;
+      }
+      body blockquote p {
+        margin-top: 0 !important;
+        margin-bottom: 0.25em !important;
+        text-indent: 0 !important;
+      }
+      body blockquote p:last-child {
+        margin-bottom: 0 !important;
+      }
       body pre {
+        tab-size: 4 !important;
         white-space: pre-wrap !important;
         overflow-x: auto !important;
         overflow-wrap: break-word !important;
@@ -454,7 +785,15 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         margin-block: 1em;
         float: none !important;
       }
-      /* U4: figures read as intentional spreads; captions stay muted. */
+      /* Inline icons, formulas, and ornaments inside prose stay inline with
+         the line box instead of forcing block breaks, while solo/stacked
+         plates keep their block-level layout above. */
+      body :is(p, li, span, a) img:not([${SOLO_IMAGE_ATTR}]):not([${STACKED_IMAGE_ATTR}]) {
+        display: inline;
+        vertical-align: middle;
+      }
+      /* U4: figures read as intentional spreads; captions stay muted and
+         attached to their figure (ReadiumCSS parity). */
       body figure {
         margin: 2em auto !important;
         text-align: center !important;
@@ -463,6 +802,37 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
       body figcaption {
         font-size: 0.85em !important;
         margin-top: 0.5em !important;
+        break-before: avoid !important;
+        page-break-before: avoid !important;
+        opacity: 0.85;
+      }
+      /* Lists: preserve clean editorial indentation and prevent nested
+         paragraphs inside list items from double-indenting or adding trailing
+         gaps. */
+      body ul,
+      body ol {
+        padding-inline-start: 1.5em;
+        margin-block: 0.75em;
+      }
+      body ul ul,
+      body ul ol,
+      body ol ul,
+      body ol ol {
+        margin-block: 0.25em;
+      }
+      body li > p {
+        text-indent: 0 !important;
+      }
+      body li > p:last-child {
+        margin-bottom: 0 !important;
+      }
+      /* Thematic <hr> scene-break divider: crisp hairline when the publisher
+         did not supply an image or height ornament. Adapts to all 4 themes. */
+      body hr:not([style*="background"]):not([style*="height"]) {
+        border: none;
+        border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+        margin: 1.5em auto;
+        width: 35%;
       }
       /* U4: wide tables scroll instead of breaking the measure. */
       body table {
@@ -476,11 +846,13 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
         and the headings additionally break-after. Structural only — no color,
         so the four themes are unaffected. */
       body h1, body h2, body h3, body h4, body h5, body h6,
-      body figure, body table, body pre, body img, body svg, body tr {
+      body blockquote, body figure, body figcaption, body table, body pre, body img, body svg, body tr {
         break-inside: avoid !important;
+        page-break-inside: avoid !important;
       }
       body h1, body h2, body h3, body h4, body h5, body h6 {
         break-after: avoid !important;
+        page-break-after: avoid !important;
       }
       /* S2: hyphenation limits (ReadiumCSS-html5patch). hyphens is set on
         body, so headings, code, pre and captions inherit it and get hyphenated
@@ -591,7 +963,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
       body :lang(ko) :is(em, i, cite, dfn) {
         font-style: normal;
       }
-${paginationCss}${imageOnlyCss}${paginatedMediaCss}${paginatedTableCss}    `;
+${paginationCss}${paginatedMeasureCss}${imageOnlyCss}${paginatedMediaCss}${paginatedTableCss}${paginatedCodeCss}    `;
 }
 
 /**

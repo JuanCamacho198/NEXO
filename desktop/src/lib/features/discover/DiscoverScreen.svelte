@@ -1,15 +1,17 @@
 <script lang="ts">
+  import Button from '$lib/shared/ui/forms/Button.svelte';
+  import { coverGrid } from '$lib/shared/ui/emberStyles';
   import { discoverState, filterBooksByChip } from './DiscoverDomainState.svelte';
   import { discoverErrorKey } from './discoverErrorCopy';
   import { DISCOVER_RAIL_LIMIT } from './railPlan';
   import type { DiscoverRailState } from './DiscoverRailsDomainState.svelte';
-  import type {
-    CatalogBook,
-    CatalogErrorCode,
-    CatalogSourceInfo,
+  import {
+    BUILTIN_GUTENDEX,
+    type CatalogBook,
+    type CatalogErrorCode,
+    type CatalogSourceInfo,
   } from '$lib/shared/services/catalog';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
-  import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
   import type { ReaderBook } from '$lib/shared/types';
   import { openableLibraryBook } from './discoverLibraryMatch';
@@ -18,6 +20,7 @@
   import DiscoverDetail from './DiscoverDetail.svelte';
   import DiscoverHero from './DiscoverHero.svelte';
   import DiscoverOfflineState from './DiscoverOfflineState.svelte';
+  import DiscoverRailGroupNotice from './DiscoverRailGroupNotice.svelte';
   import DiscoverRailSection from './DiscoverRailSection.svelte';
   import DiscoverSkeletonCard from './DiscoverSkeletonCard.svelte';
   import DiscoverSourceRow from './DiscoverSourceRow.svelte';
@@ -33,7 +36,12 @@
     atDepthCap: boolean;
   };
 
-  let { t, onOpenBook }: { t: Translate; onOpenBook?: (book: ReaderBook) => void } = $props();
+  let {
+    t,
+    onOpenBook,
+    onGoToLibrary,
+  }: { t: Translate; onOpenBook?: (book: ReaderBook) => void; onGoToLibrary?: () => void } =
+    $props();
 
   /** Live source count for the hero pill (`En línea · N fuentes`). */
   let sourceCount = $state(0);
@@ -131,15 +139,27 @@
     }),
   );
 
-  /** "Ver todo": scope the browse view to this author shelf's term. */
+  /**
+   * "Ver todo" is only expressible for a shelf that carries a term the source
+   * can page. The two fixed-source shelves (`popular`, `opds`) have no query, so
+   * opening a scope for them could only ever reopen the same page.
+   */
   function openRailScope(index: number): void {
     const spec = discoverState.railsState.specs[index];
-    if (!spec) return;
+    if (!spec || spec.kind !== 'topic') return;
     void discoverState.openRailScope({
       kind: 'term',
       term: spec.term,
       titleKey: spec.titleKey,
+      sourceId: BUILTIN_GUTENDEX,
+      // The shelf was built from `?topic=`; "Ver todo" must keep asking that.
+      topic: true,
     });
+  }
+
+  /** Only a `topic` rail has a term to page through; the fixed shelves do not. */
+  function railHasScope(index: number): boolean {
+    return discoverState.railsState.specs[index]?.kind === 'topic';
   }
 
   const scopeView = $derived.by<ScopeView | null>(() => {
@@ -205,14 +225,11 @@
 
   {#if searchActive}
     <div class="flex flex-col gap-3">
-      <h2 class="m-0 text-lg font-semibold text-(--color-primary)">
+      <h2 class="m-0 text-xl font-bold tracking-[-0.01em] text-(--color-primary)">
         {t('discover.searchResults')}
       </h2>
       {#if discoverState.status === 'loading'}
-        <div
-          class="grid gap-3"
-          style="grid-template-columns: repeat(auto-fill, minmax(160px, 1fr))"
-        >
+        <div class={coverGrid}>
           {#each Array.from({ length: DISCOVER_RAIL_LIMIT }, (_, i) => i) as i (i)}
             <DiscoverSkeletonCard />
           {/each}
@@ -220,13 +237,6 @@
       {:else if discoverState.status === 'empty'}
         <div class="flex max-w-2xl flex-col items-start gap-2">
           <p class="m-0 text-sm text-(--color-text-muted)">{t('discover.empty')}</p>
-          <button
-            type="button"
-            class="rounded-md border border-(--color-primary)/25 bg-(--color-primary)/8 px-3 py-1.5 text-sm font-medium text-(--color-primary) transition-colors hover:bg-(--color-primary)/15"
-            onclick={() => navigationState.navigateToAddons()}
-          >
-            {t('discover.manageAddons')}
-          </button>
         </div>
       {:else if discoverState.status === 'offline' || discoverState.status === 'error'}
         <div class="flex max-w-2xl flex-col items-start gap-2">
@@ -235,19 +245,12 @@
             {:else if discoverState.errorCode === 'NOT_FOUND'}{t('discover.errorNotFound')}
             {:else}{t(discoverErrorKey(discoverState.errorCode))}{/if}
           </p>
-          <button
-            type="button"
-            class="rounded-md border border-(--color-primary)/25 bg-(--color-primary)/8 px-3 py-1.5 text-sm font-medium text-(--color-primary) transition-colors hover:bg-(--color-primary)/15"
-            onclick={() => void discoverState.retry()}
-          >
+          <Button variant="secondary" size="sm" onclick={() => void discoverState.retry()}>
             {t('discover.retry')}
-          </button>
+          </Button>
         </div>
       {:else if showSearchGrid}
-        <div
-          class="grid gap-3"
-          style="grid-template-columns: repeat(auto-fill, minmax(160px, 1fr))"
-        >
+        <div class={coverGrid}>
           {#each discoverState.books as book (book.id)}
             <DiscoverCard
               {book}
@@ -270,35 +273,30 @@
   {:else if scopeView}
     <div class="flex flex-col gap-3">
       <div class="flex items-baseline justify-between gap-3">
-        <h2 class="m-0 text-lg font-semibold text-(--color-primary)">{t(scopeView.titleKey)}</h2>
-        <button
-          type="button"
-          class="rounded-md px-2 py-1 text-sm font-medium text-(--color-primary) transition-colors hover:bg-(--color-primary)/10"
-          onclick={() => discoverState.closeRailScope()}
-        >
+        <h2 class="m-0 text-xl font-bold tracking-[-0.01em] text-(--color-primary)">
+          {t(scopeView.titleKey)}
+        </h2>
+        <Button variant="link" size="sm" onclick={() => discoverState.closeRailScope()}>
           {t('discover.railScope.back')}
-        </button>
+        </Button>
       </div>
       {#if scopeView.error}
         <div class="flex max-w-2xl flex-col items-start gap-2">
           <p class="m-0 text-sm text-(--color-text-muted)">
             {t(discoverErrorKey(scopeView.error))}
           </p>
-          <button
-            type="button"
-            class="rounded-md border border-(--color-primary)/25 bg-(--color-primary)/8 px-3 py-1.5 text-sm font-medium text-(--color-primary) transition-colors hover:bg-(--color-primary)/15"
+          <Button
+            variant="secondary"
+            size="sm"
             onclick={() => void discoverState.loadRailScopeNextPage()}
           >
             {t('discover.retry')}
-          </button>
+          </Button>
         </div>
       {:else if scopeView.books.length === 0}
         <p class="max-w-2xl text-sm text-(--color-text-muted)">{t('discover.empty')}</p>
       {:else}
-        <div
-          class="grid gap-3"
-          style="grid-template-columns: repeat(auto-fill, minmax(160px, 1fr))"
-        >
+        <div class={coverGrid}>
           {#each scopeView.books as book (book.id)}
             <DiscoverCard
               {book}
@@ -315,7 +313,7 @@
       {/if}
     </div>
   {:else if showOffline}
-    <DiscoverOfflineState {t} onRetry={retryRails} />
+    <DiscoverOfflineState {t} onRetry={retryRails} {onGoToLibrary} />
   {:else}
     <DiscoverSourceRow
       {t}
@@ -328,11 +326,25 @@
         title={railTitles[index] ?? ''}
         state={rail.state}
         books={rail.books}
+        canViewAll={railHasScope(index)}
         {t}
         onOpen={(book) => void discoverState.openDetail(book)}
         onPrefetch={(book) => discoverState.prefetchDetail(book)}
         onRetry={() => void discoverState.retryRail(index)}
         onViewAll={() => openRailScope(index)}
+      />
+    {/each}
+    <!--
+      Grouped failure notices go BELOW every rail: the shelves that worked must
+      stay on the first screen, so the reader scrolls to the notice instead of
+      being told about a failure before seeing anything.
+    -->
+    {#each discoverState.railsState.visibleFailedGroups as group (group)}
+      <DiscoverRailGroupNotice
+        {group}
+        {t}
+        onRetry={() => void discoverState.retryRailGroup(group)}
+        onDismiss={() => discoverState.dismissRailGroup(group)}
       />
     {/each}
   {/if}

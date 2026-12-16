@@ -145,7 +145,7 @@ fn restart_roundtrip_preserves_settings_and_stats() {
         assert_eq!(settings[0].key, "ui.theme");
         assert_eq!(settings[0].value_json, "\"sepia\"");
 
-        let stats = repository.get_reading_stats(Some("book-restart")).unwrap();
+        let stats = repository.get_reading_stats(Some("book-restart"), "u-parity").unwrap();
         assert_eq!(stats.total_sessions, 1);
         assert_eq!(stats.total_minutes_read, 5);
     }
@@ -441,7 +441,7 @@ fn save_reading_session_returns_deterministic_id_and_dto_roundtrip() {
 }
 
 #[test]
-fn reading_streak_counts_legacy_and_user_scoped_rows_union() {
+fn reading_streak_ignores_legacy_rows_without_an_owner() {
     use chrono::Duration;
 
     let db_path = temp_db_path();
@@ -453,7 +453,8 @@ fn reading_streak_counts_legacy_and_user_scoped_rows_union() {
     let yesterday = (today - Duration::days(1)).to_rfc3339();
     let today_rfc = today.to_rfc3339();
 
-    // Legacy ('' user) session yesterday — still counted for any user.
+    // Legacy ('' user) session yesterday — belongs to no account, so it must
+    // not bridge the gap for anyone.
     repository
         .save_reading_session(ReadingSessionInput {
             user_id: "".to_string(),
@@ -489,9 +490,9 @@ fn reading_streak_counts_legacy_and_user_scoped_rows_union() {
         })
         .unwrap();
 
-    // u1: today (u1) + yesterday (legacy '') -> 2-day streak.
+    // u1: today only; the legacy yesterday row no longer extends it -> 1.
     let streak = repository.get_reading_streak(None, "u1", 0).unwrap();
-    assert_eq!(streak, 2);
+    assert_eq!(streak, 1);
 
     let _ = fs::remove_file(db_path);
 }
@@ -566,6 +567,7 @@ fn upsert_remote_highlights_merges_through_facade_and_summary_round_trips() {
         note: Some("a note".to_string()),
         color: "#FACC15".to_string(),
         page: Some(1),
+        rect_json: None,
         updated_at_epoch_millis: 1_700_000_000_000,
         deleted_at_epoch_millis: None,
     };
@@ -578,6 +580,7 @@ fn upsert_remote_highlights_merges_through_facade_and_summary_round_trips() {
         note: None,
         color: "#FACC15".to_string(),
         page: Some(1),
+        rect_json: None,
         updated_at_epoch_millis: 1_700_000_000_001,
         deleted_at_epoch_millis: None,
     };
@@ -656,12 +659,20 @@ fn upsert_remote_highlights_summary_serde_contract() {
         note: None,
         color: "#FACC15".to_string(),
         page: Some(1),
+        rect_json: Some(
+            "{\"v\":1,\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4}]}".to_string(),
+        ),
         updated_at_epoch_millis: 1000,
         deleted_at_epoch_millis: Some(2000),
     };
     let row_json = serde_json::to_value(&row).unwrap();
     assert!(row_json.get("cfiRange").is_some());
     assert!(row_json.get("textContent").is_some());
+    // The jsonb payload reaches Rust as TEXT; the camelCase contract must carry it.
+    assert_eq!(
+        row_json.get("rectJson").and_then(|v| v.as_str()),
+        Some("{\"v\":1,\"rects\":[{\"left\":1,\"top\":2,\"width\":3,\"height\":4}]}")
+    );
     assert!(row_json.get("updatedAtEpochMillis").is_some());
     assert!(row_json.get("deletedAtEpochMillis").is_some());
 }

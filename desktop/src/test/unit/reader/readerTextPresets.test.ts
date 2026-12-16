@@ -3,6 +3,7 @@ import {
   ALIGN_CYCLE,
   FONT_FAMILY_PRESETS,
   LINE_HEIGHT_PRESETS,
+  MARGIN_MAX_HORIZONTAL_REM,
   MARGIN_MAX_REM,
   MARGIN_MIN_REM,
   MARGIN_STEP_REM,
@@ -29,9 +30,14 @@ describe('readerTextPresets', () => {
     expect(THEME_PRESETS.find((t) => t.name === 'night')?.bg).not.toBe('#000000');
   });
 
-  it('FONT_FAMILY_PRESETS has 8 entries with the book face first', () => {
-    expect(FONT_FAMILY_PRESETS).toHaveLength(8);
+  it('FONT_FAMILY_PRESETS has 9 entries with the book face first and OpenDyslexic included', () => {
+    expect(FONT_FAMILY_PRESETS).toHaveLength(9);
     expect(FONT_FAMILY_PRESETS[0]?.value).toBe('');
+    expect(FONT_FAMILY_PRESETS.find((p) => p.value === 'OpenDyslexic')).toEqual({
+      value: 'OpenDyslexic',
+      labelKey: 'reader.fontOpenDyslexic',
+      selfHosted: true,
+    });
   });
 
   it('every preset carries a label key, and only real faces are self-hosted', () => {
@@ -56,6 +62,14 @@ describe('readerTextPresets', () => {
     expect(MARGIN_STEP_REM).toBeGreaterThan(0);
     // The step must divide the range, or the slider cannot reach its own max.
     expect((MARGIN_MAX_REM - MARGIN_MIN_REM) % MARGIN_STEP_REM).toBeCloseTo(0);
+  });
+
+  it('gives the horizontal margin more range than the vertical one', () => {
+    // The vertical axis spends a page's height; the horizontal axis spends
+    // width a paginated page has far more of, and 4rem a side left the text
+    // looking full-width in a 1120px page box.
+    expect(MARGIN_MAX_HORIZONTAL_REM).toBeGreaterThan(MARGIN_MAX_REM);
+    expect((MARGIN_MAX_HORIZONTAL_REM - MARGIN_MIN_REM) % MARGIN_STEP_REM).toBeCloseTo(0);
   });
 });
 

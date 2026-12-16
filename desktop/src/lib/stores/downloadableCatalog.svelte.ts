@@ -22,13 +22,17 @@ import {
   shouldShowDrivePrompt,
 } from '$lib/shared/services/driveConnectPromptGate';
 import { parseCanonicalBookName } from '$lib/shared/protocol/DriveCatalogContract';
+import { listCatalogOnlyBooks } from './cloudCatalogListing';
+import { readCachedListing, saveCachedListing } from './downloadableCatalogCache';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { importRecoveredBook } from '$lib/shared/recovery/desktopRecoveryImport';
 import { extractEpubMetadataFromBytes } from '$lib/shared/services/epubImportMetadata';
 import { logger } from '$lib/shared/logger/Logger';
+import { isNetworkFailure } from '$lib/shared/services/networkFailure';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -65,6 +69,8 @@ let downloadErrorMsg: string | null = $state(null);
  * no books, while "not connected" is the ordinary state and must stay quiet.
  */
 let loadErrorMsg: string | null = $state(null);
+/** The last listing could not reach the network: a calm state, never an error banner. */
+let listingOffline: boolean = $state(false);
 
 /**
  * One-time "Connect Google Drive?" pre-prompt request (login-drive-separation).
@@ -85,6 +91,7 @@ export function clearDrivePrompt(): void {
 
 export function declineDrivePrompt(): void {
   drivePromptPending = false;
+  pendingDownloadId = null;
   const userId = authState.userId;
   const marker = markDriveDeclined(userId);
   if (marker === null || typeof localStorage === 'undefined') return;
@@ -106,6 +113,8 @@ function readDriveDeclineMarker(userId: string | null): string | null {
 
 const DRIVE_NOT_CONNECTED_COPY =
   'Google Drive is not connected. Connect Google Drive in Settings to download books.';
+
+const NOT_IN_DRIVE_COPY = 'This book is not in your Google Drive.';
 
 // ─── Public Setters ───────────────────────────────────────────────────
 
@@ -133,10 +142,86 @@ export function clearLoadError(): void {
   loadErrorMsg = null;
 }
 
+/** The backend answered again: stop showing the listing as offline. */
+export function clearOffline(): void {
+  listingOffline = false;
+}
+
 // ─── Drive Listing (REQ-01) ───────────────────────────────────────────
 
 /** Module-level in-flight guard: concurrent mounts/refreshes share one listing. */
 let availableLoadPromise: Promise<void> | null = null;
+
+/** True while the list came from the catalog alone, so Drive names are guesses. */
+let listedFromCatalog = false;
+
+/** Book whose download raised the Drive offer; resumed once Drive connects. */
+let pendingDownloadId: string | null = null;
+
+async function loadFromCatalogOnly(): Promise<void> {
+  const userId = authState.userId;
+  if (!userId) {
+    downloadableBooks = [];
+    listedFromCatalog = false;
+    return;
+  }
+  try {
+    const [rows, localBooks] = await Promise.all([
+      new SupabaseBookCatalogSync(userId).fetchCatalog(),
+      libraryPort.listLibraryBooks(),
+    ]);
+    downloadableBooks = listCatalogOnlyBooks(rows, new Set(localBooks.map((b) => b.id)));
+    listedFromCatalog = true;
+    loadErrorMsg = null;
+    listingOffline = false;
+    saveCachedListing(userId, downloadableBooks);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : 'Failed to load cloud books';
+    if (isNetworkFailure(e)) {
+      await markListingOffline(message);
+      return;
+    }
+    loadErrorMsg = message;
+    logger.error('downloadableCatalog: catalog listing failed', { message }, 'sync');
+  }
+}
+
+/**
+ * Offline: keep what this session already listed, or fall back to the account's
+ * last successful listing so cloud books stay visible (download disabled).
+ */
+async function markListingOffline(message: string): Promise<void> {
+  listingOffline = true;
+  loadErrorMsg = null;
+  if (downloadableBooks.length === 0) {
+    const cached = readCachedListing(authState.userId);
+    if (cached && cached.length > 0) {
+      const localIds = await libraryPort
+        .listLibraryBooks()
+        .then((books) => new Set(books.map((b) => b.id)))
+        .catch(() => new Set<string>());
+      downloadableBooks = cached.filter((b) => !localIds.has(b.id));
+      // Names may be stale: the next online download re-lists Drive first.
+      listedFromCatalog = true;
+    }
+  }
+  logger.warn(
+    'downloadableCatalog: listing skipped, offline',
+    { message, shown: downloadableBooks.length },
+    'sync',
+  );
+}
+
+/** Continue the download that was waiting on the Drive offer, if any. */
+export async function resumePendingDownload(): Promise<void> {
+  const bookId = pendingDownloadId;
+  pendingDownloadId = null;
+  if (bookId) {
+    await downloadBook(bookId).catch(() => undefined);
+    return;
+  }
+  await loadAvailableFromDrive();
+}
 
 /**
  * List `Nexo/Books/` via Drive and expose the books absent from the local
@@ -152,6 +237,14 @@ export async function loadAvailableFromDrive(): Promise<void> {
   if (availableLoadPromise) return availableLoadPromise;
 
   const promise = (async () => {
+    // Without Drive the listing below can only fail, and the section would
+    // vanish. The account catalog still knows the cloud books, so the shelf
+    // shows them and the Drive offer comes on download instead.
+    if (!(await isDriveAuthorized().catch(() => false))) {
+      await loadFromCatalogOnly();
+      return;
+    }
+    listedFromCatalog = false;
     try {
       const gdrive = new GDriveProvider();
       const userId = authState.userId;
@@ -212,6 +305,8 @@ export async function loadAvailableFromDrive(): Promise<void> {
       }
       downloadableBooks = available;
       loadErrorMsg = null;
+      listingOffline = false;
+      saveCachedListing(userId, available);
       // The contract's governing rule: a failure must be findable. This path
       // used to fail in absolute silence — the diagnosis below records every
       // count that decides the outcome, so "why is the shelf empty" is
@@ -231,8 +326,12 @@ export async function loadAvailableFromDrive(): Promise<void> {
         'sync',
       );
     } catch (e) {
-      reportAuthError(e);
       const message = e instanceof Error ? e.message : 'Failed to load books from Drive';
+      if (isNetworkFailure(e)) {
+        await markListingOffline(message);
+        return;
+      }
+      reportAuthError(e);
       downloadErrorMsg = message;
       // A genuine listing failure, not the ordinary "not connected" state: this
       // is what the empty shelf renders so the reader is told WHY it is empty.
@@ -274,7 +373,7 @@ const isFallbackTitle = (title: string, id: string): boolean =>
 export async function downloadBook(bookId: string): Promise<void> {
   if (isDownloadingSet.has(bookId)) return;
 
-  const book = downloadableBooks.find((b) => b.id === bookId);
+  let book = downloadableBooks.find((b) => b.id === bookId);
   if (!book) {
     downloadErrorMsg = 'Book not found in downloadable list';
     return;
@@ -292,9 +391,20 @@ export async function downloadBook(bookId: string): Promise<void> {
       })
     ) {
       drivePromptPending = true;
+      pendingDownloadId = bookId;
     }
     downloadErrorMsg = DRIVE_NOT_CONNECTED_COPY;
     return;
+  }
+
+  if (listedFromCatalog) {
+    // The catalog only guessed the Drive name; the Drive listing has the real one.
+    await loadAvailableFromDrive();
+    book = downloadableBooks.find((b) => b.id === bookId);
+    if (!book) {
+      downloadErrorMsg = NOT_IN_DRIVE_COPY;
+      return;
+    }
   }
 
   isDownloadingSet.add(bookId);
@@ -339,7 +449,10 @@ export async function downloadBook(bookId: string): Promise<void> {
         // Falls back to the catalog values on any parse failure — never breaks
         // the download.
         let { title, author } = meta;
-        if (book.ext === 'epub' && (isFallbackTitle(title, id) || !author.trim())) {
+        if (
+          parseBookFormat(book.ext) === 'epub' &&
+          (isFallbackTitle(title, id) || !author.trim())
+        ) {
           try {
             const real = await extractEpubMetadataFromBytes(bytes);
             if (real.title) title = real.title;
@@ -404,6 +517,10 @@ export const downloadableCatalog = {
   get loadError(): string | null {
     return loadErrorMsg;
   },
+  /** True when the last listing failed only because the network is unreachable. */
+  get offline(): boolean {
+    return listingOffline;
+  },
   get drivePromptPending(): boolean {
     return drivePromptPending;
   },
@@ -415,7 +532,9 @@ export const downloadableCatalog = {
   setDownloadError,
   clearDownloadError,
   clearLoadError,
+  clearOffline,
   isDrivePromptPending,
   clearDrivePrompt,
   declineDrivePrompt,
+  resumePendingDownload,
 };

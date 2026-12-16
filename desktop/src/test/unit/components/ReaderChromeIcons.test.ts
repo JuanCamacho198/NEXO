@@ -61,14 +61,18 @@ const readerSettings: ReaderSettings = {
   contrast: 1,
   selectionColor: '#fde68a',
   epub: { fontSize: 100, fontFamily: '' },
+  publisherStyles: true,
   lineHeight: 1.8,
   letterSpacing: 0,
   paragraphSpacing: 1,
   textAlign: 'left',
   direction: 'ltr',
-  hyphenation: false,
+  hyphenation: true,
   verticalScrolling: false,
   paginated: false,
+  pageTurnAnimation: 'none',
+  pageTurnSound: false,
+  columns: 'auto',
   margins: { top: 1, bottom: 1, left: 1, right: 1 },
   showHeader: true,
   showFooter: true,
@@ -142,15 +146,15 @@ describe('reader chrome icon migration', () => {
 
     expect(glyphs(container)).toEqual([
       'lucide-chevron-left',
-      'lucide-menu',
+      'lucide-table-of-contents',
       'lucide-search',
-      'lucide-settings',
-      'lucide-expand',
+      'lucide-a-large-small',
+      'lucide-maximize',
     ]);
     for (const icon of container.querySelectorAll('svg.lucide-icon')) expectGlyphContract(icon);
   });
 
-  it('swaps all four top bar ternaries to the close glyph when their panel is open', () => {
+  it('keeps each top bar glyph when its panel is open, marking it pressed', () => {
     const { container } = renderTopBar({
       showTocPanel: true,
       searchPanelOpen: true,
@@ -161,11 +165,13 @@ describe('reader chrome icon migration', () => {
 
     expect(glyphs(container)).toEqual([
       'lucide-chevron-left',
-      'lucide-x',
-      'lucide-x',
-      'lucide-x',
-      'lucide-shrink',
+      'lucide-table-of-contents',
+      'lucide-search',
+      'lucide-a-large-small',
+      'lucide-minimize',
     ]);
+    const pressed = container.querySelectorAll('button[aria-pressed="true"]');
+    expect(pressed).toHaveLength(4);
   });
 
   // There is no separate status strip anymore: fullscreen renders the same
@@ -180,10 +186,10 @@ describe('reader chrome icon migration', () => {
 
     expect(glyphs(container)).toEqual([
       'lucide-chevron-left',
-      'lucide-menu',
+      'lucide-table-of-contents',
       'lucide-search',
-      'lucide-settings',
-      'lucide-shrink',
+      'lucide-a-large-small',
+      'lucide-minimize',
     ]);
   });
 

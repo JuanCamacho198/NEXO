@@ -11,6 +11,7 @@
   // shared nearest-RGB resolver so they render as their pinned canonical
   // target (spec HPU-2).
   import { nearestHighlightHex } from './pdfSelection';
+  import { storedRectToViewport } from './pdfHighlightRects';
 
   type Props = {
     persistedHighlights: PersistedHighlight[];
@@ -35,12 +36,11 @@
   {#each persistedHighlights.filter((h) => h.pageNumber === currentPage) as hl (hl.id)}
     {#each hl.rects as rect, index (`${hl.id}-${index}`)}
       {@const resolvedColor = nearestHighlightHex(hl.color)}
+      {@const box = storedRectToViewport(rect, scale)}
       <div
         class="absolute rounded pointer-events-auto cursor-pointer"
         class:z-3={activeHighlightId === hl.id}
-        style="left: {rect.left * scale}px; top: {rect.top * scale}px; width: {rect.width *
-          scale}px; height: {rect.height *
-          scale}px; --highlight-color: {resolvedColor}; background: color-mix(in srgb, var(--highlight-color, var(--color-warning)) 48%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--highlight-color, var(--color-warning)) 25%, transparent);"
+        style="left: {box.left}px; top: {box.top}px; width: {box.width}px; height: {box.height}px; --highlight-color: {resolvedColor}; background: color-mix(in srgb, var(--highlight-color, var(--color-warning)) 48%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--highlight-color, var(--color-warning)) 25%, transparent);"
         onmouseenter={(e) => {
           (e.currentTarget as HTMLElement).style.background =
             `color-mix(in srgb, var(--highlight-color, var(--color-warning)) 60%, transparent)`;

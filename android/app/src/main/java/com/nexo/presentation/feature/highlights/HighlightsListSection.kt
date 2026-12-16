@@ -1,9 +1,12 @@
 package com.nexo.presentation.feature.highlights
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -15,8 +18,26 @@ import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.Highlight
 import com.nexo.presentation.feature.highlights.components.NexoHighlightCard
+import com.nexo.ui.components.atoms.DelayedSkeleton
 import com.nexo.ui.components.atoms.NexoEmptyState
+import com.nexo.ui.components.atoms.NexoSkeletonBox
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.motion.rememberEntranceProgress
+import com.nexo.ui.motion.staggeredEnter
+
+internal enum class HighlightsListBody { LOADING, EMPTY, LIST }
+
+internal fun highlightsListBody(
+    isLoading: Boolean,
+    isFilteredEmpty: Boolean,
+): HighlightsListBody =
+    when {
+        isFilteredEmpty && isLoading -> HighlightsListBody.LOADING
+        isFilteredEmpty -> HighlightsListBody.EMPTY
+        else -> HighlightsListBody.LIST
+    }
+
+private val HighlightsEmptyHeight = 240.dp
 
 @Composable
 fun HighlightsListSection(
@@ -34,12 +55,25 @@ fun HighlightsListSection(
             uiState.books.associate { it.id to it.title }
         }
 
-    if (uiState.filteredHighlights.isEmpty()) {
+    val entrance = rememberEntranceProgress(start = uiState.filteredHighlights.isNotEmpty())
+    val body = highlightsListBody(uiState.isLoading, uiState.filteredHighlights.isEmpty())
+    if (body == HighlightsListBody.LOADING) {
+        DelayedSkeleton(
+            placeholderHeight = HighlightsEmptyHeight,
+            loadingDescription = stringResource(R.string.skeleton_loading_description),
+            modifier = Modifier.padding(horizontal = HighlightsHorizontalInset),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(2) { NexoSkeletonBox(modifier = Modifier.fillMaxWidth().height((HighlightsEmptyHeight - 12.dp) / 2), radius = 16.dp) }
+            }
+        }
+    } else if (body == HighlightsListBody.EMPTY) {
         Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(200.dp),
+                    .padding(horizontal = HighlightsHorizontalInset)
+                    .height(HighlightsEmptyHeight),
             contentAlignment = Alignment.Center,
         ) {
             NexoEmptyState(
@@ -49,8 +83,9 @@ fun HighlightsListSection(
             )
         }
     } else {
-        for (highlight in uiState.filteredHighlights) {
+        uiState.filteredHighlights.forEachIndexed { index, highlight ->
             NexoHighlightCard(
+                modifier = Modifier.padding(horizontal = HighlightsHorizontalInset).staggeredEnter(entrance, index),
                 content =
                     stripSurroundingQuotes(
                         highlight.textContent.replace("\\n", " ").replace("\n", " "),

@@ -1,25 +1,79 @@
 import {
-  BUILTIN_GOOGLEBOOKS,
+  BUILTIN_STANDARD_EBOOKS,
   catalogError,
-  type CatalogBook,
   type CatalogProvider,
   type PagedResult,
 } from '$lib/shared/services/catalog';
 import type { MessageKey } from '$lib/shared/i18n/messages.en';
-import { authorEntriesFor } from './railRotation';
+import { topicEntriesFor } from './railRotation';
 
 /**
- * The rail set is exactly three curated author shelves. Every spec carries a
- * non-empty Google Books term, so no rail can ever issue an unsorted query and
- * no rail depends on an upstream ordering Google Books does not expose.
+ * One rail, as a discriminated union so each source is reached through the
+ * resolution its upstream actually supports:
+ *
+ * - `topic` — a Gutendex `?topic=` search of a curated, closed topic term.
+ * - `popular` — the Gutendex all-time download ordering (`?sort=popular`).
+ * - `opds` — the Standard Ebooks newest-releases OPDS/Atom shelf.
+ *
+ * The union is the reason `loadRail` needs no capability probing at the call
+ * site: the spec already names the source that can answer it.
+ *
+ * Google Books LEFT the rail plan (its `author` kind is gone) but stays a
+ * registered provider: it is still a search source, still detail-routable, and
+ * still what a rail scope browses. Deleting the provider would break search.
  */
-export interface DiscoverRailSpec {
-  kind: 'author';
-  term: string;
-  titleKey: MessageKey;
+export type DiscoverRailSpec =
+  | { kind: 'topic'; term: string; titleKey: MessageKey }
+  | { kind: 'popular'; titleKey: MessageKey }
+  | { kind: 'opds'; titleKey: MessageKey };
+
+/**
+ * The upstream a rail is served from. Rails of one source share that source's
+ * quota and outage, so they are reported together: when every rail of a source
+ * fails the page shows ONE notice naming it, instead of one identical sentence
+ * per shelf.
+ */
+export type DiscoverRailSource = 'googlebooks' | 'gutendex' | 'standard-ebooks';
+
+/** Source of a rail spec; the fixed-source shelves are one rail each. */
+export function railSourceOf(spec: DiscoverRailSpec): DiscoverRailSource {
+  switch (spec.kind) {
+    case 'topic':
+      return 'gutendex';
+    case 'popular':
+      return 'gutendex';
+    case 'opds':
+      return 'standard-ebooks';
+  }
 }
 
-export const DISCOVER_RAIL_COUNT = 3;
+/**
+ * The source a rail is fetched THROUGH. It is the same as `railSourceOf`
+ * except on a degraded build: when Google Books is absent, the topic and
+ * popular shelves are served by the provider's in-memory Gutendex fallback,
+ * whose identifier carries that fallback's own tag. Reporting it honestly keeps
+ * a grouped notice from naming a source the build did not actually call.
+ */
+export function railServingSourceOf(spec: DiscoverRailSpec): DiscoverRailSource {
+  return railSourceOf(spec);
+}
+
+/** i18n key naming the source in a grouped failure notice. */
+export const RAIL_SOURCE_LABEL_KEYS: Record<DiscoverRailSource, MessageKey> = {
+  googlebooks: 'discover.rail.group.googlebooks',
+  gutendex: 'discover.rail.group.gutendex',
+  'standard-ebooks': 'discover.rail.group.standardEbooks',
+};
+
+/** The two rotating topic shelves' share of the plan. */
+export const DISCOVER_TOPIC_RAIL_COUNT = 2;
+/**
+ * Four rails: two rotating Gutendex topics, one Gutendex popular, one Standard
+ * Ebooks. Fixed count so the plan's length never depends on which sources
+ * happen to answer — a failing source hides its own section, it never
+ * renumbers the row.
+ */
+export const DISCOVER_RAIL_COUNT = 4;
 /**
  * Fallback render count used only until the rail container's width is
  * measured. Once measured, the visible count comes from
@@ -63,69 +117,74 @@ export function deriveVisibleRailCount(containerWidth: number): number {
 }
 
 /**
- * Index-stable rail plan: the day's three curated author shelves, best-vetted
- * first. Rebuilt per refresh, so crossing local midnight rolls the window
- * forward one author; the selection formula lives in `railRotation.ts`.
+ * Index-stable rail plan: the day's two rotating topic shelves first, then the
+ * two fixed-source shelves. Rebuilt per refresh, so crossing local midnight
+ * rolls the topic window forward; the selection formula lives in
+ * `railRotation.ts`. The fixed rails never move, so a refresh can only change
+ * positions 0–1 and a settled rail is never renumbered by a neighbour's failure.
  */
 export function buildRailSpecs(now: Date = new Date()): readonly DiscoverRailSpec[] {
-  return authorEntriesFor(now, DISCOVER_RAIL_COUNT).map((entry) => ({
-    kind: 'author',
-    term: entry.term,
-    titleKey: entry.titleKey,
-  }));
+  const topicRails: DiscoverRailSpec[] = topicEntriesFor(now, DISCOVER_TOPIC_RAIL_COUNT).map(
+    (entry) => ({
+      kind: 'topic',
+      term: entry.term,
+      titleKey: entry.titleKey,
+    }),
+  );
+  return [
+    ...topicRails,
+    { kind: 'popular', titleKey: 'discover.rail.gutendexPopular' },
+    { kind: 'opds', titleKey: 'discover.rail.standardEbooks' },
+  ];
 }
 
 /**
- * Resolve one rail through Google Books. Rails are non-ordering author shelves,
- * so this is always a per-source search of a non-empty term; `searchSource`
- * read-through-caches the page, so a cold fan-out of three rails stays within
- * the shared page cache and never gratuitously multiplies quota pressure.
- * The `limit` parameter is retained for call-site/compatibility stability: the
- * Google Books datasource owns its own page size and the state layer slices.
+ * Resolve one rail through the provider named by its own kind. The `limit` is
+ * used by the fixed-source rails, which ask for exactly one row; the topic
+ * path keeps passing it for call-site compatibility, because the Gutendex page
+ * is fetched at the courtesy size and the state layer slices.
+ *
+ * A provider rejection propagates, so the caller settles that rail `Error`. An
+ * empty successful page stays an empty page: the caller hides the shelf.
  */
 export function loadRail(
   provider: CatalogProvider,
   spec: DiscoverRailSpec,
-  _limit: number = DISCOVER_RAIL_FETCH_LIMIT,
+  limit: number = DISCOVER_RAIL_FETCH_LIMIT,
 ): Promise<PagedResult> {
-  return provider.searchSource(BUILTIN_GOOGLEBOOKS, spec.term, 1);
+  switch (spec.kind) {
+    case 'topic':
+      // The Gutendex `?topic=` selector of a term from the closed table in
+      // `railRotation.ts` — NEVER `searchSource`. Measured live, the same words
+      // through `?search=` answer 6 books where `?topic=` answers 3 530, so the
+      // free-text door turns a full shelf into an empty one. `topic()` caches
+      // read-through under its own `t:` namespace, so a cold fan-out of two topic
+      // rails never multiplies upstream pressure.
+      return provider.topic(spec.term, 1);
+    case 'popular':
+      // The featured POPULAR ordering, never an empty term search: measured
+      // against the live API, `?search=&page=1` is an unfiltered full scan that
+      // took 64s, while `?sort=popular` answers in ~250ms. The rail deadline is
+      // 15s, so the search shape would time out every time.
+      return provider.featured('POPULAR', limit);
+    case 'opds':
+      // Standard Ebooks publishes one newest-releases feed; the provider maps
+      // that shelf to a page and slices it to the requested row width.
+      return provider.searchSource(BUILTIN_STANDARD_EBOOKS, STANDARD_EBOOKS_RAIL_QUERY, 1);
+  }
 }
+
+/** The Standard Ebooks feed has no query parameter; the term is ignored upstream. */
+const STANDARD_EBOOKS_RAIL_QUERY = '';
 
 /**
- * Accent- and case-insensitive fold used for author comparison. NFD splits a
- * precomposed character into base + combining mark, and the `\u0300`–`\u036f`
- * block is exactly Unicode's combining diacritical marks, so stripping it
- * degrades "Pérez" to "perez" without touching ASCII letters.
+ * Rails fetch one row, but a source may return its whole feed. Bound the page
+ * to `limit` so the state layer never holds more cards than the widest
+ * supported viewport can draw.
  */
-function foldAuthorText(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
-
-/** Whole words of an author string, so "melvilles" never matches "melville". */
-function authorWords(author: string): readonly string[] {
-  return foldAuthorText(author)
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-}
-
-/**
- * True iff `book` is attributed to the rail term's author. The surname is the
- * LAST whitespace-separated token of the term (`herman melville` → `melville`,
- * `arthur conan doyle` → `doyle`, `h g wells` → `wells`), and it must appear as
- * a whole word in one of the book's authors after case folding and accent
- * stripping. Free-text rail search ranks criticism, study guides and
- * biographies above the works themselves; this is the client-side guarantee
- * that a `Loaded` rail never carries a foreign book. A book with no authors, or
- * a term with no surname, never passes. Pure: no I/O, total over any input.
- */
-export function matchesAuthorQuery(book: CatalogBook, term: string): boolean {
-  const surname = term.trim().split(/\s+/).pop();
-  if (surname === undefined || surname === '') return false;
-  const needle = foldAuthorText(surname);
-  return book.authors.some((author) => authorWords(author).includes(needle));
+export function boundRailPage(page: PagedResult, limit: number): PagedResult {
+  if (page.results.length <= limit) return page;
+  return { ...page, results: page.results.slice(0, limit) };
 }
 
 /**

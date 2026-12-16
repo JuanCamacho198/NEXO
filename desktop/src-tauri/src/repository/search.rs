@@ -5,7 +5,7 @@ use crate::models::{
     IndexBookTextInput, SearchBookTextInput, SearchBookTextResponse, SearchResultDto,
 };
 use chrono::Utc;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use uuid::Uuid;
 
 pub fn index_book_text(repo: &mut LibraryRepository, payload: IndexBookTextInput) -> AppResult<()> {
@@ -48,6 +48,18 @@ pub fn index_book_text(repo: &mut LibraryRepository, payload: IndexBookTextInput
 
     tx.commit()?;
     Ok(())
+}
+
+pub fn has_book_text_index(repo: &LibraryRepository, book_id: &str) -> AppResult<bool> {
+    let found: Option<i64> = repo
+        .connection
+        .query_row(
+            "SELECT 1 FROM book_text_chunks WHERE book_id = ?1 LIMIT 1",
+            params![book_id.trim()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
 }
 
 pub fn search_book_text(
@@ -136,6 +148,27 @@ mod tests {
         assert!(query.contains("\"\"\"beta\"\"\""));
         assert!(query.contains("\"gamma\""));
         assert!(query.contains("AND"));
+    }
+
+    #[test]
+    fn a_book_reports_an_index_only_after_its_text_is_indexed() {
+        let mut repository = new_repository();
+        insert_book(&repository, "book-indexed", "C:/library/book-indexed.pdf");
+        assert!(!repository.has_book_text_index("book-indexed").unwrap());
+
+        repository
+            .index_book_text(IndexBookTextInput {
+                book_id: "book-indexed".to_string(),
+                chunks: vec![crate::models::IndexBookTextChunkInput {
+                    locator: "page:3".to_string(),
+                    chunk_index: 3,
+                    text_content: "sleep pressure builds".to_string(),
+                }],
+            })
+            .unwrap();
+
+        assert!(repository.has_book_text_index("book-indexed").unwrap());
+        assert!(!repository.has_book_text_index("another-book").unwrap());
     }
 
     #[test]

@@ -16,6 +16,8 @@
     navbarActions?: Snippet;
     continueSection?: Snippet;
     shelfSection?: Snippet;
+    welcomeSection?: Snippet;
+    showWelcome?: boolean;
   };
 
   let {
@@ -27,6 +29,8 @@
     navbarActions,
     continueSection,
     shelfSection,
+    welcomeSection,
+    showWelcome = false,
   }: Props = $props();
 
   // svelte-ignore state_referenced_locally
@@ -46,11 +50,15 @@
     {@render navbarActions?.()}
   </div>
 
-  <div data-testid="continue-section">
-    {@render continueSection?.()}
-  </div>
+  {#if showWelcome}
+    {@render welcomeSection?.()}
+  {:else}
+    <div data-testid="continue-section">
+      {@render continueSection?.()}
+    </div>
 
-  <div data-testid="shelf-section">
-    {@render shelfSection?.()}
-  </div>
+    <div data-testid="shelf-section">
+      {@render shelfSection?.()}
+    </div>
+  {/if}
 </section>

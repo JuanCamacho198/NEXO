@@ -14,10 +14,7 @@ const MOCK_FILE_PATH = '/tmp/fake-book.epub';
 // against the <metadata>...</metadata> block. As long as the metadata
 // text is present in the bytes (which is the case inside a real zip's
 // stored OPF), the regex finds it.
-const encodeOpf = (opf: string): number[] => {
-  const bytes = new TextEncoder().encode(opf);
-  return Array.from(bytes);
-};
+const encodeOpf = (opf: string): Uint8Array => new TextEncoder().encode(opf);
 
 const OPF_WITH_DC = `<?xml version="1.0"?>
 <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">

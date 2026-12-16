@@ -19,6 +19,7 @@ import { logger } from '$lib/shared/logger/Logger';
 import { createErrorEvent } from '$lib/shared/events/ErrorEvent';
 import { redactLogLine } from '$lib/shared/protocol/DriveCatalogContract';
 import { openPayload, sealPayload } from '$lib/shared/services/secretVault';
+import { createClockTrackingFetch } from '$lib/shared/stores/clockOffset.svelte';
 
 const SESSION_FILE = 'supabase-session.json';
 const SESSION_TMP_FILE = 'supabase-session.json.tmp';
@@ -221,13 +222,13 @@ async function removeStaleTmp(): Promise<void> {
 
 let sessionClient: SupabaseClient | null = null;
 
-function getSupabaseUrl(): string {
+export function getSupabaseUrl(): string {
   const url = import.meta.env.VITE_SUPABASE_URL as string;
   if (!url) throw new Error('VITE_SUPABASE_URL is not set');
   return url;
 }
 
-function getSupabaseAnonKey(): string {
+export function getSupabaseAnonKey(): string {
   const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
   if (!key) throw new Error('VITE_SUPABASE_ANON_KEY is not set');
   return key;
@@ -253,6 +254,8 @@ export function getSessionClient(): SupabaseClient {
         // restored session had no Drive token (DRIVE_TOKEN_MISSING).
         flowType: 'pkce',
       },
+      // Reads each response's Date header to detect a skewed device clock.
+      global: { fetch: createClockTrackingFetch() },
     });
   }
   return sessionClient;

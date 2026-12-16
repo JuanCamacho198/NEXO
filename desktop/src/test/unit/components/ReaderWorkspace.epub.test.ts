@@ -6,7 +6,8 @@ const t = (key: string) => key;
 
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   getCurrentWebviewWindow: () => ({
-    setFullscreen: vi.fn(),
+    isFullscreen: vi.fn().mockResolvedValue(false),
+    setFullscreen: vi.fn().mockResolvedValue(undefined),
     minimize: vi.fn(),
     toggleMaximize: vi.fn(),
     close: vi.fn(),
@@ -176,5 +177,53 @@ describe('ReaderWorkspace EPUB', () => {
       const bookmarkBtn = await screen.findByRole('button', { name: /bookmark/i });
       expect(bookmarkBtn).toBeTruthy();
     });
+  });
+
+  describe('EPUB Stage Theme Harmonization', () => {
+    it.each([
+      { themeMode: 'paper', stageBg: 'rgb(239, 236, 230)', cardBg: 'rgb(250, 248, 245)' },
+      { themeMode: 'sepia', stageBg: 'rgb(232, 222, 200)', cardBg: 'rgb(245, 238, 221)' },
+      { themeMode: 'night', stageBg: 'rgb(15, 20, 36)', cardBg: 'rgb(21, 27, 46)' },
+      { themeMode: 'oled', stageBg: 'rgb(0, 0, 0)', cardBg: 'rgb(0, 0, 0)' },
+    ] as const)(
+      'harmonizes EPUB stage and card surfaces for $themeMode',
+      async ({ themeMode, stageBg, cardBg }) => {
+        render(ReaderWorkspace, {
+          activeReadingBook: makeEpubBook(),
+          readerSettings: {
+            themeMode,
+            brightness: 100,
+            contrast: 100,
+            selectionColor: '#3388ff',
+            epub: { fontSize: 100, fontFamily: 'serif' },
+            publisherStyles: true,
+            lineHeight: 1.8,
+            letterSpacing: 0,
+            paragraphSpacing: 1,
+            textAlign: 'left',
+            direction: 'ltr',
+            hyphenation: false,
+            verticalScrolling: false,
+            paginated: false,
+            pageTurnAnimation: 'none',
+            pageTurnSound: false,
+            columns: 'auto',
+            margins: { top: 1.5, bottom: 1.5, left: 2, right: 2 },
+            showHeader: true,
+            showFooter: true,
+            showPageNumbers: true,
+            progressIndicator: 'percentage',
+          },
+          t,
+          onBackToHome: () => undefined,
+        });
+
+        const stage = await screen.findByTestId('reader-epub-stage');
+        const card = await screen.findByTestId('reader-epub-card');
+        expect(stage.getAttribute('data-reader-theme')).toBe(themeMode);
+        expect(stage.style.backgroundColor).toBe(stageBg);
+        expect(card.style.backgroundColor).toBe(cardBg);
+      },
+    );
   });
 });

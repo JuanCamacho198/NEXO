@@ -23,7 +23,10 @@ plugins {
 
     // SDD android-tooling-hygiene WS5 slice 7: Spotless formatting gate
     // (catalog alias; declared in the root build file, applied here).
-    alias(libs.plugins.spotless)
+    // SDD android-tooling-hygiene WS5 slice 7: ktlint over **/*.kt + **/*.kts.
+    // The contract itself lives in build-logic (`nexo.kotlin.formatting`) so
+    // :app and the extracted modules cannot drift; this module just opts in.
+    id("nexo.kotlin.formatting")
 
     // SDD android-tooling-hygiene WS4 slice 9: Kover report-only coverage
     // (catalog alias; declared in the root build file, applied here).
@@ -37,24 +40,16 @@ plugins {
     alias(libs.plugins.androidx.baselineprofile)
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-}
+// Room codegen moved to :core:data with AppDatabase. :app keeps the Room
+// runtime and the KSP processor for Hilt, but owns no @Entity, so it exports
+// no schema.
 
-// SDD android-tooling-hygiene WS5 slice 7: `spotless{kotlin{ktlint()}}` over
-// **/*.kt + **/*.kts. ktlint runs at the Spotless-bundled default version
-// (recorded in apply-progress #2750); detekt stays analysis-authoritative —
-// see android/.editorconfig (ktlint no-wildcard-imports defers to detekt's
-// WildcardImport excludeImports) and never enable detekt's formatting set.
-spotless {
-    kotlin {
-        target("**/*.kt", "**/*.kts")
-        // Konsist fixtures under test resources are parsed data, not compiled source
-        // (see DirectViewModelConstructionFixture.kt) — keep them out of ktlint.
-        targetExclude("src/test/resources/**")
-        ktlint()
-    }
-}
+// SDD android-tooling-hygiene WS5 slice 7: the ktlint contract (`spotless { kotlin
+// { ktlint() } }` over **/*.kt + **/*.kts) is defined ONCE in build-logic as
+// `nexo.kotlin.formatting` and applied in the plugins block above. detekt stays
+// analysis-authoritative — see android/.editorconfig (ktlint no-wildcard-imports
+// defers to detekt's WildcardImport excludeImports) and never enable detekt's
+// formatting set.
 
 // SDD android-tooling-hygiene WS4 slice 9: Kover report-only coverage bound
 // to the debug variant (`testDebugUnitTest`) ONLY — androidTest is separate
@@ -117,27 +112,6 @@ val sentryProject = "nexo-android"
 val releaseKeystoreBase64 = System.getenv("ANDROID_KEYSTORE_BASE64") ?: ""
 val useReleaseSigning = releaseKeystoreBase64.isNotEmpty()
 
-// Stremio-shaped addon protocol Task 11: the shared conformance corpus under
-// `packages/addon-protocol/test/fixtures/conformance/` is the cross-platform
-// contract. The unit tests read those exact files (no Kotlin copy), so a
-// divergence between the TypeScript implementation and this port fails here.
-// Sync copies the corpus under the test resources root instead of pointing a
-// source dir at the sibling package, which keeps the module buildable on its own.
-val addonConformanceCorpusSource =
-    rootProject.projectDir.parentFile.resolve("packages/addon-protocol/test/fixtures/conformance")
-val syncAddonConformanceCorpus by tasks.registering(Sync::class) {
-    description = "Copies the shared addon protocol conformance corpus into generated unit-test resources"
-    from(addonConformanceCorpusSource)
-    into(layout.buildDirectory.dir("generated/addon-conformance/conformance"))
-}
-
-// The resource root has to be populated before any task consumes the `test`
-// source set's resources, and before the tests themselves run.
-tasks.withType(Test::class).configureEach { dependsOn(syncAddonConformanceCorpus) }
-tasks.matching { it.name.startsWith("process") && it.name.endsWith("UnitTestJavaRes") }.configureEach {
-    dependsOn(syncAddonConformanceCorpus)
-}
-
 android {
     namespace = "com.nexo"
     compileSdk = 36
@@ -146,7 +120,7 @@ android {
         applicationId = "com.nexo"
         minSdk = 26
         targetSdk = 36
-        val appVersionName = "0.4.1" // x-release-please-version
+        val appVersionName = "0.8.0" // x-release-please-version
         versionName = appVersionName
         // versionCode is derived from versionName so a release never has to bump it by
         // hand (and can never forget to): major*10000 + minor*100 + patch stays monotonic
@@ -338,35 +312,25 @@ android {
     lint {
         baseline = file("lint-baseline.xml")
         abortOnError = true
+        // Suppressions that carry a written reason (currently only the third-party
+        // SslUtils$1 TrustAll in google-http-client) live here, path-scoped, instead
+        // of being accepted into the baseline. See android/lint.xml.
+        lintConfig = rootProject.file("lint.xml")
     }
 
-    // Robolectric reads schemas from the merged debug assets dir (AGP does not
-    // merge test-sourceSet assets into it, and the Sentry asset-injection task
-    // owns that directory). Copy Room schema exports there before unit tests.
-    val copySchemasForUnitTest by tasks.registering(Copy::class) {
-        from("$projectDir/schemas")
-        into(layout.buildDirectory.dir("intermediates/assets/debug/injectSentryDebugMetaPropertiesIntoAssetsDebug"))
-        mustRunAfter("injectSentryDebugMetaPropertiesIntoAssetsDebug")
-    }
-
-    tasks.matching { it.name == "packageDebugUnitTestForUnitTest" }.configureEach {
-        dependsOn(copySchemasForUnitTest)
+    // The migration tests live in :app but AppDatabase and its exported schemas
+    // moved to :core:data with the module split. MigrationTestHelper resolves
+    // schemas through InstrumentationRegistry assets, so :app has to expose that
+    // module's schema directory as its own asset source.
+    sourceSets {
+        getByName("androidTest").assets.srcDirs(rootProject.file("core/data/schemas"))
     }
 
     tasks.withType(Test::class).configureEach {
-        dependsOn(copySchemasForUnitTest)
         // Konsist parses the whole production source tree in-process. Give the
         // shared unit-test JVM headroom so the architecture rules and the
         // ~1100-test suite coexist without OOM (default Test heap is 512m).
         maxHeapSize = "2g"
-    }
-
-    sourceSets {
-        getByName("androidTest").assets.srcDirs("$projectDir/schemas")
-        getByName("test").assets.srcDirs("$projectDir/schemas")
-        // Stremio-shaped addon protocol Task 11: generated root holding the
-        // shared conformance corpus copied by `syncAddonConformanceCorpus`.
-        getByName("test").resources.srcDir(layout.buildDirectory.dir("generated/addon-conformance"))
     }
 }
 
@@ -464,6 +428,42 @@ baselineProfile {
 dependencies {
     val composeBom = platform(libs.compose.bom)
 
+    // SDD modularization M1/M2: extracted pure-JVM core modules. `:core:domain`
+    // re-exports `:core:model` (`api`), but the app declares both explicitly so its
+    // own dependency set stays readable and independent of `api` propagation.
+    implementation(project(":core:model"))
+    implementation(project(":core:domain"))
+    // SDD M3: debug/telemetry instrumentation (com.nexo.debug). Extracted so that
+    // :core:data can log without depending on :app. The package is unchanged, so
+    // no import in this module changed.
+    implementation(project(":core:debug"))
+    // SDD M3: data layer (com.nexo.data.*). Package names are unchanged, so every
+    // existing import in this module resolves exactly as before.
+    implementation(project(":core:data"))
+    implementation(project(":core:ui"))
+    // SDD M4: settings feature module. It keeps the
+    // com.nexo.presentation.screen.settings package, so no import here changes.
+    implementation(project(":feature:settings"))
+    // SDD M5: discover feature module. Same package as before the split, so the
+    // nav graph and the DiscoverViewModel keep importing it unchanged.
+    implementation(project(":feature:discover"))
+    implementation(project(":feature:highlights"))
+    // SDD M6: auth feature module. Keeps the com.nexo.presentation.feature.auth
+    // package, so AuthNavGraph and presentation/screen/AuthScreen keep importing
+    // it unchanged. The ViewModel-bound entry points stay in this module.
+    implementation(project(":feature:auth"))
+    // SDD M7: reader feature module. Keeps the
+    // com.nexo.presentation.screen.{readium,reader} and
+    // com.nexo.presentation.viewmodel.reader packages, so no import here
+    // changes. ReaderViewModel and the ViewModel-bound screen entry points
+    // stay in this module.
+    implementation(project(":feature:reader"))
+    // SDD M8: book-detail feature module. Keeps the
+    // com.nexo.presentation.feature.bookdetail and
+    // com.nexo.presentation.viewmodel packages, so no import here changes.
+    // BookDetailViewModel moves with it: it depends on :core:* alone.
+    implementation(project(":feature:bookdetail"))
+
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
@@ -494,6 +494,10 @@ dependencies {
 
     implementation(libs.bundles.room)
     ksp(libs.room.compiler)
+    // Bundled SQLite driver (SQLite compiled with FTS5). The platform SQLite has
+    // no fts5 module, so MIGRATION_15_16 fails at open time on every real device;
+    // this driver is set on the production and test Room builders.
+    implementation(libs.androidx.sqlite.bundled)
     // SDD android-tooling-hygiene WS2a slice 4: Hilt compiler via KSP ALONGSIDE
     // (not replacing) the Room compiler — one processor addition per the
     // KSP-ordering rule; both processors must run on assemble.
@@ -505,8 +509,12 @@ dependencies {
     // above; both must run on assemble.
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.hilt.work)
+    // Home-screen streak widget.
+    implementation(libs.androidx.glance.appwidget)
     ksp(libs.androidx.hilt.compiler)
     androidTestImplementation(libs.room.testing)
+    // Shared Android-free test fixtures (MainDispatcherRule, account fixtures).
+    testImplementation(project(":core:test"))
     testImplementation(libs.room.testing)
 
     // Paging 3
@@ -580,38 +588,248 @@ dependencies {
     androidTestImplementation(libs.compose.ui.test.junit4)
 }
 
-tasks.register("verifyAuthScreenNoHardcodedStrings") {
-    group = "verification"
-    description = "Fails if AuthScreen contains hardcoded user-facing strings"
+// ---------------------------------------------------------------------------
+// Hardcoded user-facing strings gate.
+//
+// History: this task used to scan exactly one file (presentation/screen/
+// AuthScreen.kt). That file is a thin delegate stub — the real UI lives in
+// presentation/feature/auth/AuthScreen.kt — so the gate never actually looked
+// at any user-facing text. It is now a repo-wide scan over presentation/ and
+// debug/ with a frozen baseline (app/hardcoded-strings-baseline.txt), following
+// the same convention as app/lint-baseline.xml: legacy findings are frozen and
+// only NEW violations fail the build.
+//
+// The task name is kept because AGENTS.md and docs/ reference it.
+// ---------------------------------------------------------------------------
 
-    // Resolve the file at configuration time; RegularFile is a supported
-    // configuration-cache type (Project.file() would capture the script).
-    val authScreenFile =
-        layout.projectDirectory.file(
-            "src/main/java/com/nexo/presentation/screen/AuthScreen.kt",
-        )
+// Scan scope: the UI layer plus the debug tooling that ships in debug builds,
+// plus every extracted feature module's own sources. Without the feature roots
+// this gate silently stops looking at any code that moved out of :app — the
+// exact failure mode that made the original single-file scan check nothing.
+// Feature paths are repository-relative (see `featureScanRootDir` below).
+val hardcodedStringsScanRoots =
+    listOf(
+        "src/main/java/com/nexo/presentation",
+        "src/main/java/com/nexo/debug",
+    )
+
+// Relative to the repository root, not this module.
+val hardcodedStringsFeatureScanRoots =
+    listOf(
+        "feature/settings/src/main/java",
+        "feature/discover/src/main/java",
+        "feature/highlights/src/main/java",
+        "feature/auth/src/main/java",
+        "feature/reader/src/main/java",
+        "feature/bookdetail/src/main/java",
+    )
+
+// Resolve paths at configuration time (java.io.File is configuration-cache
+// safe). The scan logic and helpers live inside doLast on purpose: top-level
+// script functions capture the script object and break the configuration cache.
+val hardcodedStringsProjectDir = layout.projectDirectory.asFile
+val hardcodedStringsBaselineFile = layout.projectDirectory.file("hardcoded-strings-baseline.txt")
+
+tasks.register("verifyNoHardcodedStrings") {
+    group = "verification"
+    description = "Fails if NEW hardcoded user-facing strings appear under presentation/ or debug/"
+
+    val projectDir = hardcodedStringsProjectDir
+    val roots = hardcodedStringsScanRoots
+    val featureRoots = hardcodedStringsFeatureScanRoots
+    val rootDir = layout.projectDirectory.asFile.parentFile
+    val baselineFile = hardcodedStringsBaselineFile.asFile
 
     doLast {
-        if (!authScreenFile.asFile.exists()) {
-            throw GradleException("AuthScreen.kt not found: ${authScreenFile.asFile.path}")
+        // Detects a string literal passed as visible text. Five shapes are covered
+        // because the old line-based single-file scan missed all of them:
+        //   1. Text("...")          — inline first arg
+        //   2. text = "..."         — named argument
+        //   3. Text(\n "..."\n)     — literal on its own line (the old regex required
+        //                             the quote on the same line as `Text(`)
+        //   4. ShowSnackbar("...")  — message literal for the in-app snackbar
+        //   5. ShowToast("...")     — message literal for the system toast
+        // The event variants cover the `onEvent(UiEvent.ShowSnackbar("..."))` shape
+        // through the same `ShowSnackbar\(\s*` prefix (the qualifier before it is
+        // irrelevant to the match).
+        // Applied to the WHOLE file (not per line) so shape 3 matches.
+        // The literal body allows escaped quotes (`\"`) so a message that wraps
+        // an interpolated value in quotes — `"\"$title\" deleted"` — is captured
+        // whole instead of stopping at the first backslash.
+        val textLiteralPattern =
+            Regex(
+                """(?:\bText\(\s*|\btext\s*=\s*|\bShowSnackbar\(\s*|\bShowToast\(\s*)"((?:\\.|[^"\\\n])*)"""",
+            )
+
+        // Not translatable prose: blank, symbol/punctuation-only, or a lone
+        // interpolation of a value (e.g. "$streakDays") with no surrounding words.
+        fun isNonProseLiteral(literal: String): Boolean {
+            val value = literal.trim()
+            if (value.isEmpty()) return true
+            if (value.matches(Regex("""^\$\{[^}]*}$"""))) return true
+            if (value.matches(Regex("""^\$[A-Za-z_][A-Za-z0-9_]*$"""))) return true
+            // No run of 3+ letters -> symbols, digits, emoji or separators only.
+            return !value.contains(Regex("""[A-Za-z]{3,}"""))
         }
 
-        val textCallLiteralPattern = Regex("\\bText\\(\\s*\"[^\"]+")
-        val textArgLiteralPattern = Regex("\\btext\\s*=\\s*\"[^\"]+")
+        // Doc examples must not fail the build.
+        fun stripKotlinComments(source: String): String =
+            source
+                .replace(Regex("""^\s*\*.*$""", RegexOption.MULTILINE), "")
+                .replace(Regex("""//.*$""", RegexOption.MULTILINE), "")
 
-        val violations =
-            authScreenFile.asFile.readLines().mapIndexedNotNull { index, line ->
-                val hasViolation =
-                    textCallLiteralPattern.containsMatchIn(line) ||
-                        textArgLiteralPattern.containsMatchIn(line)
-                if (hasViolation) "${index + 1}: ${line.trim()}" else null
+        val findings = mutableListOf<Triple<String, Int, String>>()
+        // Each root is paired with the directory its reported path is relative
+        // to, so a feature finding reads `feature/bookdetail/...` while an :app
+        // finding keeps its historical `src/main/java/...` form the baseline uses.
+        val scannedBases =
+            roots.map { projectDir.resolve(it) to projectDir } +
+                featureRoots.map { rootDir.resolve(it) to rootDir }
+        scannedBases.forEach { (base, relativeBase) ->
+            if (!base.exists()) return@forEach
+            base
+                .walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { file ->
+                    val relative = file.relativeTo(relativeBase).path.replace('\\', '/')
+                    val source = stripKotlinComments(file.readText())
+                    textLiteralPattern.findAll(source).forEach { match ->
+                        val literal = match.groupValues[1]
+                        if (!isNonProseLiteral(literal)) {
+                            // 1-based line of the literal for a useful message.
+                            val line = source.take(match.range.first).count { it == '\n' } + 1
+                            findings += Triple(relative, line, literal)
+                        }
+                    }
+                }
+        }
+
+        val baseline =
+            if (!baselineFile.exists()) {
+                emptyList()
+            } else {
+                baselineFile
+                    .readLines()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.startsWith("#") }
             }
 
-        if (violations.isNotEmpty()) {
+        fun isBaselined(
+            relativePath: String,
+            literal: String,
+        ): Boolean =
+            baseline.any { entry ->
+                val separator = entry.indexOf(':')
+                if (separator <= 0) return@any false
+                entry.substring(0, separator) == relativePath &&
+                    entry.substring(separator + 1) == literal
+            }
+
+        val newFindings = findings.filterNot { (path, _, literal) -> isBaselined(path, literal) }
+
+        logger.lifecycle(
+            "Hardcoded-string scan: ${findings.size} total, " +
+                "${findings.size - newFindings.size} baselined, ${newFindings.size} new.",
+        )
+
+        if (newFindings.isNotEmpty()) {
             throw GradleException(
-                "Hardcoded user-facing strings found in AuthScreen.kt:\n" + violations.joinToString("\n"),
+                buildString {
+                    append("New hardcoded user-facing strings found (${newFindings.size}):\n")
+                    newFindings.forEach { (path, line, literal) ->
+                        append("  $path:$line  \"$literal\"\n")
+                    }
+                    append(
+                        "\nMove the text to src/main/res/values/strings.xml and " +
+                            "src/main/res/values-es/strings.xml, then reference it with " +
+                            "stringResource(R.string.<name>).\n" +
+                            "If this is deliberate legacy debt, regenerate the baseline with:\n" +
+                            "  gradlew.bat updateHardcodedStringsBaseline\n",
+                    )
+                },
             )
         }
+    }
+}
+
+// Kept as the public entry point referenced by AGENTS.md and docs/.
+// It now delegates to the repo-wide check above.
+tasks.register("verifyAuthScreenNoHardcodedStrings") {
+    group = "verification"
+    description = "Alias of verifyNoHardcodedStrings (kept for backwards compatibility)"
+    dependsOn("verifyNoHardcodedStrings")
+}
+
+tasks.register("updateHardcodedStringsBaseline") {
+    group = "verification"
+    description = "Regenerates hardcoded-strings-baseline.txt from the current findings"
+
+    val projectDir = hardcodedStringsProjectDir
+    val roots = hardcodedStringsScanRoots
+    val featureRoots = hardcodedStringsFeatureScanRoots
+    val rootDir = layout.projectDirectory.asFile.parentFile
+    val baselineFile = hardcodedStringsBaselineFile.asFile
+
+    doLast {
+        // Applied to the WHOLE file so a literal on the line after `Text(` matches.
+        // Same five shapes and escaped-quote handling as `verifyNoHardcodedStrings`
+        // — keep in sync.
+        val textLiteralPattern =
+            Regex(
+                """(?:\bText\(\s*|\btext\s*=\s*|\bShowSnackbar\(\s*|\bShowToast\(\s*)"((?:\\.|[^"\\\n])*)"""",
+            )
+
+        fun isNonProseLiteral(literal: String): Boolean {
+            val value = literal.trim()
+            if (value.isEmpty()) return true
+            if (value.matches(Regex("""^\$\{[^}]*}$"""))) return true
+            if (value.matches(Regex("""^\$[A-Za-z_][A-Za-z0-9_]*$"""))) return true
+            return !value.contains(Regex("""[A-Za-z]{3,}"""))
+        }
+
+        fun stripKotlinComments(source: String): String =
+            source
+                .replace(Regex("""^\s*\*.*$""", RegexOption.MULTILINE), "")
+                .replace(Regex("""//.*$""", RegexOption.MULTILINE), "")
+
+        val entries = mutableListOf<String>()
+        val scannedBases =
+            roots.map { projectDir.resolve(it) to projectDir } +
+                featureRoots.map { rootDir.resolve(it) to rootDir }
+        scannedBases.forEach { (base, relativeBase) ->
+            if (!base.exists()) return@forEach
+            base
+                .walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { file ->
+                    val relative = file.relativeTo(relativeBase).path.replace('\\', '/')
+                    val source = stripKotlinComments(file.readText())
+                    textLiteralPattern.findAll(source).forEach { match ->
+                        val literal = match.groupValues[1]
+                        if (!isNonProseLiteral(literal)) {
+                            entries += "$relative:$literal"
+                        }
+                    }
+                }
+        }
+
+        val header =
+            """
+            # Baseline of pre-existing hardcoded user-facing string literals.
+            #
+            # Convention mirrors app/lint-baseline.xml: these findings are frozen legacy
+            # debt so that verifyAuthScreenNoHardcodedStrings only fails on NEW violations.
+            # Regenerate with:
+            #   gradlew.bat updateHardcodedStringsBaseline
+            # Do NOT hand-edit. Remove entries only by fixing the underlying string
+            # (move it to res/values/strings.xml + res/values-es/strings.xml).
+            #
+            # Format: <relative-path>:<literal>
+            """.trimIndent()
+
+        val sorted = entries.distinct().sorted()
+        baselineFile.writeText(header + "\n" + sorted.joinToString("\n") + "\n")
+        logger.lifecycle("Wrote ${sorted.size} entries to hardcoded-strings-baseline.txt")
     }
 }
 
@@ -622,6 +840,30 @@ tasks.register("verifyStringParity") {
     // Resolve at configuration time; RegularFile is configuration-cache safe.
     val defaultStrings = layout.projectDirectory.file("src/main/res/values/strings.xml")
     val spanishStrings = layout.projectDirectory.file("src/main/res/values-es/strings.xml")
+
+    // Extracted feature modules own their own string resources, so a parity
+    // check scoped to :app alone would silently pass while checking nothing for
+    // every key that moved out. Each module is verified independently: a key
+    // must exist in both of THAT module's locale files. Paths are relative to
+    // the repository root, matching `readerFeatureRoots` below.
+    val rootDir = layout.projectDirectory.asFile.parentFile
+    val featureStringModules =
+        listOf(
+            "feature/settings",
+            "feature/discover",
+            "feature/highlights",
+            "feature/auth",
+            "feature/reader",
+            "feature/bookdetail",
+        )
+    val featureStringPairs =
+        featureStringModules.map { module ->
+            module to
+                (
+                    rootDir.resolve("$module/src/main/res/values/strings.xml") to
+                        rootDir.resolve("$module/src/main/res/values-es/strings.xml")
+                )
+        }
 
     doLast {
         // Matches the declared resource name of <string>, <plurals> and
@@ -661,6 +903,41 @@ tasks.register("verifyStringParity") {
                 },
             )
         }
+
+        // Same parity contract, per extracted feature module. A module with no
+        // res/values directory simply owns no strings and is skipped; a module
+        // that owns one locale file but not the other is a hard error.
+        featureStringPairs.forEach { (module, pair) ->
+            val (enFile, esFile) = pair
+            if (!enFile.exists() && !esFile.exists()) return@forEach
+            if (!enFile.exists() || !esFile.exists()) {
+                throw GradleException(
+                    "$module declares one locale file but not the other.\n" +
+                        "  values:    ${enFile.path} (exists=${enFile.exists()})\n" +
+                        "  values-es: ${esFile.path} (exists=${esFile.exists()})\n",
+                )
+            }
+            val moduleEnglish = namesIn(enFile, "$module values/strings.xml")
+            val moduleSpanish = namesIn(esFile, "$module values-es/strings.xml")
+            val moduleMissingInSpanish = (moduleEnglish - moduleSpanish).sorted()
+            val moduleMissingInEnglish = (moduleSpanish - moduleEnglish).sorted()
+            if (moduleMissingInSpanish.isNotEmpty() || moduleMissingInEnglish.isNotEmpty()) {
+                throw GradleException(
+                    buildString {
+                        append("Locale string parity failed in $module.\n")
+                        if (moduleMissingInSpanish.isNotEmpty()) {
+                            append("Missing from values-es/strings.xml (${moduleMissingInSpanish.size}):\n")
+                            moduleMissingInSpanish.forEach { append("  - $it\n") }
+                        }
+                        if (moduleMissingInEnglish.isNotEmpty()) {
+                            append("Missing from values/strings.xml (${moduleMissingInEnglish.size}):\n")
+                            moduleMissingInEnglish.forEach { append("  - $it\n") }
+                        }
+                    },
+                )
+            }
+            logger.lifecycle("verifyStringParity: $module OK (${moduleEnglish.size} keys).")
+        }
     }
 }
 
@@ -680,15 +957,28 @@ tasks.register("verifyNoReaderUiStateResidue") {
     //    reader half takes a `session: SessionUiState?` param (no member
     //    access possible) and its only `.uiState` read belongs to
     //    AuthViewModel.
+    // SDD M7 moved the reader bridges, holders and managers into
+    // :feature:reader, so the `.uiState` member scan has to follow them. The
+    // reader-owned sources now live in two places:
+    //  - the remaining :app reader surface (the ViewModel, the screen entry
+    //    points that bind it, and DebugPanel's reader half);
+    //  - feature/reader's own sources, scanned from the repository root.
     val readerRoots =
         listOf(
             "src/main/java/com/nexo/presentation/viewmodel/ReaderViewModel.kt",
-            "src/main/java/com/nexo/presentation/viewmodel/reader",
             "src/main/java/com/nexo/presentation/screen/reader",
             "src/main/java/com/nexo/presentation/screen/ReaderScreen.kt",
             "src/main/java/com/nexo/presentation/screen/ReadiumPdfReaderContent.kt",
-            "src/main/java/com/nexo/presentation/screen/readium",
+            "src/main/java/com/nexo/presentation/screen/ReadiumReaderContent.kt",
+            "src/main/java/com/nexo/presentation/screen/ReaderChrome.kt",
             "src/main/java/com/nexo/debug/DebugPanel.kt",
+        )
+    // Paths are relative to the repository root, not this module.
+    val readerFeatureRoots =
+        listOf(
+            "feature/reader/src/main/java/com/nexo/presentation/viewmodel/reader",
+            "feature/reader/src/main/java/com/nexo/presentation/screen/reader",
+            "feature/reader/src/main/java/com/nexo/presentation/screen/readium",
         )
     val typeBanPattern = Regex("\\bReaderUiState\\b")
     val memberPattern = Regex("\\.uiState\\b")
@@ -699,6 +989,8 @@ tasks.register("verifyNoReaderUiStateResidue") {
     val projectDir = layout.projectDirectory.asFile
     val mainSrcDir = projectDir.resolve("src/main/java")
     val readerBases = readerRoots.map { projectDir.resolve(it) }
+    val rootDir = projectDir.parentFile
+    val readerFeatureBases = readerFeatureRoots.map { rootDir.resolve(it) }
 
     doLast {
         val violations = mutableListOf<String>()
@@ -716,7 +1008,9 @@ tasks.register("verifyNoReaderUiStateResidue") {
             }
 
         // 2. Scoped member ban: no `.uiState` access in reader-owned sources.
-        readerBases.forEach { base ->
+        //    Covers both the :app reader surface and the extracted
+        //    :feature:reader sources.
+        (readerBases + readerFeatureBases).forEach { base ->
             if (!base.exists()) return@forEach
             val files =
                 if (base.isFile) {
@@ -743,6 +1037,170 @@ tasks.register("verifyNoReaderUiStateResidue") {
             )
         }
         logger.lifecycle("verifyNoReaderUiStateResidue: no residue found")
+    }
+}
+
+tasks.register("verifyLintBaselinePaths") {
+    group = "verification"
+    description = "Fails if a lint-baseline.xml entry points at a file that no longer exists"
+
+    // The baseline is never regenerated by hand here, and nothing else notices when
+    // a file it references moves. When one does, lint silently reports
+    // "N entries were listed in the baseline file but not found in the project" and
+    // the build stays green — that is exactly how it rotted through the module split.
+    //
+    // This gate reads every `file="..."` attribute in app/lint-baseline.xml and fails
+    // when a SOURCE path does not resolve on disk. Path categories in the baseline:
+    //
+    //  - `src/...`                 — relative to this module. A missing one means the
+    //                                file moved to another module or was deleted, and
+    //                                the entry is dead weight. This is the check.
+    //  - `$HOME/<abs>/...`         — lint's rendering of an absolute path (a repo-root
+    //                                file such as gradle/libs.versions.toml, or another
+    //                                module's sources). Resolved against the real home
+    //                                dir; a missing one is also dead weight.
+    //  - `$GRADLE_USER_HOME/...`   — a dependency jar in the Gradle cache. Checked
+    //                                against that cache.
+    //  - `build/...`               — generated intermediates (migrated lint-check jars
+    //                                under lint-cache/). Deliberately NOT checked: they
+    //                                are build output, wiped by `clean`, and their
+    //                                presence says nothing about the source tree.
+    //
+    // Generated paths are counted and reported so the tolerance is visible rather than
+    // silent.
+    // Line-drift half: a path that exists can still have drifted to a line the file
+    // no longer has (a resource block that shrank, a file that was rewritten). Lint
+    // matches baselined issues on `id + file + line`, so those entries stop matching
+    // and the issue resurfaces as new. Checking the line against the file's length is a
+    // cheap, honest signal: it cannot detect drift INSIDE the file, but it catches
+    // every entry pointing past the end, which is where a moved resource block lands.
+    val baselineFile = layout.projectDirectory.file("lint-baseline.xml")
+    val moduleDir = layout.projectDirectory.asFile
+    val gradleUserHome = gradle.gradleUserHomeDir
+    val userHome = System.getProperty("user.home")
+
+    doLast {
+        val file = baselineFile.asFile
+        if (!file.exists()) throw GradleException("lint baseline not found: ${file.path}")
+
+        val text = file.readText()
+        val declarations = Regex("file=\"([^\"]+)\"").findAll(text).toList()
+        if (declarations.isEmpty()) {
+            throw GradleException("No file= attributes found in $file; the baseline format changed?")
+        }
+
+        // `<location>` may omit `file` for issues with no source location
+        // (informational checks). Count <issue> blocks too so a format change that
+        // makes every path vanish is caught rather than silently passing.
+        val issueCount = Regex("<issue\\b").findAll(text).count()
+
+        val missing = mutableListOf<String>()
+        val drifted = mutableListOf<String>()
+        var moduleChecked = 0
+        var homeChecked = 0
+        var cacheChecked = 0
+        var generatedSkipped = 0
+
+        declarations.forEach { match ->
+            val raw = match.groupValues[1]
+            val resolved =
+                when {
+                    raw.startsWith("build/") -> {
+                        generatedSkipped++
+                        null
+                    }
+                    raw.startsWith("\$GRADLE_USER_HOME/") -> {
+                        cacheChecked++
+                        gradleUserHome.resolve(raw.removePrefix("\$GRADLE_USER_HOME/"))
+                    }
+                    raw.startsWith("\$HOME/") -> {
+                        homeChecked++
+                        // Lint renders an absolute path under whatever home the
+                        // baseline was generated in. On a CI runner that is neither
+                        // this home nor the same OS, so the literal prefix fails on
+                        // every entry. Resolve by the repo-root segment instead:
+                        // everything after /NEXTPAGE/ is relative to the repository.
+                        val afterRepo = raw.substringAfter("/NEXTPAGE/", "")
+                        if (afterRepo.isEmpty()) {
+                            File(userHome, raw.removePrefix("\$HOME/"))
+                        } else {
+                            moduleDir.parentFile.parentFile.resolve(afterRepo)
+                        }
+                    }
+                    File(raw).isAbsolute -> {
+                        homeChecked++
+                        File(raw)
+                    }
+                    else -> {
+                        moduleChecked++
+                        moduleDir.resolve(raw)
+                    }
+                }
+            if (resolved != null && !resolved.exists()) missing += raw
+        }
+        // Second pass: only for entries that resolved to a real, line-addressable file.
+        // `location` attributes are read structurally so a multi-line <issue> block is
+        // not mistaken for a missing path.
+        Regex("""<location\s+([^>]+?)\s*/?>""").findAll(text).forEach { loc ->
+            val attrs = loc.groupValues[1]
+            val fileAttr = Regex("file=\"([^\"]+)\"").find(attrs)?.groupValues?.get(1) ?: return@forEach
+            val lineAttr =
+                Regex("line=\"([^\"]+)\"")
+                    .find(attrs)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.toIntOrNull()
+                    ?: return@forEach
+            if (fileAttr.startsWith("build/")) return@forEach
+            val path =
+                when {
+                    fileAttr.startsWith("\$GRADLE_USER_HOME/") ->
+                        gradleUserHome.resolve(fileAttr.removePrefix("\$GRADLE_USER_HOME/"))
+                    fileAttr.startsWith("\$HOME/") -> {
+                        val afterRepo = fileAttr.substringAfter("/NEXTPAGE/", "")
+                        if (afterRepo.isEmpty()) {
+                            File(userHome, fileAttr.removePrefix("\$HOME/"))
+                        } else {
+                            moduleDir.parentFile.parentFile.resolve(afterRepo)
+                        }
+                    }
+                    File(fileAttr).isAbsolute -> File(fileAttr)
+                    else -> moduleDir.resolve(fileAttr)
+                }
+            if (!path.isFile) return@forEach
+            val lineCount = path.readLines().size
+            if (lineAttr < 1 || lineAttr > lineCount) {
+                drifted += "$fileAttr:$lineAttr (file has $lineCount lines)"
+            }
+        }
+        if (drifted.isNotEmpty()) {
+            throw GradleException(
+                buildString {
+                    append("lint-baseline.xml references ${drifted.size} location(s) past the end of their file.\n")
+                    append("Lint matches baselined issues on id + file + line, so these entries no longer match\n")
+                    append("anything and the issue resurfaces as new. Delete them; never regenerate the baseline.\n")
+                    drifted.distinct().sorted().forEach { append("  - $it\n") }
+                },
+            )
+        }
+
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                buildString {
+                    append("lint-baseline.xml references ${missing.size} source path(s) that do not exist.\n")
+                    append("Dead entries hide nothing: lint reports them as \"baseline entries not found\"\n")
+                    append("while the build stays green — that is how this baseline rotted through the\n")
+                    append("module split. Delete these entries; never regenerate the whole baseline.\n")
+                    missing.distinct().sorted().forEach { append("  - $it\n") }
+                },
+            )
+        }
+
+        logger.lifecycle(
+            "verifyLintBaselinePaths: $moduleChecked module + $homeChecked repo/cache-path + " +
+                "$cacheChecked gradle-cache path(s) OK, $generatedSkipped generated skipped, " +
+                "across $issueCount baseline entries, all locations within their file.",
+        )
     }
 }
 

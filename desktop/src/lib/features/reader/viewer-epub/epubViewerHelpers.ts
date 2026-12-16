@@ -28,10 +28,37 @@ export function extractFragment(href: string): string | null {
 }
 
 /**
+ * Locate an element in `doc` matching a decoded fragment identifier (by `id`
+ * first, then `[name="..."]` for EPUB2 `<a name="...">` anchors). Never throws
+ * on hostile ids.
+ */
+export function findFragmentElement(fragment: string, doc: Document): Element | null {
+  if (!fragment) return null;
+  try {
+    const byId = doc.getElementById(fragment);
+    if (byId) return byId;
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      const escaped = CSS.escape(fragment);
+      return doc.querySelector(`[id="${escaped}"], [name="${escaped}"]`);
+    }
+    const safe = fragment.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return doc.querySelector(`[name="${safe}"]`);
+  } catch {
+    return null;
+  }
+}
+
+function collapseNoteText(el: Element | null | undefined): string {
+  return (el?.textContent ?? '').trim().replace(/\s+/g, ' ');
+}
+
+/**
  * U5: resolve a `#fragment` footnote anchor to its note element.
  * Returns the target id + collapsed plain text (capped), or null when the
  * href is not a same-document fragment, the target is missing, or it holds
- * no text. Never throws on hostile ids.
+ * no text. Also handles Calibre-style empty anchors (`<p><a id="..."></a>note</p>`
+ * or `<a id="..."></a><p>note</p>`) by falling back to the enclosing block or
+ * immediate sibling. Never throws on hostile ids.
  */
 export function resolveFootnoteNote(
   anchorHref: string | null | undefined,
@@ -45,17 +72,20 @@ export function resolveFootnoteNote(
     return null;
   }
   if (!id) return null;
-  let target: Element | null = null;
-  try {
-    target = doc.getElementById(id);
-    if (!target && typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-      target = doc.querySelector(`[id="${CSS.escape(id)}"], [name="${CSS.escape(id)}"]`);
-    }
-  } catch {
-    return null;
-  }
+  const target = findFragmentElement(id, doc);
   if (!target) return null;
-  const text = (target.textContent ?? '').trim().replace(/\s+/g, ' ');
+  let text = collapseNoteText(target);
+  if (!text) {
+    const enclosingBlock = target.closest('p, li, dd, blockquote, aside');
+    text = collapseNoteText(enclosingBlock);
+    if (!text) {
+      text = collapseNoteText(target.nextElementSibling);
+    }
+    if (!text) {
+      const enclosingDiv = target.closest('div');
+      text = collapseNoteText(enclosingDiv);
+    }
+  }
   if (!text) return null;
   return { id, text: text.length > 600 ? text.slice(0, 600) : text };
 }

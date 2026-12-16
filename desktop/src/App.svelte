@@ -10,18 +10,33 @@
   import ImportProgressBanner from '$lib/shared/ui/feedback/ImportProgressBanner.svelte';
   import SyncAuthBanner from '$lib/shared/ui/feedback/SyncAuthBanner.svelte';
   import CustomTitlebar from '$lib/shared/ui/layout/CustomTitlebar.svelte';
+  import { routeShowsShell } from '$lib/shared/ui/layout/routeLayout';
   import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
   import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
   import { settingsState } from '$lib/shared/stores/SettingsDomainState.svelte';
   import { titlebarState } from '$lib/stores/titlebarState.svelte';
-  import { installGlobalShortcuts, ShortcutHelpModal, CommandPalette } from '$lib/shared/shortcuts';
+  import {
+    installGlobalShortcuts,
+    installMenuCommands,
+    ShortcutHelpModal,
+    CommandPalette,
+  } from '$lib/shared/shortcuts';
   import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import { logger } from '$lib/shared/logger/Logger';
   import {
     defaultUpdateCheckDeps,
     resolveUpdateFeedUrl,
-    runStartupUpdateCheck,
   } from '$lib/features/settings/update/updateChecker';
+  import {
+    startUpdateChecks,
+    updatePrompt,
+  } from '$lib/features/settings/update/updatePrompt.svelte';
+  import UpdateDialog from '$lib/features/settings/update/UpdateDialog.svelte';
+  import { scheduleAfterFirstPaint } from '$lib/features/settings/update/startupScheduling';
+  import { checkSecretProtectionAtStartup } from '$lib/shared/services/secretProtectionNotice';
+  import LaunchSplash from '$lib/features/splash/LaunchSplash.svelte';
+  import TourHost from '$lib/features/tours/TourHost.svelte';
+  import { authState } from '$lib/shared/stores/AuthState.svelte';
 
   // The platform gate that decides whether the custom titlebar renders is
   // resolved inside `titlebarState` at module load, so the first paint is
@@ -36,6 +51,13 @@
     // Default off: no debug chrome renders until Settings turns it on.
     void loadDebugEnabled().then((enabled) => {
       debugState.enabled = enabled;
+    });
+
+    // Secrets audit #08: on macOS/Linux the backend cannot seal secrets, so the
+    // Supabase session is never persisted. Ask once, after first paint, and let
+    // the notice reach the tray — never a modal, never a blocked boot.
+    scheduleAfterFirstPaint(() => {
+      void checkSecretProtectionAtStartup((message) => logger.warn(message));
     });
 
     // Global error handler (replaces Svelte 5's missing ErrorBoundary).
@@ -77,11 +99,22 @@
     window.addEventListener('error', handleError);
     window.addEventListener('unhandledrejection', handleError);
     const uninstallShortcuts = installGlobalShortcuts();
+    // Native menu clicks arrive as event ids; this runs them through the same
+    // command registry the palette and the keyboard use. Subscription is async
+    // (it crosses IPC), so the cleanup is latched and awaited on teardown.
+    let uninstallMenu: (() => void) | null = null;
+    let disposed = false;
+    void installMenuCommands().then((unlisten) => {
+      if (disposed) unlisten();
+      else uninstallMenu = unlisten;
+    });
 
     return () => {
+      disposed = true;
       window.removeEventListener('error', handleError);
       window.removeEventListener('unhandledrejection', handleError);
       uninstallShortcuts();
+      uninstallMenu?.();
     };
   });
 
@@ -89,20 +122,32 @@
     debugState.currentRoute = navigationState.route;
   });
 
-  // Startup update check: runs once per launch, whether or not the user ever
-  // opens Settings → About. A verified newer version surfaces a toast so the
-  // notice is actually delivered; the actionable update flow stays in About.
-  // The module guard inside runStartupUpdateCheck keeps it to one check.
+  // Update checks: once after launch, then every few hours while the app stays
+  // open (a desktop app can run for days). Deliberately last: the scheduler does
+  // not even start its delay until the window has loaded and the main thread is
+  // idle, so the feed round-trip never competes with first paint. A new version
+  // is announced once, with a toast whose action opens the update dialog;
+  // "remind me later" keeps a version quiet for a week.
   onMount(() => {
-    const settleTimer = setTimeout(() => {
-      void (async () => {
-        const state = await runStartupUpdateCheck(defaultUpdateCheckDeps(resolveUpdateFeedUrl()));
-        if (state?.status === 'available') {
-          pushToast('info', appState.t('update.availableToast', { version: state.feedVersion }));
-        }
-      })();
-    }, 1500);
-    return () => clearTimeout(settleTimer);
+    let stopChecks: (() => void) | null = null;
+    const cancelSchedule = scheduleAfterFirstPaint(() => {
+      stopChecks = startUpdateChecks(
+        () => defaultUpdateCheckDeps(resolveUpdateFeedUrl()),
+        (state) => {
+          updatePrompt.present(state);
+          if (!updatePrompt.claimAnnouncement(state.feedVersion)) return;
+          pushToast('info', appState.t('update.availableToast', { version: state.feedVersion }), {
+            label: appState.t('update.view'),
+            run: () => updatePrompt.show(),
+          });
+        },
+        { isEnabled: () => updatePrompt.autoCheck },
+      );
+    });
+    return () => {
+      cancelSchedule();
+      stopChecks?.();
+    };
   });
 
   // Track viewport for debug panel
@@ -122,7 +167,10 @@
 
 <div class="flex flex-col h-screen bg-(--color-background) text-(--color-primary)">
   {#if titlebarState.isCustomTitlebar}
-    <CustomTitlebar hidden={readerState.isFullscreen} />
+    <CustomTitlebar
+      hidden={readerState.isFullscreen}
+      floating={appState.isInitialized && routeShowsShell(navigationState.route)}
+    />
   {/if}
   <main class="flex flex-1 overflow-hidden">
     <!-- Skip link: visible only on keyboard focus for keyboard/screen reader users -->
@@ -138,9 +186,20 @@
     <SyncAuthBanner />
     {#if debugState.enabled}
       <DebugToggle />
+      <DebugPanel />
     {/if}
-    <DebugPanel />
     <ShortcutHelpModal t={appState.t} />
+    <UpdateDialog t={appState.t} />
     <CommandPalette t={appState.t} />
+    <TourHost
+      ready={appState.isInitialized}
+      route={navigationState.route}
+      userId={authState.userId}
+      accountSession={authState.isAuthenticated}
+      locale={settingsState.locale}
+      t={appState.t}
+      onOpenBook={(book) => void appState.startReading(book)}
+    />
   </main>
 </div>
+<LaunchSplash appReady={appState.isInitialized} />

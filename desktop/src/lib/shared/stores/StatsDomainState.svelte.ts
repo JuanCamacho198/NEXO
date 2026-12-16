@@ -4,6 +4,13 @@ import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
 import type { SettingsPort } from '$lib/shared/ports/SettingsPort';
 import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewerAdapter';
 import { TauriSettingsAdapter } from '$lib/shared/ports/adapters/tauri/TauriSettingsAdapter';
+import { accountMinutesByDay, localDay } from '$lib/shared/streak/accountReadingDays';
+import {
+  computeReadingStreak,
+  recentStreakDays,
+  type ReadingStreak,
+  type StreakStatus,
+} from '$lib/shared/streak/readingStreak';
 
 type MaybeCommandError = Error & {
   commandError?: { code: string; message: string; recoverable: boolean };
@@ -12,10 +19,20 @@ type MaybeCommandError = Error & {
 class StatsDomainState {
   private readonly viewerPort: ViewerPort;
   private readonly settingsPort: SettingsPort;
+  private readonly accountDays: (userId: string) => Promise<Record<string, number>>;
+  /** The last account minutes-per-day, so a goal change re-counts without refetching. */
+  private accountMinutes: Record<string, number> | null = null;
 
-  constructor(deps: { viewerPort?: ViewerPort; settingsPort?: SettingsPort } = {}) {
+  constructor(
+    deps: {
+      viewerPort?: ViewerPort;
+      settingsPort?: SettingsPort;
+      accountDays?: (userId: string) => Promise<Record<string, number>>;
+    } = {},
+  ) {
     this.viewerPort = deps.viewerPort ?? new TauriViewerAdapter();
     this.settingsPort = deps.settingsPort ?? new TauriSettingsAdapter();
+    this.accountDays = deps.accountDays ?? accountMinutesByDay;
   }
 
   // ─── State ───
@@ -36,6 +53,12 @@ class StatsDomainState {
 
   // ─── Streak ───
   streakDays = $state<number>(0);
+  /** Where today stands for the account streak; NONE for a per-book streak. */
+  streakStatus = $state<StreakStatus>('NONE');
+  /** The full account streak (best run, today's minutes, goal); null before it loads. */
+  accountStreak = $state<ReadingStreak | null>(null);
+  /** Account minutes per day behind [accountStreak], kept reactive for the calendars. */
+  private accountMinutesState = $state<Record<string, number>>({});
   isLoadingStreak = $state(false);
   streakUnavailableReason = $state<string | null>(null);
 
@@ -52,11 +75,11 @@ class StatsDomainState {
 
   // ─── Methods ───
 
-  async loadStats(bookId?: string): Promise<void> {
+  async loadStats(bookId?: string, userId = ''): Promise<void> {
     this.isLoadingStats = true;
 
     try {
-      this.stats = await this.viewerPort.getReadingStats(bookId);
+      this.stats = await this.viewerPort.getReadingStats(bookId, userId);
       this.statsUnavailableReason = null;
     } catch (error) {
       const typed = error as MaybeCommandError;
@@ -91,6 +114,7 @@ class StatsDomainState {
     to: string,
     bookId?: string,
     target: 'current' | 'previous' = 'current',
+    userId = '',
   ): Promise<void> {
     if (target === 'current') {
       this.isLoadingRange = true;
@@ -98,7 +122,7 @@ class StatsDomainState {
     }
 
     try {
-      const stats = await this.viewerPort.getReadingStatsForRange(from, to, bookId);
+      const stats = await this.viewerPort.getReadingStatsForRange(from, to, bookId, userId);
       if (target === 'current') {
         this.currentStats = stats;
       } else {
@@ -123,10 +147,28 @@ class StatsDomainState {
     }
   }
 
+  /**
+   * The account streak (no `bookId`) follows `packages/streak-fixtures`: every
+   * device's sessions, days that reach the daily goal, today alive until
+   * midnight. A per-book streak keeps the local count.
+   */
   async loadStreak(bookId?: string, userId = ''): Promise<void> {
     this.isLoadingStreak = true;
     this.streakUnavailableReason = null;
 
+    if (!bookId && userId.trim()) {
+      try {
+        this.accountMinutes = await this.accountDays(userId);
+        this.applyAccountStreak();
+        return;
+      } catch {
+        // Fall through to the local count below.
+      } finally {
+        this.isLoadingStreak = false;
+      }
+    }
+
+    this.isLoadingStreak = true;
     try {
       this.streakDays = await this.viewerPort.getReadingStreak(bookId, userId);
     } catch (error) {
@@ -157,6 +199,24 @@ class StatsDomainState {
 
   syncDailyGoal(minutes: number): void {
     this.dailyGoalMinutes = minutes;
+    if (this.accountMinutes) this.applyAccountStreak();
+  }
+
+  private applyAccountStreak(): void {
+    const streak: ReadingStreak = computeReadingStreak(
+      this.accountMinutes ?? {},
+      this.dailyGoalMinutes,
+      localDay(),
+    );
+    this.streakDays = streak.days;
+    this.streakStatus = streak.status;
+    this.accountStreak = streak;
+    this.accountMinutesState = this.accountMinutes ?? {};
+  }
+
+  /** Whether each of the last `count` days reached the goal, oldest first, today last. */
+  recentDays(count: number): { day: string; met: boolean }[] {
+    return recentStreakDays(this.accountMinutesState, this.dailyGoalMinutes, localDay(), count);
   }
 
   clearTodayMinutes(): void {

@@ -19,7 +19,21 @@ data class ReaderSelectionCallbacks(
     val onAddTag: () -> Unit,
     val onAnnotate: () -> Unit,
     val onShare: () -> Unit,
+    val onShareQuote: () -> Unit = {},
     val onDictionary: () -> Unit,
+    val onDefine: () -> Unit,
+    val onTranslate: () -> Unit,
+    val onDismissTranslation: () -> Unit,
+    /** A source picked in the language bar, or `null` for "Automatic (detect)". */
+    val onTranslationSourceChosen: (String?) -> Unit,
+    /** A destination picked in the language bar, or `null` to follow the device. */
+    val onTranslationTargetChosen: (String?) -> Unit,
+    /** Closes the definition panel ("Close" on the lookup card). */
+    val onDismissDefinitionPanel: () -> Unit,
+    /** A definition language picked in the panel's selector. */
+    val onDefinitionLanguageChosen: (String?) -> Unit,
+    /** The explicit bridge from the lookup result to the personal dictionary. */
+    val onAddDefinitionToDictionary: () -> Unit,
     val onShowColorPicker: () -> Unit,
     val onDismissColorPicker: () -> Unit,
     val onTagTextChanged: (String) -> Unit,
@@ -27,7 +41,8 @@ data class ReaderSelectionCallbacks(
     val onDismissTag: () -> Unit,
     val onDefinitionTextChanged: (String) -> Unit,
     val onSaveDefinition: () -> Unit,
-    val onDismissDefinition: () -> Unit,
+    /** Cancels the save-to-personal-dictionary input card. */
+    val onDismissDefinitionInput: () -> Unit,
     val activeOverlayHighlightColor: State<String?>,
 )
 
@@ -84,10 +99,22 @@ fun rememberReaderSelectionCallbacks(
     val onCopy =
         remember(viewModel, context) {
             {
+                // S7/reader-bug-3: read the live slice at call time — the
+                // `annotationUiState` parameter is frozen to the composition
+                // that created this lambda, so a selection arriving later left
+                // it null and the clipboard got nothing.
+                //
+                // Read it BEFORE handing over to the holder: onCopySelectedText
+                // dismisses the menu, and dismissing nulls `selectedText`. Read
+                // after, the clipboard was always handed a null and stayed
+                // empty while the snackbar still promised "Copied to clipboard"
+                // (verified on the dev_clean AVD: the field's own Copy made
+                // Paste appear, the reader's Copy did not).
+                val text = viewModel.annotationUiState.value.selectedText
                 viewModel.interactionHolder.onCopySelectedText()
-                annotationUiState.selectedText?.let { text ->
+                text?.let {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("highlight", text))
+                    clipboard.setPrimaryClip(ClipData.newPlainText("highlight", it))
                 }
                 Unit
             }
@@ -96,7 +123,12 @@ fun rememberReaderSelectionCallbacks(
     val onDelete =
         remember(viewModel) {
             {
-                val currentHighlight = (annotationUiState.selectionState as? ReaderSelectionState.Existing)?.highlight
+                // S7/reader-bug-3: read the live slice at call time. Capturing
+                // the parameter meant a highlight selected AFTER first render
+                // never reached `onReadiumDeleteHighlight` and the delete
+                // button silently did nothing.
+                val currentHighlight =
+                    (viewModel.annotationUiState.value.selectionState as? ReaderSelectionState.Existing)?.highlight
                 currentHighlight?.let { viewModel.interactionHolder.onReadiumDeleteHighlight(it.id) }
                 Unit
             }
@@ -120,7 +152,9 @@ fun rememberReaderSelectionCallbacks(
     val onShare =
         remember(viewModel) {
             {
-                when (val sel = annotationUiState.selectionState) {
+                // S7/reader-bug-3: live read at call time (same stale-capture
+                // defect as onCopy/onDelete).
+                when (val sel = viewModel.annotationUiState.value.selectionState) {
                     is ReaderSelectionState.Existing -> viewModel.interactionHolder.onShareSelectedText(sel.highlight.textContent)
                     is ReaderSelectionState.New -> viewModel.interactionHolder.onShareSelectedText(sel.text)
                     ReaderSelectionState.None -> Unit
@@ -128,14 +162,24 @@ fun rememberReaderSelectionCallbacks(
             }
         }
     val onDictionary = remember(viewModel) { { viewModel.interactionHolder.onAddToDictionary() } }
+    val onDefine = remember(viewModel) { { viewModel.onDefineSelection() } }
+    val onTranslate = remember(viewModel) { { viewModel.onTranslateSelection() } }
+    val onDismissTranslation = remember(viewModel) { { viewModel.interactionHolder.onDismissTranslationPanel() } }
+    val onTranslationSourceChosen = remember(viewModel) { { language: String? -> viewModel.onTranslationSourceChosen(language) } }
+    val onTranslationTargetChosen = remember(viewModel) { { language: String? -> viewModel.onTranslationTargetChosen(language) } }
+    val onDismissDefinitionPanel = remember(viewModel) { ReaderDismissalWiring.dismissDefinitionPanel(viewModel) }
+    val onDefinitionLanguageChosen = remember(viewModel) { { language: String? -> viewModel.onDefinitionLanguageChosen(language) } }
+    // The ONLY path from a lookup result to `dictionary_words`: an explicit tap,
+    // never the lookup itself (ODD invariant 3 — a lookup is read-only).
+    val onAddDefinitionToDictionary = remember(viewModel) { { viewModel.interactionHolder.onAddToDictionary() } }
     val onShowColorPicker = remember(viewModel) { { viewModel.interactionHolder.onShowColorPickerPopover() } }
     val onDismissColorPicker = remember(viewModel) { { viewModel.interactionHolder.onDismissColorPickerPopover() } }
     val onTagTextChanged = remember(viewModel) { { text: String -> viewModel.interactionHolder.onTagTextChanged(text) } }
-    val onSaveTag = remember(viewModel) { { viewModel.interactionHolder.onSaveTag(annotationUiState.activeTagText) } }
+    val onSaveTag = remember(viewModel) { { viewModel.interactionHolder.onSaveTag(viewModel.annotationUiState.value.activeTagText) } }
     val onDismissTag = remember(viewModel) { { viewModel.interactionHolder.onDismissTagInput() } }
     val onDefTextChanged = remember(viewModel) { { text: String -> viewModel.interactionHolder.onDefinitionTextChanged(text) } }
-    val onSaveDef = remember(viewModel) { { viewModel.interactionHolder.onSaveDefinition(annotationUiState.activeDefinitionText) } }
-    val onDismissDef = remember(viewModel) { { viewModel.interactionHolder.onDismissDefinitionInput() } }
+    val onSaveDef = remember(viewModel) { { viewModel.interactionHolder.onSaveDefinition(viewModel.annotationUiState.value.activeDefinitionText) } }
+    val onDismissDef = remember(viewModel) { ReaderDismissalWiring.dismissDefinitionInput(viewModel) }
 
     return ReaderSelectionCallbacks(
         onColorSelected = onColorSelected,
@@ -146,6 +190,14 @@ fun rememberReaderSelectionCallbacks(
         onAnnotate = onAnnotate,
         onShare = onShare,
         onDictionary = onDictionary,
+        onDefine = onDefine,
+        onTranslate = onTranslate,
+        onDismissTranslation = onDismissTranslation,
+        onTranslationSourceChosen = onTranslationSourceChosen,
+        onTranslationTargetChosen = onTranslationTargetChosen,
+        onDismissDefinitionPanel = onDismissDefinitionPanel,
+        onDefinitionLanguageChosen = onDefinitionLanguageChosen,
+        onAddDefinitionToDictionary = onAddDefinitionToDictionary,
         onShowColorPicker = onShowColorPicker,
         onDismissColorPicker = onDismissColorPicker,
         onTagTextChanged = onTagTextChanged,
@@ -153,7 +205,7 @@ fun rememberReaderSelectionCallbacks(
         onDismissTag = onDismissTag,
         onDefinitionTextChanged = onDefTextChanged,
         onSaveDefinition = onSaveDef,
-        onDismissDefinition = onDismissDef,
+        onDismissDefinitionInput = onDismissDef,
         activeOverlayHighlightColor = activeOverlayHighlightColor,
     )
 }

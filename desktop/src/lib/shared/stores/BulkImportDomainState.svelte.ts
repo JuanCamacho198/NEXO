@@ -9,6 +9,9 @@ import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
 import { logger } from '$lib/shared/logger/Logger';
+import { i18n } from '$lib/shared/i18n';
+import { bookFormatFromFileName, stripBookExtension } from '$lib/shared/books/bookFormat';
+import { get } from 'svelte/store';
 
 export type ImportNoticeStatus = 'importing' | 'success' | 'error';
 
@@ -136,11 +139,19 @@ class BulkImportDomainState {
       return;
     }
 
-    const format = file.name.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf';
+    const format = bookFormatFromFileName(file.name);
+    if (!format) {
+      this.reportImportError(
+        file.path,
+        i18n.t(get(i18n.locale), 'import.unsupportedFormat'),
+        file.name,
+      );
+      return;
+    }
     // Fallback title (filename without extension) used when no metadata is
     // available. Kept here so the import notice can render something useful
     // before metadata extraction completes.
-    const fileStem = file.name.replace(/\.(pdf|epub)$/i, '');
+    const fileStem = stripBookExtension(file.name);
 
     this.isImporting = true;
     this.setImportNotice({

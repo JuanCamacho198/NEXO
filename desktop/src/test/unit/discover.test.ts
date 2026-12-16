@@ -14,6 +14,7 @@ import { homeState } from '$lib/features/home/state.svelte';
 import { CompositeCatalogProvider } from '$lib/shared/services/catalog/CompositeCatalogProvider';
 import {
   BUILTIN_GUTENDEX,
+  BUILTIN_STANDARD_EBOOKS,
   type CatalogBook,
   type CatalogFeaturedSort,
   type CatalogProvider,
@@ -311,7 +312,8 @@ function fakeBook(
     provider: 'gutendex',
     title: `Title ${id}`,
     authors,
-    coverUrl: null,
+    // Rail books need a cover: coverless books are dropped from rails by design.
+    coverUrl: `https://covers.example.org/${id}.jpg`,
     languages: ['en'],
     subjects,
     downloadUrl: null,
@@ -324,11 +326,34 @@ function paged(books: CatalogBook[]): PagedResult {
 
 const EMPTY_PAGE: PagedResult = { results: [], nexoPage: null, totalCount: 0 };
 
+/**
+ * The popular rail's default page. Tests that care about an empty featured
+ * response pass `featuredBySort: { POPULAR: [] }` explicitly.
+ */
+const DEFAULT_FEATURED: Partial<Record<CatalogFeaturedSort, CatalogBook[]>> = {
+  POPULAR: [
+    {
+      id: 'gutendex:1342',
+      provider: 'gutendex',
+      title: 'Pride and Prejudice',
+      authors: ['Austen, Jane'],
+      coverUrl: 'https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg',
+      languages: ['en'],
+      subjects: ['Fiction'],
+      downloadUrl: 'https://www.gutenberg.org/ebooks/1342.epub3.images',
+    },
+  ],
+};
+
 interface FakeProviderOptions {
   sources?: CatalogSourceInfo[];
   featuredBySort?: Partial<Record<CatalogFeaturedSort, CatalogBook[] | Error>>;
   featuredError?: Error;
   supports?: boolean;
+  topicByTerm?: (term: string) => CatalogBook[] | Error;
+  topicBooks?: CatalogBook[];
+  topicError?: Error;
+  supportsTopic?: boolean;
   searchSourceError?: Error;
   searchSourceBooks?: CatalogBook[];
   /** Per-query outcome for `searchSource`; an Error value is thrown. */
@@ -336,9 +361,9 @@ interface FakeProviderOptions {
 }
 
 function fakeProvider(opts: FakeProviderOptions = {}): CatalogProvider & {
-  calls: { featured: number; search: number; searchSource: number };
+  calls: { featured: number; search: number; searchSource: number; topic: number };
 } {
-  const calls = { featured: 0, search: 0, searchSource: 0 };
+  const calls = { featured: 0, search: 0, searchSource: 0, topic: 0 };
   const sources: CatalogSourceInfo[] = opts.sources ?? [
     { sourceId: 'builtin:fake' as CatalogSource, name: 'Fake', kind: 'builtin' },
   ];
@@ -359,10 +384,23 @@ function fakeProvider(opts: FakeProviderOptions = {}): CatalogProvider & {
       if (opts.featuredError) throw opts.featuredError;
       const outcome = opts.featuredBySort?.[sort];
       if (outcome instanceof Error) throw outcome;
-      return paged(outcome ?? []);
+      // The DISCOVER `popular` rail resolves through this path, so the default
+      // answers one covered book: an empty page would hide that rail and make
+      // every unrelated rail-count assertion read the wrong index.
+      return paged(outcome ?? DEFAULT_FEATURED[sort] ?? []);
     },
     supportsFeatured(_sort: CatalogFeaturedSort): boolean {
       return opts.supports ?? true;
+    },
+    async topic(term: string, _page: number): Promise<PagedResult> {
+      calls.topic += 1;
+      if (opts.topicError) throw opts.topicError;
+      const outcome = opts.topicByTerm?.(term);
+      if (outcome instanceof Error) throw outcome;
+      return paged(outcome ?? opts.topicBooks ?? []);
+    },
+    supportsTopic(): boolean {
+      return opts.supportsTopic ?? false;
     },
     async searchSource(
       _sourceId: CatalogSource,
@@ -476,7 +514,7 @@ describe('desktop-descubrir Phase 3.1 — featured() sorts + liveComposite forwa
       ],
       { debounceMs: 0 },
     );
-    const state = new DiscoverDomainState(emptyComposite, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(emptyComposite, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     expect(state.rails[0]).toEqual({ kind: 'Hidden' });
     expect(state.isOnline).toBe(true);
@@ -536,7 +574,7 @@ describe('desktop-descubrir Phase 3.2 — pill count, chip filter, fail-closed, 
     const provider = fakeProvider({
       searchSourceBooks: [fakeBook('googlebooks:1', ['Fiction'], ['Arthur Conan Doyle'])],
     });
-    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     const afterRails = provider.calls.searchSource;
     expect(afterRails).toBeGreaterThan(0);
@@ -576,52 +614,65 @@ describe('desktop-descubrir Phase 3.2 — pill count, chip filter, fail-closed, 
     }
   });
 
-  it('per-rail fail-closed: a failing author shelf fails only that rail', async () => {
+  it('per-rail fail-closed: a failing topic shelf fails only that rail', async () => {
     const provider = fakeProvider({
-      searchSourceByQuery: (query) =>
-        query === 'edgar allan poe'
+      supportsTopic: true,
+      topicByTerm: (term) =>
+        term === 'adventure'
           ? catalogError('UPSTREAM_ERROR', 'boom')
-          : [fakeBook('googlebooks:ok', ['Fiction'], [railAuthor(query)])],
+          : [fakeBook('gutendex:ok', ['Fiction'])],
+      searchSourceBooks: [fakeBook('gutendex:ok', ['Fiction'])],
     });
-    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
-    expect(state.rails).toHaveLength(3);
+    expect(state.rails).toHaveLength(4);
     expect(state.rails[0]?.kind).toBe('Loaded');
     expect(state.rails[1]).toEqual({ kind: 'Error', code: 'UPSTREAM_ERROR', offline: false });
+    // The fixed-source rails are untouched by a topic shelf's failure.
     expect(state.rails[2]?.kind).toBe('Loaded');
+    expect(state.rails[3]?.kind).toBe('Loaded');
     expect(state.isOnline).toBe(true);
   });
 
-  it('per-rail fail-closed: a term error fails only the last rail', async () => {
-    const provider = fakeProvider({
-      searchSourceByQuery: (query) =>
-        query === 'oscar wilde'
-          ? catalogError('UPSTREAM_ERROR', 'term search down')
-          : [fakeBook('googlebooks:ok', ['Fiction'], [railAuthor(query)])],
-    });
-    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 10) });
+  it('per-rail fail-closed: a fixed-source error fails only its own rail', async () => {
+    const base = fakeProvider();
+    const provider: CatalogProvider = {
+      ...base,
+      supportsTopic: () => true,
+      topic: (_term, _page) =>
+        Promise.resolve(paged([fakeBook('gutendex:ok', ['Fiction'], ['Author'])])),
+      // Everything but Standard Ebooks answers as a covered author book; the
+      // fixed-source rails carry no term, so attribution falls back to an author.
+      searchSource: (sourceId, query) =>
+        sourceId === BUILTIN_STANDARD_EBOOKS
+          ? Promise.reject(catalogError('UPSTREAM_ERROR', 'standard ebooks down'))
+          : Promise.resolve(
+              paged([fakeBook('googlebooks:ok', ['Fiction'], [railAuthor(query) || 'Author'])]),
+            ),
+    };
+    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
-    expect(state.rails).toHaveLength(3);
+    expect(state.rails).toHaveLength(4);
     expect(state.rails[0]?.kind).toBe('Loaded');
     expect(state.rails[1]?.kind).toBe('Loaded');
-    expect(state.rails[2]).toEqual({ kind: 'Error', code: 'UPSTREAM_ERROR', offline: false });
+    expect(state.rails[2]?.kind).toBe('Loaded');
+    expect(state.rails[3]).toEqual({ kind: 'Error', code: 'UPSTREAM_ERROR', offline: false });
   });
 
   it('short rails render as-is and long rails truncate to the fetch limit', async () => {
-    const many = Array.from({ length: 30 }, (_, i) =>
-      fakeBook(`googlebooks:${100 + i}`, ['Fiction'], [railAuthor('arthur conan doyle')]),
-    );
+    const many = Array.from({ length: 30 }, (_, i) => fakeBook(`gutendex:${100 + i}`, ['Fiction']));
     const provider = fakeProvider({
-      searchSourceByQuery: (query) =>
-        query === 'arthur conan doyle'
+      supportsTopic: true,
+      topicByTerm: (term) =>
+        term === 'science fiction'
           ? many
           : [
-              fakeBook('googlebooks:1', ['Fiction'], [railAuthor(query)]),
-              fakeBook('googlebooks:2', ['Fiction'], [railAuthor(query)]),
-              fakeBook('googlebooks:3', ['Fiction'], [railAuthor(query)]),
+              fakeBook('gutendex:1', ['Fiction']),
+              fakeBook('gutendex:2', ['Fiction']),
+              fakeBook('gutendex:3', ['Fiction']),
             ],
     });
-    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     const longRail = state.rails[0];
     const shortRail = state.rails[1];
@@ -642,7 +693,7 @@ describe('desktop-descubrir Phase 3.3 — skeleton, offline retry, discover rout
       searchSource: (_sourceId, _query, _page) =>
         gate.then((books) => paged(books.slice(0, DISCOVER_RAIL_FETCH_LIMIT))),
     };
-    const state = new DiscoverDomainState(gated, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(gated, {}, { now: () => new Date(2026, 5, 16) });
     expect(state.rails.every((rail) => rail.kind === 'Hidden')).toBe(true);
     const pending = state.refreshRails();
     expect(state.rails.every((rail) => rail.kind === 'Loading')).toBe(true);
@@ -657,20 +708,31 @@ describe('desktop-descubrir Phase 3.3 — skeleton, offline retry, discover rout
   it('offline then retry: connectivity failure flips isOnline false and retry recovers', async () => {
     let failing = true;
     const base = fakeProvider({
+      supportsTopic: true,
+      topicBooks: [fakeBook('googlebooks:3', ['Fiction'], ['Arthur Conan Doyle'])],
       searchSourceBooks: [fakeBook('googlebooks:3', ['Fiction'], ['Arthur Conan Doyle'])],
     });
     const flaky: CatalogProvider = {
       ...base,
+      topic: async (term, page) => {
+        if (failing) throw catalogError('NETWORK_ERROR', 'offline');
+        return base.topic(term, page);
+      },
       searchSource: async (sourceId, query, page) => {
         if (failing) throw catalogError('NETWORK_ERROR', 'offline');
         return base.searchSource(sourceId, query, page);
       },
+      // The popular rail resolves through featured, so offline covers both paths.
+      featured: async (sort, limit) => {
+        if (failing) throw catalogError('NETWORK_ERROR', 'offline');
+        return base.featured(sort, limit);
+      },
     };
-    const state = new DiscoverDomainState(flaky, {}, { now: () => new Date(2026, 5, 10) });
+    const state = new DiscoverDomainState(flaky, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     expect(state.isOnline).toBe(false);
-    expect(state.rails).toHaveLength(3);
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Error', 'Error', 'Error']);
+    expect(state.rails).toHaveLength(4);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(['Error', 'Error', 'Error', 'Error']);
     expect(state.rails[0]).toEqual({ kind: 'Error', code: 'NETWORK_ERROR', offline: true });
     failing = false;
     await state.refreshRails();

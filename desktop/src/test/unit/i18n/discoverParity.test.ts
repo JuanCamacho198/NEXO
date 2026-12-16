@@ -34,8 +34,9 @@ describe('discover i18n EN+ES parity (PR4)', () => {
       'discover.downloadFailed',
       'discover.inLibrary',
       'discover.openBook',
-      'discover.descriptionShowMore',
-      'discover.descriptionShowLess',
+      'synopsis.title',
+      'synopsis.readMore',
+      'synopsis.readLess',
       'discover.formats',
       'discover.externalGutenberg',
       'discover.externalOpenLibrary',
@@ -64,6 +65,18 @@ describe('discover i18n EN+ES parity (PR4)', () => {
       'discover.rail.thematic.science',
       'discover.rail.thematic.history',
       'discover.rail.viewAll',
+      'discover.rail.topic.science-fiction',
+      'discover.rail.topic.adventure',
+      'discover.rail.topic.history',
+      'discover.rail.topic.travel',
+      'discover.rail.topic.poetry',
+      'discover.rail.topic.philosophy',
+      'discover.rail.topic.drama',
+      'discover.rail.topic.romance',
+      'discover.rail.topic.mystery',
+      'discover.rail.topic.horror',
+      'discover.rail.gutendexPopular',
+      'discover.rail.standardEbooks',
       'discover.railScope.back',
       'discover.railScope.singlePage',
       'discover.sourceFilter.all',
@@ -93,9 +106,9 @@ describe('discover i18n EN+ES parity (PR4)', () => {
     expect(messagesEs['discover.inLibrary']).toBe('Ya está en tu biblioteca');
     expect(messagesEn['discover.openBook']).toBe('Open book');
     expect(messagesEs['discover.openBook']).toBe('Abrir libro');
-    expect(messagesEn['discover.descriptionShowMore']).toBe('Show more');
-    expect(messagesEs['discover.descriptionShowMore']).toBe('Mostrar más');
-    expect(messagesEn['discover.descriptionShowLess']).toBe('Show less');
-    expect(messagesEs['discover.descriptionShowLess']).toBe('Mostrar menos');
+    expect(messagesEn['synopsis.readMore']).toBe('Read more');
+    expect(messagesEs['synopsis.readMore']).toBe('Leer más');
+    expect(messagesEn['synopsis.readLess']).toBe('Read less');
+    expect(messagesEs['synopsis.readLess']).toBe('Leer menos');
   });
 });

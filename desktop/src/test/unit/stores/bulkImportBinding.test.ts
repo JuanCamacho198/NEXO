@@ -217,3 +217,18 @@ describe('FR-BI2 — error banner auto-dismiss and dedup', () => {
     expect(state.importNotice).toBeNull();
   });
 });
+
+describe('single-file import rejects an unknown format', () => {
+  it('shows an error and never imports a file whose extension is not a book format', async () => {
+    const state = freshState();
+    pickFileMock.mockResolvedValue({ name: 'notes.txt', path: '/tmp/notes.txt' });
+
+    await state.handleImportFile();
+
+    expect(importBookMock).not.toHaveBeenCalled();
+    expect(vi.mocked(extractPdfMetadata)).not.toHaveBeenCalled();
+    expect(state.importNotice?.status).toBe('error');
+    expect(state.importNotice?.fileName).toBe('notes.txt');
+    expect(state.isImporting).toBe(false);
+  });
+});

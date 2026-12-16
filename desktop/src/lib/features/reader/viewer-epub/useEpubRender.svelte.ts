@@ -10,10 +10,8 @@
  */
 import { untrack } from 'svelte';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
-import { IFRAME_CFI_BRIDGE_SCRIPT } from '$lib/features/reader/viewer-epub/cfiBridgeIframe';
-import { IFRAME_QUOTE_SCRIPT } from '$lib/features/reader/viewer-epub/epubQuoteIframe';
-import { IFRAME_HIGHLIGHT_OVERLAY_SCRIPT } from '$lib/features/reader/viewer-epub/epubHighlightOverlayIframe';
-import { buildChapterSelectionScript } from '$lib/features/reader/viewer-epub/epubSelectionScript';
+import { createChapterCache, createFontProbeMemo } from './epubChapterCache';
+import { mountEpubChapterRuntime } from '$lib/features/reader/viewer-epub/epubChapterRuntime';
 import { buildReaderFontFaceCss } from '$lib/features/reader/viewer-epub/readerFontFaces';
 import {
   buildReaderOverrideCss,
@@ -42,6 +40,8 @@ import {
 import { setReaderError } from '$lib/stores/readerErrorState.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { createCoalescingRenderer } from '$lib/features/reader/viewer-epub/epubRenderCoalescer';
+import { extractPageText } from '$lib/features/reader/viewer-epub/epubPageText';
+import type { ReaderColumns } from '$lib/shared/types/settings';
 
 // ─── Types ─────────────────────────────────────────────────────
 export interface EpubChapterContent {
@@ -278,19 +278,31 @@ export function buildChapterSrcdoc(
   // written once, before the srcdoc is handed to the frame.
   const imageOnly = isImageOnlyDocument(doc);
   markChapterImages(doc);
+  // Tag empty/whitespace-only Calibre spacer paragraphs without removing DOM
+  // nodes so every CFI index stays byte-identical.
+  if (doc.body) {
+    for (const p of doc.body.querySelectorAll('p')) {
+      if (p.querySelector('img, svg, video, audio, object, iframe, hr, table, canvas')) continue;
+      if (/^[\s\u00A0]*$/.test(p.textContent ?? '')) {
+        p.setAttribute('data-nexo-spacer', 'true');
+      }
+    }
+  }
   // Reader overrides — use provided opts or fall back to defaults (for golden tests)
   const cssOpts = readerCssOpts ?? {
     fontSize: 100,
     zoomLevel: 100,
     themeMode: 'paper',
+    publisherStyles: true,
     lineHeight: 1.8,
     letterSpacing: 0,
-    paragraphSpacing: 1,
+    paragraphSpacing: 0.5,
     textAlign: 'left',
     direction: 'ltr',
-    hyphenation: false,
+    hyphenation: true,
     margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
     fontFamily: 'serif',
+    columns: 'one',
   };
   let readerCss = buildReaderOverrideCss(
     imageOnly ? { ...cssOpts, layout: 'image-only' } : cssOpts,
@@ -327,61 +339,19 @@ export function buildChapterSrcdoc(
   ).join('\n');
   doc.head.appendChild(highlightStyle);
 
-  const errorScript = doc.createElement('script');
-  errorScript.textContent = `window.onerror = function(msg, url, line, col){ try{ window.parent.postMessage({type:'epub-srcdoc-error', kind:'js', msg: String(msg), line: line, col: col, url: String(url)}, '*'); }catch(e){} }; window.addEventListener('unhandledrejection', function(e){ try{ var m = e.reason && e.reason.message ? e.reason.message : String(e.reason); window.parent.postMessage({type:'epub-srcdoc-error', kind:'rejection', msg: m, line: 0, col: 0, url: location.href}, '*'); }catch(_){} });`;
-  doc.head.prepend(errorScript);
-  const bridgeScript = doc.createElement('script');
-  bridgeScript.textContent = IFRAME_CFI_BRIDGE_SCRIPT;
-
-  const quoteScript = doc.createElement('script');
-  quoteScript.textContent = IFRAME_QUOTE_SCRIPT;
-
-  const spineScript = doc.createElement('script');
-  spineScript.textContent = `
-      (function() {
-        try {
-          window.__cfiBridge.setSpine(${JSON.stringify(spineHrefs)});
-        } catch (e) {
-          console.warn('epub-cfi: failed to set spine', e);
-        }
-      })();
-    `;
-
-  const resizeScript = doc.createElement('script');
-  resizeScript.textContent = `
-      (function() {
-        function notifyResize() {
-          window.parent.postMessage({ type: 'epub-resize' }, '*');
-        }
-        window.addEventListener('load', notifyResize);
-        if (document.readyState === 'complete') notifyResize();
-        if (typeof ResizeObserver !== 'undefined') {
-          new ResizeObserver(notifyResize).observe(document.body);
-        }
-      })();
-    `;
-
-  const highlightOverlayScript = doc.createElement('script');
-  highlightOverlayScript.textContent = IFRAME_HIGHLIGHT_OVERLAY_SCRIPT;
-
-  const selectionScript = doc.createElement('script');
-  selectionScript.textContent = buildChapterSelectionScript({
-    chapterHref: normalizeHref(currentChapterHref),
-    chapterIndex,
-    chapterTitle: chapterTitle ?? null,
-  });
-
+  // Strip all <script> tags from the EPUB chapter HTML and emit ZERO inline
+  // executable <script> tags in `about:srcdoc`. Under Tauri's strict production
+  // CSP (`default-src 'self'`), any inline script in `about:srcdoc` is blocked,
+  // and off-screen page measurement (`sandbox="allow-same-origin"`) logs
+  // script-blocked errors for every <script> tag present. The chapter runtime
+  // (CFI bridge, quote, highlight overlay, dictionary marks, resize, selection,
+  // pagination keys, error forwarding) is mounted directly from the parent ES
+  // module on `iframe.onload` via `mountEpubChapterRuntime`.
+  void spineHrefs;
+  void chapterTitle;
   for (const script of doc.querySelectorAll('script')) {
     script.remove();
   }
-
-  doc.body.appendChild(errorScript);
-  doc.body.appendChild(bridgeScript);
-  doc.body.appendChild(quoteScript);
-  doc.body.appendChild(spineScript);
-  doc.body.appendChild(highlightOverlayScript);
-  doc.body.appendChild(resizeScript);
-  doc.body.appendChild(selectionScript);
 
   return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
 }
@@ -401,6 +371,7 @@ export type EpubRenderDeps = {
   getFontSize: () => number;
   getFontFamily: () => string;
   getThemeMode: () => string;
+  getPublisherStyles?: () => boolean;
   getLineHeight: () => number;
   getLetterSpacing: () => number;
   getParagraphSpacing: () => number;
@@ -414,6 +385,7 @@ export type EpubRenderDeps = {
    * height can never disagree about what a page is.
    */
   getPageBox?: () => { width: number; height: number } | null;
+  getColumns?: () => ReaderColumns;
   getCurrentChapterIndex: () => number;
   setCurrentChapterIndex: (v: number) => void;
   getCurrentSpineIndex: () => number;
@@ -426,6 +398,14 @@ export type EpubRenderDeps = {
   getTotalChapters: () => number;
   getIframeContentHeight: () => number;
   setIframeContentHeight: (v: number) => void;
+  /**
+   * The plain text of the chapter currently on screen, for the translation
+   * language fallback. Written once per committed chapter render (see
+   * `runChapterRender`) and REPLACED, never appended, so it always describes one
+   * chapter. `''` means "no page text" — an image-only plate, or no chapter yet.
+   */
+  getPageText: () => string;
+  setPageText: (v: string) => void;
   scrollToCfi: (cfi: string) => void;
   scrollToFragment: (fragment: string) => void;
   emitPreciseLocation: () => void;
@@ -441,6 +421,8 @@ export function createEpubRender(deps: EpubRenderDeps): {
   buildReaderOverrideCss(): string;
   refreshReaderStyles(): void;
   renderChapter(index: number): Promise<void>;
+  buildMeasureSrcdoc(index: number): Promise<string | null>;
+  pageText(): string;
   resolveResourcePath: typeof resolveResourcePath;
   toAssetUrl: typeof toAssetUrl;
   collectFontFaceAssetUrls: typeof collectFontFaceAssetUrls;
@@ -462,6 +444,11 @@ export function createEpubRender(deps: EpubRenderDeps): {
 
   // Epoch guard — plain vars NOT $state (prevents ping-pong BUILD v4)
   let renderEpoch = 0;
+  let detachChapterRuntime: (() => void) | null = null;
+  const chapterCache = createChapterCache((bookId, chapterIndex) =>
+    invoke<EpubChapterContent>('get_epub_chapter', { bookId, chapterIndex }),
+  );
+  const probeFonts = createFontProbeMemo(probeMissingFontUrls);
   let currentRenderIndex: number | null = null;
   // iframeContentHeight is owned externally (viewer $state) to keep template reactive
   let internalHeight = $state(deps.getIframeContentHeight());
@@ -500,6 +487,14 @@ export function createEpubRender(deps: EpubRenderDeps): {
     return internalHeight;
   }
 
+  /**
+   * The plain text of the chapter on screen, as published by the last committed
+   * render. Empty until a chapter with prose has rendered.
+   */
+  function pageText(): string {
+    return deps.getPageText();
+  }
+
   /** The page box in paginated mode, `null` in scrolling mode. */
   function currentPageBox(): { width: number; height: number } | null {
     // `untrack`: the box is layout state, not a reactive input to the render
@@ -517,6 +512,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       fontSize: deps.getFontSize(),
       zoomLevel: deps.getZoomLevel(),
       themeMode: deps.getThemeMode(),
+      publisherStyles: deps.getPublisherStyles?.() ?? true,
       lineHeight: deps.getLineHeight(),
       letterSpacing: deps.getLetterSpacing(),
       paragraphSpacing: deps.getParagraphSpacing(),
@@ -526,6 +522,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       margins: deps.getMargins(),
       fontFamily: deps.getFontFamily(),
       pagination: currentPageBox(),
+      columns: deps.getColumns?.() ?? 'one',
       // Derived from the live document, not from render-time state: this builder
       // runs again on every settings, zoom and theme change, and it REPLACES
       // the whole `<style>` text. Omitting the layout there measured as the
@@ -608,6 +605,72 @@ export function createEpubRender(deps: EpubRenderDeps): {
     applyImagePlateZoomToDocument(doc, (deps.getFontSize() * deps.getZoomLevel()) / 100);
   }
 
+  /** The stylesheet inputs as they stand, for a render or a measurement. */
+  function readerCssOptsNow(): ReaderCssOptions {
+    return {
+      fontSize: deps.getFontSize(),
+      zoomLevel: deps.getZoomLevel(),
+      themeMode: deps.getThemeMode(),
+      publisherStyles: deps.getPublisherStyles?.() ?? true,
+      lineHeight: deps.getLineHeight(),
+      letterSpacing: deps.getLetterSpacing(),
+      paragraphSpacing: deps.getParagraphSpacing(),
+      textAlign: deps.getTextAlign(),
+      direction: deps.getDirection(),
+      hyphenation: deps.getHyphenation(),
+      margins: deps.getMargins(),
+      fontFamily: deps.getFontFamily(),
+      pagination: currentPageBox(),
+      columns: deps.getColumns?.() ?? 'one',
+    };
+  }
+
+  /**
+   * The document for reading-order `index` exactly as a render would build it —
+   * same HTML, same stylesheet, same page box — without touching the frame on
+   * screen or any render state. Used to count the pages of a chapter's other
+   * documents off-screen. Null when the position is out of range or the book is
+   * not open.
+   */
+  async function buildMeasureSrcdoc(index: number): Promise<string | null> {
+    const metadata = deps.getMetadata();
+    if (!metadata) return null;
+    const spineIndex = deps.spineIndexForOrder(index);
+    const spineHrefs = deps.getSpineHrefs();
+    if (index < 0 || spineIndex < 0 || (spineHrefs.length > 0 && spineIndex >= spineHrefs.length)) {
+      return null;
+    }
+    const tocEntry = deps.getToc().find((candidate) => candidate.index === spineIndex);
+    const chapterData = await chapterCache.get(deps.getBookId(), spineIndex);
+    const chapterHref = normalizeHref(
+      stripFragment(tocEntry?.href ?? '') || spineHrefs[spineIndex] || '',
+    );
+    const missingFonts = await probeFonts(
+      collectFontFaceAssetUrls(chapterData.html, chapterData.chapterPath, metadata.resourcesPath),
+    );
+    return buildChapterSrcdoc(
+      chapterData,
+      metadata.resourcesPath,
+      spineHrefs,
+      chapterHref,
+      spineIndex,
+      missingFonts,
+      readerCssOptsNow(),
+      tocEntry?.label ?? null,
+      metadata.language ?? null,
+    );
+  }
+
+  function prefetchChapter(spineIndex: number, resourcesPath: string): void {
+    if (spineIndex >= deps.getSpineHrefs().length) return;
+    chapterCache
+      .get(deps.getBookId(), spineIndex)
+      .then((next) =>
+        probeFonts(collectFontFaceAssetUrls(next.html, next.chapterPath, resourcesPath)),
+      )
+      .catch(() => {});
+  }
+
   async function runChapterRender(index: number): Promise<void> {
     const metadata = deps.getMetadata();
     const iframeEl = deps.getIframeEl();
@@ -635,7 +698,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
     const tocHrefForLog = tocEntry?.href ?? '';
     const spineHrefForLog = deps.getSpineHrefs()[spineIndex] ?? `(spine ${spineIndex})`;
     const frag = extractFragment(tocHrefForLog);
-    if (frag) deps.setPendingFragment(frag);
+    if (frag && !deps.getPendingFragment()) deps.setPendingFragment(frag);
     logger.debug(
       'epub-hl: renderChapter called',
       {
@@ -658,10 +721,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
     }
 
     try {
-      const chapterData = await invoke<EpubChapterContent>('get_epub_chapter', {
-        bookId: deps.getBookId(),
-        chapterIndex: spineIndex,
-      });
+      const chapterData = await chapterCache.get(deps.getBookId(), spineIndex);
 
       if (myEpoch !== renderEpoch || currentRenderIndex !== index || requestedIndex !== index) {
         logger.debug(
@@ -675,6 +735,12 @@ export function createEpubRender(deps: EpubRenderDeps): {
       deps.setCurrentChapterIndex(index);
       internalHeight = 0;
       deps.setIframeContentHeight(0);
+      // The page text for the translation fallback, extracted from the HTML
+      // already fetched above — not from the live document, which does not exist
+      // until the iframe loads and may by then belong to a chapter the reader has
+      // left. Written here, past the stale guard, so it is replaced exactly when
+      // a chapter truly commits and never appended.
+      deps.setPageText(extractPageText(chapterData.html));
 
       const spineHrefs = deps.getSpineHrefs();
       const tocHrefRaw = tocEntry?.href ?? '';
@@ -684,21 +750,8 @@ export function createEpubRender(deps: EpubRenderDeps): {
         chapterData.chapterPath,
         metadata.resourcesPath,
       );
-      const missingFonts = await probeMissingFontUrls(fontUrls);
-      const readerCssOpts = {
-        fontSize: deps.getFontSize(),
-        zoomLevel: deps.getZoomLevel(),
-        themeMode: deps.getThemeMode(),
-        lineHeight: deps.getLineHeight(),
-        letterSpacing: deps.getLetterSpacing(),
-        paragraphSpacing: deps.getParagraphSpacing(),
-        textAlign: deps.getTextAlign(),
-        direction: deps.getDirection(),
-        hyphenation: deps.getHyphenation(),
-        margins: deps.getMargins(),
-        fontFamily: deps.getFontFamily(),
-        pagination: currentPageBox(),
-      };
+      const missingFonts = await probeFonts(fontUrls);
+      const readerCssOpts = readerCssOptsNow();
       const srcdoc = buildChapterSrcdoc(
         chapterData,
         metadata.resourcesPath,
@@ -711,7 +764,17 @@ export function createEpubRender(deps: EpubRenderDeps): {
         metadata.language ?? null,
       );
 
+      detachChapterRuntime?.();
+      detachChapterRuntime = null;
+
       iframeEl.onload = () => {
+        detachChapterRuntime?.();
+        detachChapterRuntime = mountEpubChapterRuntime(iframeEl, {
+          spineHrefs,
+          chapterHref,
+          chapterIndex: spineIndex,
+          chapterTitle: tocEntry?.label ?? null,
+        });
         syncIframeHeight();
         const zoomContainerEl = deps.getZoomContainerEl();
         if (zoomContainerEl) zoomContainerEl.scrollTop = 0;
@@ -755,11 +818,14 @@ export function createEpubRender(deps: EpubRenderDeps): {
               );
             }
             deps.setLastRenderedChapter(index);
-            requestAnimationFrame(deps.emitPreciseLocation);
+            // Restore BEFORE publishing the location. Publishing first saved the
+            // top of the freshly loaded document as the reading position, so a
+            // restore that then failed lost the reader's place for good.
             const pendingCfi = deps.getPendingCfiScroll();
-            if (pendingCfi) {
-              requestAnimationFrame(() => deps.scrollToCfi(pendingCfi));
-            }
+            requestAnimationFrame(() => {
+              if (pendingCfi) deps.scrollToCfi(pendingCfi);
+              requestAnimationFrame(deps.emitPreciseLocation);
+            });
             const pendingFrag = deps.getPendingFragment();
             if (pendingFrag) {
               requestAnimationFrame(() => deps.scrollToFragment(pendingFrag));
@@ -778,9 +844,11 @@ export function createEpubRender(deps: EpubRenderDeps): {
               if (bridgeReady) win!.__cfiBridge!.setSpine(spineHrefs);
             } catch {}
             deps.setLastRenderedChapter(index);
-            requestAnimationFrame(deps.emitPreciseLocation);
             const pendingCfi2 = deps.getPendingCfiScroll();
-            if (pendingCfi2) requestAnimationFrame(() => deps.scrollToCfi(pendingCfi2));
+            requestAnimationFrame(() => {
+              if (pendingCfi2) deps.scrollToCfi(pendingCfi2);
+              requestAnimationFrame(deps.emitPreciseLocation);
+            });
             const pendingFrag2 = deps.getPendingFragment();
             if (pendingFrag2) requestAnimationFrame(() => deps.scrollToFragment(pendingFrag2));
           }
@@ -788,6 +856,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
         markReady();
       };
       iframeEl.srcdoc = srcdoc;
+      prefetchChapter(spineIndex + 1, metadata.resourcesPath);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       deps.setError(msg);
@@ -836,6 +905,8 @@ export function createEpubRender(deps: EpubRenderDeps): {
     buildReaderOverrideCss: buildReaderOverrideCssLocal,
     refreshReaderStyles,
     renderChapter,
+    buildMeasureSrcdoc,
+    pageText,
     // Re-export pure helpers for direct testing without composable
     resolveResourcePath,
     toAssetUrl,

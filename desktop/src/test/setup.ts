@@ -7,6 +7,25 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }));
 
+// lottie-web draws on a canvas at import time, which jsdom has no 2D context
+// for, so any suite that mounts App (via LaunchSplash) failed to load. The stub
+// player "finishes" at once, so the splash dismisses as soon as the app is
+// ready. LaunchSplash.test.ts replaces this with its own controllable mock.
+vi.mock('lottie-web/build/player/esm/lottie_light.min.js', () => ({
+  default: {
+    loadAnimation: () => ({
+      currentFrame: 0,
+      totalFrames: 1,
+      goToAndStop: () => undefined,
+      destroy: () => undefined,
+      addEventListener: (name: string, callback: () => void): (() => void) => {
+        if (name === 'complete') queueMicrotask(callback);
+        return () => undefined;
+      },
+    }),
+  },
+}));
+
 // Override structuredClone for jsdom/vitest (native Node.js version throws
 // DataCloneError on mock objects with private slots, e.g. vitest MockProxy)
 globalThis.structuredClone = (obj: unknown) => JSON.parse(JSON.stringify(obj));

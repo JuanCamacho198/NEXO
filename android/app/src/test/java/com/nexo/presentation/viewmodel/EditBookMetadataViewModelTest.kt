@@ -1,15 +1,14 @@
 package com.nexo.presentation.viewmodel
 
-import android.content.Context
-import com.nexo.R
 import com.nexo.data.storage.CoverStorage
+import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.Book
 import com.nexo.domain.repository.LibraryRepository
-import com.nexo.presentation.UiEvent
 import com.nexo.testutil.MainDispatcherRule
+import com.nexo.testutil.TEST_USER_ID
+import com.nexo.testutil.activeUserProviderFor
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -19,11 +18,15 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
+/**
+ * The snackbar copy is passed in as plain strings and the tests assert the exact
+ * text: the emitted message is the ViewModel's observable behavior, and it must
+ * not change as the ViewModel moves off `Context`.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EditBookMetadataViewModelTest {
     @get:Rule
@@ -45,38 +48,13 @@ class EditBookMetadataViewModelTest {
             publishedDate = "1937-09-21",
         )
 
-    // ── Sanitization helpers (REQ-data-model-8) ────────────────────────
-
-    @Test
-    fun `parseChipList splits comma separated values and drops blanks`() {
-        assertEquals(listOf("Fiction", "Adventure"), parseChipList("Fiction, Adventure"))
-        assertEquals(emptyList<String>(), parseChipList(null))
-        assertEquals(emptyList<String>(), parseChipList("  , ,  "))
-        assertEquals(listOf("a", "b"), parseChipList("a,,b"))
-    }
-
-    @Test
-    fun `sanitizeChipValue strips commas and trims`() {
-        assertEquals("Fiction", sanitizeChipValue("  Fic,tion,  "))
-        assertNull(sanitizeChipValue(" , , "))
-        assertNull(sanitizeChipValue(""))
-    }
-
-    @Test
-    fun `sanitizeChipList dedupes case-insensitively and caps at max`() {
-        val input = listOf("Fantasy", " fantasy ", "FANTASY", "Adventure")
-        assertEquals(listOf("Fantasy", "Adventure"), sanitizeChipList(input, max = 5))
-        val capped = sanitizeChipList(listOf("a", "b", "c", "d", "e", "f"), max = 5)
-        assertEquals(5, capped.size)
-    }
-
     // ── Form seeding ───────────────────────────────────────────────────
 
     @Test
     fun `loads book and seeds form fields from comma separated metadata`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
 
             val viewModel = createViewModel(repository)
             advanceUntilIdle()
@@ -92,13 +70,46 @@ class EditBookMetadataViewModelTest {
             assertEquals("1937-09-21", state.publishedDate)
         }
 
+    // ── Unsaved-changes detection ──────────────────────────────────────
+
+    @Test
+    fun `hasChanges is false right after the form is seeded`() =
+        runTest {
+            val repository = mockk<LibraryRepository>()
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+
+            val viewModel = createViewModel(repository)
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.hasChanges)
+        }
+
+    @Test
+    fun `hasChanges turns true on an edit and false again when it is undone`() =
+        runTest {
+            val repository = mockk<LibraryRepository>()
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+
+            val viewModel = createViewModel(repository)
+            advanceUntilIdle()
+
+            viewModel.onTitleChange("Another title")
+            assertTrue(viewModel.uiState.value.hasChanges)
+
+            viewModel.onTitleChange("Test Book")
+            assertFalse(viewModel.uiState.value.hasChanges)
+
+            viewModel.onTagRemove("favorites")
+            assertTrue(viewModel.uiState.value.hasChanges)
+        }
+
     // ── Genre / tag editing ────────────────────────────────────────────
 
     @Test
     fun `addGenre sanitizes values and caps at 5`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
 
             val viewModel = createViewModel(repository)
             advanceUntilIdle()
@@ -126,7 +137,7 @@ class EditBookMetadataViewModelTest {
     fun `addGenre ignores duplicates case-insensitively`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
 
             val viewModel = createViewModel(repository)
             advanceUntilIdle()
@@ -139,7 +150,7 @@ class EditBookMetadataViewModelTest {
     fun `addTag caps at 10`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
 
             val viewModel = createViewModel(repository)
             advanceUntilIdle()
@@ -161,7 +172,7 @@ class EditBookMetadataViewModelTest {
     fun `removeGenre removes matching value case-insensitively`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
 
             val viewModel = createViewModel(repository)
             advanceUntilIdle()
@@ -176,11 +187,9 @@ class EditBookMetadataViewModelTest {
     fun `save updates metadata with joined values and calls onSaved`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            val context = mockk<Context>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
-            coEvery { repository.updateBookMetadata(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.updateBookMetadata(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
                 Result.success(Unit)
-            every { context.getString(R.string.library_snackbar_metadata_saved) } returns "Metadata updated"
 
             var saved = false
             val events = mutableListOf<UiEvent>()
@@ -189,8 +198,10 @@ class EditBookMetadataViewModelTest {
                     bookId = "book-1",
                     libraryRepository = repository,
                     coverStorage = mockk(),
-                    appContext = context,
+                    savedMessage = "Metadata updated",
+                    saveFailedMessage = "Could not save changes",
                     onSaved = { saved = true },
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = UnconfinedTestDispatcher(testScheduler),
                 )
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -203,10 +214,12 @@ class EditBookMetadataViewModelTest {
             advanceUntilIdle()
 
             assertTrue(saved)
-            assertTrue(events.firstOrNull() is UiEvent.ShowSnackbar)
+            val snackbar = events.firstOrNull() as UiEvent.ShowSnackbar
+            assertEquals("Metadata updated", snackbar.message)
             coVerify {
                 repository.updateBookMetadata(
                     bookId = "book-1",
+                    userId = TEST_USER_ID,
                     title = "New Title",
                     author = "Author",
                     description = null,
@@ -221,14 +234,12 @@ class EditBookMetadataViewModelTest {
         }
 
     @Test
-    fun `save failure emits error snackbar and does not call onSaved`() =
+    fun `save failure emits the resource text when the error has no message`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            val context = mockk<Context>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
-            coEvery { repository.updateBookMetadata(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
-                Result.failure(IllegalStateException("update failed"))
-            every { context.getString(R.string.edit_metadata_save_failed) } returns "Could not save changes"
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.updateBookMetadata(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+                Result.failure(IllegalStateException())
 
             var saved = false
             val events = mutableListOf<UiEvent>()
@@ -237,8 +248,10 @@ class EditBookMetadataViewModelTest {
                     bookId = "book-1",
                     libraryRepository = repository,
                     coverStorage = mockk(),
-                    appContext = context,
+                    savedMessage = "Metadata updated",
+                    saveFailedMessage = "Could not save changes",
                     onSaved = { saved = true },
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = UnconfinedTestDispatcher(testScheduler),
                 )
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -250,28 +263,61 @@ class EditBookMetadataViewModelTest {
             advanceUntilIdle()
 
             assertFalse(saved)
-            assertTrue(events.firstOrNull() is UiEvent.ShowSnackbar)
+            val snackbar = events.firstOrNull() as UiEvent.ShowSnackbar
+            assertEquals("Could not save changes", snackbar.message)
+        }
+
+    @Test
+    fun `save failure keeps the error message when it has one`() =
+        runTest {
+            val repository = mockk<LibraryRepository>()
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.updateBookMetadata(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+                Result.failure(IllegalStateException("disk full"))
+
+            val events = mutableListOf<UiEvent>()
+            val viewModel =
+                EditBookMetadataViewModel(
+                    bookId = "book-1",
+                    libraryRepository = repository,
+                    coverStorage = mockk(),
+                    savedMessage = "Metadata updated",
+                    saveFailedMessage = "Could not save changes",
+                    onSaved = {},
+                    activeUser = activeUserProviderFor(),
+                    mainDispatcher = UnconfinedTestDispatcher(testScheduler),
+                )
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.uiEvent.collect { events.add(it) }
+            }
+            advanceUntilIdle()
+
+            viewModel.save()
+            advanceUntilIdle()
+
+            val snackbar = events.firstOrNull() as UiEvent.ShowSnackbar
+            assertEquals("disk full", snackbar.message)
         }
 
     @Test
     fun `save with new cover bytes saves cover and passes its path`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            val context = mockk<Context>()
             val coverStorage = mockk<CoverStorage>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
-            coEvery { repository.updateBookMetadata(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.updateBookMetadata(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
                 Result.success(Unit)
             coEvery { coverStorage.saveCover("book-1", any()) } returns Result.success("/covers/book-1.jpg")
-            every { context.getString(R.string.library_snackbar_metadata_saved) } returns "Metadata updated"
 
             val viewModel =
                 EditBookMetadataViewModel(
                     bookId = "book-1",
                     libraryRepository = repository,
                     coverStorage = coverStorage,
-                    appContext = context,
+                    savedMessage = "Metadata updated",
+                    saveFailedMessage = "Could not save changes",
                     onSaved = {},
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = UnconfinedTestDispatcher(testScheduler),
                 )
             advanceUntilIdle()
@@ -284,6 +330,7 @@ class EditBookMetadataViewModelTest {
             coVerify {
                 repository.updateBookMetadata(
                     bookId = "book-1",
+                    userId = TEST_USER_ID,
                     title = "Test Book",
                     author = "Author",
                     description = null,
@@ -303,15 +350,13 @@ class EditBookMetadataViewModelTest {
     fun `refreshMetadata asks the repository with force and fills the form blanks`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            val context = mockk<Context>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
-            coEvery { repository.refreshLibraryMetadata("book-1") } returns Result.success(true)
-            coEvery { repository.getBookById("book-1") } returns
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.refreshLibraryMetadata("book-1", TEST_USER_ID) } returns Result.success(true)
+            coEvery { repository.getBookById("book-1", TEST_USER_ID) } returns
                 sampleBook.copy(description = "From the addon", language = "es")
-            every { context.getString(R.string.library_snackbar_metadata_saved) } returns "Metadata updated"
 
             val events = mutableListOf<UiEvent>()
-            val viewModel = createViewModel(repository, context = context)
+            val viewModel = createViewModel(repository)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 viewModel.uiEvent.collect { events.add(it) }
             }
@@ -320,7 +365,7 @@ class EditBookMetadataViewModelTest {
             viewModel.refreshMetadata()
             advanceUntilIdle()
 
-            coVerify { repository.refreshLibraryMetadata("book-1") }
+            coVerify { repository.refreshLibraryMetadata("book-1", TEST_USER_ID) }
             // The blank form field takes the refreshed row; the seeded ones keep their value.
             assertEquals("From the addon", viewModel.uiState.value.description)
             assertEquals("Publisher X", viewModel.uiState.value.publisher)
@@ -335,13 +380,11 @@ class EditBookMetadataViewModelTest {
     fun `refreshMetadata reports when the addons had nothing to add`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            val context = mockk<Context>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
-            coEvery { repository.refreshLibraryMetadata("book-1") } returns Result.success(false)
-            every { context.getString(R.string.edit_metadata_refresh_none) } returns "No new metadata"
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.refreshLibraryMetadata("book-1", TEST_USER_ID) } returns Result.success(false)
 
             val events = mutableListOf<UiEvent>()
-            val viewModel = createViewModel(repository, context = context)
+            val viewModel = createViewModel(repository)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 viewModel.uiEvent.collect { events.add(it) }
             }
@@ -358,14 +401,12 @@ class EditBookMetadataViewModelTest {
     fun `refreshMetadata failure emits an error snackbar and never crashes`() =
         runTest {
             val repository = mockk<LibraryRepository>()
-            val context = mockk<Context>()
-            coEvery { repository.observeBookById("book-1") } returns flowOf(sampleBook)
-            coEvery { repository.refreshLibraryMetadata("book-1") } returns
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.refreshLibraryMetadata("book-1", TEST_USER_ID) } returns
                 Result.failure(IllegalStateException("boom"))
-            every { context.getString(R.string.edit_metadata_refresh_failed) } returns "Could not refresh"
 
             val events = mutableListOf<UiEvent>()
-            val viewModel = createViewModel(repository, context = context)
+            val viewModel = createViewModel(repository)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 viewModel.uiEvent.collect { events.add(it) }
             }
@@ -383,14 +424,19 @@ class EditBookMetadataViewModelTest {
     private fun createViewModel(
         repository: LibraryRepository,
         onSaved: () -> Unit = {},
-        context: Context = mockk(),
+        refreshNoneMessage: String = "No new metadata",
+        refreshFailedMessage: String = "Could not refresh",
     ): EditBookMetadataViewModel =
         EditBookMetadataViewModel(
             bookId = "book-1",
             libraryRepository = repository,
             coverStorage = mockk(),
-            appContext = context,
+            savedMessage = "Metadata updated",
+            saveFailedMessage = "Could not save changes",
+            refreshNoneMessage = refreshNoneMessage,
+            refreshFailedMessage = refreshFailedMessage,
             onSaved = onSaved,
+            activeUser = activeUserProviderFor(),
             mainDispatcher = UnconfinedTestDispatcher(),
         )
 }

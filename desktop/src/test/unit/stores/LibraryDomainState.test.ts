@@ -8,6 +8,7 @@ const mockListBooks = vi.hoisted(() => vi.fn());
 const mockListCollections = vi.hoisted(() => vi.fn());
 const mockUpsertBook = vi.hoisted(() => vi.fn());
 const mockUpsertBookCover = vi.hoisted(() => vi.fn());
+const mockDeleteBookCover = vi.hoisted(() => vi.fn());
 const mockHideBookFromLibrary = vi.hoisted(() => vi.fn());
 const mockUpdateBookProgress = vi.hoisted(() => vi.fn());
 const mockSaveProgress = vi.hoisted(() => vi.fn());
@@ -17,6 +18,7 @@ const mockRecordMetric = vi.hoisted(() => vi.fn());
 const mockAddBookToCollection = vi.hoisted(() => vi.fn());
 const mockRemoveBookFromCollection = vi.hoisted(() => vi.fn());
 const mockSetReadingStatus = vi.hoisted(() => vi.fn());
+const mockSetUserStatus = vi.hoisted(() => vi.fn());
 const mockGDriveDelete = vi.hoisted(() => vi.fn());
 const mockFetchCatalog = vi.hoisted(() => vi.fn());
 const mockTombstoneBook = vi.hoisted(() => vi.fn());
@@ -29,7 +31,9 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   listBooks: mockListBooks,
   listCollections: mockListCollections,
   upsertBook: mockUpsertBook,
+  updateBookDescriptiveMetadata: vi.fn(async () => {}),
   upsertBookCover: mockUpsertBookCover,
+  deleteBookCover: mockDeleteBookCover,
   hideBookFromLibrary: mockHideBookFromLibrary,
   updateBookProgress: mockUpdateBookProgress,
   saveProgress: mockSaveProgress,
@@ -37,6 +41,16 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   addBookToCollection: mockAddBookToCollection,
   removeBookFromCollection: mockRemoveBookFromCollection,
   setReadingStatus: mockSetReadingStatus,
+}));
+
+vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
+  bookUserState: {
+    setStatus: mockSetUserStatus,
+    addBookToCollection: (bookId: string, collectionId: number) =>
+      mockAddBookToCollection({ bookId, collectionId }),
+    removeBookFromCollection: (bookId: string, collectionId: number) =>
+      mockRemoveBookFromCollection({ bookId, collectionId }),
+  },
 }));
 
 vi.mock('$lib/shared/services/pdfThumbnail', () => ({
@@ -123,6 +137,7 @@ const makeLibraryRow = (overrides: Partial<BookLike> = {}) => {
     updatedAt: b.updatedAt,
     collectionIds: b.collectionIds,
     readingStatus: b.readingStatus ?? null,
+    filePath: b.filePath,
   };
 };
 
@@ -157,11 +172,14 @@ function resetLibraryState(): void {
 }
 
 function setupDefaultMocks(): void {
+  mockSetUserStatus.mockReset();
+  mockSetUserStatus.mockResolvedValue(undefined);
   mockListLibraryBooks.mockResolvedValue([]);
   mockListBooks.mockResolvedValue([]);
   mockListCollections.mockResolvedValue([]);
   mockUpsertBook.mockResolvedValue(undefined);
   mockUpsertBookCover.mockResolvedValue(undefined);
+  mockDeleteBookCover.mockResolvedValue(undefined);
   mockHideBookFromLibrary.mockResolvedValue(undefined);
   mockUpdateBookProgress.mockResolvedValue(undefined);
   mockSaveProgress.mockResolvedValue(undefined);
@@ -339,6 +357,51 @@ describe('LibraryDomainState', () => {
     expect(libraryState.consumeBooksJustChanged()).toBe(false);
   });
 
+  // --- loadLibrary filePath provenance (no fabricated empty paths) ---
+
+  it('loadLibrary never fabricates an empty filePath when the library row carries one', async () => {
+    const rows = [makeLibraryRow({ id: 'b1', filePath: '/from-library.epub' })];
+    mockListLibraryBooks.mockResolvedValue(rows);
+    mockListBooks.mockResolvedValue([]);
+
+    await libraryState.loadLibrary();
+
+    expect(libraryState.books).toHaveLength(1);
+    expect(libraryState.books[0].filePath).toBe('/from-library.epub');
+  });
+
+  it('loadLibrary prefers the catalog path over the library row when both exist', async () => {
+    const rows = [makeLibraryRow({ id: 'b1', filePath: '/stale.epub' })];
+    mockListLibraryBooks.mockResolvedValue(rows);
+    mockListBooks.mockResolvedValue([makeSourceRow({ id: 'b1', filePath: '/fresh.epub' })]);
+
+    await libraryState.loadLibrary();
+
+    expect(libraryState.books[0].filePath).toBe('/fresh.epub');
+  });
+
+  it('loadLibrary keeps an empty filePath for a genuine sync stub (no file anywhere)', async () => {
+    const rows = [makeLibraryRow({ id: 'stub-1', filePath: '' })];
+    mockListLibraryBooks.mockResolvedValue(rows);
+    mockListBooks.mockResolvedValue([]);
+
+    await libraryState.loadLibrary();
+
+    expect(libraryState.books).toHaveLength(1);
+    expect(libraryState.books[0].filePath).toBe('');
+  });
+
+  it('loadLibrary keeps an empty filePath when the library row omits filePath entirely', async () => {
+    const row = makeLibraryRow({ id: 'stub-2' }) as Record<string, unknown>;
+    delete row.filePath;
+    mockListLibraryBooks.mockResolvedValue([row]);
+    mockListBooks.mockResolvedValue([{ id: 'stub-2', filePath: '' }]);
+
+    await libraryState.loadLibrary();
+
+    expect(libraryState.books[0].filePath).toBe('');
+  });
+
   it('loadLibrary handles non-Error non-commandError unknown throws', async () => {
     mockListLibraryBooks.mockRejectedValue('some string error');
 
@@ -512,7 +575,7 @@ describe('LibraryDomainState', () => {
 
   // ─── handleStatusChange ───
 
-  it('handleStatusChange calls setReadingStatus and reloads', async () => {
+  it('handleStatusChange syncs through bookUserState and reloads', async () => {
     const book = makeBook({ id: 'b1', format: 'pdf' });
     libraryState.books = [book as any];
     const row = makeLibraryRow({ id: 'b1', readingStatus: 'completed' });
@@ -521,14 +584,14 @@ describe('LibraryDomainState', () => {
 
     await libraryState.handleStatusChange(book as any, 'completed');
 
-    expect(mockSetReadingStatus).toHaveBeenCalledWith('b1', 'completed');
+    expect(mockSetUserStatus).toHaveBeenCalledWith('b1', 'completed');
     expect(mockListLibraryBooks).toHaveBeenCalled();
     expect(libraryState.books[0].readingStatus).toBe('completed');
   });
 
   it('handleStatusChange sets error on failure', async () => {
     const book = makeBook({ id: 'b1' });
-    mockSetReadingStatus.mockRejectedValue(new Error('Status failed'));
+    mockSetUserStatus.mockRejectedValue(new Error('Status failed'));
 
     await libraryState.handleStatusChange(book as any, 'reading');
 
@@ -557,6 +620,80 @@ describe('LibraryDomainState', () => {
     expect(libraryState.books[0].title).toBe('New Title');
     expect(libraryState.books[0].author).toBe('New Author');
     expect(libraryState.editingBook).toBeNull();
+  });
+
+  it('handleSaveEditedBook sends the stored language and date when the edit omits them', async () => {
+    const book = makeBook({ id: 'b1', language: 'fr', publicationDate: '1999' } as never);
+    libraryState.books = [book as any];
+
+    await libraryState.handleSaveEditedBook({ id: 'b1', title: 'T', author: 'A' } as any);
+
+    expect(mockUpsertBook.mock.calls[0]![0]).toMatchObject({
+      language: 'fr',
+      publicationDate: '1999',
+    });
+  });
+
+  it('handleSaveEditedBook persists and mirrors an edited language and date', async () => {
+    const book = makeBook({ id: 'b1', language: 'fr', publicationDate: '1999' } as never);
+    libraryState.books = [book as any];
+
+    await libraryState.handleSaveEditedBook({
+      id: 'b1',
+      title: 'T',
+      author: 'A',
+      language: 'en',
+      publicationDate: '2001-02',
+    } as any);
+
+    expect(mockUpsertBook.mock.calls[0]![0]).toMatchObject({
+      language: 'en',
+      publicationDate: '2001-02',
+    });
+    expect(libraryState.books[0]).toMatchObject({ language: 'en', publicationDate: '2001-02' });
+  });
+
+  it('handleSaveEditedBook rethrows a failed save and keeps the editor open', async () => {
+    const book = makeBook({ id: 'b1' });
+    libraryState.books = [book as any];
+    libraryState.editingBook = book as any;
+    mockUpsertBook.mockRejectedValueOnce(new Error('locked'));
+
+    await expect(
+      libraryState.handleSaveEditedBook({ id: 'b1', title: 'T', author: 'A' } as any),
+    ).rejects.toThrow('locked');
+    expect(libraryState.editingBook?.id).toBe('b1');
+  });
+
+  it('handleReplaceCover uploads the bytes and repaints the shelf from the picked file', async () => {
+    const book = makeBook({ id: 'b1', coverPath: null } as never);
+    libraryState.books = [{ ...book, coverUserDeleted: true } as any];
+
+    await libraryState.handleReplaceCover('b1', {
+      data: [1, 2],
+      mimeType: 'image/png',
+      previewPath: 'C:/pics/a.png',
+    });
+
+    expect(mockUpsertBookCover).toHaveBeenCalledWith({
+      bookId: 'b1',
+      data: [1, 2],
+      mimeType: 'image/png',
+    });
+    expect(libraryState.books[0]).toMatchObject({
+      coverPath: 'C:/pics/a.png',
+      coverUserDeleted: false,
+    });
+  });
+
+  it('handleDeleteCover clears the cover and marks it user-deleted', async () => {
+    const book = makeBook({ id: 'b1', coverPath: 'C:/covers/b1.png' } as never);
+    libraryState.books = [book as any];
+
+    await libraryState.handleDeleteCover({ id: 'b1' });
+
+    expect(mockDeleteBookCover).toHaveBeenCalledWith('b1');
+    expect(libraryState.books[0]).toMatchObject({ coverPath: null, coverUserDeleted: true });
   });
 
   // ─── Shelf operations ───
@@ -604,6 +741,24 @@ describe('LibraryDomainState', () => {
     libraryState.updateBookPage('b1', 50, 100);
     expect(libraryState.books[0].currentPage).toBe(50);
     expect(libraryState.books[0].totalPages).toBe(100);
+  });
+
+  it('updateBookPage stamps the book row time Home reads as a PDF last read', () => {
+    const book = makeBook({ id: 'b1', updatedAt: '2026-01-01T00:00:00.000Z' });
+    libraryState.books = [book as any];
+    libraryState.updateBookPage('b1', 5, 100, '2026-11-25T10:00:00.000Z');
+    expect(libraryState.books[0].updatedAt).toBe('2026-11-25T10:00:00.000Z');
+  });
+
+  it('recordProgress mirrors a saved EPUB position so Home is current on return', () => {
+    const stale = makeBook({ id: 'b1', progressPercentage: 10 });
+    const other = makeBook({ id: 'b2', progressPercentage: 50 });
+    libraryState.books = [stale as any, other as any];
+    libraryState.recordProgress('b1', 42.5, '2026-11-25T10:00:00.000Z');
+    expect(libraryState.books[0].progressPercentage).toBe(42.5);
+    expect(libraryState.books[0].progressUpdatedAt).toBe('2026-11-25T10:00:00.000Z');
+    expect(libraryState.books[1].progressPercentage).toBe(50);
+    expect(libraryState.books[1].progressUpdatedAt).toBeUndefined();
   });
 
   it('recordReaderOpenMetric records metric', () => {

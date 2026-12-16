@@ -284,6 +284,15 @@ describe('SupabaseAuthService — registerSupabaseCallbackHandler', () => {
     expect(JSON.stringify(stored)).not.toContain('ya29.stray-provider-token');
   });
 
+  it("leaves Drive connect's callback alone so its one-time code is not burned", async () => {
+    await sut.registerSupabaseCallbackHandler();
+
+    await capturedOnUrlHandler!('http://127.0.0.1:48723/?code=drive-code');
+
+    expect(mockExchangeCodeForSession).not.toHaveBeenCalled();
+    expect(mockSetSupabaseSession).not.toHaveBeenCalled();
+  });
+
   it('ignores callback when code is missing', async () => {
     await sut.registerSupabaseCallbackHandler();
 

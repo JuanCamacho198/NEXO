@@ -12,6 +12,7 @@
  * untouched.
  */
 import { extractEpubMetadataFromBytes } from './epubImportMetadata';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 /** Mirrors the placeholder format written by the Rust FK guard. */
 const PLACEHOLDER_TITLE_RE = /^Unknown Title \(sync stub\)/i;
@@ -42,7 +43,7 @@ export async function extractRestoredBookMeta(
   bytes: Uint8Array,
 ): Promise<RestoredBookMeta | null> {
   if (!isPlaceholderBookTitle(book.title)) return null;
-  if ((book.format ?? 'epub').toLowerCase() !== 'epub') return null;
+  if (parseBookFormat(book.format ?? 'epub') !== 'epub') return null;
 
   try {
     const meta = await extractEpubMetadataFromBytes(bytes);

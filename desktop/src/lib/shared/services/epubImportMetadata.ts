@@ -182,7 +182,7 @@ const combineMetadata = (
 export const parseOpfDirectly = async (filePath: string): Promise<ImportEpubMetadata> => {
   try {
     const bytes = await libraryPort.getFileBytes(filePath);
-    return parseOpfFromBytes(new Uint8Array(bytes));
+    return parseOpfFromBytes(bytes);
   } catch {
     return EMPTY_METADATA;
   }
@@ -245,5 +245,5 @@ export const validateEpubImportMetadataDto = (dto: unknown): boolean => {
 
 export const extractEpubImportMetadata = async (filePath: string): Promise<ImportEpubMetadata> => {
   const fileData = await libraryPort.getFileBytes(filePath);
-  return extractEpubMetadataFromBytes(new Uint8Array(fileData));
+  return extractEpubMetadataFromBytes(fileData);
 };

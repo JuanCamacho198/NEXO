@@ -29,6 +29,7 @@ export type SaveProgressInput = {
   bookId: string;
   cfiLocation: string;
   percentage: number;
+  chapterIndex?: number | null;
 };
 
 export type HighlightDto = {
@@ -47,6 +48,13 @@ export type HighlightDto = {
    * CFI-persistence change.
    */
   cfi?: string | null;
+  /**
+   * PDF only. `{"v":1,"rects":[…]}` — page-relative CSS px at scale 1,
+   * top-left origin, 2 decimals. Authoritative geometry for rendering.
+   * Null for EPUB highlights and for legacy PDF rows created before the
+   * column existed (those paint nothing, which is what they always did).
+   */
+  rectJson?: string | null;
 };
 
 export type BookmarkDto = {
@@ -55,6 +63,9 @@ export type BookmarkDto = {
   pageNumber: number;
   title?: string;
   createdAt: string;
+  cfiLocation?: string | null;
+  locatorJson?: string | null;
+  updatedAt?: string;
 };
 
 export type SaveHighlightInput = {
@@ -70,14 +81,20 @@ export type SaveHighlightInput = {
   rectBottom: number;
   cfi: string | null;
   note?: string | null;
+  /** PDF only: `{"v":1,"rects":[…]}` at scale 1, 2 decimals. */
+  rectJson?: string | null;
 };
 
 export type SaveBookmarkInput = {
   id: string;
   bookId: string;
   pageNumber: number;
+  /** Whole-book progression 0..1 when known; Rust stores it as `position`. */
+  position?: number;
   title?: string;
   createdAt: string;
+  cfiLocation?: string | null;
+  locatorJson?: string | null;
 };
 
 export type TagDto = {
@@ -153,6 +170,11 @@ export interface HighlightActionOpts {
   text?: string;
   x?: number;
   y?: number;
+  /**
+   * The highlight's on-screen box, when the viewer can measure it (EPUB). The
+   * menu then sits above the text; without it, it falls back to the point.
+   */
+  anchor?: { left: number; right: number; top: number; bottom: number };
 }
 
 // ─── Sync Observability (PR3) ─────────────────────────────────────

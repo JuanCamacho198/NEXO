@@ -1,7 +1,8 @@
 import { logger } from '$lib/shared/logger/Logger';
+import type { BookFormat } from '$lib/shared/books/bookFormat';
 
 type DebugReaderInfo = {
-  format: 'pdf' | 'epub' | null;
+  format: BookFormat | null;
   isTocOpen: boolean;
   isSearchOpen: boolean;
   isFullscreen: boolean;
@@ -18,7 +19,7 @@ type DebugRect = {
 
 type DebugSelectionInfo = {
   text: string;
-  source: 'pdf' | 'epub';
+  source: BookFormat;
   rectCount: number;
   firstRect: DebugRect;
 } | null;

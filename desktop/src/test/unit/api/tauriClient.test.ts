@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invokeMock = vi.fn();
 
@@ -9,24 +9,30 @@ vi.mock('@tauri-apps/api/core', () => ({
 import {
   addDictionaryWord,
   createTag,
+  deleteBookmark,
   getDefaultReaderSettings,
   getReaderSettings,
   getReadingActivity,
+  getReadingStats,
   getReadingStatsForRange,
   getReadingStreak,
   listDictionaryWords,
+  listHighlights,
   listTags,
   listTagsForHighlight,
   removeDictionaryWord,
   resetReaderSettingsToDefaults,
   sanitizeReaderSettings,
+  saveHighlight,
   saveHighlightTags,
+  saveProgress,
   updateDictionaryEvidence,
   updateHighlight,
   upsertReaderSettings,
   upsertRemoteReadingSessions,
   upsertRemoteHighlights,
 } from '$lib/shared/api/tauriClient';
+import { recordServerDate, resetClockOffsetForTest } from '$lib/shared/stores/clockOffset.svelte';
 
 describe('tauriClient reader settings', () => {
   beforeEach(() => {
@@ -53,14 +59,18 @@ describe('tauriClient reader settings', () => {
         fontSize: 75,
         fontFamily: 'serif',
       },
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
-      paragraphSpacing: 1,
+      paragraphSpacing: 0.5,
       textAlign: 'left',
       direction: 'ltr',
-      hyphenation: false,
+      hyphenation: true,
       verticalScrolling: false,
       paginated: false,
+      pageTurnAnimation: 'none',
+      pageTurnSound: false,
+      columns: 'one',
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -116,14 +126,18 @@ describe('tauriClient reader settings', () => {
         fontSize: 150,
         fontFamily: 'Literata',
       },
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
-      paragraphSpacing: 1,
+      paragraphSpacing: 0.5,
       textAlign: 'left',
       direction: 'ltr',
-      hyphenation: false,
+      hyphenation: true,
       verticalScrolling: false,
       paginated: false,
+      pageTurnAnimation: 'none',
+      pageTurnSound: false,
+      columns: 'one',
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -154,14 +168,18 @@ describe('tauriClient reader settings', () => {
         fontSize: 200,
         fontFamily: 'Merriweather',
       },
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
-      paragraphSpacing: 1,
+      paragraphSpacing: 0.5,
       textAlign: 'left',
       direction: 'ltr',
-      hyphenation: false,
+      hyphenation: true,
       verticalScrolling: false,
       paginated: false,
+      pageTurnAnimation: 'none',
+      pageTurnSound: false,
+      columns: 'one',
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -175,8 +193,11 @@ describe('tauriClient reader settings', () => {
       { settings: Array<{ key: string; valueJson: string }> },
     ];
     expect(command).toBe('upsertSettings');
-    // 22 since `reader.paginated` joined the payload (the paginated-mode flag).
-    expect(args.settings).toHaveLength(22);
+    // 26 since `reader.publisherStyles` joined the payload.
+    expect(args.settings).toHaveLength(26);
+    expect(args.settings.find((entry) => entry.key === 'reader.publisherStyles')?.valueJson).toBe(
+      JSON.stringify(true),
+    );
     expect(args.settings.find((entry) => entry.key === 'reader.themeMode')?.valueJson).toBe(
       JSON.stringify('sepia'),
     );
@@ -227,12 +248,73 @@ describe('tauriClient reader settings', () => {
       JSON.stringify('serif'),
     );
     // Verify new layout fields are persisted
+    expect(args.settings.find((entry) => entry.key === 'reader.publisherStyles')?.valueJson).toBe(
+      JSON.stringify(true),
+    );
     expect(args.settings.find((entry) => entry.key === 'reader.lineHeight')?.valueJson).toBe(
       JSON.stringify(1.8),
     );
     expect(args.settings.find((entry) => entry.key === 'reader.textAlign')?.valueJson).toBe(
       JSON.stringify('left'),
     );
+  });
+
+  it('defaults missing reader.publisherStyles to true even when legacy typography rows exist', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        key: 'reader.lineHeight',
+        valueJson: JSON.stringify(2.2),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        key: 'reader.textAlign',
+        valueJson: JSON.stringify('justify'),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        key: 'reader.paragraphSpacing',
+        valueJson: JSON.stringify(1.5),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        key: 'reader.letterSpacing',
+        valueJson: JSON.stringify(2),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+
+    const settings = await getReaderSettings();
+    expect(settings.publisherStyles).toBe(true);
+  });
+
+  it('defaults missing reader.publisherStyles to true when no settings are stored', async () => {
+    invokeMock.mockResolvedValueOnce([]);
+    expect((await getReaderSettings()).publisherStyles).toBe(true);
+  });
+
+  it('respects explicit stored reader.publisherStyles true or false even alongside custom overrides', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        key: 'reader.publisherStyles',
+        valueJson: JSON.stringify(true),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        key: 'reader.lineHeight',
+        valueJson: JSON.stringify(2.2),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect((await getReaderSettings()).publisherStyles).toBe(true);
+
+    invokeMock.mockResolvedValueOnce([
+      {
+        key: 'reader.publisherStyles',
+        valueJson: JSON.stringify(false),
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect((await getReaderSettings()).publisherStyles).toBe(false);
   });
 
   /**
@@ -281,6 +363,87 @@ describe('tauriClient reader settings', () => {
   });
 });
 
+describe('tauriClient highlight geometry boundary', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  const rectJson = '{"v":1,"rects":[{"left":12.5,"top":40,"width":210.75,"height":14}]}';
+
+  it('keeps rectJson on the rows listHighlights returns', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        id: 'hl-pdf',
+        bookId: 'book-1',
+        text: 'sample',
+        color: '#FACC15',
+        page: 3,
+        rectLeft: 10,
+        rectRight: 221,
+        rectTop: 40,
+        rectBottom: 54,
+        cfi: null,
+        note: null,
+        rectJson,
+        createdAt: '2024-01-01T00:00:00Z',
+        updatedAt: '2024-01-01T00:00:00Z',
+      },
+    ]);
+
+    const [row] = await listHighlights('book-1');
+
+    expect(row.pageNumber).toBe(3);
+    expect(row.rectJson).toBe(rectJson);
+  });
+
+  it('normalises a missing rectJson to null so legacy rows load', async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        id: 'hl-legacy',
+        bookId: 'book-1',
+        text: 'sample',
+        color: '#FACC15',
+        page: 3,
+        rectLeft: 10,
+        rectRight: 221,
+        rectTop: 40,
+        rectBottom: 54,
+        cfi: null,
+        note: null,
+        createdAt: '2024-01-01T00:00:00Z',
+        updatedAt: '2024-01-01T00:00:00Z',
+      },
+    ]);
+
+    const [row] = await listHighlights('book-1');
+
+    expect(row.rectJson).toBeNull();
+  });
+
+  it('forwards rectJson to the saveHighlight command', async () => {
+    invokeMock.mockResolvedValueOnce(undefined);
+
+    await saveHighlight({
+      id: 'hl-pdf',
+      bookId: 'book-1',
+      text: 'sample',
+      color: '#FACC15',
+      pageNumber: 3,
+      rectLeft: 10,
+      rectRight: 221,
+      rectTop: 40,
+      rectBottom: 54,
+      cfi: null,
+      rectJson,
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith('saveHighlight', {
+      payload: expect.objectContaining({ pageNumber: 3, page: 3, rectJson }),
+      updatedAtMs: expect.any(Number),
+    });
+  });
+});
+
 describe('tauriClient highlight menu commands', () => {
   beforeEach(() => {
     invokeMock.mockReset();
@@ -301,6 +464,7 @@ describe('tauriClient highlight menu commands', () => {
 
     expect(invokeMock).toHaveBeenCalledWith('updateHighlight', {
       payload: { id: 'hl-1', color: '#4ADE80', note: 'updated note' },
+      updatedAtMs: expect.any(Number),
     });
     expect(result.color).toBe('#4ADE80');
     expect(result.note).toBe('updated note');
@@ -491,6 +655,23 @@ describe('tauriClient reading stats commands', () => {
     await expect(getReadingActivity('week', 'day')).rejects.toThrow();
   });
 
+  it('getReadingStats forwards userId so totals are owner-scoped', async () => {
+    invokeMock.mockResolvedValueOnce({
+      totalMinutesRead: 0,
+      totalSessions: 0,
+      booksStarted: 0,
+      booksCompleted: 0,
+      avgProgressPercentage: 0,
+    });
+
+    await getReadingStats('book-1', 'u-7');
+
+    expect(invokeMock).toHaveBeenCalledWith('getReadingStats', {
+      bookId: 'book-1',
+      userId: 'u-7',
+    });
+  });
+
   it('getReadingStatsForRange invokes the command with from, to, and bookId', async () => {
     const expected = {
       totalMinutesRead: 120,
@@ -507,8 +688,28 @@ describe('tauriClient reading stats commands', () => {
       from: '2026-06-01T00:00:00Z',
       to: '2026-06-30T23:59:59Z',
       bookId: undefined,
+      userId: '',
     });
     expect(result).toEqual(expected);
+  });
+
+  it('getReadingStatsForRange forwards an explicit userId (owner scoping)', async () => {
+    invokeMock.mockResolvedValueOnce({
+      totalMinutesRead: 0,
+      totalSessions: 0,
+      booksStarted: 0,
+      booksCompleted: 0,
+      avgProgressPercentage: 0,
+    });
+
+    await getReadingStatsForRange('2026-06-01T00:00:00Z', '2026-06-30T23:59:59Z', undefined, 'u-9');
+
+    expect(invokeMock).toHaveBeenCalledWith('getReadingStatsForRange', {
+      from: '2026-06-01T00:00:00Z',
+      to: '2026-06-30T23:59:59Z',
+      bookId: undefined,
+      userId: 'u-9',
+    });
   });
 
   it('getReadingStatsForRange throws on rejection', async () => {
@@ -607,5 +808,38 @@ describe('tauriClient reading stats commands', () => {
 
     expect(invokeMock).toHaveBeenCalledWith('upsertRemoteHighlights', { rows });
     expect(result).toEqual({ applied: 1, skippedUnknownBook: 0, skippedInvalid: 0 });
+  });
+});
+
+describe('tauriClient local stamps', () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(undefined);
+    resetClockOffsetForTest();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    resetClockOffsetForTest();
+  });
+
+  it('passes the server-corrected ms when the device clock is skewed', async () => {
+    const serverNow = Date.parse('2026-12-11T10:00:00Z');
+    const deviceAhead = serverNow + 3 * 60 * 60 * 1000;
+    vi.setSystemTime(deviceAhead);
+    recordServerDate(new Date(serverNow).toUTCString(), deviceAhead);
+
+    await saveProgress({ bookId: 'b1', cfiLocation: 'cfi', percentage: 10 });
+    await deleteBookmark('bm-1');
+
+    expect(invokeMock).toHaveBeenNthCalledWith(1, 'saveProgress', {
+      payload: { bookId: 'b1', cfiLocation: 'cfi', percentage: 10 },
+      updatedAtMs: serverNow,
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'deleteBookmark', {
+      id: 'bm-1',
+      updatedAtMs: serverNow,
+    });
   });
 });

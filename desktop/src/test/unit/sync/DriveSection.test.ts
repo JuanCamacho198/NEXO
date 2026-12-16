@@ -67,7 +67,7 @@ describe('DriveSection three states (FR-DD1)', () => {
     expect(screen.queryByText('settings.sync.drive.connect')).toBeNull();
   });
 
-  it('error shows the reason with Retry and recovers to connected', async () => {
+  it('error shows plain copy (never the internal code) with Retry and recovers', async () => {
     driveState.setDriveError('LOOPBACK_UNAVAILABLE');
     mockBeginDriveConnect.mockImplementation(() => {
       driveState.setDriveAuthorized(true);
@@ -75,7 +75,8 @@ describe('DriveSection three states (FR-DD1)', () => {
     });
     render(DriveSection, { props: { t } });
 
-    expect(await screen.findByText('LOOPBACK_UNAVAILABLE')).toBeInTheDocument();
+    expect(await screen.findByText('settings.sync.drive.connectFailed')).toBeInTheDocument();
+    expect(screen.queryByText('LOOPBACK_UNAVAILABLE')).toBeNull();
     const retry = await screen.findByText('error.retry');
     await fireEvent.click(retry.closest('button') ?? retry);
 
@@ -102,7 +103,7 @@ describe('DriveSection atom migration (UI-04)', () => {
 
     const connect = await screen.findByTestId('drive-connect');
     expect(connect.tagName).toBe('BUTTON');
-    expect(connect).toHaveClass('text-sm', 'font-medium', 'rounded-lg', 'inline-flex');
+    expect(connect).toHaveClass('text-sm', 'font-medium', 'rounded-full', 'inline-flex');
   });
 
   it('renders Disconnect through the Button atom with its testid', async () => {
@@ -111,7 +112,7 @@ describe('DriveSection atom migration (UI-04)', () => {
 
     const disconnect = await screen.findByTestId('drive-disconnect');
     expect(disconnect.tagName).toBe('BUTTON');
-    expect(disconnect).toHaveClass('text-sm', 'font-medium', 'rounded-lg', 'inline-flex');
+    expect(disconnect).toHaveClass('text-sm', 'font-medium', 'rounded-full', 'inline-flex');
   });
 
   it('renders Retry through the Button atom with its testid', async () => {
@@ -120,7 +121,7 @@ describe('DriveSection atom migration (UI-04)', () => {
 
     const retry = await screen.findByTestId('drive-retry');
     expect(retry.tagName).toBe('BUTTON');
-    expect(retry).toHaveClass('text-sm', 'font-medium', 'rounded-lg', 'inline-flex');
+    expect(retry).toHaveClass('text-sm', 'font-medium', 'rounded-full', 'inline-flex');
   });
 
   it('renders no raw buttons in the connected state', async () => {

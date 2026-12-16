@@ -83,13 +83,13 @@ class CheckForUpdatesUseCaseTest {
         }
 
     @Test
-    fun startup_metered_defersSilently(): Unit =
+    fun startup_metered_stillChecks_theFeedIsAKilobyte(): Unit =
         runBlocking {
             val outcome =
                 useCase(foundFetch(), gate = FakeGate(metered = true))
                     .check(manual = false, installedVersionCode = INSTALLED)
 
-            assertEquals(UpdateCheckOutcome.Deferred, outcome)
+            assertTrue(outcome is UpdateCheckOutcome.Available)
         }
 
     @Test

@@ -1,18 +1,20 @@
 package com.nexo.presentation.viewmodel
 
-import android.content.Context
 import app.cash.turbine.test
 import com.nexo.data.remote.supabase.SupabaseBookCatalogSync
 import com.nexo.data.remote.sync.DriveSyncState
 import com.nexo.data.remote.sync.SyncService
+import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.usecase.GetBookProgressUseCase
 import com.nexo.domain.usecase.ImportEpubBookUseCase
-import com.nexo.presentation.UiEvent
+import com.nexo.testutil.FakeStringResolver
 import com.nexo.testutil.MainDispatcherRule
+import com.nexo.testutil.TEST_USER_ID
+import com.nexo.testutil.activeUserProviderFor
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -20,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -50,7 +53,8 @@ class LibraryViewModelTest {
                     libraryRepository = repository,
                     importEpubBookUseCase = ImportEpubBookUseCase(repository),
                     syncService = FakeSyncService(),
-                    appContext = mockk<Context>(),
+                    stringResolver = FakeStringResolver(),
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = dispatcher,
                     catalogSync = catalogSync(),
                     readerRepository = mockk<ReaderRepository>(relaxed = true),
@@ -83,7 +87,8 @@ class LibraryViewModelTest {
                     libraryRepository = repository,
                     importEpubBookUseCase = ImportEpubBookUseCase(repository),
                     syncService = FakeSyncService(),
-                    appContext = mockk<Context>(),
+                    stringResolver = FakeStringResolver(),
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = dispatcher,
                     catalogSync = catalogSync(),
                     readerRepository = mockk<ReaderRepository>(relaxed = true),
@@ -115,7 +120,8 @@ class LibraryViewModelTest {
                     libraryRepository = repository,
                     importEpubBookUseCase = ImportEpubBookUseCase(repository),
                     syncService = FakeSyncService(),
-                    appContext = mockk<Context>(),
+                    stringResolver = FakeStringResolver(),
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = dispatcher,
                     catalogSync = catalogSync(),
                     readerRepository = mockk<ReaderRepository>(relaxed = true),
@@ -153,7 +159,8 @@ class LibraryViewModelTest {
                     libraryRepository = repository,
                     importEpubBookUseCase = ImportEpubBookUseCase(repository),
                     syncService = FakeSyncService(),
-                    appContext = mockk<Context>(),
+                    stringResolver = FakeStringResolver(),
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = dispatcher,
                     catalogSync = catalogSync(),
                     readerRepository = mockk<ReaderRepository>(relaxed = true),
@@ -192,7 +199,8 @@ class LibraryViewModelTest {
                     libraryRepository = repository,
                     importEpubBookUseCase = ImportEpubBookUseCase(repository),
                     syncService = FakeSyncService(),
-                    appContext = mockk<Context>(),
+                    stringResolver = FakeStringResolver(),
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = dispatcher,
                     catalogSync = catalogSync(),
                     readerRepository = mockk<ReaderRepository>(relaxed = true),
@@ -231,7 +239,8 @@ class LibraryViewModelTest {
                     libraryRepository = repository,
                     importEpubBookUseCase = ImportEpubBookUseCase(repository),
                     syncService = FakeSyncService(),
-                    appContext = mockk<Context>(),
+                    stringResolver = FakeStringResolver(),
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = dispatcher,
                     catalogSync = catalogSync(),
                     readerRepository = mockk<ReaderRepository>(relaxed = true),
@@ -255,7 +264,8 @@ class LibraryViewModelTest {
                     libraryRepository = repository,
                     importEpubBookUseCase = ImportEpubBookUseCase(repository),
                     syncService = FakeSyncService(),
-                    appContext = mockk<Context>(),
+                    stringResolver = FakeStringResolver(),
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = dispatcher,
                     catalogSync = catalogSync(),
                     readerRepository = mockk<ReaderRepository>(relaxed = true),
@@ -332,15 +342,16 @@ class LibraryViewModelTest {
             val book2Progress = MutableStateFlow(0f)
             val getBookProgressUseCase =
                 mockk<GetBookProgressUseCase>(relaxed = true).also {
-                    every { it.observeProgressPercent("book-1") } returns book1Progress
-                    every { it.observeProgressPercent("book-2") } returns book2Progress
+                    every { it.observeProgressPercent("book-1", TEST_USER_ID) } returns book1Progress
+                    every { it.observeProgressPercent("book-2", TEST_USER_ID) } returns book2Progress
                 }
             val viewModel =
                 LibraryViewModel(
                     libraryRepository = repository,
                     importEpubBookUseCase = ImportEpubBookUseCase(repository),
                     syncService = FakeSyncService(),
-                    appContext = mockk<Context>(),
+                    stringResolver = FakeStringResolver(),
+                    activeUser = activeUserProviderFor(),
                     mainDispatcher = dispatcher,
                     catalogSync = catalogSync(),
                     readerRepository = mockk<ReaderRepository>(relaxed = true),
@@ -403,22 +414,30 @@ class LibraryViewModelTest {
         private val booksFlow = MutableStateFlow<List<Book>>(emptyList())
         private val readingMinutesByBookFlow = MutableStateFlow<Map<String, Long>>(emptyMap())
 
-        override fun observeLibrary(): Flow<List<Book>> = booksFlow
+        override fun observeLibrary(userId: String): Flow<List<Book>> = booksFlow
 
-        override fun observeBookById(bookId: String): Flow<Book?> = MutableStateFlow(null)
-
-        override fun observeProgressForBook(bookId: String): Flow<com.nexo.domain.model.ReadingProgress?> = MutableStateFlow(null)
-
-        override suspend fun updateBookRating(
+        override fun observeBookById(
             bookId: String,
+            userId: String,
+        ): Flow<Book?> = MutableStateFlow(null)
+
+        override fun observeProgressForBook(
+            bookId: String,
+            userId: String,
+        ): Flow<com.nexo.domain.model.ReadingProgress?> = MutableStateFlow(null)
+
+        override suspend fun setRating(
+            bookId: String,
+            userId: String,
             rating: Int?,
         ) = Unit
 
-        override fun observeTotalReadingTime(): Flow<Long> = MutableStateFlow(0L)
+        override fun observeTotalReadingTime(userId: String): Flow<Long> = MutableStateFlow(0L)
 
-        override fun observeReadingTimeByBook(): Flow<Map<String, Long>> = readingMinutesByBookFlow
+        override fun observeReadingTimeByBook(userId: String): Flow<Map<String, Long>> = readingMinutesByBookFlow
 
         override suspend fun importBookFromEpub(
+            userId: String,
             request: BookImportRequest,
             inputStreamProvider: suspend () -> InputStream?,
         ): Result<Book> {
@@ -438,6 +457,7 @@ class LibraryViewModelTest {
         }
 
         override suspend fun importBookFromPdf(
+            userId: String,
             request: BookImportRequest,
             file: File,
         ): Result<Book> {
@@ -456,13 +476,21 @@ class LibraryViewModelTest {
             )
         }
 
-        override suspend fun updateBookStatus(
+        override suspend fun setStatus(
             bookId: String,
-            status: String?,
+            userId: String,
+            status: com.nexo.domain.model.ReadingStatus?,
+        ): Result<Unit> = Result.success(Unit)
+
+        override suspend fun setFavorite(
+            bookId: String,
+            userId: String,
+            favorite: Boolean,
         ): Result<Unit> = Result.success(Unit)
 
         override suspend fun updateBookMetadata(
             bookId: String,
+            userId: String,
             title: String,
             author: String?,
             description: String?,
@@ -474,14 +502,23 @@ class LibraryViewModelTest {
             publishedDate: String?,
         ): Result<Unit> = Result.success(Unit)
 
-        override suspend fun getBookById(bookId: String): Book? = null
+        override suspend fun getBookById(
+            bookId: String,
+            userId: String,
+        ): Book? = null
 
-        override suspend fun deleteBook(bookId: String): Result<Unit> {
+        override suspend fun deleteBook(
+            bookId: String,
+            userId: String,
+        ): Result<Unit> {
             deleteFailure?.let { return Result.failure(it) }
             return Result.success(Unit)
         }
 
-        override suspend fun deleteBookLocalOnly(bookId: String): Result<Unit> {
+        override suspend fun deleteBookLocalOnly(
+            bookId: String,
+            userId: String,
+        ): Result<Unit> {
             deleteFailure?.let { return Result.failure(it) }
             return Result.success(Unit)
         }
@@ -500,11 +537,12 @@ class LibraryViewModelTest {
      *
      * First call to [getDownloadableBooks] returns an empty list (init-block poll).
      * Subsequent calls throw [CancellationException] to silently terminate
-     * the `while(true)` polling loop — otherwise `advanceUntilIdle()` would loop
-     * forever advancing past the 30s delay.
+     * the polling loop — otherwise `advanceUntilIdle()` would loop forever
+     * advancing past the safety-net interval.
      */
     private fun catalogSync(): SupabaseBookCatalogSync {
         val sync = mockk<SupabaseBookCatalogSync>(relaxed = false)
+        every { sync.remoteCatalogChanges } returns MutableSharedFlow()
         var callCount = 0
         coEvery { sync.getDownloadableBooks() } answers {
             callCount++

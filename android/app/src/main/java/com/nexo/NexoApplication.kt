@@ -13,6 +13,7 @@ import com.nexo.data.remote.work.WorkManagerRetentionPruneScheduler
 import com.nexo.data.sync.LayoutMigrationRunner
 import com.nexo.debug.CrashLogStore
 import com.nexo.debug.DebugLog
+import com.nexo.debug.FeedbackCapture
 import com.nexo.debug.FeedbackPersistence
 import com.nexo.debug.LogRedaction
 import com.nexo.debug.MetricAggregateStore
@@ -20,7 +21,7 @@ import com.nexo.debug.SentryInitGuard
 import com.nexo.debug.SentryMetrics
 import com.nexo.debug.SentryPiiScrubber
 import com.nexo.debug.SentryPrivacyPrefs
-import com.nexo.presentation.theme.CoilModule
+import com.nexo.ui.theme.CoilModule
 import dagger.hilt.android.HiltAndroidApp
 import io.sentry.Sentry
 import io.sentry.SentryLevel
@@ -47,12 +48,10 @@ import javax.inject.Inject
  * - Chains to the previous default handler so the OS still gets the
  *   crash report (and the process still dies as expected).
  *
- * SDD android-tooling-hygiene WS2a slice 4: Hilt root. App-scoped bindings
- * live in `com.nexo.di.HiltFoundationModule` (slice 4) and
- * `com.nexo.di.HiltSingletonsModule` (slice 5: sync + deep-link
- * singletons); the manual [com.nexo.di.AppContainer]
- * still constructs entry-point graphs and delegates binding construction to the
- * shared factories until slices 5-6 migrate consumers.
+ * Hilt root: App-scoped bindings live in `com.nexo.di.HiltFoundationModule`,
+ * `com.nexo.di.HiltSingletonsModule` and the `com.nexo.di.modules` modules.
+ * Every singleton is constructed by the Hilt graph; there is no manual
+ * container.
  */
 @HiltAndroidApp
 class NexoApplication :
@@ -96,7 +95,19 @@ class NexoApplication :
     lateinit var retentionPruneScheduler: WorkManagerRetentionPruneScheduler
 
     @Inject
+    lateinit var readingReminderScheduler: com.nexo.presentation.notification.ReadingReminderScheduler
+
+    @Inject
     lateinit var bookDao: BookDao
+
+    @Inject
+    lateinit var appForegroundSignal: com.nexo.domain.notification.AppForegroundSignal
+
+    @Inject
+    lateinit var appDatabase: com.nexo.data.local.AppDatabase
+
+    @Inject
+    lateinit var activeUserProvider: com.nexo.domain.session.ActiveUserProvider
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
@@ -110,14 +121,27 @@ class NexoApplication :
         val logDir = File(cacheDir, "logs").also { it.mkdirs() }
         debugLogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         crashLogStore = CrashLogStore(logDir)
-        crashLogStore.cleanup(crashDir)
         feedbackStore = FeedbackPersistence(this)
         DebugLog.init(debugLogScope, crashLogStore)
+        // Attach the log snapshot to Sentry feedback envelopes. The store is
+        // built here, so this is the one place that can hand it over; the
+        // indirection keeps FeedbackCapture free of an Application dependency.
+        FeedbackCapture.installLogSource { crashLogStore.snapshot() }
 
         // Sentry must be initialized BEFORE installCrashHandler so the chained
         // UncaughtExceptionHandler can capture to Sentry before the process dies.
-        // SentryAndroid.init is a no-op when DSN is empty (BuildConfig.SENTRY_DSN
-        // comes from local.properties which is gitignored; see app/build.gradle.kts).
+        //
+        // An empty DSN disables the SDK explicitly. It was previously assigned
+        // through `takeIf { isNotEmpty() }`, which yields null — and Sentry treats
+        // a null DSN as a programming error and throws
+        // `IllegalArgumentException: DSN is required` from
+        // `NexoApplication.onCreate`. That killed the process before it could run
+        // anything, including the `profileinstaller` broadcast receiver: the
+        // receiver started, the Application crashed on the way up, and the
+        // framework answered `result=0` for a broadcast it never handled. The
+        // benchmark read that as "the profileinstaller library is missing" and
+        // named the wrong cause for a missing DSN. `options.isEnabled = false` is
+        // the documented way to run without a DSN.
         // We deliberately do NOT attach screenshots or view hierarchy:
         // this is a reader app and we must not leak book content to Sentry.
         // FIX 4 (NEXTPAGE-ANDROID-3): never initialise the real SDK on a JVM test
@@ -125,7 +149,12 @@ class NexoApplication :
         // test failures must not egress to the production project.
         if (SentryInitGuard.shouldInitialize()) {
             SentryAndroid.init(this) { options ->
-                options.dsn = BuildConfig.SENTRY_DSN.takeIf { it.isNotEmpty() }
+                val dsn = BuildConfig.SENTRY_DSN
+                if (dsn.isEmpty()) {
+                    options.isEnabled = false
+                } else {
+                    options.dsn = dsn
+                }
                 // Spec C1 — cross-platform release `<prefix>@<version>+<sha12>`, where
                 // the prefix is BuildConfig.SENTRY_RELEASE_PREFIX (`nexo-android`,
                 // single-sourced from `sentryProject` in app/build.gradle.kts and shared
@@ -181,6 +210,14 @@ class NexoApplication :
 
         installCrashHandler()
 
+        // Rotate old crash files off the main thread. Pure file maintenance with
+        // no ordering requirement on onCreate: it only deletes crash_*.txt files
+        // beyond the newest 10, and the handler installed above writes new ones
+        // independently. Measured at 2.5-6.8ms on the main thread per cold start.
+        debugLogScope.launch {
+            runCatching { crashLogStore.cleanup(crashDir) }
+        }
+
         // WU6 (FR-02, INV-5): version-gated, idempotent layout migration. Move
         // files, rewrite stored paths, verify, THEN bump layout.json. A failure
         // leaves the marker unbumped and the legacy tree live; a re-run resumes.
@@ -190,7 +227,7 @@ class NexoApplication :
 
         // Warm the Supabase client on a background thread so the first Activity
         // frame never pays the ~2s client-construction cost on the main thread
-        // (measured via logcat: AppContainer fully initialized in ~1950ms).
+        // (measured via logcat: the app-scoped graph fully initialized in ~1950ms).
         // The client is created lazily on first use if this warm-up races.
         supabaseWarmupScope.launch {
             runCatching { SupabaseClientProvider.client }
@@ -202,6 +239,34 @@ class NexoApplication :
         supabaseWarmupScope.launch {
             runCatching { retentionPruneScheduler.schedule() }
         }
+
+        // Daily update check: a reader who keeps NEXO in the background still
+        // hears about a new version. A build with no feed URL checks nothing.
+        supabaseWarmupScope.launch {
+            runCatching {
+                com.nexo.presentation.notification
+                    .UpdateCheckScheduler(this@NexoApplication)
+                    .schedule(feedConfigured = BuildConfig.UPDATE_FEED_URL.isNotBlank())
+            }
+        }
+
+        // Daily reading reminder. KEEP: a run already queued at the reader's own
+        // time must survive a launch; the default time only seeds a first run.
+        supabaseWarmupScope.launch {
+            runCatching {
+                readingReminderScheduler.schedule(
+                    com.nexo.domain.notification.NotificationPreferences.DEFAULT_REMINDER_TIME,
+                    androidx.work.ExistingWorkPolicy.KEEP,
+                )
+            }
+        }
+
+        com.nexo.presentation.widget.StreakWidgetRefresh
+            .install(this, supabaseWarmupScope, appForegroundSignal)
+
+        com.nexo.data.local
+            .OrphanBookAdoption(appDatabase.orphanBookDao(), activeUserProvider)
+            .install(supabaseWarmupScope)
     }
 
     override fun newImageLoader(context: Context): ImageLoader = CoilModule.imageLoader(context)

@@ -28,11 +28,10 @@
  * itself, so the band is the root's `scrollLeft` plus its `clientWidth`.
  *
  * `visibleBandFor` / `intersectsBand` / `firstVisibleIndex` are pure, so the rule
- * is tested with plain rects and no browser. `collectVisibleTextNodes` and
- * `visibleTextIndex` are the two thin DOM adapters over it.
+ * is tested with plain rects and no browser. `collectVisibleTextNodes` is the
+ * DOM adapter; the live position is measured by `epubVisiblePosition`, which
+ * works in the frame's own viewport coordinates.
  */
-
-import { isInlineColumnLayout } from '$lib/features/reader/viewer-epub/readerPagination';
 
 /** The rectangle band, in the document's own coordinate space, that is on screen. */
 export type VisibleBand =
@@ -114,36 +113,4 @@ export function collectVisibleTextNodes(doc: Document): Text[] {
     node = walker.nextNode();
   }
   return nodes;
-}
-
-/**
- * Index of the on-screen text node in a live chapter, or `-1` when none is.
- *
- * Reads the viewport from the two elements that own it — the chapter root when
- * paginated, the parent scroller otherwise — so "visible" is never the frame's
- * own height.
- */
-export function visibleTextIndex(
-  doc: Document,
-  nodes: ReadonlyArray<Text>,
-  container: HTMLElement | null,
-): number {
-  const root = doc.documentElement;
-  const band = visibleBandFor({
-    paginated: isInlineColumnLayout(doc),
-    rootScrollLeft: root?.scrollLeft ?? 0,
-    rootClientWidth: root?.clientWidth ?? 0,
-    containerScrollTop: container?.scrollTop ?? 0,
-    containerClientHeight: container?.clientHeight ?? 0,
-  });
-  const range = doc.createRange();
-  return firstVisibleIndex(
-    nodes.length,
-    (i) => {
-      range.selectNodeContents(nodes[i]!);
-      const r = range.getBoundingClientRect();
-      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
-    },
-    band,
-  );
 }

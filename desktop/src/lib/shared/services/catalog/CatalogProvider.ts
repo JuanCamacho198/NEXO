@@ -20,17 +20,21 @@ export const BUILTIN_OPENLIBRARY = 'builtin:openlibrary' as CatalogSource;
  * only constructed when `VITE_GOOGLE_BOOKS_KEY` is non-blank (fail-closed).
  */
 export const BUILTIN_GOOGLEBOOKS = 'builtin:googlebooks' as CatalogSource;
+/**
+ * Standard Ebooks source: a first-party OPDS catalog served from
+ * standardebooks.org's Atom feed. Unlike the other curated entries this one has
+ * a real provider, so it is routable for detail and download resolution.
+ */
+export const BUILTIN_STANDARD_EBOOKS = 'builtin:standard-ebooks' as CatalogSource;
 
-/** Closed registry of first-party built-in source names (curated bundle included). */
-const KNOWN_BUILTIN_NAMES = [
-  'gutendex',
-  'openlibrary',
-  'googlebooks',
-  'standard-ebooks',
-  'librivox',
-  'wikisource',
-  'faded-page',
-] as const;
+/**
+ * Closed registry of first-party built-in source names (curated bundle included).
+ * Every name here must be answerable by a registered provider: an entry with no
+ * provider accepts a source id that can never return a book. `librivox`,
+ * `wikisource` and `faded-page` were removed for exactly that reason — they are
+ * audio, wiki-page and HTML-only sources this reader cannot serve.
+ */
+const KNOWN_BUILTIN_NAMES = ['gutendex', 'openlibrary', 'googlebooks', 'standard-ebooks'] as const;
 
 /** addonId = sha256(url) first 16 hex chars (design A6) — lowercase only. */
 const ADDON_ID_RE = /^[0-9a-f]{16}$/;
@@ -163,6 +167,21 @@ export interface CatalogProvider {
    * for `sort` with this provider.
    */
   supportsFeatured(sort: CatalogFeaturedSort): boolean;
+
+  /**
+   * Closed topic filter, NOT free text. Gutendex's `?topic=` selector is a
+   * different parameter from `?search=`: measured live, `topic=science fiction`
+   * answers 3 530 books while `search=science fiction` answers 6. `term` must be
+   * a member of the closed `TOPIC_ROTATION` table; a raw string must never reach
+   * the upstream, exactly like `CatalogFeaturedSort`.
+   *
+   * Fail-closed: a provider with no topic capability resolves an empty page, so
+   * its rail auto-hides instead of erroring.
+   */
+  topic(term: string, page: number): Promise<PagedResult>;
+
+  /** Fail-closed capability probe: false ⇒ "do not build a topic rail here". */
+  supportsTopic(): boolean;
 
   /**
    * Per-source search scoped to one `sourceId`. Fail-closed: an unsupported

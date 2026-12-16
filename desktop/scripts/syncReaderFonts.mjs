@@ -28,6 +28,8 @@ const FACES = [
   ['@fontsource/manrope/files/manrope-latin-700-normal.woff2'],
   ['@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2'],
   ['@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2'],
+  ['@fontsource/opendyslexic/files/opendyslexic-latin-400-normal.woff2'],
+  ['@fontsource/opendyslexic/files/opendyslexic-latin-700-normal.woff2'],
 ];
 
 mkdirSync(publicFonts, { recursive: true });

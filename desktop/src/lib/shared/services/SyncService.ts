@@ -5,14 +5,19 @@
  * Drive is cold Export/Import only (DriveColdBackupService, PR3) — no hot push/pull.
  * LWW: remote.updatedAt > local → remote, tie → recordId lexicographic, version+1 for progress.
  */
+import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
+import type { LibraryBookDto } from '$lib/shared/types';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { getSessionClient, hasLiveSession, recheckLiveSession } from '$lib/services/supabase';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { GDriveProvider } from './storage/GDriveProvider';
-import { GoogleDriveStateSync } from './GoogleDriveStateSync';
 import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
+import { startCatchUpTriggers } from '../sync/catchUpTriggers';
+import { SupabaseUserStateSync, type BookStateField } from '../sync/SupabaseUserStateSync';
+import { OUTBOX_BOOK_METADATA } from '../sync/bookMetadataPush';
+import { toHighlightRectJson, type HighlightRectJson } from '../sync/highlightRectPayload';
 import {
   SupabaseBookCatalogSync,
   buildRemoteRefs,
@@ -38,14 +43,12 @@ import {
   recordCatalogSyncSuccess,
 } from '$lib/shared/stores/catalogSyncStatus.svelte';
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
-import { SyncOutboxService } from '../outbox/SyncOutboxService';
+import { isNetworkFailure } from './networkFailure';
+import { SyncOutboxService, defaultSyncOutboxSessionGate } from '../outbox/SyncOutboxService';
 import { SyncOutboxDao } from '../outbox/SyncOutboxDao';
+import { OutboxDeferError } from '../outbox/OutboxDeferError';
+import { readerSyncState, readLastPull } from '$lib/shared/stores/ReaderSyncState.svelte';
 import type { SyncHealth, RealtimeStatus } from '$lib/shared/types/book';
-import type {
-  ProgressStateJson,
-  HighlightStateJson,
-  BookmarkStateJson,
-} from './GoogleDriveStateSync';
 import type { TagDto } from '$lib/shared/types';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
@@ -155,23 +158,71 @@ export class SyncService {
   static setupOutboxProcessor(): void {
     if (this.outboxService) return;
 
-    this.outboxService = new SyncOutboxService();
+    this.outboxService = new SyncOutboxService(
+      new SyncOutboxDao(),
+      defaultSyncOutboxSessionGate,
+      () => authState.userId,
+    );
     this.outboxService.setHandler(async (entityType, entityId, operation, payloadJson) => {
-      // Gate (SR-1): never process a row without a live session. Silent skip —
-      // no throw (a throw would markFailed + backoff, feeding the retry loop)
-      // and no request with a dead JWT. The flush-level gate in
-      // SyncOutboxService makes this reachable only in a mid-flush race.
-      if (!hasLiveSession()) return;
+      // Gate (SR-1): never process a row without a live session, and never
+      // return normally for one: that reads as "sent" and deletes the row. The
+      // defer keeps the row untouched with no retry counted. The flush-level
+      // gate in SyncOutboxService makes this reachable only in a mid-flush race.
+      if (!hasLiveSession()) throw new OutboxDeferError('no live session');
       if (!entityId) throw new Error(`Outbox entity ${entityType} is missing entityId`);
 
-      // The live-session gate guarantees the cached user matches authState (D3),
-      // so a null userId here is impossible; the guard keeps the handler
-      // type-safe with the same silent-skip contract.
       const userId = authState.userId;
-      if (!userId) return;
+      if (!userId) throw new OutboxDeferError('no signed-in user');
 
       const progressSync = new SupabaseProgressSync(userId);
       const payload = JSON.parse(payloadJson) as Record<string, unknown>;
+
+      if (entityType === 'BOOK_USER_STATE') {
+        await new SupabaseUserStateSync(userId).pushBookState({
+          bookId: String(payload.bookId ?? ''),
+          field: String(payload.field) as BookStateField,
+          value: (payload.value ?? null) as number | string | boolean | null,
+          updatedAt: String(payload.updatedAt),
+        });
+        return;
+      }
+
+      if (entityType === OUTBOX_BOOK_METADATA) {
+        const metadataSync = new SupabaseUserStateSync(userId);
+        const push = {
+          bookId: entityId,
+          description: nullableText(payload.description),
+          publisher: nullableText(payload.publisher),
+          tags: Array.isArray(payload.tags) ? payload.tags.map(String) : [],
+          updatedAt: String(payload.updatedAt ?? new Date().toISOString()),
+        };
+        await (payload.fillOnly === true
+          ? metadataSync.fillBookMetadata(push)
+          : metadataSync.pushBookMetadata(push));
+        return;
+      }
+
+      if (entityType === 'COLLECTION') {
+        await new SupabaseUserStateSync(userId).pushCollection({
+          id: entityId,
+          name: String(payload.name ?? ''),
+          color: nullableText(payload.color),
+          createdAt: String(payload.createdAt ?? payload.updatedAt),
+          updatedAt: String(payload.updatedAt),
+          deletedAt: nullableText(payload.deletedAt),
+        });
+        return;
+      }
+
+      if (entityType === 'COLLECTION_BOOK') {
+        await new SupabaseUserStateSync(userId).pushCollectionBook({
+          collectionId: String(payload.collectionId ?? ''),
+          bookId: String(payload.bookId ?? ''),
+          updatedAt: String(payload.updatedAt),
+          deletedAt: nullableText(payload.deletedAt),
+        });
+        return;
+      }
 
       if (entityType === 'READING_PROGRESS' && operation === 'UPSERT') {
         await progressSync.upsertProgress({
@@ -216,7 +267,7 @@ export class SyncService {
           note: payload.note != null ? String(payload.note) : null,
           color: String(payload.color ?? 'yellow'),
           page: payload.page != null ? Number(payload.page) : null,
-          rectJson: (payload.rectJson as Record<string, number> | null | undefined) ?? null,
+          rectJson: toHighlightRectJson(payload.rectJson),
           locatorJson: payload.locatorJson != null ? String(payload.locatorJson) : null,
           deletedAt:
             operation === 'DELETE' ? String(payload.deletedAt ?? new Date().toISOString()) : null,
@@ -258,9 +309,12 @@ export class SyncService {
 
         // Cover upload: try to read the cover file and upload to Storage
         let coverUrl: string | null = null;
+        let localDescriptive:
+          Pick<LibraryBookDto, 'description' | 'publisher' | 'tags'> | undefined;
         try {
           const allBooks = await this.libraryPort.listLibraryBooks();
           const localBook = allBooks.find((b) => b.id === entityId);
+          localDescriptive = localBook;
           if (localBook?.coverPath) {
             const coverBytes = await this.libraryPort.getFileBytes(localBook.coverPath);
             coverUrl = await bookSync.uploadCover(
@@ -310,7 +364,9 @@ export class SyncService {
           contentHash: contentHash,
           filePath: null,
           coverUrl: coverUrl,
-          description: null,
+          description: localDescriptive?.description ?? null,
+          publisher: localDescriptive?.publisher ?? null,
+          tags: localDescriptive?.tags ?? [],
           totalPages: metadata.totalPages != null ? Number(metadata.totalPages) : null,
           sourceDevice: 'desktop',
           importedAt:
@@ -383,13 +439,10 @@ export class SyncService {
 
   // ─── Auto-sync observability (PR3) ──────────────────────────────────
   private static autoSyncInterval: ReturnType<typeof setInterval> | null = null;
-  private static focusHandler: (() => void) | null = null;
-  private static onlineHandler: (() => void) | null = null;
-  private static lastSyncAt: string | null = null;
+  private static stopCatchUpTriggers: (() => void) | null = null;
   private static lastError: string | null = null;
   private static retryAttempt = 0;
   private static retryTimer: ReturnType<typeof setTimeout> | null = null;
-  private static lastFocusAt = 0;
   private static isAutoSyncSetup = false;
   private static healthDao = new SyncOutboxDao();
 
@@ -408,6 +461,7 @@ export class SyncService {
   static setupAutoSync(intervalMs = 30000): void {
     if (this.isAutoSyncSetup) return;
     this.isAutoSyncSetup = true;
+    bookUserState.flushHandler = () => this.flushNow();
 
     // Ensure outbox processor exists
     this.setupOutboxProcessor();
@@ -417,27 +471,22 @@ export class SyncService {
       void this.flushWithGate();
     }, intervalMs);
 
-    // Window focus with 5s debounce
-    this.focusHandler = () => {
-      const now = Date.now();
-      if (now - this.lastFocusAt < 5000) return;
-      this.lastFocusAt = now;
-      if (!hasLiveSession()) return;
-      void this.flushWithGate();
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('focus', this.focusHandler);
-    }
+    this.stopCatchUpTriggers = startCatchUpTriggers({
+      run: () => this.flushThenCatchUp(),
+      canRun: () =>
+        hasLiveSession() && !(typeof navigator !== 'undefined' && navigator.onLine === false),
+    });
 
-    // Online event
-    this.onlineHandler = () => {
-      if (!hasLiveSession()) return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      void this.flushWithGate();
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', this.onlineHandler);
-    }
+    if (hasLiveSession()) void this.flushThenCatchUp();
+  }
+
+  /**
+   * Pushes local changes before pulling remote ones, so a pulled row never
+   * lands on top of a newer local edit still waiting in the outbox.
+   */
+  static async flushThenCatchUp(): Promise<void> {
+    await this.flushWithGate();
+    await readerSyncState.catchUp();
   }
 
   static teardownAutoSync(): void {
@@ -449,16 +498,15 @@ export class SyncService {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
-    if (this.focusHandler && typeof window !== 'undefined') {
-      window.removeEventListener('focus', this.focusHandler);
-    }
-    if (this.onlineHandler && typeof window !== 'undefined') {
-      window.removeEventListener('online', this.onlineHandler);
-    }
-    this.focusHandler = null;
-    this.onlineHandler = null;
+    this.stopCatchUpTriggers?.();
+    this.stopCatchUpTriggers = null;
     this.isAutoSyncSetup = false;
+    bookUserState.flushHandler = null;
     this.retryAttempt = 0;
+  }
+
+  static async flushNow(): Promise<void> {
+    await this.flushWithGate();
   }
 
   private static async flushWithGate(): Promise<void> {
@@ -469,7 +517,6 @@ export class SyncService {
       // Prefer outboxService flush (handles per-row handler + breaker)
       // but gated flush already checks hasLiveSession; on success update health
       await this.outboxService?.flush();
-      this.lastSyncAt = new Date().toISOString();
       this.lastError = null;
       this.retryAttempt = 0;
       if (this.retryTimer) {
@@ -499,9 +546,12 @@ export class SyncService {
 
   static async getSyncHealth(): Promise<SyncHealth> {
     let pendingCount = 0;
+    const pendingUserId = authState.userId;
     try {
-      const rows = await this.healthDao.listReady();
-      pendingCount = rows.length;
+      // Pending count is this owner's queue: counting another account's rows
+      // would report a sync backlog the user cannot act on. Rows waiting out a
+      // retry backoff count too; they are still unsent.
+      pendingCount = pendingUserId ? await this.healthDao.countPending(pendingUserId) : 0;
     } catch {
       pendingCount = 0;
     }
@@ -540,27 +590,19 @@ export class SyncService {
             if (rank[st] > rank[worst]) worst = st;
           }
           realtimeStatus = worst;
-        } else {
-          realtimeStatus = hasLiveSession() ? 'connecting' : 'closed';
         }
-      } else if (uid) {
-        realtimeStatus = hasLiveSession() ? 'connecting' : 'closed';
       }
     } catch {
       realtimeStatus = 'closed';
     }
 
-    const nextRetryAt = this.retryTimer
-      ? new Date(Date.now() + 1000 * Math.pow(2, this.retryAttempt)).toISOString()
-      : null;
-
     return {
-      lastSyncAt: this.lastSyncAt,
+      // The last complete download from the server for this account.
+      lastSyncAt: pendingUserId ? readLastPull(pendingUserId) : null,
       pendingCount,
       lastError: this.lastError,
       realtimeStatus,
       outboxDepth: pendingCount,
-      nextRetryAt,
       realtime: realtimeMap,
     };
   }
@@ -665,7 +707,9 @@ export class SyncService {
             format: book.format,
             filePath: book.filePath || null,
             coverUrl: coverUrl,
-            description: null,
+            description: book.description ?? null,
+            publisher: book.publisher ?? null,
+            tags: book.tags ?? [],
             totalPages: book.totalPages > 0 ? book.totalPages : null,
             sourceDevice: 'desktop',
             importedAt: book.createdAt,
@@ -714,6 +758,15 @@ export class SyncService {
         return undefined;
       })
       .catch((error: unknown) => {
+        if (isNetworkFailure(error)) {
+          // Offline is a state, not a failure: no toast and no tray entry per run.
+          logger.warn(
+            'Startup metadata sync skipped: offline',
+            { error: error instanceof Error ? error.message : String(error) },
+            'sync',
+          );
+          return;
+        }
         notify({
           source: 'sync',
           severity: 'error',
@@ -751,6 +804,13 @@ export class SyncService {
     )
       return;
     if (!authState.userId) return;
+    // The in-memory flag resets on every launch; without the persisted marker each
+    // start re-upserted every local highlight with `updated_at = createdAt`.
+    const importDoneKey = `sync.supabaseImportDone.${authState.userId}`;
+    if (localStorage.getItem(importDoneKey) === '1') {
+      this.supabaseImportDone = true;
+      return;
+    }
     // D1: re-verify the live session once for silent drops (DA-1.2).
     if (!(await recheckLiveSession())) return;
 
@@ -831,7 +891,7 @@ export class SyncService {
           textContent: string;
           note: string | null;
           color: string;
-          rectJson: Record<string, number> | null;
+          rectJson: HighlightRectJson | null;
           updatedAt: string;
         }> = [];
 
@@ -846,7 +906,9 @@ export class SyncService {
               textContent: h.text,
               note: h.note ?? null,
               color: h.color,
-              rectJson: h.pageNumber ? { left: 0, right: 0, top: 0, bottom: 0 } : null,
+              // The stored envelope, or nothing. A zeroed box would claim
+              // geometry at the page origin, which a restore would then paint.
+              rectJson: toHighlightRectJson(h.rectJson),
               updatedAt: h.createdAt,
             });
           }
@@ -878,6 +940,7 @@ export class SyncService {
       }
 
       this.supabaseImportDone = true;
+      localStorage.setItem(importDoneKey, '1');
     } catch (e) {
       logger.error(
         'Failed to import data to Supabase:',

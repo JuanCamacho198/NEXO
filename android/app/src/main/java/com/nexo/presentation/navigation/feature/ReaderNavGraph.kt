@@ -5,10 +5,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.presentation.navigation.ReaderRoute
 import com.nexo.presentation.screen.ReaderScreen
 import com.nexo.presentation.viewmodel.ReaderViewModel
@@ -30,6 +33,7 @@ fun NavGraphBuilder.readerGraph(
     selectedBookFilePath: String?,
     selectedBookFormat: String,
     contentPadding: PaddingValues,
+    connectivityObserver: ConnectivityObserver,
 ) {
     composable<ReaderRoute>(
         enterTransition = { slideInHorizontally { it } + fadeIn() },
@@ -44,6 +48,7 @@ fun NavGraphBuilder.readerGraph(
                 snapshotBookPath = selectedBookFilePath,
                 snapshotBookFormat = selectedBookFormat,
             )
+        val isOnline by connectivityObserver.isOnline.collectAsStateWithLifecycle()
         ReaderScreen(
             contentPadding = contentPadding,
             selectedBookId = identity.bookId,
@@ -52,6 +57,7 @@ fun NavGraphBuilder.readerGraph(
             bookIdentitySource = identity.source,
             viewModel = readerViewModel,
             onNavigateBack = { navController.popBackStack() },
+            isOffline = !isOnline,
         )
     }
 }

@@ -82,3 +82,19 @@ fun NavController.navigateToBottomTab(
         }
     }
 }
+
+/**
+ * Opens Settings at a deep-linked sub-page (sync, account) as a tab switch.
+ *
+ * A plain `navigate` pushed Settings over the current tab ([home, library,
+ * settings]); the next Library tap then saved and restored that whole stack and
+ * landed back in Settings. Popping to Home first matches [navigateToBottomTab],
+ * and NOT restoring state gives a fresh Settings entry, so its nested NavHost
+ * starts at the requested sub-page instead of a previously saved one.
+ */
+fun NavController.navigateToSettingsTab(homeRoute: String) {
+    navigate(NexoDestination.Settings.route) {
+        launchSingleTop = true
+        popUpTo(homeRoute) { saveState = true }
+    }
+}

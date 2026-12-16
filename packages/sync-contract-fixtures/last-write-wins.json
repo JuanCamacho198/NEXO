@@ -1,0 +1,117 @@
+{
+  "about": "Last-write-wins with tombstones. Android: LastWriteWinsConflictResolver (ConflictResolver.kt). Desktop: LastWriteWinsResolver.ts. input.local may be null; expected names the record resolve(local, remote) returns.",
+  "cases": [
+    {
+      "name": "no local row takes the remote one",
+      "input": {
+        "local": null,
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null }
+      },
+      "expected": "remote"
+    },
+    {
+      "name": "newer remote edit wins",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 2000, "deletedAtEpochMillis": null }
+      },
+      "expected": "remote"
+    },
+    {
+      "name": "newer local edit wins",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 2000, "deletedAtEpochMillis": null },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null }
+      },
+      "expected": "local"
+    },
+    {
+      "name": "same time, larger remote id wins",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null },
+        "remote": { "recordId": "b", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null }
+      },
+      "expected": "remote"
+    },
+    {
+      "name": "same time, smaller remote id keeps local",
+      "input": {
+        "local": { "recordId": "b", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null }
+      },
+      "expected": "local"
+    },
+    {
+      "name": "same time and same id keeps local",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null }
+      },
+      "expected": "local"
+    },
+    {
+      "name": "id tie-break compares UTF-16 code units, so lowercase beats uppercase",
+      "input": {
+        "local": { "recordId": "B", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null }
+      },
+      "expected": "remote"
+    },
+    {
+      "name": "id tie-break puts accented letters after ASCII",
+      "input": {
+        "local": { "recordId": "z", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null },
+        "remote": { "recordId": "é", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": null }
+      },
+      "expected": "remote"
+    },
+    {
+      "name": "local delete beats a newer remote edit",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": 1000 },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 9000, "deletedAtEpochMillis": null }
+      },
+      "expected": "local"
+    },
+    {
+      "name": "remote delete beats a newer local edit",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 9000, "deletedAtEpochMillis": null },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": 1000 }
+      },
+      "expected": "remote"
+    },
+    {
+      "name": "both deleted, later local delete wins",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": 3000 },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 5000, "deletedAtEpochMillis": 2000 }
+      },
+      "expected": "local"
+    },
+    {
+      "name": "both deleted, later remote delete wins",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 5000, "deletedAtEpochMillis": 2000 },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": 3000 }
+      },
+      "expected": "remote"
+    },
+    {
+      "name": "both deleted at the same time keeps local",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 1000, "deletedAtEpochMillis": 2000 },
+        "remote": { "recordId": "b", "updatedAtEpochMillis": 9000, "deletedAtEpochMillis": 2000 }
+      },
+      "expected": "local"
+    },
+    {
+      "name": "a delete stamped at epoch zero still counts as a delete",
+      "input": {
+        "local": { "recordId": "a", "updatedAtEpochMillis": 0, "deletedAtEpochMillis": 0 },
+        "remote": { "recordId": "a", "updatedAtEpochMillis": 9000, "deletedAtEpochMillis": null }
+      },
+      "expected": "local"
+    }
+  ]
+}

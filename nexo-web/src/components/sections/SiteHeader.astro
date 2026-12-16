@@ -3,109 +3,115 @@ import Logo from '@/components/ui/Logo.astro';
 import Button from '@/components/ui/Button.astro';
 import ThemeToggle from '@/components/ui/ThemeToggle.astro';
 import LanguagePicker from '@/components/ui/LanguagePicker.astro';
-import { defaultLang, useTranslations, type Lang } from '@/i18n/utils';
+import { defaultLang, localizePath, useTranslations, type Lang } from '@/i18n/utils';
 
+interface Props {
+  /** The home page: the header floats over the dark hero instead of pushing it down. */
+  overHero?: boolean;
+}
+
+const { overHero = false } = Astro.props;
 const lang = (Astro.currentLocale ?? defaultLang) as Lang;
 const t = useTranslations(lang);
 
-const navLink = 'transition-[color] duration-[180ms] ease-[ease] hover:text-ink';
-const langSwitch = 'flex items-center gap-2.5 text-[13px] font-semibold tracking-[0.04em]';
-const mobileLink =
-  'transition-[color] duration-[180ms] ease-[ease] max-[1023px]:py-2.5 max-[1023px]:text-[15px] max-[1023px]:font-medium max-[1023px]:text-ink-soft max-[1023px]:hover:text-ink';
+// Section links always carry the home path, so they also work from the
+// privacy and terms pages (a bare "#faq" there points at nothing). On the home
+// page "/#faq" is a same-document jump, not a reload.
+const home = localizePath('/', lang);
+const sections = [
+  { id: 'top', label: t('header.navHome') },
+  { id: 'como-funciona', label: t('header.navHow') },
+  { id: 'funciones', label: t('header.navFeatures') },
+  { id: 'faq', label: t('faq.title') },
+];
 ---
 
 <!-- ══════════════ HEADER ══════════════ -->
-<!-- The glass surface and its scrolled pill state live in `.site-header` in
-     global.css, where the tokens and the specificity are controllable. -->
-<header class="site-header sticky z-[60]">
-  <div class="shell flex items-center gap-8 py-7 max-[1100px]:gap-5 max-[640px]:gap-4 max-[640px]:py-[18px]">
+<!-- The glass surface lives in `.site-header` in global.css, where the tokens
+     and the specificity are controllable. The bar has no scroll styling: only
+     its visibility changes, by sliding out of the top of the viewport when the
+     visitor scrolls down and back in when they scroll up. -->
+<!-- Over the hero the bar is fixed (out of flow, so the hero starts at the top
+     of the page) and forced dark for as long as the hero is behind it, because
+     it sits on the night sky. The script hands it back to the page theme once
+     the hero has scrolled out from under it. -->
+<header
+  class:list={['site-header z-[60]', overHero ? 'fixed inset-x-0' : 'sticky']}
+  data-hero={overHero ? '' : undefined}
+  data-theme={overHero ? 'dark' : undefined}
+>
+  <div class="shell flex items-center gap-8 py-7 min-[1200px]:grid min-[1200px]:grid-cols-[1fr_auto_1fr] max-[1100px]:gap-5 max-[640px]:gap-4 max-[640px]:py-[18px]">
     <Logo />
 
-    <nav
-      class="flex gap-7 text-[14.5px] font-medium text-ink-soft max-[1023px]:hidden"
-      aria-label={t('header.navAria')}
-    >
-      <a class={navLink} href="#caracteristicas">
-        {t('header.navFeatures')}
-      </a>
-      <a class={navLink} href="#dispositivos">
-        {t('header.navDevices')}
-      </a>
-      <a class={navLink} href="#como-funciona">
-        {t('header.navHow')}
-      </a>
-      <a class={navLink} href="#faq">
-        {t('faq.title')}
-      </a>
+    <!-- Glass pill; the link of the section in view gets aria-current and an
+         orange dot (scroll-spy in the script below, home page only). -->
+    <nav class="nav-pill max-[1023px]:hidden" aria-label={t('header.navAria')}>
+      {sections.map((section) => (
+        <a
+          class="nav-pill-link"
+          href={`${home}#${section.id}`}
+          data-spy={overHero ? section.id : undefined}
+        >
+          {section.label}
+        </a>
+      ))}
     </nav>
 
-    <div class="ml-auto flex items-center gap-4">
+    <div class="ml-auto flex items-center gap-4 min-[1200px]:justify-self-end">
       <input
         type="checkbox"
         class="nav-toggle peer hidden max-[1023px]:grid max-[1023px]:h-11 max-[1023px]:w-11 max-[1023px]:cursor-pointer max-[1023px]:appearance-none max-[1023px]:place-items-center max-[1023px]:rounded-xl max-[1023px]:border max-[1023px]:border-border max-[1023px]:bg-card max-[1023px]:text-ink"
         id="nav-toggle"
         aria-label={t('header.openMenuAria')}
       />
-      <nav
-        class="hidden max-[1023px]:peer-checked:absolute max-[1023px]:peer-checked:inset-x-0 max-[1023px]:peer-checked:top-full max-[1023px]:peer-checked:flex max-[1023px]:peer-checked:flex-col max-[1023px]:peer-checked:gap-1 max-[1023px]:peer-checked:border-b max-[1023px]:peer-checked:border-border max-[1023px]:peer-checked:bg-surface max-[1023px]:peer-checked:pt-3.5 max-[1023px]:peer-checked:pr-5 max-[1023px]:peer-checked:pb-[22px] max-[1023px]:peer-checked:pl-5 max-[1023px]:peer-checked:shadow-soft"
-        aria-label={t('header.mobileNavAria')}
-      >
-        <a class={mobileLink} href="#caracteristicas">
-          {t('header.navFeatures')}
-        </a>
-        <a class={mobileLink} href="#dispositivos">
-          {t('header.navDevices')}
-        </a>
-        <a class={mobileLink} href="#como-funciona">
-          {t('header.navHow')}
-        </a>
-        <a class={mobileLink} href="#faq">
-          {t('faq.title')}
-        </a>
-        <div class="flex items-center gap-4">
-          <div class={langSwitch}>
-            <LanguagePicker />
+      <!-- Mobile menu: a floating glass panel under the bar (styles in
+           global.css, `.mobile-menu`). Same scroll-spy as the desktop pill. -->
+      <nav class="mobile-menu" aria-label={t('header.mobileNavAria')}>
+        {sections.map((section) => (
+          <a
+            class="mobile-menu-link"
+            href={`${home}#${section.id}`}
+            data-spy={overHero ? section.id : undefined}
+          >
+            <span>{section.label}</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="m9 6 6 6-6 6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </a>
+        ))}
+        <div class="mobile-menu-foot">
+          <div class="mobile-menu-langs" aria-label={t('header.languageAria')}>
+            <a href="/" aria-current={lang === 'es' ? 'true' : undefined}>
+              ES
+            </a>
+            <a href="/en/" aria-current={lang === 'en' ? 'true' : undefined}>
+              EN
+            </a>
           </div>
-          <ThemeToggle class="hidden max-[640px]:grid" />
+          {!overHero && <ThemeToggle />}
         </div>
       </nav>
       <LanguagePicker class="max-[1023px]:hidden" align="right" />
-      <ThemeToggle class="max-[640px]:hidden" />
-      <!-- Deliberately NOT the adaptive DownloadButton: at 390px the bar already
-           holds the logo, the burger and the CTA, and a 20-character
-           "Descargar para Windows" label there risks overflow. -->
-      <Button variant="primary" href="#descargar">
-        {t('cta.download')}
+      <!-- No theme toggle over the hero: the hero is always dark, so on the home
+           page the control would only ever change sections the visitor has not
+           scrolled to. The OS preference still applies there. -->
+      {!overHero && <ThemeToggle class="max-[640px]:hidden" />}
+      <Button variant="primary" href={`${home}#descargar`} icon="download">
+        {t('header.download')}
       </Button>
     </div>
   </div>
 </header>
 
-<script is:inline>
-  // The header is flush at rest and a suspended pill once scrolled. The pill is a
-  // boolean attribute on the element, so CSS owns the whole visual change and this
-  // script only reports scroll position. rAF with a ticking flag keeps it to one
-  // update per frame instead of one per scroll event.
-  (function () {
-    var header = document.querySelector('.site-header');
-    if (!header) return;
-    var ticking = false;
-    function update() {
-      ticking = false;
-      if (window.scrollY > 24) {
-        header.setAttribute('data-scrolled', '');
-      } else {
-        header.removeAttribute('data-scrolled');
-      }
-    }
-    function onScroll() {
-      if (ticking) return;
-      ticking = true;
-      window.requestAnimationFrame(update);
-    }
-    window.addEventListener('scroll', onScroll, { passive: true });
-    // Run once immediately: a reload at a restored scroll position must render
-    // the pill straight away instead of the flush bar.
-    update();
-  })();
+<script>
+  // Client behaviour lives in src/scripts so it is bundled, versioned and
+  // cacheable instead of re-shipped inline on every navigation.
+  import '@/scripts/header-scroll';
 </script>

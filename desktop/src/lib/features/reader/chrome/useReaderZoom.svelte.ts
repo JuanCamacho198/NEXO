@@ -4,7 +4,8 @@ import { TauriSettingsAdapter } from '$lib/shared/ports/adapters/tauri/TauriSett
 import { hasEditableContext } from '$lib/features/reader/viewer-epub/keyboardNav';
 import { READER_ZOOM_STEP_PERCENT } from '$lib/features/reader/viewer-epub/epubZoomWheel';
 import type { ReaderSettings } from '$lib/shared/types';
-import type { ViewerHandle } from '../viewer-shared/Viewer';
+import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
+import { resolveViewerKind, type ViewerHandle } from '../viewer-shared/Viewer';
 
 /**
  * The single zoom step (percentage points) for every zoom gesture.
@@ -21,6 +22,7 @@ export type ReaderZoomDeps = {
   getActiveBook?: () => unknown;
   getRefs?: () => unknown;
   persist?: (s: ReaderSettings) => Promise<unknown>;
+  onSettingsChange?: (s: ReaderSettings) => void;
   settingsPort?: SettingsPort;
 };
 
@@ -47,12 +49,10 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
       epub: { setZoom?: (v: number) => void } | null;
     };
     const book = deps.getActiveBook?.() as { format?: unknown } | null;
-    const fmtRaw = book?.format;
-    const fmt = typeof fmtRaw === 'string' ? String(fmtRaw).toLowerCase() : '';
-    const kind = fmt === 'epub' ? 'epub' : 'pdf';
+    const kind = resolveViewerKind(book?.format, refs);
     return {
       get kind() {
-        return kind as ViewerHandle['kind'];
+        return kind;
       },
       navigatePrev() {
         return false;
@@ -92,14 +92,18 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
     contrast: 100,
     selectionColor: '#3388ff',
     epub: { fontSize: 100, fontFamily: 'serif' },
+    publisherStyles: true,
     lineHeight: 1.8,
     letterSpacing: 0,
-    paragraphSpacing: 1,
+    paragraphSpacing: 0.5,
     textAlign: 'left',
     direction: 'ltr',
-    hyphenation: false,
+    hyphenation: true,
     verticalScrolling: false,
     paginated: false,
+    pageTurnAnimation: 'none',
+    pageTurnSound: false,
+    columns: 'one',
     margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
     showHeader: true,
     showFooter: true,
@@ -108,14 +112,20 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
   });
   let localReaderSettings = $state<ReaderSettings>(getDefaultReaderSettings());
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingPersist: ReaderSettings | null = null;
   let pendingWheelDelta = 0;
   let pendingWheelFrame: number | null = null;
 
   function handleTextSettingsChange(updated: ReaderSettings): void {
     localReaderSettings = updated;
+    deps.onSettingsChange?.(updated);
+    pendingPersist = updated;
     if (persistTimer) clearTimeout(persistTimer);
     persistTimer = setTimeout(() => {
-      void persist(updated);
+      const toSave = pendingPersist;
+      persistTimer = null;
+      pendingPersist = null;
+      if (toSave) void persist(toSave);
     }, 500);
   }
 
@@ -128,7 +138,7 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
   function adjustZoom(delta: number): void {
     const viewer = resolveViewer();
     const current = viewer.getScaleOrZoom();
-    if (viewer.kind === 'pdf') {
+    if (getFormatCapabilities(viewer.kind)?.zoomKind === 'scale') {
       // The PDF scale is the viewer's own state: route the step to it and
       // never touch `epub.fontSize`. `setScale` clamps to the PDF interval.
       const next = current + delta;
@@ -148,7 +158,7 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
 
   function handleHeaderFontSizeChange(size: number): void {
     const viewer = resolveViewer();
-    if (viewer.kind === 'pdf') {
+    if (getFormatCapabilities(viewer.kind)?.zoomKind === 'scale') {
       // Fullscreen PDF zoom writes the viewer scale, not `epub.fontSize`.
       viewer.setScaleOrZoom(clampZoomPercent(size));
       return;
@@ -204,6 +214,11 @@ export function createReaderZoom(deps: ReaderZoomDeps): {
     if (persistTimer) {
       clearTimeout(persistTimer);
       persistTimer = null;
+    }
+    if (pendingPersist) {
+      const toSave = pendingPersist;
+      pendingPersist = null;
+      void persist(toSave);
     }
     if (pendingWheelFrame !== null) {
       cancelAnimationFrame(pendingWheelFrame);

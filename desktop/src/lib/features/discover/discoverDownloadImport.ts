@@ -24,6 +24,7 @@ import {
 } from '$lib/shared/services/addons/libraryMetadata';
 import { logger } from '$lib/shared/logger/Logger';
 import type { DownloadTransferPort } from './downloadTransfer';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 export type { DiscoverProgressFn } from './downloadTransfer';
 
@@ -59,7 +60,7 @@ function isFallbackTitle(title: string, id: string): boolean {
 
 /** Default local reader: the existing `getFileBytes` library command. */
 async function defaultReadFile(filePath: string): Promise<Uint8Array> {
-  return new Uint8Array(await discoverLibraryPort.getFileBytes(filePath));
+  return discoverLibraryPort.getFileBytes(filePath);
 }
 
 /** Synthetic entry so the verified import pipeline can be reused as-is. */
@@ -108,7 +109,8 @@ async function defaultPersist(
   sourceFilePath: string,
 ): Promise<void> {
   let { title, author } = meta;
-  if (meta.format === 'epub' && isFallbackTitle(title, bookId)) {
+  const format = parseBookFormat(meta.format);
+  if (format === 'epub' && isFallbackTitle(title, bookId)) {
     try {
       const real = await extractEpubMetadataFromBytes(bytes);
       if (real.title) title = real.title;
@@ -122,7 +124,7 @@ async function defaultPersist(
     author,
     format: meta.format,
   });
-  if (meta.format === 'epub') {
+  if (format === 'epub') {
     await persistDiscoverCover(bookId, sourceFilePath);
   }
 }

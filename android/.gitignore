@@ -3,6 +3,12 @@
 .gradle/
 build/
 app/build/
+# The pdf.js runtime lives under an `assets/.../build/` directory, and the Gradle
+# `build/` rule above would otherwise drop it: the viewer compiled and ran only on
+# the machine that vendored it, while CI and every clone shipped an APK with no
+# pdf.min.mjs and no worker. Caught by `check:pdfjs-lockstep`, which fails when the
+# vendored bundle is missing.
+!/app/src/main/assets/pdfjs/build/
 local.properties
 *.apk
 *.aab
@@ -46,8 +52,14 @@ proguard/
 *.seeds.txt
 *.usage.txt
 
+# Build log redirects from manual gradle runs (never versioned)
+build_out.txt
+build_t.txt
+build_*.txt
+
 # ─── Design Tokens Cache ───────────────────────────────────────────
 design/*.pen.bak
+design/generated*.png
 .*docs
 *images
 *_*exports

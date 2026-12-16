@@ -22,18 +22,15 @@ FEED_URL="https://github.com/${REPO}/releases/download/${STABLE_TAG}/latest.json
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "${WORKDIR}"' EXIT
 
-if ! curl -fsSL "${FEED_URL}" -o "${WORKDIR}/latest.json"; then
-  echo "::error::Stable desktop updater feed is missing or unreachable: ${FEED_URL}"
+if ! bash "$(dirname "$0")/verify-published-asset.sh" \
+  "${STABLE_TAG}" latest.json '.version' "${EXPECTED}" "${WORKDIR}/latest.json"; then
+  echo "::error::Stable desktop updater feed is missing, unreachable or stale: ${FEED_URL}"
   exit 1
 fi
 
 ACTUAL="$(jq -r '.version // empty' "${WORKDIR}/latest.json")"
 if [ -z "${ACTUAL}" ]; then
   echo "::error::Stable desktop updater feed has no version: ${FEED_URL}"
-  exit 1
-fi
-if [ "${ACTUAL}" != "${EXPECTED}" ]; then
-  echo "::error::Stable desktop updater feed reports version ${ACTUAL}, expected ${EXPECTED} (${FEED_URL})"
   exit 1
 fi
 

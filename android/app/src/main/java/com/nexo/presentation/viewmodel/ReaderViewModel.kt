@@ -5,20 +5,38 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.nexo.R
 import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.data.session.DefinitionPreferences
+import com.nexo.data.session.DictionaryMarkPreferences
 import com.nexo.data.session.ReaderPreferences
+import com.nexo.data.session.TranslationPreferences
 import com.nexo.debug.DebugLog
+import com.nexo.domain.definition.WordLanguage
+import com.nexo.domain.event.UiEvent
+import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.Bookmark
+import com.nexo.domain.model.DictionaryMarkStyle
 import com.nexo.domain.model.Highlight
+import com.nexo.domain.model.ReadingPosition
 import com.nexo.domain.model.SearchResult
+import com.nexo.domain.repository.DefinitionRepository
 import com.nexo.domain.repository.DictionaryRepository
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.ReadingStatsRepository
+import com.nexo.domain.repository.TranslationRepository
+import com.nexo.domain.session.ActiveUserProvider
+import com.nexo.domain.translation.NoTranslationReason
+import com.nexo.domain.translation.TranslationLanguageSelection
+import com.nexo.domain.translation.TranslationPolicy
+import com.nexo.domain.translation.TranslationSettings
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
-import com.nexo.presentation.UiEvent
+import com.nexo.presentation.screen.pdfjs.PdfJsSpike
+import com.nexo.presentation.screen.reader.BookmarkSpots
 import com.nexo.presentation.viewmodel.reader.AnnotationUiState
 import com.nexo.presentation.viewmodel.reader.ChromeUiState
+import com.nexo.presentation.viewmodel.reader.DeviceLocale
 import com.nexo.presentation.viewmodel.reader.FullscreenManager
 import com.nexo.presentation.viewmodel.reader.ReaderInteractionStateHolder
 import com.nexo.presentation.viewmodel.reader.ReaderLifecycleStateHolder
@@ -34,9 +52,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.readium.r2.shared.publication.Locator
 
@@ -72,7 +95,23 @@ typealias BookChapter = com.nexo.presentation.viewmodel.reader.BookChapter
 + *   `filePath` by id when the navigation selection carries a null/blank path
 + *   (e.g. a stale Continuar snapshot). `null` in tests without a library.
  * @param mainDispatcher Dispatcher for state-collection coroutines. Defaults to [Dispatchers.Main].
+ * @param bookNotFoundMessage Already-resolved text for the reader's load-failure
+ *   state (the `book_not_found` resource). Resolved at the construction site so
+ *   this ViewModel carries no resource reference.
  */
+
+/**
+ * Buffer capacity of the reader's one-shot UI event flow.
+ *
+ * The reader's event flow is written through `tryEmit` (the holder `onEvent` /
+ * `onErrorEvent` callbacks are non-suspending). A zero-capacity
+ * `MutableSharedFlow` makes `tryEmit` return `false` — silently dropping the
+ * event — unless a collector is suspended in `collect` at that exact instant.
+ * That dropped every reader snackbar, including the clipboard confirmation, so
+ * the user saw no feedback after tapping Copy.
+ */
+internal const val READER_UI_EVENT_BUFFER_CAPACITY = 8
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderViewModel(
     application: Application,
@@ -83,8 +122,15 @@ class ReaderViewModel(
     defaultBookId: String?,
     private val dictionaryRepository: DictionaryRepository? = null,
     private val libraryRepository: LibraryRepository? = null,
+    private val activeUser: ActiveUserProvider,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val supabaseProgressSync: SupabaseProgressSync? = null,
+    private val translationRepository: TranslationRepository? = null,
+    private val translationPreferences: TranslationPreferences? = null,
+    private val definitionRepository: DefinitionRepository? = null,
+    private val definitionPreferences: DefinitionPreferences? = null,
+    private val bookNotFoundMessage: String,
+    private val dictionaryMarkPreferences: DictionaryMarkPreferences? = null,
 ) : AndroidViewModel(application) {
     /**
      * Sleep timer manager — timer slice owner (SDD reader-facade-split, slice 3).
@@ -97,7 +143,14 @@ class ReaderViewModel(
      */
     val sleepTimerManager = SleepTimerManager(viewModelScope)
 
-    private val _uiEvent = MutableSharedFlow<UiEvent>()
+    /**
+     * One-shot UI events for the reader (snackbars, toasts).
+     *
+     * **Buffer**: [READER_UI_EVENT_BUFFER_CAPACITY] slots. Emitters reach this
+     * flow through `tryEmit`; see that constant for why zero capacity drops the
+     * event instead of queueing it.
+     */
+    private val _uiEvent = MutableSharedFlow<UiEvent>(extraBufferCapacity = READER_UI_EVENT_BUFFER_CAPACITY)
 
     /**
      * One-shot UI events for the reader (snackbars, toasts).
@@ -119,6 +172,9 @@ class ReaderViewModel(
      * **Backpressure**: default SharedFlow buffer; no replay.
      */
     val navigateToLocator: SharedFlow<Locator> = _navigateToLocator.asSharedFlow()
+
+    private val _navigateToPdfPage = MutableSharedFlow<Int>()
+    val navigateToPdfPage: SharedFlow<Int> = _navigateToPdfPage.asSharedFlow()
 
     // ── Cluster C state holders (extracted responsibilities) ──────────
 
@@ -155,6 +211,19 @@ class ReaderViewModel(
      */
     val settingsManager = ReaderSettingsManager(readerPreferences)
 
+    /** Saved dictionary words plus the chosen mark style; consumed by the EPUB and PDF readers. */
+    val dictionaryMarks: StateFlow<DictionaryMarks> =
+        run {
+            val words =
+                activeUser.userId.flatMapLatest { userId ->
+                    val repository = dictionaryRepository
+                    if (userId == null || repository == null) flowOf(emptyList()) else repository.observeAll(userId)
+                }
+            val style = dictionaryMarkPreferences?.observe() ?: flowOf(DictionaryMarkStyle.OFF)
+            combine(style, words, ::buildDictionaryMarks)
+                .stateIn(viewModelScope, SharingStarted.Eagerly, DictionaryMarks.Empty)
+        }
+
     // ── Cluster A state holder ────────────────────────────────────────
 
     /**
@@ -171,14 +240,17 @@ class ReaderViewModel(
             readerRepository = readerRepository,
             updateReadingProgressUseCase = updateReadingProgressUseCase,
             readingStatsRepository = readingStatsRepository,
+            activeUser = activeUser,
             scope = viewModelScope,
             onChapterChanged = { sleepTimerManager.onChapterChanged() },
             onErrorEvent = { _uiEvent.tryEmit(it) },
             onSelectionCleared = { interactionHolder.onSelectionClearedFromLifecycle() },
+            onNavigateToPdfPage = { page -> viewModelScope.launch { _navigateToPdfPage.emit(page) } },
             onNavigateToLocator = { loc -> viewModelScope.launch { _navigateToLocator.emit(loc) } },
             onBookLoaded = { bookId -> interactionHolder.observeBook(bookId) },
             mainDispatcher = mainDispatcher,
             supabaseProgressSync = supabaseProgressSync,
+            pdfNeedsReadiumPublication = !PdfJsSpike.ACTIVE,
         )
 
     // ── Cluster B state holder ────────────────────────────────────────
@@ -196,9 +268,13 @@ class ReaderViewModel(
         ReaderInteractionStateHolder(
             readerRepository = readerRepository,
             dictionaryRepository = dictionaryRepository,
+            activeUser = activeUser,
             scope = viewModelScope,
             onEvent = { _uiEvent.tryEmit(it) },
+            appContext = application,
             mainDispatcher = mainDispatcher,
+            translationRepository = translationRepository,
+            definitionRepository = definitionRepository,
         )
 
     /**
@@ -281,6 +357,11 @@ class ReaderViewModel(
         )
     }
 
+    fun rateCurrentBook(rating: Int?) {
+        val bookId = sessionUiState.value.selectedBookId ?: return
+        viewModelScope.launch { libraryRepository?.setRating(bookId, activeUser.requireUserId(), rating) }
+    }
+
     // ── Book Loading ──────────────────────────────────────────────────
 
     // Slice 4 (SDD reader-facade-split, T5): the navigateToCfiAfterLoad
@@ -288,6 +369,272 @@ class ReaderViewModel(
     // the VM (`viewModel.lifecycleHolder.navigateToCfiAfterLoad(...)`).
     // [loadBook] below stays: it orchestrates holders + fullscreen + the
     // pending-CFI wait, it is not a pass-through.
+
+    // ── Selection translation ─────────────────────────────────────────
+
+    /**
+     * Translates the current reader selection into the reader's configured
+     * target language and opens the anchored translation panel.
+     *
+     * **Language decision** — the full cascade lives in
+     * [TranslationPolicy.resolveLanguageResolution]; this method's only job is
+     * to read its inputs:
+     *
+     * - **Target** = [TranslationSettings.targetLanguage] when the reader chose
+     *   one, else the DEVICE locale (never the app's UI locale; see [DeviceLocale]).
+     *   There is no per-book target and there must never be one.
+     * - **Source** = this book's choice, else the account choice, else the book's
+     *   `language`, else a detection over the SELECTION, else a detection over the
+     *   PAGE, else an honest refusal.
+     *
+     * When the resolution refuses, the panel opens carrying the reason instead of
+     * reaching the network. The book lookup is best-effort: a missing repository
+     * or book simply skips the book metadata step.
+     */
+    suspend fun loadQuoteBook(): Book? {
+        val bookId = sessionUiState.value.selectedBookId ?: return null
+        val repo = libraryRepository ?: return null
+        return runCatching { repo.getBookById(bookId, activeUser.requireUserId()) }.getOrNull()
+    }
+
+    fun onTranslateSelection() {
+        // The DEVICE locale, never `Locale.getDefault()`: the latter is overridden
+        // by `AppCompatDelegate.setApplicationLocales` when the reader changes the
+        // app's display language, which silently turned "follow the device" into
+        // "follow the app's UI language" and made a Spanish book on an English
+        // phone refuse. See [DeviceLocale].
+        val target = DeviceLocale.languageTag(DeviceLocale.deviceLocales(getApplication()))
+        val selectedText =
+            interactionHolder.state.value.selectedText
+                .orEmpty()
+        // The page context: the chapter head (EPUB only, ~600 chars), already
+        // extracted and reactive in the session owner. Blank for PDFs.
+        val pageText = sessionUiState.value.previewText
+        val settings = translationPreferences?.load() ?: TranslationSettings()
+        val bookId = sessionUiState.value.selectedBookId
+        val repo = libraryRepository
+
+        if (bookId == null || repo == null) {
+            dispatchTranslation(
+                settings = settings,
+                bookLanguage = null,
+                systemLanguage = target,
+                selectedText = selectedText,
+                bookSourceLanguage = null,
+                pageText = pageText,
+            )
+            return
+        }
+        viewModelScope.launch {
+            val bookLanguage =
+                runCatching { repo.getBookById(bookId, activeUser.requireUserId()) }
+                    .getOrNull()
+                    ?.language
+            // The per-book SOURCE choice, read for THIS book only. Never a
+            // per-book target (invariant 1): only the source level exists.
+            val bookSource = translationPreferences?.bookSource(bookId)
+            dispatchTranslation(
+                settings = settings,
+                bookLanguage = bookLanguage,
+                systemLanguage = target,
+                selectedText = selectedText,
+                bookSourceLanguage = bookSource,
+                pageText = pageText,
+            )
+        }
+    }
+
+    /**
+     * Resolves the pair for the current selection and hands it to the panel.
+     *
+     * The resolution is pure ([TranslationPolicy.resolveLanguageResolution]), so
+     * this is the only place the cascade's inputs are read. [pageText] is passed
+     * as its OWN argument and never joined with [selectedText]: the selection and
+     * the page are detected separately, selection first (invariant 5).
+     */
+    private fun dispatchTranslation(
+        settings: TranslationSettings,
+        bookLanguage: String?,
+        systemLanguage: String,
+        selectedText: String,
+        bookSourceLanguage: String? = null,
+        pageText: String? = null,
+    ) {
+        val resolution =
+            TranslationPolicy.resolveLanguageResolution(
+                settings = settings,
+                bookLanguage = bookLanguage,
+                systemLanguage = systemLanguage,
+                selectedText = selectedText,
+                bookSourceLanguage = bookSourceLanguage,
+                pageText = pageText,
+            )
+        val resolved = resolution.pair
+        if (resolved == null) {
+            // Carry the reason the resolver produced so the panel names the cause
+            // instead of blaming the text. There is no pair to show, so the bar's
+            // pair is empty — but the refusal state still renders the bar, which
+            // is where the reader can fix a collision or an unknown source.
+            interactionHolder.onTranslationUnavailable(
+                reason = resolution.reason ?: NoTranslationReason.UNKNOWN_SOURCE,
+                languages = TranslationLanguageSelection.EMPTY,
+            )
+            return
+        }
+        interactionHolder.onTranslate(
+            sourceLanguage = resolved.source,
+            targetLanguage = resolved.target,
+            languages = TranslationLanguageSelection(pair = resolved, sourceOrigin = resolution.sourceOrigin),
+        )
+    }
+
+    // ── Language bar actions (Group 2) ────────────────────────────────
+
+    /**
+     * The reader picked a SOURCE in the language bar, or cleared it to
+     * "Automatic (detect)".
+     *
+     * A [language] of `null` CLEARS this book's choice — it does not write
+     * "automatic" (see [TranslationPreferences.bookSource]). A non-null value is
+     * stored for THIS BOOK only: the source has a per-book level, the destination
+     * does not (invariant 1).
+     *
+     * The write is scoped to whatever book is selected at call time, not to a
+     * captured id, so a change that lands after the reader opened another book
+     * cannot leak into the first one.
+     *
+     * Either way the translation then RE-RUNS for the same selection: a language
+     * change is not a new selection and does not close the panel (invariant 7).
+     */
+    fun onTranslationSourceChosen(language: String?) {
+        val bookId = sessionUiState.value.selectedBookId
+        if (bookId.isNullOrBlank()) return
+        if (language.isNullOrBlank()) {
+            translationPreferences?.clearBookSource(bookId)
+        } else {
+            translationPreferences?.saveBookSource(bookId, language)
+        }
+        retranslateCurrentSelection()
+    }
+
+    /**
+     * The reader picked a DESTINATION in the language bar.
+     *
+     * The destination is account-wide and never per-book (invariant 1): writing
+     * it here stores the reader's preference for every book, not for the one on
+     * screen. The panel then re-runs the same selection (invariant 7).
+     */
+    fun onTranslationTargetChosen(language: String?) {
+        val store = translationPreferences ?: return
+        store.save(store.load().copy(targetLanguage = language))
+        retranslateCurrentSelection()
+    }
+
+    /**
+     * Re-resolves and re-runs the translation for the selection already live in
+     * the interaction store, without closing the panel.
+     *
+     * Deliberately re-reads every input — the selection, the page, the stored
+     * choices — rather than reusing the pair from the previous run: after a
+     * language change the whole cascade must be re-evaluated, because a cleared
+     * book choice falls through to the account preference and may resolve
+     * differently. This is [onTranslateSelection] with no new selection, which is
+     * exactly what a language change is.
+     */
+    private fun retranslateCurrentSelection() = onTranslateSelection()
+
+    // ── Selection definition (T7/T8, android-define-selection) ─────────
+
+    /**
+     * Looks up the definition of the current reader selection and opens the
+     * anchored definition panel.
+     *
+     * **The two languages** (invariant 1) are resolved separately and passed
+     * separately:
+     *
+     * - **Word language** = the current book's `language`, through
+     *   [WordLanguage.fromOptional]. When the book declares none the cascade
+     *   skips step 1 and assumes `en`; the panel STATES the unknown rather than
+     *   hiding the guess.
+     * - **Reader language** = the reader's definition-language preference through
+     *   `DefinitionPreferences.resolve`, laddering stored value → app UI locale
+     *   → `en`. This is NEVER the book's language: a Spanish reader defining an
+     *   English word wants the definition in Spanish.
+     *
+     * The book lookup is best-effort, matching [onTranslateSelection]: a missing
+     * repository or book resolves the word language as UNKNOWN instead of
+     * failing the tap.
+     */
+    fun onDefineSelection() {
+        val selectedText =
+            interactionHolder.state.value.selectedText
+                .orEmpty()
+        if (selectedText.isBlank()) return
+        val readerLanguage =
+            definitionPreferences?.resolve(DefinitionPreferences.appLocaleLanguage())
+                ?: DefinitionPreferences.DEFAULT_LANGUAGE
+        val bookId = sessionUiState.value.selectedBookId
+        val repo = libraryRepository
+
+        if (bookId == null || repo == null) {
+            interactionHolder.onDefineSelection(readerLanguage, WordLanguage.unknown())
+            return
+        }
+        viewModelScope.launch {
+            val bookLanguage =
+                runCatching { repo.getBookById(bookId, activeUser.requireUserId()) }
+                    .getOrNull()
+                    ?.language
+            interactionHolder.onDefineSelection(
+                readerLanguage = readerLanguage,
+                wordLanguage = WordLanguage.fromOptional(bookLanguage),
+            )
+        }
+    }
+
+    /**
+     * The reader picked a DEFINITION language in the panel's selector.
+     *
+     * The choice is account-wide (the analogue of the translation target) and is
+     * written to [DefinitionPreferences]. The lookup then RE-RUNS for the same
+     * selection without closing the panel — a language change is not a new
+     * selection.
+     */
+    fun onDefinitionLanguageChosen(language: String?) {
+        definitionPreferences?.save(language)
+        val readerLanguage =
+            definitionPreferences?.resolve(DefinitionPreferences.appLocaleLanguage())
+                ?: DefinitionPreferences.DEFAULT_LANGUAGE
+        val bookId = sessionUiState.value.selectedBookId
+        val repo = libraryRepository
+        if (bookId == null || repo == null) {
+            interactionHolder.onDefinitionLanguageChanged(readerLanguage, WordLanguage.unknown())
+            return
+        }
+        viewModelScope.launch {
+            val bookLanguage =
+                runCatching { repo.getBookById(bookId, activeUser.requireUserId()) }
+                    .getOrNull()
+                    ?.language
+            interactionHolder.onDefinitionLanguageChanged(
+                readerLanguage = readerLanguage,
+                wordLanguage = WordLanguage.fromOptional(bookLanguage),
+            )
+        }
+    }
+
+    /** Closes the definition panel, keeping the selection so the menu returns. */
+    fun onDismissDefinitionPanel() = interactionHolder.onDismissDefinitionPanel()
+
+    /**
+     * The reader's current definition language, for the panel's selector. Read
+     * live (the store is consulted on every read), so the selector never shows a
+     * value different from the one the next lookup would use.
+     */
+    val definitionLanguage: String
+        get() =
+            definitionPreferences?.resolve(DefinitionPreferences.appLocaleLanguage())
+                ?: DefinitionPreferences.DEFAULT_LANGUAGE
 
     /**
      * Loads a new book into the reader, replacing any current selection.
@@ -304,12 +651,12 @@ class ReaderViewModel(
      *
      * @param bookId Database id of the book to load.
      * @param filePath Absolute filesystem path to the book file.
-     * @param format `"epub"` or `"pdf"`. Defaults to `"epub"`.
+     * @param format A [BookFormat.id]; an unsupported one opens the reader in an error state.
      */
     fun loadBook(
         bookId: String,
         filePath: String,
-        format: String = "epub",
+        format: String = BookFormat.EPUB.id,
     ) {
         interactionHolder.resetCoordinator()
         fullscreenManager.enterFullscreen()
@@ -335,12 +682,12 @@ class ReaderViewModel(
      *
      * @param bookId Database id of the book to load.
      * @param filePath Navigation-carried absolute path; may be null/blank.
-     * @param format `"epub"` or `"pdf"`. Defaults to `"epub"`.
+     * @param format A [BookFormat.id]; an unsupported one opens the reader in an error state.
      */
     fun loadBookWithFallback(
         bookId: String,
         filePath: String?,
-        format: String = "epub",
+        format: String = BookFormat.EPUB.id,
     ) {
         val navPath = filePath?.takeIf { it.isNotBlank() }
         if (navPath != null) {
@@ -352,10 +699,11 @@ class ReaderViewModel(
             reportBookNotFound()
             return
         }
+        lifecycleHolder.markLoading(bookId, format)
         viewModelScope.launch(mainDispatcher) {
             val resolved =
                 try {
-                    libraryRepository?.getBookById(bookId)?.filePath?.takeIf { it.isNotBlank() }
+                    libraryRepository?.getBookById(bookId, activeUser.requireUserId())?.filePath?.takeIf { it.isNotBlank() }
                 } catch (_: Exception) {
                     null
                 }
@@ -370,7 +718,7 @@ class ReaderViewModel(
     }
 
     private fun reportBookNotFound() {
-        lifecycleHolder.reportLoadError(getApplication<Application>().getString(R.string.book_not_found))
+        lifecycleHolder.reportLoadError(bookNotFoundMessage)
     }
 
     // ── Readium Bridge ──────────────────────────────────────────────
@@ -400,12 +748,17 @@ class ReaderViewModel(
     fun onDismissSearch() = searchStateHolder.onDismissSearch()
 
     /**
-     * Receives search results from the native PDF layer (JSON-encoded) and
-     * surfaces them as [SearchResult]s in [SearchUiState.searchResults].
+     * Receives the pdf.js viewer's search answer and surfaces its rows as
+     * [SearchResult]s in [SearchUiState.searchResults].
      *
-     * @param json JSON payload produced by the PDF reader's search API.
+     * @param json JSON array of hits produced by the viewer, or null on a
+     *             count-only answer (the viewer is still matching)
+     * @param pending True while the viewer is still matching the query
      */
-    fun onPdfSearchResults(json: String) = searchStateHolder.onPdfSearchResults(json)
+    fun onPdfSearchResults(
+        json: String?,
+        pending: Boolean = false,
+    ) = searchStateHolder.onPdfSearchResults(json, pending)
 
     /**
      * Jumps the reader to the location of [result].
@@ -441,7 +794,7 @@ class ReaderViewModel(
      * Navigates to the position of [highlight].
      *
      * Side effects:
-     * 1. For PDF highlights (`cfiRange` starts with `pdfpage:`): jumps to the
+     * 1. For PDF highlights (`cfiRange` decodes to a [ReadingPosition.PdfPage]): jumps to the
      *    stored page via the session owner.
      * 2. For EPUB highlights with a stored Readium locator: emits a
      *    [Locator] on [navigateToLocator] for precise position.
@@ -451,37 +804,37 @@ class ReaderViewModel(
      */
     fun onHighlightSelected(highlight: Highlight) {
         val cfi = highlight.cfiRange
-        if (cfi.startsWith("pdfpage:")) {
-            val page = cfi.removePrefix("pdfpage:").toIntOrNull()
-            if (page != null) lifecycleHolder.goToPdfPage(page)
-        } else {
-            // EPUB path: prefer the persisted Readium Locator (precise CFI/position)
-            // over the legacy chapter-only CFI fallback.
-            val locatorJson = highlight.locatorJson
-            val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
-            if (locator != null) {
-                viewModelScope.launch(mainDispatcher) {
-                    _navigateToLocator.emit(locator)
-                }
-            } else {
-                // Legacy CFI without a stored locator: extract spine index and
-                // map to TOC list position (spine offset fix).
-                val chapterMatch = Regex("/6/(\\d+)").find(cfi)
-                val spineIndex =
-                    chapterMatch
-                        ?.groupValues
-                        ?.getOrNull(1)
-                        ?.toIntOrNull()
-                        ?.minus(1)
-                if (spineIndex != null) {
-                    val chapters = lifecycleHolder.state.value.chapters
-                    val listPos = chapters.indexOfFirst { it.index == spineIndex }.takeIf { it >= 0 }
-                    if (listPos !=
-                        null
-                    ) {
-                        lifecycleHolder.goToChapter(listPos)
-                    } else {
-                        lifecycleHolder.goToChapter(spineIndex.coerceIn(chapters.indices))
+        when (val position = ReadingPosition.decode(cfi)) {
+            is ReadingPosition.PdfPage -> lifecycleHolder.goToPdfPage(position.pageIndex)
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> {
+                // EPUB path: prefer the persisted Readium Locator (precise CFI/position)
+                // over the legacy chapter-only CFI fallback.
+                val locatorJson = highlight.locatorJson
+                val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
+                if (locator != null) {
+                    viewModelScope.launch(mainDispatcher) {
+                        _navigateToLocator.emit(locator)
+                    }
+                } else {
+                    // Legacy CFI without a stored locator: extract spine index and
+                    // map to TOC list position (spine offset fix).
+                    val chapterMatch = Regex("/6/(\\d+)").find(cfi)
+                    val spineIndex =
+                        chapterMatch
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            ?.toIntOrNull()
+                            ?.minus(1)
+                    if (spineIndex != null) {
+                        val chapters = lifecycleHolder.state.value.chapters
+                        val listPos = chapters.indexOfFirst { it.index == spineIndex }.takeIf { it >= 0 }
+                        if (listPos !=
+                            null
+                        ) {
+                            lifecycleHolder.goToChapter(listPos)
+                        } else {
+                            lifecycleHolder.goToChapter(spineIndex.coerceIn(chapters.indices))
+                        }
                     }
                 }
             }
@@ -521,6 +874,36 @@ class ReaderViewModel(
             currentChapterIndex = session.currentChapterIndex,
             readiumLocator = session.readiumLocator,
         )
+    }
+
+    fun deleteBookmark(bookmarkId: String) = interactionHolder.deleteBookmark(bookmarkId)
+
+    /**
+     * Jumps to [bookmark]: PDF page, else its stored Readium locator, else (legacy
+     * bookmarks with only a chapter CFI) the chapter whose spine index matches.
+     */
+    fun onBookmarkSelected(bookmark: Bookmark) {
+        val location = bookmark.cfiLocation
+        BookmarkSpots.pdfPageIndexOf(location)?.let {
+            lifecycleHolder.goToPdfPage(it)
+            return
+        }
+        if (location.startsWith("pdfpage:")) return
+        val locator = bookmark.locatorJson?.let { CfiMigrator.jsonToLocator(it) }
+        if (locator != null) {
+            viewModelScope.launch(mainDispatcher) { _navigateToLocator.emit(locator) }
+            return
+        }
+        val spineIndex =
+            Regex("/6/(\\d+)")
+                .find(location)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+                ?.minus(1) ?: return
+        val chapters = lifecycleHolder.state.value.chapters
+        val listPosition = chapters.indexOfFirst { it.index == spineIndex }.takeIf { it >= 0 }
+        lifecycleHolder.goToChapter(listPosition ?: spineIndex.coerceIn(chapters.indices))
     }
 
     companion object {
@@ -573,7 +956,13 @@ class ReaderViewModelFactory(
     private val defaultBookId: String?,
     private val dictionaryRepository: DictionaryRepository? = null,
     private val libraryRepository: LibraryRepository? = null,
+    private val activeUser: ActiveUserProvider,
     private val supabaseProgressSync: SupabaseProgressSync? = null,
+    private val translationRepository: TranslationRepository? = null,
+    private val translationPreferences: TranslationPreferences? = null,
+    private val definitionRepository: DefinitionRepository? = null,
+    private val definitionPreferences: DefinitionPreferences? = null,
+    private val bookNotFoundMessage: String,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -587,7 +976,14 @@ class ReaderViewModelFactory(
                 defaultBookId = defaultBookId,
                 dictionaryRepository = dictionaryRepository,
                 libraryRepository = libraryRepository,
+                activeUser = activeUser,
                 supabaseProgressSync = supabaseProgressSync,
+                translationRepository = translationRepository,
+                translationPreferences = translationPreferences,
+                definitionRepository = definitionRepository,
+                definitionPreferences = definitionPreferences,
+                bookNotFoundMessage = bookNotFoundMessage,
+                dictionaryMarkPreferences = DictionaryMarkPreferences(application),
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

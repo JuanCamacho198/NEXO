@@ -1,8 +1,11 @@
 package com.nexo.presentation.viewmodel.highlights
 
+import com.nexo.R
+import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.repository.ReaderRepository
-import com.nexo.presentation.UiEvent
+import com.nexo.domain.session.ActiveUserProvider
+import com.nexo.presentation.util.StringResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +14,8 @@ import kotlinx.coroutines.launch
 
 class CrudStateHolder(
     private val readerRepository: ReaderRepository,
+    private val activeUser: ActiveUserProvider,
+    private val stringResolver: StringResolver,
     private val scope: CoroutineScope,
     private val uiEvent: MutableSharedFlow<UiEvent>,
 ) {
@@ -36,9 +41,9 @@ class CrudStateHolder(
         val updated =
             highlight.copy(
                 note = text.ifBlank { null },
-                updatedAtEpochMillis = System.currentTimeMillis(),
+                updatedAtEpochMillis = readerRepository.stampNowMillis(),
             )
-        scope.launch { readerRepository.upsertHighlight(updated) }
+        scope.launch { readerRepository.upsertHighlight(updated, activeUser.requireUserId()) }
         highlightToEdit.update { null }
         editNoteText.update { "" }
     }
@@ -53,14 +58,11 @@ class CrudStateHolder(
 
     fun confirmDeleteHighlight() {
         val highlight = highlightToDelete.value ?: return
-        val updated =
-            highlight.copy(
-                deletedAtEpochMillis = System.currentTimeMillis(),
-                updatedAtEpochMillis = System.currentTimeMillis(),
-            )
+        val stamp = readerRepository.stampNowMillis()
+        val updated = highlight.copy(deletedAtEpochMillis = stamp, updatedAtEpochMillis = stamp)
         scope.launch {
-            readerRepository.upsertHighlight(updated)
-            uiEvent.emit(UiEvent.ShowSnackbar("Highlight deleted"))
+            readerRepository.upsertHighlight(updated, activeUser.requireUserId())
+            uiEvent.emit(UiEvent.ShowSnackbar(stringResolver.get(R.string.highlights_deleted_snackbar)))
         }
         highlightToDelete.update { null }
     }
@@ -82,11 +84,11 @@ class CrudStateHolder(
         val updated =
             highlight.copy(
                 color = newColor,
-                updatedAtEpochMillis = System.currentTimeMillis(),
+                updatedAtEpochMillis = readerRepository.stampNowMillis(),
             )
         scope.launch {
-            readerRepository.upsertHighlight(updated)
-            uiEvent.emit(UiEvent.ShowSnackbar("Color changed"))
+            readerRepository.upsertHighlight(updated, activeUser.requireUserId())
+            uiEvent.emit(UiEvent.ShowSnackbar(stringResolver.get(R.string.highlights_snackbar_color_changed)))
         }
         highlightToChangeColor.update { null }
     }
@@ -110,11 +112,11 @@ class CrudStateHolder(
         val updated =
             highlight.copy(
                 tag = tag.ifBlank { null },
-                updatedAtEpochMillis = System.currentTimeMillis(),
+                updatedAtEpochMillis = readerRepository.stampNowMillis(),
             )
         scope.launch {
-            readerRepository.upsertHighlight(updated)
-            uiEvent.emit(UiEvent.ShowSnackbar("Tag saved"))
+            readerRepository.upsertHighlight(updated, activeUser.requireUserId())
+            uiEvent.emit(UiEvent.ShowSnackbar(stringResolver.get(R.string.highlights_snackbar_tag_saved)))
         }
         highlightToEditTag.update { null }
         editTagText.update { "" }

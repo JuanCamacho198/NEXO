@@ -1,6 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
+import { createPdfDocument } from '$lib/features/reader/viewer-pdf/pdfStreaming';
 import type { ReaderBook } from '$lib/shared/types';
+import { recordServerDate, resetClockOffsetForTest } from '$lib/shared/stores/clockOffset.svelte';
 
 // ─── Hoisted mock factories ───
 
@@ -20,6 +22,9 @@ const mockSaveReadingSession = vi.hoisted(() =>
 );
 const mockUpdateBookProgress = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const mockSetReadingStatus = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockBookSetStatus = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockUserStates = vi.hoisted(() => ({}) as Record<string, { readingStatus: string | null }>);
+const mockFetchProgressForBook = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 const mockFetchBookState = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ progress: null, bookmarks: [], highlights: [] }),
 );
@@ -53,15 +58,25 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   upsertProgress: mockUpsertProgress,
 }));
 
+vi.mock('$lib/shared/services/BookUserStateService.svelte', () => ({
+  bookUserState: {
+    states: mockUserStates,
+    loadState: vi.fn().mockResolvedValue(null),
+    setStatus: mockBookSetStatus,
+  },
+}));
+
 vi.mock('$lib/shared/stores/AuthState.svelte', () => ({ authState: mockAuthState }));
 vi.mock('$lib/shared/sync/SupabaseProgressSync', () => ({
   SupabaseProgressSync: class {
     fetchBookState = mockFetchBookState;
+    fetchProgressForBook = mockFetchProgressForBook;
     subscribeToProgress = vi.fn();
     subscribeToBookmarks = vi.fn();
     subscribeToHighlights = vi.fn();
     fetchReadingSessions = mockFetchReadingSessions;
     subscribeToReadingSessions = mockSubscribeToReadingSessions;
+    onChannelRecovered = vi.fn();
   },
 }));
 
@@ -102,10 +117,12 @@ function resetReaderState(): void {
   readerState.activeReadingBookId = null;
   readerState.cfiLocation = '';
   readerState.percentage = 0;
-  readerState.preloadedBytes = null;
   readerState.readerError = null;
   readerState.onStatsRefreshNeeded = null;
   readerState.onPageChangeCallback = null;
+  readerState.onPdfPageRestored = null;
+  mockGetProgress.mockResolvedValue(null);
+  mockFetchProgressForBook.mockResolvedValue(null);
   readerState.unsubscribeFromAllRemoteChanges();
   mockAuthState.userId = null;
   mockFetchBookState.mockResolvedValue({ progress: null, bookmarks: [], highlights: [] });
@@ -128,7 +145,6 @@ describe('ReaderDomainState', () => {
     expect(readerState.activeReadingBookId).toBeNull();
     expect(readerState.cfiLocation).toBe('');
     expect(readerState.percentage).toBe(0);
-    expect(readerState.preloadedBytes).toBeNull();
     expect(readerState.readerError).toBeNull();
     expect(readerState.onStatsRefreshNeeded).toBeNull();
     expect(readerState.onPageChangeCallback).toBeNull();
@@ -206,36 +222,10 @@ describe('ReaderDomainState', () => {
     expect(readerState.activeReadingBookId).toBe('b1');
   });
 
-  it('startReading clears preloadedBytes for EPUB', async () => {
-    readerState.preloadedBytes = { filePath: '/old.epub', data: new Uint8Array([9, 9, 9]) };
+  it('startReading does not read an EPUB file the reader never uses', async () => {
     const book = makeBook({ id: 'b1', format: 'epub', filePath: '/test.epub' });
     await readerState.startReading(book);
-    expect(readerState.preloadedBytes).not.toBeNull();
-    expect(readerState.preloadedBytes!.filePath).toBe('/test.epub');
-  });
-
-  it('startReading fires readFile for EPUB preload', async () => {
-    const book = makeBook({ id: 'b1', format: 'epub', filePath: '/test.epub' });
-    await readerState.startReading(book);
-    expect(mockGetFileBytes).toHaveBeenCalledWith('/test.epub');
-  });
-
-  it('startReading preloadedBytes populated asynchronously for EPUB', async () => {
-    mockGetFileBytes.mockResolvedValueOnce([10, 20, 30]);
-    const book = makeBook({ id: 'b1', format: 'epub', filePath: '/test.epub' });
-    await readerState.startReading(book);
-    await vi.waitFor(() => {
-      expect(readerState.preloadedBytes).not.toBeNull();
-    });
-    expect(readerState.preloadedBytes!.filePath).toBe('/test.epub');
-    expect(readerState.preloadedBytes!.data).toEqual(new Uint8Array([10, 20, 30]));
-  });
-
-  it('startReading preload failure does not throw for EPUB', async () => {
-    mockGetFileBytes.mockRejectedValueOnce(new Error('EPUB load failed'));
-    const book = makeBook({ id: 'b1', format: 'epub', filePath: '/test.epub' });
-    await expect(readerState.startReading(book)).resolves.toBeUndefined();
-    expect(readerState.preloadedBytes).toBeNull();
+    expect(mockGetFileBytes).not.toHaveBeenCalled();
   });
 
   it('startReading with EPUB calls getProgress', async () => {
@@ -331,57 +321,188 @@ describe('ReaderDomainState', () => {
     expect(readerState.activeReadingBookId).toBe('b1');
   });
 
-  it('startReading fires readFile for PDF preload', async () => {
+  it('startReading warms the PDF document cache instead of reading the file itself', async () => {
     const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
     await readerState.startReading(book);
-    expect(mockGetFileBytes).toHaveBeenCalledWith('/test.pdf');
+    expect(vi.mocked(createPdfDocument)).toHaveBeenCalledWith('/test.pdf');
+    expect(mockGetFileBytes).not.toHaveBeenCalled();
   });
 
-  it('startReading preloadedBytes populated asynchronously for PDF', async () => {
-    mockGetFileBytes.mockResolvedValueOnce([99, 98, 97]);
+  it('startReading does not throw when warming the PDF cache fails', async () => {
+    vi.mocked(createPdfDocument).mockRejectedValueOnce(new Error('PDF load failed'));
     const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
-    await readerState.startReading(book);
-    await vi.waitFor(() => {
-      expect(readerState.preloadedBytes).not.toBeNull();
+    await expect(readerState.startReading(book)).resolves.toBeUndefined();
+  });
+
+  // ─── PDF page: open restores the newest, page turns save Android's row ───
+
+  const pdfBook = (currentPage: number) =>
+    makeBook({
+      id: 'p1',
+      format: 'pdf',
+      filePath: 'C:\\Books\\Atlas.pdf',
+      currentPage,
+      totalPages: 10,
     });
-    expect(readerState.preloadedBytes!.filePath).toBe('/test.pdf');
-    expect(readerState.preloadedBytes!.data).toEqual(new Uint8Array([99, 98, 97]));
+  const row = (cfiLocation: string, updatedAt: string) => ({
+    bookId: 'p1',
+    userId: 'user-1',
+    cfiLocation,
+    percentage: 0,
+    updatedAt,
   });
 
-  it('startReading preload failure does not throw for PDF', async () => {
-    mockGetFileBytes.mockRejectedValueOnce(new Error('PDF load failed'));
-    const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
-    await expect(readerState.startReading(book)).resolves.toBeUndefined();
-    expect(readerState.preloadedBytes).toBeNull();
+  it('opening a PDF restores the page saved locally', async () => {
+    mockGetProgress.mockResolvedValue(row('pdfpage:6', '2026-01-01T00:00:00.000Z'));
+    const restored = vi.fn();
+    readerState.onPdfPageRestored = restored;
+    await readerState.startReading(pdfBook(1));
+    await vi.waitFor(() => expect(restored).toHaveBeenCalledWith('p1', 7));
+    expect(mockUpdateBookProgress).toHaveBeenCalledWith('p1', 7);
   });
 
-  it('startReading with PDF does not call getProgress', async () => {
-    const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
+  it('opening a PDF takes a newer page from the phone and stores it locally', async () => {
+    mockAuthState.userId = 'user-1';
+    mockGetProgress.mockResolvedValue(row('pdfpage:2', '2026-01-01T00:00:00.000Z'));
+    mockFetchProgressForBook.mockResolvedValue(row('pdfpage:8', '2026-01-02T00:00:00.000Z'));
+    const restored = vi.fn();
+    readerState.onPdfPageRestored = restored;
+    await readerState.startReading(pdfBook(3));
+    await vi.waitFor(() => expect(restored).toHaveBeenCalledWith('p1', 9));
+    expect(mockUpsertProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ bookId: 'p1', cfiLocation: 'pdfpage:8' }),
+    );
+  });
+
+  it('opening a PDF keeps the local page over an older one from the phone', async () => {
+    mockAuthState.userId = 'user-1';
+    mockGetProgress.mockResolvedValue(row('pdfpage:2', '2026-01-02T00:00:00.000Z'));
+    mockFetchProgressForBook.mockResolvedValue(row('pdfpage:8', '2026-01-01T00:00:00.000Z'));
+    const restored = vi.fn();
+    readerState.onPdfPageRestored = restored;
+    await readerState.startReading(pdfBook(3));
+    await vi.waitFor(() => expect(mockFetchProgressForBook).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(restored).not.toHaveBeenCalled();
+    expect(mockUpsertProgress).not.toHaveBeenCalled();
+  });
+
+  // ─── A PDF read before its page was synced: the book row is the local page ───
+
+  const openWithoutLocalRow = async (book: ReaderBook, remoteCfi: string, remoteAt: string) => {
+    mockAuthState.userId = 'user-1';
+    mockFetchProgressForBook.mockResolvedValue(row(remoteCfi, remoteAt));
+    const restored = vi.fn();
+    readerState.onPdfPageRestored = restored;
     await readerState.startReading(book);
-    expect(mockGetProgress).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mockFetchProgressForBook).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    return restored;
+  };
+
+  it('a book page newer than the phone keeps the reader where they were', async () => {
+    const book = { ...pdfBook(5), updatedAt: '2026-03-01T00:00:00.000Z' };
+    const restored = await openWithoutLocalRow(book, 'pdfpage:1', '2026-02-01T00:00:00.000Z');
+    expect(restored).not.toHaveBeenCalled();
+    expect(mockUpsertProgress).not.toHaveBeenCalled();
   });
 
-  // ─── startReading — reading-status persistence (DF-01) ───
-
-  it('startReading surfaces a recoverable notice when the reading status cannot be saved', async () => {
-    mockSetReadingStatus.mockRejectedValueOnce(new Error('status write failed'));
-    const book = makeBook({ id: 'b1', format: 'pdf', filePath: '/test.pdf' });
-
-    await expect(readerState.startReading(book)).resolves.toBeUndefined();
-
-    // The reader still opens — the failure is recoverable, never blocking.
-    expect(readerState.activeReadingBookId).toBe('b1');
-    expect(readerState.readerError).toBeTruthy();
-    expect(mockPushToast).toHaveBeenCalledWith('error', expect.any(String));
+  it('a phone page newer than the book page wins', async () => {
+    const book = { ...pdfBook(5), updatedAt: '2026-01-01T00:00:00.000Z' };
+    const restored = await openWithoutLocalRow(book, 'pdfpage:8', '2026-02-01T00:00:00.000Z');
+    expect(restored).toHaveBeenCalledWith('p1', 9);
   });
 
-  it('startReading raises no notice when the reading status saves', async () => {
-    mockSetReadingStatus.mockResolvedValueOnce(undefined);
+  it('a book page with no time is kept over the phone', async () => {
+    const book = { ...pdfBook(5), updatedAt: '' };
+    const restored = await openWithoutLocalRow(book, 'pdfpage:8', '2026-02-01T00:00:00.000Z');
+    expect(restored).not.toHaveBeenCalled();
+    expect(mockUpsertProgress).not.toHaveBeenCalled();
+  });
 
+  it('the phone page is used when the desktop has no page at all', async () => {
+    const book = { ...pdfBook(0), updatedAt: '' };
+    const restored = await openWithoutLocalRow(book, 'pdfpage:8', '2026-02-01T00:00:00.000Z');
+    expect(restored).toHaveBeenCalledWith('p1', 9);
+  });
+
+  it('a PDF page turn saves the page in the synced format and queues it', async () => {
+    mockAuthState.userId = 'user-1';
+    await readerState.startReading(pdfBook(1));
+    await readerState.handlePdfPageChange('p1', 1, 10);
+    expect(mockSaveProgress).toHaveBeenCalledWith({
+      bookId: 'p1',
+      cfiLocation: 'pdfpage:0',
+      percentage: 10,
+    });
+    const [type, id, op, json] = mockOutboxAddCoalesced.mock.calls.at(-1)!;
+    expect([type, id, op]).toEqual(['READING_PROGRESS', 'p1', 'UPSERT']);
+    const payload = JSON.parse(json as string);
+    expect(payload).toMatchObject({ cfiLocation: 'pdfpage:0', percentage: 10 });
+    expect(JSON.parse(payload.locatorJson)).toEqual({
+      href: 'Atlas.pdf',
+      type: 'application/pdf',
+      locations: { position: 1, totalProgression: 0 },
+    });
+  });
+
+  it('stamps queued progress and sessions with the server-corrected clock', async () => {
+    mockAuthState.userId = 'user-1';
+    const now = Date.now();
+    recordServerDate(new Date(now - 3_600_000).toUTCString(), now, now);
+    try {
+      await readerState.startReading(pdfBook(1));
+      await readerState.handlePdfPageChange('p1', 1, 10);
+      const progress = JSON.parse(mockOutboxAddCoalesced.mock.calls.at(-1)![3] as string);
+      expect(Math.abs(Date.parse(progress.updatedAt) - (now - 3_600_000))).toBeLessThan(5000);
+
+      await readerState.handlePdfSessionProgress('p1', {
+        startedAt: new Date(now - 120000).toISOString(),
+        endedAt: new Date(now).toISOString(),
+        durationSeconds: 120,
+        startPercentage: 10,
+        endPercentage: 15,
+      });
+      const session = JSON.parse(mockOutboxAdd.mock.calls.at(-1)![3] as string);
+      expect(Math.abs(session.updatedAtEpochMillis - (now - 3_600_000))).toBeLessThan(5000);
+    } finally {
+      resetClockOffsetForTest();
+    }
+  });
+
+  it('the last PDF page saves as 100%', async () => {
+    await readerState.startReading(pdfBook(1));
+    await readerState.handlePdfPageChange('p1', 10, 10);
+    expect(mockSaveProgress).toHaveBeenCalledWith({
+      bookId: 'p1',
+      cfiLocation: 'pdfpage:9',
+      percentage: 100,
+    });
+  });
+
+  // ─── automatic status: the reader never writes a manual status ───
+
+  it('opening a book and reaching 100% write no manual status', async () => {
     await readerState.startReading(makeBook({ id: 'b1' }));
+    await readerState.handleEpubLocationChange('b1', 'epubcfi(/6/4)', 10);
+    await readerState.handleEpubLocationChange('b1', 'epubcfi(/6/8)', 100);
+    expect(mockSetReadingStatus).not.toHaveBeenCalled();
+    expect(mockBookSetStatus).not.toHaveBeenCalled();
+  });
 
-    expect(mockPushToast).not.toHaveBeenCalled();
-    expect(readerState.readerError).toBeNull();
+  it('a manual "to read" is cleared when progress grows', async () => {
+    mockUserStates['b3'] = { readingStatus: 'to_read' };
+    await readerState.handleEpubLocationChange('b3', 'epubcfi(/6/4)', 5);
+    expect(mockBookSetStatus).not.toHaveBeenCalled();
+    await readerState.handleEpubLocationChange('b3', 'epubcfi(/6/6)', 8);
+    await vi.waitFor(() => expect(mockBookSetStatus).toHaveBeenCalledWith('b3', null));
+  });
+
+  it('a manual "completed" stays when the book is reread', async () => {
+    mockUserStates['b2'] = { readingStatus: 'completed' };
+    await readerState.handleEpubLocationChange('b2', 'epubcfi(/6/4)', 5);
+    await readerState.handleEpubLocationChange('b2', 'epubcfi(/6/6)', 20);
+    expect(mockBookSetStatus).not.toHaveBeenCalled();
   });
 
   // ─── handleEpubLocationChange ───
@@ -395,7 +516,16 @@ describe('ReaderDomainState', () => {
       bookId: 'b1',
       cfiLocation: 'epubcfi(/6/4)',
       percentage: 45,
+      chapterIndex: null,
     });
+  });
+
+  it('handleEpubLocationChange saves the spine chapter with progress', async () => {
+    await readerState.handleEpubLocationChange('b1', 'epubcfi(/6/12!/4/2/1:0)', 45);
+
+    expect(mockSaveProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ bookId: 'b1', chapterIndex: 12 }),
+    );
   });
 
   it('handleEpubLocationChange clamps percentage', async () => {
@@ -556,6 +686,8 @@ describe('ReaderDomainState', () => {
   });
 
   it('enqueues the exact READING_SESSION payload via plain add(), never addCoalesced (SCEN-push-1)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1786615200000);
     mockAuthState.userId = 'user-1';
     const startedAt = new Date(Date.now() - 120000).toISOString();
     const endedAt = new Date().toISOString();
@@ -593,6 +725,7 @@ describe('ReaderDomainState', () => {
       startPercentage: 10,
       endPercentage: 30,
     });
+    vi.useRealTimers();
   });
 
   it('local row survives enqueue failure — save precedes enqueue, throw swallowed (SCEN-push-5)', async () => {
@@ -625,7 +758,6 @@ describe('ReaderDomainState', () => {
     readerState.activeReadingBookId = 'b1';
     readerState.cfiLocation = 'epubcfi(/6/2)';
     readerState.percentage = 42;
-    readerState.preloadedBytes = { filePath: '/t.epub', data: new Uint8Array([1, 2, 3]) };
     readerState.readerError = 'Some error';
 
     readerState.resetReader();
@@ -633,7 +765,6 @@ describe('ReaderDomainState', () => {
     expect(readerState.activeReadingBookId).toBeNull();
     expect(readerState.cfiLocation).toBe('');
     expect(readerState.percentage).toBe(0);
-    expect(readerState.preloadedBytes).toBeNull();
     expect(readerState.readerError).toBeNull();
   });
 

@@ -1,7 +1,9 @@
+pub mod book_format;
 pub mod domain;
 pub mod dto;
 pub mod mapper;
 
+pub use book_format::BookFormat;
 pub use dto::SyncOutboxRowDto;
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +24,12 @@ pub struct HighlightDto {
     pub rect_bottom: f64,
     pub cfi: Option<String>,
     pub note: Option<String>,
+    /// PDF only. The authoritative geometry of the highlight:
+    /// `{"v":1,"rects":[{"left","top","width","height"},…]}` — page-relative
+    /// CSS px at scale 1, 2 decimals. `None` for EPUB highlights and for
+    /// legacy PDF rows created before the column existed; the renderer paints
+    /// nothing for those, which is what it always did.
+    pub rect_json: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -44,6 +52,11 @@ pub struct SaveHighlightInput {
     pub rect_bottom: f64,
     pub cfi: Option<String>,
     pub note: Option<String>,
+    /// PDF only. Serialized rect list (`{"v":1,"rects":[…]}`) built by the
+    /// frontend from the scale-1 selection rects. `None` for EPUB highlights —
+    /// nothing describing "no geometry" is ever written.
+    #[serde(default)]
+    pub rect_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -254,11 +267,18 @@ pub struct BookmarkDto {
     pub position: f64,
     pub title: Option<String>,
     pub created_at: String,
+    pub cfi_location: Option<String>,
+    pub locator_json: Option<String>,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveBookmarkInput {
+    /// The id the caller already queued for sync, or the remote row's id when a
+    /// pulled bookmark is applied. Absent: a new id is generated.
+    #[serde(default)]
+    pub id: Option<String>,
     pub book_id: String,
     pub page: i32,
     pub position: f64,
@@ -339,6 +359,8 @@ pub struct SaveProgressInput {
     pub book_id: String,
     pub cfi_location: String,
     pub percentage: f64,
+    #[serde(default)]
+    pub chapter_index: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -411,11 +433,23 @@ pub struct LibraryBookDto {
     pub publication_date: Option<String>,
     pub cover_user_deleted: Option<bool>,
     pub reading_status: Option<String>,
+    pub description: Option<String>,
+    pub publisher: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub chapter_count: Option<i64>,
+    pub current_chapter: Option<i64>,
     /// Absolute path to the book file. Empty on sync stubs — placeholder rows
     /// created by the highlights FK guard for books that were never downloaded
     /// here. Consumers treat an empty path as "not a real book".
     #[serde(default)]
     pub file_path: String,
+    /// When the reading position last moved (`reading_progress.updated_at`),
+    /// i.e. when the book was last read. `updated_at` is the book ROW's time —
+    /// an import or a metadata edit — and read as "last read" it said "a month
+    /// ago" for a book read today.
+    #[serde(default)]
+    pub progress_updated_at: Option<String>,
     /// Provenance of an addon-delivered book; all three are null for a book
     /// imported from disk, because that history is not knowable.
     #[serde(default)]
@@ -465,6 +499,16 @@ pub struct ReadingSessionInput {
     pub zone_offset_minutes: Option<i32>,
 }
 
+/// One local reading session reduced to what the account streak needs: its id,
+/// reading day (`YYYY-MM-DD`) and whole minutes, as the session was pushed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDayDto {
+    pub id: String,
+    pub day: String,
+    pub minutes: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadingSessionSavedDto {
@@ -499,6 +543,11 @@ pub struct RemoteHighlightRow {
     pub note: Option<String>,
     pub color: String,
     pub page: Option<i64>,
+    /// The `rect_json` column as TEXT (`{"v":1,"rects":[…]}`), already mapped
+    /// from the remote jsonb value by the frontend. `None` for EPUB rows and
+    /// for legacy PDF rows, whose geometry cannot be reconstructed.
+    #[serde(default)]
+    pub rect_json: Option<String>,
     pub updated_at_epoch_millis: i64,
     pub deleted_at_epoch_millis: Option<i64>,
 }
@@ -598,6 +647,31 @@ impl CommandErrorDto {
     pub fn not_found(message: impl Into<String>) -> Self {
         Self { code: "NOT_FOUND".to_string(), message: message.into(), recoverable: true }
     }
+
+    /// A failure that belongs to a module's own error taxonomy rather than to
+    /// this app-wide one (`TRANSLATE_*`, `BOOK_DOWNLOAD_*`, `ADDON_FETCH_*`).
+    ///
+    /// Those codes existed before this DTO and a frontend consumer branches on
+    /// them — `translationFailureOutcome` decides "nothing to translate" versus
+    /// "service unavailable" from the code alone. Only the carrier changes here:
+    /// the code the module already produced is kept verbatim, and `recoverable`
+    /// is false for the same reason `internal` is — the reader cannot fix an
+    /// upstream service condition by retrying the same call.
+    pub fn coded(code: &str, message: impl Into<String>) -> Self {
+        Self { code: code.to_string(), message: message.into(), recoverable: false }
+    }
+
+    /// The exact text the frontend receives.
+    ///
+    /// `parseCommandError` (`src/lib/shared/api/tauriClient.ts`) JSON-parses the
+    /// rejected promise value, so this is the one place that decides the wire
+    /// shape for every caller: `CommandError`, `map_command_error`.
+    pub fn into_wire_format(self) -> String {
+        serde_json::to_string(&self).unwrap_or_else(|_| {
+            "{\"code\":\"INTERNAL_ERROR\",\"message\":\"Command failed\",\"recoverable\":false}"
+                .to_string()
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -612,6 +686,165 @@ pub struct HideBookInput {
     pub book_id: String,
 }
 
+/// Per-account selection-menu language preferences (T3, D6).
+///
+/// The sides are optional and mirror the Android model consumed by the
+/// frontend `translationLanguageResolution.ts`: `None` means "infer" — source
+/// from the book, target from the app locale. The pair lives in its own table
+/// rather than two `app_settings` keys so it cannot desynchronise, and because
+/// `validate_setting` rejects the nested object that would be needed to keep it
+/// atomic there.
+///
+/// `definition_language` (D6) rides the SAME row rather than a second table:
+/// it is per-account, singular, and read on the same event as the pair — the
+/// selection menu. A second table would be a second place for the
+/// account-scoping rule to be forgotten.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslationPreferencesDto {
+    /// ISO 639-1 code, or `None` to infer the source from the book.
+    #[serde(default)]
+    pub source_language: Option<String>,
+    /// ISO 639-1 code, or `None` to use the app locale.
+    #[serde(default)]
+    pub target_language: Option<String>,
+    /// ISO 639-1 code the "Definir" result is written in, or `None` to use the
+    /// app locale. This is the `readerLang` the frontend sends to
+    /// `defineSelection`; before D6 that value was always the app locale.
+    #[serde(default)]
+    pub definition_language: Option<String>,
+    /// RFC 3339 write timestamp; empty when no preference has ever been saved.
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// The per-book source preference (T12/T13).
+///
+/// A second level beside [`TranslationPreferencesDto`], and the BOOK wins: the
+/// source for the book being read is consulted before the account's general
+/// preference. Only the SOURCE is per book — the target is a property of the
+/// reader ("which language I want translations in"), is the same answer in every
+/// book, and stays on the account.
+///
+/// `source_language` is `None` when the reader has made NO choice for this book,
+/// which is what makes the cascade fall through to the general preference. It is
+/// NOT the value "automatic": "automatic" would be a decision FOR THIS BOOK that
+/// stops the cascade at the book level. See migration
+/// `0027_book_translation_source.sql` for the full reasoning.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookTranslationSourceDto {
+    /// ISO 639-1 code, or `None` for "no choice for this book".
+    #[serde(default)]
+    pub source_language: Option<String>,
+    /// RFC 3339 write timestamp; empty when no row exists for this book.
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// One cached translation, which is also the per-account translation history
+/// (T4). There is deliberately no second history table: a duplicate would mean
+/// two writers for one fact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslationCacheEntryDto {
+    /// SHA-256 of the canonical `owner|source|target|text` key, lowercase hex.
+    pub cache_key: String,
+    pub source_language: String,
+    pub target_language: String,
+    pub original_text: String,
+    pub translated_text: String,
+    /// RFC 3339.
+    pub created_at: String,
+}
+
+/// One definition line, in the shape the reader renders it (D4).
+///
+/// This mirrors `commands::define::DefinitionItem` and is the STORED shape: the
+/// cache serialises a `Vec` of these to JSON in `definition_cache.definitions`.
+/// It is a separate type from the command's DTO because the repository must not
+/// depend on a command module — the command maps between the two, which is the
+/// same boundary `translate.rs` keeps with MyMemory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefinitionItemDto {
+    pub text: String,
+    #[serde(default)]
+    pub part_of_speech: Option<String>,
+}
+
+/// Where a cached definition came from, persisted with it (D4).
+///
+/// The value is stored as the SAME lowercase string the frontend receives
+/// (`native` / `translated`), so the wire format and the storage format cannot
+/// drift apart. It is kept as a small enum rather than a bare `String` because
+/// the distinction is meaningful to the reader — a machine-translated gloss is
+/// flagged in the UI — and an unknown value from a hand-edited row must not be
+/// silently presented as native. `from_stored` maps anything unrecognised to
+/// `Unknown`, which the UI can only render as "we do not know".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryDefinitionSource {
+    Native,
+    Translated,
+    /// A stored value this build does not recognise. Never written; it exists so
+    /// an unreadable row degrades to "unknown" instead of claiming `native`.
+    #[serde(other)]
+    Unknown,
+}
+
+impl LibraryDefinitionSource {
+    /// The exact string stored in `definition_cache.source`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Translated => "translated",
+            Self::Unknown => "",
+        }
+    }
+
+    /// Parse a stored value. An empty or unrecognised string is `Unknown`, never
+    /// a guess.
+    pub fn from_stored(value: &str) -> Self {
+        match value {
+            "native" => Self::Native,
+            "translated" => Self::Translated,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// A resolved definition result as the repository persists and returns it (D4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryDefinitionResult {
+    pub word: String,
+    pub definitions: Vec<DefinitionItemDto>,
+    /// `None` is the honest "every source missed" — the empty result. It is a
+    /// legitimate value to BUILD but one the cache refuses to store.
+    #[serde(default)]
+    pub source: Option<LibraryDefinitionSource>,
+    /// CC BY-SA attribution. Stored rather than re-derived, because the license
+    /// requires it to accompany the text.
+    #[serde(default)]
+    pub attribution: String,
+}
+
+/// One cached definition, which is also the per-account definition history (D4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefinitionCacheEntryDto {
+    /// SHA-256 of the canonical `owner|reader|wordLanguage|word` key, hex.
+    pub cache_key: String,
+    pub word: String,
+    pub word_language: String,
+    pub reader_language: String,
+    /// The stored `source` string, verbatim.
+    pub source: String,
+    /// RFC 3339.
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionDto {
@@ -620,6 +853,8 @@ pub struct CollectionDto {
     pub color: Option<String>,
     pub is_system: bool,
     pub created_at: String,
+    pub remote_id: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -634,6 +869,8 @@ pub struct CreateCollectionInput {
 pub struct BookCollectionInput {
     pub book_id: String,
     pub collection_id: i64,
+    #[serde(default)]
+    pub updated_at: Option<String>,
 }
 
 #[cfg(test)]
@@ -655,6 +892,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         assert_eq!(input.resolve_page_number().unwrap(), 42);
     }
@@ -674,6 +912,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         assert_eq!(input.resolve_page_number().unwrap(), 99);
     }
@@ -693,6 +932,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         assert_eq!(input.resolve_page_number().unwrap(), 7);
     }
@@ -712,6 +952,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         let err = input.resolve_page_number().unwrap_err();
         match err {
@@ -738,6 +979,7 @@ mod tests {
             rect_bottom: 10.0,
             cfi: None,
             note: None,
+            rect_json: None,
         };
         let err = input.resolve_page_number().unwrap_err();
         match err {

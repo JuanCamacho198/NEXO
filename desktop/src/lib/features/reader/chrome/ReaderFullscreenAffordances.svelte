@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { fade, fly } from 'svelte/transition';
+  import ChevronLeft from 'lucide-svelte/icons/chevron-left';
+  import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import type { MessageKey } from '$lib/shared/i18n';
 
   type Props = {
@@ -8,11 +11,9 @@
     prevDisabled: boolean;
     nextDisabled: boolean;
     chromeVisible: boolean;
-    selectedText: string;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onPrev: () => void;
     onNext: () => void;
-    onShare: () => void;
     onMouseMove: (event: MouseEvent) => void;
   };
 
@@ -23,13 +24,40 @@
     prevDisabled,
     nextDisabled,
     chromeVisible,
-    selectedText,
     t,
     onPrev,
     onNext,
-    onShare,
     onMouseMove,
   }: Props = $props();
+
+  const EXIT_HINT_MS = 1800;
+
+  // How to get out, said once on the way in (as browsers and video players
+  // do), then out of the way of the page.
+  let exitHintVisible = $state(false);
+  $effect(() => {
+    if (!isFullscreen) {
+      exitHintVisible = false;
+      return;
+    }
+    exitHintVisible = true;
+    const timer = setTimeout(() => (exitHintVisible = false), EXIT_HINT_MS);
+    return () => clearTimeout(timer);
+  });
+
+  // The chevrons belong to the chrome: they come with the bars or with a
+  // pointer near an edge, and otherwise leave the page alone. A hidden one
+  // does not take clicks, so the margin click pages the book underneath.
+  const edgesShown = $derived(edgeNavVisible || chromeVisible);
+
+  function edgeClass(disabled: boolean): string {
+    if (!edgesShown)
+      return 'pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100';
+    return disabled ? 'cursor-not-allowed opacity-30' : 'cursor-pointer opacity-100';
+  }
+
+  const EDGE_BUTTON =
+    'fixed top-1/2 z-40 flex size-12 -translate-y-1/2 items-center justify-center rounded-full border border-(--color-highlight-menu-border) bg-(--color-highlight-menu-bg)/85 text-(--color-text-inverse) shadow-[0_12px_28px_-14px_rgba(0,0,0,0.6)] backdrop-blur transition-opacity duration-200 hover:bg-(--color-highlight-menu-bg) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)';
 </script>
 
 {#if isFullscreen && hasBook}
@@ -59,66 +87,37 @@
     accessible names, which is why "exactly one prev button" is not a contract. -->
   <button
     type="button"
-    class="fixed left-4 top-1/2 -translate-y-1/2 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-(--color-bg-deep)/40 text-(--color-text-inverse) backdrop-blur hover:bg-(--color-bg-deep)/60 transition-opacity duration-200 cursor-pointer {edgeNavVisible
-      ? 'opacity-100'
-      : 'opacity-40'} {prevDisabled ? 'opacity-30 cursor-not-allowed' : ''}"
+    class="{EDGE_BUTTON} left-4 {edgeClass(prevDisabled)}"
     aria-label={t('reader.prev_page')}
     onclick={onPrev}
     disabled={prevDisabled}
     aria-disabled={prevDisabled}
-    ><svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"><path d="M15 18l-6-6 6-6" /></svg
-    ></button
   >
+    <ChevronLeft size={22} strokeWidth={2} aria-hidden="true" />
+  </button>
   <button
     type="button"
-    class="fixed right-4 top-1/2 -translate-y-1/2 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-(--color-bg-deep)/40 text-(--color-text-inverse) backdrop-blur hover:bg-(--color-bg-deep)/60 transition-opacity duration-200 cursor-pointer {edgeNavVisible
-      ? 'opacity-100'
-      : 'opacity-40'} {nextDisabled ? 'opacity-30 cursor-not-allowed' : ''}"
+    class="{EDGE_BUTTON} right-4 {edgeClass(nextDisabled)}"
     aria-label={t('reader.next_page')}
     onclick={onNext}
     disabled={nextDisabled}
     aria-disabled={nextDisabled}
-    ><svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"><path d="M9 18l6-6-6-6" /></svg
-    ></button
   >
-  {#if selectedText}
-    <button
-      type="button"
-      class="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full bg-(--color-accent-blue) px-4 py-2 text-sm font-medium text-(--color-accent-on) shadow-lg hover:opacity-90 cursor-pointer"
-      onclick={onShare}
-      ><svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        ><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle
-          cx="18"
-          cy="19"
-          r="3"
-        /><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" /></svg
-      >{t('reader.share')}</button
+    <ChevronRight size={22} strokeWidth={2} aria-hidden="true" />
+  </button>
+  {#if exitHintVisible}
+    <div
+      class="pointer-events-none fixed top-20 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-(--color-highlight-menu-border) bg-(--color-highlight-menu-bg) py-2 pr-4 pl-2 text-sm text-(--color-text-inverse) shadow-[0_18px_40px_-16px_rgba(0,0,0,0.6)]"
+      aria-live="polite"
+      data-testid="fullscreen-exit-hint"
+      in:fly={{ y: -8, duration: 180 }}
+      out:fade={{ duration: 200 }}
     >
-  {/if}
-  {#if chromeVisible}
-    <p
-      class="pointer-events-none fixed bottom-6 left-1/2 -translate-x-1/2 z-40 whitespace-nowrap text-xs text-(--color-text-inverse)/70"
-      aria-hidden="true"
-    >
-      {t('reader.fullscreenKeysHint')}
-    </p>
+      <kbd
+        class="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 font-sans text-xs font-semibold"
+        >Esc</kbd
+      >
+      <span>{t('pdf.fullscreenExit')}</span>
+    </div>
   {/if}
 {/if}

@@ -59,8 +59,18 @@ describe('metric vocabulary', () => {
   });
 
   it('exposes the tag contract keys and enumerated domains', () => {
-    expect(METRIC_TAG_KEYS).toEqual(['source', 'event', 'feature', 'format', 'platform', 'engine']);
+    expect(METRIC_TAG_KEYS).toEqual([
+      'source',
+      'event',
+      'feature',
+      'format',
+      'platform',
+      'engine',
+      'tour',
+      'step',
+    ]);
     expect(TAG_DOMAINS.platform).toEqual(['desktop', 'android']);
+    expect(TAG_DOMAINS.tour).toEqual(['library_v1', 'reader_v1', 'tip_first_highlight_v1']);
     expect(TAG_DOMAINS.format).toEqual(['epub', 'pdf']);
   });
 });

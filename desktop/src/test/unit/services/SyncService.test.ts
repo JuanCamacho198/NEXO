@@ -8,6 +8,11 @@ import {
   clearCatalogSyncStatus,
 } from '$lib/shared/stores/catalogSyncStatus.svelte';
 import { toastQueue } from '$lib/shared/stores/ToastQueue.svelte';
+import {
+  clearNotifications,
+  notificationCenter,
+} from '$lib/shared/stores/notificationCenter.svelte';
+import { OutboxDeferError } from '$lib/shared/outbox/OutboxDeferError';
 
 // ---- Mock control variables (set before each test) ----
 let mockIsSignedIn = vi.fn<() => boolean>();
@@ -17,9 +22,6 @@ let mockGDriveDownload = vi.fn();
 let mockGDriveList = vi.fn();
 let mockGDriveReadMarker = vi.fn();
 let mockGDriveUploadToFolderPath = vi.fn();
-let mockPushState = vi.fn();
-let mockPullState = vi.fn();
-let mockListStateFiles = vi.fn();
 let mockListBooks = vi.fn();
 let mockListLibraryBooks = vi.fn();
 let mockGetProgress = vi.fn();
@@ -40,6 +42,11 @@ let mockCatalogUpsertBook = vi.fn();
 let mockCatalogTombstone = vi.fn();
 let mockCatalogFetchCatalog = vi.fn();
 let mockUpsertReadingSession = vi.fn();
+let mockListTagsForHighlight = vi.fn();
+let mockImportFromDrive = vi.fn();
+let mockImportBookmarksFromDrive = vi.fn();
+let mockImportHighlightsFromDrive = vi.fn();
+let mockUpsertHighlight = vi.fn();
 let mockDictUpsert = vi.fn();
 let mockDictDelete = vi.fn();
 const capturedOutboxHandler = vi.hoisted(() => ({
@@ -97,14 +104,6 @@ vi.mock('$lib/shared/services/storage/GDriveProvider', () => {
   };
 });
 
-vi.mock('$lib/shared/services/GoogleDriveStateSync', () => ({
-  GoogleDriveStateSync: {
-    pushState: (...args: unknown[]) => mockPushState(...args),
-    pullState: (...args: unknown[]) => mockPullState(...args),
-    listStateFiles: () => mockListStateFiles(),
-  },
-}));
-
 vi.mock('$lib/shared/api/tauriClient', () => ({
   listBooks: () => mockListBooks(),
   getProgress: (bookId: string) => mockGetProgress(bookId),
@@ -120,6 +119,7 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
   saveBookFile: (id: string, data: number[]) => mockSaveBookFile(id, data),
   getFileBytes: (path: string) => mockGetFileBytes(path),
   listLibraryBooks: () => mockListLibraryBooks(),
+  listTagsForHighlight: (id: string) => mockListTagsForHighlight(id),
   // NOTIF-02: the notificationCenter persists through these. No-op here; this
   // suite only asserts sync behaviour, not tray history.
   listNotifications: async () => [],
@@ -153,6 +153,10 @@ vi.mock('$lib/shared/sync/SupabaseProgressSync', () => ({
     return {
       upsertProgress: mockUpsertProgress,
       upsertReadingSession: mockUpsertReadingSession,
+      upsertHighlight: mockUpsertHighlight,
+      importFromDrive: mockImportFromDrive,
+      importBookmarksFromDrive: mockImportBookmarksFromDrive,
+      importHighlightsFromDrive: mockImportHighlightsFromDrive,
     };
   }),
 }));
@@ -167,6 +171,7 @@ vi.mock('$lib/shared/sync/SupabaseDictionarySync', () => ({
 }));
 
 vi.mock('$lib/shared/outbox/SyncOutboxService', () => ({
+  defaultSyncOutboxSessionGate: async () => true,
   SyncOutboxService: vi.fn(function (this: {
     setHandler: (h: (typeof capturedOutboxHandler)['value']) => void;
     start: () => void;
@@ -188,6 +193,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   // Defaults
   mockIsSignedIn.mockReturnValue(false);
   mockHasLiveSession.mockReturnValue(true);
@@ -202,9 +208,6 @@ beforeEach(() => {
   mockGDriveUpload.mockResolvedValue('file-id');
   mockGDriveReadMarker.mockResolvedValue(null);
   mockGDriveUploadToFolderPath.mockResolvedValue('manifest-id');
-  mockPushState.mockResolvedValue(undefined);
-  mockPullState.mockResolvedValue({ progress: null, highlights: [], bookmarks: [] });
-  mockListStateFiles.mockResolvedValue([]);
   mockFileExists.mockResolvedValue(true);
   mockUpsertProgress.mockResolvedValue(undefined);
   mockUpsertBook.mockResolvedValue(undefined);
@@ -222,6 +225,11 @@ beforeEach(() => {
   mockCatalogTombstone.mockResolvedValue(undefined);
   mockCatalogFetchCatalog.mockResolvedValue([]);
   mockUpsertReadingSession.mockResolvedValue(undefined);
+  mockUpsertHighlight.mockResolvedValue(undefined);
+  mockListTagsForHighlight.mockResolvedValue([]);
+  mockImportFromDrive.mockResolvedValue(undefined);
+  mockImportBookmarksFromDrive.mockResolvedValue(undefined);
+  mockImportHighlightsFromDrive.mockResolvedValue(undefined);
   mockDictUpsert.mockResolvedValue(undefined);
   mockDictDelete.mockResolvedValue(undefined);
 });
@@ -308,7 +316,29 @@ describe('SyncService — auth gate', () => {
     expect(mockReportAuthError).toHaveBeenCalledWith(authErr);
   });
 
-  it('outbox handler silently skips rows without a live session (SR-1: no throw, no request)', async () => {
+  it('an offline Drive failure raises no sync-failure notification', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+    clearNotifications();
+    mockGDriveList.mockRejectedValue(new Error('Drive token refresh failed: Failed to fetch'));
+
+    await SyncService.syncMetadata();
+
+    const keys = notificationCenter.items.map((n) => n.i18nKey);
+    expect(keys).not.toContain('notifications.kind.syncFailure');
+  });
+
+  it('a non-network sync failure still raises the sync-failure notification', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+    clearNotifications();
+    mockGDriveList.mockRejectedValue(new Error('Drive token refresh failed: 500'));
+
+    await SyncService.syncMetadata();
+
+    const keys = notificationCenter.items.map((n) => n.i18nKey);
+    expect(keys).toContain('notifications.kind.syncFailure');
+  });
+
+  it('outbox handler defers rows without a live session (SR-1: kept queued, no request)', async () => {
     mockHasLiveSession.mockReturnValue(false);
     mockUserId.mockReturnValue('user-1');
     SyncService.setupOutboxProcessor();
@@ -320,10 +350,22 @@ describe('SyncService — auth gate', () => {
         'UPSERT',
         JSON.stringify({ title: 'Imported Book' }),
       ),
-    ).resolves.toBeUndefined();
+    ).rejects.toBeInstanceOf(OutboxDeferError);
 
     expect(mockCatalogUpsertBook).not.toHaveBeenCalled();
     expect(mockGDriveUpload).not.toHaveBeenCalled();
+  });
+
+  it('outbox handler defers rows when no user is signed in', async () => {
+    mockHasLiveSession.mockReturnValue(true);
+    mockUserId.mockReturnValue(null);
+    SyncService.setupOutboxProcessor();
+
+    await expect(
+      capturedOutboxHandler.value!('BOOKMARK', 'bm-1', 'UPSERT', JSON.stringify({ bookId: 'b' })),
+    ).rejects.toBeInstanceOf(OutboxDeferError);
+
+    expect(mockCatalogUpsertBook).not.toHaveBeenCalled();
   });
 });
 
@@ -335,16 +377,6 @@ describe('SyncService — book file sync', () => {
     mockListBooks.mockResolvedValue([localBook]);
     mockGDriveList.mockResolvedValue(['book-1.epub']); // remote has book file
     mockFileExists.mockResolvedValue(false); // NOT locally
-
-    // State sync shouldn't interfere — no remote state
-    // pullState will download 'book-1_state.json' which fails (default reject)
-    // so it returns local state. But mockGDriveDownload is shared.
-    // Since syncState calls GoogleDriveStateSync (mocked), the mockPullState
-    // intercepts and prevents actual download. Only syncBooks calls gdrive.download.
-
-    // Need to make the shared mockGDriveDownload work for syncBooks but not break state sync.
-    // Since state sync uses mock GoogleDriveStateSync (not real gdrive), this is fine.
-    // The mockGoogleDriveStateSync's pullState doesn't call gdrive.download at all!
 
     // Set up download for the book file (syncBooks path)
     const bookBytes = new Uint8Array([1, 2, 3]);
@@ -575,6 +607,9 @@ describe('SyncService — syncBookCatalog reconciles books missing Drive refs (D
 });
 
 describe('SyncService — state sync (PR2 Supabase SoT — Drive hot removed)', () => {
+  const touchesDriveStateFile = (mock: ReturnType<typeof vi.fn>) =>
+    mock.mock.calls.some(([name]) => String(name).endsWith('_state.json'));
+
   it('does not push/pull Drive state when Supabase is SoT (hot)', async () => {
     mockIsSignedIn.mockReturnValue(true);
 
@@ -589,25 +624,13 @@ describe('SyncService — state sync (PR2 Supabase SoT — Drive hot removed)', 
       updatedAt: '2025-06-01T00:00:00Z',
     });
 
-    mockPullState.mockResolvedValue({
-      progress: {
-        id: 'prog-1',
-        book_id: 'book-3',
-        cfi_location: '/6/10',
-        percentage: 75,
-        updated_at: 2000000,
-      },
-      highlights: [],
-      bookmarks: [],
-    });
-
     mockGDriveList.mockResolvedValue([]);
 
     await SyncService.syncMetadata();
 
     // PR2: Supabase is sole hot SoT — Drive hot push/pull must not run; outbox + Realtime own state.
-    expect(mockPushState).not.toHaveBeenCalled();
-    expect(mockPullState).not.toHaveBeenCalled();
+    expect(touchesDriveStateFile(mockGDriveUpload)).toBe(false);
+    expect(touchesDriveStateFile(mockGDriveDownload)).toBe(false);
   });
 
   it('does not sync highlights via Drive state.json when Supabase SoT', async () => {
@@ -640,33 +663,13 @@ describe('SyncService — state sync (PR2 Supabase SoT — Drive hot removed)', 
 
     mockGetProgress.mockResolvedValue(null);
 
-    mockPullState.mockResolvedValue({
-      progress: null,
-      highlights: [
-        {
-          id: 'h2',
-          book_id: 'book-4',
-          cfi_range: '/6/20',
-          text_content: 'Remote quote',
-          note: 'my note',
-          color: '#00ff00',
-          updated_at: 3000000,
-          deleted_at: null,
-          recordId: 'h2',
-          updatedAtEpochMillis: 3000000,
-          deletedAtEpochMillis: null,
-        },
-      ],
-      bookmarks: [],
-    });
-
     mockGDriveList.mockResolvedValue([]);
 
     await SyncService.syncMetadata();
 
     // Drive hot path retired — highlights go via Supabase outbox/Realtime, not state.json
-    expect(mockPushState).not.toHaveBeenCalled();
-    expect(mockPullState).not.toHaveBeenCalled();
+    expect(touchesDriveStateFile(mockGDriveUpload)).toBe(false);
+    expect(touchesDriveStateFile(mockGDriveDownload)).toBe(false);
   });
 });
 
@@ -829,5 +832,135 @@ describe('SyncService — background catalog sync failure status (aggregate, no 
     mockCatalogUpsertBook.mockResolvedValue(undefined);
     await SyncService.syncBookCatalog();
     expect(catalogSyncStatus.report).toBeNull();
+  });
+});
+
+/**
+ * D3B-T3 — highlight geometry must survive both Supabase paths.
+ *
+ * The outbox payload is what the push has to work with, so a payload without
+ * `rectJson` reaches the server as NULL no matter what the row stores; and the
+ * one-time import must forward the stored envelope instead of a zeroed box,
+ * which a restore would paint at the page origin.
+ */
+describe('SyncService — highlight geometry (D3B-T3)', () => {
+  const envelope = {
+    v: 1,
+    rects: [
+      { left: 31.79, top: 31.53, width: 271.37, height: 9 },
+      { left: 25.31, top: 57.77, width: 513.65, height: 9 },
+    ],
+  };
+
+  function highlightDto(overrides: Record<string, unknown>) {
+    return {
+      id: 'hl-1',
+      bookId: 'book-pdf',
+      text: 'sample text',
+      color: '#FACC15',
+      pageNumber: 12,
+      rectLeft: 0,
+      rectRight: 0,
+      rectTop: 0,
+      rectBottom: 0,
+      cfi: null,
+      createdAt: '2025-06-01T00:00:00Z',
+      rectJson: null,
+      ...overrides,
+    };
+  }
+
+  it('outbox HIGHLIGHT push sends the stored envelope as rect_json', async () => {
+    mockUserId.mockReturnValue('user-1');
+    SyncService.setupOutboxProcessor();
+
+    await capturedOutboxHandler.value!(
+      'HIGHLIGHT',
+      'hl-1',
+      'UPSERT',
+      JSON.stringify({
+        userId: 'user-1',
+        bookId: 'book-pdf',
+        cfiRange: 'pdfpage:11',
+        textContent: 'sample text',
+        color: '#FACC15',
+        page: 12,
+        rectJson: JSON.stringify(envelope),
+        updatedAt: '2025-06-01T00:00:00Z',
+      }),
+    );
+
+    expect(mockUpsertHighlight).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'hl-1', page: 12, rectJson: envelope }),
+    );
+  });
+
+  it('outbox HIGHLIGHT push with no geometry sends NULL, not zeros', async () => {
+    mockUserId.mockReturnValue('user-1');
+    SyncService.setupOutboxProcessor();
+
+    await capturedOutboxHandler.value!(
+      'HIGHLIGHT',
+      'hl-epub',
+      'UPSERT',
+      JSON.stringify({
+        userId: 'user-1',
+        bookId: 'book-epub',
+        cfiRange: 'epubcfi(/6/2)',
+        textContent: 'sample text',
+        color: '#FACC15',
+        page: 1,
+        updatedAt: '2025-06-01T00:00:00Z',
+      }),
+    );
+
+    expect(mockUpsertHighlight).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'hl-epub', rectJson: null }),
+    );
+  });
+
+  it('the one-time import forwards stored geometry and never a zeroed box', async () => {
+    // `ensureSupabaseImport` is one-shot per module instance. Re-import a fresh
+    // SyncService so an earlier syncMetadata() in this file cannot consume the
+    // flag and turn this assertion into a no-op.
+    vi.resetModules();
+    const { SyncService: FreshSyncService } = await import('$lib/shared/services/SyncService');
+
+    mockIsSignedIn.mockReturnValue(true);
+    mockHasLiveSession.mockReturnValue(true);
+    mockListBooks.mockResolvedValue([makeLocalBook('book-pdf', 'PDF', '/tmp/book.pdf')]);
+    mockListHighlights.mockResolvedValue([
+      highlightDto({ id: 'hl-with-rects', rectJson: JSON.stringify(envelope) }),
+      highlightDto({ id: 'hl-legacy', pageNumber: 3, rectJson: null }),
+    ]);
+    mockListTagsForHighlight.mockResolvedValue([]);
+
+    await FreshSyncService.syncMetadata();
+
+    const rows = mockImportHighlightsFromDrive.mock.calls[0]?.[0] as Array<{
+      id: string;
+      rectJson: unknown;
+    }>;
+    expect(rows.map((r) => r.id).sort()).toEqual(['hl-legacy', 'hl-with-rects']);
+    expect(rows.find((r) => r.id === 'hl-with-rects')?.rectJson).toEqual(envelope);
+    // Legacy PDF row: no geometry available → NULL. Never `{left:0,right:0,…}`.
+    expect(rows.find((r) => r.id === 'hl-legacy')?.rectJson).toBeNull();
+    expect(JSON.stringify(rows)).not.toContain('"right"');
+  });
+
+  it('the one-time import runs once per account, not on every app launch', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+    mockHasLiveSession.mockReturnValue(true);
+    mockListBooks.mockResolvedValue([makeLocalBook('book-pdf', 'PDF', '/tmp/book.pdf')]);
+    mockListHighlights.mockResolvedValue([highlightDto({ id: 'hl-1', rectJson: null })]);
+    mockListTagsForHighlight.mockResolvedValue([]);
+
+    for (let launch = 0; launch < 3; launch++) {
+      vi.resetModules();
+      const { SyncService: LaunchedSyncService } = await import('$lib/shared/services/SyncService');
+      await LaunchedSyncService.syncMetadata();
+    }
+
+    expect(mockImportHighlightsFromDrive).toHaveBeenCalledTimes(1);
   });
 });

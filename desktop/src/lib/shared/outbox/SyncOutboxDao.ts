@@ -9,6 +9,7 @@
  * Backed by specific Tauri commands (no generic SQL bridge).
  */
 import { invoke } from '$lib/shared/api/invokeWrapper';
+import { emitOutboxChanged } from './outboxEvents';
 
 export interface SyncOutboxRow {
   id: string;
@@ -22,6 +23,12 @@ export interface SyncOutboxRow {
   nextRetryAt: string;
 }
 
+/** A change the outbox gave up on. `userId` is null for a row that had no owner. */
+export interface DiscardedOutboxRow {
+  userId: string | null;
+  entityType: string;
+}
+
 export class SyncOutboxDao {
   /**
    * Insert a new outbox row. Returns the generated UUID.
@@ -33,12 +40,14 @@ export class SyncOutboxDao {
     payloadJson: string,
   ): Promise<string> {
     ensureValidJson(payloadJson);
-    return invoke<string>('addSyncOutboxItem', {
+    const id = await invoke<string>('addSyncOutboxItem', {
       entityType,
       entityId,
       operation,
       payloadJson,
     });
+    emitOutboxChanged();
+    return id;
   }
 
   /**
@@ -56,12 +65,14 @@ export class SyncOutboxDao {
     payloadJson: string,
   ): Promise<string> {
     ensureValidJson(payloadJson);
-    return invoke<string>('addCoalescedSyncOutboxItem', {
+    const id = await invoke<string>('addCoalescedSyncOutboxItem', {
       entityType,
       entityId,
       operation,
       payloadJson,
     });
+    emitOutboxChanged();
+    return id;
   }
 
   /** READING_PROGRESS coalesced by bookId — keep latest per (user, book). */
@@ -101,15 +112,22 @@ export class SyncOutboxDao {
   }
 
   /**
-   * Return all rows that are ready for retry (next_retry_at <= now),
-   * ordered by created_at ASC (FIFO). Excludes items with retry_count >= 50.
+   * Return all rows owned by `userId` that are ready for retry
+   * (next_retry_at <= now), ordered by created_at ASC (FIFO). Excludes items
+   * with retry_count >= 50. Scoping the read to one owner is what keeps
+   * account A's queued writes from being flushed under account B's session.
    */
-  async listReady(): Promise<SyncOutboxRow[]> {
-    const rows = await invoke<SyncOutboxRow[]>('listSyncOutboxReady');
+  async listReady(userId: string): Promise<SyncOutboxRow[]> {
+    const rows = await invoke<SyncOutboxRow[]>('listSyncOutboxReady', { userId });
     return rows.map((r) => ({
       ...r,
       operation: r.operation as 'UPSERT' | 'DELETE',
     }));
+  }
+
+  /** Every unsent row owned by `userId`, including rows waiting out a backoff. */
+  async countPending(userId: string): Promise<number> {
+    return invoke<number>('countSyncOutboxPending', { userId });
   }
 
   /**
@@ -125,14 +143,15 @@ export class SyncOutboxDao {
    */
   async delete(id: string): Promise<void> {
     await invoke('deleteSyncOutboxItem', { id });
+    emitOutboxChanged();
   }
 
   /**
    * Prune rows older than 7 days with retry_count >= 10.
-   * Returns the number of rows deleted.
+   * Returns who each dropped row belonged to and its entity type.
    */
-  async prune(): Promise<number> {
-    return invoke<number>('pruneSyncOutbox');
+  async prune(): Promise<DiscardedOutboxRow[]> {
+    return invoke<DiscardedOutboxRow[]>('pruneSyncOutbox');
   }
 }
 
@@ -147,6 +166,40 @@ function ensureValidJson(json: string): void {
       `payloadJson must be valid JSON: ${e instanceof Error ? e.message : String(e)}`,
     );
   }
+}
+
+const errorField = (value: unknown): string | null => {
+  if (typeof value === 'number') return String(value);
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+/**
+ * Readable text for a row's `last_error`. Supabase/PostgREST errors arrive as
+ * plain `{ message, code, details, hint }` objects, which `String()` turns into
+ * "[object Object]" — so all four are spelled out.
+ */
+export function describeOutboxError(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (typeof error !== 'object' || error === null) return String(error);
+  const fields = error as { message?: unknown; code?: unknown; details?: unknown; hint?: unknown };
+  const message = errorField(fields.message);
+  const extras = (['code', 'details', 'hint'] as const)
+    .map((key) => [key, errorField(fields[key])] as const)
+    .filter(([, value]) => value !== null)
+    .map(([key, value]) => `${key}: ${value}`);
+  if (message === null && extras.length === 0) {
+    try {
+      const json = JSON.stringify(error);
+      if (json && json !== '{}') return json;
+    } catch {
+      // Circular or otherwise unserialisable: fall through.
+    }
+    return String(error);
+  }
+  const head = message ?? (error instanceof Error ? error.name : 'Error');
+  return extras.length > 0 ? `${head} (${extras.join('; ')})` : head;
 }
 
 /**

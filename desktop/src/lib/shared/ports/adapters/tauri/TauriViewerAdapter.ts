@@ -1,4 +1,8 @@
-import type { ViewerPort, UpdateHighlightInput } from '$lib/shared/ports/ViewerPort';
+import type {
+  ViewerPort,
+  UpdateHighlightInput,
+  IndexBookTextInput,
+} from '$lib/shared/ports/ViewerPort';
 import type {
   BookmarkDto,
   HighlightDto,
@@ -82,6 +86,14 @@ export class TauriViewerAdapter implements ViewerPort {
     return tauriClient.searchBookText(payload);
   }
 
+  hasBookTextIndex(bookId: string): Promise<boolean> {
+    return tauriClient.hasBookTextIndex(bookId);
+  }
+
+  indexBookText(payload: IndexBookTextInput): Promise<void> {
+    return tauriClient.indexBookText(payload);
+  }
+
   upsertRemoteHighlights(rows: RemoteHighlightRow[]): Promise<UpsertRemoteSummary> {
     return tauriClient.upsertRemoteHighlights(rows);
   }
@@ -90,16 +102,20 @@ export class TauriViewerAdapter implements ViewerPort {
     return tauriClient.upsertRemoteReadingSessions(rows);
   }
 
-  getReadingStats(bookId?: string): Promise<import('$lib/shared/types').ReadingStatsSummaryDto> {
-    return tauriClient.getReadingStats(bookId);
+  getReadingStats(
+    bookId?: string,
+    userId = '',
+  ): Promise<import('$lib/shared/types').ReadingStatsSummaryDto> {
+    return tauriClient.getReadingStats(bookId, userId);
   }
 
   getReadingStatsForRange(
     from: string,
     to: string,
     bookId?: string,
+    userId = '',
   ): Promise<import('$lib/shared/types').ReadingStatsSummaryDto> {
-    return tauriClient.getReadingStatsForRange(from, to, bookId);
+    return tauriClient.getReadingStatsForRange(from, to, bookId, userId);
   }
 
   getReadingActivity(
@@ -112,6 +128,13 @@ export class TauriViewerAdapter implements ViewerPort {
 
   getReadingStreak(bookId?: string, userId = ''): Promise<number> {
     return tauriClient.getReadingStreak(bookId, userId);
+  }
+
+  listReadingSessionDays(
+    userId: string,
+    sinceDay: string,
+  ): Promise<{ id: string; day: string; minutes: number }[]> {
+    return tauriClient.listReadingSessionDays(userId, sinceDay);
   }
 
   getLogs(): Promise<string[]> {

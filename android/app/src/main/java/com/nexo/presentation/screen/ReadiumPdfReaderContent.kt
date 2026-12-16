@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,6 +26,8 @@ import androidx.fragment.app.commit
 import com.nexo.debug.DebugLog
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.ReaderSettings
+import com.nexo.presentation.screen.readium.VolumeKeyAction
+import com.nexo.presentation.screen.readium.VolumeKeyPagingEffect
 import com.nexo.presentation.screen.readium.findWebView
 import com.nexo.presentation.screen.readium.highlightsToPdfDecorations
 import com.nexo.presentation.screen.readium.installPdfActionModeCallback
@@ -32,6 +35,7 @@ import com.nexo.presentation.viewmodel.ReaderViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.readium.adapter.pdfium.navigator.PdfiumEngineProvider
 import org.readium.r2.navigator.DecorableNavigator
@@ -238,6 +242,23 @@ fun ReadiumPdfReaderContent(
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to navigate PDF navigator to locator", e)
             }
+        }
+    }
+
+    // ── Volume keys → goForward / goBackward ─────────────────────
+    val volumeScope = rememberCoroutineScope()
+    VolumeKeyPagingEffect(
+        enabled = readerSettings.volumeKeysTurnPages,
+        paginated = true,
+        active = navigatorFragment != null,
+    ) { action ->
+        val frag = navigatorFragment ?: return@VolumeKeyPagingEffect
+        when (action) {
+            VolumeKeyAction.NEXT_PAGE, VolumeKeyAction.SCROLL_DOWN ->
+                volumeScope.launch { runCatching { frag.goForward(animated = false) } }
+            VolumeKeyAction.PREVIOUS_PAGE, VolumeKeyAction.SCROLL_UP ->
+                volumeScope.launch { runCatching { frag.goBackward(animated = false) } }
+            VolumeKeyAction.NONE -> Unit
         }
     }
 

@@ -1,26 +1,13 @@
-import * as pdfjsLib from 'pdfjs-dist';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { logger } from '$lib/shared/logger/Logger';
+import { openPdfDocument } from '$lib/shared/services/pdfjsConfig';
+import { isBlankCanvas } from '$lib/shared/services/blankImage';
 
 let libraryPort: LibraryPort = new TauriLibraryAdapter();
 export function setPdfThumbnailLibraryPort(port: LibraryPort): void {
   libraryPort = port;
 }
-
-let workerConfigured = false;
-
-const configureWorker = (): void => {
-  if (workerConfigured) {
-    return;
-  }
-
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/build/pdf.worker.min.mjs',
-    import.meta.url,
-  ).toString();
-  workerConfigured = true;
-};
 
 const blobToBytes = async (blob: Blob): Promise<Uint8Array> => {
   const buffer = await blob.arrayBuffer();
@@ -56,13 +43,9 @@ export const extractPdfMetadata = async (
   filePath: string,
   maxWidth = 280,
 ): Promise<PdfMetadata> => {
-  configureWorker();
-
   logger.debug('[PdfMetadata] Analyzing file:', { filePath }, 'import');
   const fileData = await libraryPort.getFileBytes(filePath);
-  const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(fileData),
-  });
+  const loadingTask = openPdfDocument(fileData);
 
   const pdfDoc = await loadingTask.promise;
   const numPages = pdfDoc.numPages;
@@ -122,9 +105,13 @@ export const extractPdfMetadata = async (
       const context = canvas.getContext('2d');
       if (context) {
         await page.render({ canvasContext: context, viewport, canvas }).promise;
-        const blob = await new Promise<Blob | null>((resolve) => {
-          canvas.toBlob((result) => resolve(result), 'image/png');
-        });
+        const blank = isBlankCanvas(canvas);
+        if (blank) logger.warn('[PdfMetadata] First page rendered blank', { filePath }, 'import');
+        const blob = blank
+          ? null
+          : await new Promise<Blob | null>((resolve) => {
+              canvas.toBlob((result) => resolve(result), 'image/png');
+            });
         if (blob) {
           thumbnailBytes = await blobToBytes(blob);
           logger.debug(

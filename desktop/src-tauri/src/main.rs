@@ -113,6 +113,13 @@ mod deep_link_tests {
     }
 
     #[test]
+    fn open_link_from_the_oauth_page_resolves_to_the_open_host() {
+        let argv = vec!["app.exe".to_string(), "nexo://open".to_string()];
+        let url = extract_install_url(&argv).expect("nexo:// argv is a deep link");
+        assert_eq!(deep_link_host(&url), "open");
+    }
+
+    #[test]
     fn extract_install_url_accepts_legacy_scheme() {
         let argv = vec![
             "app.exe".to_string(),
@@ -144,22 +151,37 @@ fn main() {
         eprintln!("[nexo] Sentry disabled (no SENTRY_DSN or init failed)");
     }
 
+    // T3: never let the app boot "clean" on a platform that cannot seal
+    // secrets. The same decision drives the `protectSecret` rejection, so this
+    // line and the per-call error can never disagree.
+    match commands::secrets::startup_diagnostic() {
+        Some(diagnostic) => eprintln!("[nexo] SECRETS UNAVAILABLE: {diagnostic}"),
+        None => eprintln!("[nexo] secret protection: available"),
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // sdd/addon-deeplink-v1: warm-start forwarding. Must be the FIRST
             // plugin (Tauri docs). Scan argv for a deep-link URL; only
             // install URLs are emitted, everything else is logged for QA.
             if let Some(url) = extract_install_url(&argv) {
-                if deep_link_host(&url) == "install" {
-                    use tauri::Emitter;
-                    let _ = app.emit("deep-link-install", url);
-                } else {
-                    eprintln!("[nexo] unhandled deep-link argv: {argv:?}");
+                match deep_link_host(&url).as_str() {
+                    "install" => {
+                        use tauri::Emitter;
+                        let _ = app.emit("deep-link-install", url);
+                    }
+                    // `nexo://open`: the OAuth page's "Open NEXO" hand-back.
+                    // Bringing the window forward (below) is the whole job.
+                    "open" => {}
+                    _ => eprintln!("[nexo] unhandled deep-link argv: {argv:?}"),
                 }
             } else if argv.iter().skip(1).any(|arg| arg.contains("://")) {
                 eprintln!("[nexo] unhandled deep-link argv: {argv:?}");
             }
             if let Some(window) = app.get_webview_window("main") {
+                // A minimised or hidden window ignores focus alone.
+                let _ = window.unminimize();
+                let _ = window.show();
                 let _ = window.set_focus();
             }
         }))
@@ -172,9 +194,29 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_notification::init())
+        .on_menu_event(|app, event| {
+            // Menu rows carry frontend command ids as their menu id (see
+            // `menu.rs`). Forwarding the id verbatim keeps a single id registry:
+            // the frontend dispatches it through the same path a keyboard
+            // shortcut and a command-palette row use.
+            use tauri::Emitter;
+            let command = event.id().0.clone();
+            if let Err(err) = app.emit(nexo_desktop::menu::MENU_EVENT, command) {
+                eprintln!("[nexo] menu command dispatch failed: {err}");
+            }
+        })
         .setup(|app| {
             let state = build_state(app.handle()).map_err(std::io::Error::other)?;
             app.manage(state);
+
+            // Native menu bar. Installing it here (not lazily) is what gives
+            // macOS its application menu before the first paint.
+            if let Err(err) = nexo_desktop::menu::install(app.handle()) {
+                // A missing menu must not stop the app from starting: on Linux
+                // without a global menu host the call can fail, and the webview
+                // shortcuts still work.
+                eprintln!("[nexo] native menu unavailable: {err}");
+            }
 
             // Register the scheme(s) declared in `tauri.conf.json`. `nexo` is the
             // canonical NEXO scheme; the `nextpage*` schemes are legacy and are
@@ -211,10 +253,12 @@ fn main() {
             commands::getReadingActivity,
             commands::getReadingStatsForRange,
             commands::getReadingStreak,
+            commands::listReadingSessionDays,
             commands::upsertRemoteReadingSessions,
             commands::upsertRemoteHighlights,
             commands::indexBookText,
             commands::searchBookText,
+            commands::hasBookTextIndex,
             commands::importBook,
             commands::deleteBook,
             commands::hideBookFromLibrary,
@@ -252,10 +296,23 @@ fn main() {
             commands::addBookToCollection,
             commands::removeBookFromCollection,
             commands::getBookCollections,
+            commands::updateCollection,
+            commands::applyRemoteCollections,
+            commands::listCollectionMemberships,
+            commands::setBookRating,
+            commands::setBookStatus,
+            commands::setBookFavorite,
+            commands::getBookUserState,
+            commands::listStampedBookUserStates,
+            commands::applyRemoteBookUserStates,
+            commands::updateBookDescriptiveMetadata,
+            commands::applyRemoteBookMetadata,
+            commands::backfillBookDescriptiveMetadata,
             commands::setReadingStatus,
             commands::addSyncOutboxItem,
             commands::addCoalescedSyncOutboxItem,
             commands::listSyncOutboxReady,
+            commands::countSyncOutboxPending,
             commands::markSyncOutboxFailed,
             commands::deleteSyncOutboxItem,
             commands::pruneSyncOutbox,
@@ -294,7 +351,21 @@ fn main() {
             commands::discardRemoteDownload,
             commands::protectSecret,
             commands::unprotectSecret,
-            commands::fetchUpdateFeed
+            commands::secretProtectionAvailable,
+            commands::fetchUpdateFeed,
+            commands::fetchCatalogFeed,
+            commands::translateSelection,
+            commands::defineSelection,
+            commands::getTranslationPreferences,
+            commands::saveTranslationPreferences,
+            commands::saveDefinitionLanguage,
+            commands::getBookTranslationSource,
+            commands::getBookTranslationSourceChoice,
+            commands::saveBookTranslationSource,
+            commands::listTranslationHistory,
+            commands::clearTranslationHistory,
+            commands::setActiveUser,
+            commands::clearActiveUser
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

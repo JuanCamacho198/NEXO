@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { connectionStatus } from '$lib/stores/connectionStatus.svelte';
+  import { tick, untrack } from 'svelte';
   import PdfViewer from '../viewer-pdf/PdfViewer.svelte';
   import EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
   import SearchPanel from '../panels/SearchPanel.svelte';
+  import { createEpubLiveSearch } from '../viewer-epub/search/useEpubLiveSearch.svelte';
+  import type { BookSearchHit } from '../viewer-epub/search/epubBookSearch';
   import SelectionToolbar from '../highlight/SelectionToolbar.svelte';
   import ReaderTextSettings from './ReaderTextSettings.svelte';
   import ReaderTocPanel from './ReaderTocPanel.svelte';
@@ -16,35 +19,63 @@
   import type { MessageKey } from '$lib/shared/i18n';
   import type { ReaderSettings, SearchBookTextResponse } from '$lib/shared/types';
   import type { LibraryBookDto } from '$lib/shared/types/library';
+  import type { TranslationPreferencesDto } from '$lib/shared/types/settings';
   import type { HighlightActionKind, HighlightActionOpts } from '$lib/shared/types/book';
   import { debugState as defaultDebugState } from '$lib/shared/debug/debugState.svelte';
   import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
   import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
+  import type { TranslationPort, TranslationOutcome } from '$lib/shared/ports/TranslationPort';
+  import type {
+    DefinitionResult,
+    DictionaryLookupPort,
+  } from '$lib/shared/ports/DictionaryLookupPort';
   import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewerAdapter';
   import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
+  import { TauriTranslationAdapter } from '$lib/shared/ports/adapters/tauri/TauriTranslationAdapter';
+  import { TauriDictionaryLookupAdapter } from '$lib/shared/ports/adapters/tauri/TauriDictionaryLookupAdapter';
+  import { resolveTranslationSourceWithDetection } from '$lib/shared/services/translation/translationLanguageResolution';
+  import { resolveDefinitionLanguage } from '$lib/shared/services/translation/definitionLanguage';
+  import { translationFailureOutcome } from '$lib/shared/services/translation/translationOutcome';
+  import { settleDefinition, settleTranslation } from '../highlight/lookupOffline';
+  import { normalizeLanguageTag } from '$lib/shared/services/translation/translationLanguages';
+  import { settingsState } from '$lib/shared/stores/SettingsDomainState.svelte';
   import HighlightContextMenu from '../highlight/HighlightContextMenu.svelte';
-  import ColorPickerPopover from '../highlight/ColorPickerPopover.svelte';
   import TagPopover from '../highlight/TagPopover.svelte';
   import NoteEditorModal from '../highlight/NoteEditorModal.svelte';
+  import QuoteCardModal from '../quote/QuoteCardModal.svelte';
+  import { isQuoteTooLong, normalizeQuote } from '../quote/quoteCardLayout';
   import { getReaderError as defaultGetReaderError } from '$lib/stores/readerErrorState.svelte';
   import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
   import { authState } from '$lib/shared/stores/AuthState.svelte';
   import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
   import { createSpineResolver } from './useSpineResolver.svelte';
   import { createHighlights } from './useHighlights.svelte';
+  import { readerTourSignals } from '$lib/features/tours/readerTourSignals.svelte';
   import { createImmersiveChrome } from './useImmersiveChrome.svelte';
   import { createReaderShortcuts } from './useReaderShortcuts.svelte';
   import { createReaderZoom } from './useReaderZoom.svelte';
   import { registerZoomStepResolver } from '../viewer-epub/epubZoomWheel';
-  import { clampZoomPercent } from '../viewer-pdf/pdfNavigation';
   import { createHighlightMenu } from '../highlight/useHighlightMenu.svelte';
   import { createBookmarksPanel } from './useBookmarksPanel.svelte';
   import { createReaderNavigation } from './useReaderNavigation.svelte';
   import BookmarkSidebar from './BookmarkSidebar.svelte';
+  import PageBookmarkRibbon from './PageBookmarkRibbon.svelte';
+  import { getReaderStageTheme } from './readerStageTheme';
+  import { createBookmarkHere } from './useBookmarkHere.svelte';
   import { createViewerSelection, type ViewerSelection } from '../viewer-shared/Viewer';
+  import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
   import type { SelectionData } from '../highlight/SelectionToolbar.svelte';
+  import {
+    closeMenu,
+    openMenu as nextOpenMenu,
+    type OpenMenu,
+    type OpenMenuReason,
+  } from './openMenu';
+  import { FLOATING_MENU_SELECTOR } from './floatingMenu';
   import { dictionaryState } from '$lib/shared/stores/DictionaryState.svelte';
   import { logger } from '$lib/shared/logger/Logger';
+  import { saveLastChapter } from '$lib/shared/stores/lastChapterStore';
+  import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import {
     buildEvidence,
     captureFromSelection,
@@ -56,6 +87,7 @@
   type Props = {
     activeReadingBook?: ActiveBook | null;
     readerSettings?: ReaderSettings;
+    onReaderSettingsChange?: (settings: ReaderSettings) => void;
     percentage?: number;
     searchResponse?: SearchBookTextResponse | null;
     searchTargetLocator?: string | null;
@@ -75,7 +107,6 @@
     onReaderLocationContext?: (ctx: unknown) => void;
     onSearch?: (query: string, page: number) => void;
     onSearchJump?: (target: unknown) => void;
-    preloadedBytes?: { filePath: string; data: Uint8Array } | null;
     debugState?: typeof defaultDebugState;
     /**
      * Opt-in live diagnostic readout. Off by default and read-only; see
@@ -89,17 +120,19 @@
     viewerPort?: ViewerPort;
     dictionaryActions?: DictionaryActions;
     libraryPort?: LibraryPort;
+    translationPort?: TranslationPort;
+    dictionaryLookupPort?: DictionaryLookupPort;
   };
 
   let {
     activeReadingBook = null,
     readerSettings = undefined,
+    onReaderSettingsChange = undefined,
     percentage = 0,
     searchResponse = null,
     searchTargetLocator = null,
     isSearching = false,
     searchUnavailableReason = null,
-    preloadedBytes = null,
     t,
     onBackToHome,
     onPdfPageChange,
@@ -116,6 +149,8 @@
     viewerPort: viewerPortProp = undefined,
     dictionaryActions: dictionaryActionsProp = undefined,
     libraryPort: libraryPortProp = undefined,
+    translationPort: translationPortProp = undefined,
+    dictionaryLookupPort: dictionaryLookupPortProp = undefined,
   }: Props = $props();
 
   // svelte-ignore state_referenced_locally
@@ -134,6 +169,13 @@
   const dictionaryActions = dictionaryActionsProp ?? dictionaryState;
   // svelte-ignore state_referenced_locally
   const libraryPort = libraryPortProp ?? new TauriLibraryAdapter();
+  // Translation is transport-only: no cache, no history (see TranslationPort).
+  // svelte-ignore state_referenced_locally
+  const translationPort = translationPortProp ?? new TauriTranslationAdapter();
+  // The definition cascade and its per-account cache live in Rust; this port is
+  // transport-only and holds no state (see DictionaryLookupPort).
+  // svelte-ignore state_referenced_locally
+  const dictionaryLookupPort = dictionaryLookupPortProp ?? new TauriDictionaryLookupAdapter();
 
   let pdfRef: PdfViewer | null = $state(null);
   let epubRef: EpubNativeViewer | null = $state(null);
@@ -154,15 +196,29 @@
     getUserId: getUserIdFn,
     getDebugState: () => dbg,
   });
-  const highlightMenuState = createHighlightMenu({ highlights: highlightsState, viewerPort });
+  const highlightMenuState = createHighlightMenu({
+    highlights: highlightsState,
+    viewerPort,
+    // The workspace owns the single "which menu is open" state. The highlight
+    // menu only REPORTS intent; this is where that intent becomes the state
+    // change that closes the selection toolbar in the same step. Both callbacks
+    // are set below, because `showToolbar`/`openMenuState` are declared after
+    // this composable.
+    onIntentOpen: () => raiseMenu('highlight'),
+    onIntentClose: () => dismissToolbar('highlight-menu-closed'),
+    onDeleted: (undo) =>
+      pushToast('info', t('highlight.deleted'), { label: t('highlight.undo'), run: undo }),
+  });
   const bookmarksPanel = createBookmarksPanel({ outboxDao, viewerPort });
 
   const zoom = createReaderZoom({
     getViewer: () => viewer,
+    onSettingsChange: (updated) => onReaderSettingsChange?.(updated),
   });
   // libraryPort used for file I/O via viewerPort/pdfStreaming — keep reference to satisfy 2nd dep requirement
   void libraryPort;
   let localReaderSettings = $derived(zoom.localReaderSettings);
+  let epubStageTheme = $derived(getReaderStageTheme(localReaderSettings?.themeMode));
   $effect(() => {
     return () => {
       zoom.cleanup();
@@ -181,6 +237,42 @@
     onEpubLocationChange: (cfi, pct) => onEpubLocationChange?.(cfi, pct),
   });
 
+  // Search results and bookmarks both send the viewer to a locator; the latest
+  // request wins.
+  let jumpTarget = $state<string | null>(null);
+  $effect(() => {
+    jumpTarget = searchTargetLocator;
+  });
+  const bookmarkHere = createBookmarkHere({
+    panel: bookmarksPanel,
+    getBookId: () => activeReadingBook?.id ?? null,
+    getFormat: () => (activeReadingBook ? viewer.kind : null),
+    // A page turn inside an EPUB chapter does not always change the emitted
+    // CFI, but it always changes the page number.
+    getLocationKey: () =>
+      getFormatCapabilities(viewer.kind)?.positionScheme === 'page'
+        ? nav.currentPdfPage
+        : `${readerState.cfiLocation}|${nav.currentEpubChapter}|${nav.headerCurrentPage}`,
+    getPdfPage: () => nav.currentPdfPage,
+    getEpub: () => epubRef,
+    getEpubChapterNumber: () => nav.currentEpubChapter + 1,
+    getChapterTitle: () => nav.currentChapterTitle,
+    getBookPercent: () =>
+      getFormatCapabilities(viewer.kind)?.positionScheme === 'page'
+        ? nav.totalPdfPages > 0
+          ? (nav.currentPdfPage / nav.totalPdfPages) * 100
+          : 0
+        : readerState.percentage,
+    getEpubFallbackCfi: () => readerState.cfiLocation,
+    getReaderLocatorJson: () => readerState.locatorJson,
+    navigatePdf: (page) => void pdfRef?.navigateToPage(page),
+    navigateEpub: (cfi) => {
+      jumpTarget = null;
+      void tick().then(() => (jumpTarget = cfi));
+    },
+    navigateChapter: (index) => epubRef?.goToChapter(index),
+  });
+
   let selectedText = $state('');
   let selectionBounds = $state<{ left: number; top: number; right: number; bottom: number } | null>(
     null,
@@ -191,8 +283,41 @@
     width: number;
     height: number;
   } | null>(null);
-  let showToolbar = $state(false);
+  /**
+   * THE single source of truth for "which floating menu is open".
+   *
+   * The reader has exactly two menu surfaces — `SelectionToolbar` and
+   * `HighlightContextMenu` — and they must never be on screen together. They used
+   * to be owned separately (this component's `showToolbar` and
+   * `highlightMenuState.highlightMenu.open`), and the reported defect was that
+   * separation failing: a selection that CONTAINS a highlight raised both, and
+   * then each closed the other. Now `openMenuState` names the one menu that is
+   * shown; `showToolbar` is derived from it, so a second open menu is not a
+   * representable state. The transitions live in `./openMenu` (pure, unit
+   * tested); this component is the only writer.
+   */
+  let openMenuState = $state<OpenMenu>('none');
+  let showToolbar = $derived(openMenuState === 'selection');
   let lastSelectionData = $state<SelectionData | null>(null);
+
+  /**
+   * Raise a menu, closing the other in the SAME step (ADR: one menu at a time).
+   *
+   * `nextOpenMenu` is total: whichever menu was open is not open in the result,
+   * so the invariant does not depend on the other component reacting in time.
+   * The highlight menu's own visibility is pushed from `openMenuState` (see the
+   * `$effect` below), so setting the state here is all that is needed.
+   */
+  function raiseMenu(kind: 'selection' | 'highlight'): void {
+    openMenuState = nextOpenMenu(openMenuState, kind);
+  }
+
+  // The highlight menu is a pure function of the single state: when the state
+  // stops being 'highlight' the menu hides, including its sub-popovers. This is
+  // what makes the two menus mutually exclusive rather than merely cooperative.
+  $effect(() => {
+    highlightMenuState.setOpen(openMenuState === 'highlight');
+  });
 
   // highlights triggers
   $effect(() => {
@@ -262,7 +387,34 @@
     lastRWInitialBookId = bookId;
   });
 
+  // Home's Continue Reading hero names the chapter a book was left on; this is
+  // the only place that knows it, so it is recorded as it changes.
+  $effect(() => {
+    const bookId = activeReadingBook?.id;
+    const chapter = nav.currentChapterTitle;
+    if (bookId && chapter) saveLastChapter(bookId, chapter);
+  });
+
   let searchPanelOpen = $state(false);
+  // EPUB search runs here, over the chapters, not through the text index the
+  // PDF flow fills: nothing ever indexes an EPUB's text.
+  const epubSearch = createEpubLiveSearch({
+    getSource: () => epubRef?.getSearchSource?.() ?? null,
+    onActivate: (hit: BookSearchHit) => {
+      const cfi = hit.cfi ?? `epubcfi(/6/${hit.spineIndex + 1}!)`;
+      jumpTarget = null;
+      void tick().then(() => (jumpTarget = cfi));
+    },
+  });
+  const epubSearchHighlight = $derived(
+    searchPanelOpen && viewer.kind === 'epub' && epubSearch.results.length > 0
+      ? { query: epubSearch.searchedQuery, active: epubSearch.activeHit }
+      : null,
+  );
+  $effect(() => {
+    void activeReadingBook?.id;
+    untrack(() => epubSearch.reset());
+  });
   let showTextSettings = $state(false);
   let workspaceRoot: HTMLElement | null = $state(null);
   let panelOpen = $derived(
@@ -294,7 +446,13 @@
   function handleWorkspacePointerDown(e: PointerEvent): void {
     if (viewer.kind !== 'epub') return;
     const target = e.target as Element | null;
-    if (target?.closest?.('.selection-toolbar')) return;
+    // A press INSIDE a floating menu is not a press OUTSIDE it: the click that is
+    // already on its way has to reach the button it was aimed at. Measured with
+    // the highlight menu left out of this guard — the `pointerdown` dismissed it,
+    // the menu was gone by the `pointerup`, and the `click` landed on the
+    // backdrop behind it, so every one of its actions did nothing. See
+    // `./floatingMenu` for the trace and for which surfaces carry the marker.
+    if (target?.closest?.(FLOATING_MENU_SELECTOR)) return;
     dismissToolbar('workspace-pointerdown');
     // typeof-guard: bind:this may hold a viewer without this export (mocks,
     // torn-down chapters).
@@ -306,6 +464,10 @@
     chrome.toggleFullscreen();
     syncDebugReaderInfo();
   }
+  // No dependencies, so this runs only when the reader unmounts: going back
+  // to the library from fullscreen used to leave the title bar hidden and,
+  // now that the window follows, would leave the whole app fullscreen.
+  $effect(() => () => chrome.exitFullscreen());
   $effect(() => {
     void chrome.isFullscreen;
     void panelOpen;
@@ -377,6 +539,14 @@
   }
 
   const bookProgress = $derived(nav.hasEpubProgress ? nav.bookProgress : Math.round(percentage));
+  // The TOC marks where the reader IS, not the entry last clicked: an EPUB
+  // knows its chapter from the location. A PDF outline has no reliable page
+  // mapping (see `currentChapterTitle`), so it keeps the last jump.
+  const currentTocId = $derived(
+    getFormatCapabilities(viewer.kind)?.knowsCurrentChapter
+      ? (nav.tocEntries[nav.currentEpubChapter]?.id ?? nav.tocNavigate?.id)
+      : nav.tocNavigate?.id,
+  );
   // ── Opt-in diagnostics ──────────────────────────────────────────────────
   // The panel is fed by polling the viewer's own read-only snapshot rather
   // than by mirroring the numbers into `$state` here. Two reasons:
@@ -400,6 +570,11 @@
   });
   const headerCurrentPage = $derived(nav.headerCurrentPage);
   const headerTotalPages = $derived(nav.headerTotalPages);
+
+  $effect(() => {
+    readerTourSignals.contentReady = headerTotalPages > 0 && !getReaderErrorFn();
+  });
+  $effect(() => () => readerTourSignals.reset());
   // The fullscreen `%` reads the viewer scale (PDF) or viewer zoom (EPUB),
   // never `epub.fontSize` for a PDF. `getScaleOrZoom` subscribes to the
   // viewer's own state, so wheel/keys/dropdown all flow into this readout.
@@ -434,9 +609,9 @@
     nav.handleTocNavigate(entry);
   }
 
-  async function handleShareText(): Promise<void> {
-    if (!selectedText) return;
-    const text = selectedText;
+  async function handleShareText(explicitText?: string): Promise<void> {
+    const text = explicitText ?? selectedText;
+    if (!text) return;
     if (navigator.share) {
       try {
         await navigator.share({ text });
@@ -445,6 +620,7 @@
     }
     try {
       await navigator.clipboard.writeText(text);
+      pushToast('success', t('reader.copiedToClipboard'));
     } catch {}
   }
 
@@ -474,7 +650,12 @@
       quote: event.quote ?? null,
       chapterTitle: event.chapterTitle ?? null,
     };
-    showToolbar = true;
+    // A selection is a request for the selection toolbar, and the single state
+    // closes the highlight menu in the same step. A highlight whose own click
+    // raised the highlight menu is on the other branch (the frame suppresses the
+    // selection post for a run that overlaps a highlight), so the two cannot
+    // race.
+    raiseMenu('selection');
   }
 
   const DEBUG_TOOLBAR_WIDTH_ESTIMATE = 320;
@@ -507,6 +688,15 @@
     dbg.epub.computedToolbarY = computedToolbarY;
     dbg.epub.persistedHighlightsCount = highlightsState.persistedHighlights.length;
   });
+  let quoteCardText = $state<string | null>(null);
+  function openQuoteCard(raw: string): void {
+    if (!normalizeQuote(raw)) return;
+    if (isQuoteTooLong(raw)) {
+      pushToast('info', t('quote.tooLong'));
+      return;
+    }
+    quoteCardText = raw;
+  }
   function handleCopy(): void {
     if (selectedText) navigator.clipboard.writeText(selectedText).catch(() => {});
   }
@@ -529,8 +719,226 @@
       evidence: buildEvidence(data, activeReadingBook, viewer.kind),
     });
   }
+  /**
+   * Translate a selection.
+   *
+   * The pair comes from the reader's saved preferences through
+   * `resolveTranslationSourceWithDetection`, which REFUSES to form a degenerate
+   * pair instead of guessing one. The old resolver fell back to the target when
+   * the book carried no language, producing `en -> en`, which the service
+   * answers with a 403 — the reader saw a bland "no translation" and no way to
+   * fix it. Now a refusal is a typed reason rendered as its own message, and the
+   * translate command is never called for it (`no-result` would be a lie: the
+   * request was never made).
+   *
+   * The source cascade is: the BOOK's own choice -> explicit account preference
+   * -> `Book.language` -> LOCAL detection over the selected text ->
+   * `unknown-source`. The BOOK WINS over the account: the reader choosing a
+   * source while reading a particular title is a statement about that title, and
+   * the account preference is only the default for books they never spoke about.
+   * The two are read SEPARATELY (the book's own choice and the account pair)
+   * because they carry different provenance — the resolver reports
+   * `bookPreference` vs `preference`, and the panel has to tell them apart to
+   * know whether there is a per-book choice to offer to clear.
+   *
+   * The detection step is what makes prediction work for an unlabelled book (the
+   * common case: `books.language` is nullable and in practice missing). MyMemory
+   * rejects `auto` as a source with a 403, so the guess has to be ours and
+   * offline. `data.text` is passed verbatim: the detector refuses to guess on
+   * thin evidence (under four words, a tie, no marker hits) and then the panel
+   * asks.
+   *
+   * The destination is never taken from the book: it is the account's explicit
+   * target preference, then the app locale — the same answer in every book. The
+   * preference is passed through explicitly; omitting it was the defect where a
+   * target chosen in Settings (or in the bar) was stored and then discarded,
+   * leaving every translation on the app locale and the bar's target a dead
+   * control.
+   *
+   * The port is transport-only: nothing is cached here, because translated
+   * selections are reading history scoped to the account in Rust.
+   *
+   * The PAGE text is read here, at translate time, rather than carried in
+   * `SelectionData`. The selection event is the port the viewer speaks, and the
+   * page is not part of that selection — baking it in would make every consumer
+   * of `SelectionData` carry a chapter-sized string it never asked for. The
+   * viewer already holds it in `$state`, so `getPageText()` is a synchronous,
+   * cheap read of a stored string (the same pull pattern `getDiagnostics` uses
+   * above). `''` for a PDF, a text-free chapter, or no chapter yet, and the
+   * resolution below treats it as an optional FALLBACK: the selection is detected
+   * first and the page is only consulted when the selection yields nothing, so
+   * today's answers do not change.
+   */
+  async function handleTranslate(data: SelectionData): Promise<TranslationOutcome> {
+    const bookId = activeReadingBook?.id ?? null;
+    const pageText = epubRef?.getPageText?.() ?? '';
+    const [preferences, bookSourceLanguage] = await Promise.all([
+      translationPort.getPreferences().catch(() => null),
+      bookId === null
+        ? Promise.resolve(null)
+        : translationPort.getBookSourceLanguage(bookId).catch(() => null),
+    ]);
+    const resolution = resolveTranslationSourceWithDetection(
+      preferences?.sourceLanguage ?? null,
+      activeReadingBook?.language,
+      data.text,
+      settingsState.locale,
+      bookSourceLanguage,
+      preferences?.targetLanguage ?? null,
+      pageText,
+    );
+
+    if (resolution.kind === 'no-translation') {
+      return {
+        status: 'refused',
+        reason: resolution.reason,
+        source: resolution.source,
+        target: resolution.target,
+        sourceOrigin: resolution.sourceOrigin,
+      };
+    }
+
+    try {
+      const text = await translationPort.translate({
+        text: data.text,
+        sourceLang: resolution.source,
+        targetLang: resolution.target,
+        cacheOnly: connectionStatus.offline,
+      });
+      return settleTranslation(
+        {
+          status: 'ok',
+          text,
+          source: resolution.source,
+          target: resolution.target,
+          sourceOrigin: resolution.sourceOrigin,
+        },
+        connectionStatus,
+      );
+    } catch (error) {
+      return settleTranslation(translationFailureOutcome(error), connectionStatus);
+    }
+  }
+
+  /**
+   * Persist the language side chosen inside the selection menu (T6/T15).
+   *
+   * ## The reader writes to the BOOK, not to the account
+   *
+   * When the reader moves a side while reading, the SOURCE is saved for the book
+   * they are reading (`saveBookSourceLanguage`); Settings is a different surface
+   * and keeps owning the account's general preference. Writing the account from
+   * here is what would silently re-point every other book at a language chosen
+   * for one title — the account preference is the DEFAULT for books the reader
+   * never spoke about, and a per-book choice must not overwrite it.
+   *
+   * The TARGET has no per-book level at all: which language the reader wants
+   * translations in is the same answer in every book, so it stays on the account
+   * and is written through `savePreferences` as before.
+   *
+   * ## Only the TOUCHED side is written
+   *
+   * Both writes are full-row upserts, not patches: a `null` on a side is written
+   * as SQL `NULL` and CLEARS it, and there is no "leave this side unchanged"
+   * value in the protocol. So the untouched side is not sent as `null`, and it is
+   * not taken from `next` either — `next.source`/`next.target` are the RESOLVED
+   * pair, and a resolved code is not a preference. Taking both from `next` is how
+   * touching one side once silently wrote the other: the bar reported `es -> es`
+   * and BOTH sides became an explicit `es`, permanently pinning the source origin
+   * to a choice, disabling the `book`/detection fallback, and making every
+   * Spanish selection refuse as `same-language` with no way out from the UI.
+   *
+   * The untouched side is therefore read back from storage and echoed verbatim,
+   * which is the only way to keep it: whatever was persisted stays persisted. A
+   * failed read degrades to `null` — the old behaviour — rather than aborting
+   * the write, because the reader's own pick must still land.
+   *
+   * `null` on the source is a real value, not an error: it CLEARS the book's
+   * choice and lets the cascade fall through to the account preference, the
+   * metadata language and detection. That is what the menu's `Automatic (detect)`
+   * entry sends.
+   */
+  async function handleChangeLanguages(next: {
+    source: string | null;
+    target: string | null;
+    changed: 'source' | 'target';
+  }): Promise<void> {
+    try {
+      if (next.changed === 'source') {
+        const bookId = activeReadingBook?.id ?? null;
+        if (bookId === null) return;
+        await translationPort.saveBookSourceLanguage({
+          bookId,
+          sourceLanguage: next.source,
+        });
+        return;
+      }
+      const stored = await translationPort.getPreferences().catch(() => null);
+      await translationPort.savePreferences({
+        sourceLanguage: stored?.sourceLanguage ?? null,
+        targetLanguage: next.target,
+      });
+    } catch {
+      // Best effort: a failed write must not stop the reader from reading the
+      // retranslation with the pair they just picked.
+    }
+  }
+
+  /**
+   * Define a selection.
+   *
+   * Two languages travel, and they are DIFFERENT things:
+   *
+   * - `readerLang` is the language the definition must be WRITTEN in. It comes
+   *   from the account's `definitionLanguage` preference (D6), falling back to
+   *   the UI locale when that preference is `null` — which is the behaviour this
+   *   had before the preference existed, so an account that never chose one is
+   *   unaffected. It is never inferred from the book.
+   * - `wordLang` is the language the SELECTED WORD is in. It comes from
+   *   `Book.language`, because the backend uses it to pick the
+   *   `{{lengua|XX}}` section of the Wiktionary page — the wrong section yields
+   *   the wrong gloss, or none.
+   *
+   * When the book carries no language, `normalizeLanguageTag` returns `null` and
+   * `null` is sent. That is not a silent failure: `SourceLanguage::from_optional`
+   * in `commands/define.rs` documents the behaviour — the native step is SKIPPED
+   * and the cascade assumes `en`, which is the measured worst case and the
+   * fallback that keeps the answer non-empty. A reader with an unlabelled book
+   * still gets a definition; they just lose the best step. The port's doc
+   * comment carries the same note so a future caller cannot "fix" it by
+   * guessing a language.
+   *
+   * The preference is read per request, not cached in the component: the reader
+   * may change it in Settings and come straight back, and a definition that
+   * ignored a just-chosen language would read as the setting being broken.
+   *
+   * The backend trims and can answer with an empty result; a rejection here is a
+   * genuine transport or storage failure, which the toolbar renders as
+   * "unreachable", distinct from "no definition".
+   */
+  async function handleDefine(data: SelectionData): Promise<DefinitionResult> {
+    // Wrapped, not chained: an adapter whose `getPreferences` is missing or
+    // throws synchronously would otherwise take the whole definition down with
+    // it, and a preference lookup is never a reason to refuse to define a word.
+    const preferences = await readDefinitionPreferences();
+    const result = await dictionaryLookupPort.define({
+      text: data.text,
+      readerLang: resolveDefinitionLanguage(preferences?.definitionLanguage, settingsState.locale),
+      wordLang: normalizeLanguageTag(activeReadingBook?.language),
+      cacheOnly: connectionStatus.offline,
+    });
+    return settleDefinition(result, connectionStatus);
+  }
+  async function readDefinitionPreferences(): Promise<TranslationPreferencesDto | null> {
+    try {
+      return await translationPort.getPreferences();
+    } catch {
+      return null;
+    }
+  }
   async function handleColorSelect(color: string, data: SelectionData): Promise<void> {
     await highlightsState.handleColorSelect(color, data);
+    readerTourSignals.highlightSaved = true;
     // Case 5 (menu must not reopen): the write appends to `persistedHighlights`
     // and re-renders the overlay. The collapse of the frame's selection has to
     // land FIRST, so nothing can re-read it as a live selection while the
@@ -550,11 +958,27 @@
   ): void {
     highlightMenuState.handleHighlightAction(action, id, opts);
   }
-  function handleMenuCustomColor(): void {
-    highlightMenuState.handleMenuCustomColor();
-  }
   function handleMenuCopy(): void {
+    const hadText = Boolean(highlightMenuState.highlightMenu.text);
     highlightMenuState.handleMenuCopy();
+    if (hadText) pushToast('success', t('reader.copiedToClipboard'));
+  }
+
+  /**
+   * The highlight menu looks up the highlight's own text with the SAME
+   * handlers the selection toolbar uses; they only read `text`, so the rest of
+   * the selection shape is filled with neutral values.
+   */
+  function highlightLookupData(): SelectionData {
+    const menu = highlightMenuState.highlightMenu;
+    const highlight = highlightsState.persistedHighlights.find((h) => h.id === menu.highlightId);
+    return {
+      text: menu.text,
+      bounds: menu.anchor ?? { left: 0, top: 0, right: 0, bottom: 0 },
+      rects: [],
+      pageNumber: highlight?.pageNumber ?? 0,
+      cfi: highlight?.cfi ?? null,
+    };
   }
   function handleMenuTag(): void {
     highlightMenuState.handleMenuTag();
@@ -586,18 +1010,34 @@
    * observable before, because this function's only trace was a debug counter
    * the reader cannot see. Every path that closes the menu funnels through here
    * with a `reason`, and the reason reaches the log.
+   *
+   * The reason is ALSO pushed onto `window.__toolbarDismissals`, a bounded
+   * ring the CDP specs read. It is not decoration: "the toolbar went away" is
+   * satisfied both by a colour being applied and by a stray blur killing the
+   * menu first, and the two are identical in the DOM. A spec that only asserts
+   * the toolbar is gone passes against the bug — `readerSelectionFirstPress`
+   * reads this list to tell the two apart.
    */
-  function dismissToolbar(reason = 'unknown'): void {
+  function dismissToolbar(reason: string = 'unknown'): void {
     const wasOpen = showToolbar;
+    const wasHighlight = openMenuState === 'highlight';
+    const ring = ((window as unknown as { __toolbarDismissals?: string[] }).__toolbarDismissals ??=
+      []);
+    ring.push(reason);
+    // Bounded so a long reading session cannot grow it without limit.
+    if (ring.length > 200) ring.splice(0, ring.length - 200);
     dbg.epub.dismissToolbarCallCount++;
     dbg.epub.lastDismissTrigger = reason;
-    showToolbar = false;
+    // ONE state, so a dismissal of either menu closes BOTH surfaces. The
+    // highlight menu follows through its `$effect`, which is what makes "the
+    // selection toolbar closed" and "the highlight menu closed" the same fact.
+    openMenuState = closeMenu(openMenuState, reason as OpenMenuReason);
     selectedText = '';
     selectionBounds = null;
     selectionContainer = null;
     logger.debug(
       'RW: dismissToolbar',
-      { reason, wasOpen, count: dbg.epub.dismissToolbarCallCount },
+      { reason, wasOpen, wasHighlight, count: dbg.epub.dismissToolbarCallCount },
       'reader',
     );
   }
@@ -617,6 +1057,7 @@
   }
   function toggleSearch(): void {
     searchPanelOpen = !searchPanelOpen;
+    if (!searchPanelOpen) epubSearch.reset();
     syncDebugReaderInfo();
   }
   // The drawer closes through a named path (not an inline assignment) so the
@@ -624,25 +1065,33 @@
   // `searchPanelOpen`, and a bare assignment would leave it stale.
   function closeSearch(): void {
     searchPanelOpen = false;
+    epubSearch.reset();
     syncDebugReaderInfo();
   }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
-  class="flex flex-col bg-(--color-bg-deep) {isFullscreen
-    ? 'fixed inset-0 z-40 h-screen w-screen overflow-hidden bg-[#f8f5ec]'
-    : 'h-full min-h-0'} {chrome.cursorHidden ? 'cursor-none' : ''}"
+  class="flex flex-col {isFullscreen
+    ? 'fixed inset-0 z-40 h-screen w-screen overflow-hidden'
+    : 'h-full min-h-0 bg-(--color-bg-deep)'} {isFullscreen && viewer.kind !== 'epub'
+    ? 'bg-(--color-bg-deep)'
+    : ''} {chrome.cursorHidden ? 'cursor-none' : ''}"
+  style:background-color={isFullscreen && viewer.kind === 'epub'
+    ? epubStageTheme.cardBg
+    : undefined}
   bind:this={workspaceRoot}
   onmouseleave={handleWorkspaceMouseLeave}
 >
   <ReaderTopBar
     title={activeReadingBook?.title ?? ''}
+    chapterTitle={nav.currentChapterTitle}
     showTocPanel={nav.showTocPanel}
     {searchPanelOpen}
     {showTextSettings}
     {isFullscreen}
-    visible={isFullscreen ? chrome.chromeVisible : true}
+    visible={isFullscreen ? chrome.topBarVisible : true}
+    isOffline={connectionStatus.offline}
     {t}
     {onBackToHome}
     onToggleToc={toggleTocPanel}
@@ -663,6 +1112,7 @@
       >
         <div
           class="relative bg-white flex flex-col min-h-0 h-full w-full"
+          data-tour="reader-page"
           class:rounded-xl={!isFullscreen}
           class:shadow-lg={!isFullscreen}
         >
@@ -671,11 +1121,8 @@
             filePath={activeReadingBook.filePath}
             bookId={activeReadingBook.id}
             initialPage={Math.max(1, activeReadingBook.currentPage || 1)}
-            {searchTargetLocator}
+            searchTargetLocator={jumpTarget}
             readerSettings={localReaderSettings}
-            preloadedBytes={preloadedBytes?.filePath === activeReadingBook.filePath
-              ? preloadedBytes.data
-              : null}
             onPageChange={nav.handlePdfPageChange}
             onSessionProgress={onPdfSessionProgress}
             onselection={handleViewerSelection}
@@ -686,20 +1133,35 @@
             {isFullscreen}
             tocOpen={nav.showTocPanel}
             persistedHighlights={highlightsState.persistedHighlights}
+            pageBookmarked={bookmarkHere.pageBookmark !== null}
+            bookmarkLabel={t('reader.bookmarkOnPage')}
             {t}
           />
         </div>
       </div>
     {:else if viewer.kind === 'epub'}
       <div
-        class="flex min-h-0 min-w-0 flex-1"
+        class="relative flex min-h-0 min-w-0 flex-1 transition-colors duration-200"
         class:px-10={!isFullscreen}
         class:py-6={!isFullscreen}
+        data-testid="reader-epub-stage"
+        data-reader-theme={localReaderSettings?.themeMode ?? 'paper'}
+        style:background-color={epubStageTheme.stageBg}
       >
+        <!-- On the card's top edge, outside its rounded clip so the fold shows. -->
+        <PageBookmarkRibbon
+          visible={bookmarkHere.pageBookmark !== null}
+          label={t('reader.bookmarkOnPage')}
+          placement={isFullscreen ? 'top-0 right-8' : 'top-6 right-18'}
+        />
         <div
-          class="relative overflow-hidden bg-white flex flex-col h-full min-h-0 w-full"
+          class="relative overflow-hidden flex flex-col h-full min-h-0 w-full transition-colors duration-200"
+          data-tour="reader-page"
+          data-testid="reader-epub-card"
           class:rounded-xl={!isFullscreen}
-          class:shadow-lg={!isFullscreen}
+          style:background-color={epubStageTheme.cardBg}
+          style:border={!isFullscreen ? `1px solid ${epubStageTheme.cardBorder}` : 'none'}
+          style:box-shadow={!isFullscreen ? epubStageTheme.cardShadow : 'none'}
         >
           <EpubNativeViewer
             bind:this={epubRef}
@@ -707,7 +1169,8 @@
             bookId={activeReadingBook.id}
             initialLocation={readerState.cfiLocation}
             initialPercentage={percentage}
-            {searchTargetLocator}
+            searchTargetLocator={jumpTarget}
+            searchHighlight={epubSearchHighlight}
             readerSettings={localReaderSettings}
             onLocationContext={onReaderLocationContext}
             onLocationChange={nav.handleEpubLocationChange}
@@ -716,6 +1179,7 @@
             onselection={handleViewerSelection}
             onselectionclear={handleSelectionClear}
             {isFullscreen}
+            chromeVisible={isFullscreen ? chrome.bottomBarVisible : true}
             hasSelectionMenu={showToolbar}
             onSettingsChange={handleTextSettingsChange}
             persistedHighlights={highlightsState.persistedHighlights}
@@ -740,7 +1204,15 @@
         containerRect={selectionContainer}
         selectionData={lastSelectionData}
         onCopy={handleCopy}
+        onShare={() => void handleShareText()}
+        onShareQuote={() => {
+          openQuoteCard(selectedText);
+          dismissToolbar('quote-share');
+        }}
         onAddToDictionary={handleAddToDictionary}
+        onTranslate={handleTranslate}
+        onChangeLanguages={handleChangeLanguages}
+        onDefine={handleDefine}
         onColorSelect={handleColorSelect}
         {t}
       />
@@ -758,6 +1230,7 @@
         class="fixed inset-0 z-[99]"
         role="presentation"
         onclick={closeHighlightMenu}
+        onwheel={closeHighlightMenu}
         onkeydown={(e) => {
           if (e.key === 'Escape') closeHighlightMenu();
         }}
@@ -765,26 +1238,26 @@
         <HighlightContextMenu
           highlightId={highlightMenuState.highlightMenu.highlightId}
           position={highlightMenuState.highlightMenu.position}
+          anchor={highlightMenuState.highlightMenu.anchor}
+          currentColor={highlightMenuState.highlightMenu.color}
+          text={highlightMenuState.highlightMenu.text}
           assignedTags={highlightMenuState.highlightMenu.assignedTags}
-          onCustomColor={handleMenuCustomColor}
+          onSelectColor={handleColorPickerSelect}
+          onTranslate={() => handleTranslate(highlightLookupData())}
+          onDefine={() => handleDefine(highlightLookupData())}
+          onChangeLanguages={handleChangeLanguages}
           onCopy={handleMenuCopy}
+          onShare={() => void handleShareText(highlightMenuState.highlightMenu.text)}
+          onShareQuote={() => openQuoteCard(highlightMenuState.highlightMenu.text)}
           onTag={handleMenuTag}
           onNote={handleMenuNote}
           onDelete={handleMenuDelete}
           onClose={closeHighlightMenu}
-          setColorPickerAnchor={(el) => (highlightMenuState.colorPickerAnchor = el)}
           setTagPopoverAnchor={(el) => (highlightMenuState.tagPopoverAnchor = el)}
           {t}
         />
       </div>
     {/if}
-    <ColorPickerPopover
-      open={highlightMenuState.showColorPicker}
-      anchor={highlightMenuState.colorPickerAnchor}
-      currentColor={highlightMenuState.highlightMenu.color}
-      onSelect={handleColorPickerSelect}
-      onClose={() => (highlightMenuState.showColorPicker = false)}
-    />
     <TagPopover
       open={highlightMenuState.showTagPopover}
       anchor={highlightMenuState.tagPopoverAnchor}
@@ -795,6 +1268,15 @@
       onClose={() => (highlightMenuState.showTagPopover = false)}
       {t}
     />
+    <QuoteCardModal
+      open={quoteCardText !== null}
+      text={quoteCardText ?? ''}
+      title={activeReadingBook?.title ?? ''}
+      author={activeReadingBook?.author ?? ''}
+      coverPath={activeReadingBook?.coverPath ?? null}
+      onClose={() => (quoteCardText = null)}
+      {t}
+    />
     <NoteEditorModal
       open={highlightMenuState.showNoteModal}
       note={highlightMenuState.highlightMenu.highlightId
@@ -803,6 +1285,7 @@
           )?.note ?? null)
         : null}
       highlightText={highlightMenuState.highlightMenu.text}
+      highlightColor={highlightMenuState.highlightMenu.color}
       onSave={handleNoteSave}
       onClose={() => (highlightMenuState.showNoteModal = false)}
       {t}
@@ -811,18 +1294,20 @@
   <ReaderBottomBar
     title={activeReadingBook?.title ?? ''}
     chapterTitle={nav.currentChapterTitle}
+    chapterPagesLeft={viewer.getChapterPagesLeft?.() ?? null}
     {bookProgress}
     currentPdfPage={nav.currentPdfPage}
     totalPdfPages={nav.totalPdfPages}
     viewerKind={viewer.kind}
     {isFullscreen}
-    visible={isFullscreen ? chrome.chromeVisible : true}
+    visible={isFullscreen ? chrome.bottomBarVisible : true}
     currentPage={headerCurrentPage}
     totalPages={headerTotalPages}
     zoomPercent={headerZoomPercent}
     bookmarkCount={bookmarksPanel.bookmarksState.bookmarksList.length}
     bookmarksLoading={bookmarksPanel.bookmarksState.bookmarksLoading}
     showBookmarks={bookmarksPanel.showBookmarks}
+    pageBookmarked={bookmarkHere.pageBookmark !== null}
     {t}
     onPrev={goPrevPage}
     onNext={goNextPage}
@@ -832,10 +1317,7 @@
     onFit={(mode) => {
       void pdfRef?.applyFit(mode);
     }}
-    onZoomSelect={(pct) => {
-      if (viewer.kind === 'pdf') void pdfRef?.setScale(clampZoomPercent(pct) / 100);
-      else zoom.handleHeaderFontSizeChange(pct);
-    }}
+    onZoomSelect={zoom.handleHeaderFontSizeChange}
     onToggleBookmarks={toggleBookmarks}
   />
   <ReaderFullscreenAffordances
@@ -845,11 +1327,9 @@
     prevDisabled={nav.prevDisabled}
     nextDisabled={nav.nextDisabled}
     chromeVisible={chrome.chromeVisible}
-    {selectedText}
     {t}
     onPrev={goPrevPage}
     onNext={goNextPage}
-    onShare={() => void handleShareText()}
     onMouseMove={(e) => chrome.handleWorkspaceMouseMove(e)}
   />
   {#if searchPanelOpen && activeReadingBook}
@@ -857,7 +1337,8 @@
       open={searchPanelOpen}
       onClose={closeSearch}
       bookId={activeReadingBook.id}
-      disabledReason={searchUnavailableReason}
+      disabledReason={viewer.kind === 'epub' ? null : searchUnavailableReason}
+      live={viewer.kind === 'epub' ? epubSearch : null}
       {isSearching}
       response={searchResponse}
       onSearch={(query, page) => onSearch?.(query, page)}
@@ -877,15 +1358,15 @@
 <ReaderTocPanel
   open={nav.showTocPanel}
   entries={nav.tocEntries}
-  activeId={nav.tocNavigate?.id}
+  activeId={currentTocId}
   onNavigate={handleTocNavigate}
   onClose={() => (nav.showTocPanel = false)}
   {t}
 />
 <BookmarkSidebar
   {bookmarksPanel}
-  {activeReadingBook}
-  currentPage={nav.currentPdfPage}
-  currentChapter={nav.currentEpubChapter}
+  here={bookmarkHere}
+  format={activeReadingBook ? viewer.kind : null}
+  open={bookmarksPanel.showBookmarks && activeReadingBook !== null}
   {t}
 />

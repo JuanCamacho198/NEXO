@@ -1,42 +1,72 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { openUrl } from '@tauri-apps/plugin-opener';
   import type { MessageKey } from '$lib/shared/i18n';
   import type {
     ReaderSettings,
     ReaderThemeMode,
     ReaderTextAlign,
     ReaderDirection,
+    ReaderColumns,
   } from '$lib/shared/types';
   import { logger } from '$lib/shared/logger/Logger';
   import { debugState } from '$lib/shared/debug/debugState.svelte';
   import type { HighlightActionKind, HighlightActionOpts } from '$lib/shared/types/book';
   import { createEpubSpine } from '$lib/features/reader/viewer-epub/useEpubSpine.svelte';
   import { createEpubNavigation } from '$lib/features/reader/viewer-epub/useEpubNavigation.svelte';
-  import { createEpubRender } from '$lib/features/reader/viewer-epub/useEpubRender.svelte';
+  import {
+    createEpubRender,
+    type EpubChapterContent,
+  } from '$lib/features/reader/viewer-epub/useEpubRender.svelte';
   import { createEpubHighlights } from '$lib/features/reader/viewer-epub/useEpubHighlights.svelte';
+  import { createEpubDictionaryMarks } from '$lib/features/reader/viewer-epub/useEpubDictionaryMarks.svelte';
   import { createEpubZoomTheme } from '$lib/features/reader/viewer-epub/useEpubZoomTheme.svelte';
   import { createEpubBridge } from '$lib/features/reader/viewer-epub/useEpubBridge.svelte';
   import { createEpubPagination } from '$lib/features/reader/viewer-epub/useEpubPagination.svelte';
-  import type { PageBox } from '$lib/features/reader/viewer-epub/readerPagination';
-  import { resolveFootnoteNote } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
+  import { createEpubBookmarkProbe } from '$lib/features/reader/viewer-epub/epubVisiblePosition';
   import {
-    bookPagePosition,
-    chapterPageForBookPage,
-    type BookPagePosition,
-  } from '$lib/features/reader/viewer-epub/bookPagePosition';
-  import { bookPageCounts } from '$lib/features/reader/viewer-epub/bookPageCounts.svelte';
-  import { READER_PROGRESS_INDICATOR_BOOK_PAGES } from '$lib/shared/types/settings';
+    findFragmentElement,
+    resolveFootnoteNote,
+    sanitizeEpubHtml,
+    stripFragment,
+  } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
+  import {
+    isFootnoteReference,
+    resolveEpubLink,
+  } from '$lib/features/reader/viewer-epub/epubLinkResolver';
+  import { pageBoxKey, type PageBox } from '$lib/features/reader/viewer-epub/readerPagination';
+  import {
+    chapterPagePosition,
+    chapterPageTarget,
+    chapterSpanAt,
+  } from '$lib/features/reader/viewer-epub/epubChapterPages';
+  import { createPageMeasurer } from '$lib/features/reader/viewer-epub/epubPageMeasurer';
+  import { canTurn, type TurnBounds } from '$lib/features/reader/viewer-epub/epubPageTurn';
   import { resolveReaderArrowIntent } from '$lib/features/reader/viewer-epub/keyboardNav';
   import { attachFrameZoomWheel } from '$lib/features/reader/viewer-epub/epubZoomWheel';
-  import {
-    createEpubPageWheelGesture,
-    resolveEpubPageWheelIntent,
-  } from '$lib/features/reader/viewer-epub/epubPageWheel';
   import {
     contentImageFromEvent,
     isSelectionClick,
   } from '$lib/features/reader/viewer-epub/epubImageFit';
   import EpubImageViewer from '$lib/features/reader/viewer-epub/EpubImageViewer.svelte';
+  import { createEpubSearchHighlights } from '$lib/features/reader/viewer-epub/search/useEpubSearchHighlights.svelte';
+  import { createEpubSearchSource } from '$lib/features/reader/viewer-epub/search/epubSearchSource';
+  import type { EpubSearchSource } from '$lib/features/reader/viewer-epub/search/epubBookSearch';
+  import type { EpubSearchHighlight } from '$lib/features/reader/viewer-epub/search/epubSearchHighlights';
+  import {
+    createPageTurnFeedback,
+    type PageTurnDelta,
+    type PageTurnMotion,
+    type TurnPosition,
+  } from '$lib/features/reader/viewer-epub/epubPageTurnFeedback';
+  import { createPageTurnSound } from '$lib/features/reader/viewer-epub/epubPageTurnSound';
+  import {
+    createEpubJumpHistory,
+    type EpubJumpPoint,
+    type EpubJumpReason,
+  } from '$lib/features/reader/viewer-epub/useEpubJumpHistory.svelte';
+  import ReaderJumpBackPill from '$lib/features/reader/chrome/ReaderJumpBackPill.svelte';
 
   /**
    * How long a turn is queued for while a chapter's layout settles and any
@@ -74,6 +104,8 @@
     initialLocation?: string;
     initialPercentage?: number;
     searchTargetLocator?: string | null;
+    /** In-book search hits to paint on the chapter on screen; temporary, never saved. */
+    searchHighlight?: EpubSearchHighlight | null;
     onLocationChange?: (cfiLocation: string, percentage: number) => void;
     onLocationContext?: (ctx: { locator: string; percentage: number }) => void;
     readerSettings?: ReaderSettings;
@@ -106,6 +138,7 @@
     ) => void;
     onselectionclear?: (reason?: string) => void;
     isFullscreen?: boolean;
+    chromeVisible?: boolean;
     onIframeMouseMove?: (x: number, y: number) => void;
     onIframeMouseLeave?: () => void;
     onIframeClick?: (x: number, isLink: boolean) => void;
@@ -124,6 +157,7 @@
     initialLocation = '',
     initialPercentage = 0,
     searchTargetLocator = null,
+    searchHighlight = null,
     onLocationChange,
     onLocationContext,
     readerSettings = {
@@ -132,14 +166,18 @@
       contrast: 100,
       epub: { fontSize: 100, fontFamily: 'serif' },
       selectionColor: '#33bbff',
+      publisherStyles: true,
       lineHeight: 1.8,
       letterSpacing: 0,
-      paragraphSpacing: 1,
+      paragraphSpacing: 0.5,
       textAlign: 'left' as ReaderTextAlign,
       direction: 'ltr' as ReaderDirection,
-      hyphenation: false,
+      hyphenation: true,
       verticalScrolling: false,
       paginated: false,
+      pageTurnAnimation: 'none',
+      pageTurnSound: false,
+      columns: 'one',
       margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
       showHeader: true,
       showFooter: true,
@@ -151,6 +189,7 @@
     persistedHighlights = [],
     onHighlightAction,
     isFullscreen = false,
+    chromeVisible = true,
     onIframeMouseMove,
     onIframeMouseLeave,
     onIframeClick,
@@ -173,8 +212,35 @@
   let iframeContentHeight = $state(0);
   let lastRenderedChapter = $state(-1);
   let lastContinueLocation = $state<string | null>(null);
-  // U5: footnote popover. Viewport-space anchor + parent scroll to restore.
-  let footnote = $state<{ x: number; y: number; text: string; returnScroll: number } | null>(null);
+  /**
+   * The plain text of the chapter on screen, for the translation language
+   * fallback. Set by a committed chapter render (`useEpubRender`), replaced —
+   * never appended — and empty when no chapter with prose is on screen (a PDF
+   * handled elsewhere, a cover, or before the first render).
+   */
+  let pageText = $state('');
+  // U5: inline link & footnote popover. Viewport-space anchor + parent scroll to restore.
+  type LinkPopoverState =
+    | {
+        kind: 'internal';
+        x: number;
+        y: number;
+        text: string;
+        isFootnote: boolean;
+        loading: boolean;
+        targetSpineIndex: number | null;
+        fragment: string | null;
+        returnScroll: number;
+      }
+    | {
+        kind: 'external';
+        x: number;
+        y: number;
+        url: string;
+        returnScroll: number;
+      };
+  let linkPopover = $state<LinkPopoverState | null>(null);
+  let linkPopoverRequestId = 0;
   // Image viewer state. The URL is resolved in the chapter frame (its `src` is
   // already an `asset:` URL by the time the click arrives), so the parent only
   // carries it and the alt text across.
@@ -186,12 +252,16 @@
     getSpineHrefs: () => spine.getSpineHrefs(),
     getTotalChapters: () => totalChapters,
   });
+  const jumpHistory = createEpubJumpHistory();
+  let lastEmittedCfi: string | null = null;
+  let pendingJumpScrollTop: { chapterIndex: number; scrollTop: number } | null = null;
 
   let fontSize = $derived(readerSettings.epub.fontSize ?? 100);
   // `''` means the book's own face — never coerce it to 'serif', or the
   // "Predeterminada" option stops being able to restore the publisher font.
   let fontFamily = $derived(readerSettings.epub.fontFamily?.trim() ?? '');
   let themeMode: ReaderThemeMode = $derived(readerSettings.themeMode);
+  let publisherStyles = $derived(readerSettings.publisherStyles ?? true);
   let lineHeight = $derived(readerSettings.lineHeight);
   let letterSpacing = $derived(readerSettings.letterSpacing);
   let paragraphSpacing = $derived(readerSettings.paragraphSpacing);
@@ -202,6 +272,7 @@
   // Paginated mode (phase 1). The flag is a persisted reader setting; the
   // geometry lives in `pagination` below.
   let paginated = $derived(readerSettings.paginated ?? false);
+  let columns: ReaderColumns = $derived(readerSettings.columns ?? 'one');
 
   let currentSpineIndex = $derived(navigation.currentSpineIndex);
   // The page box the pagination CSS and the pinned iframe height must agree on.
@@ -229,6 +300,15 @@
   void getToc;
   void getSpineHrefs;
 
+  createEpubSearchHighlights({
+    getIframeEl: () => iframeEl,
+    getSearchHighlight: () => searchHighlight,
+    getRenderedSpineIndex: () =>
+      lastRenderedChapter >= 0 ? navigation.resolve(lastRenderedChapter).spine : -1,
+    getSpineHrefs: () => spine.getSpineHrefs(),
+    getIsLoading: () => isLoading,
+  });
+
   const highlights = createEpubHighlights({
     getMetadata: () => metadata,
     getIframeEl: () => iframeEl,
@@ -241,6 +321,12 @@
     getIsLoading: () => isLoading,
     getLastRenderedChapter: () => lastRenderedChapter,
     onHighlightAction: (action, id, opts) => onHighlightAction?.(action, id, opts),
+  });
+
+  createEpubDictionaryMarks({
+    getIframeEl: () => iframeEl,
+    getIsLoading: () => isLoading,
+    getLastRenderedChapter: () => lastRenderedChapter,
   });
 
   const zoomTheme = createEpubZoomTheme({
@@ -270,6 +356,7 @@
     getFontSize: () => fontSize,
     getFontFamily: () => fontFamily,
     getThemeMode: () => themeMode,
+    getPublisherStyles: () => publisherStyles,
     getLineHeight: () => lineHeight,
     getLetterSpacing: () => letterSpacing,
     getParagraphSpacing: () => paragraphSpacing,
@@ -278,6 +365,7 @@
     getHyphenation: () => hyphenation,
     getMargins: () => margins,
     getPageBox: () => (paginated ? pageBox : null),
+    getColumns: () => columns,
     getCurrentChapterIndex: () => navigation.currentChapterIndex,
     setCurrentChapterIndex: (v: number) => (navigation.currentChapterIndex = v),
     getCurrentSpineIndex: () => currentSpineIndex,
@@ -290,8 +378,19 @@
     getTotalChapters: () => totalChapters,
     getIframeContentHeight: () => iframeContentHeight,
     setIframeContentHeight: (v) => (iframeContentHeight = v),
+    getPageText: () => pageText,
+    setPageText: (v) => (pageText = v),
     scrollToCfi: (cfi: string) => bridge.scrollToCfi(cfi),
-    scrollToFragment: (f: string | null) => bridge.scrollToFragment(f),
+    // A document entered on a chosen page (its last, or one a chapter page
+    // number named) must not be moved to the chapter's start by the fragment
+    // the render queues for it.
+    scrollToFragment: (f: string | null) => {
+      if (paginated && pagination.isAnchored()) {
+        navigation.clearPendingFragment();
+        return;
+      }
+      return bridge.scrollToFragment(f);
+    },
     emitPreciseLocation: () => bridge.emitPreciseLocation(),
     setError: (msg: string) => (error = msg),
   });
@@ -329,6 +428,7 @@
     setLastContinueLocation: (v) => (lastContinueLocation = v),
     getOnTocReady: () => onTocReady,
     onLocationChange: (cfi, pct) => {
+      lastEmittedCfi = cfi;
       onLocationChange?.(cfi, pct);
     },
     onLocationContext: (ctx) => onLocationContext?.(ctx),
@@ -341,6 +441,12 @@
     handlePaginationKey: (direction) => {
       if (direction === 'next') goToNext();
       else goToPrev();
+    },
+    handleJumpBackKey: () => {
+      if (!imageViewer) void jumpBack();
+    },
+    onBeforeJump: (reason) => {
+      pushCurrentJumpPoint(reason);
     },
     handleExternalTocNavigate: (id) => navigation.handleExternalTocNavigate(id),
     orderForSpine: (spineIdx) => navigation.orderForSpine(spineIdx),
@@ -356,31 +462,6 @@
     isPaginated: () => paginated,
     refreshReaderStyles: () => render.refreshReaderStyles(),
     getPageBox: () => (paginated ? pageBox : null),
-    // Everything the injected stylesheet is built from. `refresh()` restyles only
-    // when this moved (or the page box did), so an observer re-run with nothing
-    // changed cannot write the stylesheet back and re-enter the layout it was
-    // measured from. `untrack`: the composable asks for it from an observer
-    // callback, and tracking these settings there would make the observer a
-    // dependency of the settings graph it feeds.
-    getStylesKey: () =>
-      untrack(() =>
-        JSON.stringify({
-          fontSize,
-          fontFamily,
-          themeMode,
-          lineHeight,
-          letterSpacing,
-          paragraphSpacing,
-          textAlign,
-          direction,
-          hyphenation,
-          margins,
-          zoom: zoomTheme.zoomLevel,
-          // The box is written into the stylesheet (`column-width`, the page
-          // height), so it is part of "what the last write was built from".
-          pageBox: pagination.pageBox,
-        }),
-      ),
     // The composable is the only writer of the box; the viewer holds the only
     // reactive copy. A pull (`pageBox = pagination.pageBox` in an $effect) would
     // read and write the same state graph and Svelte aborts with
@@ -421,72 +502,98 @@
   // address, so the document path answers instead.
   const paginatedMeasured = $derived(paginated && pagination.pageCount > 0);
 
-  /**
-   * The reader's `progressIndicator` = "count the whole book in the page field".
-   * Off — the default, and every other stored value — leaves the field counting
-   * the chapter, exactly as it did before this setting meant anything.
-   */
-  const bookTotalsOn = $derived(
-    readerSettings.progressIndicator === READER_PROGRESS_INDICATOR_BOOK_PAGES,
+  // Paginated mode replaces the total outright. Leaving the document count here
+  // is what let the field claim "of 43" while the chapter on screen had 37
+  // columns.
+  // -- Whole-chapter page numbers --------------------------------------------
+  // A chapter is often several documents (title page, plate, body) and only the
+  // one on screen has columns; the field counts the CHAPTER, so the others are
+  // measured off-screen (see `epubChapterPages.ts` and `epubPageMeasurer.ts`).
+  const chapterStartSpines = $derived(
+    new Set(
+      spine
+        .getToc()
+        .map((entry) => entry.index)
+        .filter((index): index is number => typeof index === 'number' && index >= 0),
+    ),
   );
-
-  // The chapter that is committed ON SCREEN, as a reading-order position. A Next
-  // at a chapter's last page bumps the requested index synchronously and falls
-  // through to chapter navigation, but the new chapter only reaches the screen
-  // when its `srcdoc` has loaded (`markReady` -> `setLastRenderedChapter`).
-  // Reading the requested index made the number advance through 9, 10, 11 while
-  // `scrollLeft` stayed pinned to the old chapter — the measured "header
-  // advances, screen does not" desync. Before the first render commits (`< 0`)
-  // the requested index is the only answer available, so it is the fallback.
-  const committedOrder = $derived(
-    lastRenderedChapter >= 0 ? lastRenderedChapter : navigation.currentChapterIndex,
+  function isChapterStart(position: number): boolean {
+    return chapterStartSpines.has(navigation.resolve(position).spine);
+  }
+  const chapterSpan = $derived(
+    paginatedMeasured && lastRenderedChapter >= 0
+      ? chapterSpanAt(lastRenderedChapter, documentTotal, isChapterStart)
+      : null,
   );
-
-  /** Measured column counts per reading-order position, for this book. */
-  const bookColumnCounts = $derived(bookPageCounts.countsFor(bookId));
-
-  /**
-   * Where the reader is in the BOOK, in the unit their reading mode counts — or
-   * null when nothing usable is measured yet, so the caller falls back instead of
-   * printing a zero.
-   *
-   * Scrolling mode needs no cache: a document IS a page there, and the reading
-   * order names every one of them the moment the book opens, so that total is
-   * exact from the first frame. Paginated mode is the opposite — a column count
-   * only exists once a chapter has been laid out — so its total is the sum of the
-   * chapters measured so far. That is why it grows as the reader walks, and why
-   * paginating the whole book up front (a multi-second open) is not done.
-   */
-  const bookPosition = $derived.by((): BookPagePosition | null => {
-    if (!paginated) {
-      if (documentTotal <= 0) return null;
-      const page = navigation.resolve(committedOrder).order + 1;
-      return { page: Math.min(page, documentTotal), total: documentTotal };
+  // Everything a column count depends on. A count measured under another box or
+  // another type setting is a different number, so it is keyed apart.
+  const layoutKey = $derived(
+    pageBox
+      ? [
+          pageBoxKey(pageBox),
+          fontSize,
+          zoomTheme.zoomLevel,
+          fontFamily,
+          publisherStyles,
+          lineHeight,
+          letterSpacing,
+          paragraphSpacing,
+          textAlign,
+          direction,
+          hyphenation,
+          columns,
+          margins.top,
+          margins.right,
+          margins.bottom,
+          margins.left,
+        ].join('|')
+      : '',
+  );
+  const measuredCounts = new Map<string, number>();
+  let measuredVersion = $state(0);
+  function countFor(position: number): number | null {
+    if (position === lastRenderedChapter) {
+      return pagination.pageCount > 0 ? pagination.pageCount : null;
     }
-    return bookPagePosition(bookColumnCounts, committedOrder, pagination.currentPage);
-  });
+    void measuredVersion;
+    return measuredCounts.get(`${layoutKey}|${position}`) ?? null;
+  }
+  const chapterPages = $derived(
+    chapterSpan
+      ? chapterPagePosition(chapterSpan, lastRenderedChapter, pagination.currentPage, countFor)
+      : null,
+  );
 
-  /**
-   * The chapter's own numbers: what the field shows with the switch off, and the
-   * fallback with it on. In paginated mode the reader is not on a document, they
-   * are on a COLUMN of one, and `pagination.currentPage` is the only thing that
-   * knows which — measured before that was wired up, `scrollLeft` walked 0 ->
-   * 6660 -> 3330 across eight turns while the field sat on the chapter index.
-   */
-  const chapterPosition = $derived.by((): BookPagePosition => {
-    if (paginatedMeasured) return { page: pagination.currentPage, total: pagination.pageCount };
-    return { page: navigation.resolve(committedOrder).order + 1, total: documentTotal };
-  });
-
-  // Paginated mode replaces the total outright: leaving the document count here is
-  // what let the field claim "of 43" while the chapter on screen had 37 columns.
-  // The book total replaces it in turn, and only when it exists.
   let displayTotal = $derived(
-    bookTotalsOn && bookPosition ? bookPosition.total : chapterPosition.total,
+    chapterPages ? chapterPages.total : paginatedMeasured ? pagination.pageCount : documentTotal,
   );
-  let displayCurrentPage = $derived(
-    bookTotalsOn && bookPosition ? bookPosition.page : chapterPosition.page,
-  );
+
+  // The header reports the chapter that is ON SCREEN, not the one navigation has
+  // requested. A Next at a chapter's last page bumps `currentChapterIndex`
+  // synchronously and falls through to chapter navigation, but the new chapter
+  // only reaches the screen when its `srcdoc` has loaded (`markReady` ->
+  // `setLastRenderedChapter`). Reading the requested index made the number
+  // advance through 9, 10, 11… while `scrollLeft` stayed pinned to the old
+  // chapter's maximum and the visible text never changed — the measured
+  // "header advances, screen does not" desync. `lastRenderedChapter` is
+  // committed-render state (the pagination lifecycle and the highlights overlay
+  // already key on it), so it is the number that matches what the reader sees.
+  // Before the first render commits (`< 0`) the requested index is the only
+  // answer available, so it is the fallback. Both are reading-order positions.
+  //
+  // Paginated mode replaces this number too: the reader is not on a document
+  // there, it is on a COLUMN of one, and `pagination.currentPage` is the only
+  // thing that knows which. Measured before this was wired up — chapter at
+  // reading order 16, 25 columns, viewport 1200x779 — `scrollLeft` walked
+  // 0 -> 6660 -> 3330 across five forward and three backward turns while this
+  // field sat on 16 for all eight. The count existed and nobody asked for it.
+  let displayCurrentPage = $derived.by(() => {
+    if (chapterPages) return chapterPages.page;
+    if (paginatedMeasured) return pagination.currentPage;
+    const committed =
+      lastRenderedChapter >= 0 ? lastRenderedChapter : navigation.currentChapterIndex;
+    return navigation.resolve(committed).order + 1;
+  });
 
   function emitPreciseLocation(): void {
     bridge.emitPreciseLocation();
@@ -518,6 +625,48 @@
   function refreshReaderStyles(): void {
     render.refreshReaderStyles();
   }
+  /**
+   * "The layout changed." The one signal every trigger shares: a text setting,
+   * the zoom, a window resize, a fullscreen toggle, mode entry.
+   *
+   * It hands off to `pagination.refresh()` rather than measuring anything
+   * itself, so the count keeps exactly one derivation path and one ordering
+   * (restyle, THEN read `scrollWidth`). In scrolling mode there is no page box,
+   * `refresh()` returns at its own `isPaginated()` guard, and the stylesheet is
+   * still rebuilt for the new text settings — the same restyle scrolling mode
+   * always did.
+   */
+  function emitLayoutChanged(): void {
+    pagination.refresh();
+  }
+  // A viewport resize is a layout change even though the page box is re-measured
+  // for it: the observer that used to be the only listener is coalesced onto a
+  // frame, and a coalesced `refresh()` landing mid-reflow would sample a
+  // half-applied layout. Reading the live box first makes this call a no-op when
+  // the observer is about to make the same one.
+  $effect(() => {
+    void viewportWidth;
+    void viewportHeight;
+    void isFullscreen;
+    if (!metadata || isLoading || !iframeEl) return;
+    untrack(emitLayoutChanged);
+  });
+
+  // ── The reader's size, as reactive inputs to the signal above ─────────────
+  // `innerWidth`/`innerHeight` are not reactive, so a resize is published by an
+  // event into `$state`. Fullscreen is read as well, even though it reaches the
+  // `<div>`'s classes and not the iframe: the parent's chrome is hidden while it
+  // is on, so the box a page is measured against moves.
+  let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 0);
+  let viewportHeight = $state(typeof window !== 'undefined' ? window.innerHeight : 0);
+  $effect(() => {
+    const onResize = (): void => {
+      viewportWidth = window.innerWidth;
+      viewportHeight = window.innerHeight;
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  });
   // The parent's restore path still calls `renderChapter(id)`, and a chapter id
   // names a spine document — so it goes through the order like every other jump.
   // `void` keeps it visibly reachable despite having no in-file caller today.
@@ -526,17 +675,37 @@
   }
   void renderChapter;
 
-  /**
-   * A "go to page" that names a page in ANOTHER chapter, waiting for that
-   * chapter to lay out. The page inside a chapter does not exist until its
-   * columns are measured, so the number is remembered here and applied by the
-   * effect below once the target chapter reports a count.
-   */
-  let pendingBookPage = $state<{ chapter: number; page: number } | null>(null);
+  let turnAnimation: Animation | null = null;
+  const pageTurnSound = createPageTurnSound();
+  const turnFeedback = createPageTurnFeedback({
+    isPaginated: () => paginated,
+    getAnimation: () => readerSettings.pageTurnAnimation,
+    prefersReducedMotion: () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    animate: (motion: PageTurnMotion) => {
+      const el = zoomContainerEl;
+      if (!el || typeof el.animate !== 'function') return;
+      turnAnimation?.cancel();
+      turnAnimation = el.animate(motion.keyframes, motion.options);
+    },
+    isSoundOn: () => readerSettings.pageTurnSound,
+    playSound: () => pageTurnSound.play(),
+  });
+
+  function turnPosition(): TurnPosition {
+    return { document: navigation.currentChapterIndex, page: pagination.currentPage };
+  }
+
+  /** Every turn the reader asks for (keys, clicks, wheel, Next/Prev) runs through here. */
+  function readerTurn(delta: PageTurnDelta, run: () => void): void {
+    const before = turnPosition();
+    run();
+    turnFeedback.afterTurn(delta, before, turnPosition());
+  }
 
   export function goToPrev(): void {
-    // A press is a new position: it outranks a queued jump to a book page.
-    pendingBookPage = null;
     // A restore in flight owns the offset. The press is QUEUED rather than
     // applied (from a position the restore is about to overwrite) or dropped
     // (which loses the reader's input): it runs once the restore has landed, so
@@ -548,17 +717,42 @@
     // Paginated mode turns a screen at a time. At the chapter's first page the
     // turn falls through to the chapter itself, so the reader can keep going
     // backwards across a boundary instead of hitting a dead stop.
-    if (paginated && pagination.goToPrevPage()) return;
+    readerTurn(-1, () => {
+      if (paginated && pagination.goToPrevPage()) return;
+      stepBackOneDocument();
+    });
+  }
+
+  /**
+   * The reading-order position whose next render must open on its LAST page,
+   * or null. Set by a backward step out of a chapter's first page: the reader
+   * is reading backwards, so they continue from the end of the previous
+   * chapter — not from its start, which skipped the whole chapter (measured on
+   * the real app: Prev at page 1 of a 35-page chapter landed on page 1 of the
+   * previous 3-page one).
+   */
+  let entryPage: { position: number; page: 'end' | number } | null = null;
+
+  function stepBackOneDocument(): void {
+    if (paginated && navigation.currentChapterIndex > 0) {
+      navigation.goToPrev();
+      entryPage = { position: navigation.currentChapterIndex, page: 'end' };
+      // The fragment names where the chapter STARTS; scrolling to it is exactly
+      // the jump to the front this step must not make.
+      navigation.clearPendingFragment();
+      return;
+    }
     navigation.goToPrev();
   }
   export function goToNext(): void {
-    pendingBookPage = null;
     if (paginated && (pagination.isRestoring() || pagination.isLayoutSettling())) {
       deferTurn(1);
       return;
     }
-    if (paginated && pagination.goToNextPage()) return;
-    navigation.goToNext();
+    readerTurn(1, () => {
+      if (paginated && pagination.goToNextPage()) return;
+      navigation.goToNext();
+    });
   }
 
   /**
@@ -599,15 +793,19 @@
           requestAnimationFrame(retry);
         } else {
           turnQueued = false;
-          if (delta === 1) navigation.goToNext();
-          else navigation.goToPrev();
+          readerTurn(delta, () => {
+            if (delta === 1) navigation.goToNext();
+            else stepBackOneDocument();
+          });
         }
         return;
       }
       turnQueued = false;
-      if (delta === 1 ? pagination.goToNextPage() : pagination.goToPrevPage()) return;
-      if (delta === 1) navigation.goToNext();
-      else navigation.goToPrev();
+      readerTurn(delta, () => {
+        if (delta === 1 ? pagination.goToNextPage() : pagination.goToPrevPage()) return;
+        if (delta === 1) navigation.goToNext();
+        else stepBackOneDocument();
+      });
     };
     requestAnimationFrame(retry);
   }
@@ -615,34 +813,38 @@
     navigation.goToChapter(index);
   }
   /**
-   * The page field's "go to", resolved in the unit the field is DISPLAYING.
+   * The page field's "go to": in paginated mode the number typed is a column of
+   * the chapter on screen, so it must move the chapter's own offset. Handing it
+   * to `navigation.handleGoToPage` would read the same number as a reading-order
+   * position and jump the reader to a different document — the same unit
+   * confusion the field itself had, one layer down.
    *
-   * With the whole-book switch on, the number the reader typed is a page of the
-   * BOOK: a column (paginated) or a document (scrolling). Handing it to
-   * `navigation.handleGoToPage` would read it as a reading-order position and
-   * jump to a different chapter — the same unit confusion the field itself had,
-   * one layer down. With the switch off (or with nothing measured, which is when
-   * the field falls back to the chapter's numbers) the old chapter-local
-   * behaviour is exactly what the number means.
-   *
-   * The document path needs no resolution: page N of the book IS reading-order
-   * position N-1, which is precisely what `navigation.handleGoToPage` does.
+   * The document path is kept for scroll mode and for a chapter whose layout is
+   * not measured yet, where a column number has nothing to address.
    */
   export async function handleGoToPage(page: number): Promise<boolean> {
-    if (bookTotalsOn && bookPosition && paginated) {
-      const target = chapterPageForBookPage(bookColumnCounts, page);
-      // Past the measured part of the book. Refusing is what keeps the field
-      // honest: the number reverts instead of landing somewhere it did not name.
+    // Measured paginated mode answers in columns, ALWAYS. `goToPage` reports
+    // whether the offset moved, and a page the reader is already on does not
+    // move it; falling through then handed the same number to the document
+    // path, which read "1" as reading-order position 0 and threw the reader to
+    // the cover.
+    if (chapterSpan && chapterPages) {
+      const target = chapterPageTarget(chapterSpan, page, countFor);
       if (!target) return false;
-      if (target.chapter === committedOrder && pagination.pageCount > 0) {
-        return pagination.goToPage(target.page);
+      if (target.position === lastRenderedChapter) {
+        pagination.goToPage(target.page);
+        return true;
       }
-      pendingBookPage = target;
-      navigation.goToChapter(target.chapter);
+      // Another document of the chapter: render it, entering on that page.
+      entryPage = { position: target.position, page: target.page };
+      navigation.goToChapter(target.position);
+      navigation.clearPendingFragment();
       return true;
     }
-    if (bookTotalsOn && bookPosition) return navigation.handleGoToPage(page);
-    if (paginatedMeasured && pagination.goToPage(page)) return true;
+    if (paginatedMeasured) {
+      pagination.goToPage(page);
+      return true;
+    }
     return navigation.handleGoToPage(page);
   }
   export function setZoom(percent: number): void {
@@ -650,6 +852,43 @@
   }
   export function getZoomPercent(): number {
     return fontSize;
+  }
+  /**
+   * The plain text of the chapter on screen, for the translation language
+   * fallback. Empty string means "no page text" — a cover, an image-only plate,
+   * or no chapter rendered yet. Kept in viewer `$state`, so it is written once
+   * per committed chapter render and read back without recomputation.
+   */
+  const bookmarkProbe = createEpubBookmarkProbe({
+    getIframeEl: () => iframeEl ?? null,
+    getScrollContainerEl: () => scrollContainerEl ?? null,
+    getSpineHrefs: () => spine.getSpineHrefs(),
+    getChapterHref: () =>
+      spine.getSpineHrefs()[currentSpineIndex] ??
+      stripFragment(spine.getToc()[navigation.currentChapterIndex]?.href ?? ''),
+  });
+  /** What the in-book search reads; null until the book's spine is known. */
+  export function getSearchSource(): EpubSearchSource | null {
+    const spineHrefs = spine.getSpineHrefs();
+    if (!metadata || spineHrefs.length === 0) return null;
+    return createEpubSearchSource({
+      bookId,
+      resourcesPath: metadata.resourcesPath,
+      spineHrefs,
+      toc: spine.getToc(),
+      readingOrder: navigation.readingOrder,
+    });
+  }
+  /** CFI of the first character on screen: what "bookmark this page" saves. */
+  export function getBookmarkCfi(): string | null {
+    return bookmarkProbe.cfiAtPageTop();
+  }
+  /** Whether a bookmark's CFI is on the page being read. */
+  export function isCfiOnScreen(cfi: string | null | undefined): boolean {
+    return bookmarkProbe.isCfiOnScreen(cfi);
+  }
+  export function getPageText(): string {
+    return pageText;
   }
   export function getCurrentPage(): number {
     return displayCurrentPage;
@@ -661,44 +900,47 @@
     return displayTotal;
   }
   /**
-   * Whether a forward turn can still do something.
-   *
-   * The page field's own numbers cannot answer this. In paginated mode they
-   * count the columns of the chapter on screen, so `page === total` holds at the
-   * last column of EVERY chapter — and a page turn at that point is not the end
-   * of anything: it renders the chapter's next document or the next chapter.
-   * Gating Next on the field disabled the control exactly where the reader needed
-   * it, and measured on *Prisioneros de la geografía* it was disabled on all 22
-   * multi-column documents at their last column (the wheel, which never consulted
-   * it, kept working, which is why the defect read as "the arrows do nothing").
-   *
-   * The whole-book total has the same flaw from the other side: it is the sum of
-   * the chapters measured SO FAR, so `page === total` again holds at the last page
-   * of every chapter on the way through the book. Neither total is the reader's
-   * boundary; the reading order is.
+   * Whether Next / Prev can still move, for the reader bar's arrows. Asked of the
+   * same state the turn itself steps through — the columns of the document on
+   * screen and the position `navigation` steps from — so an arrow is disabled
+   * only where a press would do nothing: the book's first and last page.
    */
-  export function getCanGoNext(): boolean {
-    if (paginated && pagination.pageCount > 0) {
-      if (pagination.currentPage < pagination.chapterTotal) return true;
-      return committedOrder < documentTotal - 1;
-    }
-    if (bookTotalsOn) return committedOrder < documentTotal - 1;
-    return displayCurrentPage < displayTotal;
+  function turnBounds(): TurnBounds {
+    return {
+      page: pagination.currentPage,
+      columnPages: paginatedMeasured ? pagination.pageCount : 0,
+      order: navigation.currentChapterIndex,
+      documentTotal,
+    };
   }
-
-  /**
-   * Whether a backward turn can still do something.
-   *
-   * The mirror of `getCanGoNext`, and the same defect: on the first column of any
-   * chapter the field reads page 1, so `page <= 1` disabled Prev on the first page
-   * of every chapter — the one place a reader going back needs it. A backward
-   * turn there renders the previous chapter's last document.
-   */
+  export function getCanGoNext(): boolean {
+    return canTurn(turnBounds(), 1);
+  }
   export function getCanGoPrev(): boolean {
-    if (paginated && pagination.pageCount > 0) {
-      return pagination.currentPage > 1 || committedOrder > 0;
+    return canTurn(turnBounds(), -1);
+  }
+  /**
+   * Pages left in the chapter on screen, or null outside measured paginated
+   * mode. Counted against `chapterTotal` — the same total that disables Next —
+   * so "last page of the chapter" and a dead Next can never disagree.
+   *
+   * `exact` is false while documents of this chapter that are not on screen are
+   * still ahead: each counts as one page until it is laid out, so the number is
+   * only a floor (measured: a 3-page title document said "1 page left" ahead of
+   * the chapter's 53-page body).
+   */
+  export function getChapterPagesLeft(): { count: number; exact: boolean } | null {
+    if (chapterPages) {
+      return {
+        count: Math.max(0, chapterPages.total - chapterPages.page),
+        exact: chapterPages.exact,
+      };
     }
-    return displayCurrentPage > 1;
+    if (!paginatedMeasured) return null;
+    return {
+      count: Math.max(0, pagination.chapterTotal - pagination.currentPage),
+      exact: pagination.laterDocuments === 0,
+    };
   }
   /**
    * Read-only snapshot for the opt-in diagnostic panel (`ReaderDiagnosticPanel`).
@@ -752,14 +994,6 @@
   function getThemeBgColor(): string {
     return zoomTheme.getThemeBgColor();
   }
-  /**
-   * The scrolling mode's only continuous position indicator. Painted with the
-   * READING theme's thumb colour, not the app's: the surface behind it is the
-   * book page, and the app palette can be the opposite brightness.
-   */
-  function getThemeScrollbarColor(): string {
-    return zoomTheme.getThemeScrollbarColor();
-  }
 
   $effect(() => {
     debugState.epub.currentChapterIndex = navigation.currentChapterIndex;
@@ -777,6 +1011,65 @@
     );
     zoomTheme.cleanup();
     pagination.cleanup();
+    pageMeasurer.dispose();
+  });
+
+  // The live count of the document on screen is the authority for it: it is
+  // what the reader actually sees, after every image and font settled. It is
+  // kept so walking back into this document needs no new measure.
+  $effect(() => {
+    const count = pagination.pageCount;
+    const position = lastRenderedChapter;
+    const key = layoutKey;
+    if (!paginated || position < 0 || count <= 0 || !key) return;
+    untrack(() => {
+      const id = `${key}|${position}`;
+      if (measuredCounts.get(id) === count) return;
+      measuredCounts.set(id, count);
+      measuredVersion += 1;
+    });
+  });
+
+  // Measure the chapter's other documents off-screen, one at a time. A chapter
+  // has a handful; a book whose outline names almost nothing can have dozens, so
+  // the run is capped and the rest stay "at least".
+  const pageMeasurer = createPageMeasurer();
+  const MAX_MEASURED_DOCUMENTS = 12;
+  $effect(() => {
+    const span = chapterSpan;
+    const box = pageBox;
+    const key = layoutKey;
+    const onScreen = lastRenderedChapter;
+    if (!span || !box || !key) return;
+    const wanted: number[] = [];
+    for (let at = span.start; at <= span.end && wanted.length < MAX_MEASURED_DOCUMENTS; at++) {
+      if (at !== onScreen) wanted.push(at);
+    }
+    let cancelled = false;
+    void (async () => {
+      for (const position of wanted) {
+        const id = `${key}|${position}`;
+        if (cancelled) return;
+        if (measuredCounts.has(id)) continue;
+        let srcdoc: string | null = null;
+        try {
+          srcdoc = await render.buildMeasureSrcdoc(position);
+        } catch {
+          srcdoc = null;
+        }
+        if (cancelled) return;
+        if (!srcdoc) continue;
+        const count = await pageMeasurer.measure(srcdoc, box);
+        if (cancelled) return;
+        if (count > 0 && !measuredCounts.has(id)) {
+          measuredCounts.set(id, count);
+          measuredVersion += 1;
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   });
 
   $effect(() => {
@@ -784,12 +1077,14 @@
     void fontSize;
     void fontFamily;
     void themeMode;
+    void publisherStyles;
     void lineHeight;
     void letterSpacing;
     void paragraphSpacing;
     void textAlign;
     void direction;
     void hyphenation;
+    void columns;
     void margins.top;
     void margins.right;
     void margins.bottom;
@@ -801,36 +1096,34 @@
         render.getEpoch() > 0
       )
         return;
-      footnote = null;
+      linkPopoverRequestId += 1;
+      linkPopover = null;
       render.renderChapter(navigation.currentChapterIndex);
       return;
     }
-    // Every setting that changes the text layout lands here, because this
-    // effect already voids them to make them reactive (see the `void` list
-    // above). `column-width` is pinned to the page box but the TEXT SIZE is not,
-    // so a font-size or spacing change reflows the chapter into a different
-    // number of columns while leaving the root's own border box — and therefore
-    // its `ResizeObserver` — untouched. Nothing else would notice: measured
-    // live, a step from 100% to 50% left the page field claiming "of 20" over a
-    // chapter that had reflowed to 7 columns.
+    // ── The layout-changed signal ──────────────────────────────────────────
+    // Every settings value this effect voids above (zoom/size/family, spacing,
+    // alignment, hyphens, margins, theme) changes how the chapter reflows, and
+    // none of them changes the root's BORDER BOX — so the two `ResizeObserver`s
+    // in the scheduler never fire for them, and the box key `refresh()` compares
+    // is unchanged too. That is the whole reason the page count used to go
+    // stale: measured on *Don Quijote*, in paginated mode on column 16 of 37,
+    // the field kept its previous total across every such edit — font size +20
+    // read "of 32" over 33 columns, paragraph spacing "of 47" over 52 170/1110
+    // columns, and a ctrl+wheel burst read "of 45" over 47. Nothing re-measured
+    // because nothing fired.
     //
-    // The recount goes through `pagination.refresh()` rather than being written
-    // here, so there is ONE path that restyles and derives the count: `refresh`
-    // owns the restyle-then-measure order, the coalescing for a zoom burst, and
-    // the re-read that catches a layout the browser had not committed yet.
-    // Calling `recount()` directly would restyle here and then measure through
-    // the composable's own cached box, which skips that re-read — which is how
-    // a step to 75% came to print "of 37" over 38 columns and stay there.
-    if (paginated) {
-      // `refresh` restyles only because a key in its `getStylesKey` moved: this
-      // effect runs for a settings change, but it can also re-run for a chapter
-      // or loading transition that changed none of them, and a restyle is a
-      // layout write. Skipping it there is what keeps the write out of the
-      // observer's path.
-      pagination.refresh();
-      return;
-    }
-    refreshReaderStyles();
+    // So this is a published signal, not a second measurement: `refresh()`
+    // restyles and then reads `scrollWidth`, and it is kept as the ONE path that
+    // derives the count. A recount that bypassed it would re-derive the page
+    // from the offset and reintroduce "thrown back to page 1" — `recount()` only
+    // CLAMPS, on purpose. `refresh()` with an unchanged box falls through to
+    // `recount()`, which is exactly the clamp-only behaviour wanted here.
+    //
+    // Called synchronously, before the effect returns: the restyle and the read
+    // must stay in the same task, or a zoom burst would measure a layout the
+    // next step has already replaced.
+    emitLayoutChanged();
   });
 
   // Paginated-mode lifecycle. One effect, two edges:
@@ -838,11 +1131,9 @@
   //  - a chapter render re-measures, because the new chapter is a new layout
   //    with its own page count, and the reader restarts at its first page.
   //
-  // A layout change on an ALREADY-open chapter is the settings effect above:
-  // zoom, font size, font family, line height, letter spacing, paragraph
-  // spacing, margins, alignment, direction, hyphenation and theme all change
-  // the column count without changing the page box, so none of them produces a
-  // resize for the observer below to see.
+  // Deliberately NOT in scope here: zoom, font-size and orientation changes as
+  // their own triggers. Those belong to phase 3, and the composable's guarded
+  // box observer already covers a window resize on an already-laid-out chapter.
   let paginationMode = $state(false);
   // The chapter index the pagination state currently describes. A render of a
   // *different* chapter resets paging; a re-render of the same one does not.
@@ -856,63 +1147,12 @@
     // `untrack`: entering/leaving publishes a measured box, and letting that
     // write feed back into this effect's dependencies would loop.
     untrack(() => {
-      // A mode change invalidates every cached page count. Columns and documents
-      // are different units, and a column total (`/ 345`) left standing over 43
-      // documents is the contradiction the whole-book switch exists to avoid.
-      // Cleared on both edges: the column counts are only valid for the layout
-      // they were measured from, and the reader may have changed the type size
-      // while scrolling.
-      bookPageCounts.clear(bookId);
       if (active) {
         paginationChapter = lastRenderedChapter;
         pagination.enter();
       } else {
         pagination.exit();
       }
-    });
-  });
-
-  // Record the chapter's measured column count, which is what the book total is
-  // a sum of. This runs on every measurement (first layout, chapter change, a
-  // zoom or font change that reflows the columns) and `record` ignores an
-  // unchanged value, so a measurement can never re-invalidate the graph that
-  // asked for it.
-  $effect(() => {
-    if (!paginated) return;
-    const position = committedOrder;
-    const count = pagination.pageCount;
-    if (position < 0 || count <= 0) return;
-    bookPageCounts.record(bookId, position, count);
-  });
-
-  // A different book in the same viewer instance must not inherit the previous
-  // one's cache: the counts are per layout, and the store is keyed by book id.
-  // A fresh open (the common case, where this component is mounted for the book)
-  // starts already in step and keeps whatever was measured last session.
-  let cachedBookId = untrack(() => bookId);
-  $effect(() => {
-    const id = bookId;
-    untrack(() => {
-      if (id === cachedBookId) return;
-      cachedBookId = id;
-      pendingBookPage = null;
-      bookPageCounts.clear(id);
-    });
-  });
-
-  // Apply a queued "go to book page" that named another chapter. The page inside
-  // that chapter only exists once its columns are measured, so the jump waits for
-  // the first count instead of writing a `scrollLeft` the layout would overwrite.
-  $effect(() => {
-    const pending = pendingBookPage;
-    if (!pending) return;
-    void lastRenderedChapter;
-    void pagination.pageCount;
-    untrack(() => {
-      if (pendingBookPage !== pending) return;
-      if (lastRenderedChapter !== pending.chapter || pagination.pageCount <= 0) return;
-      pendingBookPage = null;
-      if (pending.page <= pagination.pageCount) pagination.goToPage(pending.page);
     });
   });
 
@@ -934,7 +1174,12 @@
     untrack(() => {
       if (changedChapter) {
         paginationChapter = lastRenderedChapter;
-        pagination.resetForChapter();
+        const entry = entryPage?.position === lastRenderedChapter ? entryPage.page : null;
+        entryPage = null;
+        pagination.resetForChapter(
+          entry === 'end' ? { atEnd: true } : typeof entry === 'number' ? { atPage: entry } : {},
+        );
+        turnFeedback.onDocumentRendered(lastRenderedChapter);
       } else {
         pagination.restoreAfterRerender();
       }
@@ -945,10 +1190,10 @@
     // The image viewer owns the keyboard while it is open; its own handler runs
     // first and stops propagation, so this is a belt against a missed stop.
     if (imageViewer) return;
-    if (e.key === 'Escape' && footnote) {
-      // First Esc closes the note; the immersive chrome exits on the next one.
+    if (e.key === 'Escape' && linkPopover) {
+      // First Esc closes the link/footnote popover; immersive chrome exits on the next one.
       e.stopImmediatePropagation();
-      closeFootnote();
+      closeLinkPopover();
       return;
     }
     // U4 (selection-menu): one Esc, one layer. Selection menu before the
@@ -974,14 +1219,272 @@
 
   // U1 (fullscreen): the chapter iframe swallows mouse events, so the
   // workspace-level mousemove never fires over book text. Forward
-  // viewport-space coords. U5 (reading-quality): footnote `#` links open
-  // inline instead of jumping chapters. One effect, one click pipeline:
-  // highlights win, then footnotes, then tercile paging.
-  function closeFootnote(restoreScroll = true): void {
-    const returnScroll = footnote?.returnScroll;
-    footnote = null;
+  // viewport-space coords. U5 (reading-quality): EVERY `<a href>` click is
+  // intercepted so the `about:srcdoc` iframe never navigates natively to
+  // `asset.localhost` (cross-origin crash). One effect, one click pipeline:
+  // highlights win, then links/footnotes, then tercile paging.
+  function closeLinkPopover(restoreScroll = true): void {
+    linkPopoverRequestId += 1;
+    const returnScroll = linkPopover?.returnScroll;
+    linkPopover = null;
     if (restoreScroll && returnScroll !== undefined && zoomContainerEl) {
       zoomContainerEl.scrollTop = returnScroll;
+    }
+  }
+
+  async function openExternalLink(url: string): Promise<void> {
+    closeLinkPopover(false);
+    try {
+      await openUrl(url);
+    } catch {
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    }
+  }
+
+  function navigateToLinkTarget(
+    targetSpineIndex: number | null,
+    fragment: string | null,
+    reason: EpubJumpReason = 'link',
+  ): void {
+    const savedScroll = linkPopover?.returnScroll;
+    closeLinkPopover(false);
+    if (targetSpineIndex === null || targetSpineIndex === currentSpineIndex) {
+      if (!fragment) return;
+      pushCurrentJumpPoint(reason, savedScroll);
+      bridge.scrollToFragment(fragment);
+      return;
+    }
+    const orderPos = navigation.orderForSpine(targetSpineIndex);
+    if (orderPos < 0) return;
+    if (orderPos === navigation.currentChapterIndex) {
+      if (!fragment) return;
+      pushCurrentJumpPoint(reason, savedScroll);
+      bridge.scrollToFragment(fragment);
+      return;
+    }
+    pushCurrentJumpPoint(reason, savedScroll);
+    navigation.goToChapter(orderPos);
+    navigation.pendingFragment = fragment;
+  }
+
+  function resolveJumpLabel(chapterIndex: number): string {
+    const toc = spine.getToc();
+    const targetSpine = navigation.resolve(chapterIndex).spine;
+    const direct = toc.find(
+      (entry) => entry.index === targetSpine && entry.label.trim().length > 0,
+    );
+    if (direct) return direct.label.trim();
+    for (let pos = chapterIndex - 1; pos >= 0; pos -= 1) {
+      const sp = navigation.resolve(pos).spine;
+      const ancestor = toc.find((entry) => entry.index === sp && entry.label.trim().length > 0);
+      if (ancestor) return ancestor.label.trim();
+    }
+    return t('reader.jumpBackPageFallback', { page: displayCurrentPage });
+  }
+
+  function captureCurrentJumpPoint(
+    reason: EpubJumpReason,
+    scrollTopOverride?: number,
+  ): EpubJumpPoint | null {
+    if (lastRenderedChapter < 0) return null;
+    const chapterIndex = lastRenderedChapter;
+    const cfi = bookmarkProbe.cfiAtPageTop() ?? lastEmittedCfi;
+    const page = paginatedMeasured ? pagination.currentPage : displayCurrentPage;
+    const scrollTop = scrollTopOverride ?? zoomContainerEl?.scrollTop ?? 0;
+    const label = resolveJumpLabel(chapterIndex);
+    return { chapterIndex, cfi, page, scrollTop, label, reason };
+  }
+
+  function pushCurrentJumpPoint(reason: EpubJumpReason, scrollTopOverride?: number): void {
+    const point = captureCurrentJumpPoint(reason, scrollTopOverride);
+    if (point) jumpHistory.push(point);
+  }
+
+  /** Pop the jump-back stack and restore the saved reading position without pushing. */
+  export function jumpBack(): boolean {
+    const target = jumpHistory.pop();
+    if (!target) return false;
+    closeLinkPopover(false);
+    clearIframeSelection();
+    onselectionclear?.('jump-back');
+
+    const sameChapter =
+      target.chapterIndex === lastRenderedChapter &&
+      target.chapterIndex === navigation.currentChapterIndex;
+    if (sameChapter) {
+      if (paginated) {
+        if (target.cfi) {
+          bridge.scrollToCfi(target.cfi, { align: 'top' });
+          pagination.syncPageFromScroll();
+        } else if (target.page >= 1) {
+          pagination.goToPage(target.page);
+        }
+      } else if (target.cfi) {
+        bridge.scrollToCfi(target.cfi, { align: 'top' });
+      } else if (zoomContainerEl) {
+        zoomContainerEl.scrollTop = target.scrollTop;
+      }
+      bridge.emitPreciseLocation();
+      return true;
+    }
+
+    if (target.cfi) {
+      bridge.markTopAlignCfi(target.cfi);
+      navigation.pendingCfiScroll = target.cfi;
+      pendingJumpScrollTop = null;
+    } else if (paginated) {
+      entryPage = { position: target.chapterIndex, page: Math.max(1, target.page) };
+      pendingJumpScrollTop = null;
+    } else {
+      pendingJumpScrollTop = { chapterIndex: target.chapterIndex, scrollTop: target.scrollTop };
+    }
+    navigation.goToChapter(target.chapterIndex);
+    navigation.clearPendingFragment();
+    return true;
+  }
+
+  $effect(() => {
+    const rendered = lastRenderedChapter;
+    const pending = pendingJumpScrollTop;
+    if (!pending || rendered !== pending.chapterIndex) return;
+    pendingJumpScrollTop = null;
+    requestAnimationFrame(() => {
+      if (zoomContainerEl && !paginated) {
+        zoomContainerEl.scrollTop = pending.scrollTop;
+        bridge.emitPreciseLocation();
+      }
+    });
+  });
+
+  $effect(() => {
+    void bookId;
+    untrack(() => {
+      jumpHistory.clear();
+      lastEmittedCfi = null;
+      pendingJumpScrollTop = null;
+    });
+  });
+
+  function handleIframeLinkClick(
+    anchor: HTMLAnchorElement,
+    e: MouseEvent,
+    frame: HTMLIFrameElement,
+  ): void {
+    const rawHref = anchor.getAttribute('href');
+    const isNoteRef = isFootnoteReference(anchor);
+    const spineHrefs = spine.getSpineHrefs();
+    const currentHref =
+      spineHrefs[currentSpineIndex] ??
+      stripFragment(spine.getToc()[navigation.currentChapterIndex]?.href ?? '');
+    const resolved = resolveEpubLink(rawHref, currentHref, spineHrefs, currentSpineIndex);
+    const rect = frame.getBoundingClientRect();
+    const x = rect.left + e.clientX;
+    const y = rect.top + e.clientY;
+    const returnScroll = zoomContainerEl?.scrollTop ?? 0;
+
+    if (resolved.kind === 'external') {
+      linkPopoverRequestId += 1;
+      linkPopover = { kind: 'external', x, y, url: resolved.url, returnScroll };
+      return;
+    }
+
+    if (resolved.kind === 'same-chapter') {
+      linkPopoverRequestId += 1;
+      const doc = frame.contentDocument;
+      if (!doc) return;
+      const note = resolveFootnoteNote(`#${resolved.fragment}`, doc);
+      if (note) {
+        linkPopover = {
+          kind: 'internal',
+          x,
+          y,
+          text: note.text,
+          isFootnote: true,
+          loading: false,
+          targetSpineIndex: null,
+          fragment: resolved.fragment,
+          returnScroll,
+        };
+        return;
+      }
+      if (findFragmentElement(resolved.fragment, doc)) {
+        linkPopover = {
+          kind: 'internal',
+          x,
+          y,
+          text: t('reader.linkInternalFallback'),
+          isFootnote: isNoteRef,
+          loading: false,
+          targetSpineIndex: null,
+          fragment: resolved.fragment,
+          returnScroll,
+        };
+      }
+      return;
+    }
+
+    if (resolved.kind === 'cross-chapter') {
+      const reqId = ++linkPopoverRequestId;
+      const targetTocEntry = spine
+        .getToc()
+        .find((entry) => entry.index === resolved.targetSpineIndex);
+      const fallbackText = targetTocEntry?.label?.trim() || t('reader.linkInternalFallback');
+      const hasFragment = resolved.fragment !== null;
+
+      linkPopover = {
+        kind: 'internal',
+        x,
+        y,
+        text: hasFragment ? t('reader.linkLoading') : fallbackText,
+        isFootnote: isNoteRef || hasFragment,
+        loading: hasFragment,
+        targetSpineIndex: resolved.targetSpineIndex,
+        fragment: resolved.fragment,
+        returnScroll,
+      };
+
+      if (!hasFragment || !resolved.fragment) return;
+      const fragmentToResolve = resolved.fragment;
+      const targetSpineIdx = resolved.targetSpineIndex;
+
+      void invoke<EpubChapterContent>('get_epub_chapter', {
+        bookId,
+        chapterIndex: targetSpineIdx,
+      })
+        .then((chapterData) => {
+          if (reqId !== linkPopoverRequestId) return;
+          const parser = new DOMParser();
+          const targetDoc = parser.parseFromString(sanitizeEpubHtml(chapterData.html), 'text/html');
+          const note = resolveFootnoteNote(`#${fragmentToResolve}`, targetDoc);
+          if (reqId !== linkPopoverRequestId || !linkPopover || linkPopover.kind !== 'internal') {
+            return;
+          }
+          linkPopover = {
+            ...linkPopover,
+            text: note?.text ?? fallbackText,
+            loading: false,
+          };
+        })
+        .catch((err) => {
+          logger.warn(
+            'epub-link: failed to fetch cross-chapter footnote target',
+            {
+              targetSpineIdx,
+              error: err instanceof Error ? err.message : String(err),
+            },
+            'reader',
+          );
+          if (reqId !== linkPopoverRequestId || !linkPopover || linkPopover.kind !== 'internal') {
+            return;
+          }
+          linkPopover = {
+            ...linkPopover,
+            text: fallbackText,
+            loading: false,
+          };
+        });
     }
   }
 
@@ -1004,52 +1507,6 @@
      * a `srcdoc` swap cannot leave a second listener counting the same notch.
      */
     let detachFrameWheel: (() => void) | null = null;
-    /**
-     * The coalescing state for "one wheel notch is one page".
-     *
-     * One per effect run, next to the listener that owns it: a `srcdoc` swap
-     * re-attaches into a NEW document, and a window shared across documents
-     * would let the last notch of the outgoing chapter swallow the first notch
-     * of the incoming one.
-     */
-    const pageWheelGesture = createEpubPageWheelGesture();
-    /**
-     * A plain (unmodified) wheel over the chapter turns the page in paginated
-     * mode.
-     *
-     * In this mode the chapter is columns on `documentElement` and the root has
-     * `overflow-y: hidden` on purpose, so a vertical wheel has nothing to scroll
-     * and used to do nothing at all — measured live, `scrollLeft` stayed at 1276
-     * across a gesture while the Next control moved it by a column.
-     *
-     * The decision is pure (`epubPageWheel.ts`) and excludes ctrl/meta, so this
-     * never competes with `attachFrameZoomWheel` below: a zoom gesture is left
-     * completely untouched for it. `defaultPrevented` is honoured because the
-     * zoom listener runs first on this same document.
-     *
-     * The turn itself is delegated to `goToNext`/`goToPrev` — the functions the
-     * Next control and the arrow keys call — rather than writing `scrollLeft`
-     * here. Those own the restore gate, the queued press and the claimed page,
-     * and a second writer of the offset is how a page turn comes to disagree
-     * with the header.
-     */
-    const onPageWheel = (event: Event): void => {
-      const wheel = event as WheelEvent;
-      if (wheel.defaultPrevented) return;
-      const intent = resolveEpubPageWheelIntent(
-        wheel,
-        { paginated, pageCount: pagination.pageCount },
-        pageWheelGesture,
-        performance.now(),
-      );
-      if (intent === 'none') return;
-      // Claimed so the browser's own scroll cannot also act on this notch. Safe
-      // to do only after the decision said "turn": in scrolling mode this
-      // returns 'none' and the gesture is never touched.
-      wheel.preventDefault();
-      if (intent === 'next') goToNext();
-      else goToPrev();
-    };
     const onFrameScroll = (): void => {
       // Only meaningful in paginated mode; scrolling mode already reports
       // through the parent container's own listener.
@@ -1068,20 +1525,16 @@
       } catch {
         return;
       }
-      const anchor = target?.closest?.('a[href^="#"]') as HTMLAnchorElement | null;
-      if (anchor && frame.contentDocument) {
-        const note = resolveFootnoteNote(anchor.getAttribute('href'), frame.contentDocument);
-        if (note) {
-          e.preventDefault();
-          const rect = frame.getBoundingClientRect();
-          footnote = {
-            x: rect.left + e.clientX,
-            y: rect.top + e.clientY,
-            text: note.text,
-            returnScroll: zoomContainerEl?.scrollTop ?? 0,
-          };
-          return;
-        }
+      const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (anchor) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleIframeLinkClick(anchor, e, frame);
+        return;
+      }
+      if (linkPopover) {
+        closeLinkPopover(false);
+        return;
       }
       if (!onIframeClick) return;
       const isLink = !!target?.closest?.('a');
@@ -1114,10 +1567,6 @@
       doc.addEventListener('mousemove', onMove as EventListener);
       doc.addEventListener('mouseleave', onLeave);
       doc.addEventListener('click', onClick as EventListener);
-      // Removed first for the same reason as the listeners above: a duplicate
-      // wheel listener would count one notch twice.
-      doc.removeEventListener('wheel', onPageWheel, { capture: false });
-      doc.addEventListener('wheel', onPageWheel, { passive: false });
       // Paginated mode scrolls the chapter document itself, so a page turn
       // fires `scroll` here and never on the (pinned) parent container. Without
       // this listener the footer percentage and the highlight anchors would not
@@ -1160,7 +1609,6 @@
       doc.removeEventListener('mouseleave', onLeave);
       doc.removeEventListener('click', onClick as EventListener);
       doc.removeEventListener('scroll', onFrameScroll, true);
-      doc.removeEventListener('wheel', onPageWheel, { capture: false });
       for (const img of Array.from(doc.querySelectorAll('img'))) {
         img.removeEventListener('load', onPlateLoad);
       }
@@ -1189,7 +1637,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div
-  class="flex flex-col h-full w-full min-h-0 outline-none relative"
+  class="flex flex-col h-full w-full min-h-0 outline-none relative overflow-hidden"
   tabindex="-1"
   role="presentation"
   class:w-full={isFullscreen}
@@ -1210,12 +1658,12 @@
     <div
       data-testid="epub-scroll-container"
       bind:this={scrollContainerEl}
-      class="reader-scroll-surface flex-1 w-full min-h-0"
+      class="flex-1 w-full min-h-0"
       class:overflow-y-auto={!paginated}
       class:pb-16={!paginated}
       class:overflow-x-auto={paginated}
       class:overflow-y-hidden={paginated}
-      style="background: {getThemeBgColor()}; --reader-scrollbar-thumb: {getThemeScrollbarColor()};"
+      style="background: {getThemeBgColor()};"
       bind:this={zoomContainerEl}
       onscroll={handleContainerScroll}
     >
@@ -1233,26 +1681,71 @@
         title="chapter"
       ></iframe>
     </div>
-    {#if footnote}
+    {#if linkPopover}
+      {@const popover = linkPopover}
       {@const vw = typeof window !== 'undefined' ? window.innerWidth : 1024}
       {@const vh = typeof window !== 'undefined' ? window.innerHeight : 768}
       <div
         role="dialog"
-        aria-label={t('reader.footnoteBack')}
+        data-testid="epub-link-popover"
+        aria-label={popover.kind === 'external'
+          ? t('reader.linkOpenExternal')
+          : t('reader.footnoteBack')}
         class="fixed z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-(--color-border) bg-(--color-surface) p-4 shadow-xl"
-        style="left: {Math.max(16, Math.min(footnote.x, vw - 336))}px; top: {Math.max(
+        style="left: {Math.max(16, Math.min(popover.x, vw - 336))}px; top: {Math.max(
           16,
-          Math.min(footnote.y + 12, vh - 220),
+          Math.min(popover.y + 12, vh - 220),
         )}px;"
       >
-        <p class="text-sm leading-relaxed text-(--color-text)">{footnote.text}</p>
-        <button
-          type="button"
-          class="mt-3 cursor-pointer rounded-full bg-(--color-accent-blue) px-3 py-1.5 text-xs font-medium text-(--color-accent-on) hover:opacity-90"
-          onclick={() => closeFootnote()}
-        >
-          {t('reader.footnoteBack')}
-        </button>
+        {#if popover.kind === 'internal'}
+          <p
+            class="max-h-48 overflow-y-auto text-sm leading-relaxed text-(--color-text)"
+            class:opacity-60={popover.loading}
+          >
+            {popover.text}
+          </p>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="cursor-pointer rounded-full bg-(--color-accent-blue) px-3 py-1.5 text-xs font-medium text-(--color-accent-on) hover:opacity-90"
+              onclick={() =>
+                navigateToLinkTarget(
+                  popover.targetSpineIndex,
+                  popover.fragment,
+                  popover.isFootnote ? 'footnote' : 'link',
+                )}
+            >
+              {popover.isFootnote ? t('reader.footnoteGoTo') : t('reader.linkGoToSection')}
+            </button>
+            <button
+              type="button"
+              class="cursor-pointer rounded-full border border-(--color-border) bg-transparent px-3 py-1.5 text-xs font-medium text-(--color-text) hover:bg-(--color-border)/20"
+              onclick={() => closeLinkPopover(true)}
+            >
+              {popover.isFootnote ? t('reader.footnoteBack') : t('reader.linkClose')}
+            </button>
+          </div>
+        {:else}
+          <p class="break-all text-xs leading-relaxed text-(--color-text-muted)">
+            {popover.url}
+          </p>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="cursor-pointer rounded-full bg-(--color-accent-blue) px-3 py-1.5 text-xs font-medium text-(--color-accent-on) hover:opacity-90"
+              onclick={() => void openExternalLink(popover.url)}
+            >
+              {t('reader.linkOpenExternal')}
+            </button>
+            <button
+              type="button"
+              class="cursor-pointer rounded-full border border-(--color-border) bg-transparent px-3 py-1.5 text-xs font-medium text-(--color-text) hover:bg-(--color-border)/20"
+              onclick={() => closeLinkPopover(false)}
+            >
+              {t('reader.linkClose')}
+            </button>
+          </div>
+        {/if}
       </div>
     {/if}
     {#if imageViewer}
@@ -1263,5 +1756,13 @@
         {t}
       />
     {/if}
+    <ReaderJumpBackPill
+      target={jumpHistory.current}
+      {isFullscreen}
+      {chromeVisible}
+      onJumpBack={() => void jumpBack()}
+      onDismiss={() => jumpHistory.clear()}
+      {t}
+    />
   {/if}
 </div>

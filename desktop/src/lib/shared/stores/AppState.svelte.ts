@@ -14,6 +14,7 @@ import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
 import { loadNotifications } from '$lib/shared/stores/notificationCenter.svelte';
 import { loadNotificationPreferences } from '$lib/shared/services/notificationPreferences';
 import { logger } from '$lib/shared/logger/Logger';
+import { runDescriptiveBackfill } from '$lib/shared/books/descriptiveBackfill';
 import {
   clearPersistedAuth,
   loadPersistedAuth,
@@ -28,19 +29,30 @@ import {
   getLiveSession,
 } from '$lib/services/supabase';
 import type { Session } from '@supabase/supabase-js';
+import { createStartupTimer } from '$lib/shared/stores/startupTimer';
 import {
   signInAnonymously,
   restoreSession,
+  readStoredSession,
   signOut,
   isAnonymousSession,
 } from '$lib/shared/services';
 import { SyncService } from '$lib/shared/services/SyncService';
 import { dictionaryState } from '$lib/shared/stores/DictionaryState.svelte';
 import { syncHealthState } from '$lib/shared/stores/SyncHealthState.svelte';
+import type { ActiveUserPort } from '$lib/shared/ports/ActiveUserPort';
+import { TauriActiveUserAdapter } from '$lib/shared/ports/adapters/tauri/TauriActiveUserAdapter';
 import type { CommandErrorDto, ReaderBook } from '$lib/shared/types';
 import { createShelfQueryState, type AppRoute } from '$lib/shared/stores/HomeState';
+import {
+  createReadingSessionTracker,
+  type TrackedReadingSession,
+} from '$lib/shared/stores/readingSessionTracker';
+import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 type MaybeCommandError = Error & { commandError?: CommandErrorDto };
+
+const AUTH_RESTORE_BUDGET_MS = 1500;
 
 export class AppState {
   navigation = navigationState;
@@ -51,15 +63,32 @@ export class AppState {
   discover = discoverState;
   settings = settingsState;
   statsDomain = statsState;
+  /**
+   * EPUB reading time. The PDF viewer reports its own per-page sessions; an
+   * EPUB had no writer at all, so desktop EPUB reading never reached Stats.
+   */
+  readonly readingSessions = createReadingSessionTracker();
 
-  constructor() {
+  /**
+   * The backend's active-user slot is what DB-layer queries scope on, so it
+   * must track the session exactly: set on sign-in and session restore, cleared
+   * on sign-out. The default is the Tauri adapter; tests inject a double.
+   */
+  readonly #activeUserPort: ActiveUserPort;
+
+  constructor(activeUserPort: ActiveUserPort = new TauriActiveUserAdapter()) {
+    this.#activeUserPort = activeUserPort;
     this.bulkImport.onLibraryRefreshNeeded = () => this.loadLibrary();
     // The Discover download imports through the same pipeline as a file import;
     // without this seam the library singleton stays on its boot-time snapshot.
     this.discover.onLibraryRefreshNeeded = () => this.loadLibrary();
     this.reader.onStatsRefreshNeeded = async (bookId) => {
-      await this.statsDomain.loadStats(bookId);
+      await this.statsDomain.loadStats(bookId, authState.userId ?? '');
       await this.statsDomain.loadStreak(bookId, authState.userId ?? '');
+    };
+    this.reader.onPdfPageRestored = (bookId, page) => {
+      const book = this.library.getBookById(bookId);
+      if (book) this.library.updateBookPage(bookId, page, book.totalPages);
     };
   }
 
@@ -101,20 +130,44 @@ export class AppState {
     this.navigation.route = 'reader';
     this.search.resetSearch();
     this.library.recordReaderOpenMetric(book.format);
+    this.persistReadingSession(
+      parseBookFormat(book.format) === 'epub'
+        ? this.readingSessions.start(book.id, book.progressPercentage)
+        : this.readingSessions.end(),
+    );
     await this.reader.startReading(book);
-    void this.statsDomain.loadStats(book.id);
+    void this.statsDomain.loadStats(book.id, authState.userId ?? '');
+  }
+
+  /** Closes the open reading session: the reader was left or went to the background. */
+  endReadingSession = (): void => {
+    this.persistReadingSession(this.readingSessions.end());
+  };
+
+  /** Reopens a session when the window comes back while an EPUB is still open. */
+  resumeReadingSession = (): void => {
+    const bookId = this.reader.activeReadingBookId;
+    if (this.navigation.route !== 'reader' || !bookId || this.readingSessions.activeBookId) return;
+    const book = this.library.getBookById(bookId);
+    if (parseBookFormat(book?.format) !== 'epub') return;
+    this.readingSessions.start(bookId, this.reader.percentage);
+  };
+
+  private persistReadingSession(session: TrackedReadingSession | null): void {
+    if (!session) return;
+    const { bookId, ...event } = session;
+    void this.reader.saveReadingSession(bookId, event);
   }
 
   handleEpubLocationChange = async (
     nextLocation: string,
     nextPercentage: number,
   ): Promise<void> => {
-    if (!this.reader.activeReadingBookId) return;
-    await this.reader.handleEpubLocationChange(
-      this.reader.activeReadingBookId,
-      nextLocation,
-      nextPercentage,
-    );
+    const bookId = this.reader.activeReadingBookId;
+    if (!bookId) return;
+    this.persistReadingSession(this.readingSessions.activity(bookId, nextPercentage));
+    await this.reader.handleEpubLocationChange(bookId, nextLocation, nextPercentage);
+    this.library.recordProgress(bookId, this.reader.percentage, new Date().toISOString());
   };
 
   handlePdfPageChange = async (page: number, total: number): Promise<void> => {
@@ -162,10 +215,17 @@ export class AppState {
     this.library.readerError = null;
     this.bulkImport.isImporting = false;
     this.bulkImport.importProgress = null;
+    const startupTimer = createStartupTimer();
+    let needsAnonymousSignIn = false;
     let initialRoute: AppRoute = 'welcome';
     let restoredSupabaseSession = false;
+    // The active-user slot is decided by the auth flow but written AFTER it.
+    // Doing the write inside the auth `try` made a slot failure land in the
+    // auth `catch`, where it was reported as an auth-cache failure and could
+    // abort session restore. `undefined` means "the auth flow did not decide".
+    let activeUserToSync: string | null | undefined = undefined;
     try {
-      const supabaseSession = await restoreSession();
+      const supabaseSession = await this.restoreSessionBounded();
       if (supabaseSession) {
         // DA-3: an anonymous session is restored only as an RLS auth context.
         // It still gets the live-session cache and the authenticated sync
@@ -174,6 +234,7 @@ export class AppState {
         restoredSupabaseSession = true;
         setLiveSession(supabaseSession);
         this.hydrateAuthState(supabaseSession);
+        activeUserToSync = supabaseSession.user.id;
         this.startAuthenticatedSync();
         initialRoute = isAnonymousSession(supabaseSession) ? 'welcome' : 'home';
       } else {
@@ -181,22 +242,36 @@ export class AppState {
         if (cached) {
           if (cached.kind === 'local') {
             authState.setLocalUser(cached.profile satisfies LocalUserProfile);
+            // Local profiles have no Supabase id: the backend's active-user
+            // slot must be cleared, not left holding a previous session's id.
+            activeUserToSync = null;
             initialRoute = 'home';
           }
         } else {
-          await signInAnonymously();
+          needsAnonymousSignIn = true;
         }
       }
     } catch (error) {
       logger.error(
-        'Failed to read auth cache during init:',
+        'Auth restore during init failed:',
         { error: error instanceof Error ? error.message : String(error) },
         'app_shell',
       );
-      if (getLiveSession() === null && authState.userId === null) {
-        try {
-          await signInAnonymously();
-        } catch {}
+      if (getLiveSession() === null && authState.userId === null) needsAnonymousSignIn = true;
+    }
+    startupTimer.mark('session');
+    // Best-effort and deliberately outside the auth `try`: the slot is a
+    // query-scoping hint, so a backend write failure must degrade to a stale
+    // slot, never to "session restore did not happen".
+    if (activeUserToSync !== undefined) {
+      try {
+        await this.syncActiveUser(activeUserToSync);
+      } catch (error) {
+        logger.error(
+          'Active user slot sync failed during init:',
+          { error: error instanceof Error ? error.message : String(error) },
+          'app_shell',
+        );
       }
     }
     // Login–Drive separation: seed drive.json once from any pre-separation
@@ -210,6 +285,7 @@ export class AppState {
     try {
       await isDriveAuthorized();
     } catch {}
+    startupTimer.mark('drive');
     this.navigation.route = initialRoute;
     SyncService.setupOutboxProcessor();
     if (authState.userId && !restoredSupabaseSession) SyncService.syncBookCatalog();
@@ -218,6 +294,7 @@ export class AppState {
         const anonymous = isAnonymousSession(session);
         setLiveSession(session);
         SyncService.resetOutboxBreaker();
+        void this.syncActiveUserGuarded(session.user.id);
         this.startAuthenticatedSync();
         try {
           SyncService.setupAutoSync();
@@ -234,7 +311,7 @@ export class AppState {
           if (this.navigation.route === 'welcome') {
             this.navigation.route = 'home';
             this.loadLibrary();
-            this.statsDomain.loadStats(undefined);
+            this.statsDomain.loadStats(undefined, authState.userId ?? '');
           }
         }
         void this.loadDailyGoalForCurrentUser();
@@ -243,6 +320,7 @@ export class AppState {
       if (event === 'SIGNED_OUT') {
         clearLiveSession();
         authState.clearSupabaseSession();
+        this.clearActiveUserGuarded();
         try {
           SyncService.teardownAutoSync();
           syncHealthState.stopPoll();
@@ -270,12 +348,21 @@ export class AppState {
         } else clearLiveSession();
       }
     });
+    if (needsAnonymousSignIn) {
+      void signInAnonymously().catch((error: unknown) => {
+        logger.error(
+          'Anonymous sign-in during init failed:',
+          { error: error instanceof Error ? error.message : String(error) },
+          'app_shell',
+        );
+      });
+    }
     try {
       const [nextLocale] = await Promise.all([
         i18n.initializeLocale(),
         this.settings.loadReaderSettings(),
         this.loadLibrary(),
-        this.statsDomain.loadStats(undefined),
+        this.statsDomain.loadStats(undefined, authState.userId ?? ''),
         loadNotifications(),
         loadNotificationPreferences(),
       ]);
@@ -291,21 +378,54 @@ export class AppState {
       } catch {}
       this.settings.loadReaderSettings();
       this.loadLibrary();
-      this.statsDomain.loadStats(undefined);
+      this.statsDomain.loadStats(undefined, authState.userId ?? '');
     } finally {
+      void runDescriptiveBackfill()
+        .then((filled) => (filled > 0 ? this.loadLibrary() : undefined))
+        .catch(() => {});
       void this.loadDailyGoalForCurrentUser();
       this.statsDomain.syncDailyGoal(this.settings.dailyGoalMinutes);
       try {
         const uid = authState.userId;
         if (uid) void this.statsDomain.loadTodayMinutes(uid);
       } catch {}
+      startupTimer.mark('library');
       this.isInitialized = true;
+      logger.info(startupTimer.summary(), undefined, 'app_shell');
     }
+  }
+
+  private async restoreSessionBounded(): Promise<Session | null> {
+    const pending = restoreSession();
+    const timedOut = Symbol('timeout');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<typeof timedOut>((resolve) => {
+      timer = setTimeout(() => resolve(timedOut), AUTH_RESTORE_BUDGET_MS);
+    });
+    try {
+      const first = await Promise.race([pending, deadline]);
+      if (first !== timedOut) return first;
+    } finally {
+      clearTimeout(timer);
+    }
+    const stored = await readStoredSession();
+    if (!stored) return pending;
+    void pending
+      .then((refreshed) => {
+        if (refreshed === null) {
+          clearLiveSession();
+          authState.clearSupabaseSession();
+          this.navigateToWelcome();
+        }
+      })
+      .catch(() => {});
+    return stored;
   }
 
   signOutAndReturnToWelcome = async (): Promise<void> => {
     authState.clearLocalUser();
     authState.clearSupabaseSession();
+    await this.clearActiveUser();
     await clearPersistedAuth();
     await signOut();
     try {
@@ -322,6 +442,75 @@ export class AppState {
     this.navigateToWelcome();
     pushToast('success', this.t('welcome.signedOutToast'));
   };
+
+  /**
+   * Mirrors the session onto the backend's active-user slot.
+   *
+   * Best-effort: a backend write failure must not abort sign-in or session
+   * restore. The slot is a query-scoping hint, so degrading to "stale slot"
+   * beats degrading to "cannot sign in".
+   */
+  private async syncActiveUser(userId: string | null): Promise<void> {
+    try {
+      await this.#activeUserPort.setActiveUser(userId);
+    } catch (error) {
+      logger.error(
+        'Failed to set the active user:',
+        { error: error instanceof Error ? error.message : String(error) },
+        'app_shell',
+      );
+    }
+  }
+
+  /**
+   * Call-safe wrapper around {@link syncActiveUser} for fire-and-forget sites.
+   *
+   * `syncActiveUser` guards its own port call, but the *invocation* itself can
+   * still throw if `this` is not the `AppState` instance. `void someExpr()`
+   * does not catch that, so it escaped as an uncaught rejection and left the
+   * active-user slot silently empty. This wrapper guarantees the failure is
+   * logged and contained.
+   */
+  private syncActiveUserGuarded(userId: string | null): void {
+    try {
+      void this.syncActiveUser(userId);
+    } catch (error) {
+      logger.error(
+        'Active user slot sync failed:',
+        { error: error instanceof Error ? error.message : String(error) },
+        'app_shell',
+      );
+    }
+  }
+
+  /**
+   * Call-safe wrapper around {@link clearActiveUser} for fire-and-forget sites.
+   * See {@link syncActiveUserGuarded} for why the invocation needs its own guard.
+   */
+  private clearActiveUserGuarded(): void {
+    try {
+      void this.clearActiveUser();
+    } catch (error) {
+      logger.error(
+        'Active user slot clear failed:',
+        { error: error instanceof Error ? error.message : String(error) },
+        'app_shell',
+      );
+    }
+  }
+
+  /** Best-effort clear of the backend's active-user slot. See `syncActiveUser`. */
+  private async clearActiveUser(): Promise<void> {
+    try {
+      await this.#activeUserPort.clearActiveUser();
+    } catch (error) {
+      logger.error(
+        'Failed to clear the active user:',
+        { error: error instanceof Error ? error.message : String(error) },
+        'app_shell',
+      );
+    }
+  }
 
   private startAuthenticatedSync(): void {
     SyncService.setupOutboxProcessor();

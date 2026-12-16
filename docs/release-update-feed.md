@@ -48,8 +48,17 @@ https://github.com/<owner>/<repo>/releases/download/<tag>/latest-<platform>.json
     GitHub API asset URLs. A plain GET on an API asset URL returns asset
     metadata (`application/json`), not the binary; a plain GET on a browser
     download URL returns the binary.
-- The per-platform `latest-<platform>.json` pattern above applies to Android
-  (`latest-android.json` under the `android-v<version>` tag).
+- Android follows the same rule: the URL baked into a build (`-PupdateFeedUrl`)
+  is the versionless
+  `https://github.com/<owner>/<repo>/releases/download/android-latest/latest-android.json`,
+  a dedicated **prerelease** refreshed by
+  `scripts/release/publish-android-updater-feed.sh` after every `android-v*`
+  release. Each `android-v<version>` tag still carries its own
+  `latest-android.json` as the historical record. Builds released before the
+  fixed endpoint baked their own tag's URL, so the same script overwrites the
+  `latest-android.json` of every OLDER `android-v*` release with the newest
+  feed — the only way those installs can ever learn about an update. It never
+  moves a feed backwards (a rerun of an old tag leaves newer feeds alone).
 - Mock feed override: a build configured with a staging/mock feed URL fetches the
   mock feed instead of the production feed. Production feed infrastructure is not
   required for the check to succeed.
@@ -63,13 +72,13 @@ each entry carries a download `url` and a cryptographic `signature`.
 
 ```json
 {
-  "version": "0.6.0",
+  "version": "0.8.4",
   "notes": "Example release notes.",
   "pub_date": "2026-09-28T12:00:00Z",
   "channel": "stable",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/<owner>/<repo>/releases/download/desktop-v0.6.0/Nexo.Desktop_0.6.0_x64-setup.exe",
+      "url": "https://github.com/<owner>/<repo>/releases/download/desktop-v0.8.4/Nexo.Desktop_0.8.4_x64-setup.exe",
       "signature": "<tauri-action signature>"
     }
   }
@@ -130,11 +139,11 @@ reference exactly these names.
   `productName` (`Nexo Desktop`) and the version. The released asset name
   replaces the space in the local bundle name with a dot (the release asset's
   `label` keeps the space), so a bundle built as
-  `Nexo Desktop_0.6.0_amd64.AppImage` is published as
-  `Nexo.Desktop_0.6.0_amd64.AppImage`. Published shapes:
-  `Nexo.Desktop_0.6.0_x64_en-US.msi`, `Nexo.Desktop_0.6.0_x64-setup.exe`,
-  `Nexo.Desktop_0.6.0_universal.dmg`, `Nexo.Desktop_0.6.0_amd64.AppImage`,
-  `Nexo.Desktop_0.6.0_amd64.deb`, `Nexo.Desktop-0.6.0-1.x86_64.rpm`.
+  `Nexo Desktop_0.8.4_amd64.AppImage` is published as
+  `Nexo.Desktop_0.8.4_amd64.AppImage`. Published shapes:
+  `Nexo.Desktop_0.8.4_x64_en-US.msi`, `Nexo.Desktop_0.8.4_x64-setup.exe`,
+  `Nexo.Desktop_0.8.4_universal.dmg`, `Nexo.Desktop_0.8.4_amd64.AppImage`,
+  `Nexo.Desktop_0.8.4_amd64.deb`, `Nexo.Desktop-0.8.4-1.x86_64.rpm`.
   The desktop feed (`latest.json`) is authoritative for desktop download URLs —
   clients MUST follow the feed's per-platform `url` fields, not a filename
   convention.

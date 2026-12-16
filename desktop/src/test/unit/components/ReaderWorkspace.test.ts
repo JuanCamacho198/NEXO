@@ -6,7 +6,8 @@ const t = (key: string) => key;
 
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   getCurrentWebviewWindow: () => ({
-    setFullscreen: vi.fn(),
+    isFullscreen: vi.fn().mockResolvedValue(false),
+    setFullscreen: vi.fn().mockResolvedValue(undefined),
     minimize: vi.fn(),
     toggleMaximize: vi.fn(),
     close: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('$lib/shared/api/tauriClient', () => ({
 }));
 
 import ReaderWorkspace from '$lib/features/reader/chrome/ReaderWorkspace.svelte';
+import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 
 const makeBook = (overrides: Partial<{ format: string; filePath: string }> = {}) => ({
   id: 'book-1',
@@ -95,8 +97,19 @@ describe('ReaderWorkspace', () => {
     await fireEvent.click(screen.getByTestId('mock-pdfviewer-select'));
     const toolbar = document.querySelector('.selection-toolbar');
     expect(toolbar).toBeTruthy();
-    expect(toolbar?.getAttribute('style')).toContain('left: 116px');
-    expect(toolbar?.getAttribute('style')).toContain('top: 296px');
+    // The mock emits bounds (20,40)-(180,80) inside a container at (100,200).
+    // In WINDOW space the selection spans (120,240)-(280,280): center 200, so
+    // the 380px menu would span 10..390 — inside the 16px edge padding on the
+    // left, so the clamp pins it to 16. The toolbar is `position: fixed`, so
+    // these are window coordinates, not container ones.
+    //
+    // Y goes ABOVE the anchor: with no result panel open the placement reserves
+    // the row alone — the MEASURED 46px pill — plus 8px of offset, so the box
+    // starts at 240 - 46 - 8 = 186. The panel's 120px is reserved only while a
+    // panel is on screen; budgeting it unconditionally is what parked the menu
+    // ~130px above the word with nothing open.
+    expect(toolbar?.getAttribute('style')).toContain('left: 16px');
+    expect(toolbar?.getAttribute('style')).toContain('top: 186px');
   });
   it('windowed root fits its parent box instead of the viewport (U1.1)', () => {
     const { container } = render(ReaderWorkspace, {
@@ -123,6 +136,21 @@ describe('ReaderWorkspace', () => {
     const root = container.querySelector('section');
     expect(root?.className).toContain('fixed inset-0');
     expect(root?.className).toContain('h-screen');
+  });
+  it('leaving the reader from fullscreen does not strand the app in it', async () => {
+    const { unmount } = render(ReaderWorkspace, {
+      activeReadingBook: makeBook(),
+      t,
+      onBackToHome: () => undefined,
+    });
+
+    await fireEvent.click(screen.getByLabelText('pdf.fullscreenEnter'));
+    await tick();
+    expect(readerState.isFullscreen).toBe(true);
+    expect(screen.getByTestId('fullscreen-exit-hint')).toBeInTheDocument();
+
+    unmount();
+    expect(readerState.isFullscreen).toBe(false);
   });
   it('renders no phantom h-16 spacer for an overlay header (U1.3)', () => {
     const { container } = render(ReaderWorkspace, {

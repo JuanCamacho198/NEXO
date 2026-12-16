@@ -2,23 +2,32 @@ import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { hasEditableContext } from '$lib/features/reader/viewer-epub/keyboardNav';
 import { logger } from '$lib/shared/logger/Logger';
+import {
+  defaultSettleWindow,
+  enterWindowFullscreenSafe,
+  exitWindowFullscreenSafe,
+  type FullscreenAppWindow,
+} from '$lib/shared/shortcuts/fullscreen';
 
 // Symmetric edge bands: the top band clears the titlebar / traffic-light region
 // and the bottom band clears the revealed bar. Both are 72 so the same distance
 // from either edge feels the same and there is no second magic number.
 export const TOP_BAND = 72;
 export const BOTTOM_BAND = 72;
+export const BAR_HIDE_MS = 700;
+export const ENTER_PEEK_MS = 1200;
+export const CURSOR_HIDE_MS = 1500;
 
 export type ImmersiveChromeDeps = {
   getPanelOpen: () => boolean;
-  appWindow?: {
-    isFullscreen: () => Promise<boolean>;
-    setFullscreen: (v: boolean) => Promise<void>;
-  };
+  appWindow?: FullscreenAppWindow;
+  settleWindow?: () => Promise<void>;
 };
 
 export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
   isFullscreen: boolean;
+  readonly topBarVisible: boolean;
+  readonly bottomBarVisible: boolean;
   readonly chromeVisible: boolean;
   readonly headerVisible: boolean;
   readonly edgeNavVisible: boolean;
@@ -28,6 +37,8 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
   readonly mouseX: number;
   readonly mouseY: number;
   readonly _idleTimer: ReturnType<typeof setTimeout> | null;
+  readonly _barHideTimer: ReturnType<typeof setTimeout> | null;
+  readonly _cursorTimer: ReturnType<typeof setTimeout> | null;
   readonly _pendingFrame: number | null;
   resetIdleTimer(): void;
   updateEdgeNav(x: number): void;
@@ -36,44 +47,115 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
   handleWorkspaceMouseLeave(): void;
   handleGlobalKeydown(e: KeyboardEvent): void;
   toggleFullscreen(): void;
+  exitFullscreen(): void;
   toggleWindowFullscreen(): Promise<void>;
   cleanup(): void;
 } {
   const appWindow =
     deps.appWindow ?? (getCurrentWebviewWindow() as unknown as ImmersiveChromeDeps['appWindow']);
+  const settleWindow = deps.settleWindow ?? defaultSettleWindow;
 
   let isFullscreen = $state(false);
-  // Single shared visibility value. Header and footer both read this one state
-  // through their getters, so their visibility can never diverge.
-  let chromeVisible = $state(true);
+  // Independent visibility per bar: hovering the top edge reveals only the top
+  // bar, hovering the bottom edge reveals only the bottom bar, and panels or
+  // entering fullscreen briefly reveal both.
+  let topBarVisible = $state(true);
+  let bottomBarVisible = $state(true);
+  const chromeVisible = $derived(topBarVisible || bottomBarVisible);
   let edgeNavVisible = $state(false);
-  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let barHideTimer: ReturnType<typeof setTimeout> | null = null;
+  let barHideMode: 'none' | 'peek' | 'leave' = 'none';
+  let cursorTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingFrame: number | null = null;
+  let pointerSeen = $state(false);
   let mouseX = $state(0);
   let mouseY = $state(0);
-  const hoverTop = $derived(mouseY < TOP_BAND);
-  const hoverBottom = $derived(mouseY > window.innerHeight - BOTTOM_BAND);
-  // U3 trick: cursor is visible on every move, hidden only by the idle clock.
-  // Derived state alone would keep it hidden across content-area moves
-  // (header stays hidden there), so this is explicit state driven by the
-  // same 2.5s timer.
+  const hoverTop = $derived(pointerSeen && mouseY < TOP_BAND);
+  const hoverBottom = $derived(pointerSeen && mouseY > window.innerHeight - BOTTOM_BAND);
+  // U3 trick: cursor is visible on every move, hidden only by its own idle
+  // clock so moving in the center keeps the pointer visible while letting the
+  // bars disappear on their faster 700ms countdown.
   let cursorHidden = $state(false);
 
-  function resetIdleTimer(): void {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = null;
+  function isNearEdge(x: number): boolean {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 9999;
+    return x < 120 || x > w - 120;
+  }
+
+  function clearBarHideTimer(): void {
+    if (barHideTimer) clearTimeout(barHideTimer);
+    barHideTimer = null;
+    barHideMode = 'none';
+  }
+
+  function clearCursorTimer(): void {
+    if (cursorTimer) clearTimeout(cursorTimer);
+    cursorTimer = null;
+  }
+
+  function armBarHideTimer(delay: number, mode: 'peek' | 'leave'): void {
+    clearBarHideTimer();
+    barHideMode = mode;
+    barHideTimer = setTimeout(() => {
+      barHideTimer = null;
+      barHideMode = 'none';
+      if (!isFullscreen || deps.getPanelOpen()) return;
+      if (!hoverTop) topBarVisible = false;
+      if (!hoverBottom) bottomBarVisible = false;
+      if (!pointerSeen || !isNearEdge(mouseX)) edgeNavVisible = false;
+    }, delay);
+  }
+
+  function armCursorTimer(): void {
+    clearCursorTimer();
     cursorHidden = false;
-    // A pointer resting in either band, or an open panel, forces the shared
-    // visibility. One check covers both bars because the clock is shared.
-    if (!isFullscreen || hoverTop || hoverBottom || deps.getPanelOpen()) {
-      chromeVisible = true;
+    if (!isFullscreen || hoverTop || hoverBottom || deps.getPanelOpen()) return;
+    cursorTimer = setTimeout(() => {
+      cursorTimer = null;
+      if (isFullscreen && !hoverTop && !hoverBottom && !edgeNavVisible && !deps.getPanelOpen()) {
+        cursorHidden = true;
+      }
+    }, CURSOR_HIDE_MS);
+  }
+
+  function syncBarHideTimer(fromCenterMove = false): void {
+    if (!isFullscreen || deps.getPanelOpen()) {
+      clearBarHideTimer();
+      topBarVisible = true;
+      bottomBarVisible = true;
       return;
     }
-    idleTimer = setTimeout(() => {
-      if (isFullscreen && !hoverTop && !hoverBottom && !deps.getPanelOpen()) chromeVisible = false;
-      if (isFullscreen && !hoverTop && !hoverBottom && !edgeNavVisible && !deps.getPanelOpen())
-        cursorHidden = true;
-    }, 2500);
+    const hasUnhoveredVisibleBar =
+      (topBarVisible && !hoverTop) || (bottomBarVisible && !hoverBottom);
+    if (!hasUnhoveredVisibleBar) {
+      clearBarHideTimer();
+      return;
+    }
+    if (barHideTimer === null) {
+      armBarHideTimer(BAR_HIDE_MS, 'leave');
+      return;
+    }
+    // Moving into the center reading area shortens the 1200ms enter-peek to
+    // the 700ms leave hide, but once in 'leave' mode further mouse moves in
+    // the center MUST NOT reset or extend the countdown.
+    if (fromCenterMove && barHideMode === 'peek') {
+      armBarHideTimer(BAR_HIDE_MS, 'leave');
+    }
+  }
+
+  function resetIdleTimer(): void {
+    if (!isFullscreen || deps.getPanelOpen()) {
+      clearBarHideTimer();
+      clearCursorTimer();
+      cursorHidden = false;
+      topBarVisible = true;
+      bottomBarVisible = true;
+      return;
+    }
+    if (hoverTop) topBarVisible = true;
+    if (hoverBottom) bottomBarVisible = true;
+    syncBarHideTimer(false);
+    armCursorTimer();
   }
 
   function updateEdgeNav(x: number): void {
@@ -81,21 +163,27 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
       edgeNavVisible = false;
       return;
     }
-    const w = typeof window !== 'undefined' ? window.innerWidth : 9999;
-    const nearEdge = x < 120 || x > w - 120;
-    edgeNavVisible = nearEdge;
+    edgeNavVisible = isNearEdge(x);
   }
 
   function queueMove(x: number, y: number): void {
     if (pendingFrame !== null) return;
     pendingFrame = requestAnimationFrame(() => {
       pendingFrame = null;
+      pointerSeen = true;
       mouseX = x;
       mouseY = y;
       updateEdgeNav(x);
-      if (isFullscreen && (y < TOP_BAND || y > window.innerHeight - BOTTOM_BAND))
-        chromeVisible = true;
-      resetIdleTimer();
+      if (isFullscreen) {
+        const inTop = y < TOP_BAND;
+        const inBottom = y > window.innerHeight - BOTTOM_BAND;
+        if (inTop) topBarVisible = true;
+        if (inBottom) bottomBarVisible = true;
+        syncBarHideTimer(!inTop && !inBottom);
+        armCursorTimer();
+      } else {
+        resetIdleTimer();
+      }
     });
   }
 
@@ -113,6 +201,37 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
       pendingFrame = null;
     }
     edgeNavVisible = false;
+    pointerSeen = false;
+    if (isFullscreen && !deps.getPanelOpen()) {
+      syncBarHideTimer(false);
+    }
+  }
+
+  // "Full screen" means the screen, not the window: entering also takes the
+  // window fullscreen, over the taskbar. Leaving gives back only what entering
+  // took, so a window that was already fullscreen (F11) stays that way. The
+  // calls are queued because a quick in-and-out must land in order.
+  let windowQueue: Promise<void> = Promise.resolve();
+  let ownsWindowFullscreen = false;
+  let wasMaximizedBeforeFullscreen = false;
+
+  function syncWindowFullscreen(enter: boolean): void {
+    windowQueue = windowQueue.then(async () => {
+      try {
+        if (enter) {
+          if (ownsWindowFullscreen || (await appWindow!.isFullscreen())) return;
+          wasMaximizedBeforeFullscreen = await enterWindowFullscreenSafe(appWindow!, settleWindow);
+          ownsWindowFullscreen = true;
+        } else if (ownsWindowFullscreen) {
+          ownsWindowFullscreen = false;
+          const restoreMaximized = wasMaximizedBeforeFullscreen;
+          wasMaximizedBeforeFullscreen = false;
+          await exitWindowFullscreenSafe(appWindow!, restoreMaximized, settleWindow);
+        }
+      } catch {
+        logger.warn('Tauri window fullscreen API not available', {}, 'reader');
+      }
+    });
   }
 
   function toggleFullscreen(): void {
@@ -120,26 +239,49 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
     isFullscreen = next;
     readerState.isFullscreen = next;
     cursorHidden = false;
+    syncWindowFullscreen(next);
     if (next) {
-      // U6 discoverability: always open visible. The 2.5s idle clock fades
-      // header + cursor; edges fade on the first move back to center.
-      chromeVisible = true;
+      // U6 discoverability: open both bars briefly (1200ms) on fullscreen
+      // entry, then hide them smoothly unless hovered or a panel is open.
+      topBarVisible = true;
+      bottomBarVisible = true;
       edgeNavVisible = true;
-      resetIdleTimer();
-    } else {
-      chromeVisible = true;
-      edgeNavVisible = false;
-      if (idleTimer) {
-        clearTimeout(idleTimer);
-        idleTimer = null;
+      if (deps.getPanelOpen()) {
+        clearBarHideTimer();
+        clearCursorTimer();
+      } else {
+        armBarHideTimer(ENTER_PEEK_MS, 'peek');
+        armCursorTimer();
       }
+    } else {
+      topBarVisible = true;
+      bottomBarVisible = true;
+      edgeNavVisible = false;
+      clearBarHideTimer();
+      clearCursorTimer();
     }
   }
+
+  /** Leaving the reader must never strand the app in fullscreen. */
+  function exitFullscreen(): void {
+    if (isFullscreen) toggleFullscreen();
+  }
+
+  let wasMaximizedBeforeWindowFullscreen = false;
 
   async function toggleWindowFullscreen(): Promise<void> {
     try {
       const cur = await appWindow!.isFullscreen();
-      await appWindow!.setFullscreen(!cur);
+      if (!cur) {
+        wasMaximizedBeforeWindowFullscreen = await enterWindowFullscreenSafe(
+          appWindow!,
+          settleWindow,
+        );
+      } else {
+        const restoreMaximized = wasMaximizedBeforeWindowFullscreen;
+        wasMaximizedBeforeWindowFullscreen = false;
+        await exitWindowFullscreenSafe(appWindow!, restoreMaximized, settleWindow);
+      }
     } catch {
       logger.warn('Tauri window fullscreen API not available', {}, 'reader');
     }
@@ -171,10 +313,8 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
   }
 
   function cleanup(): void {
-    if (idleTimer) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
-    }
+    clearBarHideTimer();
+    clearCursorTimer();
     if (pendingFrame !== null) {
       cancelAnimationFrame(pendingFrame);
       pendingFrame = null;
@@ -188,16 +328,17 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
     set isFullscreen(v: boolean) {
       isFullscreen = v;
     },
+    get topBarVisible() {
+      return topBarVisible;
+    },
+    get bottomBarVisible() {
+      return bottomBarVisible;
+    },
     get chromeVisible() {
       return chromeVisible;
     },
-    // Read-only alias for the previous header-only name. It reads the shared
-    // value and deliberately exposes NO setter: having no setter is the
-    // guarantee that nothing can write one bar's visibility independently of
-    // the other. There is no `footerVisible` member at all — the footer reads
-    // this same getter.
     get headerVisible() {
-      return chromeVisible;
+      return topBarVisible;
     },
     get edgeNavVisible() {
       return edgeNavVisible;
@@ -218,7 +359,13 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
       return mouseY;
     },
     get _idleTimer() {
-      return idleTimer;
+      return barHideTimer ?? cursorTimer;
+    },
+    get _barHideTimer() {
+      return barHideTimer;
+    },
+    get _cursorTimer() {
+      return cursorTimer;
     },
     get _pendingFrame() {
       return pendingFrame;
@@ -230,6 +377,7 @@ export function createImmersiveChrome(deps: ImmersiveChromeDeps): {
     handleWorkspaceMouseLeave,
     handleGlobalKeydown,
     toggleFullscreen,
+    exitFullscreen,
     toggleWindowFullscreen,
     cleanup,
   };

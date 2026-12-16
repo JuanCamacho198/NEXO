@@ -37,42 +37,6 @@
         { "name": "meta", "types": ["book"] }
       ],
       "installUrl": null
-    },
-    {
-      "id": "librivox",
-      "name": "LibriVox",
-      "version": "1.0.0",
-      "types": ["book"],
-      "catalogs": [{ "type": "book", "id": "librivox", "name": "LibriVox" }],
-      "resources": [
-        { "name": "catalog", "types": ["book"] },
-        { "name": "meta", "types": ["book"] }
-      ],
-      "installUrl": null
-    },
-    {
-      "id": "wikisource",
-      "name": "Wikisource",
-      "version": "1.0.0",
-      "types": ["book"],
-      "catalogs": [{ "type": "book", "id": "wikisource", "name": "Wikisource" }],
-      "resources": [
-        { "name": "catalog", "types": ["book"] },
-        { "name": "meta", "types": ["book"] }
-      ],
-      "installUrl": null
-    },
-    {
-      "id": "faded-page",
-      "name": "Faded Page",
-      "version": "1.0.0",
-      "types": ["book"],
-      "catalogs": [{ "type": "book", "id": "faded-page", "name": "Faded Page" }],
-      "resources": [
-        { "name": "catalog", "types": ["book"] },
-        { "name": "meta", "types": ["book"] }
-      ],
-      "installUrl": null
     }
   ]
 }

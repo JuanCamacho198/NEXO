@@ -1,4 +1,5 @@
 import { authState } from '$lib/shared/stores/AuthState.svelte';
+import { correctedNowIso } from '$lib/shared/stores/clockOffset.svelte';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
 import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
 import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewerAdapter';
@@ -15,6 +16,18 @@ export type BookmarkItem = {
   pageNumber: number;
   title?: string;
   createdAt: string;
+  updatedAt?: string;
+  cfiLocation?: string | null;
+  locatorJson?: string | null;
+};
+
+export type BookmarkPlace = {
+  cfiLocation?: string | null;
+  locatorJson?: string | null;
+  /** Shown in the list: the chapter's name. Empty for a PDF page. */
+  title?: string | null;
+  /** Whole-book progression 0..1. */
+  position?: number;
 };
 
 export function createBookmarksState(
@@ -23,11 +36,7 @@ export function createBookmarksState(
   readonly bookmarksList: BookmarkItem[];
   readonly bookmarksLoading: boolean;
   loadBookmarks(bookId: string): Promise<void>;
-  addBookmark(
-    bookId: string,
-    pageNumber: number,
-    location?: { cfiLocation?: string | null; locatorJson?: string | null },
-  ): Promise<void>;
+  addBookmark(bookId: string, pageNumber: number, location?: BookmarkPlace): Promise<void>;
   removeBookmark(id: string, bookId: string): Promise<void>;
 } {
   const outboxDao = deps.outboxDao ?? defaultOutboxDao;
@@ -61,18 +70,22 @@ export function createBookmarksState(
   async function addBookmark(
     bookId: string,
     pageNumber: number,
-    location?: { cfiLocation?: string | null; locatorJson?: string | null },
+    location?: BookmarkPlace,
   ): Promise<void> {
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
+    const title = location?.title?.trim() || undefined;
     captureBreadcrumb('action', BREADCRUMB_LABELS.BOOKMARK_ADD, { bookId, bookmarkId: id });
     try {
       await viewerPort.saveBookmark({
         id,
         bookId,
         pageNumber,
-        title: `Page ${pageNumber}`,
+        position: location?.position,
+        title,
         createdAt,
+        cfiLocation: location?.cfiLocation ?? null,
+        locatorJson: location?.locatorJson ?? null,
       });
       if (authState.userId) {
         void outboxDao.add(
@@ -84,8 +97,8 @@ export function createBookmarksState(
             bookId,
             cfiLocation: location?.cfiLocation ?? `page:${pageNumber}`,
             locatorJson: location?.locatorJson ?? null,
-            titleSnippet: `Page ${pageNumber}`,
-            updatedAt: createdAt,
+            titleSnippet: title ?? null,
+            updatedAt: correctedNowIso(),
           }),
         );
       }
@@ -105,7 +118,7 @@ export function createBookmarksState(
     try {
       await viewerPort.deleteBookmark(id);
       if (authState.userId && bookmark) {
-        const updatedAt = new Date().toISOString();
+        const updatedAt = correctedNowIso();
         void outboxDao.add(
           'BOOKMARK',
           id,
@@ -113,7 +126,7 @@ export function createBookmarksState(
           JSON.stringify({
             userId: authState.userId,
             bookId,
-            cfiLocation: `page:${bookmark.pageNumber}`,
+            cfiLocation: bookmark.cfiLocation || `page:${bookmark.pageNumber}`,
             titleSnippet: bookmark.title ?? null,
             deletedAt: updatedAt,
             updatedAt,

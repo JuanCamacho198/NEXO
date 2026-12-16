@@ -26,6 +26,8 @@ export type UpsertBookInput = {
   createdAt: string;
   updatedAt: string;
   genre?: string | null;
+  language?: string | null;
+  publicationDate?: string | null;
 };
 
 export interface LibraryPort {
@@ -34,6 +36,10 @@ export interface LibraryPort {
   scanFolder(path: string): Promise<ScanFolderResult>;
   upsertBook(book: UpsertBookInput): Promise<void>;
   hideBook(bookId: string): Promise<void>;
+  updateBookDescriptiveMetadata(
+    bookId: string,
+    input: { description: string | null; publisher: string | null; tags: string[] },
+  ): Promise<void>;
   setReadingStatus(bookId: string, status: string | null): Promise<void>;
   listCollections(): Promise<CollectionDto[]>;
   createCollection(payload: CreateCollectionInput): Promise<CollectionDto>;
@@ -45,7 +51,7 @@ export interface LibraryPort {
   deleteBookCover(bookId: string): Promise<void>;
   extractEpubCover(bookId: string, filePath: string): Promise<boolean>;
   getPerBookSizes(): Promise<PerBookSize[]>;
-  getFileBytes(filePath: string): Promise<number[]>;
+  getFileBytes(filePath: string): Promise<Uint8Array>;
   saveBookFile(
     id: string,
     data: number[],

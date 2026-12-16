@@ -15,7 +15,7 @@ on:
   # `Detect ... relevant changes` pattern): a required check whose workflow
   # never starts leaves the PR BLOCKED forever.
   #
-  # No `branches` filter (same rationale as android/web): feature-branch-chain
+  # No `branches` filter (same rationale as android): feature-branch-chain
   # slices target intermediate branches, not `main`, and `branches: [main]`
   # silently skipped desktop CI for every slice.
   pull_request:
@@ -75,8 +75,8 @@ jobs:
             ${{ runner.os }}-bun-
 
       - name: Install dependencies (frozen lockfile)
-        # Root workspace: a single bun.lock at the repo root serves desktop,
-        # web, and packages/*; the install runs at the repo root.
+        # Root workspace: a single bun.lock at the repo root serves desktop
+        # and packages/*; the install runs at the repo root.
         run: bun install --frozen-lockfile
 
       - name: Run check + format:check + lint + focused vitest

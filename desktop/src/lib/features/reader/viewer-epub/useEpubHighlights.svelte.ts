@@ -61,6 +61,8 @@ export function createEpubHighlights(deps: EpubHighlightsDeps): {
     y: number;
     color: string;
     text?: string;
+    /** The highlight's box in the iframe viewport (see the overlay's `anchorRect`). */
+    rect?: { left: number; right: number; top: number; bottom: number } | null;
     pageNumber: number;
   }): void;
   handleEpubHighlightFailed(msg: {
@@ -81,6 +83,8 @@ export function createEpubHighlights(deps: EpubHighlightsDeps): {
     y: number;
     color: string;
     text?: string;
+    /** The highlight's box in the iframe viewport (see the overlay's `anchorRect`). */
+    rect?: { left: number; right: number; top: number; bottom: number } | null;
     pageNumber: number;
   }): void {
     if (msg.pageNumber !== deps.getCurrentSpineIndex()) return;
@@ -92,6 +96,14 @@ export function createEpubHighlights(deps: EpubHighlightsDeps): {
       text: msg.text,
       x: msg.x + frameRect.left,
       y: msg.y + frameRect.top,
+      anchor: msg.rect
+        ? {
+            left: msg.rect.left + frameRect.left,
+            right: msg.rect.right + frameRect.left,
+            top: msg.rect.top + frameRect.top,
+            bottom: msg.rect.bottom + frameRect.top,
+          }
+        : undefined,
     });
   }
 
@@ -116,10 +128,12 @@ export function createEpubHighlights(deps: EpubHighlightsDeps): {
     if (!msg?.id || typeof msg.pageNumber !== 'number') return;
     const arr = deps.getPersistedHighlights();
     const idx = arr.findIndex((h) => h.id === msg.id);
-    if (idx >= 0 && arr[idx].pageNumber !== msg.pageNumber) {
-      arr[idx] = { ...arr[idx], pageNumber: msg.pageNumber };
-      deps.setPersistedHighlights?.(arr);
-    }
+    // Only a real page change is written. Every paint reports "placed"; writing
+    // each report sent 580 synchronous updates for one open of a book with 168
+    // highlights and held the IPC queue for 11 s, so the reader waited on them.
+    if (idx < 0 || arr[idx].pageNumber === msg.pageNumber) return;
+    arr[idx] = { ...arr[idx], pageNumber: msg.pageNumber };
+    deps.setPersistedHighlights?.(arr);
     void viewerPort.updateHighlight({ id: msg.id, pageNumber: msg.pageNumber }).catch(() => {});
   }
 

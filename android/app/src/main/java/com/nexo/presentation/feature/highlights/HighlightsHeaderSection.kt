@@ -1,137 +1,111 @@
 package com.nexo.presentation.feature.highlights
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nexo.R
-import com.nexo.domain.model.AuthSession
 import com.nexo.presentation.viewmodel.highlights.HighlightsSyncState
-import com.nexo.ui.components.molecules.NexoHeader
+import com.nexo.ui.components.atoms.NexoIconButton
+import com.nexo.ui.components.molecules.NexoTopAppBar
+import com.nexo.ui.components.molecules.TopBarIdentity
+import com.nexo.ui.components.molecules.TopLevelVariant
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.theme.NexoDimens
+import com.nexo.ui.theme.nexoColors
 
+/**
+ * Highlights header: the same top-level bar as Library and Discover — avatar,
+ * title, search and the reading streak — followed by a sync confirmation that
+ * slides in while a manual sync runs and right after it.
+ *
+ * Syncing is started by pulling the list down; the bar carries no refresh
+ * button of its own.
+ */
 @Composable
 fun HighlightsHeaderSection(
-    authSession: AuthSession?,
-    onOpenAccount: () -> Unit,
+    identity: TopBarIdentity,
     onSearchClick: () -> Unit,
     syncState: HighlightsSyncState,
-    onSyncRefresh: () -> Unit,
+    isManualTriggered: Boolean = false,
 ) {
     val isSyncing = syncState is HighlightsSyncState.Syncing
     val isSynced = syncState is HighlightsSyncState.Synced
+    // An automatic pull only announces itself if the holder surfaced it, which
+    // it does solely past the slow-pull threshold.
+    val showsSyncing = isSyncing && isManualTriggered
 
-    NexoHeader(
-        title = stringResource(R.string.home_nexo_title),
-        avatarImageUrl = authSession?.photoUrl,
-        avatarInitials = authSession?.displayName?.take(2)?.uppercase() ?: "NP",
-        onAvatarClick = onOpenAccount,
-        avatarContentDescription = stringResource(R.string.home_avatar_content_description),
-        onSearchClick = onSearchClick,
+    NexoTopAppBar(
+        title = stringResource(R.string.highlights_title),
+        variant = TopLevelVariant.Home,
+        userInitial = identity.userInitial,
+        avatarImageUrl = identity.avatarUrl,
+        avatarContentDescription = identity.avatarContentDescription,
+        onAvatarClick = identity.onAvatarClick,
+        streakDays = identity.streakDays,
+        streakStatus = identity.streakStatus,
+        onStreakClick = identity.onStreakClick,
+        streakContentDescription = identity.streakContentDescription,
+        backContentDescription = stringResource(R.string.nav_back),
+        actions = {
+            NexoIconButton(
+                icon = NexoIcons.Search,
+                contentDescription = stringResource(R.string.search_label),
+                onClick = onSearchClick,
+                size = NexoDimens.topBarActionTarget,
+                iconSize = NexoDimens.topBarActionIcon,
+            )
+        },
     )
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+    AnimatedVisibility(
+        visible = showsSyncing || isSynced,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.highlights_title),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.highlights_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(
-            onClick = onSyncRefresh,
-            modifier =
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-        ) {
-            if (isSyncing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = stringResource(R.string.highlights_refresh_content_description),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        Box(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+            SyncPill(isSyncing = showsSyncing)
         }
     }
+}
 
-    if (isSyncing || isSynced) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                tonalElevation = 2.dp,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Text(
-                            text = stringResource(R.string.highlights_syncing),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = NexoIcons.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = stringResource(R.string.highlights_synced),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
-            }
+@Composable
+private fun SyncPill(isSyncing: Boolean) {
+    val colors = nexoColors
+    Row(
+        modifier =
+            Modifier
+                .clip(CircleShape)
+                .background(colors.surface)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (isSyncing) {
+            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+            Text(text = stringResource(R.string.highlights_syncing), style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+        } else {
+            Icon(imageVector = NexoIcons.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.accentGreen)
+            Text(text = stringResource(R.string.highlights_synced), style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
         }
     }
 }

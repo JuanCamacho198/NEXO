@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BOOK_FORMATS } from '$lib/shared/books/bookFormat';
 
 export type ValidationKey =
   | 'import.validation.invalidInput'
@@ -37,7 +38,7 @@ export class ValidationError extends Error {
 
 const formatSchema = z.preprocess(
   (value) => (typeof value === 'string' ? value.trim().toLowerCase() : value),
-  z.enum(['epub', 'pdf']),
+  z.enum(BOOK_FORMATS),
 );
 
 const bookImportInputSchema = z.object({

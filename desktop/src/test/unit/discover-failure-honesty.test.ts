@@ -33,7 +33,7 @@ import {
 } from '$lib/shared/services/catalog';
 
 /** 2026-06-10 ⇒ the doyle / poe / wilde author shelves (railRotation fixture). */
-const PINNED_DAY = new Date(2026, 5, 10, 12);
+const PINNED_DAY = new Date(2026, 5, 16, 12);
 const pinnedNow = (): Date => PINNED_DAY;
 
 const SOURCE = BUILTIN_GOOGLEBOOKS;
@@ -44,7 +44,8 @@ function book(id: string, authors: string[] = ['Author']): CatalogBook {
     provider: 'googlebooks',
     title: `Title ${id}`,
     authors,
-    coverUrl: null,
+    // Rail books must carry a cover: coverless books are dropped from rails.
+    coverUrl: `https://covers.example.org/${id}.jpg`,
     languages: ['en'],
     subjects: ['Fiction'],
     downloadUrl: null,
@@ -70,6 +71,12 @@ function scriptedProvider(onSearch: (query: string) => Promise<PagedResult>) {
       return paged([]);
     },
     supportsFeatured(): boolean {
+      return false;
+    },
+    async topic(): Promise<PagedResult> {
+      return paged([]);
+    },
+    supportsTopic(): boolean {
       return false;
     },
     resolveDownloadUrl(): string {
@@ -164,7 +171,16 @@ describe('Discover failure honesty — rail state', () => {
 
   function railsWith(outcome: (query: string) => Promise<PagedResult>) {
     const { provider } = scriptedProvider(outcome);
-    return new DiscoverRailsDomainState({ provider, now: pinnedNow });
+    // The plan has four rails: two topic shelves (the `?topic=` door), the popular
+    // shelf (via `featured`) and the opds shelf. The scripted outcome must cover
+    // every door, or a rail would hide instead of failing.
+    const withFeatured: CatalogProvider = {
+      ...provider,
+      supportsTopic: () => true,
+      topic: (term) => outcome(term),
+      featured: () => outcome('featured'),
+    };
+    return new DiscoverRailsDomainState({ provider: withFeatured, now: pinnedNow });
   }
 
   it('marks every rail Error (not offline) on a 403 upstream failure', async () => {
@@ -173,7 +189,7 @@ describe('Discover failure honesty — rail state', () => {
 
     await state.refreshRails();
 
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Error', 'Error', 'Error']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(['Error', 'Error', 'Error', 'Error']);
     // A permission failure is not a connectivity failure.
     expect(state.rails.every((rail) => rail.kind === 'Error' && !rail.offline)).toBe(true);
     state.dispose();
@@ -183,7 +199,7 @@ describe('Discover failure honesty — rail state', () => {
     const forbidden = catalogError('UPSTREAM_ERROR', 'upstream status 403');
     const failedOnce = { done: false };
     const state = railsWith((query) => {
-      // Fail exactly the first rail request, let the other two succeed.
+      // Fail exactly the first rail request, let the other three succeed.
       if (!failedOnce.done) {
         failedOnce.done = true;
         return Promise.reject(forbidden);
@@ -194,7 +210,7 @@ describe('Discover failure honesty — rail state', () => {
     await state.refreshRails();
 
     expect(state.rails[0]?.kind).toBe('Error');
-    expect(state.rails.filter((rail) => rail.kind === 'Loaded')).toHaveLength(2);
+    expect(state.rails.filter((rail) => rail.kind === 'Loaded')).toHaveLength(3);
     state.dispose();
   });
 

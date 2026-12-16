@@ -20,6 +20,11 @@
   const isConnecting = $derived(driveState.isConnecting);
   const lastError = $derived(driveState.lastError);
   const showError = $derived(!isAuthorized && !isConnecting && lastError !== null);
+  const errorText = $derived(
+    lastError === 'DRIVE_OFFLINE'
+      ? t('settings.sync.drive.offline')
+      : t('settings.sync.drive.connectFailed'),
+  );
 
   $effect(() => {
     void isDriveAuthorized();
@@ -30,7 +35,8 @@
     // beginDriveConnect feeds driveState itself; surface failures only —
     // cancel stays silent (Android parity), success flips the section.
     if (result.kind === 'failure') {
-      pushToast('error', result.message || t('settings.sync.drive.connectFailed'));
+      // The technical message is already in the log; the reader gets plain copy.
+      pushToast('error', t('settings.sync.drive.connectFailed'));
     } else if (result.kind === 'success') {
       pushToast('success', t('settings.sync.drive.connected'));
     }
@@ -49,15 +55,15 @@
         class="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-(--color-text-muted)"
         aria-hidden="true"
       ></span>
-      <span class="flex-1 text-xs text-(--color-primary)"
+      <span class="flex-1 text-sm text-(--color-secondary)"
         >{t('settings.sync.drive.connecting')}</span
       >
     </div>
   {:else if showError}
     <div class="flex items-center gap-3">
       <span class="h-2.5 w-2.5 shrink-0 rounded-full bg-(--color-error)" aria-hidden="true"></span>
-      <span class="flex-1 text-xs text-(--color-error)">{lastError}</span>
-      <Button variant="primary" data-testid="drive-retry" onclick={() => void handleConnect()}>
+      <span class="flex-1 text-sm text-(--color-error)">{errorText}</span>
+      <Button variant="accent" data-testid="drive-retry" onclick={() => void handleConnect()}>
         <span>{t('error.retry')}</span>
       </Button>
     </div>
@@ -69,7 +75,7 @@
           : 'bg-(--color-text-muted)'}"
         aria-hidden="true"
       ></span>
-      <span class="flex-1 text-xs text-(--color-primary)">
+      <span class="flex-1 text-sm text-(--color-secondary)">
         {isAuthorized ? t('settings.sync.drive.connected') : t('settings.sync.drive.notConnected')}
       </span>
       {#if isAuthorized}
@@ -81,7 +87,7 @@
           <span>{t('settings.sync.drive.disconnect')}</span>
         </Button>
       {:else}
-        <Button variant="primary" data-testid="drive-connect" onclick={() => void handleConnect()}>
+        <Button variant="accent" data-testid="drive-connect" onclick={() => void handleConnect()}>
           <span>{t('settings.sync.drive.connect')}</span>
         </Button>
       {/if}

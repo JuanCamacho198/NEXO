@@ -1,0 +1,20 @@
+-- Desktop computed the per-line geometry of a PDF selection and then threw it
+-- away. The four rect_* columns hold ONE bounding box of the whole selection,
+-- already multiplied by the render scale, so a two-line highlight reloaded as a
+-- single rectangle and there was no field for the rect list Android writes.
+--
+-- `rect_json` is the authoritative geometry, matching the approved cross-device
+-- contract (Android: `HighlightRectCodec`):
+--   {"v":1,"rects":[{"left":0.0,"top":0.0,"width":0.0,"height":0.0}, …]}
+-- page-relative CSS px at scale 1, top-left origin, numbers rounded to 2
+-- decimals on write.
+--
+-- The rect_* columns stay NOT NULL and keep being written as a derived scaled
+-- bounding box: SQLite cannot relax NOT NULL without rebuilding the table, and
+-- rebuilding live user data to tidy a column nothing renders from is not worth
+-- the risk. Nothing reads them for rendering any more.
+--
+-- Nullable on purpose: rows created before this migration have no rect list and
+-- their scale was never recorded, so their geometry cannot be reconstructed.
+-- They keep rendering nothing, exactly as they did.
+ALTER TABLE highlights ADD COLUMN rect_json TEXT;

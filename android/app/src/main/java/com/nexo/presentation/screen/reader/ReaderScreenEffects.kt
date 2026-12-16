@@ -2,6 +2,7 @@ package com.nexo.presentation.screen.reader
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.WindowInsetsController
@@ -31,15 +32,15 @@ fun ReaderScreenEffects(
     bookFormat: String,
     bookIdentitySource: String = "snapshot",
     lastInteractionAt: Long,
+    autoHideArmed: Boolean,
+    onLoadRequested: () -> Unit,
     currentChapterIndex: Int,
     currentPdfPage: Int,
-    lastBookmarkTrigger: Long,
     viewModel: ReaderViewModel,
     view: View,
     controlsVisible: Boolean,
     onControlsVisibleChange: (Boolean) -> Unit,
     onLastInteractionChange: (Long) -> Unit,
-    onBookmarkRibbonVisibleChange: (Boolean) -> Unit,
     onShowChrome: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -57,28 +58,12 @@ fun ReaderScreenEffects(
 
     DisposableEffect(isFullscreen) {
         if (isFullscreen) {
-            view.windowInsetsController?.let { controller ->
-                controller.hide(
-                    android.view.WindowInsets.Type
-                        .systemBars(),
-                )
-                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
+            hideSystemBars(view)
         } else {
-            view.windowInsetsController?.let { controller ->
-                controller.show(
-                    android.view.WindowInsets.Type
-                        .systemBars(),
-                )
-            }
+            showSystemBars(view)
         }
         onDispose {
-            view.windowInsetsController?.let { controller ->
-                controller.show(
-                    android.view.WindowInsets.Type
-                        .systemBars(),
-                )
-            }
+            showSystemBars(view)
         }
     }
 
@@ -97,10 +82,11 @@ fun ReaderScreenEffects(
             DebugLog.info(TAG, "loadBook trigger bookId=$selectedBookId format=$bookFormat source=$bookIdentitySource")
             viewModel.loadBookWithFallback(selectedBookId, bookFilePath, bookFormat)
         }
+        onLoadRequested()
     }
 
-    LaunchedEffect(isFullscreen, lastInteractionAt) {
-        if (!isFullscreen) return@LaunchedEffect
+    LaunchedEffect(isFullscreen, lastInteractionAt, autoHideArmed) {
+        if (!isFullscreen || !autoHideArmed) return@LaunchedEffect
         val snapshot = lastInteractionAt
         delay(FULLSCREEN_AUTOHIDE_MS)
         if (lastInteractionAt == snapshot) {
@@ -116,12 +102,57 @@ fun ReaderScreenEffects(
             onLastInteractionChange(SystemClock.elapsedRealtime())
         }
     }
+}
 
-    LaunchedEffect(lastBookmarkTrigger) {
-        if (lastBookmarkTrigger != 0L) {
-            onBookmarkRibbonVisibleChange(true)
-            delay(2_200L)
-            onBookmarkRibbonVisibleChange(false)
+/**
+ * Hides the status and navigation bars while the reader is in immersive mode.
+ *
+ * `WindowInsetsController`, `WindowInsets.Type.systemBars()` and
+ * `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` are all API 30, so the controller path is
+ * guarded and API 26-29 falls back to the legacy `systemUiVisibility` flags. The flags
+ * chosen mirror what `WindowInsetsControllerCompat` does internally on those levels:
+ * `Type.systemBars()` expands to [SYSTEM_UI_FLAG_FULLSCREEN] plus
+ * [SYSTEM_UI_FLAG_HIDE_NAVIGATION]. The `LAYOUT` variants are added as well so the WebView
+ * keeps laying out under the now-hidden bars instead of reflowing when they reappear.
+ */
+private fun hideSystemBars(view: View) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        view.windowInsetsController?.let { controller ->
+            controller.hide(
+                android.view.WindowInsets.Type
+                    .systemBars(),
+            )
+            controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+    } else {
+        @Suppress("DEPRECATION")
+        view.systemUiVisibility = view.systemUiVisibility or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+    }
+}
+
+/** Restores the status and navigation bars. Counterpart of [hideSystemBars]. */
+private fun showSystemBars(view: View) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        view.windowInsetsController?.let { controller ->
+            controller.show(
+                android.view.WindowInsets.Type
+                    .systemBars(),
+            )
+        }
+    } else {
+        @Suppress("DEPRECATION")
+        view.systemUiVisibility = view.systemUiVisibility and
+            (
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            ).inv()
     }
 }

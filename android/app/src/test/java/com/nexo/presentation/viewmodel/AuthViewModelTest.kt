@@ -1,12 +1,19 @@
 package com.nexo.presentation.viewmodel
 
+import app.cash.turbine.test
+import com.nexo.R
 import com.nexo.data.remote.sync.SyncOrchestrator
 import com.nexo.data.remote.sync.SyncState
+import com.nexo.domain.auth.AuthFailureKind
 import com.nexo.domain.error.AppError
+import com.nexo.domain.error.AuthErrorCodes
 import com.nexo.domain.error.ErrorCategory
+import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.AuthSession
 import com.nexo.domain.repository.AuthRepository
+import com.nexo.testutil.FakeStringResolver
 import com.nexo.testutil.MainDispatcherRule
+import io.mockk.unmockkAll
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +22,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,6 +33,25 @@ import org.junit.Test
 class AuthViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @After
+    fun tearDown() = unmockkAll()
+
+    private companion object {
+        /**
+         * Real English copy for the one key AuthViewModel resolves, so the
+         * snackbar assertions pin display text rather than a placeholder.
+         */
+        val FAKE_STRINGS =
+            FakeStringResolver(
+                mapOf(
+                    R.string.auth_snackbar_reset_email_sent to "Reset email sent",
+                    R.string.auth_error_generic to "Couldn't sign in. Try again.",
+                    R.string.auth_error_network to "Can't reach the server.",
+                    R.string.auth_error_signup_stale_session to "Already registered or pending.",
+                ),
+            )
+    }
 
     @Test
     fun init_mapsConfigErrorKind_whenCurrentSessionFailsWithConfigError() =
@@ -48,6 +75,7 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = false,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
 
             advanceUntilIdle()
@@ -62,7 +90,7 @@ class AuthViewModelTest {
             val session = AuthSession(userId = "u1", email = "u1@test.com")
             val repository =
                 FakeAuthRepository(
-                    signInWithGoogleResult = Result.success(session),
+                    signInWithGoogleIdTokenResult = Result.success(session),
                 )
             val viewModel =
                 AuthViewModel(
@@ -70,6 +98,7 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -84,7 +113,7 @@ class AuthViewModelTest {
         runTest {
             val repository =
                 FakeAuthRepository(
-                    signInWithGoogleResult =
+                    signInWithGoogleIdTokenResult =
                         Result.failure(
                             AppError(
                                 category = ErrorCategory.AUTH,
@@ -100,6 +129,7 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -107,7 +137,65 @@ class AuthViewModelTest {
             advanceUntilIdle()
 
             assertNull(viewModel.uiState.value.currentSession)
-            assertEquals("User cancelled", viewModel.uiState.value.errorMessage)
+            assertEquals("Couldn't sign in. Try again.", viewModel.uiState.value.errorMessage)
+        }
+
+    @Test
+    fun handleGoogleIdToken_neverExposesRawExceptionText_whenTimeoutLeaks() =
+        runTest {
+            val raw = "Request timeout has expired [url=https://x.supabase.co/auth/v1/token, request_timeout=10000 ms]"
+            val repository =
+                FakeAuthRepository(
+                    signInWithGoogleIdTokenResult = Result.failure(java.io.IOException(raw)),
+                )
+            val viewModel =
+                AuthViewModel(
+                    authRepository = repository,
+                    syncOrchestrator = FakeSyncOrchestrator(),
+                    isAuthConfigured = true,
+                    hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
+                )
+            advanceUntilIdle()
+
+            viewModel.uiEvent.test {
+                viewModel.handleGoogleIdToken("test-id-token")
+                val snackbar = awaitItem() as UiEvent.ShowSnackbar
+                assertEquals("Couldn't sign in. Try again.", snackbar.message)
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertEquals("Couldn't sign in. Try again.", viewModel.uiState.value.errorMessage)
+        }
+
+    @Test
+    fun signIn_showsNetworkCopy_whenRepositoryReportsNetworkCode() =
+        runTest {
+            val repository =
+                FakeAuthRepository(
+                    signInResult =
+                        Result.failure(
+                            AppError(
+                                category = ErrorCategory.NETWORK,
+                                code = AuthErrorCodes.NETWORK,
+                                message = AuthErrorCodes.NETWORK,
+                                component = "SupabaseAuthRepository",
+                            ),
+                        ),
+                )
+            val viewModel =
+                AuthViewModel(
+                    authRepository = repository,
+                    syncOrchestrator = FakeSyncOrchestrator(),
+                    isAuthConfigured = true,
+                    hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
+                )
+            advanceUntilIdle()
+
+            viewModel.signIn("a@b.com", "password123")
+            advanceUntilIdle()
+
+            assertEquals("Can't reach the server.", viewModel.uiState.value.errorMessage)
         }
 
     @Test
@@ -124,6 +212,7 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = true,
                     hasAuthWiringIssue = true,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -143,6 +232,7 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -177,6 +267,7 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -210,6 +301,7 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -217,7 +309,7 @@ class AuthViewModelTest {
             advanceUntilIdle()
 
             assertNull(viewModel.uiState.value.currentSession)
-            assertEquals("already registered", viewModel.uiState.value.errorMessage)
+            assertEquals("Already registered or pending.", viewModel.uiState.value.errorMessage)
             // Stale-session fix: a failure must classify (UNKNOWN here — AppError AUTH
             // is not CONFIG/WIRING), never leak a previous kind.
             assertEquals(AuthFailureKind.UNKNOWN, viewModel.uiState.value.failureKind)
@@ -244,6 +336,7 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -266,6 +359,7 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -298,14 +392,83 @@ class AuthViewModelTest {
                     syncOrchestrator = FakeSyncOrchestrator(),
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
             viewModel.resetPassword("missing@test.com")
             advanceUntilIdle()
 
-            assertEquals("no account", viewModel.uiState.value.errorMessage)
+            assertEquals("Couldn't sign in. Try again.", viewModel.uiState.value.errorMessage)
             assertEquals(AuthFailureKind.UNKNOWN, viewModel.uiState.value.failureKind)
+        }
+
+    // ── resetPassword snackbar copy ──────────────────────────────────────
+    // Pins the exact text emitted through getString. The success path resolves
+    // auth_snackbar_reset_email_sent, which declares no format arguments; the
+    // failure path uses the exception message verbatim. Both are asserted so a
+    // change in the string seam cannot silently alter display copy.
+
+    @Test
+    fun resetPassword_emitsResetEmailSentSnackbar_whenSucceeds() =
+        runTest {
+            val repository =
+                FakeAuthRepository(
+                    resetPasswordResult = Result.success(Unit),
+                )
+            val viewModel =
+                AuthViewModel(
+                    authRepository = repository,
+                    syncOrchestrator = FakeSyncOrchestrator(),
+                    isAuthConfigured = true,
+                    hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
+                )
+            advanceUntilIdle()
+
+            viewModel.uiEvent.test {
+                viewModel.resetPassword("user@test.com")
+
+                val event = awaitItem()
+                assertTrue("Expected snackbar, got ${event::class.simpleName}", event is UiEvent.ShowSnackbar)
+                assertEquals("Reset email sent", (event as UiEvent.ShowSnackbar).message)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun resetPassword_emitsRepositoryMessageSnackbar_whenFails() =
+        runTest {
+            val repository =
+                FakeAuthRepository(
+                    resetPasswordResult =
+                        Result.failure(
+                            AppError(
+                                category = ErrorCategory.AUTH,
+                                code = "RESET_PASSWORD_FAILED",
+                                message = "no account",
+                                component = "SupabaseAuthRepository",
+                            ),
+                        ),
+                )
+            val viewModel =
+                AuthViewModel(
+                    authRepository = repository,
+                    syncOrchestrator = FakeSyncOrchestrator(),
+                    isAuthConfigured = true,
+                    hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
+                )
+            advanceUntilIdle()
+
+            viewModel.uiEvent.test {
+                viewModel.resetPassword("missing@test.com")
+
+                val event = awaitItem()
+                assertTrue("Expected snackbar, got ${event::class.simpleName}", event is UiEvent.ShowSnackbar)
+                assertEquals("Couldn't sign in. Try again.", (event as UiEvent.ShowSnackbar).message)
+                cancelAndIgnoreRemainingEvents()
+            }
         }
 
     // ── sync-layer-split PR-3 — AuthViewModel orchestrator wiring ────────
@@ -328,6 +491,7 @@ class AuthViewModelTest {
                     syncOrchestrator = orchestrator,
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -357,6 +521,7 @@ class AuthViewModelTest {
                     syncOrchestrator = orchestrator,
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -385,6 +550,7 @@ class AuthViewModelTest {
                     syncOrchestrator = orchestrator,
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -407,7 +573,7 @@ class AuthViewModelTest {
             val session = AuthSession(userId = "user-123", email = "u1@test.com")
             val repository =
                 FakeAuthRepository(
-                    signInWithGoogleResult = Result.success(session),
+                    signInWithGoogleIdTokenResult = Result.success(session),
                 )
             val orchestrator = FakeSyncOrchestrator()
             val viewModel =
@@ -416,6 +582,7 @@ class AuthViewModelTest {
                     syncOrchestrator = orchestrator,
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
                 )
             advanceUntilIdle()
 
@@ -432,10 +599,71 @@ class AuthViewModelTest {
             )
         }
 
+    // ── DEBUG E2E bypass coverage (handleGoogleIdToken) ──────────────────
+    // AuthViewModel short-circuits the repository when BuildConfig.DEBUG and
+    // the token is the exact E2E mock token. Both directions matter: the
+    // positive case proves the bypass works, the negative case proves it is
+    // NOT wider than the single literal.
+
+    @Test
+    fun handleGoogleIdToken_usesMockSession_whenDebugBypassTokenIsUsed() =
+        runTest {
+            val repository =
+                FakeAuthRepository(
+                    signInWithGoogleIdTokenResult =
+                        Result.failure(IllegalStateException("repository must not be called on the mock path")),
+                )
+            val orchestrator = FakeSyncOrchestrator()
+            val viewModel =
+                AuthViewModel(
+                    authRepository = repository,
+                    syncOrchestrator = orchestrator,
+                    isAuthConfigured = true,
+                    hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
+                )
+            advanceUntilIdle()
+
+            viewModel.handleGoogleIdToken("test-token-jcamachomolina503")
+            advanceUntilIdle()
+
+            assertEquals(0, repository.signInWithGoogleIdTokenCallCount)
+            val session = viewModel.uiState.value.currentSession
+            assertEquals("test-jcamachomolina503", session?.userId)
+            assertEquals("jcamachomolina503@gmail.com", session?.email)
+            assertEquals("google", session?.provider)
+            assertEquals("test-token-jcamachomolina503", session?.providerToken)
+            assertEquals(listOf("test-jcamachomolina503"), orchestrator.startedWith)
+        }
+
+    @Test
+    fun handleGoogleIdToken_callsRepository_whenTokenIsNotTheDebugBypassToken() =
+        runTest {
+            val session = AuthSession(userId = "real-user", email = "real@test.com")
+            val repository =
+                FakeAuthRepository(
+                    signInWithGoogleIdTokenResult = Result.success(session),
+                )
+            val viewModel =
+                AuthViewModel(
+                    authRepository = repository,
+                    syncOrchestrator = FakeSyncOrchestrator(),
+                    isAuthConfigured = true,
+                    hasAuthWiringIssue = false,
+                    stringResolver = FAKE_STRINGS,
+                )
+            advanceUntilIdle()
+
+            viewModel.handleGoogleIdToken("some-other-token")
+            advanceUntilIdle()
+
+            assertEquals(1, repository.signInWithGoogleIdTokenCallCount)
+            assertEquals("some-other-token", repository.lastSignInWithGoogleIdToken)
+            assertEquals(session, viewModel.uiState.value.currentSession)
+        }
+
     private class FakeAuthRepository(
-        private val startGoogleResult: Result<String> = Result.failure(IllegalStateException("not set")),
-        private val completeGoogleResult: Result<AuthSession?> = Result.success(null),
-        private val signInWithGoogleResult: Result<AuthSession> = Result.failure(IllegalStateException("not set")),
+        private val signInWithGoogleIdTokenResult: Result<AuthSession> = Result.failure(IllegalStateException("not set")),
         private val currentSessionResult: Result<AuthSession?> = Result.success(null),
         private val signOutResult: Result<Unit> = Result.success(Unit),
         private val signInResult: Result<AuthSession> = Result.failure(UnsupportedOperationException()),
@@ -446,14 +674,16 @@ class AuthViewModelTest {
         var lastSignUpEmail: String? = null
         var lastSignUpFullName: String? = null
         var lastResetPasswordEmail: String? = null
+        var signInWithGoogleIdTokenCallCount: Int = 0
+            private set
+        var lastSignInWithGoogleIdToken: String? = null
+            private set
 
-        override suspend fun startGoogleSignIn(): Result<String> = startGoogleResult
-
-        override suspend fun completeGoogleSignIn(callbackUri: String): Result<AuthSession?> = completeGoogleResult
-
-        override suspend fun signInWithGoogle(): Result<AuthSession> = signInWithGoogleResult
-
-        override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthSession> = signInWithGoogleResult
+        override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthSession> {
+            signInWithGoogleIdTokenCallCount += 1
+            lastSignInWithGoogleIdToken = idToken
+            return signInWithGoogleIdTokenResult
+        }
 
         override suspend fun signIn(
             email: String,

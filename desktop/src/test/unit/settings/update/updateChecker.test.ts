@@ -8,8 +8,6 @@ import {
   defaultFetchFeed,
   parseDesktopFeed,
   performPluginUpdateNow,
-  resetStartupUpdateCheckForTests,
-  runStartupUpdateCheck,
   type UpdateCheckDeps,
   type UpdateCheckState,
 } from '$lib/features/settings/update/updateChecker';
@@ -55,11 +53,11 @@ const availableOf = (state: UpdateCheckState | null) => {
 };
 
 describe('desktop feed parsing against the mock fixture', () => {
-  it('parses the real mock fixture and finds the 0.6.0 candidate', () => {
+  it('parses the real mock fixture and finds the 0.8.4 candidate', () => {
     const parsed = parseDesktopFeed(fixture);
     expect(parsed.kind).toBe('feed');
     if (parsed.kind !== 'feed') return;
-    expect(parsed.feed.version).toBe('0.6.0');
+    expect(parsed.feed.version).toBe('0.8.4');
     expect(parsed.feed.notes.length).toBeGreaterThan(0);
     expect(parsed.feed.pubDate.length).toBeGreaterThan(0);
     expect(Object.keys(parsed.feed.platforms).length).toBeGreaterThan(0);
@@ -96,7 +94,7 @@ describe('desktop check state mapping', () => {
   it('reports available for the newer mock feed', async () => {
     const state = await checkForUpdates(baseDeps(), { manual: true });
     const available = availableOf(state);
-    expect(available.feedVersion).toBe('0.6.0');
+    expect(available.feedVersion).toBe('0.8.4');
     expect(available.installedVersion).toBe('0.3.0');
     expect(available.notes.length).toBeGreaterThan(0);
   });
@@ -149,27 +147,18 @@ describe('desktop check state mapping', () => {
 
   it('manual checks bypass remind-later suppression, startup honors it', async () => {
     const storage = createMemoryStorage();
-    recordRemindLater(storage, '0.6.0', 1_000_000);
+    recordRemindLater(storage, '0.8.4', 1_000_000);
     const deps = () => baseDeps({ storage });
 
     const manual = await checkForUpdates(deps(), { manual: true });
     expect(manual?.status).toBe('available');
 
-    resetStartupUpdateCheckForTests();
-    expect(await runStartupUpdateCheck(deps())).toBeNull();
+    expect(await checkForUpdates(deps(), { manual: false })).toBeNull();
 
     const fresh = createMemoryStorage();
     recordRemindLater(fresh, '0.3.0', 1_000_000);
-    resetStartupUpdateCheckForTests();
-    const newer = await runStartupUpdateCheck(baseDeps({ storage: fresh }));
+    const newer = await checkForUpdates(baseDeps({ storage: fresh }), { manual: false });
     expect(newer?.status).toBe('available');
-  });
-
-  it('runs the startup check at most once per launch', async () => {
-    resetStartupUpdateCheckForTests();
-    const deps = baseDeps();
-    expect((await runStartupUpdateCheck(deps))?.status).toBe('available');
-    expect(await runStartupUpdateCheck(deps)).toBeNull();
   });
 });
 
@@ -187,7 +176,7 @@ describe('desktop feed fetch through the fetchUpdateFeed command', () => {
     const state = await checkForUpdates(baseDeps({ fetchFeed: (url) => defaultFetchFeed(url) }), {
       manual: true,
     });
-    expect(availableOf(state).feedVersion).toBe('0.6.0');
+    expect(availableOf(state).feedVersion).toBe('0.8.4');
     expect(invoke).toHaveBeenCalledWith('fetchUpdateFeed', { url: FEED_URL });
   });
 

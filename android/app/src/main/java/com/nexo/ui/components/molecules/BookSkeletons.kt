@@ -15,8 +15,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import com.nexo.presentation.theme.NexoDimens
 import com.nexo.ui.components.atoms.NexoSkeletonBox
+import com.nexo.ui.theme.NexoDimens
 
 /**
  * Book-shaped loading placeholders for Home and Library.
@@ -34,6 +34,9 @@ import com.nexo.ui.components.atoms.NexoSkeletonBox
 
 /** Container alpha matching the real book cards' tinted surface. */
 private const val CONTAINER_ALPHA = 0.3f
+
+/** Height of [ContinueReadingSkeleton]: title bar, gap and one 120dp cover card with its padding. */
+val ContinueReadingSkeletonHeight = 20.dp + NexoDimens.spacingSm + 120.dp + NexoDimens.spacingMd * 2
 
 /** Corner radius matching [BookListCard] / [BookGridCard]. */
 private val CARD_CORNER = 12.dp
@@ -82,6 +85,12 @@ private fun ContinueReadingCardSkeleton() {
         }
     }
 }
+
+/** Height of the default [BookListSkeleton]: five 104dp rows with 12dp gaps. */
+val BookListSkeletonHeight = 104.dp * 5 + 12.dp * 4
+
+/** Height of the default [BookGridSkeleton]: three 276dp card rows with 16dp gaps. */
+val BookGridSkeletonHeight = 276.dp * 3 + 16.dp * 2
 
 /**
  * Library list-view placeholder: [rows] stacked rows mirroring [BookListCard]
@@ -171,33 +180,6 @@ private fun BookGridCardSkeleton(modifier: Modifier = Modifier) {
         ) {
             NexoSkeletonBox(modifier = Modifier.fillMaxWidth().height(14.dp))
             NexoSkeletonBox(modifier = Modifier.fillMaxWidth(0.5f).height(12.dp))
-        }
-    }
-}
-
-/**
- * Home Quick Access placeholder: a section-title bar above a 2x2 tile grid
- * mirroring the four [QuickAccessButton] tiles.
- */
-@Composable
-fun QuickAccessSkeleton(modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        NexoSkeletonBox(modifier = Modifier.width(120.dp).height(20.dp))
-        Spacer(modifier = Modifier.height(NexoDimens.spacingSm))
-        Column(verticalArrangement = Arrangement.spacedBy(NexoDimens.spacingSm)) {
-            repeat(2) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(NexoDimens.spacingSm),
-                ) {
-                    repeat(2) {
-                        NexoSkeletonBox(
-                            modifier = Modifier.weight(1f).height(108.dp),
-                            radius = NexoDimens.spacingSm,
-                        )
-                    }
-                }
-            }
         }
     }
 }

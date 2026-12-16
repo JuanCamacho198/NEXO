@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canTurn,
   chapterPageTotal,
   documentsAfterInChapter,
   turnStaysInChapter,
@@ -85,5 +86,30 @@ describe('turnStaysInChapter', () => {
   it('stops turning back at the chapter first page', () => {
     expect(turnStaysInChapter({ page: 2, columnPages: 3, chapterTotal: 3 }, -1)).toBe(true);
     expect(turnStaysInChapter({ page: 1, columnPages: 3, chapterTotal: 3 }, -1)).toBe(false);
+  });
+});
+
+describe('canTurn', () => {
+  it('stops at the first and last document of the book', () => {
+    const scrolling = { page: 1, columnPages: 0, order: 0, documentTotal: 3 };
+    expect(canTurn(scrolling, -1)).toBe(false);
+    expect(canTurn(scrolling, 1)).toBe(true);
+    expect(canTurn({ ...scrolling, order: 2 }, 1)).toBe(false);
+    expect(canTurn({ ...scrolling, order: 2 }, -1)).toBe(true);
+  });
+
+  it('keeps turning through the columns of the first and last document', () => {
+    const first = { page: 2, columnPages: 5, order: 0, documentTotal: 3 };
+    expect(canTurn(first, -1)).toBe(true);
+    expect(canTurn({ ...first, page: 1 }, -1)).toBe(false);
+    const last = { page: 4, columnPages: 5, order: 2, documentTotal: 3 };
+    expect(canTurn(last, 1)).toBe(true);
+    expect(canTurn({ ...last, page: 5 }, 1)).toBe(false);
+  });
+
+  it('refuses both ways in an empty book', () => {
+    const empty = { page: 1, columnPages: 0, order: 0, documentTotal: 0 };
+    expect(canTurn(empty, 1)).toBe(false);
+    expect(canTurn(empty, -1)).toBe(false);
   });
 });

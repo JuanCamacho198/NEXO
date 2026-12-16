@@ -1,9 +1,13 @@
 package com.nexo.presentation.feature.discover
 
+import androidx.annotation.StringRes
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -11,200 +15,211 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nexo.R
 import com.nexo.data.remote.catalog.CatalogSources
-import com.nexo.data.session.LegalDisclaimerPrefs
-import com.nexo.presentation.feature.legal.LegalNoticeDialog
-import com.nexo.presentation.theme.NexoColors
-import com.nexo.presentation.viewmodel.DiscoverSourceFilter
-import com.nexo.presentation.viewmodel.DiscoverStatus
+import com.nexo.domain.discover.DiscoverRailGroup
+import com.nexo.domain.discover.DiscoverRailState
+import com.nexo.domain.discover.DiscoverSourceFilter
+import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.presentation.viewmodel.DiscoverUiState
 import com.nexo.presentation.viewmodel.DiscoverViewModel
+import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.motion.rememberEntranceProgress
+import com.nexo.ui.motion.staggeredEnter
+import com.nexo.ui.theme.NexoDimens
+import com.nexo.ui.theme.nexoColors
+import com.nexo.feature.discover.R as FeatureR
 
 /**
  * Discover shell: header, search field, trending chips, then exactly one body
  * state. The body is owned per state — rails own their Loading/Loaded/Hidden
  * lifecycle, so the shell never shows a screen-level spinner for them.
  *
- * U5 hosts the one-time legal disclaimer dialog here: it shows on entry
- * until [LegalDisclaimerPrefs] records acceptance (durable across
- * restarts), with a direct route to the legal policy page.
+ * The one-time legal disclaimer is NOT composed here: its copy and its
+ * `LegalDisclaimerPrefs` gate are `:app`-only (the preferences class lives in
+ * `:core:data`, the dialog in `presentation/feature/legal`), so the nav call
+ * site owns and overlays it. This screen only needs to know whether it may
+ * render results yet.
  *
  * @param userInitial Initial of the signed-in user, resolved by the nav call site
  *   (the screen no longer reaches into a service locator). Null renders a
  *   neutral avatar placeholder.
  * @param onOpenSection Opens the "Ver todo" list for a rail, forwarding the
  *   already-localized section title.
+ * @param formatBytes Human-readable byte count for the detail sheet's download
+ *   progress; supplied by the host because the byte formatter is `:app`-only.
+ * @param contentHidden Suppresses the screen body, e.g. while the host is
+ *   gating the session behind the legal disclaimer.
  */
 @Composable
 fun DiscoverScreen(
     contentPadding: PaddingValues,
     viewModel: DiscoverViewModel,
-    userInitial: String? = null,
+    topBarIdentity: TopBarIdentity = TopBarIdentity(),
     onOpenSection: (DiscoverRailState.Loaded, String) -> Unit = { _, _ -> },
-    onNavigateToSettingsAddons: () -> Unit = {},
-    onNavigateToLegalPolicy: () -> Unit = {},
+    formatBytes: (Long) -> String = { "$it B" },
+    contentHidden: Boolean = false,
+    onGoToLibrary: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val trendingChips = trendingChips()
-    val context = LocalContext.current
-    val disclaimerPrefs = remember { LegalDisclaimerPrefs(context) }
-    var showDisclaimer by remember { mutableStateOf(!disclaimerPrefs.hasAccepted()) }
-    if (showDisclaimer) {
-        LegalNoticeDialog(
-            onAccept = {
-                disclaimerPrefs.accept()
-                showDisclaimer = false
-            },
-            onViewPolicy = onNavigateToLegalPolicy,
-            onDismiss = { showDisclaimer = false },
-        )
-    }
+    if (contentHidden) return
 
     Column(
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(contentPadding)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(contentPadding),
     ) {
         DiscoverHeader(
-            title = stringResource(R.string.discover_title),
+            title = stringResource(FeatureR.string.discover_title),
+            identity = topBarIdentity,
             subtitle = headerSubtitle(uiState),
-            userInitial = userInitial,
-            avatarContentDescription = stringResource(R.string.discover_avatar_content_desc),
+            actions = {
+                if (showsSourceFilter(uiState)) {
+                    DiscoverSourceFilterMenu(
+                        sources = uiState.sources,
+                        selected = uiState.sourceFilter,
+                        onSelect = viewModel::setSourceFilter,
+                    )
+                }
+            },
         )
 
-        DiscoverSearchField(
-            query = uiState.query,
-            isSearching = uiState.isSearching,
-            onQueryChange = viewModel::onQueryChange,
-            onClear = { viewModel.onQueryChange("") },
-            onSearch = viewModel::searchFirstPage,
-        )
-
-        if (uiState.status == DiscoverStatus.IDLE) {
-            DiscoverChipRow(
-                chips = trendingChips,
-                onChipClick = { index ->
-                    val term = trendingChips[index].label
-                    viewModel.onQueryChange(term)
-                    viewModel.searchFirstPage()
-                },
-            )
-        }
-
-        // Source narrowing applies to the merged result list, so the chips are
-        // only meaningful once a search has produced results — plus IDLE, where
-        // the same selection narrows the featured rails instead.
-        if (
-            uiState.sources.isNotEmpty() &&
-            (
-                uiState.status == DiscoverStatus.LOADED ||
-                    uiState.status == DiscoverStatus.LOADING_MORE ||
-                    uiState.status == DiscoverStatus.EMPTY ||
-                    uiState.status == DiscoverStatus.IDLE
-            )
-        ) {
-            DiscoverSourceFilterRow(
-                sources = uiState.sources,
-                selected = uiState.sourceFilter,
-                onSelect = viewModel::setSourceFilter,
-            )
-        }
-
-        Box(
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .padding(horizontal = NexoDimens.spacingMd, vertical = NexoDimens.spacingMd),
+            verticalArrangement = Arrangement.spacedBy(NexoDimens.spacingMd),
         ) {
-            when (uiState.status) {
-                DiscoverStatus.IDLE ->
-                    DiscoverIdleRails(
-                        rails = uiState.visibleRails,
-                        attributionNames = uiState.attributionNames,
-                        onOpenBook = viewModel::openDetail,
-                        onSeeAll = onOpenSection,
-                        onNavigateToSettingsAddons = onNavigateToSettingsAddons,
-                        sourceName = idleSourceName(uiState),
-                    )
-                DiscoverStatus.LOADING -> DiscoverSkeletonState()
-                DiscoverStatus.EMPTY ->
-                    DiscoverEmptyState(
-                        query = uiState.query,
-                        onSuggestionClick = { term ->
-                            viewModel.onQueryChange(term)
-                            viewModel.searchFirstPage()
-                        },
-                        legalEmpty = isLegalEmpty(uiState),
-                        sourceName = legalEmptySourceName(uiState),
-                    )
-                DiscoverStatus.ERROR -> DiscoverErrorState(onRetry = viewModel::retry)
-                DiscoverStatus.OFFLINE -> DiscoverOfflineState(onRetry = viewModel::retry)
-                DiscoverStatus.LOADED, DiscoverStatus.LOADING_MORE ->
-                    DiscoverResultsGrid(
-                        books = uiState.visibleBooks,
-                        nextPage = uiState.nextPage,
-                        isLoadingMore = uiState.status == DiscoverStatus.LOADING_MORE,
-                        onOpen = viewModel::openDetail,
-                        onLoadNext = viewModel::loadNextPage,
-                        attributionNames = uiState.attributionNames,
-                    )
+            DiscoverSearchField(
+                query = uiState.query,
+                isSearching = uiState.isSearching,
+                onQueryChange = viewModel::onQueryChange,
+                onClear = { viewModel.onQueryChange("") },
+                onSearch = viewModel::searchFirstPage,
+            )
+
+            if (uiState.status == DiscoverStatus.IDLE) {
+                DiscoverChipRow(
+                    chips = trendingChips,
+                    onChipClick = { index ->
+                        val term = trendingChips[index].label
+                        viewModel.onQueryChange(term)
+                        viewModel.searchFirstPage()
+                    },
+                )
+            }
+
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+            ) {
+                // LOADED and LOADING_MORE share one bucket so paging never crossfades
+                // (and never resets the scroll of) the results grid.
+                val bodyState = if (uiState.status == DiscoverStatus.LOADING_MORE) DiscoverStatus.LOADED else uiState.status
+                Crossfade(targetState = bodyState, animationSpec = tween(BodyCrossfadeMs), label = "discoverBody") { status ->
+                    when (status) {
+                        DiscoverStatus.IDLE ->
+                            DiscoverIdleRails(
+                                rails = uiState.visibleRails,
+                                attributionNames = uiState.attributionNames,
+                                onOpenBook = viewModel::openDetail,
+                                onSeeAll = onOpenSection,
+                                sourceName = idleSourceName(uiState),
+                                notices = uiState.visibleRailGroupNotices,
+                                onRetryGroup = viewModel::retryRailGroup,
+                                onDismissGroup = viewModel::dismissRailGroup,
+                                onRetryRail = viewModel::retryRail,
+                            )
+                        DiscoverStatus.LOADING -> DiscoverSkeletonState()
+                        DiscoverStatus.EMPTY ->
+                            DiscoverEmptyState(
+                                query = uiState.query,
+                                onSuggestionClick = { term ->
+                                    viewModel.onQueryChange(term)
+                                    viewModel.searchFirstPage()
+                                },
+                                legalEmpty = isLegalEmpty(uiState),
+                                sourceName = legalEmptySourceName(uiState),
+                            )
+                        DiscoverStatus.ERROR -> DiscoverErrorState(onRetry = viewModel::retry)
+                        DiscoverStatus.OFFLINE -> DiscoverOfflineState(onRetry = viewModel::retry, onGoToLibrary = onGoToLibrary)
+                        DiscoverStatus.LOADED, DiscoverStatus.LOADING_MORE ->
+                            DiscoverResultsGrid(
+                                books = uiState.visibleBooks,
+                                nextPage = uiState.nextPage,
+                                isLoadingMore = uiState.status == DiscoverStatus.LOADING_MORE,
+                                onOpen = viewModel::openDetail,
+                                onLoadNext = viewModel::loadNextPage,
+                                attributionNames = uiState.attributionNames,
+                            )
+                    }
+                }
             }
         }
-
-        DiscoverDetailSheet(
-            detail = uiState.detail,
-            detailStatus = uiState.detailStatus,
-            download = uiState.download,
-            onDownload = viewModel::startDownload,
-            onCancelDownload = viewModel::cancelDownload,
-            onDismiss = viewModel::dismissDetail,
-            accessState = uiState.accessState,
-            addonRead = uiState.addonRead,
-            addonReadName = uiState.addonReadName,
-            addonName = detailAddonName(uiState),
-            onOpenAddonRead = { addonId ->
-                viewModel.openAddonRead(
-                    addonId,
-                    uiState.attributionNames[addonId] ?: addonId,
-                )
-            },
-            onAllowAccessConsent = {
-                (uiState.accessState as? AccessResolverState.ConsentRequired)
-                    ?.addonId
-                    ?.let(viewModel::grantAccessConsent)
-            },
-            onDenyAccessConsent = viewModel::denyAccessConsent,
-            onAllowAddonConsent = viewModel::grantAddonReadConsent,
-            onDenyAddonConsent = viewModel::denyAccessConsent,
-            onDismissAddonRead = viewModel::dismissAddonRead,
-            onRetryAddonRead = viewModel::retryAddonRead,
-            onRetryAccess = {
-                uiState.detail?.id?.let(viewModel::openDetail)
-            },
-        )
     }
+
+    DiscoverDetailSheet(
+        detail = uiState.detail,
+        detailStatus = uiState.detailStatus,
+        download = uiState.download,
+        onDownload = viewModel::startDownload,
+        onCancelDownload = viewModel::cancelDownload,
+        onDismiss = viewModel::dismissDetail,
+        accessState = uiState.accessState,
+        addonRead = uiState.addonRead,
+        addonReadName = uiState.addonReadName,
+        addonName = detailAddonName(uiState),
+        onOpenAddonRead = { addonId ->
+            viewModel.openAddonRead(
+                addonId,
+                uiState.attributionNames[addonId] ?: addonId,
+            )
+        },
+        onAllowAccessConsent = {
+            (uiState.accessState as? AccessResolverState.ConsentRequired)
+                ?.addonId
+                ?.let(viewModel::grantAccessConsent)
+        },
+        onDenyAccessConsent = viewModel::denyAccessConsent,
+        onAllowAddonConsent = viewModel::grantAddonReadConsent,
+        onDenyAddonConsent = viewModel::denyAccessConsent,
+        onDismissAddonRead = viewModel::dismissAddonRead,
+        onRetryAddonRead = viewModel::retryAddonRead,
+        onRetryAccess = {
+            uiState.detail?.id?.let(viewModel::openDetail)
+        },
+        formatBytes = formatBytes,
+    )
 }
+
+private const val BodyCrossfadeMs = 220
 
 /**
  * IDLE body: vertically scrollable stack of featured rails. A Hidden rail
  * composes nothing, so a partially servable IDLE shows only the rails that
  * actually resolved.
+ *
+ * The grouped failure notices come LAST, after every shelf: the shelves that
+ * worked must stay on the first screen, so the reader scrolls to the notice
+ * instead of being told about failure before seeing anything.
  *
  * @param sourceName Non-null when a source filter hid every rail: the column
  *   then says so instead of rendering only the addons entry.
@@ -214,30 +229,39 @@ private fun DiscoverIdleRails(
     rails: List<DiscoverRailState>,
     onOpenBook: (String) -> Unit,
     onSeeAll: (DiscoverRailState.Loaded, String) -> Unit,
-    onNavigateToSettingsAddons: () -> Unit,
     attributionNames: Map<String, String> = emptyMap(),
     sourceName: String? = null,
+    notices: List<DiscoverRailGroup> = emptyList(),
+    onRetryGroup: (DiscoverRailGroup) -> Unit = {},
+    onDismissGroup: (DiscoverRailGroup) -> Unit = {},
+    onRetryRail: (Int) -> Unit = {},
 ) {
+    val colors = nexoColors
+    // The cascade starts when the first shelf resolves, and only loaded shelves
+    // take part: a skeleton must stay visible while it loads, never fade in.
+    val entrance = rememberEntranceProgress(start = rails.any { it is DiscoverRailState.Loaded })
     Column(
         modifier =
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        rails.forEach { rail ->
+        rails.forEachIndexed { index, rail ->
             DiscoverRailSection(
+                modifier = if (rail is DiscoverRailState.Loaded) Modifier.staggeredEnter(entrance, index) else Modifier,
                 state = rail,
                 onBookClick = onOpenBook,
                 onSeeAll = onSeeAll,
                 attributionNames = attributionNames,
+                onRetry = { onRetryRail(index) },
             )
         }
         if (sourceName != null && rails.all { it is DiscoverRailState.Hidden }) {
             Text(
-                text = stringResource(R.string.discover_idle_source_empty, sourceName),
+                text = stringResource(FeatureR.string.discover_idle_source_empty, sourceName),
                 style = MaterialTheme.typography.bodyMedium,
-                color = NexoColors.textSecondary,
+                color = colors.textSecondary,
                 textAlign = TextAlign.Center,
                 modifier =
                     Modifier
@@ -245,29 +269,102 @@ private fun DiscoverIdleRails(
                         .padding(horizontal = 24.dp),
             )
         }
-        DiscoverManageAddonsEntry(onClick = onNavigateToSettingsAddons)
+        notices.forEach { group ->
+            DiscoverRailGroupNotice(
+                group = group,
+                onRetry = { onRetryGroup(group) },
+                onDismiss = { onDismissGroup(group) },
+            )
+        }
     }
 }
 
+/**
+ * ONE grouped failure notice: every rail of [group] failed, so the reader is
+ * told which source is down instead of watching the page silently get shorter.
+ *
+ * The copy is real [Text] inside a `role = "status"` live region, so TalkBack
+ * announces the failure without the reader having to hunt for a coloured box.
+ */
 @Composable
-private fun headerSubtitle(uiState: DiscoverUiState): String =
-    when {
-        uiState.status == DiscoverStatus.LOADED || uiState.status == DiscoverStatus.LOADING_MORE ->
-            if (uiState.totalCount > 0) {
-                stringResource(R.string.discover_results_count, uiState.totalCount)
-            } else {
-                stringResource(R.string.discover_subtitle)
+private fun DiscoverRailGroupNotice(
+    group: DiscoverRailGroup,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = nexoColors
+    val source = stringResource(railGroupLabelRes(group))
+    val body = stringResource(FeatureR.string.discover_rail_group_failed, source)
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary,
+        )
+        Row {
+            TextButton(onClick = onRetry) {
+                Text(
+                    text = stringResource(FeatureR.string.discover_retry),
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp),
+                    color = colors.textAccent,
+                )
             }
-        else -> stringResource(R.string.discover_subtitle)
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = stringResource(FeatureR.string.discover_dismiss),
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp),
+                    color = colors.textSecondary,
+                )
+            }
+        }
     }
+}
+
+/** Resource id naming [group]; the ids live in this feature, not in `:core:domain`. */
+@StringRes
+private fun railGroupLabelRes(group: DiscoverRailGroup): Int =
+    when (group) {
+        DiscoverRailGroup.GoogleBooks -> FeatureR.string.discover_rail_group_google_books
+        DiscoverRailGroup.Gutendex -> FeatureR.string.discover_rail_group_gutendex
+        DiscoverRailGroup.StandardEbooks -> FeatureR.string.discover_rail_group_standard_ebooks
+    }
+
+@Composable
+private fun headerSubtitle(uiState: DiscoverUiState): String? =
+    if ((uiState.status == DiscoverStatus.LOADED || uiState.status == DiscoverStatus.LOADING_MORE) && uiState.totalCount > 0) {
+        stringResource(FeatureR.string.discover_results_count, uiState.totalCount)
+    } else {
+        null
+    }
+
+/**
+ * Source narrowing applies to the merged result list, so the filter is only
+ * meaningful once a search has produced results — plus IDLE, where the same
+ * selection narrows the featured rails instead.
+ */
+private fun showsSourceFilter(uiState: DiscoverUiState): Boolean =
+    uiState.sources.isNotEmpty() &&
+        (
+            uiState.status == DiscoverStatus.LOADED ||
+                uiState.status == DiscoverStatus.LOADING_MORE ||
+                uiState.status == DiscoverStatus.EMPTY ||
+                uiState.status == DiscoverStatus.IDLE
+        )
 
 @Composable
 private fun trendingChips(): List<DiscoverChip> =
     listOf(
-        DiscoverChip(label = stringResource(R.string.discover_trending_all), icon = NexoIcons.Sparkle),
-        DiscoverChip(label = stringResource(R.string.discover_trending_popular), icon = NexoIcons.Flame),
-        DiscoverChip(label = stringResource(R.string.discover_trending_scifi), icon = NexoIcons.Sparkle),
-        DiscoverChip(label = stringResource(R.string.discover_trending_classics), icon = NexoIcons.Book),
+        DiscoverChip(label = stringResource(FeatureR.string.discover_trending_all), icon = NexoIcons.Sparkle),
+        DiscoverChip(label = stringResource(FeatureR.string.discover_trending_popular), icon = NexoIcons.Flame),
+        DiscoverChip(label = stringResource(FeatureR.string.discover_trending_scifi), icon = NexoIcons.Sparkle),
+        DiscoverChip(label = stringResource(FeatureR.string.discover_trending_classics), icon = NexoIcons.Book),
     )
 
 /**

@@ -1,7 +1,7 @@
 /**
  * Overlay-pattern freeze (perf-stability-cleanup P3).
  *
- * Decision: the seven hand-rolled overlay roots below stay hand-rolled.
+ * Decision: the hand-rolled overlay roots below stay hand-rolled.
  * Migrating them to bits-ui is weeks of work and was explicitly deferred;
  * what ends today is the ambiguity, not the migration. New overlay roots
  * must either reuse Modal/Dialog (preferred) or update this allowlist
@@ -37,6 +37,13 @@ const BITS_UI_IMPORT = /from\s+['"]bits-ui['"]/;
  * backdrop, it needs pointer capture for drag panning, and it must own Escape
  * before the reader's own handler; `Modal` supplies a card shell with its own
  * dismissal and focus trap, all of which are in the way here.
+ *
+ * Launch splash: a full-window animation over the booting app, not a dialog.
+ * It has no card, no dismissal and no focus content, so `Modal` does not fit.
+ *
+ * Tour overlay (guided tours): a spotlight that cuts a hole around a live
+ * target and anchors its bubble next to it. The target must stay visible and
+ * positioned in place; `Modal`'s centered card and full backdrop would hide it.
  */
 const KNOWN_OVERLAY_ROOTS = [
   'features/reader/chrome/BookmarkSidebar.svelte',
@@ -45,6 +52,8 @@ const KNOWN_OVERLAY_ROOTS = [
   'features/reader/chrome/ReaderWorkspace.svelte',
   'features/reader/panels/SearchPanel.svelte',
   'features/reader/viewer-epub/EpubImageViewer.svelte',
+  'features/splash/LaunchSplash.svelte',
+  'features/tours/TourOverlay.svelte',
   'shared/ui/feedback/ErrorFallback.svelte',
 ];
 

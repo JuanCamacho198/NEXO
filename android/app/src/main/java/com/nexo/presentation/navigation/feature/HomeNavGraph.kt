@@ -9,6 +9,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.feature.home.HomeScreen
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.navigation.ReaderRoute
@@ -28,11 +29,14 @@ fun NavGraphBuilder.homeGraph(
     navController: NavController,
     homeViewModel: HomeViewModel,
     libraryViewModel: LibraryViewModel,
+    activeUser: com.nexo.domain.session.ActiveUserProvider,
     notificationHistory: com.nexo.domain.notification.NotificationHistory,
     contentPadding: PaddingValues,
     onSelectBook: (String, String?, String) -> Unit,
     onOpenNotification: (com.nexo.domain.notification.Notification) -> Unit,
     onSettingsInitialRoute: (String) -> Unit,
+    onOpenStreak: () -> Unit,
+    onOpenSampleBook: () -> Unit = {},
 ) {
     composable(
         route = NexoDestination.Home.route,
@@ -41,7 +45,7 @@ fun NavGraphBuilder.homeGraph(
         popEnterTransition = { fadeIn() },
         popExitTransition = { fadeOut() },
     ) {
-        val importLauncher = rememberImportLauncher(libraryViewModel)
+        val importLauncher = rememberImportLauncher(libraryViewModel, activeUser)
         // Delete-dialog state lives in LibraryViewModel (shared shelf menu backend).
         // It must be hosted on the Home route too — LibraryScreen's RemoveBookDialog
         // is only composed on the Library route. Snackbar/share intents need no
@@ -79,8 +83,14 @@ fun NavGraphBuilder.homeGraph(
                 onSettingsInitialRoute(NexoDestination.SettingsAccount.route)
                 navController.navigate(NexoDestination.Settings.route) { launchSingleTop = true }
             },
-            onNavigateToStatistics = {
-                navController.navigate(NexoDestination.Statistics.route)
+            // Home reaches statistics only through the flame, which opens the streak sheet first.
+            onNavigateToStatistics = onOpenStreak,
+            onNavigateToDiscover = {
+                navController.navigate(NexoDestination.Discover.route) { launchSingleTop = true }
+            },
+            onNavigateToDriveSetup = {
+                onSettingsInitialRoute(NexoDestination.SettingsSync.route)
+                navController.navigate(NexoDestination.Settings.route) { launchSingleTop = true }
             },
             onBookSelected = { bookId, filePath, format ->
                 onSelectBook(bookId, filePath, format)
@@ -93,8 +103,9 @@ fun NavGraphBuilder.homeGraph(
                 }
             },
             onImportBook = {
-                importLauncher.launch(arrayOf("application/epub+zip", "application/pdf"))
+                importLauncher.launch(BookFormat.entries.map { it.mimeType }.toTypedArray())
             },
+            onOpenSampleBook = onOpenSampleBook,
             onEditBook = { book ->
                 navController.navigate("book_edit/${book.id}")
             },

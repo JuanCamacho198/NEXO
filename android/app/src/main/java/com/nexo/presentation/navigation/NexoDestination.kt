@@ -9,6 +9,8 @@ sealed class NexoDestination(
     val route: String,
     @param:StringRes val labelRes: Int = -1,
     val icon: ImageVector? = null,
+    /** Bottom-nav glyph while the tab is active; [icon] is the idle (outline) one. */
+    val selectedIcon: ImageVector? = null,
 ) {
     data object Auth : NexoDestination("auth", R.string.tab_auth, NexoIcons.Person)
 
@@ -18,18 +20,24 @@ sealed class NexoDestination(
 
     data object OnboardingGoal : NexoDestination("onboarding/goal")
 
-    data object Home : NexoDestination("home", R.string.nav_home, NexoIcons.Home)
+    /**
+     * Post-goal onboarding step that sells notifications before the OS dialog
+     * (Duolingo pattern). Not a bottom-nav destination.
+     */
+    data object OnboardingNotifications : NexoDestination("onboarding/notifications")
 
-    data object Library : NexoDestination("library", R.string.nav_library, NexoIcons.Library)
+    data object Home : NexoDestination("home", R.string.nav_home, NexoIcons.HomeOutline, NexoIcons.Home)
 
-    data object Discover : NexoDestination("discover", R.string.nav_discover, NexoIcons.Search)
+    data object Library : NexoDestination("library", R.string.nav_library, NexoIcons.LibraryOutline, NexoIcons.Library)
+
+    data object Discover : NexoDestination("discover", R.string.nav_discover, NexoIcons.DiscoverOutline, NexoIcons.Discover)
 
     // Reader and "Ver todo" DiscoverSection are typed `@Serializable` routes:
     // see `ReaderRoute` / `DiscoverSectionRoute` in TypedRoutes.kt.
 
-    data object Highlights : NexoDestination("highlights", R.string.nav_highlights, NexoIcons.Highlights)
+    data object Highlights : NexoDestination("highlights", R.string.nav_highlights, NexoIcons.Highlights, NexoIcons.HighlightsFilled)
 
-    data object Settings : NexoDestination("settings", R.string.nav_settings, NexoIcons.Settings)
+    data object Settings : NexoDestination("settings", R.string.nav_settings, NexoIcons.SettingsOutline, NexoIcons.Settings)
 
     data object Statistics : NexoDestination("statistics", R.string.nav_statistics, NexoIcons.Statistics)
 
@@ -54,9 +62,15 @@ sealed class NexoDestination(
 
     data object SettingsLanguage : NexoDestination("settings/language")
 
+    data object SettingsTranslation : NexoDestination("settings/translation")
+
+    data object SettingsDefinition : NexoDestination("settings/definition")
+
     data object SettingsPalette : NexoDestination("settings/palette")
 
     data object SettingsAbout : NexoDestination("settings/about")
+
+    data object SettingsUpdates : NexoDestination("settings/updates")
 
     data object SettingsStatistics : NexoDestination("settings/data/statistics")
 
@@ -75,6 +89,19 @@ sealed class NexoDestination(
     data object SettingsPerformance : NexoDestination("settings/performance")
 
     data object SettingsAddons : NexoDestination("settings/addons", R.string.settings_addons_title, NexoIcons.LibraryBooks)
+
+    /** A2: privacy policy, reachable from About. */
+    data object SettingsPrivacy : NexoDestination("settings/privacy")
+
+    /** A2: terms of use, reachable from About. */
+    data object SettingsTerms : NexoDestination("settings/terms")
+
+    /**
+     * Licence attribution, reachable from About. Distinct from [SettingsLegal],
+     * which is the catalog/public-domain policy shown from the addon flow: this
+     * one lists what the APK actually ships.
+     */
+    data object SettingsLicenses : NexoDestination("settings/licenses")
 
     /** U5: legal policy page, reachable from the disclaimer and addon screens. */
     data object SettingsLegal : NexoDestination("settings/legal", R.string.legal_policy_title, NexoIcons.LibraryBooks)

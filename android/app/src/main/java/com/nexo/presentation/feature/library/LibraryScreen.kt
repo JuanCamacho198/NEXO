@@ -1,7 +1,6 @@
 package com.nexo.presentation.feature.library
 
 import android.app.Activity
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,7 +15,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -26,26 +24,28 @@ import com.nexo.BuildConfig
 import com.nexo.R
 import com.nexo.data.remote.drive.DriveAuthResult
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
-import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookCollection
+import com.nexo.presentation.navigation.rememberCollectionsViewModel
 import com.nexo.presentation.screen.library.BookGridSection
 import com.nexo.presentation.screen.library.FilterSheetContent
 import com.nexo.presentation.screen.library.LibraryToolbar
 import com.nexo.presentation.screen.library.RemoveBookDialog
-import com.nexo.presentation.util.getContentDisplayName
+import com.nexo.presentation.viewmodel.CollectionsUiState
+import com.nexo.presentation.viewmodel.CollectionsViewModel
 import com.nexo.presentation.viewmodel.DownloadState
 import com.nexo.presentation.viewmodel.LibraryUiState
 import com.nexo.presentation.viewmodel.LibraryViewModel
+import com.nexo.ui.components.atoms.DelayedSkeleton
 import com.nexo.ui.components.atoms.NexoDialog
 import com.nexo.ui.components.atoms.NexoDownloadOverlay
+import com.nexo.ui.components.molecules.AddToCollectionSheet
 import com.nexo.ui.components.molecules.BookGridSkeleton
+import com.nexo.ui.components.molecules.BookGridSkeletonHeight
 import com.nexo.ui.components.molecules.BookListSkeleton
+import com.nexo.ui.components.molecules.BookListSkeletonHeight
+import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.icons.NexoIcons
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.InputStream
 
 /**
  * Content the Library shelf grid/list renders when there are no visible books.
@@ -70,20 +70,56 @@ internal fun libraryEmptyRenderState(
         else -> LibraryEmptyRenderState.NONE
     }
 
+data class CollectionActions(
+    val onOpen: (String) -> Unit = {},
+    val onClose: () -> Unit = {},
+    val onCreate: (String) -> Unit = {},
+    val onRequestRename: (BookCollection) -> Unit = {},
+    val onConfirmRename: (String) -> Unit = {},
+    val onDismissRename: () -> Unit = {},
+    val onRequestDelete: (BookCollection) -> Unit = {},
+    val onConfirmDelete: () -> Unit = {},
+    val onDismissDelete: () -> Unit = {},
+    val onRequestAddBook: (Book) -> Unit = {},
+    val onToggleMembership: (String, Boolean) -> Unit = { _, _ -> },
+    val onDismissSheet: () -> Unit = {},
+)
+
 @Composable
 fun LibraryScreen(
     contentPadding: PaddingValues,
     viewModel: LibraryViewModel,
     driveAuthHelper: GoogleDriveAuthHelper,
-    authSession: AuthSession?,
-    onOpenAccount: () -> Unit,
+    identity: TopBarIdentity,
     onBookSelected: (String, String, String) -> Unit,
     onEditBook: (String) -> Unit,
+    onImportBook: () -> Unit,
+    syncChip: SyncChipState? = null,
+    onSyncChipClick: () -> Unit = {},
+    collectionsViewModel: CollectionsViewModel = rememberCollectionsViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val collectionsState by collectionsViewModel.uiState.collectAsStateWithLifecycle()
+    val collectionActions =
+        remember(collectionsViewModel) {
+            CollectionActions(
+                onOpen = collectionsViewModel::open,
+                onClose = collectionsViewModel::closeCollection,
+                onCreate = collectionsViewModel::create,
+                onRequestRename = collectionsViewModel::requestRename,
+                onConfirmRename = collectionsViewModel::confirmRename,
+                onDismissRename = collectionsViewModel::dismissRename,
+                onRequestDelete = collectionsViewModel::requestDelete,
+                onConfirmDelete = collectionsViewModel::confirmDelete,
+                onDismissDelete = collectionsViewModel::dismissDelete,
+                onRequestAddBook = { collectionsViewModel.showAddSheet(it.id) },
+                onToggleMembership = collectionsViewModel::setMembership,
+                onDismissSheet = collectionsViewModel::dismissAddSheet,
+            )
+        }
     val searchedBooks by viewModel.searchedBooks.collectAsStateWithLifecycle()
     val firstDownloadError by viewModel.firstDownloadError.collectAsStateWithLifecycle()
-    LibraryScreenContent(uiState = uiState, searchedBooks = searchedBooks, firstDownloadError = firstDownloadError, contentPadding = contentPadding, driveAuthHelper = driveAuthHelper, authSession = authSession, onOpenAccount = onOpenAccount, onBookSelected = onBookSelected, onEditBook = onEditBook, onRefresh = viewModel::onPullToRefresh, onSearchToggle = viewModel::onToggleSearch, onSearchQueryChange = viewModel::onSearchQueryChanged, onFilterToggle = viewModel::onToggleFilterSheet, onStatusFilterChanged = viewModel::onStatusFilterChanged, onSortByChanged = viewModel::onSortByChanged, onViewToggle = viewModel::onToggleView, onRequestDeleteBook = viewModel::requestDeleteBook, onMarkCompleted = viewModel::onMenuMarkCompleted, onMarkPlanToRead = viewModel::onMenuMarkPlanToRead, onShare = viewModel::onMenuShare, onDownload = viewModel::downloadBook, onDismissDownloadError = viewModel::dismissDownloadError, onDismissDelete = viewModel::dismissDeleteDialog, onConfirmDelete = viewModel::confirmDeleteBook, onConfirmLocalOnly = viewModel::confirmDeleteLocalOnly, onConfirmLocalAndDrive = viewModel::confirmDeleteLocalAndDrive, onFormatSelected = viewModel::onFilterFormatChanged, onImportPdf = viewModel::importPdfBook, onImportEpub = viewModel::importBookFromEpub)
+    LibraryScreenContent(uiState = uiState, searchedBooks = searchedBooks, firstDownloadError = firstDownloadError, contentPadding = contentPadding, driveAuthHelper = driveAuthHelper, identity = identity, onBookSelected = onBookSelected, onEditBook = onEditBook, onRefresh = viewModel::onPullToRefresh, onSearchToggle = viewModel::onToggleSearch, onSearchQueryChange = viewModel::onSearchQueryChanged, onFilterToggle = viewModel::onToggleFilterSheet, onStatusFilterChanged = viewModel::onStatusFilterChanged, onSortByChanged = viewModel::onSortByChanged, onViewToggle = viewModel::onToggleView, onRequestDeleteBook = viewModel::requestDeleteBook, onMarkCompleted = viewModel::onMenuMarkCompleted, onMarkPlanToRead = viewModel::onMenuMarkPlanToRead, onShare = viewModel::onMenuShare, onDownload = viewModel::downloadBook, onDismissDownloadError = viewModel::dismissDownloadError, onDismissDelete = viewModel::dismissDeleteDialog, onConfirmDelete = viewModel::confirmDeleteBook, onConfirmLocalOnly = viewModel::confirmDeleteLocalOnly, onConfirmLocalAndDrive = viewModel::confirmDeleteLocalAndDrive, onFormatSelected = viewModel::onFilterFormatChanged, onImportBook = onImportBook, syncChip = syncChip, onSyncChipClick = onSyncChipClick, collections = collectionsState, collectionActions = collectionActions)
 }
 
 @Composable
@@ -93,8 +129,7 @@ fun LibraryScreenContent(
     firstDownloadError: DownloadState.Error?,
     contentPadding: PaddingValues,
     driveAuthHelper: GoogleDriveAuthHelper?,
-    authSession: AuthSession?,
-    onOpenAccount: () -> Unit,
+    identity: TopBarIdentity,
     onBookSelected: (String, String, String) -> Unit,
     onEditBook: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -115,11 +150,13 @@ fun LibraryScreenContent(
     onConfirmLocalOnly: () -> Unit,
     onConfirmLocalAndDrive: () -> Unit,
     onFormatSelected: (String) -> Unit,
-    onImportPdf: (sourcePath: String, fallbackTitle: String?, pdfFile: File) -> Unit,
-    onImportEpub: (sourcePath: String, fallbackTitle: String?, inputStreamProvider: suspend () -> InputStream?) -> Unit,
+    onImportBook: () -> Unit,
+    syncChip: SyncChipState? = null,
+    onSyncChipClick: () -> Unit = {},
+    collections: CollectionsUiState = CollectionsUiState(),
+    collectionActions: CollectionActions = CollectionActions(),
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var showDriveConnectDialog by remember { mutableStateOf(false) }
     var pendingDownloadId by remember { mutableStateOf<String?>(null) }
     var isAuthorizingDrive by remember { mutableStateOf(false) }
@@ -144,72 +181,91 @@ fun LibraryScreenContent(
             }
         }
     }
-    val importLauncher =
-        rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument(), onResult = { uri: Uri? ->
-            if (uri == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                runCatching {
-                    val fileName = getContentDisplayName(context, uri) ?: uri.lastPathSegment ?: "imported_${System.currentTimeMillis()}"
-                    val mimeType = context.contentResolver.getType(uri) ?: ""
-                    val isPdf = fileName.endsWith(".pdf", true) || mimeType == "application/pdf"
-                    val isEpub = fileName.endsWith(".epub", true) || mimeType == "application/epub+zip"
-                    if (!isPdf && !isEpub) return@runCatching
-                    if (isPdf) {
-                        val pdfDir = File(context.filesDir, "pdfs")
-                        if (!pdfDir.exists()) pdfDir.mkdirs()
-                        val pdfFile = File(pdfDir, fileName)
-                        withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> pdfFile.outputStream().use { output -> input.copyTo(output) } } }
-                        onImportPdf(pdfFile.absolutePath, fileName.removeSuffix(".pdf"), pdfFile)
-                    } else {
-                        val epubDir = File(context.filesDir, "epubs")
-                        if (!epubDir.exists()) epubDir.mkdirs()
-                        val epubFile = File(epubDir, fileName)
-                        withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { input -> epubFile.outputStream().use { output -> input.copyTo(output) } } }
-                        onImportEpub(epubFile.absolutePath, fileName.removeSuffix(".epub"), { epubFile.inputStream() })
-                    }
-                }.onFailure { }
+    val shelfEmptyContent: (@Composable () -> Unit)? =
+        when (libraryEmptyRenderState(uiState.isLoading, searchedBooks.isEmpty())) {
+            LibraryEmptyRenderState.SKELETON -> {
+                {
+                    DelayedSkeleton(
+                        placeholderHeight = if (uiState.isGridView) BookGridSkeletonHeight else BookListSkeletonHeight,
+                        loadingDescription = stringResource(R.string.skeleton_loading_description),
+                    ) { if (uiState.isGridView) BookGridSkeleton() else BookListSkeleton() }
+                }
             }
-        })
+            LibraryEmptyRenderState.EMPTY -> {
+                { EmptyShelfPlaceholder(isImporting = uiState.isImporting, onImportClick = onImportBook) }
+            }
+            LibraryEmptyRenderState.NONE -> null
+        }
+    val shelfFooterContent: @Composable () -> Unit = {
+        DownloadableBooksSection(books = uiState.downloadableBooks, downloadStateMap = uiState.downloadState, isLoading = uiState.isDownloadableLoading, isDriveAuthorized = driveAuthHelper == null || driveAuthHelper.isAuthorized(), onConnectDrive = { row ->
+            pendingDownloadId = row.id
+            showDriveConnectDialog = true
+        }, onConfirmDownload = onDownload)
+    }
+    val shelf: @Composable (List<Book>, (@Composable () -> Unit)?, (@Composable () -> Unit)?) -> Unit = { books, empty, footer ->
+        BookGridSection(
+            books = books,
+            readingMinutesByBook = uiState.readingMinutesByBook,
+            progressPercentByBook = uiState.progressPercentByBook,
+            isGridView = uiState.isGridView,
+            onBookSelected = onBookSelected,
+            onDelete = onRequestDeleteBook,
+            onImportClick = onImportBook,
+            onEdit = { book -> onEditBook(book.id) },
+            onMarkCompleted = onMarkCompleted,
+            onMarkPlanToRead = onMarkPlanToRead,
+            onShare = onShare,
+            onAddToCollection = collectionActions.onRequestAddBook,
+            emptyContent = empty,
+            footerContent = footer,
+        )
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = uiState.isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
-                LibraryToolbar(showSearch = uiState.showSearch, onSearchToggle = onSearchToggle, searchQuery = uiState.searchQuery, onSearchQueryChange = onSearchQueryChange, onFilterToggle = onFilterToggle, statusFilter = uiState.statusFilter, onStatusFilterChanged = onStatusFilterChanged, sortBy = uiState.sortBy, onSortByChanged = onSortByChanged, isGridView = uiState.isGridView, onViewToggle = onViewToggle, avatarImageUrl = authSession?.photoUrl, avatarInitials = authSession?.displayName?.take(2)?.uppercase() ?: "NP", onAvatarClick = onOpenAccount, avatarContentDescription = stringResource(R.string.home_avatar_content_description))
-                BookGridSection(
-                    books = searchedBooks,
-                    readingMinutesByBook = uiState.readingMinutesByBook,
-                    progressPercentByBook = uiState.progressPercentByBook,
-                    isGridView = uiState.isGridView,
-                    onBookSelected = onBookSelected,
-                    onDelete = onRequestDeleteBook,
-                    onImportClick = { importLauncher.launch(arrayOf("application/epub+zip", "application/pdf")) },
-                    onEdit = { book -> onEditBook(book.id) },
-                    onMarkCompleted = onMarkCompleted,
-                    onMarkPlanToRead = onMarkPlanToRead,
-                    onShare = onShare,
-                    emptyContent =
-                        when (libraryEmptyRenderState(uiState.isLoading, searchedBooks.isEmpty())) {
-                            LibraryEmptyRenderState.SKELETON -> {
-                                { if (uiState.isGridView) BookGridSkeleton() else BookListSkeleton() }
-                            }
-                            LibraryEmptyRenderState.EMPTY -> {
-                                { EmptyShelfPlaceholder(isImporting = uiState.isImporting, onImportClick = { importLauncher.launch(arrayOf("application/epub+zip", "application/pdf")) }) }
-                            }
-                            LibraryEmptyRenderState.NONE -> null
-                        },
-                    footerContent = {
-                        DownloadableBooksSection(books = uiState.downloadableBooks, downloadStateMap = uiState.downloadState, isLoading = uiState.isDownloadableLoading, isDriveAuthorized = driveAuthHelper == null || driveAuthHelper.isAuthorized(), onConnectDrive = { row ->
-                            pendingDownloadId = row.id
-                            showDriveConnectDialog = true
-                        }, onConfirmDownload = onDownload)
-                    },
-                )
+                LibraryToolbar(showSearch = uiState.showSearch, onSearchToggle = onSearchToggle, searchQuery = uiState.searchQuery, onSearchQueryChange = onSearchQueryChange, onFilterToggle = onFilterToggle, statusFilter = uiState.statusFilter, onStatusFilterChanged = onStatusFilterChanged, sortBy = uiState.sortBy, onSortByChanged = onSortByChanged, isGridView = uiState.isGridView, onViewToggle = onViewToggle, identity = identity, syncError = uiState.syncError, isSyncing = uiState.isSyncing, syncChip = syncChip, onSyncChipClick = onSyncChipClick)
+                if (uiState.statusFilter == COLLECTIONS_TAB_ID) {
+                    CollectionsPane(
+                        collections = collections.collections,
+                        openCollection = collections.openCollection,
+                        openBooks = searchedBooks.filter { it.id in collections.openBookIds },
+                        onOpen = { collectionActions.onOpen(it.id) },
+                        onClose = collectionActions.onClose,
+                        onCreate = collectionActions.onCreate,
+                        onRequestRename = collectionActions.onRequestRename,
+                        onRequestDelete = collectionActions.onRequestDelete,
+                        booksContent = { books, empty -> shelf(books, if (books.isEmpty()) empty else null, null) },
+                    )
+                } else {
+                    shelf(searchedBooks, shelfEmptyContent, shelfFooterContent)
+                }
             }
+        }
+        collections.sheetBookId?.let {
+            AddToCollectionSheet(
+                collections = collections.collections,
+                memberOf = collections.sheetMemberOf,
+                onToggle = { collection, add -> collectionActions.onToggleMembership(collection.id, add) },
+                onCreate = collectionActions.onCreate,
+                onDismiss = collectionActions.onDismissSheet,
+            )
+        }
+        collections.collectionToRename?.let { target ->
+            CollectionNameDialog(
+                title = stringResource(R.string.library_collection_rename_title),
+                confirmText = stringResource(R.string.library_collection_rename_confirm),
+                initialName = target.name,
+                onConfirm = collectionActions.onConfirmRename,
+                onDismiss = collectionActions.onDismissRename,
+            )
+        }
+        collections.collectionToDelete?.let { target ->
+            CollectionDeleteDialog(collection = target, onConfirm = collectionActions.onConfirmDelete, onDismiss = collectionActions.onDismissDelete)
         }
         RemoveBookDialog(bookToDelete = uiState.bookToDelete, onDismiss = onDismissDelete, onConfirmLocalOnly = onConfirmLocalOnly, onConfirmLocalAndDrive = onConfirmLocalAndDrive)
         val activeDownload = uiState.downloadState.entries.firstOrNull { (_, state) -> state is DownloadState.Downloading || state is DownloadState.Success }
         val activeDownloadBook = activeDownload?.let { (id, _) -> uiState.downloadableBooks.firstOrNull { it.id == id } }
         if (activeDownload != null) NexoDownloadOverlay(bookTitle = (activeDownload.value as? DownloadState.Success)?.title ?: activeDownloadBook?.title ?: "", coverUrl = activeDownloadBook?.coverUrl, isCompleted = activeDownload.value is DownloadState.Success, visible = true)
-        LibrarySyncStatus(syncError = uiState.syncError, isSyncing = uiState.isSyncing)
         FilterSheetContent(showFilterSheet = uiState.showFilterSheet, filterFormat = uiState.filterFormat, onFormatSelected = onFormatSelected, onDismiss = onFilterToggle)
         if (showDriveConnectDialog) {
             NexoDialog(title = stringResource(R.string.drive_connect_prompt_title), body = stringResource(R.string.drive_connect_prompt_body), confirmText = stringResource(R.string.drive_connect_prompt_accept), dismissText = stringResource(R.string.drive_connect_prompt_decline), icon = NexoIcons.CloudDownload, onConfirm = {

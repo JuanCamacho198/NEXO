@@ -11,7 +11,11 @@ export type MetricName =
   | 'import_start'
   | 'import_complete'
   | 'sync_start'
-  | 'sync_complete';
+  | 'sync_complete'
+  // Guided tours (docs/guided-tours.md).
+  | 'tour_step_viewed'
+  | 'tour_completed'
+  | 'tour_skipped';
 
 export interface MetricEvent {
   id: string;
@@ -46,6 +50,9 @@ export const METRIC_NAMES = {
   IMPORT_COMPLETE: 'import_complete',
   SYNC_START: 'sync_start',
   SYNC_COMPLETE: 'sync_complete',
+  TOUR_STEP_VIEWED: 'tour_step_viewed',
+  TOUR_COMPLETED: 'tour_completed',
+  TOUR_SKIPPED: 'tour_skipped',
 } as const;
 
 /**
@@ -73,6 +80,8 @@ export const TAG_DOMAINS = {
   format: ['epub', 'pdf'],
   platform: ['desktop', 'android'],
   engine: ['epubjs', 'readium', 'pdfjs'],
+  tour: ['library_v1', 'reader_v1', 'tip_first_highlight_v1'],
+  step: ['1', '2', '3', '4'],
 } as const;
 
 export type MetricTagKey = keyof typeof TAG_DOMAINS | 'feature' | 'event';
@@ -84,4 +93,6 @@ export const METRIC_TAG_KEYS: ReadonlyArray<string> = [
   'format',
   'platform',
   'engine',
+  'tour',
+  'step',
 ];

@@ -1,4 +1,6 @@
 import { invoke } from '$lib/shared/api/invokeWrapper';
+import { toBytes } from '$lib/shared/utils/bytes';
+import { correctedNowMs } from '$lib/shared/stores/clockOffset.svelte';
 import { getSessionClient } from '$lib/services/supabase';
 import {
   renameDevice as renameDeviceSvc,
@@ -37,6 +39,9 @@ import type {
   ReaderSettings,
   ReaderThemeMode,
   DiagnoseResult,
+  TranslationPreferencesDto,
+  TranslationCacheEntryDto,
+  BookTranslationSourceDto,
 } from '$lib/shared/types';
 import {
   UI_LOCALE_SETTING_KEY,
@@ -46,6 +51,7 @@ import {
   READER_SELECTION_COLOR_SETTING_KEY,
   READER_EPUB_FONT_SIZE_SETTING_KEY,
   READER_EPUB_FONT_FAMILY_SETTING_KEY,
+  READER_PUBLISHER_STYLES_SETTING_KEY,
   READER_LINE_HEIGHT_SETTING_KEY,
   READER_LETTER_SPACING_SETTING_KEY,
   READER_PARAGRAPH_SPACING_SETTING_KEY,
@@ -54,6 +60,9 @@ import {
   READER_HYPHENATION_SETTING_KEY,
   READER_VERTICAL_SCROLLING_SETTING_KEY,
   READER_PAGINATED_SETTING_KEY,
+  READER_PAGE_TURN_ANIMATION_SETTING_KEY,
+  READER_PAGE_TURN_SOUND_SETTING_KEY,
+  READER_COLUMNS_SETTING_KEY,
   READER_MARGINS_SETTING_KEY,
   READER_MARGIN_TOP_SETTING_KEY,
   READER_MARGIN_BOTTOM_SETTING_KEY,
@@ -65,8 +74,15 @@ import {
   READER_PROGRESS_INDICATOR_SETTING_KEY,
 } from '$lib/shared/types';
 
-import type { ReaderTextAlign, ReaderDirection, ReaderProgressIndicator } from '$lib/shared/types';
+import type {
+  ReaderTextAlign,
+  ReaderDirection,
+  ReaderPageTurnAnimation,
+  ReaderColumns,
+  ReaderProgressIndicator,
+} from '$lib/shared/types';
 import type { Notification } from '$lib/shared/types/notification';
+import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
 
 type MaybeCommandError = Error & { commandError?: CommandErrorDto };
 
@@ -87,6 +103,12 @@ type RawHighlightDto = {
    * highlights saved before the CFI-persistence change.
    */
   cfi?: string | null;
+  /**
+   * PDF geometry from the Rust `highlights.rect_json` column.
+   * `{"v":1,"rects":[…]}` at scale 1, 2 decimals. Absent for EPUB
+   * highlights and for legacy PDF rows.
+   */
+  rectJson?: string | null;
 };
 
 const normalizeMessage = (error: unknown): string => {
@@ -113,7 +135,37 @@ const normalizeMessage = (error: unknown): string => {
   return 'Command invocation failed';
 };
 
-const parseCommandError = (raw: unknown): CommandErrorDto | null => {
+/**
+ * Recovered `{ code, detail }` from a BARE-STRING command error.
+ *
+ * The Rust `translateSelection` command returns `Result<String, String>` and
+ * stringifies its typed error with `.map_err(|e| e.to_string())`
+ * (`commands/translate.rs`), whose `Display` writes `"{code}: {detail}"` — e.g.
+ * the literal `TRANSLATE_NO_TRANSLATION: no usable translation was returned`.
+ * That shape never JSON-parses, so `parseCommandError` used to return `null`,
+ * `commandError.code` was always absent, and every failure — including an honest
+ * "there is no translation" — collapsed to `unavailable`.
+ *
+ * Parsed on the frontend rather than by converting the backend to structured
+ * JSON: that would touch every command and its tests for one consumer.
+ *
+ * Deliberately conservative, so the fallback stays "what the backend said":
+ * - a known `TRANSLATE_*` code is recovered, plus the `${prefix}${status}`
+ *   form `translate.rs` builds for an HTTP failure (`TRANSLATE_HTTP_500`);
+ * - anything else returns `null` and the caller keeps today's behaviour.
+ */
+const BARE_ERROR_CODE = /^(TRANSLATE_[A-Z0-9_]+): ?([\s\S]*)$/;
+
+const parseBareCommandError = (text: string): CommandErrorDto | null => {
+  const match = BARE_ERROR_CODE.exec(text);
+  if (!match) {
+    return null;
+  }
+  const [, code, detail] = match;
+  return { code, message: detail.length > 0 ? detail : text, recoverable: false };
+};
+
+export const parseCommandError = (raw: unknown): CommandErrorDto | null => {
   const text = normalizeMessage(raw);
   if (text.length === 0) {
     return null;
@@ -130,7 +182,7 @@ const parseCommandError = (raw: unknown): CommandErrorDto | null => {
       return parsed;
     }
   } catch {
-    return null;
+    return parseBareCommandError(text);
   }
 
   return null;
@@ -196,6 +248,7 @@ const normalizeHighlightDto = (payload: RawHighlightDto): HighlightDto => {
     createdAt: payload.createdAt,
     updatedAt: payload.updatedAt,
     cfi: payload.cfi ?? null,
+    rectJson: payload.rectJson ?? null,
   };
 };
 
@@ -235,6 +288,8 @@ export const upsertBook = async (book: {
   createdAt: string;
   updatedAt: string;
   genre?: string | null;
+  language?: string | null;
+  publicationDate?: string | null;
 }): Promise<void> => {
   await invoke('upsertBook', { book });
 };
@@ -244,7 +299,7 @@ export const getProgress = async (bookId: string): Promise<ReadingProgressDto | 
 };
 
 export const saveProgress = async (payload: SaveProgressInput): Promise<void> => {
-  await invoke('saveProgress', { payload });
+  await invoke('saveProgress', { payload, updatedAtMs: correctedNowMs() });
 };
 
 export const saveReadingSession = async (
@@ -254,6 +309,7 @@ export const saveReadingSession = async (
   // the wire. The backend never falls back to a device default.
   return invoke<ReadingSessionSavedDto>('saveReadingSession', {
     payload: { ...payload, zoneOffsetMinutes: localZoneOffsetMinutes() },
+    updatedAtMs: correctedNowMs(),
   });
 };
 
@@ -290,10 +346,14 @@ export const upsertProgress = async (progress: ReadingProgressDto): Promise<void
   await invoke('upsertProgress', { progress });
 };
 
-export const getReadingStats = async (bookId?: string): Promise<ReadingStatsSummaryDto> => {
+export const getReadingStats = async (
+  bookId?: string,
+  userId = '',
+): Promise<ReadingStatsSummaryDto> => {
   try {
     return await invoke<ReadingStatsSummaryDto>('getReadingStats', {
       bookId,
+      userId,
     });
   } catch (error) {
     return attachCommandError(error);
@@ -321,9 +381,33 @@ export const getReadingStatsForRange = async (
   from: string,
   to: string,
   bookId?: string,
+  userId = '',
 ): Promise<ReadingStatsSummaryDto> => {
   try {
-    return await invoke<ReadingStatsSummaryDto>('getReadingStatsForRange', { from, to, bookId });
+    return await invoke<ReadingStatsSummaryDto>('getReadingStatsForRange', {
+      from,
+      to,
+      bookId,
+      userId,
+    });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * This device's reading sessions since `sinceDay` (`YYYY-MM-DD`), one row per
+ * session, for the account streak (which adds the cloud's rows by session id).
+ */
+export const listReadingSessionDays = async (
+  userId: string,
+  sinceDay: string,
+): Promise<{ id: string; day: string; minutes: number }[]> => {
+  try {
+    return await invoke<{ id: string; day: string; minutes: number }[]>('listReadingSessionDays', {
+      userId,
+      sinceDay,
+    });
   } catch (error) {
     return attachCommandError(error);
   }
@@ -480,6 +564,8 @@ const readSettingValue = (settings: AppSettingDto[], key: string): unknown => {
 const READER_THEME_MODES: ReadonlyArray<ReaderThemeMode> = ['paper', 'sepia', 'night', 'oled'];
 const TEXT_ALIGN_MODES: ReadonlyArray<ReaderTextAlign> = ['left', 'center', 'right', 'justify'];
 const DIRECTION_MODES: ReadonlyArray<ReaderDirection> = ['ltr', 'rtl'];
+const PAGE_TURN_ANIMATIONS: ReadonlyArray<ReaderPageTurnAnimation> = ['none', 'slide', 'fade'];
+const READER_COLUMNS_MODES: ReadonlyArray<ReaderColumns> = ['auto', 'one', 'two'];
 const PROGRESS_MODES: ReadonlyArray<ReaderProgressIndicator> = [
   'percentage',
   'chapter',
@@ -499,14 +585,18 @@ const DEFAULT_READER_SETTINGS: ReaderSettings = {
     fontSize: 100,
     fontFamily: 'serif',
   },
+  publisherStyles: true,
   lineHeight: 1.8,
   letterSpacing: 0,
-  paragraphSpacing: 1,
+  paragraphSpacing: 0.5,
   textAlign: 'left',
   direction: 'ltr',
-  hyphenation: false,
+  hyphenation: true,
   verticalScrolling: false,
   paginated: false,
+  pageTurnAnimation: 'none',
+  pageTurnSound: false,
+  columns: 'one',
   margins: { top: 2.5, bottom: 2.5, left: 2, right: 2 },
   showHeader: true,
   showFooter: true,
@@ -624,6 +714,7 @@ export const sanitizeReaderSettings = (input?: Partial<ReaderSettings> | null): 
       fontFamily: sanitizeFontFamily(next.epub?.fontFamily),
     },
     // New layout fields
+    publisherStyles: sanitizeBoolean(next.publisherStyles, DEFAULT_READER_SETTINGS.publisherStyles),
     lineHeight: sanitizeRangedFloat(next.lineHeight, 1.0, 3.0, DEFAULT_READER_SETTINGS.lineHeight),
     letterSpacing: sanitizeRangedNumber(
       next.letterSpacing,
@@ -645,6 +736,13 @@ export const sanitizeReaderSettings = (input?: Partial<ReaderSettings> | null): 
       DEFAULT_READER_SETTINGS.verticalScrolling,
     ),
     paginated: sanitizeBoolean(next.paginated, DEFAULT_READER_SETTINGS.paginated),
+    pageTurnAnimation: sanitizeEnum(
+      next.pageTurnAnimation,
+      PAGE_TURN_ANIMATIONS,
+      DEFAULT_READER_SETTINGS.pageTurnAnimation,
+    ),
+    pageTurnSound: sanitizeBoolean(next.pageTurnSound, DEFAULT_READER_SETTINGS.pageTurnSound),
+    columns: sanitizeEnum(next.columns, READER_COLUMNS_MODES, DEFAULT_READER_SETTINGS.columns),
     margins: sanitizeMargins(next.margins, DEFAULT_READER_SETTINGS.margins),
     showHeader: sanitizeBoolean(next.showHeader, DEFAULT_READER_SETTINGS.showHeader),
     showFooter: sanitizeBoolean(next.showFooter, DEFAULT_READER_SETTINGS.showFooter),
@@ -692,6 +790,11 @@ const buildReaderSettingsPayload = (settings: ReaderSettings): AppSettingDto[] =
     },
     // New layout fields
     {
+      key: READER_PUBLISHER_STYLES_SETTING_KEY,
+      valueJson: JSON.stringify(settings.publisherStyles),
+      updatedAt: now,
+    },
+    {
       key: READER_LINE_HEIGHT_SETTING_KEY,
       valueJson: JSON.stringify(settings.lineHeight),
       updatedAt: now,
@@ -729,6 +832,21 @@ const buildReaderSettingsPayload = (settings: ReaderSettings): AppSettingDto[] =
     {
       key: READER_PAGINATED_SETTING_KEY,
       valueJson: JSON.stringify(settings.paginated),
+      updatedAt: now,
+    },
+    {
+      key: READER_PAGE_TURN_ANIMATION_SETTING_KEY,
+      valueJson: JSON.stringify(settings.pageTurnAnimation),
+      updatedAt: now,
+    },
+    {
+      key: READER_PAGE_TURN_SOUND_SETTING_KEY,
+      valueJson: JSON.stringify(settings.pageTurnSound),
+      updatedAt: now,
+    },
+    {
+      key: READER_COLUMNS_SETTING_KEY,
+      valueJson: JSON.stringify(settings.columns),
       updatedAt: now,
     },
     {
@@ -801,6 +919,19 @@ export const upsertLocaleSetting = async (locale: UiLocale): Promise<void> => {
 export const getReaderSettings = async (): Promise<ReaderSettings> => {
   const settings = await getSettings();
 
+  const rawPublisherStyles = readSettingValue(settings, READER_PUBLISHER_STYLES_SETTING_KEY);
+  const rawLineHeight = readSettingValue(settings, READER_LINE_HEIGHT_SETTING_KEY);
+  const rawLetterSpacing = readSettingValue(settings, READER_LETTER_SPACING_SETTING_KEY);
+  const rawParagraphSpacing = readSettingValue(settings, READER_PARAGRAPH_SPACING_SETTING_KEY);
+  const rawTextAlign = readSettingValue(settings, READER_TEXT_ALIGN_SETTING_KEY);
+
+  // Default to `true` (parity with Android `editorValues`) whenever the key is
+  // not yet persisted in SQLite; explicit stored `true`/`false` values are kept.
+  const resolvedPublisherStyles =
+    typeof rawPublisherStyles === 'boolean'
+      ? rawPublisherStyles
+      : DEFAULT_READER_SETTINGS.publisherStyles;
+
   return sanitizeReaderSettings({
     themeMode: sanitizeThemeMode(readSettingValue(settings, READER_THEME_MODE_SETTING_KEY)),
     brightness: readSettingValue(settings, READER_BRIGHTNESS_SETTING_KEY) as number,
@@ -811,10 +942,11 @@ export const getReaderSettings = async (): Promise<ReaderSettings> => {
       fontFamily: readSettingValue(settings, READER_EPUB_FONT_FAMILY_SETTING_KEY) as string,
     },
     // New layout fields
-    lineHeight: readSettingValue(settings, READER_LINE_HEIGHT_SETTING_KEY) as number,
-    letterSpacing: readSettingValue(settings, READER_LETTER_SPACING_SETTING_KEY) as number,
-    paragraphSpacing: readSettingValue(settings, READER_PARAGRAPH_SPACING_SETTING_KEY) as number,
-    textAlign: readSettingValue(settings, READER_TEXT_ALIGN_SETTING_KEY) as ReaderTextAlign,
+    publisherStyles: resolvedPublisherStyles,
+    lineHeight: rawLineHeight as number,
+    letterSpacing: rawLetterSpacing as number,
+    paragraphSpacing: rawParagraphSpacing as number,
+    textAlign: rawTextAlign as ReaderTextAlign,
     direction: readSettingValue(settings, READER_DIRECTION_SETTING_KEY) as ReaderDirection,
     hyphenation: readSettingValue(settings, READER_HYPHENATION_SETTING_KEY) as boolean,
     verticalScrolling: readSettingValue(settings, READER_VERTICAL_SCROLLING_SETTING_KEY) as boolean,
@@ -822,6 +954,12 @@ export const getReaderSettings = async (): Promise<ReaderSettings> => {
     // scrolling mode, which is the behaviour those installs already had.
     paginated:
       (readSettingValue(settings, READER_PAGINATED_SETTING_KEY) as boolean | undefined) ?? false,
+    pageTurnAnimation: readSettingValue(
+      settings,
+      READER_PAGE_TURN_ANIMATION_SETTING_KEY,
+    ) as ReaderPageTurnAnimation,
+    pageTurnSound: readSettingValue(settings, READER_PAGE_TURN_SOUND_SETTING_KEY) as boolean,
+    columns: readSettingValue(settings, READER_COLUMNS_SETTING_KEY) as ReaderColumns,
     margins: (readSettingValue(
       settings,
       READER_MARGINS_SETTING_KEY,
@@ -877,6 +1015,14 @@ export const indexBookText = async (payload: {
   }
 };
 
+export const hasBookTextIndex = async (bookId: string): Promise<boolean> => {
+  try {
+    return await invoke<boolean>('hasBookTextIndex', { bookId });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
 export const searchBookText = async (
   payload: SearchBookTextInput,
 ): Promise<SearchBookTextResponse> => {
@@ -916,9 +1062,9 @@ export const readFileRange = async (
   }
 };
 
-export const getFileBytes = async (filePath: string): Promise<number[]> => {
+export const getFileBytes = async (filePath: string): Promise<Uint8Array> => {
   try {
-    return await invoke<number[]>('getFileBytes', { filePath });
+    return toBytes(await invoke<ArrayBuffer | number[]>('getFileBytes', { filePath }));
   } catch (error) {
     return attachCommandError(error);
   }
@@ -1001,14 +1147,14 @@ export const saveHighlight = async (highlight: SaveHighlightInput): Promise<void
   };
 
   try {
-    await invoke('saveHighlight', { payload });
+    await invoke('saveHighlight', { payload, updatedAtMs: correctedNowMs() });
   } catch (error) {
     attachCommandError(error);
   }
 };
 
 export const deleteHighlight = async (id: string): Promise<void> => {
-  await invoke('deleteHighlight', { id });
+  await invoke('deleteHighlight', { id, updatedAtMs: correctedNowMs() });
 };
 
 export const updateHighlight = async (payload: {
@@ -1019,7 +1165,10 @@ export const updateHighlight = async (payload: {
   pageNumber?: number;
 }): Promise<HighlightDto> => {
   try {
-    return await invoke<HighlightDto>('updateHighlight', { payload });
+    return await invoke<HighlightDto>('updateHighlight', {
+      payload,
+      updatedAtMs: correctedNowMs(),
+    });
   } catch (error) {
     return attachCommandError(error);
   }
@@ -1171,16 +1320,40 @@ export const importDictionary = async (
   }
 };
 
+/** The row as Rust serialises it: `page`, not the frontend's `pageNumber`. */
+type BookmarkRow = Omit<BookmarkDto, 'pageNumber' | 'title'> & {
+  page: number;
+  title?: string | null;
+};
+
+const fromBookmarkRow = ({ page, title, ...row }: BookmarkRow): BookmarkDto => ({
+  ...row,
+  pageNumber: page,
+  title: title ?? undefined,
+});
+
 export const listBookmarks = async (bookId?: string): Promise<BookmarkDto[]> => {
-  return invoke<BookmarkDto[]>('listBookmarks', { bookId: bookId ?? null });
+  const rows = await invoke<BookmarkRow[]>('listBookmarks', { bookId: bookId ?? null });
+  return rows.map(fromBookmarkRow);
 };
 
 export const saveBookmark = async (bookmark: SaveBookmarkInput): Promise<void> => {
-  await invoke('saveBookmark', { bookmark });
+  await invoke('saveBookmark', {
+    payload: {
+      id: bookmark.id,
+      bookId: bookmark.bookId,
+      page: bookmark.pageNumber,
+      position: bookmark.position ?? 0,
+      title: bookmark.title ?? null,
+      cfiLocation: bookmark.cfiLocation ?? null,
+      locatorJson: bookmark.locatorJson ?? null,
+    },
+    updatedAtMs: correctedNowMs(),
+  });
 };
 
 export const deleteBookmark = async (id: string): Promise<void> => {
-  await invoke('deleteBookmark', { id });
+  await invoke('deleteBookmark', { id, updatedAtMs: correctedNowMs() });
 };
 
 export const createCollection = async (payload: CreateCollectionInput): Promise<CollectionDto> => {
@@ -1221,6 +1394,19 @@ export const removeBookFromCollection = async (payload: BookCollectionInput): Pr
   } catch (error) {
     attachCommandError(error);
   }
+};
+
+export type DescriptiveMetadataInput = {
+  description: string | null;
+  publisher: string | null;
+  tags: string[];
+};
+
+export const updateBookDescriptiveMetadata = async (
+  bookId: string,
+  input: DescriptiveMetadataInput,
+): Promise<void> => {
+  await invoke('updateBookDescriptiveMetadata', { bookId, input });
 };
 
 export const setReadingStatus = async (bookId: string, status: string | null): Promise<void> => {
@@ -1456,6 +1642,212 @@ export const removeStaleDevice = async (deviceId: string, userId: string): Promi
     const raw = rows.find((r) => r.id === deviceId);
     if (raw && !isDeviceStale(raw.last_active, 30)) throw new Error('device.not_stale');
     await removeDevice(getSessionClient(), deviceId, userId);
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * Translates a reader selection through the Rust `translateSelection` command.
+ *
+ * No cache, no history: the command is a straight request to MyMemory. The
+ * Rust side rejects untranslatable input, echoes and HTML entities before this
+ * ever resolves, so a rejection here is a real "no translation" answer.
+ */
+export const translateSelection = async (payload: {
+  text: string;
+  sourceLang: string;
+  targetLang: string;
+  cacheOnly?: boolean;
+}): Promise<string> => {
+  try {
+    return await invoke<string>('translateSelection', payload);
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * Looks up a definition through the Rust `defineSelection` command.
+ *
+ * The command runs the whole cascade and its per-account cache; this wrapper
+ * carries the three inputs and returns the DTO. An empty `definitions` array is
+ * a legitimate answer ("nothing anywhere"), not an error — only a transport or
+ * storage failure rejects.
+ *
+ * `wordLang` is forwarded as `null` when the book has no language. Rust's
+ * `SourceLanguage::from_optional` reads `""` as unknown too, so both spellings
+ * mean "skip the native step"; `null` is used here because it is the honest
+ * representation of "the book did not say".
+ */
+export const defineSelection = async (payload: {
+  text: string;
+  readerLang: string;
+  wordLang: string | null;
+  cacheOnly?: boolean;
+}): Promise<DefinitionResult> => {
+  try {
+    return await invoke<DefinitionResult>('defineSelection', payload);
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * Per-account translation language preferences (T3).
+ *
+ * Both sides are optional: `null` means "infer" — source from the book, target
+ * from the app locale. The pair is resolved by
+ * `resolveLanguagePreferencePair`, which this module only feeds.
+ */
+export const getTranslationPreferences = async (): Promise<TranslationPreferencesDto | null> => {
+  try {
+    return await invoke<TranslationPreferencesDto | null>('getTranslationPreferences');
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * Persists the preference pair for the active account.
+ *
+ * The account is resolved in Rust from `AppState.active_user`, never sent from
+ * here: a caller cannot write another account's preferences. An anonymous
+ * session makes the backend REJECT the write rather than drop it silently.
+ */
+export const saveTranslationPreferences = async (payload: {
+  sourceLanguage: string | null;
+  targetLanguage: string | null;
+}): Promise<TranslationPreferencesDto> => {
+  try {
+    return await invoke<TranslationPreferencesDto>('saveTranslationPreferences', payload);
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * The effective source language for one book (T13).
+ *
+ * The resolution order the feature is built around, collapsed into ONE call:
+ * the book's own choice when the reader set one, otherwise the account's
+ * general preference, otherwise `null` ("infer" — the cascade above then uses
+ * the book's metadata language, then local detection, then refuses).
+ *
+ * It deliberately does not say which of the two levels answered. That
+ * provenance is a different question and `getBookSourceChoice` answers it, so
+ * a caller that needs to know whether the reader chose something for THIS book
+ * must ask that one.
+ */
+export const getBookTranslationSource = async (bookId: string): Promise<string | null> => {
+  try {
+    return await invoke<string | null>('getBookTranslationSource', { bookId });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * This book's OWN source choice, without the account fallback (T13).
+ *
+ * `null` means the reader never chose a source for this book — which is not the
+ * same as "chose automatic". An anonymous session degrades to `null` like the
+ * other reads: an absent preference is the truth, not a failure.
+ */
+export const getBookTranslationSourceChoice = async (
+  bookId: string,
+): Promise<BookTranslationSourceDto | null> => {
+  try {
+    return await invoke<BookTranslationSourceDto | null>('getBookTranslationSourceChoice', {
+      bookId,
+    });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * Persists this book's source language (T13).
+ *
+ * `sourceLanguage: null` CLEARS the book's choice, which is what returns the
+ * resolution to the account's general preference — the only way back to the
+ * default. Its own command rather than a field on `saveTranslationPreferences`
+ * because it writes a different table at a different scope. An anonymous
+ * session makes the backend REJECT the write, exactly like the general pair.
+ */
+export const saveBookTranslationSource = async (payload: {
+  bookId: string;
+  sourceLanguage: string | null;
+}): Promise<BookTranslationSourceDto> => {
+  try {
+    return await invoke<BookTranslationSourceDto>('saveBookTranslationSource', payload);
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * Persists the language a "Definir" result is written in (D6).
+ *
+ * This is the `readerLang` the reader's next definition is written in, stored
+ * per account like the pair beside it. `null` means "the app locale", which is
+ * what the feature used before this preference existed. The account is resolved
+ * in Rust from `AppState.active_user`; an anonymous session makes the write
+ * REJECT rather than silently drop it.
+ */
+export const saveDefinitionLanguage = async (payload: {
+  definitionLanguage: string | null;
+}): Promise<TranslationPreferencesDto> => {
+  try {
+    return await invoke<TranslationPreferencesDto>('saveDefinitionLanguage', payload);
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * The account's translation history, newest first.
+ *
+ * The history IS the `translation_cache` table — there is no second table, and
+ * a second writer would be a second truth. An anonymous session degrades to an
+ * empty list rather than an error, because an empty history is just the truth.
+ */
+export const listTranslationHistory = async (): Promise<TranslationCacheEntryDto[]> => {
+  try {
+    return await invoke<TranslationCacheEntryDto[]>('listTranslationHistory');
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/** Forgets every cached translation of the active account. Returns rows deleted. */
+export const clearTranslationHistory = async (): Promise<number> => {
+  try {
+    return await invoke<number>('clearTranslationHistory');
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/**
+ * Writes the backend's active-user slot, which DB-layer queries scope on.
+ *
+ * The session lifecycle is the only caller: sign-in and session restore set it,
+ * sign-out clears it. `null` is forwarded as-is — the Rust command takes
+ * `Option<String>`, so it is a valid "no active user" write.
+ */
+export const setActiveUser = async (userId: string | null): Promise<void> => {
+  try {
+    await invoke<void>('setActiveUser', { userId });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+/** Drops the backend's active user. See `setActiveUser`. */
+export const clearActiveUser = async (): Promise<void> => {
+  try {
+    await invoke<void>('clearActiveUser');
   } catch (error) {
     return attachCommandError(error);
   }

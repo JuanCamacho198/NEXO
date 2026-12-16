@@ -5,6 +5,7 @@
  */
 import { buildSelectionOverlayRects as pureBuildSelectionOverlayRects } from '$lib/features/reader/viewer-pdf/pdfSelection';
 import type { SelectionOverlayRect } from '$lib/features/reader/viewer-pdf/pdfState.svelte';
+import { viewportRectToStored } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
 import {
   TOOLBAR_OFFSET,
   TOOLBAR_WIDTH_ESTIMATE,
@@ -183,12 +184,7 @@ export function createPdfSelectionState(deps: PdfSelectionDeps): {
         });
       }
 
-      const normalizedRects = overlayRects.map((r) => ({
-        left: r.left / scale,
-        top: r.top / scale,
-        width: r.width / scale,
-        height: r.height / scale,
-      }));
+      const normalizedRects = overlayRects.map((r) => viewportRectToStored(r, scale));
 
       deps.onselection?.({
         text,

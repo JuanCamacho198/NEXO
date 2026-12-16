@@ -41,27 +41,50 @@ export interface CanonicalLocator {
 
 const FALLBACK_TYPE = 'application/xhtml+xml';
 
+/** A path segment or a `type/subtype` media type is never empty, so a run of `/` is an artefact. */
+const REPEATED_SLASH_RE = /\/{2,}/g;
+
+const HREF_PAIR_RE = /"href"\s*:\s*"([^"]*)"/g;
+
+/** Same ceiling as Android's `toIntOrNull`. */
+const MAX_SPINE_INDEX = 2147483647;
+
+/**
+ * Windows backslashes become slashes and a doubled slash (the `\/`-escaping
+ * corruption `OEBPS//x.xhtml`) collapses. Idempotent, like Android's.
+ */
 export function normalizeHref(href: string): string {
-  return href.replace(/\\/g, '/');
+  return href.replace(/\\/g, '/').replace(REPEATED_SLASH_RE, '/');
 }
 
+function normalizeMediaType(type: string): string {
+  return type.replace(REPEATED_SLASH_RE, '/');
+}
+
+/**
+ * Repairs the `href` and `type` fields of a locator, and returns the input
+ * untouched when there is nothing to repair. Unparseable text has only its
+ * `"href"` values rewritten.
+ */
 export function normalizeLocatorJson(json: string | null | undefined): string | null {
   if (typeof json !== 'string' || json.length === 0) return json as string | null;
   try {
-    const raw = JSON.parse(json) as { href?: unknown };
-    if (typeof raw.href === 'string' && raw.href.includes('\\')) {
+    const raw = JSON.parse(json) as { href?: unknown; type?: unknown };
+    let changed = false;
+    if (typeof raw.href === 'string' && normalizeHref(raw.href) !== raw.href) {
       raw.href = normalizeHref(raw.href);
-      return JSON.stringify(raw);
+      changed = true;
     }
-    return json;
+    if (typeof raw.type === 'string' && normalizeMediaType(raw.type) !== raw.type) {
+      raw.type = normalizeMediaType(raw.type);
+      changed = true;
+    }
+    return changed ? JSON.stringify(raw) : json;
   } catch {
-    if (json.includes('\\')) {
-      return json.replace(
-        /"href"\s*:\s*"([^"]*)"/g,
-        (_m: string, href: string) => `"href":"${href.replace(/\\/g, '/')}"`,
-      );
-    }
-    return json;
+    return json.replace(
+      HREF_PAIR_RE,
+      (_m: string, href: string) => `"href":"${normalizeHref(href)}"`,
+    );
   }
 }
 
@@ -70,14 +93,15 @@ const SPINE_INDEX_RE = /^epubcfi\(\/6\/(\d+)/;
 
 /**
  * Extract the 1-based spine index from a CFI string. Returns null when the CFI
- * is malformed or has no spine index. Mirrors the `cfiBridge` grammar.
+ * is malformed, has no spine index, or the index does not fit a 32-bit int.
+ * Mirrors the `cfiBridge` grammar.
  */
 export function parseSpineIndex(cfi: string | null | undefined): number | null {
   if (typeof cfi !== 'string' || cfi.length === 0) return null;
   const m = SPINE_INDEX_RE.exec(cfi);
   if (!m || !m[1]) return null;
   const parsed = Number.parseInt(m[1], 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return null;
+  if (!Number.isFinite(parsed) || parsed < 1 || parsed > MAX_SPINE_INDEX) return null;
   return parsed;
 }
 
@@ -194,7 +218,27 @@ export const derivePage = fromCfi;
 /** @deprecated Use `fromCfi(cfi) ?? 1` — `current_page` is no longer canonical. */
 export const currentPageDeprecated = true;
 
-/** Deserialise a canonical locator JSON string. Returns null on invalid input. */
+function readHref(value: unknown): string | null {
+  if (typeof value === 'string') return value.length > 0 ? value : null;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+function readProgression(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Deserialise a canonical locator JSON string, reading it the way Android
+ * does: a numeric href is taken as text, a progression written as a string is
+ * read as a number, an empty fragment is dropped, and a doubled slash in the
+ * href or media type is repaired. Returns null on invalid input.
+ */
 export function locatorFromJson(json: string | null | undefined): CanonicalLocator | null {
   if (typeof json !== 'string' || json.length === 0) return null;
   const normalizedJson = normalizeLocatorJson(json);
@@ -205,18 +249,27 @@ export function locatorFromJson(json: string | null | undefined): CanonicalLocat
       type?: unknown;
       locations?: { progression?: unknown; fragment?: unknown } | null;
     };
-    if (typeof raw.href !== 'string' || raw.href.length === 0) return null;
-    const href = normalizeHref(raw.href);
+    const rawHref = readHref(raw.href);
+    if (rawHref === null) return null;
+    const href = normalizeHref(rawHref);
     const locations: LocatorLocations = {};
-    if (raw.locations && typeof raw.locations.progression === 'number') {
-      locations.progression = raw.locations.progression;
+    const progression = raw.locations ? readProgression(raw.locations.progression) : null;
+    if (progression !== null) {
+      locations.progression = progression;
     }
-    if (raw.locations && typeof raw.locations.fragment === 'string') {
+    if (
+      raw.locations &&
+      typeof raw.locations.fragment === 'string' &&
+      raw.locations.fragment.length > 0
+    ) {
       locations.fragment = raw.locations.fragment;
     }
     return {
       href,
-      type: typeof raw.type === 'string' && raw.type.length > 0 ? raw.type : FALLBACK_TYPE,
+      type:
+        typeof raw.type === 'string' && raw.type.length > 0
+          ? normalizeMediaType(raw.type)
+          : FALLBACK_TYPE,
       locations,
     };
   } catch {

@@ -21,10 +21,22 @@ coreKtx = "1.13.1"
 splash = "1.0.1"
 appcompat = "1.7.0"
 lifecycle = "2.8.6"
+# WindowSizeClass breakpoints and the WindowMetrics calculator. Already on the
+# classpath transitively at 1.5.0 (activity-compose); declared so core:ui can
+# reference it directly instead of relying on a transitive edge.
+window = "1.5.0"
 activityCompose = "1.9.2"
 fragmentKtx = "1.8.5"
 navigation = "2.8.2"
 room = "2.8.4"
+# androidx.sqlite bundled driver (SQLite compiled from source WITH FTS5). Pinned
+# to 2.6.2 — the exact version room-runtime:2.8.4 declares in its Gradle module
+# metadata for androidx.sqlite:sqlite / sqlite-framework, so the driver cannot
+# drift against Room. Android's platform SQLite is compiled without
+# SQLITE_ENABLE_FTS5, so MIGRATION_15_16's `CREATE VIRTUAL TABLE ... USING fts5`
+# throws "no such module: fts5" on every real device; the bundled driver supplies
+# the fts5 module (see DatabaseModule).
+androidxSqlite = "2.6.2"
 paging = "3.3.6"
 playServicesAuth = "21.3.0"
 googleApiClient = "2.7.2"
@@ -61,6 +73,9 @@ hiltNavigationCompose = "1.2.0"
 # the existing 1.8.1 pin wins with zero transitive drift (Room 2.8.4 also wins
 # over its 2.6.1 floor). No periodic worker is used — see OutboxDrainScheduler.
 work = "2.10.5"
+# Jetpack Glance (home-screen streak widget). Its floors (work 2.7.1, compose
+# runtime 1.7.8) sit below this module's pins, so nothing is upgraded.
+glance = "1.2.0"
 # androidx.hilt extensions (hilt-work + its KSP hilt-compiler). Pinned to 1.3.0,
 # NOT the latest 1.4.0: 1.4.0 depends on hilt-android 2.59 (this module is on
 # 2.57.1 — Hilt >= 2.59 requires AGP 9), while 1.3.0 depends on hilt-android
@@ -95,6 +110,7 @@ baselineProfile = "1.5.0"
 [libraries]
 # androidx group
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-window = { group = "androidx.window", name = "window", version.ref = "window" }
 androidx-splash = { group = "androidx.core", name = "core-splashscreen", version.ref = "splash" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 androidx-lifecycle-runtime = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
@@ -123,9 +139,16 @@ androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchm
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 # WorkManager — scheduler-only (one-shot unique drain work on write + app start).
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
+androidx-glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
 
 # compose group
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+# Standalone Compose runtime for PURE-JVM consumers. `@Immutable` lives here.
+# Deliberately declared WITHOUT a version: every BOM-managed consumer in this repo
+# is on `composeBom`, and adding an entry to a platform() cannot override a pinned
+# version, so pinning here would force a second Compose version on the classpath.
+# The BOM is applied to :core:model with `implementation(platform(libs.compose.bom))`.
+compose-runtime = { group = "androidx.compose.runtime", name = "runtime" }
 compose-ui = { group = "androidx.compose.ui", name = "ui" }
 compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
@@ -144,6 +167,8 @@ room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 room-paging = { group = "androidx.room", name = "room-paging", version.ref = "room" }
 room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 room-testing = { group = "androidx.room", name = "room-testing", version.ref = "room" }
+# Bundled SQLite driver for Room (SQLite compiled with FTS5 enabled).
+androidx-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "androidxSqlite" }
 paging-runtime = { group = "androidx.paging", name = "paging-runtime-ktx", version.ref = "paging" }
 paging-compose = { group = "androidx.paging", name = "paging-compose", version.ref = "paging" }
 
@@ -155,6 +180,9 @@ ktor-client-content-negotiation = { group = "io.ktor", name = "ktor-client-conte
 ktor-serialization-json = { group = "io.ktor", name = "ktor-serialization-kotlinx-json", version.ref = "ktor" }
 ktor-client-mock = { group = "io.ktor", name = "ktor-client-mock", version.ref = "ktor" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+# Pure-JVM coroutines for :core:domain (no Android dispatcher). Same version ref as
+# the -android artifact so the two can never resolve to different coroutines versions.
+kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 kotlinx-datetime = { group = "org.jetbrains.kotlinx", name = "kotlinx-datetime", version.ref = "datetime" }
@@ -215,13 +243,20 @@ testing = ["testing-junit4", "testing-mockk", "testing-robolectric"]
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-# `com.android.test` — the self-instrumenting macrobenchmark module (S9).
+# `com.android.library` - Android library modules extracted from :app (M3).
+# Same `agp` version ref as android-application so the two can never drift.
+android-library = { id = "com.android.library", version.ref = "agp" }
+# `com.android.test` - the self-instrumenting macrobenchmark module (S9).
 android-test = { id = "com.android.test", version.ref = "agp" }
 # `androidx.baselineprofile` — applied as a CONSUMER on :app (generation + consumption
 # wiring) and as a PRODUCER on :benchmark (the device-side generator) in S11. One id,
 # two roles: the plugin decides from the module's own AGP plugin which one applies.
 androidx-baselineprofile = { id = "androidx.baselineprofile", version.ref = "baselineProfile" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+# Pure-JVM Kotlin modules (:core:model, :core:domain). Same `kotlin` version ref as
+# kotlin-android so the compiler versions can never drift between the app and the
+# extracted core modules.
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

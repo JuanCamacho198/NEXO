@@ -1,56 +1,205 @@
 package com.nexo
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.ActionMode
+import android.view.KeyEvent
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.core.content.ContextCompat
+import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
+import com.nexo.data.remote.addons.AddonRegistry
+import com.nexo.data.remote.catalog.CatalogProvider
+import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.supabase.SupabaseClientProvider
+import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.data.remote.sync.DriveColdBackupService
+import com.nexo.data.remote.sync.SyncService
+import com.nexo.data.repository.NotificationRepository
+import com.nexo.data.repository.ReadingGoalRepository
+import com.nexo.data.repository.TourRepository
 import com.nexo.data.session.AppThemePreferences
-import com.nexo.data.session.NotificationPermissionPrefs
+import com.nexo.data.session.DefinitionPreferences
+import com.nexo.data.session.NotificationPreferencesStore
+import com.nexo.data.session.ReaderPreferences
+import com.nexo.data.session.ReadingGoalPreferences
+import com.nexo.data.session.TranslationPreferences
+import com.nexo.data.session.UpdatePrefs
+import com.nexo.data.storage.CoverStorage
+import com.nexo.data.update.UpdateDownloadCoordinator
+import com.nexo.data.update.UpdateDownloadWorker
+import com.nexo.data.update.UpdateDownloader
+import com.nexo.debug.CrashContext
 import com.nexo.debug.CrashNotificationHelper
 import com.nexo.debug.DebugLog
 import com.nexo.debug.DebugPrefs
 import com.nexo.debug.DebugStateHolder
 import com.nexo.debug.FeedbackActivity
-import com.nexo.debug.FeedbackEvent
 import com.nexo.debug.FeedbackPersistence
-import com.nexo.di.AppContainer
+import com.nexo.domain.access.AddonAccessResolver
+import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.model.ThemeMode
+import com.nexo.domain.notification.NotificationSource
+import com.nexo.domain.notification.NotificationStore
+import com.nexo.domain.repository.CacheRepository
+import com.nexo.domain.repository.DefinitionHistoryRepository
+import com.nexo.domain.repository.DefinitionRepository
+import com.nexo.domain.repository.DictionaryRepository
+import com.nexo.domain.repository.LibraryRepository
+import com.nexo.domain.repository.ReaderRepository
+import com.nexo.domain.repository.ReadingStatsRepository
+import com.nexo.domain.repository.StorageRepository
+import com.nexo.domain.repository.TranslationHistoryRepository
+import com.nexo.domain.repository.TranslationRepository
+import com.nexo.domain.session.ActiveUserProvider
+import com.nexo.domain.update.CheckForUpdatesUseCase
+import com.nexo.domain.update.UpdateNetworkGate
+import com.nexo.domain.update.UpdateSettingsStore
+import com.nexo.domain.usecase.DownloadAndImportBookUseCase
+import com.nexo.domain.usecase.GetStatisticsUseCase
 import com.nexo.presentation.navigation.CollectionDeepLinkParser
+import com.nexo.presentation.navigation.CollectionInstallController
 import com.nexo.presentation.navigation.DeepLinkSchemes
+import com.nexo.presentation.navigation.InstallDeepLinkController
 import com.nexo.presentation.navigation.InstallDeepLinkParser
 import com.nexo.presentation.navigation.NexoNavHost
-import com.nexo.presentation.theme.NexoTheme
+import com.nexo.presentation.navigation.OpenBookRequests
+import com.nexo.presentation.notification.NotificationToastBus
+import com.nexo.presentation.notification.UpdatePromptRequests
+import com.nexo.presentation.notification.UpdatesScreenRequests
+import com.nexo.presentation.screen.LaunchSplash
+import com.nexo.presentation.screen.readium.ReaderVolumeKeys
+import com.nexo.presentation.screen.readium.evictRestoredReadiumNavigatorFragments
+import com.nexo.presentation.screen.readium.installReadiumDummyFragmentFactories
 import com.nexo.presentation.viewmodel.AuthViewModel
+import com.nexo.presentation.viewmodel.HomeViewModel
+import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.tour.LocalShowToursAgain
+import com.nexo.ui.tour.LocalTourTargets
+import com.nexo.ui.tour.TourTargets
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.jan.supabase.auth.handleDeeplinks
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
+
+private const val HOME_SETTLE_CAP_MS = 300L
+private const val ACCOUNT_ID_CAP_MS = 5_000L
 
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
-    @Inject lateinit var appContainer: AppContainer
+    @Inject lateinit var installDeepLinkController: InstallDeepLinkController
 
-    // Must be registered before onCreate (per the AndroidX ActivityResult API contract).
-    private val requestNotificationPermissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestPermission(),
-        ) { /* result is informational — we post only if granted */ }
+    @Inject lateinit var collectionInstallController: CollectionInstallController
+
+    @Inject lateinit var googleDriveAuthHelper: GoogleDriveAuthHelper
+
+    @Inject lateinit var activeUserProvider: ActiveUserProvider
+
+    @Inject lateinit var libraryRepository: LibraryRepository
+
+    @Inject lateinit var collectionRepository: com.nexo.domain.repository.CollectionRepository
+
+    @Inject lateinit var readerRepository: ReaderRepository
+
+    @Inject lateinit var readingStatsRepository: ReadingStatsRepository
+
+    @Inject lateinit var readerPreferences: ReaderPreferences
+
+    @Inject lateinit var dictionaryRepository: DictionaryRepository
+
+    @Inject lateinit var supabaseProgressSync: SupabaseProgressSync
+
+    @Inject lateinit var translationRepository: TranslationRepository
+
+    @Inject lateinit var translationPreferences: TranslationPreferences
+
+    @Inject lateinit var definitionRepository: DefinitionRepository
+
+    @Inject lateinit var definitionPreferences: DefinitionPreferences
+
+    @Inject lateinit var catalogProvider: CatalogProvider
+
+    @Inject lateinit var connectivityObserver: ConnectivityObserver
+
+    @Inject lateinit var downloadAndImportBookUseCase: DownloadAndImportBookUseCase
+
+    @Inject lateinit var addonRegistry: AddonRegistry
+
+    @Inject lateinit var addonAccessResolver: AddonAccessResolver
+
+    @Inject lateinit var syncService: SyncService
+
+    @Inject lateinit var notificationStore: NotificationStore
+
+    @Inject lateinit var notificationToastBus: NotificationToastBus
+
+    @Inject lateinit var notificationRepository: NotificationRepository
+
+    @Inject lateinit var getStatisticsUseCase: GetStatisticsUseCase
+
+    @Inject lateinit var readingGoalRepository: ReadingGoalRepository
+
+    @Inject lateinit var readingGoalPreferences: ReadingGoalPreferences
+
+    @Inject lateinit var tourRepository: TourRepository
+
+    @Inject lateinit var storageRepository: StorageRepository
+
+    @Inject lateinit var driveColdBackupService: DriveColdBackupService
+
+    @Inject lateinit var cacheRepository: CacheRepository
+
+    @Inject lateinit var translationHistoryRepository: TranslationHistoryRepository
+
+    @Inject lateinit var definitionHistoryRepository: DefinitionHistoryRepository
+
+    @Inject lateinit var notificationPreferencesStore: NotificationPreferencesStore
+
+    @Inject lateinit var coverStorage: CoverStorage
+
+    @Inject lateinit var checkForUpdatesUseCase: CheckForUpdatesUseCase
+
+    @Inject lateinit var updatePrefs: UpdatePrefs
+
+    @Inject lateinit var updateNetworkGate: UpdateNetworkGate
+
+    @Inject lateinit var updateDownloader: UpdateDownloader
+
+    @Inject lateinit var updateDownloadCoordinator: UpdateDownloadCoordinator
+
+    @Inject lateinit var updateSettings: UpdateSettingsStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Must run BEFORE super.onCreate: the FragmentManager restores saved
+        // navigator fragments inside super.onCreate (attachController) and needs
+        // a factory able to construct them. See
+        // installReadiumDummyFragmentFactories for the full rationale.
+        installReadiumDummyFragmentFactories()
+
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) routeNotificationTap(intent)
+
+        // Any navigator fragment restored from saved state is a Readium
+        // placeholder that must leave the screen before onResume.
+        evictRestoredReadiumNavigatorFragments()
 
         // Addon install deep links (nexo://install?url=..., legacy
         // nextpage://install?url=...) are checked FIRST: install URIs are never
@@ -59,11 +208,11 @@ class MainActivity : AppCompatActivity() {
         // url) also route here so the controller can surface the https-required
         // error dialog (verify D1).
         if (InstallDeepLinkParser.isInstallUri(intent?.data)) {
-            appContainer.installDeepLinkController.onInstallUri(intent?.data)
+            installDeepLinkController.onInstallUri(intent?.data)
         } else if (CollectionDeepLinkParser.isCollectionUri(intent?.data)) {
             // Addon collection links (nexo://collection?url=…): one link installs
             // a whole set. Routed before auth, exactly like install.
-            appContainer.collectionInstallController.onCollectionUri(intent?.data)
+            collectionInstallController.onCollectionUri(intent?.data)
         } else {
             // Email-confirmation / OAuth deep links (nexo://auth/..., legacy
             // nextpage://auth/...). supabase-kt parses the fragment and imports
@@ -73,16 +222,19 @@ class MainActivity : AppCompatActivity() {
             handleAuthDeepLink(intent)
         }
 
-        // Native splash (Android 12+ via core-splashscreen): the NEXO logo
-        // renders instantly at launch. Keep it on screen until the auth session
-        // finishes restoring so there is no flash of an empty screen. The
-        // AuthViewModel is shared with the NavHost through the Activity's
-        // ViewModelStore (Hilt scopes both to this Activity = same instance).
-        val splashScreen = installSplashScreen()
+        // Native splash (Android 12+ via core-splashscreen): only the brand
+        // background, shown until the first Compose frame. LaunchSplash then
+        // plays the logo animation on the same colour and stays up until the
+        // auth session finishes restoring. The AuthViewModel is shared with the
+        // NavHost through the Activity's ViewModelStore (Hilt scopes both to
+        // this Activity = same instance); touching it here starts the restore.
+        installSplashScreen()
         val authViewModel: AuthViewModel by viewModels()
-        splashScreen.setKeepOnScreenCondition {
-            authViewModel.uiState.value.isCheckingSession
-        }
+        val authUiState = authViewModel.uiState
+        val initialCheckingSession = authUiState.value.isCheckingSession
+        // Same Activity-scoped instance the NavHost receives; creating it here starts
+        // the local shelf queries while the splash plays.
+        val homeViewModel: HomeViewModel by viewModels()
 
         // Debug-only: capture pending crash from previous run + ensure the debug
         // crash channel exists.
@@ -91,12 +243,13 @@ class MainActivity : AppCompatActivity() {
             CrashNotificationHelper.showCrashNotificationIfAny(this)
         }
 
-        // Real startup path: request POST_NOTIFICATIONS once on API 33+. Denial
-        // never blocks the app — the in-app tray and toasts keep working and
-        // only the OS surface is unavailable. The request is one-shot per
-        // install (a flag in NotificationPermissionPrefs), so a user who denied
-        // is not nagged on every launch.
-        maybeRequestNotificationPermission()
+        // POST_NOTIFICATIONS is deliberately NOT requested here. Asking the OS
+        // permission dialog on app open asks before the user knows what it buys
+        // them, and Android 13+ never shows it twice — one cold open would spend
+        // the single chance. The request now lives at the end of onboarding
+        // (OnboardingNotificationsScreen), after the goal, where the screen sells
+        // the streak benefit first. Denial never blocks the app: the in-app tray
+        // and toasts keep working and only the OS surface is unavailable.
 
         // Next-launch prompt (PR4 / task 4.3b): if the previous run captured
         // a crash and persisted the Sentry eventId but the user never dismissed
@@ -116,15 +269,97 @@ class MainActivity : AppCompatActivity() {
                     ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 }
 
+            var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+            val isCheckingSession by remember {
+                authUiState.map { it.isCheckingSession }.distinctUntilChanged()
+            }.collectAsState(initial = initialCheckingSession)
+
+            // Home's local shelves come from Room, so they land within a few
+            // milliseconds of the account id. The 300 ms cap starts once the id is
+            // published (the first composition can block the main thread for longer
+            // than that), and it keeps the splash from waiting on anything else.
+            var homeSettled by remember { mutableStateOf(false) }
+            LaunchedEffect(isCheckingSession) {
+                if (!isCheckingSession) {
+                    if (authUiState.value.currentSession
+                            ?.userId
+                            ?.let { !ActiveUserProvider.isLocalUserId(it) } == true
+                    ) {
+                        withTimeoutOrNull(ACCOUNT_ID_CAP_MS) { activeUserProvider.userId.first { it != null } }
+                        withTimeoutOrNull(HOME_SETTLE_CAP_MS) { homeViewModel.uiState.first { !it.isLoading } }
+                    }
+                    homeSettled = true
+                }
+            }
+
+            val tourTargets = remember { TourTargets() }
+            val showToursAgain: () -> Unit = {
+                lifecycleScope.launch { tourRepository.reset(activeUserProvider.currentUserId()) }
+            }
+
             NexoTheme(darkTheme = darkTheme) {
-                NexoNavHost(
-                    appContainer = appContainer,
-                    appThemeMode = appThemeMode,
-                    onAppThemeModeChanged = { mode ->
-                        appThemeMode = mode
-                        appThemePrefs.save(mode)
-                    },
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(
+                        LocalTourTargets provides tourTargets,
+                        LocalShowToursAgain provides showToursAgain,
+                    ) {
+                        NexoNavHost(
+                            installDeepLinkController = installDeepLinkController,
+                            collectionInstallController = collectionInstallController,
+                            googleDriveAuthHelper = googleDriveAuthHelper,
+                            activeUserProvider = activeUserProvider,
+                            libraryRepository = libraryRepository,
+                            collectionRepository = collectionRepository,
+                            readerRepository = readerRepository,
+                            readingStatsRepository = readingStatsRepository,
+                            readerPreferences = readerPreferences,
+                            dictionaryRepository = dictionaryRepository,
+                            supabaseProgressSync = supabaseProgressSync,
+                            translationRepository = translationRepository,
+                            translationPreferences = translationPreferences,
+                            definitionRepository = definitionRepository,
+                            definitionPreferences = definitionPreferences,
+                            catalogProvider = catalogProvider,
+                            connectivityObserver = connectivityObserver,
+                            downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+                            addonRegistry = addonRegistry,
+                            addonAccessResolver = addonAccessResolver,
+                            syncService = syncService,
+                            notificationStore = notificationStore,
+                            notificationToastBus = notificationToastBus,
+                            notificationRepository = notificationRepository,
+                            getStatisticsUseCase = getStatisticsUseCase,
+                            readingGoalRepository = readingGoalRepository,
+                            readingGoalPreferences = readingGoalPreferences,
+                            storageRepository = storageRepository,
+                            driveColdBackupService = driveColdBackupService,
+                            cacheRepository = cacheRepository,
+                            translationHistoryRepository = translationHistoryRepository,
+                            definitionHistoryRepository = definitionHistoryRepository,
+                            notificationPreferencesStore = notificationPreferencesStore,
+                            coverStorage = coverStorage,
+                            checkForUpdatesUseCase = checkForUpdatesUseCase,
+                            updatePrefs = updatePrefs,
+                            updateNetworkGate = updateNetworkGate,
+                            updateDownloader = updateDownloader,
+                            updateDownloadCoordinator = updateDownloadCoordinator,
+                            updateSettings = updateSettings,
+                            appThemeMode = appThemeMode,
+                            onAppThemeModeChanged = { mode ->
+                                appThemeMode = mode
+                                appThemePrefs.save(mode)
+                            },
+                            tourRepository = tourRepository,
+                            toursEnabled = !showLaunchSplash,
+                        )
+                    }
+                    if (showLaunchSplash) {
+                        LaunchSplash(
+                            isAppReady = !isCheckingSession && homeSettled,
+                            onFinished = { showLaunchSplash = false },
+                        )
+                    }
+                }
             }
 
             // A1 - cold start end boundary: one-shot first-frame report
@@ -173,15 +408,16 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        routeNotificationTap(intent)
         // Install host check FIRST (spec REQ warm-start routing order):
         // install URIs go to the controller and never reach handleDeeplinks.
         val uri = intent.data
         if (InstallDeepLinkParser.isInstallUri(uri)) {
-            appContainer.installDeepLinkController.onInstallUri(uri)
+            installDeepLinkController.onInstallUri(uri)
             return
         }
         if (CollectionDeepLinkParser.isCollectionUri(uri)) {
-            appContainer.collectionInstallController.onCollectionUri(uri)
+            collectionInstallController.onCollectionUri(uri)
             return
         }
         // Warm-start email confirmation: import the session so the next launch
@@ -191,8 +427,19 @@ class MainActivity : AppCompatActivity() {
             BuildConfig.GOOGLE_OAUTH_ANDROID_CLIENT_ID.removeSuffix(".apps.googleusercontent.com")
         }"
         if (uri != null && uri.scheme == driveRedirectScheme) {
-            appContainer.googleDriveAuthHelper.onRedirect(uri)
+            googleDriveAuthHelper.onRedirect(uri)
         }
+    }
+
+    /**
+     * An update notification's tap opens the update sheet, a widget tap on a
+     * book opens that book, once the UI is up.
+     */
+    private fun routeNotificationTap(intent: Intent?) {
+        val source = intent?.getStringExtra(UpdatePromptRequests.EXTRA_NOTIFICATION_SOURCE)
+        if (source == NotificationSource.UPDATE.name) UpdatePromptRequests.request()
+        if (intent?.getBooleanExtra(UpdateDownloadWorker.EXTRA_OPEN_UPDATES, false) == true) UpdatesScreenRequests.request()
+        OpenBookRequests.request(intent?.getStringExtra(OpenBookRequests.EXTRA_BOOK_ID))
     }
 
     /**
@@ -220,24 +467,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun maybeRequestNotificationPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        if (NotificationPermissionPrefs.wasRequested(this)) return
-        val granted =
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        if (granted) return
-        // Record BEFORE launching: a launch that the user dismisses without
-        // answering still counts as "asked", so we never re-prompt on the next
-        // cold start (no nagging).
-        NotificationPermissionPrefs.markRequested(this)
-        runCatching {
-            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
     /**
      * Reads the persisted last Sentry eventId + dismissed set; if there's
      * a pending crash the user hasn't acted on, launches [FeedbackActivity].
@@ -258,17 +487,17 @@ class MainActivity : AppCompatActivity() {
             FeedbackActivity.intent(
                 context = this,
                 eventId = lastEventId,
-                book =
-                    FeedbackEvent.BookMeta(
-                        bookId = "",
-                        title = null,
-                        chapterLabel = null,
-                        chapterIndex = null,
-                        page = null,
-                    ),
+                // The process died before we could record where the user was, so
+                // we claim no book: the sheet shows a neutral screen context
+                // rather than inventing one (T3).
+                crashContext = CrashContext.InScreen(screenRoute = null),
             ),
         )
     }
+
+    // Ahead of the view tree, so a reader-bound volume key never reaches the
+    // window's default handler (which would show the system volume panel).
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = ReaderVolumeKeys.handle(event) || super.dispatchKeyEvent(event)
 
     // ── ActionMode override (debug only) ──────────────────────────────
     //

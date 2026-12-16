@@ -1,4 +1,5 @@
 import { authState } from '$lib/shared/stores/AuthState.svelte';
+import { correctedNowIso } from '$lib/shared/stores/clockOffset.svelte';
 import { SupabaseProgressSync } from '$lib/shared/sync/SupabaseProgressSync';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
 import type { HighlightDto } from '$lib/shared/types';
@@ -88,7 +89,7 @@ export function createHighlightsSync(opts: {
       await opts.deps.deleteHighlight(highlight.id);
       setHl(currentHighlights.filter((h) => h.id !== highlight.id));
       if (authState.userId) {
-        const updatedAt = new Date().toISOString();
+        const updatedAt = correctedNowIso();
         void outboxDao.add(
           'HIGHLIGHT',
           highlight.id,

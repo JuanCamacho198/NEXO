@@ -10,6 +10,8 @@
  *   `persistedHighlights` changes.
  * - `hitTest(x, y)` — resolves a viewport point to the highlight whose
  *   Range contains it (used by the selection script's click handler).
+ * - `anchorRect(id, x, y)` — the on-screen box of a highlight (or of the
+ *   clicked line of a long one), so its menu can sit above the text.
  * - `rangeOverlapsHighlight(range)` — true when a selection Range
  *   overlaps any registered highlight (used to suppress Menu 1 when
  *   the user is interacting with an existing highlight).
@@ -138,6 +140,38 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
     return null;
   }
 
+  // Where a highlight sits on screen, in this document's viewport, for the
+  // parent to anchor its menu ABOVE the text instead of at the click point.
+  // A short highlight anchors to its whole box; a long one (taller than a
+  // few lines) anchors to the line that was clicked, so the menu is not
+  // sent to a first line scrolled out of view.
+  var ANCHOR_MAX_HEIGHT = 96;
+  function anchorRect(id, x, y) {
+    for (var i = 0; i < registered.length; i++) {
+      var entry = registered[i];
+      if (entry.id !== id) continue;
+      var box = entry.range.getBoundingClientRect();
+      if (box.height <= ANCHOR_MAX_HEIGHT) {
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+      }
+      var rects = entry.range.getClientRects();
+      var best = null;
+      var bestDistance = Infinity;
+      for (var r = 0; r < rects.length; r++) {
+        var rect = rects[r];
+        if (rect.width === 0 || rect.height === 0) continue;
+        var distance = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+        if (distance < bestDistance) {
+          best = rect;
+          bestDistance = distance;
+        }
+      }
+      if (best) return { left: best.left, right: best.right, top: best.top, bottom: best.bottom };
+      return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+    }
+    return null;
+  }
+
   // True when the selection range overlaps any registered highlight
   // (used by the selection script to skip Menu 1 — Menu 2 owns the
   // gesture). Two ranges overlap iff neither ends before the other
@@ -161,91 +195,114 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
   // DOM instead: whitespace-insensitive first match across concatenated
   // text nodes, mapped back to a DOM Range. Returns null when nothing
   // usable is found (short needle, no match, mapping failure).
-  function findTextRange(doc, needle) {
+  function locate(nodes, offset) {
+    for (var k = nodes.length - 1; k >= 0; k--) {
+      if (offset >= nodes[k].start) {
+        var local = offset - nodes[k].start;
+        if (local > nodes[k].len) local = nodes[k].len;
+        return { node: nodes[k].node, offset: local };
+      }
+    }
+    return null;
+  }
+
+  function normalizeForMatch(str) {
+    if (!str) return '';
+    var s = String(str);
+    s = s.replace(/\uFFFD/g, '').replace(/�/g, '');
+    try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
+    s = s.toLowerCase();
+    s = s.replace(/[\u00A1!\u00BF?"\u201C\u201D\u2018\u2019'.,;:()\[\]{}<>\u00AB\u00BB\u2014\u2013\-]/g, ' ');
+    s = s.replace(/[^a-z0-9\\s]/g, ' ');
+    s = s.replace(/\\s+/g, ' ').trim();
+    return s;
+  }
+
+  function buildNormalizedWithMap(text) {
+    var norm = '';
+    var map = [];
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (ch === '\uFFFD' || ch === '�') { norm += '?'; map.push(i); continue; }
+      var chunk;
+      try { chunk = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e2) { chunk = ch; }
+      chunk = chunk.toLowerCase();
+      for (var ci = 0; ci < chunk.length; ci++) {
+        var c = chunk.charAt(ci);
+        if (/[\u00A1!\u00BF?"\u201C\u201D\u2018\u2019'.,;:()\[\]{}<>\u00AB\u00BB\u2014\u2013\-]/.test(c) || /[^a-z0-9\\s]/.test(c)) {
+          c = ' ';
+        }
+        var isSpace = /\\s/.test(c);
+        if (isSpace) {
+          if (norm.length === 0 || norm.charAt(norm.length - 1) !== ' ') {
+            norm += ' ';
+            map.push(i);
+          }
+        } else {
+          if (/[a-z0-9]/.test(c)) {
+            norm += c;
+            map.push(i);
+          } else if (c.trim()) {
+            norm += c;
+            map.push(i);
+          }
+        }
+      }
+    }
+    norm = norm.replace(/\\s+/g, ' ').trim();
+    while (map.length > norm.length) map.pop();
+    return { normalized: norm, map: map };
+  }
+
+  // The chapter's text, read and normalized ONCE per render.
+  //
+  // This used to live inside findTextRange, so every highlight that needed the
+  // text fallback rebuilt the whole chapter's per-character normalized map to
+  // search for its own needle. Measured on *Prisioneros de la geografía*
+  // (48 821 characters, 105 text nodes in one chapter) one pass costs 96.2 ms,
+  // and that book stores 7 highlights — none of them in most chapters — so a
+  // single render rebuilt the SAME string 7 times and spent ~673 ms, which is
+  // the 390-1140 ms long task seen while walking chapters.
+  //
+  // Built lazily, so a render with nothing to place by text — the common case,
+  // a chapter with no highlights of its own — never pays for it at all.
+  function buildChapterTextIndex(doc) {
+    var root = doc.body || doc.documentElement;
+    if (!root) return null;
+    var walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function(n) {
+        var parent = n.parentNode;
+        if (parent && (parent.nodeName === 'SCRIPT' || parent.nodeName === 'STYLE')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        if (!n.nodeValue || !n.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var full = '';
+    var nodes = [];
+    var node = walker.nextNode();
+    while (node) {
+      nodes.push({ node: node, start: full.length, len: node.nodeValue.length });
+      full += node.nodeValue;
+      node = walker.nextNode();
+    }
+    if (!nodes.length) return null;
+    var built = buildNormalizedWithMap(full);
+    return { full: full, nodes: nodes, normalized: built.normalized, map: built.map };
+  }
+
+  function findTextRange(index, needle) {
     try {
+      if (!index) return null;
       var raw = String(needle || '');
       var target = raw.replace(/\\s+/g, ' ').trim();
       if (target.length < 3) return null;
-      var root = doc.body || doc.documentElement;
-      if (!root) return null;
-      var walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-        acceptNode: function(n) {
-          var parent = n.parentNode;
-          if (parent && (parent.nodeName === 'SCRIPT' || parent.nodeName === 'STYLE')) {
-            return NodeFilter.FILTER_REJECT;
-          }
-          if (!n.nodeValue || !n.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
-          return NodeFilter.FILTER_ACCEPT;
-        }
-      });
-      var full = '';
-      var nodes = [];
-      var node = walker.nextNode();
-      while (node) {
-        nodes.push({ node: node, start: full.length, len: node.nodeValue.length });
-        full += node.nodeValue;
-        node = walker.nextNode();
-      }
-      if (!nodes.length) return null;
-      function locate(offset) {
-        for (var k = nodes.length - 1; k >= 0; k--) {
-          if (offset >= nodes[k].start) {
-            var local = offset - nodes[k].start;
-            if (local > nodes[k].len) local = nodes[k].len;
-            return { node: nodes[k].node, offset: local };
-          }
-        }
-        return null;
-      }
-      function normalizeForMatch(str) {
-        if (!str) return '';
-        var s = String(str);
-        s = s.replace(/\uFFFD/g, '').replace(/�/g, '');
-        try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
-        s = s.toLowerCase();
-        s = s.replace(/[\u00A1!\u00BF?"\u201C\u201D\u2018\u2019'.,;:()\[\]{}<>\u00AB\u00BB\u2014\u2013\-]/g, ' ');
-        s = s.replace(/[^a-z0-9\\s]/g, ' ');
-        s = s.replace(/\\s+/g, ' ').trim();
-        return s;
-      }
-      function buildNormalizedWithMap(text) {
-        var norm = '';
-        var map = [];
-        for (var i = 0; i < text.length; i++) {
-          var ch = text.charAt(i);
-          if (ch === '\uFFFD' || ch === '�') { norm += '?'; map.push(i); continue; }
-          var chunk;
-          try { chunk = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e2) { chunk = ch; }
-          chunk = chunk.toLowerCase();
-          for (var ci = 0; ci < chunk.length; ci++) {
-            var c = chunk.charAt(ci);
-            if (/[\u00A1!\u00BF?"\u201C\u201D\u2018\u2019'.,;:()\[\]{}<>\u00AB\u00BB\u2014\u2013\-]/.test(c) || /[^a-z0-9\\s]/.test(c)) {
-              c = ' ';
-            }
-            var isSpace = /\\s/.test(c);
-            if (isSpace) {
-              if (norm.length === 0 || norm.charAt(norm.length - 1) !== ' ') {
-                norm += ' ';
-                map.push(i);
-              }
-            } else {
-              if (/[a-z0-9]/.test(c)) {
-                norm += c;
-                map.push(i);
-              } else if (c.trim()) {
-                norm += c;
-                map.push(i);
-              }
-            }
-          }
-        }
-        norm = norm.replace(/\\s+/g, ' ').trim();
-        while (map.length > norm.length) map.pop();
-        return { normalized: norm, map: map };
-      }
-      var built = buildNormalizedWithMap(full);
-      var normalizedFull = built.normalized;
-      var normMap = built.map;
+      var doc = document;
+      var full = index.full;
+      var nodes = index.nodes;
+      var normalizedFull = index.normalized;
+      var normMap = index.map;
       var normTarget = normalizeForMatch(target);
       if (!normTarget || normTarget.length < 3) return null;
       function rangeFromNorm(idx, len) {
@@ -268,8 +325,8 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
           }
           if (ext > 0) origEnd += ext;
         } catch (eExt) {}
-        var s = locate(origStart);
-        var e = locate(origEnd);
+        var s = locate(nodes, origStart);
+        var e = locate(nodes, origEnd);
         if (s && e) {
           var r = doc.createRange();
           r.setStart(s.node, s.offset);
@@ -278,15 +335,15 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
         }
         return null;
       }
-      function indexOfWithWildcard(haystack, needle) {
-        if (!haystack || !needle || needle.length > haystack.length) return -1;
+      function indexOfWithWildcard(haystack, needle2) {
+        if (!haystack || !needle2 || needle2.length > haystack.length) return -1;
         var hLen = haystack.length;
-        var nLen = needle.length;
+        var nLen = needle2.length;
         for (var hi = 0; hi <= hLen - nLen; hi++) {
           var ok = true;
           for (var nj = 0; nj < nLen; nj++) {
             var hc = haystack.charAt(hi + nj);
-            var nc = needle.charAt(nj);
+            var nc = needle2.charAt(nj);
             if (hc !== nc && hc !== '?') { ok = false; break; }
           }
           if (ok) return hi;
@@ -308,8 +365,8 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
         var re = new RegExp(parts.join('\\s+'));
         var m = re.exec(full);
         if (m) {
-          var sR = locate(m.index);
-          var eR = locate(m.index + m[0].length);
+          var sR = locate(nodes, m.index);
+          var eR = locate(nodes, m.index + m[0].length);
           if (sR && eR) {
             var rR = doc.createRange();
             rR.setStart(sR.node, sR.offset);
@@ -444,9 +501,43 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
     // carry a non-epubcfi locator with an unreliable pageNumber. When
     // the stored text is found in this chapter's DOM, the highlight is
     // placed here and the parent is told where it landed.
+    //
+    // The chapter's text index is built on the FIRST candidate and shared by
+    // every later one: see buildChapterTextIndex. A render with nothing to
+    // place by text never builds it.
+    var textIndex = null;
+    var textIndexBuilt = false;
+    function chapterTextIndex() {
+      if (!textIndexBuilt) {
+        textIndexBuilt = true;
+        textIndex = buildChapterTextIndex(doc);
+      }
+      return textIndex;
+    }
+    // Only a highlight that does not already name its document may be found
+    // here by its words: an epubcfi names its chapter, and a readium: locator
+    // names its document. Placing those wherever the same words occur painted
+    // them in the wrong chapter and rewrote their page on every open.
+    function mayPlaceByText(hlObj) {
+      var loc = typeof hlObj.cfi === 'string' ? hlObj.cfi : '';
+      if (loc.indexOf('epubcfi(') === 0) return false;
+      if (loc.indexOf('readium:') === 0) {
+        var own = loc.slice(8).split('#')[0];
+        var here = String(chapterHref).split('#')[0];
+        try { own = decodeURIComponent(own); here = decodeURIComponent(here); } catch (eUri) {}
+        own = own.toLowerCase();
+        here = here.toLowerCase();
+        while (own.charAt(0) === '/') own = own.slice(1);
+        while (here.charAt(0) === '/') here = here.slice(1);
+        if (!own || !here) return false;
+        var tail = own.length > here.length ? own.slice(-here.length) : own;
+        return own === here || here.slice(-tail.length) === tail;
+      }
+      return true;
+    }
     function tryPlaceByText(hlObj) {
       if (typeof hlObj.text !== 'string' || !hlObj.text) return null;
-      var textRange = findTextRange(doc, hlObj.text);
+      var textRange = findTextRange(chapterTextIndex(), hlObj.text);
       if (textRange && !textRange.collapsed) {
         placedByText++;
         postPlaced(hlObj.id, currentChapterIndex);
@@ -461,7 +552,7 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
       if (!hl || hl.pageNumber !== currentChapterIndex) {
         // Page gate miss: before skipping, attempt text-anchor
         // placement when the highlight carries usable text.
-        range = hl ? tryPlaceByText(hl) : null;
+        range = hl && mayPlaceByText(hl) ? tryPlaceByText(hl) : null;
         if (!range) {
           if (hl) console.warn('epub-hl: skip page mismatch hl '+hl.pageNumber+' vs current '+currentChapterIndex+' id='+String(hl.id).slice(0,4));
           continue;
@@ -528,7 +619,13 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
     // per canonical color. Add/delete/recolor fall out naturally and
     // the DOM is never touched.
     try {
+      // The in-book search paints its own temporary hits (nexo-search*);
+      // they survive this repaint.
+      var keepSearch = CSS.highlights.get('nexo-search');
+      var keepSearchActive = CSS.highlights.get('nexo-search-active');
       CSS.highlights.clear();
+      if (keepSearch) CSS.highlights.set('nexo-search', keepSearch);
+      if (keepSearchActive) CSS.highlights.set('nexo-search-active', keepSearchActive);
       for (var label in byColor) {
         if (Object.prototype.hasOwnProperty.call(byColor, label)) {
           var ranges = byColor[label];
@@ -558,6 +655,7 @@ export const IFRAME_HIGHLIGHT_OVERLAY_SCRIPT = `
   window.__epubHighlightOverlay = {
     render: render,
     hitTest: hitTest,
+    anchorRect: anchorRect,
     rangeOverlapsHighlight: rangeOverlapsHighlight,
     isReady: isReady
   };

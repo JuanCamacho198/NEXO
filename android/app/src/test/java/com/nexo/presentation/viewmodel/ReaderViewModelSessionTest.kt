@@ -1,10 +1,12 @@
 package com.nexo.presentation.viewmodel
 
 import android.app.Application
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.testutil.FakeReaderRepository
 import com.nexo.testutil.FakeReadingStatsRepository
 import com.nexo.testutil.MainDispatcherRule
+import com.nexo.testutil.activeUserProviderFor
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -52,7 +54,7 @@ class ReaderViewModelSessionTest {
             assertEquals("book-7", slice.selectedBookId)
             assertEquals(3, slice.chapters.size)
             assertEquals(1, slice.currentChapterIndex)
-            assertEquals("epub", slice.bookFormat)
+            assertEquals(BookFormat.EPUB, slice.bookFormat)
 
             // No cross-slice emission: chrome/timer state untouched.
             assertFalse(viewModel.chromeUiState.value.isFullscreen)
@@ -137,7 +139,9 @@ class ReaderViewModelSessionTest {
             readingStatsRepository = FakeReadingStatsRepository(),
             updateReadingProgressUseCase = UpdateReadingProgressUseCase(fake),
             defaultBookId = null,
+            activeUser = activeUserProviderFor(),
             mainDispatcher = dispatcher,
+            bookNotFoundMessage = "Book not found",
         )
     }
 }

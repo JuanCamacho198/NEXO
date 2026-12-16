@@ -1,4 +1,5 @@
 import type { AppRoute } from '$lib/shared/stores/HomeState';
+import type { SettingsTab } from '$lib/features/settings/useSettingsRouter.svelte';
 
 const DOMAIN = {
   LIBRARY: 'library',
@@ -13,6 +14,8 @@ class NavigationDomainState {
   route = $state<AppRoute>('home');
   previewBookId = $state<string | null>(null);
   shelfDetailsBookId = $state<string | null>(null);
+  /** The Settings tab the next visit opens on; null keeps the panel's default. */
+  settingsTab = $state<SettingsTab | null>(null);
   libraryUnavailableReason = $state<string | null>(null);
   statsUnavailableReason = $state<string | null>(null);
   searchUnavailableReason = $state<string | null>(null);
@@ -51,8 +54,9 @@ class NavigationDomainState {
     this.shelfDetailsBookId = null;
   };
 
-  navigateToSettings = (): void => {
+  navigateToSettings = (tab: SettingsTab | null = null): void => {
     this.route = 'settings';
+    this.settingsTab = tab;
     this.shelfDetailsBookId = null;
   };
 

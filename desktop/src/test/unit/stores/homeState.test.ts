@@ -19,10 +19,12 @@ type TestBook = {
   author?: string;
   progressPercentage?: number | null;
   updatedAt?: string;
+  progressUpdatedAt?: string | null;
   createdAt?: string;
   lastReadAt?: string;
   fileSizeBytes?: number;
   collectionIds?: number[];
+  filePath?: string;
   readingStatus?: 'to_read' | 'reading' | 'completed' | null;
 };
 
@@ -67,12 +69,52 @@ describe('homeState progress guards', () => {
 });
 
 describe('homeState section membership', () => {
+  it('keeps sync stubs out of both home sections and preserves the shelf count', () => {
+    const books: TestBook[] = [
+      { id: 'real', title: 'Real', filePath: '/books/real.epub', progressPercentage: 0 },
+      { id: 'stub-empty', title: 'Stub (empty path)', filePath: '', progressPercentage: 0 },
+      { id: 'stub-missing', title: 'Stub (no path)', progressPercentage: 0 },
+      { id: 'stub-blank', title: 'Stub (blank path)', filePath: '   ', progressPercentage: 0 },
+    ];
+
+    const { continueReadingBooks, myShelfBooks } = partitionHomeBooks(books);
+
+    expect(myShelfBooks.map((book) => book.id)).toEqual(['real']);
+    expect(myShelfBooks.length).toBe(1);
+    expect(continueReadingBooks.map((book) => book.id)).toEqual([]);
+  });
+
+  it('keeps a sync stub that somehow carries progress out of continue reading', () => {
+    const books: TestBook[] = [
+      { id: 'real', title: 'Real', filePath: '/books/real.epub', progressPercentage: 40 },
+      { id: 'stub', title: 'Stub', filePath: '', progressPercentage: 40, readingStatus: 'reading' },
+    ];
+
+    const { continueReadingBooks, myShelfBooks } = partitionHomeBooks(books);
+
+    expect(continueReadingBooks.map((book) => book.id)).toEqual(['real']);
+    expect(myShelfBooks.map((book) => book.id)).toEqual(['real']);
+  });
+
+  it('leaves an array of books with files unchanged', () => {
+    const books: TestBook[] = [
+      { id: 'a', title: 'A', filePath: '/books/a.epub', progressPercentage: 0 },
+      { id: 'b', title: 'B', filePath: '/books/b.epub', progressPercentage: 10 },
+      { id: 'c', title: 'C', filePath: '/books/c.epub', progressPercentage: 100 },
+    ];
+
+    const { continueReadingBooks, myShelfBooks } = partitionHomeBooks(books);
+
+    expect(myShelfBooks.map((book) => book.id)).toEqual(['a', 'b', 'c']);
+    expect(continueReadingBooks.map((book) => book.id)).toEqual(['b']);
+  });
+
   it('keeps every unique book shelved while deriving only started books', () => {
     const books: TestBook[] = [
-      { id: 'a', title: 'A', progressPercentage: 0 },
-      { id: 'b', title: 'B', progressPercentage: 10 },
-      { id: 'c', title: 'C', progressPercentage: 100 },
-      { id: 'b', title: 'B duplicate', progressPercentage: 30 },
+      { id: 'a', title: 'A', filePath: '/books/a.epub', progressPercentage: 0 },
+      { id: 'b', title: 'B', filePath: '/books/b.epub', progressPercentage: 10 },
+      { id: 'c', title: 'C', filePath: '/books/c.epub', progressPercentage: 100 },
+      { id: 'b', title: 'B duplicate', filePath: '/books/b.epub', progressPercentage: 30 },
     ];
 
     const { continueReadingBooks, myShelfBooks } = partitionHomeBooks(books);
@@ -80,6 +122,60 @@ describe('homeState section membership', () => {
     expect(continueReadingBooks.map((book) => book.id)).toEqual(['b']);
     expect(myShelfBooks.map((book) => book.id)).toEqual(['a', 'b', 'c']);
     expect(new Set([...continueReadingBooks, ...myShelfBooks].map((book) => book.id)).size).toBe(3);
+  });
+
+  it('orders continue reading by last read, not by when the book row changed', () => {
+    const books: TestBook[] = [
+      {
+        id: 'edited-recently',
+        title: 'Supercomunicadores',
+        filePath: '/books/a.epub',
+        progressPercentage: 93,
+        updatedAt: '2026-11-24T12:00:00.000Z',
+        progressUpdatedAt: '2026-11-20T12:00:00.000Z',
+      },
+      {
+        id: 'read-last',
+        title: 'Prisioneros',
+        filePath: '/books/b.epub',
+        progressPercentage: 37,
+        updatedAt: '2026-10-01T12:00:00.000Z',
+        progressUpdatedAt: '2026-11-25T09:00:00.000Z',
+      },
+      {
+        id: 'pdf-no-progress-row',
+        title: 'PDF',
+        filePath: '/books/c.pdf',
+        progressPercentage: 10,
+        updatedAt: '2026-11-22T12:00:00.000Z',
+        progressUpdatedAt: null,
+      },
+    ];
+
+    const { continueReadingBooks, myShelfBooks } = partitionHomeBooks(books);
+
+    expect(continueReadingBooks.map((book) => book.id)).toEqual([
+      'read-last',
+      'pdf-no-progress-row',
+      'edited-recently',
+    ]);
+    expect(myShelfBooks.map((book) => book.id)).toEqual([
+      'edited-recently',
+      'read-last',
+      'pdf-no-progress-row',
+    ]);
+  });
+
+  it('keeps incoming order for books with no known read time', () => {
+    const books: TestBook[] = [
+      { id: 'x', title: 'X', filePath: '/books/x.epub', progressPercentage: 5 },
+      { id: 'y', title: 'Y', filePath: '/books/y.epub', progressPercentage: 5 },
+    ];
+
+    expect(partitionHomeBooks(books).continueReadingBooks.map((book) => book.id)).toEqual([
+      'x',
+      'y',
+    ]);
   });
 });
 
@@ -105,7 +201,9 @@ describe('homeState read promotion', () => {
 
 describe('homeState reconciliation', () => {
   it('clears stale ids after reload and falls back to first preview book', () => {
-    const books: TestBook[] = [{ id: 'book-1', title: 'Book 1', progressPercentage: 0 }];
+    const books: TestBook[] = [
+      { id: 'book-1', title: 'Book 1', filePath: '/books/book-1.epub', progressPercentage: 0 },
+    ];
     const result = reconcileHomeState(
       books,
       makeState({
@@ -123,7 +221,9 @@ describe('homeState reconciliation', () => {
   });
 
   it('keeps shelf selection when a book also enters continue reading', () => {
-    const books: TestBook[] = [{ id: 'book-1', title: 'Book 1', progressPercentage: 10 }];
+    const books: TestBook[] = [
+      { id: 'book-1', title: 'Book 1', filePath: '/books/book-1.epub', progressPercentage: 10 },
+    ];
     const result = reconcileHomeState(
       books,
       makeState({
@@ -139,7 +239,9 @@ describe('homeState reconciliation', () => {
   });
 
   it('keeps valid shelf modal selection in home mode', () => {
-    const books: TestBook[] = [{ id: 'book-1', title: 'Book 1', progressPercentage: 0 }];
+    const books: TestBook[] = [
+      { id: 'book-1', title: 'Book 1', filePath: '/books/book-1.epub', progressPercentage: 0 },
+    ];
     const result = reconcileHomeState(
       books,
       makeState({

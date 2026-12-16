@@ -1,29 +1,78 @@
 <script lang="ts">
+  import Plus from 'lucide-svelte/icons/plus';
+  import { fly } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import Trash2 from 'lucide-svelte/icons/trash-2';
   import { createFocusTrap } from '$lib/shared/utils/focusTrap';
+  import { i18n } from '$lib/shared/i18n';
+  import ReaderDrawerHeader from './ReaderDrawerHeader.svelte';
+  import RibbonGlyph from './RibbonGlyph.svelte';
+  import { READER_DRAWER, READER_DRAWER_FLY_X, READER_DRAWER_SCRIM } from './readerDrawer';
   import type { BookmarksPanel } from './useBookmarksPanel.svelte';
+  import type { createBookmarkHere } from './useBookmarkHere.svelte';
+  import type { BookmarkItem } from './bookmarksState.svelte';
+  import {
+    bookmarkPdfPage,
+    bookmarkPercent,
+    bookmarkTitle,
+    savedAgo,
+    type ReaderFormat,
+  } from './bookmarkSpots';
   import type { MessageKey } from '$lib/shared/i18n';
-  import type { LibraryBookDto } from '$lib/shared/types/library';
-  import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
-
-  type ActiveBook = LibraryBookDto & { filePath: string };
+  import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
 
   type Props = {
     bookmarksPanel: BookmarksPanel;
-    activeReadingBook: ActiveBook | null;
-    currentPage: number;
-    currentChapter: number;
+    here: ReturnType<typeof createBookmarkHere>;
+    format: ReaderFormat | null;
+    open: boolean;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
   };
 
-  let { bookmarksPanel, activeReadingBook, currentPage, currentChapter, t }: Props = $props();
+  let { bookmarksPanel, here, format, open, t }: Props = $props();
 
-  const epubActive = $derived(
-    activeReadingBook?.format ? String(activeReadingBook.format).toLowerCase() === 'epub' : false,
-  );
+  const localeStore = i18n.locale;
+  const store = $derived(bookmarksPanel.bookmarksState);
+  const count = $derived(here.ordered.length);
+  const pageIsBookmarked = $derived(here.pageBookmark !== null);
 
-  // Focus trap when open
+  let reducedMotion = $state(false);
   $effect(() => {
-    if (bookmarksPanel.showBookmarks && bookmarksPanel.bookmarksPanelEl) {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  function close(): void {
+    bookmarksPanel.showBookmarks = false;
+  }
+
+  const pagedPosition = $derived(getFormatCapabilities(format)?.positionScheme === 'page');
+
+  function rowTitle(bookmark: BookmarkItem): string {
+    const own = bookmarkTitle(bookmark);
+    if (own) return own;
+    return pagedPosition
+      ? t('reader.bookmarkPdfPage', { page: bookmarkPdfPage(bookmark) })
+      : t('reader.bookmark');
+  }
+
+  function rowMeta(bookmark: BookmarkItem): string {
+    const percent = bookmarkPercent(bookmark);
+    const where = pagedPosition
+      ? bookmarkTitle(bookmark)
+        ? t('reader.bookmarkPdfPage', { page: bookmarkPdfPage(bookmark) })
+        : null
+      : percent !== null
+        ? t('reader.bookmarkBookPosition', { percent })
+        : null;
+    const when =
+      savedAgo(bookmark.updatedAt ?? bookmark.createdAt, $localeStore) ??
+      t('reader.bookmarkJustNow');
+    return where ? `${where} · ${when}` : when;
+  }
+
+  $effect(() => {
+    if (open && bookmarksPanel.bookmarksPanelEl) {
       const trap = createFocusTrap(bookmarksPanel.bookmarksPanelEl as HTMLElement);
       trap.activate();
       return () => trap.deactivate();
@@ -31,120 +80,121 @@
   });
 </script>
 
-{#if bookmarksPanel.showBookmarks && activeReadingBook}
+{#if open}
   <div
     class="fixed inset-0 z-40"
     onclick={(e) => {
-      if (e.target === e.currentTarget) bookmarksPanel.showBookmarks = false;
+      if (e.target === e.currentTarget) close();
     }}
-    onkeydown={(e) => e.key === 'Escape' && (bookmarksPanel.showBookmarks = false)}
+    onkeydown={(e) => e.key === 'Escape' && close()}
     role="presentation"
   >
-    <div class="absolute inset-0 bg-(--color-surface)/70"></div>
+    <div class={READER_DRAWER_SCRIM}></div>
     <div
       bind:this={bookmarksPanel.bookmarksPanelEl}
-      class="absolute right-0 top-0 flex h-full w-65 flex-col border-l border-(--color-border-deep) bg-(--color-surface)/70 pt-15 text-(--color-text-muted) backdrop-blur-sm"
-      onkeydown={(e) => e.key === 'Escape' && (bookmarksPanel.showBookmarks = false)}
+      class={READER_DRAWER}
+      transition:fly={{
+        x: reducedMotion ? 0 : READER_DRAWER_FLY_X,
+        opacity: 0,
+        duration: reducedMotion ? 0 : 250,
+        easing: cubicOut,
+      }}
+      onkeydown={(e) => e.key === 'Escape' && close()}
       role="dialog"
-      aria-label={t('reader.bookmark')}
+      aria-label={t('reader.bookmarksTitle')}
       tabindex="0"
     >
-      <!-- Header -->
-      <div class="flex items-center justify-between border-b border-(--color-border)/5 px-5 py-4">
-        <h2 class="text-base font-bold text-(--color-primary)">{t('reader.bookmark')}</h2>
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            onclick={() => {
-              void bookmarksPanel.bookmarksState.addBookmark(
-                activeReadingBook.id,
-                epubActive ? currentChapter + 1 : currentPage || 1,
-                { cfiLocation: readerState.cfiLocation, locatorJson: readerState.locatorJson },
-              );
-              bookmarksPanel.triggerBookmarkRibbon();
-            }}
-            class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-(--color-accent-blue) text-xs font-bold text-(--color-bg-deep) transition-colors hover:bg-(--color-accent-sky)"
-            title={t('reader.bookmark')}
-          >
-            +
-          </button>
-          <button
-            type="button"
-            onclick={() => (bookmarksPanel.showBookmarks = false)}
-            class="cursor-pointer text-(--color-text-muted) hover:text-(--color-text-inverse)"
-            aria-label={t('settings.close')}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          </button>
-        </div>
+      <ReaderDrawerHeader
+        title={t('reader.bookmarksTitle')}
+        closeLabel={t('settings.close')}
+        onClose={close}
+      />
+
+      <!-- The one action that matters on this page: mark it, or unmark it. -->
+      <div class="flex flex-col gap-3 border-b border-(--color-edge) px-5 pt-4 pb-5">
+        {#if count > 0}
+          <p class="m-0 text-xs text-(--color-text-muted)" data-testid="bookmarks-count">
+            {count === 1 ? t('reader.bookmarksCountOne') : t('reader.bookmarks_count', { count })}
+          </p>
+        {/if}
+        <button
+          type="button"
+          onclick={here.toggleHere}
+          data-testid="bookmark-here"
+          aria-pressed={pageIsBookmarked}
+          class="flex min-h-13 w-full cursor-pointer items-center gap-3 rounded-2xl px-4.5 py-3.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) {pageIsBookmarked
+            ? 'border border-(--color-edge) text-(--color-primary) hover:bg-(--color-surface-hover)'
+            : 'bg-(--color-brand) font-semibold text-(--color-brand-on) hover:brightness-105'}"
+        >
+          {#if pageIsBookmarked}
+            <RibbonGlyph />
+            {t('reader.bookmarkRemoveHere')}
+          {:else}
+            <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
+            {t('reader.bookmarkAddHere')}
+          {/if}
+        </button>
       </div>
 
-      <!-- Content -->
-      <div class="flex-1 overflow-y-auto p-4">
-        {#if bookmarksPanel.bookmarksState.bookmarksLoading}
-          <p class="text-center text-sm italic text-(--color-text-muted)/60">
+      <div class="flex-1 px-3 py-2">
+        {#if store.bookmarksLoading && count === 0}
+          <p class="py-10 text-center text-sm text-(--color-text-muted)">
             {t('settings.loadingBookmarks')}
           </p>
-        {:else if bookmarksPanel.bookmarksState.bookmarksList.length === 0}
-          <p class="text-center text-sm italic text-(--color-text-muted)/60">
-            {t('settings.noBookmarks')}
-          </p>
+        {:else if count === 0}
+          <div class="flex flex-col items-center px-6 py-9 text-center">
+            <span
+              class="flex size-16 items-center justify-center rounded-full bg-(--color-surface-hover)"
+            >
+              <RibbonGlyph size="lg" />
+            </span>
+            <p class="mt-4 mb-1.5 text-sm font-semibold text-(--color-primary)">
+              {t('reader.bookmarksEmpty')}
+            </p>
+            <p class="m-0 text-xs text-(--color-text-muted)">{t('reader.bookmarksEmptyHint')}</p>
+          </div>
         {:else}
-          <ul class="flex flex-col gap-2">
-            {#each bookmarksPanel.bookmarksState.bookmarksList as bookmark (bookmark.id)}
+          <ul class="flex flex-col gap-0.5">
+            {#each here.ordered as bookmark (bookmark.id)}
+              {@const isThisPage = bookmark.id === here.pageBookmark?.id}
               <li
-                class="flex items-center gap-2 rounded-lg border border-(--color-border-deep) bg-(--color-text-inverse)/2 px-3 py-2 transition-colors hover:bg-(--color-text-inverse)/5"
+                class="group flex items-center gap-1 rounded-[14px] transition-colors {isThisPage
+                  ? 'bg-(--color-brand)/10'
+                  : 'hover:bg-(--color-surface-hover)'}"
               >
                 <button
                   type="button"
-                  class="flex flex-1 flex-col items-start gap-0.5 text-left"
-                  onclick={() => {
-                    bookmarksPanel.showBookmarks = false;
-                  }}
+                  class="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 py-2.5 pl-3.5 text-left"
+                  onclick={() => here.goTo(bookmark)}
                 >
-                  <span class="text-sm font-medium text-(--color-primary)"
-                    >Page {bookmark.pageNumber}</span
-                  >
-                  {#if bookmark.title}
-                    <span class="text-xs text-(--color-text-muted)/60">{bookmark.title}</span>
-                  {/if}
+                  <RibbonGlyph />
+                  <span class="flex min-w-0 flex-col gap-0.5">
+                    <span
+                      class="line-clamp-2 text-sm text-(--color-primary) {isThisPage
+                        ? 'font-semibold'
+                        : ''}">{rowTitle(bookmark)}</span
+                    >
+                    <span class="flex min-w-0 items-center gap-2">
+                      <span class="truncate text-xs text-(--color-text-muted)"
+                        >{rowMeta(bookmark)}</span
+                      >
+                      {#if isThisPage}
+                        <span
+                          class="shrink-0 rounded-full bg-(--color-brand)/14 px-2 py-0.5 text-[0.6875rem] font-semibold text-(--color-brand-text)"
+                          >{t('reader.bookmarkThisPage')}</span
+                        >
+                      {/if}
+                    </span>
+                  </span>
                 </button>
                 <button
                   type="button"
-                  onclick={() =>
-                    bookmarksPanel.bookmarksState.removeBookmark(bookmark.id, activeReadingBook.id)}
-                  class="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-sm text-(--color-text-muted) transition-colors hover:bg-red-500/20 hover:text-red-400"
+                  onclick={() => here.remove(bookmark)}
+                  class="mr-1 flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) opacity-60 transition group-hover:opacity-100 hover:bg-(--color-danger)/12 hover:text-(--color-danger) focus-visible:opacity-100"
                   title={t('settings.deleteBookmark')}
+                  aria-label={t('settings.deleteBookmark')}
                 >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path
-                      d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"
-                    ></path>
-                  </svg>
+                  <Trash2 size={16} strokeWidth={2} aria-hidden="true" />
                 </button>
               </li>
             {/each}
@@ -154,33 +204,3 @@
     </div>
   </div>
 {/if}
-
-{#if bookmarksPanel.showBookmarkRibbon}
-  <div
-    class="pointer-events-none fixed top-20 right-8 z-50 animate-[bookmarkRibbon_2200ms_ease-out] flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900 shadow-lg"
-  >
-    <span class="text-amber-600">🔖</span>
-    {t('reader.bookmarkAdded')}
-  </div>
-{/if}
-
-<style>
-  @keyframes bookmarkRibbon {
-    0% {
-      opacity: 0;
-      transform: translateY(-12px) scale(0.9);
-    }
-    15% {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-    85% {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-    100% {
-      opacity: 0;
-      transform: translateY(-12px) scale(0.9);
-    }
-  }
-</style>

@@ -33,6 +33,7 @@ export type UpdateCheckState =
       installedVersion: string;
       feedVersion: string;
       notes: string;
+      pubDate?: string;
     }
   | { status: 'error'; kind: UpdateErrorKind };
 
@@ -215,23 +216,8 @@ export async function checkForUpdates(
     installedVersion,
     feedVersion: feed.version,
     notes: feed.notes,
+    pubDate: feed.pubDate,
   };
-}
-
-let startupCheckAttempted = false;
-
-export function resetStartupUpdateCheckForTests(): void {
-  startupCheckAttempted = false;
-}
-
-export async function runStartupUpdateCheck(
-  deps: UpdateCheckDeps,
-): Promise<UpdateCheckState | null> {
-  if (startupCheckAttempted) return null;
-  startupCheckAttempted = true;
-  const state = await checkForUpdates(deps, { manual: false });
-  if (state?.status === 'available') return state;
-  return null;
 }
 
 export type PluginUpdatePorts = {

@@ -2,10 +2,10 @@ package com.nexo.presentation.notification
 
 import androidx.annotation.StringRes
 import com.nexo.R
+import com.nexo.domain.event.UiEvent
 import com.nexo.domain.notification.ToastRequest
 import com.nexo.domain.notification.ToastSink
 import com.nexo.domain.notification.ToastType
-import com.nexo.presentation.UiEvent
 
 /**
  * Android glue for the pure [com.nexo.domain.notification.NotificationSurfaces].
@@ -51,6 +51,9 @@ class UiEventToastSink(
                 "notifications.event.goal.info" -> R.string.notifications_event_goal_info
                 "notifications.event.goal.warning" -> R.string.notifications_event_goal_warning
                 "notifications.event.goal.error" -> R.string.notifications_event_goal_error
+                "notifications.reminder.daily" -> R.string.notifications_reminder_daily
+                "notifications.reminder.streak" -> R.string.notifications_reminder_streak
+                "notifications.update.available" -> R.string.notifications_update_available
                 else -> R.string.notifications_empty
             }
 

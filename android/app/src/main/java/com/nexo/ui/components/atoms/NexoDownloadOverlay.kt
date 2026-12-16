@@ -51,8 +51,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.nexo.R
-import com.nexo.presentation.theme.NexoTheme
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.theme.NexoTheme
 
 /**
  * Animated full-screen overlay shown while a cross-device book download is in
@@ -202,7 +202,8 @@ fun NexoDownloadOverlay(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(4.dp)),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        // surfaceVariant measured 1.12:1 on the card: the empty track vanished.
+                        trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = TRACK_ALPHA),
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -276,3 +277,5 @@ private fun NexoDownloadOverlayLightPreview() {
         )
     }
 }
+
+private const val TRACK_ALPHA = 0.3f

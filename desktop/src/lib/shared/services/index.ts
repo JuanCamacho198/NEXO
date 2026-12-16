@@ -23,7 +23,6 @@ export {
 } from './storage/DriveUsageService';
 export * from './catalog';
 export { DriveColdBackupService } from './DriveColdBackupService';
-export { GoogleDriveStateSync } from './GoogleDriveStateSync';
 export {
   extractEpubImportMetadata,
   extractEpubMetadataFromBytes,
@@ -42,6 +41,7 @@ export type { CanonicalLocator, LocatorLocations } from './LocatorCodec';
 export {
   registerSupabaseCallbackHandler,
   restoreSession,
+  readStoredSession,
   signInAnonymously,
   signInWithGoogle,
   signOut,
@@ -50,23 +50,17 @@ export { isAnonymousSession } from './anonymousSession';
 export type { SupabaseSessionData } from '$lib/shared/stores/AuthState.svelte';
 export {
   beginDriveConnect,
-  buildDriveAuthorizeUrl,
-  buildDriveState,
   consumeDriveAuthResult,
   disconnectDrive,
   DriveConfigError,
   DriveOAuthError,
-  generateDriveCodeChallenge,
-  generateDriveCodeVerifier,
   getDriveAccessToken,
-  getDriveOAuthConfig,
   isDriveAuthorized,
   parseDriveCallbackUrl,
   refreshDriveAccessToken,
   type DriveAuthResult,
   type DriveCallbackErrorCode,
   type DriveConfigErrorCode,
-  type DriveOAuthConfig,
 } from './DriveConnectService';
 export {
   markDriveDeclined,

@@ -2,24 +2,48 @@ package com.nexo.presentation.navigation.feature
 
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
+import com.nexo.data.remote.sync.DriveColdBackupService
+import com.nexo.data.repository.ReadingGoalRepository
+import com.nexo.data.session.DefinitionPreferences
+import com.nexo.data.session.NotificationPreferencesStore
+import com.nexo.data.session.ReaderPreferences
+import com.nexo.data.session.ReadingGoalPreferences
+import com.nexo.data.session.TranslationPreferences
 import com.nexo.debug.LogViewerScreen
-import com.nexo.di.AppContainer
 import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.ThemeMode
+import com.nexo.domain.repository.CacheRepository
+import com.nexo.domain.repository.DefinitionHistoryRepository
 import com.nexo.domain.repository.DictionaryRepository
+import com.nexo.domain.repository.LibraryRepository
+import com.nexo.domain.repository.StorageRepository
+import com.nexo.domain.repository.TranslationHistoryRepository
+import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.feature.legal.AddonCapabilityDetailRoute
 import com.nexo.presentation.feature.legal.LegalPolicyScreen
 import com.nexo.presentation.feature.legal.addonCapabilitiesRoute
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.screen.SettingsScreen
 import com.nexo.presentation.screen.settings.AddonManagementRoute
+import com.nexo.presentation.screen.settings.LicensesScreen
+import com.nexo.presentation.screen.settings.PrivacyPolicyScreen
+import com.nexo.presentation.screen.settings.TermsScreen
+import com.nexo.presentation.screen.settings.UpdatesRoute
 import com.nexo.presentation.viewmodel.AuthViewModel
 import com.nexo.presentation.viewmodel.StatisticsViewModel
 import com.nexo.presentation.viewmodel.UpdateViewModel
@@ -28,18 +52,34 @@ import com.nexo.presentation.viewmodel.UpdateViewModel
  * Feature NavGraph for Settings + LogViewer.
  *
  * Threads currentSession, settingsInitialRoute, appThemeMode verbatim.
+ * [settingsInitialRoute] is a provider, not a value: NavHost builds this graph
+ * once, so a plain String would freeze at whatever it was then (null) and every
+ * later deep link (sync chip, account) would open the Settings root.
  * Builders receive host VMs, never call viewModel() inside composable.
  * Preserves all route strings, popUpTo inclusive, and theme callbacks.
  */
 fun NavGraphBuilder.settingsGraph(
     navController: NavController,
-    appContainer: AppContainer,
+    readerPreferences: ReaderPreferences,
+    readingGoalPreferences: ReadingGoalPreferences,
+    readingGoalRepository: ReadingGoalRepository,
+    notificationPreferencesStore: NotificationPreferencesStore,
+    storageRepository: StorageRepository,
+    driveColdBackupService: DriveColdBackupService,
+    cacheRepository: CacheRepository,
+    libraryRepository: LibraryRepository,
+    activeUserProvider: ActiveUserProvider,
+    translationPreferences: TranslationPreferences,
+    translationHistoryRepository: TranslationHistoryRepository,
+    definitionHistoryRepository: DefinitionHistoryRepository,
+    definitionPreferences: DefinitionPreferences,
+    addonRegistry: AddonRegistry,
     authViewModel: AuthViewModel,
     statisticsViewModel: StatisticsViewModel,
     dictionaryRepository: DictionaryRepository,
     driveAuthHelper: GoogleDriveAuthHelper,
     currentSession: AuthSession?,
-    settingsInitialRoute: String?,
+    settingsInitialRoute: () -> String?,
     onSettingsInitialRouteConsumed: () -> Unit,
     appThemeMode: ThemeMode,
     onAppThemeModeChanged: (ThemeMode) -> Unit,
@@ -56,19 +96,16 @@ fun NavGraphBuilder.settingsGraph(
         SettingsScreen(
             contentPadding = contentPadding,
             authSession = currentSession,
-            initialRoute = settingsInitialRoute,
+            initialRoute = settingsInitialRoute(),
             onInitialRouteConsumed = onSettingsInitialRouteConsumed,
             appThemeMode = appThemeMode,
             onAppThemeModeChanged = onAppThemeModeChanged,
-            onLogout = {
-                authViewModel.signOut()
-                navController.navigate(NexoDestination.Auth.route) {
-                    popUpTo(0) { inclusive = true }
-                }
-            },
-            customHighlightColors = appContainer.readerPreferences.load().customHighlightColors,
+            // Only signs out: NexoNavHost navigates to the login once the session
+            // is actually cleared. Navigating here raced the async sign-out.
+            onLogout = { authViewModel.signOut() },
+            customHighlightColors = readerPreferences.load().customHighlightColors,
             onUpdateCustomHighlightColor = { index, hex ->
-                val prefs = appContainer.readerPreferences
+                val prefs = readerPreferences
                 val current = prefs.load()
                 val colors =
                     current.customHighlightColors?.toMutableList()
@@ -79,7 +116,7 @@ fun NavGraphBuilder.settingsGraph(
                 prefs.save(current.copy(customHighlightColors = colors))
             },
             onAddCustomHighlightColor = {
-                val prefs = appContainer.readerPreferences
+                val prefs = readerPreferences
                 val current = prefs.load()
                 val colors =
                     current.customHighlightColors?.toMutableList()
@@ -92,7 +129,7 @@ fun NavGraphBuilder.settingsGraph(
                 }
             },
             onDeleteCustomHighlightColor = { index ->
-                val prefs = appContainer.readerPreferences
+                val prefs = readerPreferences
                 val current = prefs.load()
                 val colors =
                     current.customHighlightColors?.toMutableList()
@@ -105,7 +142,7 @@ fun NavGraphBuilder.settingsGraph(
                 }
             },
             onResetCustomHighlightColors = {
-                val prefs = appContainer.readerPreferences
+                val prefs = readerPreferences
                 val current = prefs.load()
                 prefs.save(current.copy(customHighlightColors = null))
             },
@@ -115,13 +152,35 @@ fun NavGraphBuilder.settingsGraph(
             statisticsViewModel = statisticsViewModel,
             dictionaryRepository = dictionaryRepository,
             driveAuthHelper = driveAuthHelper,
-            readingGoalPreferences = appContainer.readingGoalPreferences,
-            notificationPreferencesStore = appContainer.notificationPreferencesStore,
-            storageRepository = appContainer.storageRepository,
-            cacheRepository = appContainer.cacheRepository,
-            libraryRepository = appContainer.libraryRepository,
+            readingGoalPreferences = readingGoalPreferences,
+            readingGoalRepository = readingGoalRepository,
+            notificationPreferencesStore = notificationPreferencesStore,
+            storageRepository = storageRepository,
+            driveColdBackupService = driveColdBackupService,
+            cacheRepository = cacheRepository,
+            libraryRepository = libraryRepository,
+            activeUser = activeUserProvider,
+            translationPreferences = translationPreferences,
+            translationHistoryRepository = translationHistoryRepository,
+            definitionPreferences = definitionPreferences,
+            definitionHistoryRepository = definitionHistoryRepository,
             updateViewModel = updateViewModel,
+            onNavigateToAddons = {
+                navController.navigate(NexoDestination.SettingsAddons.route)
+            },
+            onNavigateToUpdates = {
+                navController.navigate(NexoDestination.SettingsUpdates.route)
+            },
         )
+    }
+
+    composable(route = NexoDestination.SettingsUpdates.route) {
+        StatusBarInset {
+            UpdatesRoute(
+                viewModel = updateViewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
     }
 
     composable(route = NexoDestination.LogViewer.route) {
@@ -131,28 +190,30 @@ fun NavGraphBuilder.settingsGraph(
     }
 
     composable(route = NexoDestination.SettingsAddons.route) {
-        AddonManagementRoute(
-            registry = appContainer.addonRegistry,
-            onBack = { navController.popBackStack() },
-            hasConsent = { addonId -> appContainer.addonRegistry.hasAddonConsent(addonId) },
-            onConsentChange = { addonId, granted ->
-                if (granted) {
-                    appContainer.addonRegistry.recordAddonConsent(addonId)
-                } else {
-                    appContainer.addonRegistry.revokeAddonConsent(addonId)
-                }
-            },
-            hasLibraryMetaConsent = { addonId -> appContainer.addonRegistry.hasLibraryMetaConsent(addonId) },
-            onLibraryMetaConsentChange = { addonId, granted ->
-                appContainer.addonRegistry.setLibraryMetaConsent(addonId, granted)
-            },
-            onNavigateToLegal = {
-                navController.navigate(NexoDestination.SettingsLegal.route)
-            },
-            onOpenCapabilities = { addonId ->
-                navController.navigate(addonCapabilitiesRoute(addonId))
-            },
-        )
+        StatusBarInset {
+            AddonManagementRoute(
+                registry = addonRegistry,
+                onBack = { navController.popBackStack() },
+                hasConsent = { addonId -> addonRegistry.hasAddonConsent(addonId) },
+                onConsentChange = { addonId, granted ->
+                    if (granted) {
+                        addonRegistry.recordAddonConsent(addonId)
+                    } else {
+                        addonRegistry.revokeAddonConsent(addonId)
+                    }
+                },
+                hasLibraryMetaConsent = { addonId -> addonRegistry.hasLibraryMetaConsent(addonId) },
+                onLibraryMetaConsentChange = { addonId, granted ->
+                    addonRegistry.setLibraryMetaConsent(addonId, granted)
+                },
+                onNavigateToLegal = {
+                    navController.navigate(NexoDestination.SettingsLegal.route)
+                },
+                onOpenCapabilities = { addonId ->
+                    navController.navigate(addonCapabilitiesRoute(addonId))
+                },
+            )
+        }
     }
 
     composable(route = NexoDestination.SettingsLegal.route) {
@@ -161,19 +222,43 @@ fun NavGraphBuilder.settingsGraph(
         )
     }
 
+    composable(route = NexoDestination.SettingsPrivacy.route) {
+        StatusBarInset {
+            PrivacyPolicyScreen(
+                onBack = { navController.popBackStack() },
+            )
+        }
+    }
+
+    composable(route = NexoDestination.SettingsTerms.route) {
+        StatusBarInset {
+            TermsScreen(
+                onBack = { navController.popBackStack() },
+            )
+        }
+    }
+
+    composable(route = NexoDestination.SettingsLicenses.route) {
+        StatusBarInset {
+            LicensesScreen(
+                onBack = { navController.popBackStack() },
+            )
+        }
+    }
+
     composable(
         route = NexoDestination.SettingsAddonCapabilities.route,
         arguments = listOf(navArgument("addonId") { type = NavType.StringType }),
     ) { entry ->
         AddonCapabilityDetailRoute(
-            registry = appContainer.addonRegistry,
+            registry = addonRegistry,
             addonId = entry.arguments?.getString("addonId").orEmpty(),
-            hasConsent = { addonId -> appContainer.addonRegistry.hasAddonConsent(addonId) },
+            hasConsent = { addonId -> addonRegistry.hasAddonConsent(addonId) },
             onConsentChange = { addonId, granted ->
                 if (granted) {
-                    appContainer.addonRegistry.recordAddonConsent(addonId)
+                    addonRegistry.recordAddonConsent(addonId)
                 } else {
-                    appContainer.addonRegistry.revokeAddonConsent(addonId)
+                    addonRegistry.revokeAddonConsent(addonId)
                 }
             },
             onViewPolicy = {
@@ -181,5 +266,24 @@ fun NavGraphBuilder.settingsGraph(
             },
             onBack = { navController.popBackStack() },
         )
+    }
+}
+
+/**
+ * Root-graph pages built on `NexoSettingsSubPage`. That frame zeroes its top bar
+ * insets because inside SettingsScreen's nested host the status bar is already
+ * padded; reached from this root graph nothing pads it, and the title drew under
+ * the status bar. The same pages inside Settings keep their frame untouched.
+ */
+@Composable
+private fun StatusBarInset(content: @Composable () -> Unit) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding(),
+    ) {
+        content()
     }
 }
