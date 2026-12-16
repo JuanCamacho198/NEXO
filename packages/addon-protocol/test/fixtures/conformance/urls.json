@@ -37,6 +37,20 @@
       "expectedUrl": "https://addons.example.org/gutendex/catalog/book/popular.json"
     },
     {
+      "name": "configured routed catalog keeps the config path prefix",
+      "installUrl": "https://addons.example.org/gutendex/config123/manifest.json",
+      "manifest": "routed",
+      "request": { "resource": "catalog", "type": "book", "id": "popular" },
+      "expectedUrl": "https://addons.example.org/gutendex/config123/catalog/book/popular.json"
+    },
+    {
+      "name": "configured routed meta keeps the config path prefix",
+      "installUrl": "https://addons.example.org/gutendex/config123/manifest.json",
+      "manifest": "routed",
+      "request": { "resource": "meta", "type": "book", "id": "isbn:9780141439518" },
+      "expectedUrl": "https://addons.example.org/gutendex/config123/meta/book/isbn:9780141439518.json"
+    },
+    {
       "name": "routed catalog with extra",
       "installUrl": "https://addons.example.org/gutendex/manifest.json",
       "manifest": "routed",

@@ -1,0 +1,17 @@
+{
+  "id": "org.example.configurable",
+  "version": "3.0.0",
+  "name": "Configurable Books",
+  "types": ["book"],
+  "catalogs": [{ "type": "book", "id": "popular", "name": "Popular" }],
+  "resources": ["catalog", { "name": "meta", "types": ["book"] }],
+  "behaviorHints": {
+    "adult": false,
+    "configurable": true,
+    "configurationRequired": false,
+    "unknownHint": "ignored"
+  },
+  "nexo": {
+    "configure": "https://settings.example.org/configurable-books"
+  }
+}

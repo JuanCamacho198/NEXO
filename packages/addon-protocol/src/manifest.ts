@@ -48,6 +48,13 @@ export interface AddonNexo {
   license?: string;
   templates?: Record<string, string>;
   shape?: AddonShape;
+  configure?: string;
+}
+
+export interface AddonBehaviorHintsV3 {
+  adult?: boolean;
+  configurable: boolean;
+  configurationRequired: boolean;
 }
 
 export interface AddonManifestV3 {
@@ -61,7 +68,7 @@ export interface AddonManifestV3 {
   idPrefixes?: string[];
   logo?: string;
   background?: string;
-  behaviorHints?: { adult?: boolean };
+  behaviorHints?: AddonBehaviorHintsV3;
   nexo?: AddonNexo;
 }
 
@@ -260,7 +267,7 @@ function parseTemplates(value: unknown): Record<string, string> {
 }
 
 /**
- * `nexo` is preserved verbatim but bounded, and carries only the four keys
+ * `nexo` is preserved verbatim but bounded, and carries only the five keys
  * NEXO interprets. Unknown keys inside it are dropped, never surfaced.
  */
 function parseNexo(value: unknown): AddonNexo | undefined {
@@ -288,19 +295,40 @@ function parseNexo(value: unknown): AddonNexo | undefined {
     }
     nexo.shape = shape as AddonShape;
   }
+  if (value.configure !== undefined) {
+    nexo.configure = parseHttpsUrl(value.configure, 'nexo.configure');
+  }
   return nexo;
 }
 
-function parseBehaviorHints(value: unknown): { adult?: boolean } | undefined {
+function parseBehaviorHints(value: unknown): AddonBehaviorHintsV3 | undefined {
   if (value === undefined) return undefined;
   if (!isPlainObject(value)) {
     invalid('behaviorHints must be an object');
   }
-  if (value.adult === undefined) return {};
-  if (typeof value.adult !== 'boolean') {
-    invalid('behaviorHints.adult must be a boolean');
+  const hints: AddonBehaviorHintsV3 = {
+    configurable: false,
+    configurationRequired: false,
+  };
+  if (value.adult !== undefined) {
+    if (typeof value.adult !== 'boolean') {
+      invalid('behaviorHints.adult must be a boolean');
+    }
+    hints.adult = value.adult;
   }
-  return { adult: value.adult };
+  if (value.configurable !== undefined) {
+    if (typeof value.configurable !== 'boolean') {
+      invalid('behaviorHints.configurable must be a boolean');
+    }
+    hints.configurable = value.configurable;
+  }
+  if (value.configurationRequired !== undefined) {
+    if (typeof value.configurationRequired !== 'boolean') {
+      invalid('behaviorHints.configurationRequired must be a boolean');
+    }
+    hints.configurationRequired = value.configurationRequired;
+  }
+  return hints;
 }
 
 function parseManifestObject(value: unknown): AddonManifestV3 {

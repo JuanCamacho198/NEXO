@@ -15,6 +15,8 @@ export const AddonFetchErrorCode = {
   NETWORK: 'ADDON_FETCH_NETWORK',
   /** Reserved protocol types (`audiobook`, `comic`) are declared but not implemented. */
   UNSUPPORTED_TYPE: 'ADDON_FETCH_UNSUPPORTED_TYPE',
+  /** The fetched manifest declares `configurationRequired`; configure before installing. */
+  CONFIGURATION_REQUIRED: 'ADDON_FETCH_CONFIGURATION_REQUIRED',
 } as const;
 
 export type AddonFetchErrorCode = (typeof AddonFetchErrorCode)[keyof typeof AddonFetchErrorCode];

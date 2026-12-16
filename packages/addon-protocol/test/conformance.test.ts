@@ -43,7 +43,7 @@ const KNOWN_MANIFEST_KEYS = new Set([
   'nexo',
 ]);
 
-const KNOWN_NEXO_KEYS = new Set(['homepage', 'license', 'templates', 'shape']);
+const KNOWN_NEXO_KEYS = new Set(['homepage', 'license', 'templates', 'shape', 'configure']);
 
 interface ManifestVerdictOk {
   ok: true;
@@ -56,6 +56,9 @@ interface ManifestVerdictOk {
   resourceIdPrefixes: Record<string, string[]>;
   idPrefixes: string[] | null;
   templates: Record<string, string> | null;
+  configurable: boolean;
+  configurationRequired: boolean;
+  configure: string | null;
 }
 
 interface ManifestVerdictError {
@@ -184,6 +187,9 @@ function describeManifest(manifest: AddonManifestV3): ManifestVerdictOk {
     resourceIdPrefixes,
     idPrefixes: manifest.idPrefixes ?? null,
     templates: manifest.nexo?.templates ?? null,
+    configurable: manifest.behaviorHints?.configurable ?? false,
+    configurationRequired: manifest.behaviorHints?.configurationRequired ?? false,
+    configure: manifest.nexo?.configure ?? null,
   };
 }
 
@@ -463,6 +469,9 @@ describe('conformance corpus', () => {
     const okKeys = [
       'catalogExtras',
       'catalogIds',
+      'configurable',
+      'configurationRequired',
+      'configure',
       'idPrefixes',
       'ok',
       'resourceIdPrefixes',

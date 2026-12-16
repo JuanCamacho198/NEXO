@@ -35,6 +35,9 @@ describe('AddonFetchErrorCode', () => {
     expect(AddonFetchErrorCode.BAD_CONTENT_TYPE).toBe('ADDON_FETCH_BAD_CONTENT_TYPE');
     expect(AddonFetchErrorCode.INVALID_MANIFEST).toBe('ADDON_FETCH_INVALID_MANIFEST');
     expect(AddonFetchErrorCode.NETWORK).toBe('ADDON_FETCH_NETWORK');
+    expect(AddonFetchErrorCode.CONFIGURATION_REQUIRED).toBe(
+      'ADDON_FETCH_CONFIGURATION_REQUIRED',
+    );
   });
 });
 
