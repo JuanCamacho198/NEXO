@@ -189,11 +189,13 @@ Ignored means accepted without error and without effect:
 - catalog `extra` entries whose `name` is not `search`, `skip`, `genre` or `lang`;
 - resources with any name other than `catalog`, `meta` or `stream`. They are stored and
   never routed;
-- unknown fields in response envelopes, including per-stream extras such as
-  `bingeGroup`;
+- unknown fields on direct-file and external streams and in response envelopes,
+  including per-stream extras such as `bingeGroup`. Torrent streams use a closed
+  schema, so an unknown field there rejects the entry (section 7);
 - the `subtitles` resource. It is not in this protocol revision.
 
-`behaviorHints.bittorrent` is not ignored: it rejects the stream (section 11).
+`behaviorHints.bittorrent` is not ignored: it rejects the stream (section 11), on both
+direct and torrent entries.
 
 ## 5. Two tiers
 
@@ -333,14 +335,16 @@ only when that column is empty.
 ```
 
 `url` is a file NEXO downloads and imports. `externalUrl` is a page NEXO opens in the
-browser. When both are present, `url` wins. `behaviorHints.accessType` is one of
-`public-domain`, `borrow`, `purchase`; anything else, including absence, is `unknown`.
-`behaviorHints.format` is `epub` or `pdf`; when absent, a path ending in `.pdf` is `pdf`
-and everything else is `epub`.
+browser. When both are present, `url` wins. A third delivery class, torrent, is accepted
+only as an `infoHash` entry and is described under Torrent streams below.
+`behaviorHints.accessType` is one of `public-domain`, `borrow`, `purchase`; anything
+else, including absence, is `unknown`. `behaviorHints.format` is `epub` or `pdf`; when
+absent, a path ending in `.pdf` is `pdf` and everything else is `epub`.
 
 The final option list is ordered by product rules, not by install order:
 `public-domain` → `borrow` → `purchase` → `unknown`, then `epub` → `pdf`, then addon
-install time, then addon id.
+install time, then addon id. Torrent options sort by the same rules, and options sharing
+an `infoHash` collapse to one as described under Torrent streams.
 
 NEXO asks for per-addon consent before it sends any `stream` request. `catalog` and
 `meta` requests are read-only descriptions of items the addon itself listed, and need no
@@ -354,6 +358,87 @@ which books that reader owns, one id at a time. That ask is therefore a separate
 adding the addon to a collection — never implies it. An addon is only asked under that
 scope when it also declares `meta` with `idPrefixes` that match the book's identifier; an
 addon declaring `meta` with no prefixes is never asked about a library book at all.
+
+### Torrent streams
+
+A torrent stream is the third delivery class alongside `url` and `externalUrl`. It is
+accepted only through the strict torrent classifier, and its schema is closed: every
+key must be in the table below, and any other key rejects the entry.
+
+```json
+{
+  "streams": [
+    {
+      "name": "Example Torrents",
+      "title": "Pride and Prejudice, EPUB",
+      "infoHash": "8F2A1C4B6D9E0F3A5C7B1D2E4F6A8C0B1D3E5F70",
+      "fileIdx": 2,
+      "fileMustInclude": "pride-and-prejudice.epub",
+      "sources": [
+        { "url": "https://tracker.example.org/announce" }
+      ],
+      "behaviorHints": {
+        "format": "epub",
+        "accessType": "public-domain"
+      }
+    }
+  ]
+}
+```
+
+| Field | Required | Shape and limit |
+|-------|----------|-----------------|
+| `infoHash` | yes | 40-char hex v1 (case-insensitive) or 32-char base32 v1 (case-insensitive, no padding); normalized to 40-char lowercase hex. A 64-char v2 hash, padded base32, malformed or non-string value is rejected |
+| `name`, `title` | no | non-empty string, at most 2048 chars |
+| `behaviorHints` | no | closed object; only `format`, `bingeGroup` and `accessType` are allowed |
+| `behaviorHints.format` | no | trimmed, lowercased string, 1–64 chars matching `[a-z0-9._|+-]+`; kept as `formatHint`. Selects `format`: `epub` or `pdf` from the hint (including a `.epub`/`.pdf` suffix), else from `fileMustInclude`, else `epub` |
+| `behaviorHints.bingeGroup` | no | accepted and ignored; never used for dedupe, ordering or display |
+| `behaviorHints.accessType` | no | `public-domain`, `borrow`, `purchase`, or `unknown` (same rule as direct streams) |
+| `fileIdx` | no | integer from 0 to 10000 inclusive |
+| `fileMustInclude` | no | non-empty string, at most 256 chars |
+| `sources` | no | at most 32 entries; each a plain object with exactly one key `url`; `url` a non-empty string at most 2048 chars using `http` or `https` |
+| any other key, including `magnet` and `url` | — | rejected; the schema is closed |
+
+An entry carrying a top-level `infoHash` or `magnet` routes only to this classifier; it
+never falls back to `url`. A raw `magnet` field is always rejected, and `sources[].url`
+rejects magnet, torrent, udp and other non-http(s) schemes. Callers rebuild a magnet from
+the validated lowercase-hex `infoHash` and the validated tracker sources only; addon
+strings are never passed to a torrent client.
+
+Torrent options across addons are deduplicated by `infoHash`. After the fan-out, the
+option list is ordered by the product rules above, then torrent options sharing an
+`infoHash` collapse into a single option. The winner is the first torrent in product
+order: it keeps its `name`, `title`, `format`, `formatHint`, `fileIdx`,
+`fileMustInclude` and `addonId`. `sources` are unioned winner-first, deduplicated and
+capped at 32 entries. `contributors` lists every addon id that offered the hash, winner
+first. Direct-file and external options are not affected.
+
+### Torrent consent and delivery
+
+The three delivery classes are:
+
+| Class | Accepted field | Delivery |
+|-------|----------------|----------|
+| Direct file | `url` | NEXO downloads the file and imports it into the library |
+| External page | `externalUrl` | NEXO opens the page in the browser |
+| Torrent | `infoHash` | Desktop hands a rebuilt magnet to the local uTorrent client; Android has no torrent engine and omits the option |
+
+Torrent delivery requires consent beyond the `stream` scope. The per-addon `torrent`
+scope defaults to off and is never implied by consenting to `stream` or
+`library_meta`; the torrent master switch also defaults to off. Withdrawing either
+removes torrent options from the option list and pauses or stops the torrents NEXO
+started, without affecting direct-file or external options.
+
+On desktop, torrents are delivered through the user's local uTorrent client. The client
+is reached over loopback unless the user explicitly opts in to a LAN host, using a
+separate per-integration setting; credentials stay in the OS credential store. The
+webview never fetches a magnet and never calls local torrent APIs — all uTorrent
+requests come from the native backend. On Android there is no torrent engine: torrent
+entries are classified for protocol parity, and torrent options are omitted gracefully.
+
+The network address policy in section 2 is unchanged for addon traffic: addon hosts stay
+under the HTTPS and address guard, and torrent delivery never relaxes it. The uTorrent
+endpoint uses the separate loopback/LAN opt-in above.
 
 ## 8. Extra arguments
 
@@ -400,19 +485,30 @@ resolves through the addon's `meta` resource.
 
 ## 11. Streams
 
-Exactly one function accepts or rejects a stream. It rejects, without error, any entry
-that carries:
+Exactly one function accepts or rejects a stream, and every accepted entry belongs to one
+of the three delivery classes: direct file (`url`), external page (`externalUrl`) or
+torrent (`infoHash`, section 7). It rejects, without error, any entry that:
 
-- an `infoHash` key, even when its value is `null`. Presence is what rejects;
-- a `behaviorHints` object containing a `bittorrent` key;
-- a `sources` array containing an entry whose `type` is `torrent` (any casing);
-- neither `url` nor `externalUrl`;
-- a link whose scheme is not `http` or `https`. `magnet:` and `data:` are torrent and
-  script vectors, so they never reach the option list.
+- carries a top-level `infoHash` or `magnet` key and fails the strict torrent classifier
+  in section 7. A raw `magnet` field is always rejected, and a malformed, unsupported or
+  closed-schema-violating torrent entry is rejected too;
+- carries a `behaviorHints` object containing a `bittorrent` key;
+- is not a torrent stream and carries a `sources` array containing an entry whose `type`
+  is `torrent` (any casing);
+- has neither `url` nor `externalUrl` (and no accepted `infoHash` entry);
+- has a direct or external link whose scheme is not `http` or `https`. `magnet:` and
+  `data:` are torrent and script vectors, so they never reach the option list.
 
-A rejected entry is skipped and counted. A torrent-only addon installs, answers requests,
-contributes no options, and never produces an error the user sees. There is no
-configuration flag that turns torrents back on.
+A rejected entry is skipped and counted, with no error code — this includes invalid
+torrent entries. An addon that serves only torrent streams still installs and answers
+requests; on a client or device where torrents are unavailable (no engine, consent off)
+its torrent options are omitted, and the user sees no protocol error.
+
+Torrent streams are an additive extension of this v3 revision: no manifest field changed.
+Older NEXO clients reject every stream entry carrying `infoHash` (their classifier
+rejects on key presence, even `null`), so they skip and count torrent entries while still
+installing the addon. An addon that wants to serve older clients should keep offering
+`url` or `externalUrl` options alongside torrent options.
 
 `nexo.shape` does not apply to streams: they are always read from a `{ "streams": [...] }`
 envelope, whatever the shape. A shape adapter that describes a third-party catalog
@@ -738,6 +834,10 @@ valid; any failure exits `1` and prints the stable code on stderr:
 | `ADDON_FETCH_NETWORK` | transport failure, non-2xx status, or timeout |
 | `ADDON_FETCH_CONFIGURATION_REQUIRED` | the manifest declares `behaviorHints.configurationRequired`; configure it before installing (section 13) |
 | `ADDON_FETCH_BLOCKED_ADDRESS` | the destination is a disallowed address; no request was made (section 2) |
+
+Torrent streams are response data, not manifest fields, so they add no manifest error
+code: an invalid or unsupported torrent stream entry is skipped and counted like any
+other rejected stream entry (section 11).
 
 A valid manifest prints the summary it parsed, so a mistake in `nexo` is visible
 immediately:
