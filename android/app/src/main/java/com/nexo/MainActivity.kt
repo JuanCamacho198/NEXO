@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
@@ -142,6 +143,8 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var downloadAndImportBookUseCase: DownloadAndImportBookUseCase
 
     @Inject lateinit var addonRegistry: AddonRegistry
+
+    @Inject lateinit var addonNetworkPolicyStore: AddonNetworkPolicyStore
 
     @Inject lateinit var addonAccessResolver: AddonAccessResolver
 
@@ -323,6 +326,7 @@ class MainActivity : AppCompatActivity() {
                             connectivityObserver = connectivityObserver,
                             downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                             addonRegistry = addonRegistry,
+                            addonNetworkPolicyStore = addonNetworkPolicyStore,
                             addonAccessResolver = addonAccessResolver,
                             syncService = syncService,
                             notificationStore = notificationStore,

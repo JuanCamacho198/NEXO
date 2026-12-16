@@ -170,6 +170,67 @@ class AddonSettingsViewModelTest {
             assertEquals(0, vm.uiState.value.installed.size)
         }
 
+    @Test
+    fun `refresh reads persisted local network policy into state`() =
+        runTest {
+            val registry = FakeAddonRegistry(manifest, preview)
+            var persisted = true
+            val vm =
+                AddonSettingsViewModel(
+                    registry,
+                    allowLocalNetwork = { persisted },
+                )
+            vm.refresh()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.allowLocalNetwork)
+            persisted = false
+            vm.refresh()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.allowLocalNetwork)
+        }
+
+    @Test
+    fun `setAllowLocalNetwork persists and flips state`() =
+        runTest {
+            val registry = FakeAddonRegistry(manifest, preview)
+            var persisted = false
+            val changes = mutableListOf<Boolean>()
+            val vm =
+                AddonSettingsViewModel(
+                    registry,
+                    allowLocalNetwork = { persisted },
+                    onAllowLocalNetworkChange = { enabled ->
+                        changes.add(enabled)
+                        persisted = enabled
+                    },
+                )
+            vm.setAllowLocalNetwork(true)
+            advanceUntilIdle()
+            assertEquals(listOf(true), changes)
+            assertTrue(persisted)
+            assertTrue(vm.uiState.value.allowLocalNetwork)
+            assertFalse(vm.uiState.value.isBusy)
+        }
+
+    @Test
+    fun `setAllowLocalNetwork failure reports via onError and keeps previous value`() =
+        runTest {
+            val registry = FakeAddonRegistry(manifest, preview)
+            var reported: String? = null
+            val vm =
+                AddonSettingsViewModel(
+                    registry,
+                    onError = { reported = it },
+                    allowLocalNetwork = { false },
+                    onAllowLocalNetworkChange = { throw IllegalStateException("disk full") },
+                )
+            vm.setAllowLocalNetwork(true)
+            advanceUntilIdle()
+            assertEquals("disk full", reported)
+            assertFalse(vm.uiState.value.allowLocalNetwork)
+            assertFalse(vm.uiState.value.isBusy)
+        }
+
     // ── MockK surface: busy transitions + captured onError ────────────────
 
     @Test

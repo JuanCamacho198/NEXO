@@ -13,12 +13,15 @@ import com.nexo.data.local.dao.ReadingSessionDao
 import com.nexo.data.local.dao.SyncFileMappingDao
 import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.remote.addons.AddonCatalogProvider
+import com.nexo.data.remote.addons.AddonGuardedDns
+import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonProtocolTransport
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.addons.CuratedCatalogProvider
 import com.nexo.data.remote.addons.KtorAddonHttpTransport
 import com.nexo.data.remote.addons.LibraryMetadataService
 import com.nexo.data.remote.addons.PersistentAddonConsentStore
+import com.nexo.data.remote.addons.PersistentAddonNetworkPolicyStore
 import com.nexo.data.remote.addons.catalogProvidersWithAddons
 import com.nexo.data.remote.addons.protocol.AddonClient
 import com.nexo.data.remote.addons.protocol.CircuitBreaker
@@ -128,6 +131,7 @@ object NetworkModule {
      * needs a qualifier to be bindable at all; this is not a container.
      */
     const val ADDON_RESOLVE_FOR_BOOK = "addonResolveForBook"
+    const val ADDON_HTTP_CLIENT = "addonHttpClient"
     const val CATALOG_HTTP_CLIENT = "catalogHttpClient"
     const val UPDATE_HTTP_CLIENT = "updateHttpClient"
     const val UPDATE_DOWNLOAD_HTTP_CLIENT = "updateDownloadHttpClient"
@@ -494,11 +498,66 @@ object NetworkModule {
         @Named(CATALOG_HTTP_CLIENT) client: HttpClient,
     ): CatalogFileSource = KtorCatalogFileDownloader(client)
 
+    /**
+     * Dedicated addon client. Mirrors the catalog client config (JSON,
+     * timeouts, identified UA) but disables automatic redirect following at
+     * both the Ktor and OkHttp layers so [KtorAddonHttpTransport] re-vets
+     * every hop (SSRF guard) before sending the next request.
+     */
+    @Provides
+    @Singleton
+    @Named(ADDON_HTTP_CLIENT)
+    fun provideAddonHttpClient(
+        addonNetworkPolicyStore: AddonNetworkPolicyStore,
+    ): HttpClient =
+        HttpClient(OkHttp) {
+            followRedirects = false
+            install(ContentNegotiation) {
+                json(
+                    Json {
+                        ignoreUnknownKeys = true
+                        isLenient = true
+                    },
+                )
+            }
+            install(HttpTimeout) {
+                requestTimeoutMillis = REQUEST_TIMEOUT_MILLIS
+                connectTimeoutMillis = CONNECT_TIMEOUT_MILLIS
+                socketTimeoutMillis = SOCKET_TIMEOUT_MILLIS
+            }
+            defaultRequest {
+                header(HttpHeaders.UserAgent, ANDROID_USER_AGENT)
+            }
+            engine {
+                config {
+                    followRedirects(false)
+                    followSslRedirects(false)
+                    dns(
+                        AddonGuardedDns(
+                            allowLocal = { addonNetworkPolicyStore.allowLocalNetwork() },
+                        ),
+                    )
+                }
+            }
+        }
+
+    /** Durable opt-in for LAN/loopback addon endpoints; defaults to false. */
+    @Provides
+    @Singleton
+    fun provideAddonNetworkPolicyStore(
+        @ApplicationContext context: Context,
+    ): AddonNetworkPolicyStore = PersistentAddonNetworkPolicyStore(context)
+
     @Provides
     @Singleton
     fun provideAddonTransport(
-        @Named(CATALOG_HTTP_CLIENT) catalogHttpClient: HttpClient,
-    ): KtorAddonHttpTransport = KtorAddonHttpTransport(catalogHttpClient)
+        @Named(ADDON_HTTP_CLIENT) client: HttpClient,
+        addonNetworkPolicyStore: AddonNetworkPolicyStore,
+    ): KtorAddonHttpTransport =
+        KtorAddonHttpTransport(
+            client = client,
+            allowLocal = { addonNetworkPolicyStore.allowLocalNetwork() },
+        )
 
     @Provides
     @Singleton

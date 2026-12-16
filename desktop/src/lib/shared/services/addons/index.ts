@@ -26,6 +26,13 @@ export type {
   InstalledAddonRow,
 } from './AddonRegistry';
 export { addonIdFromUrl } from './addonId';
+export {
+  ADDON_ALLOW_LOCAL_NETWORK_KEY,
+  getAddonAllowLocalNetwork,
+  parseAddonAllowLocalNetwork,
+  setAddonAllowLocalNetwork,
+} from './addonNetworkPolicy';
+export type { AddonNetworkPolicyDeps } from './addonNetworkPolicy';
 export { CuratedCatalogProvider } from './CuratedCatalogProvider';
 export {
   MAX_COLLECTION_ENTRIES,

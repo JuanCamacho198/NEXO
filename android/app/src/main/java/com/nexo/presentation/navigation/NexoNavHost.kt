@@ -33,6 +33,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
@@ -171,6 +172,7 @@ fun NexoNavHost(
     connectivityObserver: ConnectivityObserver,
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase,
     addonRegistry: AddonRegistry,
+    addonNetworkPolicyStore: AddonNetworkPolicyStore,
     addonAccessResolver: AddonAccessResolver,
     syncService: SyncService,
     notificationStore: NotificationStore,
@@ -689,6 +691,7 @@ fun NexoNavHost(
                                 definitionHistoryRepository = definitionHistoryRepository,
                                 definitionPreferences = definitionPreferences,
                                 addonRegistry = addonRegistry,
+                                addonNetworkPolicyStore = addonNetworkPolicyStore,
                                 authViewModel = authViewModel,
                                 statisticsViewModel = statisticsViewModel,
                                 dictionaryRepository = dictionaryRepository,

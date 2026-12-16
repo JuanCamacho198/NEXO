@@ -315,6 +315,8 @@ internal fun rememberAddonSettingsViewModel(
     onConsentChange: (String, Boolean) -> Unit,
     hasLibraryMetaConsent: (String) -> Boolean,
     onLibraryMetaConsentChange: (String, Boolean) -> Unit,
+    allowLocalNetwork: () -> Boolean = { false },
+    onAllowLocalNetworkChange: (Boolean) -> Unit = {},
 ): AddonSettingsViewModel =
     viewModel(
         factory =
@@ -325,6 +327,8 @@ internal fun rememberAddonSettingsViewModel(
                 onConsentChange = onConsentChange,
                 hasLibraryMetaConsent = hasLibraryMetaConsent,
                 onLibraryMetaConsentChange = onLibraryMetaConsentChange,
+                allowLocalNetwork = allowLocalNetwork,
+                onAllowLocalNetworkChange = onAllowLocalNetworkChange,
             ),
     )
 

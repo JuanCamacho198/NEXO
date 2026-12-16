@@ -15,6 +15,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.sync.DriveColdBackupService
@@ -74,6 +75,7 @@ fun NavGraphBuilder.settingsGraph(
     definitionHistoryRepository: DefinitionHistoryRepository,
     definitionPreferences: DefinitionPreferences,
     addonRegistry: AddonRegistry,
+    addonNetworkPolicyStore: AddonNetworkPolicyStore,
     authViewModel: AuthViewModel,
     statisticsViewModel: StatisticsViewModel,
     dictionaryRepository: DictionaryRepository,
@@ -205,6 +207,10 @@ fun NavGraphBuilder.settingsGraph(
                 hasLibraryMetaConsent = { addonId -> addonRegistry.hasLibraryMetaConsent(addonId) },
                 onLibraryMetaConsentChange = { addonId, granted ->
                     addonRegistry.setLibraryMetaConsent(addonId, granted)
+                },
+                allowLocalNetwork = { addonNetworkPolicyStore.allowLocalNetwork() },
+                onAllowLocalNetworkChange = { enabled ->
+                    addonNetworkPolicyStore.setAllowLocalNetwork(enabled)
                 },
                 onNavigateToLegal = {
                     navController.navigate(NexoDestination.SettingsLegal.route)

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -79,6 +80,8 @@ fun AddonManagementRoute(
     onLibraryMetaConsentChange: (String, Boolean) -> Unit = { _, _ -> },
     onNavigateToLegal: () -> Unit = {},
     onOpenCapabilities: (String) -> Unit = {},
+    allowLocalNetwork: () -> Boolean = { false },
+    onAllowLocalNetworkChange: (Boolean) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -91,6 +94,8 @@ fun AddonManagementRoute(
             onConsentChange = onConsentChange,
             hasLibraryMetaConsent = hasLibraryMetaConsent,
             onLibraryMetaConsentChange = onLibraryMetaConsentChange,
+            allowLocalNetwork = allowLocalNetwork,
+            onAllowLocalNetworkChange = onAllowLocalNetworkChange,
         )
 
     LaunchedEffect(viewModel) { viewModel.refresh() }
@@ -111,6 +116,7 @@ fun AddonManagementRoute(
         onUninstall = viewModel::uninstall,
         onConsentChange = viewModel::setConsent,
         onLibraryMetaConsentChange = viewModel::setLibraryMetaConsent,
+        onAllowLocalNetworkChange = viewModel::setAllowLocalNetwork,
         onNavigateToLegal = onNavigateToLegal,
         onOpenCapabilities = onOpenCapabilities,
         onBack = onBack,
@@ -125,6 +131,8 @@ class AddonSettingsViewModelFactory(
     private val onConsentChange: (String, Boolean) -> Unit = { _, _ -> },
     private val hasLibraryMetaConsent: (String) -> Boolean = { false },
     private val onLibraryMetaConsentChange: (String, Boolean) -> Unit = { _, _ -> },
+    private val allowLocalNetwork: () -> Boolean = { false },
+    private val onAllowLocalNetworkChange: (Boolean) -> Unit = {},
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -136,6 +144,8 @@ class AddonSettingsViewModelFactory(
                 onConsentChange,
                 hasLibraryMetaConsent,
                 onLibraryMetaConsentChange,
+                allowLocalNetwork,
+                onAllowLocalNetworkChange,
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
@@ -162,6 +172,7 @@ fun AddonManagementScreen(
     onNavigateToLegal: () -> Unit = {},
     onOpenCapabilities: (String) -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    onAllowLocalNetworkChange: (Boolean) -> Unit = {},
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         NexoSettingsSubPage(
@@ -201,6 +212,12 @@ fun AddonManagementScreen(
                         )
                     }
                 }
+
+                LocalNetworkPolicyCard(
+                    allowLocalNetwork = uiState.allowLocalNetwork,
+                    enabled = !uiState.isBusy,
+                    onAllowLocalNetworkChange = onAllowLocalNetworkChange,
+                )
 
                 BuiltInSourcesSection()
 
@@ -250,6 +267,51 @@ fun AddonManagementScreen(
             NexoSnackbar(
                 snackbarData = data,
                 dismissContentDescription = stringResource(com.nexo.R.string.action_dismiss_snackbar),
+            )
+        }
+    }
+}
+
+/** Opt-in card allowing addon transports to reach LAN/loopback endpoints. */
+@Composable
+private fun LocalNetworkPolicyCard(
+    allowLocalNetwork: Boolean,
+    enabled: Boolean,
+    onAllowLocalNetworkChange: (Boolean) -> Unit,
+) {
+    val toggleDescription = stringResource(R.string.settings_addons_local_network_label)
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = toggleDescription,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.settings_addons_local_network_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(
+                    checked = allowLocalNetwork,
+                    onCheckedChange = onAllowLocalNetworkChange,
+                    enabled = enabled,
+                    modifier = Modifier.semantics { contentDescription = toggleDescription },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.settings_addons_local_network_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
             )
         }
     }
