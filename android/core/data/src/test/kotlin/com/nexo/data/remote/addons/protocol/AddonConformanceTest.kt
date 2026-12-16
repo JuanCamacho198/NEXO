@@ -195,11 +195,21 @@ class AddonConformanceTest {
                 buildJsonArray {
                     for (stream in parsed.streams) {
                         add(
-                            buildJsonObject {
-                                put("url", JsonPrimitive(stream.url))
-                                put("source", JsonPrimitive(stream.source.wire))
-                                put("format", JsonPrimitive(stream.format.wire))
-                                put("accessType", JsonPrimitive(stream.accessType.wire))
+                            when (stream) {
+                                is TorrentStream ->
+                                    buildJsonObject {
+                                        put("source", JsonPrimitive(stream.source.wire))
+                                        put("infoHash", JsonPrimitive(stream.infoHash))
+                                        put("format", JsonPrimitive(stream.format.wire))
+                                        put("accessType", JsonPrimitive(stream.accessType.wire))
+                                    }
+                                is BookStream ->
+                                    buildJsonObject {
+                                        put("url", JsonPrimitive(stream.url))
+                                        put("source", JsonPrimitive(stream.source.wire))
+                                        put("format", JsonPrimitive(stream.format.wire))
+                                        put("accessType", JsonPrimitive(stream.accessType.wire))
+                                    }
                             },
                         )
                     }
@@ -212,6 +222,56 @@ class AddonConformanceTest {
         }
 
         throw AssertionError("$fixture: unknown payload verdict kind \"$kind\"")
+    }
+
+    /** Mirrors `summarizeStream` in `conformance.test.ts`. */
+    private fun summarizeStream(stream: StreamDelivery): JsonObject =
+        when (stream) {
+            is TorrentStream ->
+                buildJsonObject {
+                    put("accepted", flag(true))
+                    put("source", JsonPrimitive(stream.source.wire))
+                    put("infoHash", JsonPrimitive(stream.infoHash))
+                    put("format", JsonPrimitive(stream.format.wire))
+                    put("accessType", JsonPrimitive(stream.accessType.wire))
+                    put("sources", stringArray(stream.sources))
+                    stream.formatHint?.let { put("formatHint", JsonPrimitive(it)) }
+                    stream.fileIdx?.let { put("fileIdx", number(it)) }
+                    stream.fileMustInclude?.let { put("fileMustInclude", JsonPrimitive(it)) }
+                    stream.name?.let { put("name", JsonPrimitive(it)) }
+                    stream.title?.let { put("title", JsonPrimitive(it)) }
+                }
+            is BookStream ->
+                buildJsonObject {
+                    put("accepted", flag(true))
+                    put("source", JsonPrimitive(stream.source.wire))
+                    put("url", JsonPrimitive(stream.url))
+                    put("format", JsonPrimitive(stream.format.wire))
+                    put("accessType", JsonPrimitive(stream.accessType.wire))
+                }
+        }
+
+    private fun assertDeliveryGuardCorpus(file: String) {
+        val corpus = readCorpusJson(file)
+        val cases = corpus.getValue("cases").jsonArray
+        val diffs = mutableListOf<String>()
+        for (element in cases) {
+            val case = element.jsonObject
+            val caseName = case["name"]?.jsonPrimitive?.contentOrNull ?: "(unnamed case)"
+            val stream = JSONTokener(case.getValue("stream").toString()).nextValue()
+            val expected = case.getValue("expected").jsonObject
+            val actual = AddonDeliveryGuard.assertDeliverableStream(stream)
+            if (expected["accepted"]?.jsonPrimitive?.booleanOrNull != true) {
+                if (actual != null) diffs += "$caseName: expected rejection, accepted $actual"
+                continue
+            }
+            if (actual == null) {
+                diffs += "$caseName: expected acceptance, guard returned null"
+                continue
+            }
+            diffs += diffVerdict(caseName, summarizeStream(actual), expected)
+        }
+        assertNoDiffs(diffs)
     }
 
     /** Top-level key diff, so a divergence names the field instead of dumping JSON. */
@@ -292,6 +352,16 @@ class AddonConformanceTest {
         }
 
         assertNoDiffs(diffs)
+    }
+
+    @Test
+    fun `streams every case matches the delivery guard`() {
+        assertDeliveryGuardCorpus("streams.json")
+    }
+
+    @Test
+    fun `torrents every case matches the strict TorrentStream classifier`() {
+        assertDeliveryGuardCorpus("torrents.json")
     }
 
     @Test

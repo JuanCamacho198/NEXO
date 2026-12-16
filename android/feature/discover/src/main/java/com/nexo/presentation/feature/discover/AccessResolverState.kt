@@ -62,7 +62,7 @@ fun mapAccessState(
     val openable =
         access.options.count { it.url.isNotBlank() } +
             if (access.canDownloadInApp) HAS_DOWNLOAD_BONUS else NO_DOWNLOAD_BONUS
-    return if (openable > NO_OPTIONS) {
+    return if (openable > NO_OPTIONS || access.hasUnavailableTorrentOptions) {
         AccessResolverState.Loaded(access)
     } else {
         AccessResolverState.Empty

@@ -381,6 +381,7 @@
     <string name="import_unsupported_format">Este tipo de archivo no es compatible. Formatos admitidos: %1$s</string>
     <string name="legal_disclaimer_accept">Entendido</string>
     <string name="legal_disclaimer_body">NEXO apunta a fuentes externas legales. Las descargas en la app solo se ofrecen para libros de dominio público; lo demás se abre en tu navegador, donde la disponibilidad y los derechos dependen del proveedor.</string>
+    <string name="addon_torrent_unavailable">Las opciones de torrent no están disponibles en este dispositivo.</string>
     <!-- U5: legal disclaimer + policy page -->
     <string name="legal_disclaimer_title">Un aviso antes de explorar</string>
     <string name="legal_policy_addons_body">Los complementos corren fuera de NEXO. Un complemento solo resuelve enlaces de lectura después de que le otorgues acceso al título, autor e identificadores del libro, y podés revocar ese acceso cuando quieras desde la pantalla de complementos.</string>
