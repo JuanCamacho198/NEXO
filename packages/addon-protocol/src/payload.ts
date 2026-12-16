@@ -5,8 +5,10 @@
  * empty result with the rejected unit counted in `skipped`, never a throw.
  *
  * `assertDeliverableStream` is the single place a stream is accepted or
- * rejected. Torrents are dropped here and nowhere else, so no later layer can
- * reintroduce one.
+ * rejected. It classifies a valid entry into one of three delivery classes:
+ * direct download (`url`), external page (`externalUrl`) or torrent
+ * (`TorrentStream`). Anything outside the accepted shapes is rejected here and
+ * counted, never thrown.
  */
 
 import { TYPE_BOOK } from './constants';
@@ -18,11 +20,36 @@ import { shapeOpenlibraryCatalog, shapeOpenlibraryMeta } from './shapes/openlibr
 const MAX_STRING_CHARS = 2048;
 const MAX_METAS = 200;
 const MAX_STREAMS = 100;
+const MAX_TORRENT_SOURCES = 32;
+const MAX_FORMAT_HINT_CHARS = 64;
+const MAX_FILE_MUST_INCLUDE_CHARS = 256;
+const MAX_TORRENT_FILE_IDX = 10_000;
 
 const ACCESS_TYPES = ['public-domain', 'borrow', 'purchase'] as const;
 const HTTP_PROTOCOLS = ['http:', 'https:'];
+const INFO_HASH_HEX = /^[0-9a-fA-F]{40}$/;
+const INFO_HASH_BASE32 = /^[A-Za-z2-7]{32}$/;
+const FORMAT_HINT = /^[a-z0-9._|+-]+$/;
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
-export type StreamSource = 'download' | 'external';
+const TORRENT_KEYS: ReadonlySet<string> = new Set([
+  'infoHash',
+  'name',
+  'title',
+  'behaviorHints',
+  'fileIdx',
+  'fileMustInclude',
+  'sources',
+]);
+const TORRENT_HINT_KEYS: ReadonlySet<string> = new Set([
+  'format',
+  'bingeGroup',
+  'accessType',
+]);
+
+export type FileStreamSource = 'download' | 'external';
+/** Delivery class of an accepted stream: file, external page or torrent. */
+export type StreamSource = FileStreamSource | 'torrent';
 export type StreamAccessType = 'public-domain' | 'borrow' | 'purchase' | 'unknown';
 export type StreamFormat = 'epub' | 'pdf';
 
@@ -42,7 +69,7 @@ export interface MetaPreview {
 
 export interface BookStream {
   addonId?: string;
-  source: StreamSource;
+  source: FileStreamSource;
   url: string;
   name?: string;
   title?: string;
@@ -56,13 +83,37 @@ export interface BookStream {
   addedAt?: number;
 }
 
+/**
+ * A validated torrent delivery option. `infoHash` is always the normalized
+ * 40-char lowercase hex v1 form (base32 inputs are decoded), so callers can
+ * rebuild a magnet only from validated fields. `sources` holds the validated
+ * http(s) URLs from `sources[].url`; magnet/torrent/other schemes are rejected
+ * and raw `magnet` strings are never accepted.
+ */
+export interface TorrentStream {
+  addonId?: string;
+  source: 'torrent';
+  infoHash: string;
+  name?: string;
+  title?: string;
+  accessType: StreamAccessType;
+  format: StreamFormat;
+  formatHint?: string;
+  fileIdx?: number;
+  fileMustInclude?: string;
+  sources: string[];
+  addedAt?: number;
+}
+
+export type StreamDelivery = BookStream | TorrentStream;
+
 export interface CatalogPayload {
   metas: MetaPreview[];
   skipped: number;
 }
 
 export interface StreamPayload {
-  streams: BookStream[];
+  streams: StreamDelivery[];
   skipped: number;
 }
 
@@ -221,16 +272,169 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
+/** Normalizes a v1 infoHash to 40-char lowercase hex; base32 becomes hex. */
+function normalizeInfoHash(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  if (INFO_HASH_HEX.test(value)) return value.toLowerCase();
+  if (!INFO_HASH_BASE32.test(value)) return null;
+
+  const upper = value.toUpperCase();
+  let buffer = 0;
+  let bitCount = 0;
+  let hex = '';
+  for (const char of upper) {
+    const index = BASE32_ALPHABET.indexOf(char);
+    if (index < 0) return null;
+    buffer = (buffer << 5) | index;
+    bitCount += 5;
+    while (bitCount >= 8) {
+      bitCount -= 8;
+      hex += ((buffer >>> bitCount) & 0xff).toString(16).padStart(2, '0');
+    }
+    buffer &= (1 << bitCount) - 1;
+  }
+  return bitCount === 0 && hex.length === 40 ? hex : null;
+}
+
+type OptionalString = { ok: true; value?: string } | { ok: false };
+
+function readOptionalBoundedString(value: unknown, maxChars: number): OptionalString {
+  if (value === undefined) return { ok: true };
+  if (typeof value !== 'string' || value.length === 0 || value.length > maxChars) {
+    return { ok: false };
+  }
+  return { ok: true, value };
+}
+
+function formatFromHint(value: string | undefined): StreamFormat | null {
+  if (value === undefined) return null;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'pdf' || normalized.endsWith('.pdf')) return 'pdf';
+  if (normalized === 'epub' || normalized.endsWith('.epub')) return 'epub';
+  return null;
+}
+
+function readTorrentFormat(
+  formatHint: string | undefined,
+  fileMustInclude: string | undefined,
+): StreamFormat {
+  return formatFromHint(formatHint) ?? formatFromHint(fileMustInclude) ?? 'epub';
+}
+
+/**
+ * Strict TorrentStream classifier. Validates the full accepted shape and
+ * rejects unknown keys, invalid `infoHash`, non-http(s) `sources[].url`, and
+ * raw `magnet` strings (callers rebuild a magnet from the normalized
+ * `infoHash`, never from addon-provided magnet text).
+ */
+function classifyTorrentStream(raw: Record<string, unknown>): TorrentStream | null {
+  for (const key of Object.keys(raw)) {
+    if (!TORRENT_KEYS.has(key)) return null;
+  }
+  if (!('infoHash' in raw)) return null;
+
+  const infoHash = normalizeInfoHash(raw.infoHash);
+  if (infoHash === null) return null;
+
+  let hints: Record<string, unknown> | undefined;
+  if ('behaviorHints' in raw) {
+    if (!isPlainObject(raw.behaviorHints)) return null;
+    hints = raw.behaviorHints;
+    for (const key of Object.keys(hints)) {
+      if (!TORRENT_HINT_KEYS.has(key)) return null;
+    }
+  }
+
+  const name = readOptionalBoundedString(raw.name, MAX_STRING_CHARS);
+  if (!name.ok) return null;
+  const title = readOptionalBoundedString(raw.title, MAX_STRING_CHARS);
+  if (!title.ok) return null;
+
+  let formatHint: string | undefined;
+  if (hints !== undefined && 'format' in hints) {
+    const rawHint = hints.format;
+    if (typeof rawHint !== 'string') return null;
+    const normalized = rawHint.trim().toLowerCase();
+    if (
+      normalized.length === 0 ||
+      normalized.length > MAX_FORMAT_HINT_CHARS ||
+      !FORMAT_HINT.test(normalized)
+    ) {
+      return null;
+    }
+    formatHint = normalized;
+  }
+
+  let fileIdx: number | undefined;
+  if ('fileIdx' in raw) {
+    const value = raw.fileIdx;
+    if (
+      typeof value !== 'number' ||
+      !Number.isInteger(value) ||
+      value < 0 ||
+      value > MAX_TORRENT_FILE_IDX
+    ) {
+      return null;
+    }
+    fileIdx = value;
+  }
+
+  const fileMustInclude = readOptionalBoundedString(
+    raw.fileMustInclude,
+    MAX_FILE_MUST_INCLUDE_CHARS,
+  );
+  if (!fileMustInclude.ok) return null;
+
+  const sources: string[] = [];
+  if ('sources' in raw) {
+    const value = raw.sources;
+    if (!Array.isArray(value) || value.length > MAX_TORRENT_SOURCES) return null;
+    for (const entry of value) {
+      if (!isPlainObject(entry)) return null;
+      const keys = Object.keys(entry);
+      if (keys.length !== 1 || keys[0] !== 'url') return null;
+      const url = entry.url;
+      if (
+        typeof url !== 'string' ||
+        url.length === 0 ||
+        url.length > MAX_STRING_CHARS ||
+        !isHttpUrl(url)
+      ) {
+        return null;
+      }
+      sources.push(url);
+    }
+  }
+
+  const stream: TorrentStream = {
+    source: 'torrent',
+    infoHash,
+    accessType: readAccessType(hints),
+    format: readTorrentFormat(formatHint, fileMustInclude.value),
+    sources,
+  };
+  if (formatHint !== undefined) stream.formatHint = formatHint;
+  if (fileIdx !== undefined) stream.fileIdx = fileIdx;
+  if (fileMustInclude.value !== undefined) stream.fileMustInclude = fileMustInclude.value;
+  if (name.value !== undefined) stream.name = name.value;
+  if (title.value !== undefined) stream.title = title.value;
+  return stream;
+}
+
 /**
  * The only decision point for a stream. Returns `null` — never throws — for:
- * an `infoHash`, `behaviorHints.bittorrent`, a `sources` entry of type
- * `torrent`, neither `url` nor `externalUrl`, or a link that is not HTTP(S).
+ * an invalid torrent shape, `behaviorHints.bittorrent`, a direct stream
+ * `sources` entry of type `torrent`, neither `url` nor `externalUrl`, or a link
+ * that is not HTTP(S).
+ *
+ * A top-level `infoHash` or `magnet` routes to the strict torrent classifier
+ * (never a fallback to `url`); `magnet` itself is rejected so raw magnet text
+ * never reaches callers. Direct-file and external handling is unchanged.
  */
-export function assertDeliverableStream(raw: unknown): BookStream | null {
+export function assertDeliverableStream(raw: unknown): StreamDelivery | null {
   if (!isPlainObject(raw)) return null;
 
-  // A torrent identity makes the entry undeliverable whatever else it carries.
-  if ('infoHash' in raw) return null;
+  if ('infoHash' in raw || 'magnet' in raw) return classifyTorrentStream(raw);
 
   const hints = isPlainObject(raw.behaviorHints) ? raw.behaviorHints : undefined;
   if (hints !== undefined && 'bittorrent' in hints) return null;
@@ -240,7 +444,7 @@ export function assertDeliverableStream(raw: unknown): BookStream | null {
 
   const url = readString(raw.url);
   const externalUrl = readString(raw.externalUrl);
-  const source: StreamSource = url !== undefined ? 'download' : 'external';
+  const source: FileStreamSource = url !== undefined ? 'download' : 'external';
   const target = url ?? externalUrl;
   if (target === undefined || !isHttpUrl(target)) return null;
 
@@ -281,7 +485,7 @@ export function parseStreamPayload(body: unknown): StreamPayload {
   const entries = readEnvelopeList(body, 'streams');
   if (entries === null) return { streams: [], skipped: 1 };
 
-  const streams: BookStream[] = [];
+  const streams: StreamDelivery[] = [];
   let skipped = 0;
   for (const entry of entries) {
     const stream = assertDeliverableStream(entry);
@@ -314,7 +518,7 @@ function compareAddonIds(a: string | undefined, b: string | undefined): number {
   return left < right ? -1 : 1;
 }
 
-function compareStreams(a: BookStream, b: BookStream): number {
+function compareStreams(a: StreamDelivery, b: StreamDelivery): number {
   const byAccess = ACCESS_RANK[a.accessType] - ACCESS_RANK[b.accessType];
   if (byAccess !== 0) return byAccess;
 
@@ -333,6 +537,6 @@ function compareStreams(a: BookStream, b: BookStream): number {
  * `borrow` → `purchase` → `unknown`, then `epub` → `pdf`, then addon `addedAt`,
  * then addon `id`. Stable, so ties keep the fan-out order.
  */
-export function orderStreams(streams: BookStream[]): BookStream[] {
+export function orderStreams(streams: StreamDelivery[]): StreamDelivery[] {
   return [...streams].sort(compareStreams);
 }

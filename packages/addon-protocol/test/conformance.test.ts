@@ -19,6 +19,7 @@ import {
   parseCatalogPayload,
   parseMetaPayload,
   parseStreamPayload,
+  type StreamDelivery,
 } from '../src/payload';
 import { type AddonDescriptor, selectAddons } from '../src/router';
 import { buildRequestUrl } from '../src/templates';
@@ -86,16 +87,26 @@ type PayloadVerdict =
     }
   | {
       kind: 'streams';
-      streams: { url: string; source: string; format: string; accessType: string }[];
+      streams: (
+        | { url: string; source: string; format: string; accessType: string }
+        | { infoHash: string; source: string; format: string; accessType: string }
+      )[];
       skipped: number;
     };
 
 interface StreamVerdictAccepted {
   accepted: true;
   source: string;
-  url: string;
   format: string;
   accessType: string;
+  url?: string;
+  infoHash?: string;
+  sources?: string[];
+  name?: string;
+  title?: string;
+  formatHint?: string;
+  fileIdx?: number;
+  fileMustInclude?: string;
 }
 
 interface StreamVerdictRejected {
@@ -224,13 +235,49 @@ function describePayload(body: unknown, verdict: PayloadVerdict): Record<string,
   const parsed = parseStreamPayload(body);
   return {
     kind: 'streams',
-    streams: parsed.streams.map((stream) => ({
-      url: stream.url,
+    streams: parsed.streams.map((stream) =>
+      stream.source === 'torrent'
+        ? {
+            source: stream.source,
+            infoHash: stream.infoHash,
+            format: stream.format,
+            accessType: stream.accessType,
+          }
+        : {
+            url: stream.url,
+            source: stream.source,
+            format: stream.format,
+            accessType: stream.accessType,
+          },
+    ),
+    skipped: parsed.skipped,
+  };
+}
+
+/** Canonical accepted-stream summary shared by streams and torrents corpora. */
+function summarizeStream(stream: StreamDelivery): Record<string, unknown> {
+  if (stream.source === 'torrent') {
+    const summary: Record<string, unknown> = {
+      accepted: true,
       source: stream.source,
+      infoHash: stream.infoHash,
       format: stream.format,
       accessType: stream.accessType,
-    })),
-    skipped: parsed.skipped,
+      sources: stream.sources,
+    };
+    if (stream.formatHint !== undefined) summary.formatHint = stream.formatHint;
+    if (stream.fileIdx !== undefined) summary.fileIdx = stream.fileIdx;
+    if (stream.fileMustInclude !== undefined) summary.fileMustInclude = stream.fileMustInclude;
+    if (stream.name !== undefined) summary.name = stream.name;
+    if (stream.title !== undefined) summary.title = stream.title;
+    return summary;
+  }
+  return {
+    accepted: true,
+    source: stream.source,
+    url: stream.url,
+    format: stream.format,
+    accessType: stream.accessType,
   };
 }
 
@@ -361,7 +408,7 @@ describe('conformance corpus', () => {
     expect(diffs).toEqual([]);
   });
 
-  it('streams: every case matches the single torrent guard', () => {
+  it('streams: every case matches the single delivery guard', () => {
     const corpus = readCorpusJson('streams.json') as {
       cases: { name: string; stream: unknown; expected: StreamVerdict }[];
     };
@@ -383,15 +430,41 @@ describe('conformance corpus', () => {
         continue;
       }
 
-      const summary = {
-        accepted: true,
-        source: actual.source,
-        url: actual.url,
-        format: actual.format,
-        accessType: actual.accessType,
-      };
       for (const line of diffVerdict(
-        summary,
+        summarizeStream(actual),
+        testCase.expected as unknown as Record<string, unknown>,
+      )) {
+        diffs.push(`${caseName}: ${line}`);
+      }
+    }
+
+    expect(diffs).toEqual([]);
+  });
+
+  it('torrents: every case matches the strict TorrentStream classifier', () => {
+    const corpus = readCorpusJson('torrents.json') as {
+      cases: { name: string; stream: unknown; expected: StreamVerdict }[];
+    };
+    const diffs: string[] = [];
+
+    for (const testCase of corpus.cases) {
+      const caseName = testCase.name ?? '(unnamed case)';
+      const actual = assertDeliverableStream(testCase.stream);
+
+      if (!testCase.expected.accepted) {
+        if (actual !== null) {
+          diffs.push(`${caseName}: expected rejection, accepted ${canonical(actual)}`);
+        }
+        continue;
+      }
+
+      if (actual === null) {
+        diffs.push(`${caseName}: expected acceptance, guard returned null`);
+        continue;
+      }
+
+      for (const line of diffVerdict(
+        summarizeStream(actual),
         testCase.expected as unknown as Record<string, unknown>,
       )) {
         diffs.push(`${caseName}: ${line}`);
@@ -418,18 +491,30 @@ describe('conformance corpus', () => {
     };
     expect(selectAddons([descriptor], { resource: 'catalog', type: 'book' })).toEqual([]);
 
-    // A torrent-only stream answer is dropped by the guard, not surfaced as an error.
+    // A valid torrent-only stream answer is accepted as a TorrentStream.
     const payload = parseStreamPayload({
       streams: [
         {
           name: 'ThePirateBay+',
-          title: '2160p',
-          infoHash: 'DEADBEEFDEADBEEFDEADBEEFDEADBEEF',
-          url: 'https://thepiratebay-plus.strem.fun/play/DEADBEEFDEADBEEFDEADBEEFDEADBEEF:0:0',
+          title: 'Pride and Prejudice 1080p',
+          infoHash: '8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70',
         },
       ],
     });
-    expect(payload).toEqual({ streams: [], skipped: 1 });
+    expect(payload).toEqual({
+      streams: [
+        {
+          source: 'torrent',
+          infoHash: '8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70',
+          accessType: 'unknown',
+          format: 'epub',
+          sources: [],
+          name: 'ThePirateBay+',
+          title: 'Pride and Prejudice 1080p',
+        },
+      ],
+      skipped: 0,
+    });
   });
 
   it('corpus: every fixture has exactly one verdict and no verdict is orphaned', () => {
@@ -451,7 +536,7 @@ describe('conformance corpus', () => {
       }
     }
 
-    for (const file of ['urls.json', 'streams.json']) {
+    for (const file of ['urls.json', 'streams.json', 'torrents.json']) {
       const corpus = readCorpusJson(file) as { cases: { name?: string }[] };
       const names = corpus.cases.map((testCase) => testCase.name ?? '');
       if (names.length === 0) diffs.push(`${file}: no cases`);

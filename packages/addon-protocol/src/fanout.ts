@@ -18,6 +18,8 @@ import {
   parseStreamPayload,
   type BookStream,
   type MetaPreview,
+  type StreamDelivery,
+  type TorrentStream,
 } from './payload';
 import { encodeExtra, type AddonResourceName, type ResourceRequest } from './resourceUrl';
 import { declaredExtras, selectAddons, type AddonDescriptor } from './router';
@@ -57,7 +59,7 @@ export interface FanoutResult<T> {
 export type Attributed<T> = T & { addonId: string; addedAt: number };
 export type CatalogItem = Attributed<MetaPreview>;
 export type MetaItem = Attributed<MetaPreview>;
-export type StreamItem = Attributed<BookStream>;
+export type StreamItem = Attributed<BookStream> | Attributed<TorrentStream>;
 
 export type Extra = Record<string, string | number | null | undefined>;
 
@@ -126,7 +128,7 @@ const readMeta: PayloadReader<MetaPreview> = (body, manifest) => {
   return meta === null ? [] : [meta];
 };
 
-const readStreams: PayloadReader<BookStream> = (body) => parseStreamPayload(body).streams;
+const readStreams: PayloadReader<StreamDelivery> = (body) => parseStreamPayload(body).streams;
 
 const MAX_AGE = /(?:^|[\s,])max-age\s*=\s*(\d+)/i;
 
