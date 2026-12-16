@@ -31,6 +31,7 @@ import {
 import {
   createAddonClient,
   loadManifest,
+  resolveConfigureUrl,
   type AddonClient,
   type AddonDescriptor,
   type AddonManifestV3,
@@ -51,6 +52,30 @@ export const MAX_CONCURRENT_PER_HOST = 3;
 
 export { AddonFetchErrorCode, AddonFetchError };
 export type { AddonManifest };
+
+/**
+ * A manifest that declares `behaviorHints.configurationRequired` cannot be
+ * installed directly; the user must visit its configure page first and return
+ * through the configured manifest URL. Carries the resolved configure URL so
+ * the UI can offer the external action without re-fetching the manifest.
+ */
+export class AddonConfigurationRequiredError extends AddonFetchError {
+  readonly configureUrl: string;
+
+  constructor(configureUrl: string) {
+    super(AddonFetchErrorCode.CONFIGURATION_REQUIRED, 'addon requires configuration');
+    this.name = 'AddonConfigurationRequiredError';
+    this.configureUrl = configureUrl;
+  }
+}
+
+function assertInstallable(manifest: AddonManifestV3, installUrl: string): void {
+  if (manifest.behaviorHints?.configurationRequired === true) {
+    throw new AddonConfigurationRequiredError(
+      resolveConfigureUrl(installUrl, manifest.nexo?.configure),
+    );
+  }
+}
 
 /**
  * A registry entry. `manifest` is the parsed v3 view of `manifestJson`:
@@ -324,6 +349,7 @@ export class AddonRegistry {
     }
     // Cap, content type and shape are all enforced before anything is stored.
     const manifest = loadManifest(fetched.body, fetched.contentType);
+    assertInstallable(manifest, url);
     const raw = new TextDecoder('utf-8').decode(fetched.body);
     return this.persist(url, raw, manifest);
   }
@@ -335,6 +361,7 @@ export class AddonRegistry {
   ): Promise<AddonManifestV3> {
     const json = JSON.stringify(manifest);
     const parsed = loadManifest(new TextEncoder().encode(json), STORED_MANIFEST_CONTENT_TYPE);
+    assertInstallable(parsed, url);
     return this.persist(url, json, parsed);
   }
 

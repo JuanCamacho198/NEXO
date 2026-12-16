@@ -197,6 +197,56 @@ describe('pullAddons apply rules', () => {
     expect(deps.consent.reload).toHaveBeenCalled();
   });
 
+  it('applies a configured addon row using the full configured URL hash and snapshot', async () => {
+    const configuredUrl = 'https://example.com/config123/manifest.json';
+    const configuredId = await addonIdFromUrl(configuredUrl);
+    const configuredManifest = {
+      id: 'my-addon',
+      name: 'My Addon',
+      version: '1.0.0',
+      types: ['book'],
+      catalogs: [{ type: 'book', id: 'main', name: 'Main catalog' }],
+      resources: ['catalog', { name: 'meta', types: ['book'] }],
+      behaviorHints: { configurable: true, configurationRequired: false },
+      nexo: { configure: 'https://example.com/settings' },
+    };
+    const storage = storageOf();
+    const deps = pullDeps([
+      remote({ addonId: ADDON_ID, url: configuredUrl }),
+      remote({
+        addonId: configuredId,
+        url: configuredUrl,
+        manifestJson: configuredManifest,
+        updatedAt: '2026-12-16T10:00:00.000Z',
+      }),
+    ]);
+
+    const applied = await pullAddons('u1', {
+      sync: deps.sync,
+      storage,
+      invoke: deps.invoke,
+      consent: deps.consent,
+      onApplied: deps.onApplied,
+    });
+
+    expect(applied).toBe(1);
+    const applyCall = deps.calls.find((call) => call.command === 'applyRemoteAddon');
+    expect(applyCall?.args).toEqual({
+      addon: {
+        addonId: configuredId,
+        url: configuredUrl,
+        manifestJson: JSON.stringify(configuredManifest),
+        enabled: true,
+        position: 3,
+        addedAt: null,
+        updatedAt: Date.parse('2026-12-16T10:00:00.000Z'),
+        deleted: false,
+        streamConsent: true,
+        libraryMetaConsent: false,
+      },
+    });
+  });
+
   it('ignores rows with hash mismatch, non-HTTPS url, or invalid manifest', async () => {
     const storage = storageOf();
     const deps = pullDeps([

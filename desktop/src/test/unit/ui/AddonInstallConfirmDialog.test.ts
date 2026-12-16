@@ -16,6 +16,8 @@ import {
   ADDON_INSTALL_CONFIRM_VERSION_LABEL,
   ADDON_INSTALL_CONFIRM_PUBLISHER_LABEL,
   ADDON_INSTALL_CONFIRM_ALREADY_INSTALLED,
+  ADDON_INSTALL_CONFIRM_CONFIGURATION_REQUIRED,
+  ADDON_INSTALL_CONFIRM_CONFIGURE_LABEL,
   addonInstallConfirmErrorText,
 } from '$lib/shared/ui/addons/addonInstallDialog';
 import { AddonFetchErrorCode, type AddonManifest } from '@nexo/manifest-validator';
@@ -34,8 +36,10 @@ function renderDialog(
     manifest?: AddonManifest | null;
     busy?: boolean;
     error?: string | null;
+    configureUrl?: string | null;
     alreadyInstalled?: boolean;
     onconfirm?: () => void;
+    onconfigure?: () => void;
     oncancel?: () => void;
   } = {},
 ) {
@@ -44,8 +48,10 @@ function renderDialog(
     manifest: overrides.manifest !== undefined ? overrides.manifest : MANIFEST,
     busy: overrides.busy ?? false,
     error: overrides.error ?? null,
+    configureUrl: overrides.configureUrl ?? null,
     alreadyInstalled: overrides.alreadyInstalled ?? false,
     onconfirm: overrides.onconfirm ?? vi.fn(),
+    onconfigure: overrides.onconfigure,
     oncancel: overrides.oncancel ?? vi.fn(),
   });
 }
@@ -124,5 +130,20 @@ describe('AddonInstallConfirmDialog', () => {
   it('shows already-installed note when flagged', () => {
     renderDialog({ alreadyInstalled: true });
     expect(screen.getByText(ADDON_INSTALL_CONFIRM_ALREADY_INSTALLED)).toBeInTheDocument();
+  });
+
+  it('configuration-required error offers Configure instead of Install', async () => {
+    const onconfigure = vi.fn();
+    renderDialog({
+      error: AddonFetchErrorCode.CONFIGURATION_REQUIRED,
+      configureUrl: 'https://example.com/configure',
+      onconfigure,
+    });
+    expect(screen.getByText(ADDON_INSTALL_CONFIRM_CONFIGURATION_REQUIRED)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: ADDON_INSTALL_CONFIRM_INSTALL_LABEL })).toBeNull();
+    await fireEvent.click(
+      screen.getByRole('button', { name: ADDON_INSTALL_CONFIRM_CONFIGURE_LABEL }),
+    );
+    expect(onconfigure).toHaveBeenCalledTimes(1);
   });
 });

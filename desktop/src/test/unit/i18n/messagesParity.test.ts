@@ -184,6 +184,9 @@ describe('i18n es/en parity (REQ-X-Cross-2)', () => {
       'addons.install.offline',
       'addons.install.retry',
       'addons.install.installing',
+      'addons.configure',
+      'addons.configureAria',
+      'addons.configureRequired',
       'addons.consent.label',
       'addons.consent.granted',
       'addons.consent.title',
@@ -206,6 +209,12 @@ describe('i18n es/en parity (REQ-X-Cross-2)', () => {
     expect(messagesEs['addons.install.retry']).toBe('Reintentar');
     expect(messagesEn['addons.install.installing']).toBe('Installing…');
     expect(messagesEs['addons.install.installing']).toBe('Instalando…');
+    expect(messagesEn['addons.configure']).toBe('Configure');
+    expect(messagesEs['addons.configure']).toBe('Configurar');
+    expect(messagesEn['addons.configureAria']).toBe('Configure {{name}}');
+    expect(messagesEs['addons.configureAria']).toBe('Configurar {{name}}');
+    expect(messagesEs['addons.configureRequired']).toContain('requiere configuración');
+    expect(messagesEn['addons.configureRequired']).toContain('requires configuration');
     expect(messagesEn['addons.consent.allow']).toBe('Allow');
     expect(messagesEs['addons.consent.allow']).toBe('Permitir');
     expect(messagesEn['addons.consent.deny']).toBe('Deny');

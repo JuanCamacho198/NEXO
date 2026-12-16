@@ -27,6 +27,12 @@ export type {
 } from './AddonRegistry';
 export { addonIdFromUrl } from './addonId';
 export {
+  addonConfigureUrl,
+  addonIsConfigurable,
+  openAddonConfigureUrl,
+  openConfigurePage,
+} from './addonConfigure';
+export {
   ADDON_ALLOW_LOCAL_NETWORK_KEY,
   getAddonAllowLocalNetwork,
   parseAddonAllowLocalNetwork,

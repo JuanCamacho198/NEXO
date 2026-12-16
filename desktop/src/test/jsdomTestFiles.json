@@ -119,6 +119,7 @@
     "src/test/unit/epub/search/epubSearchHighlights.test.ts",
     "src/test/unit/epub/useEpubBridge.iframemap.test.ts",
     "src/test/unit/epub/useEpubRender.test.ts",
+    "src/test/unit/features/addons/addon-configure.test.ts",
     "src/test/unit/features/addons/addon-consent-ui.test.ts",
     "src/test/unit/features/addons/addon-local-network-toggle.test.ts",
     "src/test/unit/features/addons/addon-read-sheet.test.ts",
