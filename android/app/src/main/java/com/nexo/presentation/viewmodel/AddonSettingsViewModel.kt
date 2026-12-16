@@ -17,6 +17,8 @@ data class AddonSettingsUiState(
     val consentedIds: Set<String> = emptySet(),
     /** Addon ids holding the `library_meta` grant (who may see which books are owned). */
     val libraryMetaIds: Set<String> = emptySet(),
+    /** Opt-in allowing addons to reach LAN/loopback endpoints; defaults to off. */
+    val allowLocalNetwork: Boolean = false,
 )
 
 class AddonSettingsViewModel(
@@ -26,6 +28,8 @@ class AddonSettingsViewModel(
     private val onConsentChange: (addonId: String, granted: Boolean) -> Unit = { _, _ -> },
     private val hasLibraryMetaConsent: (addonId: String) -> Boolean = { false },
     private val onLibraryMetaConsentChange: (addonId: String, granted: Boolean) -> Unit = { _, _ -> },
+    private val allowLocalNetwork: () -> Boolean = { false },
+    private val onAllowLocalNetworkChange: (enabled: Boolean) -> Unit = {},
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(AddonSettingsUiState())
     val uiState: StateFlow<AddonSettingsUiState> = _uiState.asStateFlow()
@@ -42,7 +46,26 @@ class AddonSettingsViewModel(
                     installed = installed,
                     consentedIds = installed.map { it.id }.filter(hasConsent).toSet(),
                     libraryMetaIds = installed.map { it.id }.filter(hasLibraryMetaConsent).toSet(),
+                    allowLocalNetwork = allowLocalNetwork(),
                 )
+        }
+    }
+
+    /**
+     * Persists the LAN/loopback opt-in and mirrors it into state. On failure the
+     * previous value is kept and [onError] receives the failure message.
+     */
+    fun setAllowLocalNetwork(enabled: Boolean) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isBusy = true)
+            try {
+                onAllowLocalNetworkChange(enabled)
+                _uiState.value = _uiState.value.copy(allowLocalNetwork = enabled)
+            } catch (err: Throwable) {
+                onError(err.message ?: err.javaClass.simpleName)
+            } finally {
+                _uiState.value = _uiState.value.copy(isBusy = false)
+            }
         }
     }
 

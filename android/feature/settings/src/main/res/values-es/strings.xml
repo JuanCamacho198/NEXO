@@ -107,6 +107,9 @@
     <string name="settings_addons_enable">Activar</string>
     <string name="settings_addons_install">Instalar</string>
     <string name="settings_addons_installing">Instalando…</string>
+    <string name="settings_addons_local_network_label">Permitir acceso a la red local</string>
+    <string name="settings_addons_local_network_description">Permite que los complementos instalados accedan a servidores de tu red local, como una instancia propia de Calibre-Web o Kavita.</string>
+    <string name="settings_addons_local_network_warning">Actívalo solo si ejecutas tu propio servidor. Nunca habilita direcciones de metadatos en la nube.</string>
     <string name="settings_addons_state_disabled">Desactivado</string>
     <string name="settings_addons_state_enabled">Activado</string>
     <string name="settings_addons_title">Complementos de catálogo</string>

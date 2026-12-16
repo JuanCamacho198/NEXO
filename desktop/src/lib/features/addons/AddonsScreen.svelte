@@ -3,6 +3,7 @@
   import StatusChip from '$lib/shared/ui/forms/StatusChip.svelte';
   import { addonsState, bindAddonsNotifier } from './addonsStore.svelte';
   import { createAddonConsentState } from './useAddonConsentState.svelte';
+  import { createAddonLocalNetworkState } from './useAddonLocalNetworkState.svelte';
   import {
     createAddonReadSheet,
     type AddonReadDownloadOutcome,
@@ -12,6 +13,7 @@
   import AddonsFirstPartySection from './components/AddonsFirstPartySection.svelte';
   import AddonInstallForm from './components/AddonInstallForm.svelte';
   import AddonConsentToggle from './components/AddonConsentToggle.svelte';
+  import AddonLocalNetworkToggle from './components/AddonLocalNetworkToggle.svelte';
   import AddonCapabilityBadges from './components/AddonCapabilityBadges.svelte';
   import AddonReadSheet from './components/AddonReadSheet.svelte';
   import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
@@ -32,6 +34,11 @@
   // surface updates the other. The deep-link confirm dialog stays reachable
   // here because it is shell-global (AppModals), not route-gated.
   const consentState = createAddonConsentState();
+  const localNetworkState = createAddonLocalNetworkState({
+    get t() {
+      return t;
+    },
+  });
 
   // ADD-02 H: the shared store's feedback now reaches the global toast host.
   // Install failures are already shown by the inline role="alert" block inside
@@ -63,6 +70,10 @@
   $effect(() => {
     const ids = addonsState.installed.map((row) => row.id);
     void consentState.refresh(ids);
+  });
+
+  $effect(() => {
+    void localNetworkState.refresh();
   });
 
   // Addon read sheet (slice 9, addon-source books only): resolve runs through
@@ -130,6 +141,13 @@
     </div>
     <p class="m-0 text-sm text-(--color-text-muted)">{t('addons.subtitle')}</p>
   </div>
+
+  <AddonLocalNetworkToggle
+    {t}
+    enabled={localNetworkState.enabled}
+    disabled={localNetworkState.isLoading || localNetworkState.isSaving}
+    onToggle={(next: boolean) => void localNetworkState.handleToggle(next)}
+  />
 
   <!-- Wide windows: your addons and the install form on the left, the
        read-only first-party sources beside them. Grid placement keeps the DOM
