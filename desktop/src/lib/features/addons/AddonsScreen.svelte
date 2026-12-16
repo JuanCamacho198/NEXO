@@ -167,6 +167,8 @@
         onInstall={() => void addonsState.handleInstall()}
         onToggle={(id: string, enabled: boolean) => void addonsState.handleToggle(id, enabled)}
         onUninstall={(id: string) => void addonsState.handleUninstall(id)}
+        onReorder={(id: string, direction: 'up' | 'down') =>
+          void addonsState.handleReorder(id, direction)}
       >
         {#snippet consentControl({ addon, granted })}
           <AddonConsentToggle

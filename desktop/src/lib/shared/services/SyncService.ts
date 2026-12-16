@@ -16,6 +16,7 @@ import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
 import { startCatchUpTriggers } from '../sync/catchUpTriggers';
 import { SupabaseUserStateSync, type BookStateField } from '../sync/SupabaseUserStateSync';
+import { SupabaseAddonSync } from '../sync/SupabaseAddonSync';
 import { OUTBOX_BOOK_METADATA } from '../sync/bookMetadataPush';
 import { toHighlightRectJson, type HighlightRectJson } from '../sync/highlightRectPayload';
 import {
@@ -220,6 +221,28 @@ export class SyncService {
           bookId: String(payload.bookId ?? ''),
           updatedAt: String(payload.updatedAt),
           deletedAt: nullableText(payload.deletedAt),
+        });
+        return;
+      }
+
+      if (entityType === 'ADDON') {
+        const manifestJson =
+          typeof payload.manifestJson === 'string'
+            ? payload.manifestJson
+            : JSON.stringify(payload.manifestJson ?? {});
+        await new SupabaseAddonSync(userId).pushAddon({
+          addonId: String(payload.addonId ?? entityId),
+          url: String(payload.url ?? ''),
+          manifestJson,
+          enabled: payload.enabled === true,
+          position: Number(payload.position ?? 0),
+          streamConsent: payload.streamConsent === true,
+          libraryMetaConsent: payload.libraryMetaConsent === true,
+          updatedAt: String(payload.updatedAt ?? new Date().toISOString()),
+          deletedAt:
+            operation === 'DELETE'
+              ? String(payload.deletedAt ?? payload.updatedAt ?? new Date().toISOString())
+              : nullableText(payload.deletedAt),
         });
         return;
       }

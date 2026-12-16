@@ -19,6 +19,7 @@ import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { hasLiveSession } from '$lib/services/supabase';
 import { SupabaseProgressSync } from '$lib/shared/sync/SupabaseProgressSync';
 import { backfillUserState, pullUserState } from '$lib/shared/sync/userStatePull';
+import { backfillAddons, pullAddons } from '$lib/shared/sync/addonPull';
 import type {
   SupabaseBookmarkRow,
   SupabaseProgressRow,
@@ -430,6 +431,12 @@ export class ReaderSyncState {
 
       await pullUserState(userId);
       await backfillUserState(userId);
+      try {
+        await pullAddons(userId);
+        await backfillAddons(userId);
+      } catch (e) {
+        logger.warn('[catch-up] addon pull failed', { error: errorMessage(e) }, 'sync');
+      }
 
       if (changes.syncedUntil) writeCursor(userId, changes.syncedUntil);
       writeLastPull(userId, startedAt);

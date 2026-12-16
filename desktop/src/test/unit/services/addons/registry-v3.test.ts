@@ -65,6 +65,8 @@ interface FakeRow {
   manifestJson: string;
   enabled: boolean;
   addedAt: number;
+  position: number;
+  updatedAt: number;
 }
 
 function fakeStore(initial: FakeRow[] = []): AddonRegistryStore & { rows: FakeRow[] } {
@@ -153,6 +155,8 @@ describe('registry v3 read path', () => {
         manifestJson: storedJson,
         enabled: true,
         addedAt: 7,
+        position: 0,
+        updatedAt: 7,
       },
     ]);
     const registry = new AddonRegistry({ store });
@@ -184,6 +188,8 @@ describe('registry v3 read path', () => {
         manifestJson: '{"nope":true}',
         enabled: true,
         addedAt: 1,
+        position: 0,
+        updatedAt: 1,
       },
     ]);
     const registry = new AddonRegistry({ store });

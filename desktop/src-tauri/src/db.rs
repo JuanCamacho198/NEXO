@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 35] = [
+const MIGRATIONS: [(&str, &str); 36] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -65,6 +65,7 @@ const MIGRATIONS: [(&str, &str); 35] = [
     ),
     ("0034_half_star_ratings", include_str!("../migrations/0034_half_star_ratings.sql")),
     ("0035_book_provenance", include_str!("../migrations/0035_book_provenance.sql")),
+    ("0036_addon_sync_fields", include_str!("../migrations/0036_addon_sync_fields.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -122,6 +123,8 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
                         && has_column(&tx, "books", "chapter_count")?)
                     || (name == "0033_progress_current_chapter"
                         && has_column(&tx, "reading_progress", "current_chapter")?)
+                    || (name == "0036_addon_sync_fields"
+                        && has_column(&tx, "installed_addons", "updated_at")?)
                     // 0014/0019 are all-or-nothing batches of ADD COLUMN statements, so the
                     // last column is the completion marker: SQLite applies a batch with
                     // execute_batch atomically, so either every column landed or none did.
@@ -565,9 +568,12 @@ mod tests {
         let connection = migrate_in_memory();
         let columns = table_columns(&connection, "installed_addons");
         let names: Vec<&str> = columns.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, vec!["id", "url", "manifest_json", "enabled", "added_at"]);
+        assert_eq!(
+            names,
+            vec!["id", "url", "manifest_json", "enabled", "added_at", "position", "updated_at"]
+        );
         let types: Vec<&str> = columns.iter().map(|(_, t)| t.as_str()).collect();
-        assert_eq!(types, vec!["TEXT", "TEXT", "TEXT", "INTEGER", "INTEGER"]);
+        assert_eq!(types, vec!["TEXT", "TEXT", "TEXT", "INTEGER", "INTEGER", "INTEGER", "INTEGER"]);
 
         let sql: String = connection
             .query_row(

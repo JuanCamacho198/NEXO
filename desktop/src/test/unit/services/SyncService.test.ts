@@ -49,6 +49,7 @@ let mockImportHighlightsFromDrive = vi.fn();
 let mockUpsertHighlight = vi.fn();
 let mockDictUpsert = vi.fn();
 let mockDictDelete = vi.fn();
+let mockAddonPush = vi.fn();
 const capturedOutboxHandler = vi.hoisted(() => ({
   value: null as
     | ((
@@ -170,6 +171,12 @@ vi.mock('$lib/shared/sync/SupabaseDictionarySync', () => ({
   }),
 }));
 
+vi.mock('$lib/shared/sync/SupabaseAddonSync', () => ({
+  SupabaseAddonSync: vi.fn(function () {
+    return { pushAddon: mockAddonPush };
+  }),
+}));
+
 vi.mock('$lib/shared/outbox/SyncOutboxService', () => ({
   defaultSyncOutboxSessionGate: async () => true,
   SyncOutboxService: vi.fn(function (this: {
@@ -232,6 +239,7 @@ beforeEach(() => {
   mockImportHighlightsFromDrive.mockResolvedValue(undefined);
   mockDictUpsert.mockResolvedValue(undefined);
   mockDictDelete.mockResolvedValue(undefined);
+  mockAddonPush.mockResolvedValue(true);
 });
 
 function makeLocalBook(id: string, title: string, filePath: string) {
@@ -366,6 +374,45 @@ describe('SyncService — auth gate', () => {
     ).rejects.toBeInstanceOf(OutboxDeferError);
 
     expect(mockCatalogUpsertBook).not.toHaveBeenCalled();
+  });
+
+  it('outbox handler pushes ADDON rows with full snapshot and tombstones', async () => {
+    mockHasLiveSession.mockReturnValue(true);
+    mockUserId.mockReturnValue('user-1');
+    SyncService.setupOutboxProcessor();
+    const payload = {
+      addonId: 'addon-1',
+      url: 'https://example.com/manifest.json',
+      manifestJson: '{"id":"x"}',
+      enabled: true,
+      position: 2,
+      streamConsent: true,
+      libraryMetaConsent: false,
+      updatedAt: '2026-12-16T10:00:00.000Z',
+      deletedAt: null,
+    };
+    await capturedOutboxHandler.value!('ADDON', 'addon-1', 'UPSERT', JSON.stringify(payload));
+    expect(mockAddonPush).toHaveBeenCalledWith({
+      addonId: 'addon-1',
+      url: 'https://example.com/manifest.json',
+      manifestJson: '{"id":"x"}',
+      enabled: true,
+      position: 2,
+      streamConsent: true,
+      libraryMetaConsent: false,
+      updatedAt: '2026-12-16T10:00:00.000Z',
+      deletedAt: null,
+    });
+
+    await capturedOutboxHandler.value!(
+      'ADDON',
+      'addon-1',
+      'DELETE',
+      JSON.stringify({ ...payload, updatedAt: '2026-12-16T11:00:00.000Z' }),
+    );
+    expect(mockAddonPush).toHaveBeenLastCalledWith(
+      expect.objectContaining({ deletedAt: '2026-12-16T11:00:00.000Z' }),
+    );
   });
 });
 

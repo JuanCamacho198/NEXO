@@ -34,6 +34,11 @@ vi.mock('$lib/shared/sync/userStatePull', () => ({
   backfillUserState: vi.fn().mockResolvedValue(0),
 }));
 
+vi.mock('$lib/shared/sync/addonPull', () => ({
+  pullAddons: vi.fn().mockResolvedValue(0),
+  backfillAddons: vi.fn().mockResolvedValue(0),
+}));
+
 vi.mock('$lib/shared/logger/Logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

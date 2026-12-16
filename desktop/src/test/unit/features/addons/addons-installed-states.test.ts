@@ -38,6 +38,8 @@ const ROW: InstalledAddonRow = {
   },
   enabled: true,
   addedAt: 1,
+  position: 0,
+  updatedAt: 1,
 };
 
 function listProps(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -125,6 +127,39 @@ describe('AddonsInstalledList uninstall confirmation (ADD-01 B / C)', () => {
     render(AddonsInstalledList, listProps({ installed: [ROW] }));
     expect(screen.getByRole('button', { name: 'settings.addons.disable' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'settings.addons.uninstall' })).toBeTruthy();
+  });
+});
+
+describe('AddonsInstalledList priority reorder controls', () => {
+  const ROW_B: InstalledAddonRow = {
+    ...ROW,
+    id: 'addon-2',
+    manifest: { ...ROW.manifest, id: 'other-books', name: 'Other Books' },
+    position: 1,
+  };
+
+  it('renders accessible up/down buttons disabled at the list bounds', () => {
+    render(AddonsInstalledList, listProps({ installed: [ROW, ROW_B] }));
+    const ups = screen.getAllByRole('button', { name: 'addons.reorder.up' });
+    const downs = screen.getAllByRole('button', { name: 'addons.reorder.down' });
+    expect(ups).toHaveLength(2);
+    expect(downs).toHaveLength(2);
+    expect((ups[0] as HTMLButtonElement).disabled).toBe(true);
+    expect((ups[1] as HTMLButtonElement).disabled).toBe(false);
+    expect((downs[0] as HTMLButtonElement).disabled).toBe(false);
+    expect((downs[1] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('calls onReorder with the row id and direction', async () => {
+    const user = userEvent.setup();
+    const onReorder = vi.fn();
+    render(AddonsInstalledList, listProps({ installed: [ROW, ROW_B], onReorder }));
+    const ups = screen.getAllByRole('button', { name: 'addons.reorder.up' });
+    const downs = screen.getAllByRole('button', { name: 'addons.reorder.down' });
+    await user.click(ups[1]);
+    expect(onReorder).toHaveBeenLastCalledWith('addon-2', 'up');
+    await user.click(downs[0]);
+    expect(onReorder).toHaveBeenLastCalledWith('addon-1', 'down');
   });
 });
 

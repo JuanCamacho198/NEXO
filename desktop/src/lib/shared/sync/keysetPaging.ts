@@ -29,10 +29,14 @@ function quotePostgrestValue(value: string): string {
 }
 
 /** PostgREST `or=` body for `(updated_at, id) > cursor`. Microseconds are kept as sent. */
-export function keysetAfterFilter(cursor: KeysetCursor, column = 'updated_at'): string {
+export function keysetAfterFilter(
+  cursor: KeysetCursor,
+  column = 'updated_at',
+  idColumn = 'id',
+): string {
   const updatedAt = quotePostgrestValue(cursor.updatedAt.replace(/\+00:?00$/, 'Z'));
   const id = quotePostgrestValue(cursor.id);
-  return `${column}.gt.${updatedAt},and(${column}.eq.${updatedAt},id.gt.${id})`;
+  return `${column}.gt.${updatedAt},and(${column}.eq.${updatedAt},${idColumn}.gt.${id})`;
 }
 
 const COMPOSITE_SEPARATOR = '|';

@@ -365,7 +365,15 @@ describe('addon resolve (consent + endpoint + capabilities)', () => {
 
 describe('composite resolveAddonAccess routing (regression pin)', () => {
   function installedRow(id: string, manifest: AddonManifest): InstalledAddonRow {
-    return { id, url: `https://space.example/${id}.json`, manifest, enabled: true, addedAt: 1 };
+    return {
+      id,
+      url: `https://space.example/${id}.json`,
+      manifest,
+      enabled: true,
+      addedAt: 1,
+      position: 0,
+      updatedAt: 1,
+    };
   }
 
   it('routes to the owning addon only; builtins and unknown ids resolve empty with 0 I/O', async () => {

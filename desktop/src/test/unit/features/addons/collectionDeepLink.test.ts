@@ -57,6 +57,8 @@ interface FakeRow {
   manifestJson: string;
   enabled: boolean;
   addedAt: number;
+  position: number;
+  updatedAt: number;
 }
 
 function fakeStore() {
