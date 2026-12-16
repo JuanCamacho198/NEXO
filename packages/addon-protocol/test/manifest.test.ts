@@ -138,11 +138,57 @@ describe('parseManifestV3', () => {
         meta: 'https://example.org/meta/{id}',
       },
       shape: 'raw',
+      configure: 'https://example.org/gutendex/configure',
     };
 
     const parsed = parse(manifest({ nexo }));
 
     expect(parsed.nexo).toEqual(nexo);
+  });
+
+  it('parses behaviorHints config fields and defaults them to false', () => {
+    const parsed = parse(
+      manifest({
+        behaviorHints: { adult: false, configurable: true, configurationRequired: true },
+      }),
+    );
+
+    expect(parsed.behaviorHints).toEqual({
+      adult: false,
+      configurable: true,
+      configurationRequired: true,
+    });
+
+    const defaults = parse(manifest({ behaviorHints: { adult: true, unknownHint: 'ignored' } }));
+    expect(defaults.behaviorHints).toEqual({
+      adult: true,
+      configurable: false,
+      configurationRequired: false,
+    });
+  });
+
+  it('rejects non-boolean behaviorHints config fields', () => {
+    for (const value of ['yes', 1, null]) {
+      expect(
+        errorCodeOf(() => parse(manifest({ behaviorHints: { configurable: value } }))),
+      ).toBe(AddonFetchErrorCode.INVALID_MANIFEST);
+      expect(
+        errorCodeOf(() => parse(manifest({ behaviorHints: { configurationRequired: value } }))),
+      ).toBe(AddonFetchErrorCode.INVALID_MANIFEST);
+    }
+  });
+
+  it('rejects a non-https or oversized nexo.configure URL', () => {
+    for (const configure of [
+      'http://example.org/configure',
+      'not a url',
+      42,
+      `https://example.org/${'a'.repeat(2048)}`,
+    ]) {
+      expect(errorCodeOf(() => parse(manifest({ nexo: { configure } })))).toBe(
+        AddonFetchErrorCode.INVALID_MANIFEST,
+      );
+    }
   });
 
   it('rejects a nexo.shape that no reader in this build can serve', () => {

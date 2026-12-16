@@ -37,6 +37,9 @@
     <string name="a11y_selected">Seleccionado</string>
     <string name="action_ok">Aceptar</string>
     <string name="addon_capabilities_title">Capacidades</string>
+    <string name="addon_configure_action">Configurar</string>
+    <string name="addon_configure_required_body">Este complemento necesita configuración antes de instalarse. Abre su página de configuración y luego instala el enlace configurado.</string>
+    <string name="addon_configure_required_title">Configuración requerida</string>
     <string name="addon_consent_state_granted">Acceso otorgado: este complemento puede resolver enlaces de lectura.</string>
     <string name="addon_consent_state_missing">Acceso no otorgado: este complemento no va a resolver enlaces de lectura.</string>
     <string name="app_logo_initials">N</string>
@@ -101,6 +104,7 @@
     <string name="settings_addons_builtin_gutendex_role">Habilita las descargas de títulos de dominio público</string>
     <string name="settings_addons_builtin_openlibrary_role">Solo búsqueda combinada — sin riel dedicado</string>
     <string name="settings_addons_builtin_title">Fuentes integradas</string>
+    <string name="settings_addons_configure">Configurar</string>
     <string name="settings_addons_description">Instala catálogos desde una URL de manifiesto (solo HTTPS)</string>
     <string name="settings_addons_disable">Desactivar</string>
     <string name="settings_addons_empty">No hay complementos instalados</string>

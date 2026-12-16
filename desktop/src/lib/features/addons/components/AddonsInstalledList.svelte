@@ -9,6 +9,10 @@
   import ChevronUp from 'lucide-svelte/icons/chevron-up';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import { panelClass } from '$lib/shared/ui/emberStyles';
+  import {
+    addonIsConfigurable,
+    openAddonConfigureUrl,
+  } from '$lib/shared/services/addons/addonConfigure';
   import AddonInstallForm from './AddonInstallForm.svelte';
 
   type Props = {
@@ -152,6 +156,18 @@
                   <ChevronDown size={16} strokeWidth={2} />
                 </Button>
               </div>
+              {#if addonIsConfigurable(addon.manifest)}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('addons.configureAria', { name: addon.manifest.name })}
+                  title={t('addons.configureAria', { name: addon.manifest.name })}
+                  disabled={isBusy}
+                  onclick={() => void openAddonConfigureUrl(addon.url, addon.manifest)}
+                >
+                  {t('addons.configure')}
+                </Button>
+              {/if}
               <Button
                 variant="secondary"
                 size="sm"

@@ -3,6 +3,8 @@
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import type { MessageKey } from '$lib/shared/i18n';
   import type { InstallOutcome } from '$lib/features/settings/useSettingsAddons.svelte';
+  import { AddonFetchErrorCode } from '@nexo/manifest-validator';
+  import { openConfigurePage } from '$lib/shared/services/addons/addonConfigure';
 
   type Props = {
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -19,6 +21,13 @@
 
   const hasInlineProblem = $derived(
     installOutcome.kind === 'error' || installOutcome.kind === 'offline',
+  );
+  const needsConfiguration = $derived(
+    installOutcome.kind === 'error' &&
+      installOutcome.code === AddonFetchErrorCode.CONFIGURATION_REQUIRED,
+  );
+  const configureUrl = $derived(
+    installOutcome.kind === 'error' ? installOutcome.configureUrl : undefined,
   );
 </script>
 
@@ -62,14 +71,35 @@
       role="alert"
       class="flex flex-col gap-2 rounded-(--radius-md) border border-(--color-error)/40 bg-(--color-error-soft) px-3 py-2 text-sm text-(--color-primary) sm:flex-row sm:items-center sm:justify-between"
     >
-      <p class="m-0">
-        {installOutcome.kind === 'offline'
-          ? t('addons.install.offline')
-          : t('addons.install.errorInline')}
-      </p>
-      <Button variant="secondary" size="sm" disabled={isBusy} onclick={onInstall}>
-        {t('addons.install.retry')}
-      </Button>
+      {#if needsConfiguration}
+        <p class="m-0">{t('addons.configureRequired')}</p>
+        <div class="flex shrink-0 items-center gap-2">
+          {#if configureUrl}
+            <Button
+              variant="accent"
+              size="sm"
+              disabled={isBusy}
+              onclick={() => {
+                if (configureUrl) void openConfigurePage(configureUrl);
+              }}
+            >
+              {t('addons.configure')}
+            </Button>
+          {/if}
+          <Button variant="secondary" size="sm" disabled={isBusy} onclick={onInstall}>
+            {t('addons.install.retry')}
+          </Button>
+        </div>
+      {:else}
+        <p class="m-0">
+          {installOutcome.kind === 'offline'
+            ? t('addons.install.offline')
+            : t('addons.install.errorInline')}
+        </p>
+        <Button variant="secondary" size="sm" disabled={isBusy} onclick={onInstall}>
+          {t('addons.install.retry')}
+        </Button>
+      {/if}
     </div>
   {/if}
 </div>

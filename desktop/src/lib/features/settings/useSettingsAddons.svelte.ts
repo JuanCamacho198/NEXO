@@ -1,10 +1,12 @@
 import { pushToast as defaultPushToast } from '$lib/shared/stores/ToastQueue.svelte';
 import type { MessageKey } from '$lib/shared/i18n';
 import {
+  AddonConfigurationRequiredError,
   AddonRegistry as DefaultAddonRegistry,
   type InstalledAddonRow,
 } from '$lib/shared/services/addons/AddonRegistry';
 import { AddonFetchError, AddonFetchErrorCode } from '@nexo/manifest-validator';
+import { resolveConfigureUrl } from '@nexo/addon-protocol';
 
 export type AddonsDeps = {
   registry?: {
@@ -26,7 +28,7 @@ export type AddonsDeps = {
 export type InstallOutcome =
   | { kind: 'idle' }
   | { kind: 'installing' }
-  | { kind: 'error'; code?: AddonFetchErrorCode }
+  | { kind: 'error'; code?: AddonFetchErrorCode; configureUrl?: string }
   | { kind: 'offline' };
 
 export function createSettingsAddons(deps: AddonsDeps = {}): {
@@ -87,9 +89,21 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
       notify('success', translate('settings.addons.installedToast'));
     } catch (e) {
       const code = e instanceof AddonFetchError ? e.code : undefined;
-      installOutcome =
-        code === AddonFetchErrorCode.NETWORK ? { kind: 'offline' } : { kind: 'error', code };
-      notify('error', e instanceof Error ? e.message : translate('settings.addons.installFailed'));
+      if (code === AddonFetchErrorCode.CONFIGURATION_REQUIRED) {
+        const configureUrl =
+          e instanceof AddonConfigurationRequiredError
+            ? e.configureUrl
+            : resolveConfigureUrl(target);
+        installOutcome = { kind: 'error', code, configureUrl };
+        notify('error', translate('addons.configureRequired'));
+      } else {
+        installOutcome =
+          code === AddonFetchErrorCode.NETWORK ? { kind: 'offline' } : { kind: 'error', code };
+        notify(
+          'error',
+          e instanceof Error ? e.message : translate('settings.addons.installFailed'),
+        );
+      }
     } finally {
       isBusy = false;
     }

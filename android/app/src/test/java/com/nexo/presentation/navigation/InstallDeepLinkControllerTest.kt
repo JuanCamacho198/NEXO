@@ -54,6 +54,7 @@ private fun previewManifest(
 private class RecordingRegistry : AddonRegistryLike {
     var fetchCount = 0
     var fetchError: AddonFetchException? = null
+    var installError: AddonFetchException? = null
     val confirmed = mutableListOf<Pair<String, AddonManifestPreview>>()
 
     override suspend fun fetchManifest(url: String): AddonManifestPreview {
@@ -66,6 +67,7 @@ private class RecordingRegistry : AddonRegistryLike {
         url: String,
         preview: AddonManifestPreview,
     ): AddonManifestV3 {
+        installError?.let { throw it }
         confirmed.add(url to preview)
         return preview.manifest
     }
@@ -161,6 +163,43 @@ class InstallDeepLinkControllerTest {
         assertTrue(state is InstallUiState.Error)
         assertEquals(AddonFetchErrorCode.NETWORK, (state as InstallUiState.Error).code)
         assertEquals(0, registry.confirmed.size)
+    }
+
+    @Test
+    fun `configuration required fetch failure surfaces configure url derived from attempted url`() {
+        val configuredUrl = "https://x.test/addons/x/config123/manifest.json"
+        val registry =
+            RecordingRegistry()
+                .apply {
+                    fetchError =
+                        AddonFetchException(AddonFetchErrorCode.CONFIGURATION_REQUIRED, "needs configure")
+                }
+        val controller = InstallDeepLinkController(registry, dispatcher)
+        controller.onInstallUri(Uri.parse("nextpage://install?url=" + Uri.encode(configuredUrl)))
+        val state = controller.state.value
+        assertTrue(state is InstallUiState.Error)
+        state as InstallUiState.Error
+        assertEquals(AddonFetchErrorCode.CONFIGURATION_REQUIRED, state.code)
+        assertEquals("https://x.test/addons/x/config123/configure", state.configureUrl)
+        assertEquals(0, registry.confirmed.size)
+    }
+
+    @Test
+    fun `configuration required install failure surfaces configure url derived from confirming url`() {
+        val registry =
+            RecordingRegistry()
+                .apply {
+                    installError =
+                        AddonFetchException(AddonFetchErrorCode.CONFIGURATION_REQUIRED, "needs configure")
+                }
+        val controller = InstallDeepLinkController(registry, dispatcher)
+        controller.onInstallUri(Uri.parse("nextpage://install?url=" + Uri.encode("https://x.test/manifest.json")))
+        controller.confirm()
+        val state = controller.state.value
+        assertTrue(state is InstallUiState.Error)
+        state as InstallUiState.Error
+        assertEquals(AddonFetchErrorCode.CONFIGURATION_REQUIRED, state.code)
+        assertEquals("https://x.test/configure", state.configureUrl)
     }
 
     @Test

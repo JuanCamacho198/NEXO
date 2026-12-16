@@ -112,7 +112,11 @@ without TLS are out of scope here.
   "idPrefixes": ["gutenberg:"],                 // optional
   "logo": "https://example.org/logo.png",       // optional, HTTPS
   "background": "https://example.org/bg.jpg",   // optional, HTTPS
-  "behaviorHints": { "adult": false },          // optional
+  "behaviorHints": {                            // optional
+    "adult": false,
+    "configurable": false,
+    "configurationRequired": false
+  },
   "nexo": {                                     // optional, NEXO-only
     "homepage": "https://example.org",
     "license": "CC0-1.0",
@@ -121,7 +125,8 @@ without TLS are out of scope here.
       "meta": "https://api.example.org/books/{id}",
       "stream": "https://api.example.org/books/{id}/files"
     },
-    "shape": "raw"
+    "shape": "raw",
+    "configure": "https://example.org/addons/example/configure"
   }
 }
 ```
@@ -147,11 +152,14 @@ omitted or empty, which is how a stream-only addon is declared.
 | `resources[].idPrefixes` | no | array, at most 16 entries, each at most 64 chars |
 | `idPrefixes` | no | array, at most 16 entries, each at most 64 chars |
 | `logo`, `background` | no | HTTPS URL, at most 2048 chars |
-| `behaviorHints.adult` | no | boolean; any other key under `behaviorHints` is ignored |
+| `behaviorHints.adult` | no | boolean; other unknown keys under `behaviorHints` are ignored |
+| `behaviorHints.configurable` | no | boolean, default `false`; a configurable installed addon exposes a **Configure** action (section 13) |
+| `behaviorHints.configurationRequired` | no | boolean, default `false`; rejects direct install with `ADDON_FETCH_CONFIGURATION_REQUIRED` until configured (section 13) |
 | `nexo.homepage` | no | HTTPS URL, at most 2048 chars |
 | `nexo.license` | no | non-empty string, at most 2048 chars |
 | `nexo.templates` | no | at most 16 entries; key at most 64 chars; value an HTTPS URL at most 2048 chars |
 | `nexo.shape` | no | one of `raw`, `gutendex`, `openlibrary`, `legacy-v2` |
+| `nexo.configure` | no | HTTPS URL, at most 2048 chars; overrides the default `${base}/configure` page (section 13) |
 | `nexo` | no | the serialized object must be at most 8192 chars |
 
 `resources` must be non-empty even when every request is served by a template. A
@@ -159,7 +167,10 @@ template makes a resource routable, but it does not replace the declaration.
 
 Shape limits are hard: exceeding one is `ADDON_FETCH_INVALID_MANIFEST`, never a
 truncation. Two limits have their own code: the size cap (`ADDON_FETCH_TOO_LARGE`) and a
-reserved type (`ADDON_FETCH_UNSUPPORTED_TYPE`). A disallowed destination is
+reserved type (`ADDON_FETCH_UNSUPPORTED_TYPE`). A directly fetched manifest with
+`behaviorHints.configurationRequired: true` is rejected by the install flow with
+`ADDON_FETCH_CONFIGURATION_REQUIRED` (section 13), not as an invalid manifest. A
+disallowed destination is
 `ADDON_FETCH_BLOCKED_ADDRESS` (see the network address policy in section 2). Response
 payloads are the exception: over-long strings are truncated and excess items are counted
 as skipped (section 7).
@@ -169,9 +180,10 @@ as skipped (section 7).
 Ignored means accepted without error and without effect:
 
 - unknown top-level fields;
-- keys under `behaviorHints` other than `adult` at manifest level;
-- keys under `nexo` other than `homepage`, `license`, `templates`, `shape`. The object
-  is bounded but not preserved verbatim: unknown keys are dropped;
+- keys under `behaviorHints` other than `adult`, `configurable` and
+  `configurationRequired` at manifest level;
+- keys under `nexo` other than `homepage`, `license`, `templates`, `shape`, `configure`.
+  The object is bounded but not preserved verbatim: unknown keys are dropped;
 - catalog entries whose `type` is not `book`. The addon installs and that catalog
   contributes nothing;
 - catalog `extra` entries whose `name` is not `search`, `skip`, `genre` or `lang`;
@@ -444,7 +456,80 @@ The Gutendex adapter prefixes `id` with `gutenberg:`, maps `title` to `name`, ma
 `openlibrary:{key}`, builds `poster` from the cover id, and takes the first entry of
 `publishers` as `publisher`. Neither adapter reads `formats` for downloads.
 
-## 13. Worked example: a templated addon
+## 13. Configurable addons
+
+An addon that needs per-user configuration (server URL, language, account token…)
+declares it in `behaviorHints`:
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `behaviorHints.configurable` | `false` | An installed addon exposes a **Configure** action in NEXO. |
+| `behaviorHints.configurationRequired` | `false` | The manifest is not directly installable until the user has configured the addon. |
+
+Both are booleans; a non-boolean value is `ADDON_FETCH_INVALID_MANIFEST`. When a
+manifest fetched directly for installation has `configurationRequired: true`, NEXO
+refuses to install it and reports `ADDON_FETCH_CONFIGURATION_REQUIRED`, offering the
+addon's configure page instead. The manifest served by a configured URL MUST NOT set
+`configurationRequired: true`; if it does, the configured install is rejected the same
+way.
+
+### Configure page URL
+
+The client opens the configure page in the system browser:
+
+1. `nexo.configure`, when the manifest provides it: an HTTPS URL of at most 2048 chars,
+   the same rule as `nexo.homepage`. Use it when the configure page lives at the root
+   or on another host.
+2. Otherwise `${base}/configure`, where `base` is the install URL with its trailing
+   `/manifest.json` and slashes removed (`resolveAddonBase`). A configured install URL
+   keeps its config path prefix, so
+   `https://books.example.org/addons/x/config123/manifest.json` has its configure page
+   at `https://books.example.org/addons/x/config123/configure` (or at `nexo.configure`).
+
+The client resolves this URL with `resolveConfigureUrl(installUrl, manifest.nexo?.configure)`:
+a non-empty valid HTTPS override wins; otherwise the default is used.
+
+### Returning the configured manifest
+
+The configure page belongs to the addon author and runs in the user's browser. When
+configuration is finished, the page returns the configured manifest URL through the
+existing install deep link:
+
+```text
+nexo://install?url=<configured manifest url>
+```
+
+A configured manifest URL is an ordinary v3 install URL with an extra config path
+segment before `manifest.json`, for example:
+
+```text
+https://books.example.org/addons/x/config123/manifest.json
+```
+
+From there the usual rules apply:
+
+- `addonId = sha256(full configured URL)[0..16]`, so different configurations of the
+  same addon are distinct installed instances;
+- the routed base keeps the config prefix: the example serves `/config123/catalog/...`,
+  `/config123/meta/...` and `/config123/stream/...`, because `resolveAddonBase` strips
+  only `/manifest.json` and trailing slashes;
+- the manifest snapshot is stored as served, including `behaviorHints` and `nexo`;
+- `nexo.configure` may point at a root configure page even when the addon's routes live
+  under the configured path prefix.
+
+A configured manifest should keep `behaviorHints.configurable: true` so the installed
+row keeps its Configure action, and must use `configurationRequired: false`.
+
+### Configuration and sync
+
+Configuration lives in the URL path; NEXO has no server-side secrets vault for addon
+config. The configured URL and its manifest snapshot ride the existing account addon
+sync (`user_addons`), so the same configured instance syncs across signed-in devices and
+is treated as account-synced data. Do not put long-lived secrets (passwords, permanent
+API keys) in configure URLs; prefer short-lived or revocable tokens and keep their
+lifecycle on the configure page.
+
+## 14. Worked example: a templated addon
 
 This addon serves a catalog and metadata from Gutendex, and stream options from a small
 path the author controls, because Gutendex has no file endpoint.
@@ -506,7 +591,7 @@ The catalog response from Gutendex is shaped, not passed through: `results[]` be
 `metas[]`, numeric ids become `gutenberg:{n}`, and the JPEG cover becomes `poster`.
 Anything the adapter cannot read is counted as skipped.
 
-## 14. Worked example: a routed addon
+## 15. Worked example: a routed addon
 
 The author hosts `https://books.example.org/addons/example/manifest.json`.
 
@@ -610,7 +695,7 @@ The first option sorts before the second: `public-domain` outranks `borrow`. If 
 author later declares `"nexo": { "templates": { "stream": "https://…/{id}" } }`, only
 the stream resource moves to the templated tier; catalog and meta keep their routes.
 
-## 15. Version 2 manifests
+## 16. Version 2 manifests
 
 A manifest without `types` and `resources` is read as a v2 manifest and adapted, so the
 v2 field names keep working while v2 addons convert:
@@ -633,7 +718,7 @@ shape error.
 `nexo.shape` becomes `legacy-v2`. New addons should publish the v3 form: templates and
 shapes are the contract, and the v2 adapter exists for continuity, not as a target.
 
-## 16. Testing your addon
+## 17. Testing your addon
 
 ```bash
 bun packages/addon-protocol/src/cli.ts -- https://books.example.org/addons/example/manifest.json
@@ -651,6 +736,7 @@ valid; any failure exits `1` and prints the stable code on stderr:
 | `ADDON_FETCH_INVALID_MANIFEST` | not UTF-8 JSON, or a field breaks the shape |
 | `ADDON_FETCH_UNSUPPORTED_TYPE` | a reserved type was declared |
 | `ADDON_FETCH_NETWORK` | transport failure, non-2xx status, or timeout |
+| `ADDON_FETCH_CONFIGURATION_REQUIRED` | the manifest declares `behaviorHints.configurationRequired`; configure it before installing (section 13) |
 | `ADDON_FETCH_BLOCKED_ADDRESS` | the destination is a disallowed address; no request was made (section 2) |
 
 A valid manifest prints the summary it parsed, so a mistake in `nexo` is visible
@@ -671,8 +757,9 @@ The CLI checks the manifest. It does not request your routes, so test `catalog`,
 and `stream` by hand, including one request with extras and one for an id whose prefix
 you declare.
 
-## 17. Not in this revision
+## 18. Not in this revision
 
-`subtitles`, `manifest.config` configuration pages, IPFS transports and instant listing
-are out of scope. Declaring a `subtitles` resource is accepted and ignored, which is why
-an addon that relies on it will appear to install correctly and do nothing.
+`subtitles`, `manifest.config` inline configuration pages (configuration uses the
+external configure-page flow in section 13), IPFS transports and instant listing are out
+of scope. Declaring a `subtitles` resource is accepted and ignored, which is why an addon
+that relies on it will appear to install correctly and do nothing.

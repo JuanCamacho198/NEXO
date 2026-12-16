@@ -12,7 +12,13 @@ export const ADDON_INSTALL_CONFIRM_VERSION_LABEL = 'Version';
 export const ADDON_INSTALL_CONFIRM_PUBLISHER_LABEL = 'ID';
 export const ADDON_INSTALL_CONFIRM_ALREADY_INSTALLED =
   'Already installed — installing again updates it';
+export const ADDON_INSTALL_CONFIRM_CONFIGURATION_REQUIRED =
+  'This addon requires configuration before it can be installed.';
+export const ADDON_INSTALL_CONFIRM_CONFIGURE_LABEL = 'Configure';
 
 export function addonInstallConfirmErrorText(code: string): string {
+  if (code === 'ADDON_FETCH_CONFIGURATION_REQUIRED') {
+    return ADDON_INSTALL_CONFIRM_CONFIGURATION_REQUIRED;
+  }
   return `Could not install addon (${code})`;
 }

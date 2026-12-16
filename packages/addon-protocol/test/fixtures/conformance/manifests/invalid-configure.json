@@ -1,0 +1,11 @@
+{
+  "id": "org.example.badconfigure",
+  "version": "3.0.0",
+  "name": "Bad Configure",
+  "types": ["book"],
+  "catalogs": [{ "type": "book", "id": "popular", "name": "Popular" }],
+  "resources": ["catalog", { "name": "meta", "types": ["book"] }],
+  "nexo": {
+    "configure": "http://settings.example.org/configurable-books"
+  }
+}

@@ -7,6 +7,7 @@ import {
   encodeExtra,
   encodeSegment,
   resolveAddonBase,
+  resolveConfigureUrl,
 } from '../src/resourceUrl';
 import { buildRequestUrl, fillTemplate } from '../src/templates';
 
@@ -41,6 +42,47 @@ describe('resolveAddonBase', () => {
     expect(resolveAddonBase('https://a.test/addons/one/manifest.json/')).toBe(
       'https://a.test/addons/one',
     );
+  });
+});
+
+describe('resolveConfigureUrl', () => {
+  it('defaults to {base}/configure and keeps a configured path prefix', () => {
+    expect(resolveConfigureUrl('https://a.test/manifest.json')).toBe(
+      'https://a.test/configure',
+    );
+    expect(resolveConfigureUrl('https://a.test/addons/x/config123/manifest.json')).toBe(
+      'https://a.test/addons/x/config123/configure',
+    );
+    expect(resolveConfigureUrl('https://a.test/addons/x/manifest.json/')).toBe(
+      'https://a.test/addons/x/configure',
+    );
+  });
+
+  it('uses a non-empty valid https override', () => {
+    expect(
+      resolveConfigureUrl(
+        'https://a.test/addons/x/config123/manifest.json',
+        'https://settings.example.org/x',
+      ),
+    ).toBe('https://settings.example.org/x');
+  });
+
+  it('falls back to the default when the override is empty or not https', () => {
+    for (const override of [null, undefined, '', 'http://settings.example.org/x', 'not a url']) {
+      expect(resolveConfigureUrl('https://a.test/addons/x/config123/manifest.json', override)).toBe(
+        'https://a.test/addons/x/config123/configure',
+      );
+    }
+  });
+});
+
+describe('configured addon base', () => {
+  it('keeps the config path segment in the routed base and routes', () => {
+    const configuredUrl = 'https://a.test/addons/x/config123/manifest.json';
+    expect(resolveAddonBase(configuredUrl)).toBe('https://a.test/addons/x/config123');
+    expect(
+      buildRoutedUrl(configuredUrl, { resource: 'catalog', type: 'book', id: 'popular' }),
+    ).toBe('https://a.test/addons/x/config123/catalog/book/popular.json');
   });
 });
 

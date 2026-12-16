@@ -7,7 +7,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createInstallDeepLink } from '$lib/features/settings/useInstallDeepLink.svelte';
 import { AddonFetchErrorCode, type AddonManifest } from '@nexo/manifest-validator';
-import type { AddonFetchResult } from '$lib/shared/services/addons/AddonRegistry';
+import type { AddonManifestV3 } from '@nexo/addon-protocol';
+import {
+  AddonConfigurationRequiredError,
+  type AddonFetchResult,
+} from '$lib/shared/services/addons/AddonRegistry';
 
 const MANIFEST: AddonManifest = {
   id: 'my-addon',
@@ -29,10 +33,33 @@ function okTransport(manifest: unknown = MANIFEST) {
 
 function fakeRegistry() {
   return {
-    installManifest: vi.fn(async (_url: string, _manifest: AddonManifest) => MANIFEST),
+    installManifest: vi.fn(
+      async (_url: string, _manifest: AddonManifestV3 | AddonManifest) => MANIFEST,
+    ),
     listInstalled: vi.fn(async () => [] as { id: string; url: string }[]),
   };
 }
+
+const CONFIGURED_MANIFEST: AddonManifestV3 = {
+  id: 'configured-books',
+  version: '3.0.0',
+  name: 'Configured Books',
+  types: ['book'],
+  catalogs: [{ type: 'book', id: 'popular', name: 'Popular' }],
+  resources: [{ name: 'catalog' }, { name: 'meta', types: ['book'] }],
+  behaviorHints: { configurable: true, configurationRequired: false },
+  nexo: { configure: 'https://settings.example.org/configured-books' },
+};
+
+const REQUIRED_MANIFEST: AddonManifestV3 = {
+  id: 'required-books',
+  version: '3.0.0',
+  name: 'Required Books',
+  types: ['book'],
+  catalogs: [{ type: 'book', id: 'popular', name: 'Popular' }],
+  resources: [{ name: 'catalog' }, { name: 'meta', types: ['book'] }],
+  behaviorHints: { configurable: true, configurationRequired: true },
+};
 
 function jsonError(manifest: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(manifest));
@@ -96,7 +123,10 @@ describe('createInstallDeepLink', () => {
     await store.handleInstallUrl(URL);
     await store.confirm();
     expect(registry.installManifest).toHaveBeenCalledTimes(1);
-    expect(registry.installManifest).toHaveBeenCalledWith(URL, MANIFEST);
+    expect(registry.installManifest).toHaveBeenCalledWith(
+      URL,
+      expect.objectContaining({ id: 'my-addon', name: 'My Addon', version: '1.0.0' }),
+    );
     expect(transport).toHaveBeenCalledTimes(1);
     expect(store.state).toBe('done');
     expect(store.dialogOpen).toBe(false);
@@ -110,6 +140,51 @@ describe('createInstallDeepLink', () => {
     expect(store.state).toBe('error');
     expect(store.errorCode).toBe(AddonFetchErrorCode.INVALID_MANIFEST);
     expect(store.dialogOpen).toBe(true);
+  });
+
+  it('install failure after confirm with configuration-required error exposes the configure URL', async () => {
+    registry.installManifest.mockRejectedValue(
+      new AddonConfigurationRequiredError('https://example.com/configure'),
+    );
+    const store = createInstallDeepLink({ registry, transport });
+    await store.handleInstallUrl(URL);
+    await store.confirm();
+    expect(store.state).toBe('error');
+    expect(store.errorCode).toBe(AddonFetchErrorCode.CONFIGURATION_REQUIRED);
+    expect(store.configureUrl).toBe('https://example.com/configure');
+    expect(store.dialogOpen).toBe(true);
+  });
+
+  it('accepts a configured v3 manifest URL with a config path segment', async () => {
+    const configuredUrl = 'https://example.com/addons/x/config123/manifest.json';
+    transport = okTransport(CONFIGURED_MANIFEST);
+    const store = createInstallDeepLink({ registry, transport });
+
+    await store.handleInstallUrl(configuredUrl);
+    expect(store.state).toBe('confirming');
+    const previewManifest = store.manifest;
+    expect(previewManifest).toMatchObject({
+      id: 'configured-books',
+      behaviorHints: { configurable: true, configurationRequired: false },
+      nexo: { configure: 'https://settings.example.org/configured-books' },
+    });
+
+    await store.confirm();
+    expect(registry.installManifest).toHaveBeenCalledWith(configuredUrl, previewManifest);
+  });
+
+  it('a configurationRequired manifest opens the error dialog with its configure URL', async () => {
+    const requiredUrl = 'https://example.com/addons/x/req123/manifest.json';
+    transport = okTransport(REQUIRED_MANIFEST);
+    const store = createInstallDeepLink({ registry, transport });
+
+    await store.handleInstallUrl(requiredUrl);
+
+    expect(store.state).toBe('error');
+    expect(store.errorCode).toBe(AddonFetchErrorCode.CONFIGURATION_REQUIRED);
+    expect(store.configureUrl).toBe('https://example.com/addons/x/req123/configure');
+    expect(store.dialogOpen).toBe(true);
+    expect(registry.installManifest).not.toHaveBeenCalled();
   });
 
   it('cancel → nothing installed, store resets to idle', async () => {

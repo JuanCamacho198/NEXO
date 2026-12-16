@@ -36,6 +36,16 @@ describe('parseInstallDeepLink', () => {
     });
   });
 
+  it('keeps a configured manifest URL path segment intact', () => {
+    const configured = 'https://addons.example.org/x/config123/manifest.json';
+    expect(parseInstallDeepLink(`nexo://install?url=${configured}`)).toEqual({
+      installUrl: configured,
+    });
+    expect(parseInstallDeepLink(`nexo://install?url=${encodeURIComponent(configured)}`)).toEqual({
+      installUrl: configured,
+    });
+  });
+
   it('rejects a wrong host', () => {
     expect(
       parseInstallDeepLink('nextpage://open?url=https://example.com/manifest.json'),

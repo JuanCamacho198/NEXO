@@ -18,6 +18,7 @@ import {
   type AddonRegistryStore,
   type AddonTransport,
 } from '$lib/shared/services/addons/AddonRegistry';
+import { addonIdFromUrl } from '$lib/shared/services/addons/addonId';
 import type { AddonManifestV3 } from '@nexo/addon-protocol';
 import { AddonFetchErrorCode } from '@nexo/manifest-validator';
 
@@ -228,6 +229,89 @@ describe('registry v3 read path', () => {
       });
       expect(store.rows).toHaveLength(0);
     }
+  });
+
+  it('rejects a configurationRequired manifest without persisting a row', async () => {
+    const store = fakeStore();
+    const required: AddonManifestV3 = {
+      ...ROUTED_V3,
+      behaviorHints: { configurable: true, configurationRequired: true },
+      nexo: { configure: 'https://settings.example.org/books' },
+    };
+    const registry = new AddonRegistry({
+      store,
+      transport: manifestTransport(bytesOf(required)),
+    });
+
+    await expect(registry.install(INSTALL_URL)).rejects.toMatchObject({
+      code: AddonFetchErrorCode.CONFIGURATION_REQUIRED,
+      configureUrl: 'https://settings.example.org/books',
+    });
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('derives the configure URL from the install base when required has no override', async () => {
+    const store = fakeStore();
+    const requiredUrl = 'https://addons.example/addons/x/config123/manifest.json';
+    const required: AddonManifestV3 = {
+      ...ROUTED_V3,
+      behaviorHints: { configurable: true, configurationRequired: true },
+    };
+    const registry = new AddonRegistry({
+      store,
+      transport: manifestTransport(bytesOf(required)),
+    });
+
+    await expect(registry.install(requiredUrl)).rejects.toMatchObject({
+      code: AddonFetchErrorCode.CONFIGURATION_REQUIRED,
+      configureUrl: 'https://addons.example/addons/x/config123/configure',
+    });
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('rejects configurationRequired through installManifest without persisting', async () => {
+    const store = fakeStore();
+    const registry = new AddonRegistry({ store });
+    const required: AddonManifestV3 = {
+      ...ROUTED_V3,
+      behaviorHints: { configurable: true, configurationRequired: true },
+    };
+
+    await expect(registry.installManifest(INSTALL_URL, required)).rejects.toMatchObject({
+      code: AddonFetchErrorCode.CONFIGURATION_REQUIRED,
+      configureUrl: 'https://addons.example/configure',
+    });
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('installs a configured manifest URL with a distinct id and the served snapshot', async () => {
+    const store = fakeStore();
+    const configuredUrl = 'https://addons.example/config123/manifest.json';
+    const baseUrl = 'https://addons.example/manifest.json';
+    const configured: AddonManifestV3 = {
+      ...ROUTED_V3,
+      behaviorHints: { configurable: true, configurationRequired: false },
+      nexo: { configure: 'https://addons.example/settings' },
+    };
+    const registry = new AddonRegistry({
+      store,
+      transport: manifestTransport(bytesOf(configured)),
+    });
+
+    const manifest = await registry.install(configuredUrl);
+
+    expect(manifest.behaviorHints).toEqual({
+      configurable: true,
+      configurationRequired: false,
+    });
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0].id).toBe(await addonIdFromUrl(configuredUrl));
+    expect(store.rows[0].id).not.toBe(await addonIdFromUrl(baseUrl));
+    expect(store.rows[0].url).toBe(configuredUrl);
+    expect(store.rows[0].manifestJson).toBe(JSON.stringify(configured));
+    const [descriptor] = await registry.listDescriptors();
+    expect(descriptor?.installUrl).toBe(configuredUrl);
+    expect(descriptor?.manifest.behaviorHints?.configurable).toBe(true);
   });
 
   it('exposes protocol descriptors so the router can address every addon', async () => {

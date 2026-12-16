@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { createSettingsAddons } from '$lib/features/settings/useSettingsAddons.svelte';
 import {
+  AddonConfigurationRequiredError,
   AddonFetchError,
   AddonFetchErrorCode,
   type InstalledAddonRow,
@@ -158,6 +159,26 @@ describe('useSettingsAddons', () => {
     expect(d.installOutcome).toEqual({ kind: 'error', code: 'ADDON_FETCH_INVALID_MANIFEST' });
     expect(pushToast).toHaveBeenCalledWith('error', expect.any(String));
     expect(d.url).toBe('https://example.com/manifest.json');
+    expect(d.isBusy).toBe(false);
+  });
+
+  it('maps CONFIGURATION_REQUIRED to an error outcome with the configure URL', async () => {
+    const registry = fakeRegistry();
+    registry.install.mockRejectedValue(
+      new AddonConfigurationRequiredError('https://example.com/addons/x/config123/configure'),
+    );
+    const pushToast = vi.fn();
+    const d = createSettingsAddons({ registry, pushToast, t: (key) => key });
+    d.url = 'https://example.com/addons/x/config123/manifest.json';
+    await d.handleInstall();
+    expect(d.installed).toHaveLength(0);
+    expect(d.installOutcome).toEqual({
+      kind: 'error',
+      code: 'ADDON_FETCH_CONFIGURATION_REQUIRED',
+      configureUrl: 'https://example.com/addons/x/config123/configure',
+    });
+    expect(pushToast).toHaveBeenCalledWith('error', 'addons.configureRequired');
+    expect(d.url).toBe('https://example.com/addons/x/config123/manifest.json');
     expect(d.isBusy).toBe(false);
   });
 

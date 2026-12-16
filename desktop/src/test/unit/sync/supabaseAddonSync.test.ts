@@ -118,6 +118,26 @@ describe('SupabaseAddonSync.pushAddon', () => {
     expect(queries[0].upsert).not.toHaveProperty('synced_at');
   });
 
+  it('pushes configured addon rows with the configured url and manifest snapshot', async () => {
+    const manifest = {
+      id: 'my-addon',
+      behaviorHints: { configurable: true, configurationRequired: false },
+      nexo: { configure: 'https://example.com/settings' },
+    };
+    await new SupabaseAddonSync('u1').pushAddon({
+      ...push,
+      addonId: '634505df4347f9d6',
+      url: 'https://example.com/config123/manifest.json',
+      manifestJson: JSON.stringify(manifest),
+    });
+
+    expect(queries[0].upsert).toMatchObject({
+      addon_id: '634505df4347f9d6',
+      url: 'https://example.com/config123/manifest.json',
+      manifest_json: manifest,
+    });
+  });
+
   it('drops a payload whose stored manifest text is not a JSON object and counts it', async () => {
     const result = await new SupabaseAddonSync('u1').pushAddon({
       ...push,
@@ -181,6 +201,31 @@ describe('SupabaseAddonSync.fetchChangesSince', () => {
     expect(addonQueries[0].order).toEqual(['synced_at', 'addon_id']);
     expect(addonQueries[1].or[0]).toContain('synced_at.gt."2026-12-16T10:00:00.000001Z"');
     expect(addonQueries[1].or[0]).toContain('addon_id.gt."a499"');
+  });
+
+  it('keeps configured urls and manifest snapshots when mapping pull rows', async () => {
+    const manifest = {
+      id: 'my-addon',
+      behaviorHints: { configurable: true, configurationRequired: false },
+      nexo: { configure: 'https://example.com/settings' },
+    };
+    pages.user_addons = [
+      [
+        {
+          ...remoteRow('634505df4347f9d6', '2026-12-16T10:00:01+00:00'),
+          url: 'https://example.com/config123/manifest.json',
+          manifest_json: manifest,
+        },
+      ],
+    ];
+
+    const changes = await new SupabaseAddonSync('u1').fetchChangesSince('2026-12-16T09:00:00Z');
+
+    expect(changes?.rows[0]).toMatchObject({
+      addonId: '634505df4347f9d6',
+      url: 'https://example.com/config123/manifest.json',
+      manifestJson: manifest,
+    });
   });
 
   it('returns null when the live-session gate fails', async () => {

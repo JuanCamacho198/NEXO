@@ -11,6 +11,9 @@
     <string name="a11y_device_other">Dispositivo</string>
     <string name="action_ok">Aceptar</string>
     <!-- U5: addon capabilities -->
+    <string name="addon_configure_action">Configurar</string>
+    <string name="addon_configure_required_body">Este complemento necesita configuración antes de instalarse. Abre su página de configuración y luego instala el enlace configurado.</string>
+    <string name="addon_configure_required_title">Configuración requerida</string>
     <string name="addon_capability_detail_body">Lo que este complemento declara que puede hacer con tus consultas del catálogo. Otorgá acceso solo si confiás en esta fuente.</string>
     <string name="addon_capability_detail_title">Capacidades de %1$s</string>
     <string name="addon_consent_state_granted">Acceso otorgado: este complemento puede resolver enlaces de lectura.</string>

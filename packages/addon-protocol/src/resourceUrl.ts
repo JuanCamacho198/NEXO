@@ -5,7 +5,11 @@
  * so this module cannot leak credentials or ambient state into a URL.
  */
 
-import { AddonFetchError, AddonFetchErrorCode } from '@nexo/manifest-validator';
+import {
+  AddonFetchError,
+  AddonFetchErrorCode,
+  assertHttpsInstallUrl,
+} from '@nexo/manifest-validator';
 
 export type AddonResourceName = 'catalog' | 'meta' | 'stream';
 
@@ -30,6 +34,23 @@ export function resolveAddonBase(installUrl: string): string {
     .replace(TRAILING_SLASHES, '')
     .replace(MANIFEST_SUFFIX, '')
     .replace(TRAILING_SLASHES, '');
+}
+
+/**
+ * Configure page URL for an addon. An explicit `nexo.configure` override wins
+ * when it is a valid HTTPS URL; otherwise the page lives at `{base}/configure`,
+ * keeping any configured path segment in the install URL's base.
+ */
+export function resolveConfigureUrl(installUrl: string, override?: string | null): string {
+  if (typeof override === 'string' && override.length > 0) {
+    try {
+      assertHttpsInstallUrl(override);
+      return override;
+    } catch {
+      // An invalid override falls back to the routed configure convention.
+    }
+  }
+  return `${resolveAddonBase(installUrl)}/configure`;
 }
 
 /**

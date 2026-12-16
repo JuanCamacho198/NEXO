@@ -127,6 +127,9 @@ class AddonConformanceTest {
             put("resourceIdPrefixes", resourceIdPrefixes)
             put("idPrefixes", manifest.idPrefixes?.let { stringArray(it) } ?: JsonNull)
             put("templates", templates ?: JsonNull)
+            put("configurable", flag(manifest.behaviorHints?.configurable ?: false))
+            put("configurationRequired", flag(manifest.behaviorHints?.configurationRequired ?: false))
+            put("configure", text(manifest.nexo?.configure))
         }
     }
 

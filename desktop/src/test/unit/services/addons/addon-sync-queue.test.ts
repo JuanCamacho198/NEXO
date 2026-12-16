@@ -58,6 +58,46 @@ describe('AddonSyncQueue', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
+  it('carries configured URLs and v3 manifest snapshots in the outbox payload', async () => {
+    const manifestJson = JSON.stringify({
+      id: 'my-addon',
+      behaviorHints: { configurable: true, configurationRequired: false },
+      nexo: { configure: 'https://example.com/settings' },
+    });
+    const configuredEvent: AddonSyncEvent = {
+      ...event,
+      addonId: '634505df4347f9d6',
+      url: 'https://example.com/config123/manifest.json',
+      manifestJson,
+    };
+    const addCoalesced = vi.fn(
+      async (_entityType: string, _entityId: string, _operation: 'UPSERT', _payload: string) =>
+        'outbox-id',
+    );
+    const add = vi.fn(
+      async (
+        _entityType: string,
+        _entityId: string | null,
+        _operation: 'UPSERT' | 'DELETE',
+        _payload: string,
+      ) => 'outbox-id',
+    );
+
+    await enqueueAddonEvent(configuredEvent, {
+      dao: { addCoalesced, add },
+      userId: () => 'user-1',
+    });
+
+    const payload = JSON.parse(String(addCoalesced.mock.calls[0][3]));
+    expect(payload).toMatchObject({
+      userId: 'user-1',
+      addonId: '634505df4347f9d6',
+      url: 'https://example.com/config123/manifest.json',
+      manifestJson,
+    });
+    expect(JSON.parse(payload.manifestJson).behaviorHints.configurable).toBe(true);
+  });
+
   it('serializes tombstones with deletedAt and skips when signed out', async () => {
     const payload = JSON.parse(
       addonOutboxPayload('user-1', { ...event, deletedAt: 1_700_000_005_000 }),

@@ -211,7 +211,17 @@ class AddonRegistry(
             throw AddonFetchException(AddonFetchErrorCode.NETWORK, "addon fetch status ${fetched.status}")
         }
         val manifest = AddonManifestParserV3.loadManifestV3(fetched.body, fetched.contentType)
+        assertNotConfigurationRequired(manifest)
         return AddonManifestPreview(manifest = manifest, rawJson = fetched.body.decodeToString())
+    }
+
+    private fun assertNotConfigurationRequired(manifest: AddonManifestV3) {
+        if (manifest.behaviorHints?.configurationRequired == true) {
+            throw AddonFetchException(
+                AddonFetchErrorCode.CONFIGURATION_REQUIRED,
+                "addon requires configuration before install: ${manifest.id}",
+            )
+        }
     }
 
     /**
@@ -223,6 +233,7 @@ class AddonRegistry(
         preview: AddonManifestPreview,
     ): AddonManifestV3 {
         val manifest = preview.manifest
+        assertNotConfigurationRequired(manifest)
         if (
             manifest.id in BUILTIN_SOURCE_NAMES ||
             manifest.id.contains(':') ||

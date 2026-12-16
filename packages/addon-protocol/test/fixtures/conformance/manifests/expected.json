@@ -11,7 +11,10 @@
       "resourceTypes": { "meta": ["book"], "stream": ["book"] },
       "resourceIdPrefixes": { "stream": ["gutenberg:", "isbn:"] },
       "idPrefixes": ["gutenberg:"],
-      "templates": null
+      "templates": null,
+      "configurable": false,
+      "configurationRequired": false,
+      "configure": null
     },
     "book-empty-catalogs.json": {
       "ok": true,
@@ -23,7 +26,10 @@
       "resourceTypes": { "meta": ["book"] },
       "resourceIdPrefixes": {},
       "idPrefixes": null,
-      "templates": null
+      "templates": null,
+      "configurable": false,
+      "configurationRequired": false,
+      "configure": null
     },
     "stremio-stream-only.json": {
       "ok": true,
@@ -35,7 +41,10 @@
       "resourceTypes": {},
       "resourceIdPrefixes": {},
       "idPrefixes": ["tt"],
-      "templates": null
+      "templates": null,
+      "configurable": false,
+      "configurationRequired": false,
+      "configure": null
     },
     "v2-legacy.json": {
       "ok": true,
@@ -47,7 +56,10 @@
       "resourceTypes": { "meta": ["book"] },
       "resourceIdPrefixes": {},
       "idPrefixes": null,
-      "templates": null
+      "templates": null,
+      "configurable": false,
+      "configurationRequired": false,
+      "configure": null
     },
     "v2-templated.json": {
       "ok": true,
@@ -63,7 +75,10 @@
         "catalog": "https://gutendex.com/books?q={search}&page={skip}",
         "meta": "https://gutendex.com/books/{id}",
         "stream": "https://gutendex.com/books/{id}/formats"
-      }
+      },
+      "configurable": false,
+      "configurationRequired": false,
+      "configure": null
     },
     "malformed-catalogs-are-ok.json": {
       "ok": true,
@@ -75,13 +90,35 @@
       "resourceTypes": { "meta": ["book"] },
       "resourceIdPrefixes": {},
       "idPrefixes": null,
-      "templates": null
+      "templates": null,
+      "configurable": false,
+      "configurationRequired": false,
+      "configure": null
+    },
+    "configurable.json": {
+      "ok": true,
+      "shape": null,
+      "types": ["book"],
+      "catalogIds": ["popular"],
+      "catalogExtras": { "popular": [] },
+      "resourceNames": ["catalog", "meta"],
+      "resourceTypes": { "meta": ["book"] },
+      "resourceIdPrefixes": {},
+      "idPrefixes": null,
+      "templates": null,
+      "configurable": true,
+      "configurationRequired": false,
+      "configure": "https://settings.example.org/configurable-books"
     },
     "reserved-type.json": {
       "ok": false,
       "error": "ADDON_FETCH_UNSUPPORTED_TYPE"
     },
     "catalogs-without-meta.json": {
+      "ok": false,
+      "error": "ADDON_FETCH_INVALID_MANIFEST"
+    },
+    "invalid-configure.json": {
       "ok": false,
       "error": "ADDON_FETCH_INVALID_MANIFEST"
     },

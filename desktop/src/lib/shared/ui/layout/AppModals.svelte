@@ -20,6 +20,7 @@
   import { createInstallDeepLink } from '$lib/features/settings/useInstallDeepLink.svelte';
   import { createCollectionDeepLink } from '$lib/features/addons/useCollectionDeepLink.svelte';
   import { setInstallDeepLinkHandler } from '$lib/features/addons/installDeepLink';
+  import { openConfigurePage } from '$lib/shared/services/addons/addonConfigure';
   import { setCollectionDeepLinkHandler } from '$lib/features/addons/collectionDeepLink';
   import {
     isDismissed,
@@ -223,8 +224,12 @@
   manifest={installDeepLink.manifest}
   busy={installDeepLink.state === 'installing'}
   error={installDeepLink.errorCode}
+  configureUrl={installDeepLink.configureUrl}
   alreadyInstalled={installDeepLink.alreadyInstalled}
   onconfirm={() => void installDeepLink.confirm()}
+  onconfigure={() => {
+    if (installDeepLink.configureUrl) void openConfigurePage(installDeepLink.configureUrl);
+  }}
   oncancel={() => installDeepLink.cancel()}
 />
 

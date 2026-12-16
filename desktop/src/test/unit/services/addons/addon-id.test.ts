@@ -8,6 +8,7 @@ const VECTORS: Array<[string, string]> = [
   ['https://example.com/manifest.json', '1eb50a3f96621a44'],
   ['HTTPS://EXAMPLE.COM/MANIFEST.JSON', 'a462b1f139b195fa'],
   ['https://example.com/manifest.json?v=2', 'f80b43dc80cace9a'],
+  ['https://example.com/config123/manifest.json', '634505df4347f9d6'],
 ];
 
 describe('addonIdFromUrl', () => {

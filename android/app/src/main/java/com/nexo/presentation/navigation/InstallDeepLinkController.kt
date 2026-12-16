@@ -6,6 +6,7 @@ import com.nexo.data.remote.addons.AddonFetchException
 import com.nexo.data.remote.addons.AddonManifestPreview
 import com.nexo.data.remote.addons.AddonRegistryLike
 import com.nexo.data.remote.addons.protocol.AddonManifestV3
+import com.nexo.data.remote.addons.protocol.AddonTemplates
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -32,6 +33,8 @@ sealed class InstallUiState {
 
     data class Error(
         val code: AddonFetchErrorCode,
+        /** Configure page to offer when [code] is `CONFIGURATION_REQUIRED`. */
+        val configureUrl: String? = null,
     ) : InstallUiState()
 }
 
@@ -92,12 +95,22 @@ class InstallDeepLinkController(
                     pendingConfirming = confirming
                     confirming
                 } catch (err: AddonFetchException) {
-                    InstallUiState.Error(err.code)
+                    InstallUiState.Error(err.code, configurationUrlFor(err.code, url))
                 } catch (err: Exception) {
                     InstallUiState.Error(AddonFetchErrorCode.NETWORK)
                 }
         }
     }
+
+    private fun configurationUrlFor(
+        code: AddonFetchErrorCode,
+        attemptedUrl: String,
+    ): String? =
+        if (code == AddonFetchErrorCode.CONFIGURATION_REQUIRED) {
+            AddonTemplates.resolveConfigureUrl(attemptedUrl)
+        } else {
+            null
+        }
 
     fun confirm() {
         val confirming = pendingConfirming
@@ -108,7 +121,8 @@ class InstallDeepLinkController(
                 try {
                     registry.installManifest(confirming.url, confirming.preview)
                 } catch (err: AddonFetchException) {
-                    _state.value = InstallUiState.Error(err.code)
+                    _state.value =
+                        InstallUiState.Error(err.code, configurationUrlFor(err.code, confirming.url))
                     return@launch
                 } catch (err: Exception) {
                     _state.value = InstallUiState.Error(AddonFetchErrorCode.NETWORK)

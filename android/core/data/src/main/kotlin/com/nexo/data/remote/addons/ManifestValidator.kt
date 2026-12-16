@@ -20,6 +20,9 @@ enum class AddonFetchErrorCode {
 
     /** Reserved protocol types (`audiobook`, `comic`) are declared but not implemented. */
     UNSUPPORTED_TYPE,
+
+    /** The fetched manifest declares `configurationRequired`; configure before installing. */
+    CONFIGURATION_REQUIRED,
     ;
 
     /** Stable additive wire code (ADDON_FETCH_*), shared with desktop TS/Rust. */
