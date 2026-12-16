@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://nexo-addons.jcamachomolina503.workers.dev/sitemap.xml

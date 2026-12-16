@@ -18,7 +18,7 @@ on:
   # on `main`, so running it on PRs to any base is safe.
   # No `paths-ignore` on this trigger, on purpose. Branch protection requires
   # the `Android checks` job on `main`; with a trigger-level path filter a
-  # desktop/web/packages-only PR never started this workflow, so the required
+  # desktop/packages-only PR never started this workflow, so the required
   # check never reported and the PR stayed permanently BLOCKED. The path
   # filtering now lives inside the job (`Detect Android-relevant changes`): the
   # job always runs and always reports, while the heavy Android steps below run

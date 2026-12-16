@@ -16,9 +16,9 @@ on:
   # block a merge; a failure here is a signal to re-run, not a gate. Do not add
   # it to the required list without removing this note and the reasoning above.
   #
-  # No `branches` filter (same rationale as android-ci.yml, desktop-ci.yml and
-  # web-ci): feature-branch-chain slices target intermediate branches, not
-  # `main`, and `branches: [main]` silently skipped every slice before.
+  # No `branches` filter (same rationale as android-ci.yml and desktop-ci.yml):
+  # feature-branch-chain slices target intermediate branches, not `main`, and
+  # `branches: [main]` silently skipped every slice before.
   pull_request:
     paths:
       - 'android/app/src/main/assets/pdfjs/**'
@@ -68,7 +68,7 @@ jobs:
             ${{ runner.os }}-viewer-bun-
 
       # `android/tools/viewer` is deliberately NOT a workspace of the root
-      # package.json (root workspaces are `desktop`, `web`, `packages/*`), so it
+      # package.json (root workspaces are `desktop`, `packages/*`), so it
       # carries its own bun.lock and installs on its own. Nothing here touches
       # Gradle: the assets ship as plain ES modules.
       - name: Install dependencies (frozen lockfile)
