@@ -40,10 +40,13 @@ data class AddonNexo(
     val license: String? = null,
     val templates: Map<String, String> = emptyMap(),
     val shape: AddonShape? = null,
+    val configure: String? = null,
 )
 
 data class AddonBehaviorHints(
     val adult: Boolean? = null,
+    val configurable: Boolean = false,
+    val configurationRequired: Boolean = false,
 )
 
 data class AddonManifestV3(

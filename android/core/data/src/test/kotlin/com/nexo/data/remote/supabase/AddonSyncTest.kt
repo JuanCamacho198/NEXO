@@ -316,4 +316,102 @@ class AddonSyncTest {
             assertNotNull(payload.getJSONObject("manifestJson"))
             assertEquals(isoTimestamp(2_000L), parseAddonPush(rows[0].payloadJson)!!.updatedAt)
         }
+
+    @Test
+    fun `configured addon round-trips push and pull preserving url manifest and consents`() =
+        runBlocking {
+            val configuredUrl = "https://example.com/addons/x/config123/manifest.json"
+            val configuredId = AddonId.fromUrl(configuredUrl)
+            val configuredManifest =
+                """{"id":"org.example.configurable","version":"3.0.0","name":"Configurable","types":["book"],""" +
+                    """"catalogs":[],"resources":["catalog"],"behaviorHints":{"configurable":true},""" +
+                    """"nexo":{"configure":"https://settings.example.org/configurable-books"}}"""
+            consent.setConsentSnapshot(
+                configuredId,
+                streamConsent = true,
+                libraryMetaConsent = true,
+                updatedAtMillis = 2_000L,
+            )
+            db.addonDao().upsert(
+                AddonEntity(
+                    id = configuredId,
+                    url = configuredUrl,
+                    manifestJson = configuredManifest,
+                    enabled = true,
+                    addedAt = 100L,
+                    position = 1,
+                    updatedAtEpochMillis = 100L,
+                ),
+            )
+            val outbox =
+                AddonOutbox(
+                    outboxDao = db.syncOutboxDao(),
+                    addonDao = db.addonDao(),
+                    consent = consent,
+                    currentUserId = { USER },
+                    clock = { 500L },
+                )
+
+            assertTrue(outbox.enqueueCurrent(configuredId))
+            val pending = db.syncOutboxDao().getPendingItems(USER).single()
+            val push = parseAddonPush(pending.payloadJson)!!
+            val pushedManifest = JSONObject(push.manifestJson)
+            assertEquals(configuredId, pending.entityId)
+            assertEquals(configuredId, push.addonId)
+            assertEquals(configuredUrl, push.url)
+            assertTrue(pushedManifest.getJSONObject("behaviorHints").getBoolean("configurable"))
+            assertEquals(
+                "https://settings.example.org/configurable-books",
+                pushedManifest.getJSONObject("nexo").getString("configure"),
+            )
+            assertTrue(AddonSync(db.addonDao(), consent, dataSource, outbox).push(pending, USER))
+            coVerify { dataSource.pushAddon(USER, push) }
+
+            val remoteRow =
+                RemoteAddonRow(
+                    addonId = push.addonId,
+                    url = push.url,
+                    manifestJson = Json.parseToJsonElement(push.manifestJson) as JsonObject,
+                    enabled = false,
+                    position = push.position,
+                    streamConsent = push.streamConsent,
+                    libraryMetaConsent = push.libraryMetaConsent,
+                    updatedAt = "2026-12-16T10:00:05Z",
+                    deletedAt = null,
+                    syncedAt = "2026-12-16T10:00:05Z",
+                )
+            db.addonDao().delete(configuredId)
+            consent.clearConsent(configuredId)
+            coEvery { dataSource.fetchChangesSince(USER, null) } returns AddonChanges(listOf(remoteRow))
+
+            AddonSync(db.addonDao(), consent, dataSource).pull(USER, null)
+
+            val restored = db.addonDao().getById(configuredId)!!
+            val restoredManifest = JSONObject(restored.manifestJson)
+            assertEquals(configuredUrl, restored.url)
+            assertFalse(restored.enabled)
+            assertTrue(restoredManifest.getJSONObject("behaviorHints").getBoolean("configurable"))
+            assertEquals(
+                "https://settings.example.org/configurable-books",
+                restoredManifest.getJSONObject("nexo").getString("configure"),
+            )
+            assertTrue(consent.hasConsent(configuredId))
+            assertTrue(consent.hasLibraryMetaConsent(configuredId))
+            assertNull(db.addonDao().getById(AddonId.fromUrl("https://example.com/addons/x/manifest.json")))
+
+            val older =
+                remoteRow.copy(
+                    enabled = true,
+                    streamConsent = false,
+                    libraryMetaConsent = false,
+                    updatedAt = "2020-01-01T00:00:00Z",
+                )
+            coEvery { dataSource.fetchChangesSince(USER, null) } returns AddonChanges(listOf(older))
+            AddonSync(db.addonDao(), consent, dataSource).pull(USER, null)
+
+            assertEquals(configuredUrl, db.addonDao().getById(configuredId)!!.url)
+            assertFalse(db.addonDao().getById(configuredId)!!.enabled)
+            assertTrue(consent.hasConsent(configuredId))
+            assertTrue(consent.hasLibraryMetaConsent(configuredId))
+        }
 }

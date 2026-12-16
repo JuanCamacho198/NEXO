@@ -29,6 +29,33 @@ private val VALID_MANIFEST_JSON =
     }
     """.trimIndent()
 
+private fun configurationRequiredJson(): String =
+    """
+    {
+      "id": "org.example.configure",
+      "version": "3.0.0",
+      "name": "Needs Configure",
+      "types": ["book"],
+      "catalogs": [{ "type": "book", "id": "main", "name": "Main catalog" }],
+      "resources": ["catalog", "meta"],
+      "behaviorHints": { "configurable": true, "configurationRequired": true }
+    }
+    """.trimIndent()
+
+private fun configuredManifestJson(): String =
+    """
+    {
+      "id": "org.example.configurable",
+      "version": "3.0.0",
+      "name": "Configured Books",
+      "types": ["book"],
+      "catalogs": [{ "type": "book", "id": "main", "name": "Main catalog" }],
+      "resources": ["catalog", "meta"],
+      "behaviorHints": { "configurable": true, "configurationRequired": false },
+      "nexo": { "configure": "https://settings.example.org/configurable-books" }
+    }
+    """.trimIndent()
+
 private fun manifestJson(
     id: String = "my-addon",
     name: String = "My Addon",
@@ -382,6 +409,75 @@ class AddonRegistryTest {
         val kinds = providers.flatMap { it.listSources() }.map { it.kind }
         assertEquals(listOf(CatalogSourceKind.BUILTIN, CatalogSourceKind.BUILTIN, CatalogSourceKind.CURATED), kinds)
     }
+
+    @Test
+    fun `fetchManifest rejects configurationRequired manifest without a dao write`() =
+        runTest {
+            val dao = FakeAddonDao()
+            val transport = ScriptedAddonTransport(resource(json = configurationRequiredJson()))
+            val reg = AddonRegistry(dao, transport)
+            try {
+                reg.fetchManifest("https://example.com/manifest.json")
+                fail("expected CONFIGURATION_REQUIRED")
+            } catch (err: AddonFetchException) {
+                assertEquals(AddonFetchErrorCode.CONFIGURATION_REQUIRED, err.code)
+            }
+            assertEquals(1, transport.calls)
+            assertEquals(0, dao.rows.size)
+        }
+
+    @Test
+    fun `install rejects configurationRequired manifest without persisting`() =
+        runTest {
+            val dao = FakeAddonDao()
+            val reg = registry(dao, resource(json = configurationRequiredJson()))
+            try {
+                reg.install("https://example.com/manifest.json")
+                fail("expected CONFIGURATION_REQUIRED")
+            } catch (err: AddonFetchException) {
+                assertEquals(AddonFetchErrorCode.CONFIGURATION_REQUIRED, err.code)
+            }
+            assertEquals(0, dao.rows.size)
+        }
+
+    @Test
+    fun `installManifest rejects configurationRequired preview before dao write`() =
+        runTest {
+            val dao = FakeAddonDao()
+            val reg = registry(dao, resource())
+            try {
+                reg.installManifest(
+                    "https://example.com/manifest.json",
+                    previewOf(configurationRequiredJson()),
+                )
+                fail("expected CONFIGURATION_REQUIRED")
+            } catch (err: AddonFetchException) {
+                assertEquals(AddonFetchErrorCode.CONFIGURATION_REQUIRED, err.code)
+            }
+            assertEquals(0, dao.rows.size)
+        }
+
+    @Test
+    fun `configured manifest url installs with full-url id and stores served bytes`() =
+        runTest {
+            val dao = FakeAddonDao()
+            val configuredUrl = "https://example.com/addons/x/config123/manifest.json"
+            val rootUrl = "https://example.com/addons/x/manifest.json"
+            val served = configuredManifestJson()
+            val reg = registry(dao, resource(json = served))
+            val installed = reg.install(configuredUrl)
+
+            assertTrue(installed.behaviorHints?.configurable == true)
+            assertEquals("https://settings.example.org/configurable-books", installed.nexo?.configure)
+            assertEquals(1, dao.rows.size)
+            assertEquals(AddonId.fromUrl(configuredUrl), dao.rows[0].id)
+            assertFalse(dao.rows[0].id == AddonId.fromUrl(rootUrl))
+            assertEquals(configuredUrl, dao.rows[0].url)
+            assertEquals(served, dao.rows[0].manifestJson)
+            val row = reg.listInstalled().single()
+            assertEquals(configuredUrl, row.url)
+            assertTrue(row.manifest.behaviorHints?.configurable == true)
+        }
 
     @Test
     fun `a stored v2 row is served by the single addon fan-out, not a second provider`() =

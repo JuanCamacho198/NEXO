@@ -317,6 +317,7 @@ internal fun rememberAddonSettingsViewModel(
     onLibraryMetaConsentChange: (String, Boolean) -> Unit,
     allowLocalNetwork: () -> Boolean = { false },
     onAllowLocalNetworkChange: (Boolean) -> Unit = {},
+    openUrl: (String) -> Unit = {},
 ): AddonSettingsViewModel =
     viewModel(
         factory =
@@ -329,6 +330,7 @@ internal fun rememberAddonSettingsViewModel(
                 onLibraryMetaConsentChange = onLibraryMetaConsentChange,
                 allowLocalNetwork = allowLocalNetwork,
                 onAllowLocalNetworkChange = onAllowLocalNetworkChange,
+                openUrl = openUrl,
             ),
     )
 

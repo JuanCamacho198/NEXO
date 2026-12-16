@@ -357,4 +357,148 @@ class AddonSettingsViewModelTest {
             assertEquals("http://example.com/m.json", vm.uiState.value.url)
             assertFalse(vm.uiState.value.isBusy)
         }
+
+    @Test
+    fun `refresh exposes configure urls only for configurable addons`() =
+        runTest {
+            val configuredManifest =
+                manifest.copy(
+                    behaviorHints =
+                        com.nexo.data.remote.addons.protocol
+                            .AddonBehaviorHints(configurable = true),
+                    nexo =
+                        com.nexo.data.remote.addons.protocol
+                            .AddonNexo(configure = "https://settings.example.org/custom"),
+                )
+            val defaultConfigureManifest =
+                manifest.copy(
+                    behaviorHints =
+                        com.nexo.data.remote.addons.protocol
+                            .AddonBehaviorHints(configurable = true),
+                )
+            val registry = FakeAddonRegistry(manifest, preview)
+            registry.rows.add(
+                InstalledAddonRow(
+                    "id-1",
+                    "https://example.com/addons/x/config123/manifest.json",
+                    configuredManifest,
+                    true,
+                    1,
+                ),
+            )
+            registry.rows.add(
+                InstalledAddonRow(
+                    "id-2",
+                    "https://example.com/addons/x/config456/manifest.json",
+                    defaultConfigureManifest,
+                    true,
+                    2,
+                ),
+            )
+            registry.rows.add(InstalledAddonRow("id-3", "https://example.com/manifest.json", manifest, true, 3))
+            val vm = AddonSettingsViewModel(registry)
+
+            vm.refresh()
+            advanceUntilIdle()
+
+            assertEquals(
+                mapOf(
+                    "id-1" to "https://settings.example.org/custom",
+                    "id-2" to "https://example.com/addons/x/config456/configure",
+                ),
+                vm.uiState.value.configureUrls,
+            )
+            assertNull(vm.uiState.value.configureUrls["id-3"])
+        }
+
+    @Test
+    fun `configure opens the configure url via the injected opener without mutating the registry`() =
+        runTest {
+            val configuredManifest =
+                manifest.copy(
+                    behaviorHints =
+                        com.nexo.data.remote.addons.protocol
+                            .AddonBehaviorHints(configurable = true),
+                )
+            val registry = FakeAddonRegistry(manifest, preview)
+            registry.rows.add(
+                InstalledAddonRow(
+                    "id-1",
+                    "https://example.com/addons/x/config123/manifest.json",
+                    configuredManifest,
+                    true,
+                    1,
+                ),
+            )
+            val opened = mutableListOf<String>()
+            val vm = AddonSettingsViewModel(registry, openUrl = { opened.add(it) })
+            vm.refresh()
+            advanceUntilIdle()
+
+            vm.configure("id-1")
+            vm.configure("missing")
+
+            assertEquals(listOf("https://example.com/addons/x/config123/configure"), opened)
+            assertTrue(registry.installedUrls.isEmpty())
+            assertTrue(registry.toggles.isEmpty())
+            assertTrue(registry.uninstalled.isEmpty())
+            assertTrue(registry.moves.isEmpty())
+            assertEquals(1, vm.uiState.value.installed.size)
+        }
+
+    @Test
+    fun `install configuration required exposes configure url and clears busy without onError`() =
+        runTest {
+            val registry = FakeAddonRegistry(manifest, preview)
+            registry.installError =
+                com.nexo.data.remote.addons.AddonFetchException(
+                    com.nexo.data.remote.addons.AddonFetchErrorCode.CONFIGURATION_REQUIRED,
+                    "needs configure",
+                )
+            var reported: String? = null
+            val opened = mutableListOf<String>()
+            val vm =
+                AddonSettingsViewModel(
+                    registry,
+                    onError = { reported = it },
+                    openUrl = { opened.add(it) },
+                )
+            val attempted = "https://example.com/addons/x/config123/manifest.json"
+            vm.onUrlChange(attempted)
+            vm.install()
+            advanceUntilIdle()
+
+            assertEquals("https://example.com/addons/x/config123/configure", vm.uiState.value.configurationRequiredUrl)
+            assertEquals(attempted, vm.uiState.value.url)
+            assertNull(reported)
+            assertFalse(vm.uiState.value.isBusy)
+
+            vm.openConfigurationRequired()
+            advanceUntilIdle()
+            assertEquals(listOf("https://example.com/addons/x/config123/configure"), opened)
+            assertNull(vm.uiState.value.configurationRequiredUrl)
+            assertTrue(registry.installedUrls.isEmpty())
+        }
+
+    @Test
+    fun `dismiss configuration required clears the dialog without opening a url`() =
+        runTest {
+            val registry = FakeAddonRegistry(manifest, preview)
+            registry.installError =
+                com.nexo.data.remote.addons.AddonFetchException(
+                    com.nexo.data.remote.addons.AddonFetchErrorCode.CONFIGURATION_REQUIRED,
+                    "needs configure",
+                )
+            val opened = mutableListOf<String>()
+            val vm = AddonSettingsViewModel(registry, openUrl = { opened.add(it) })
+            vm.onUrlChange("https://example.com/manifest.json")
+            vm.install()
+            advanceUntilIdle()
+
+            vm.dismissConfigurationRequired()
+
+            assertNull(vm.uiState.value.configurationRequiredUrl)
+            assertTrue(opened.isEmpty())
+            assertFalse(vm.uiState.value.isBusy)
+        }
 }

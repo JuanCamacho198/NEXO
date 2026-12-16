@@ -276,7 +276,7 @@ object AddonManifestParserV3 {
     }
 
     /**
-     * `nexo` is preserved verbatim but bounded, and carries only the four keys
+     * `nexo` is preserved verbatim but bounded, and carries only the five keys
      * NEXO interprets. Unknown keys inside it are dropped, never surfaced.
      */
     private fun parseNexo(value: Any?): AddonNexo? {
@@ -300,16 +300,42 @@ object AddonManifestParserV3 {
             } else {
                 null
             }
-        return AddonNexo(homepage = homepage, license = license, templates = templates, shape = shape)
+        val configure = if (value.has("configure")) parseHttpsUrl(value.opt("configure"), "nexo.configure") else null
+        return AddonNexo(
+            homepage = homepage,
+            license = license,
+            templates = templates,
+            shape = shape,
+            configure = configure,
+        )
+    }
+
+    private fun parseOptionalBooleanHint(
+        value: JSONObject,
+        key: String,
+    ): Boolean {
+        if (!value.has(key)) return false
+        val raw = value.opt(key)
+        if (raw !is Boolean) invalid("behaviorHints.$key must be a boolean")
+        return raw
     }
 
     private fun parseBehaviorHints(value: Any?): AddonBehaviorHints? {
         if (value == null) return null
         if (value !is JSONObject) invalid("behaviorHints must be an object")
-        if (!value.has("adult")) return AddonBehaviorHints()
-        val adult = value.opt("adult")
-        if (adult !is Boolean) invalid("behaviorHints.adult must be a boolean")
-        return AddonBehaviorHints(adult = adult)
+        val adult =
+            if (value.has("adult")) {
+                val raw = value.opt("adult")
+                if (raw !is Boolean) invalid("behaviorHints.adult must be a boolean")
+                raw
+            } else {
+                null
+            }
+        return AddonBehaviorHints(
+            adult = adult,
+            configurable = parseOptionalBooleanHint(value, "configurable"),
+            configurationRequired = parseOptionalBooleanHint(value, "configurationRequired"),
+        )
     }
 
     /**

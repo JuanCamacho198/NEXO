@@ -12,6 +12,9 @@
     <string name="a11y_selected">Selected</string>
     <string name="action_ok">OK</string>
     <string name="addon_capabilities_title">Capabilities</string>
+    <string name="addon_configure_action">Configure</string>
+    <string name="addon_configure_required_body">This addon needs configuration before it can be installed. Open its configuration page and then install the configured link.</string>
+    <string name="addon_configure_required_title">Configuration required</string>
     <string name="addon_consent_state_granted">Access granted: this addon may resolve reading links.</string>
     <string name="addon_consent_state_missing">Access not granted: this addon won\'t resolve reading links.</string>
     <string name="app_logo_initials">N</string>
@@ -76,6 +79,7 @@
     <string name="settings_addons_builtin_gutendex_role">Powers in-app downloads for public-domain titles</string>
     <string name="settings_addons_builtin_openlibrary_role">Combined search only — no dedicated rail</string>
     <string name="settings_addons_builtin_title">Built-in sources</string>
+    <string name="settings_addons_configure">Configure</string>
     <string name="settings_addons_description">Install catalogs from a manifest URL (HTTPS only)</string>
     <string name="settings_addons_disable">Disable</string>
     <string name="settings_addons_empty">No addons installed</string>

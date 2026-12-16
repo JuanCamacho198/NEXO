@@ -2,9 +2,12 @@ package com.nexo.presentation.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nexo.data.remote.addons.AddonFetchErrorCode
+import com.nexo.data.remote.addons.AddonFetchException
 import com.nexo.data.remote.addons.AddonMoveDirection
 import com.nexo.data.remote.addons.AddonRegistryLike
 import com.nexo.data.remote.addons.InstalledAddonRow
+import com.nexo.data.remote.addons.protocol.AddonTemplates
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +23,10 @@ data class AddonSettingsUiState(
     val libraryMetaIds: Set<String> = emptySet(),
     /** Opt-in allowing addons to reach LAN/loopback endpoints; defaults to off. */
     val allowLocalNetwork: Boolean = false,
+    /** Configure page URL per installed addon whose manifest is configurable. */
+    val configureUrls: Map<String, String> = emptyMap(),
+    /** Configure page URL for an install rejected with `CONFIGURATION_REQUIRED`. */
+    val configurationRequiredUrl: String? = null,
 )
 
 class AddonSettingsViewModel(
@@ -31,6 +38,7 @@ class AddonSettingsViewModel(
     private val onLibraryMetaConsentChange: (addonId: String, granted: Boolean) -> Unit = { _, _ -> },
     private val allowLocalNetwork: () -> Boolean = { false },
     private val onAllowLocalNetworkChange: (enabled: Boolean) -> Unit = {},
+    private val openUrl: (url: String) -> Unit = {},
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(AddonSettingsUiState())
     val uiState: StateFlow<AddonSettingsUiState> = _uiState.asStateFlow()
@@ -38,6 +46,11 @@ class AddonSettingsViewModel(
     fun onUrlChange(value: String) {
         _uiState.value = _uiState.value.copy(url = value)
     }
+
+    private fun configureUrlsFor(installed: List<InstalledAddonRow>): Map<String, String> =
+        installed
+            .filter { it.manifest.behaviorHints?.configurable == true }
+            .associate { it.id to AddonTemplates.resolveConfigureUrl(it.url, it.manifest.nexo?.configure) }
 
     fun refresh() {
         viewModelScope.launch {
@@ -48,6 +61,7 @@ class AddonSettingsViewModel(
                     consentedIds = installed.map { it.id }.filter(hasConsent).toSet(),
                     libraryMetaIds = installed.map { it.id }.filter(hasLibraryMetaConsent).toSet(),
                     allowLocalNetwork = allowLocalNetwork(),
+                    configureUrls = configureUrlsFor(installed),
                 )
         }
     }
@@ -74,16 +88,48 @@ class AddonSettingsViewModel(
         val target = _uiState.value.url.trim()
         if (target.isEmpty()) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isBusy = true)
+            _uiState.value = _uiState.value.copy(isBusy = true, configurationRequiredUrl = null)
             try {
                 registry.install(target)
-                _uiState.value = _uiState.value.copy(url = "", installed = registry.listInstalled())
+                val installed = registry.listInstalled()
+                _uiState.value =
+                    _uiState.value.copy(
+                        url = "",
+                        installed = installed,
+                        configureUrls = configureUrlsFor(installed),
+                    )
+            } catch (err: AddonFetchException) {
+                if (err.code == AddonFetchErrorCode.CONFIGURATION_REQUIRED) {
+                    _uiState.value =
+                        _uiState.value.copy(
+                            configurationRequiredUrl = AddonTemplates.resolveConfigureUrl(target),
+                        )
+                } else {
+                    onError(err.message ?: err.code.name)
+                }
             } catch (err: Throwable) {
                 onError(err.message ?: err.javaClass.simpleName)
             } finally {
                 _uiState.value = _uiState.value.copy(isBusy = false)
             }
         }
+    }
+
+    /** Opens the configure page of a configurable installed addon. */
+    fun configure(addonId: String) {
+        val url = _uiState.value.configureUrls[addonId] ?: return
+        openUrl(url)
+    }
+
+    /** Opens the configure page offered for a rejected `CONFIGURATION_REQUIRED` install. */
+    fun openConfigurationRequired() {
+        val url = _uiState.value.configurationRequiredUrl ?: return
+        openUrl(url)
+        _uiState.value = _uiState.value.copy(configurationRequiredUrl = null)
+    }
+
+    fun dismissConfigurationRequired() {
+        _uiState.value = _uiState.value.copy(configurationRequiredUrl = null)
     }
 
     fun toggle(
@@ -94,7 +140,9 @@ class AddonSettingsViewModel(
             _uiState.value = _uiState.value.copy(isBusy = true)
             try {
                 registry.setEnabled(id, enabled)
-                _uiState.value = _uiState.value.copy(installed = registry.listInstalled())
+                val installed = registry.listInstalled()
+                _uiState.value =
+                    _uiState.value.copy(installed = installed, configureUrls = configureUrlsFor(installed))
             } finally {
                 _uiState.value = _uiState.value.copy(isBusy = false)
             }
@@ -106,7 +154,9 @@ class AddonSettingsViewModel(
             _uiState.value = _uiState.value.copy(isBusy = true)
             try {
                 registry.uninstall(id)
-                _uiState.value = _uiState.value.copy(installed = registry.listInstalled())
+                val installed = registry.listInstalled()
+                _uiState.value =
+                    _uiState.value.copy(installed = installed, configureUrls = configureUrlsFor(installed))
             } finally {
                 _uiState.value = _uiState.value.copy(isBusy = false)
             }
@@ -132,7 +182,9 @@ class AddonSettingsViewModel(
             _uiState.value = _uiState.value.copy(isBusy = true)
             try {
                 registry.move(id, direction)
-                _uiState.value = _uiState.value.copy(installed = registry.listInstalled())
+                val installed = registry.listInstalled()
+                _uiState.value =
+                    _uiState.value.copy(installed = installed, configureUrls = configureUrlsFor(installed))
             } finally {
                 _uiState.value = _uiState.value.copy(isBusy = false)
             }
@@ -156,6 +208,7 @@ class AddonSettingsViewModel(
                     _uiState.value.copy(
                         installed = installed,
                         consentedIds = installed.map { it.id }.filter(hasConsent).toSet(),
+                        configureUrls = configureUrlsFor(installed),
                     )
             } finally {
                 _uiState.value = _uiState.value.copy(isBusy = false)
@@ -182,6 +235,7 @@ class AddonSettingsViewModel(
                         installed = installed,
                         consentedIds = installed.map { it.id }.filter(hasConsent).toSet(),
                         libraryMetaIds = installed.map { it.id }.filter(hasLibraryMetaConsent).toSet(),
+                        configureUrls = configureUrlsFor(installed),
                     )
             } finally {
                 _uiState.value = _uiState.value.copy(isBusy = false)

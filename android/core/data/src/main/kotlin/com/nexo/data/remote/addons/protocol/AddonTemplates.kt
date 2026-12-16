@@ -2,6 +2,7 @@ package com.nexo.data.remote.addons.protocol
 
 import com.nexo.data.remote.addons.AddonFetchErrorCode
 import com.nexo.data.remote.addons.AddonFetchException
+import com.nexo.data.remote.addons.ManifestValidator
 import java.net.URLDecoder
 
 /**
@@ -44,6 +45,27 @@ object AddonTemplates {
             .replace(TRAILING_SLASHES, "")
             .replace(MANIFEST_SUFFIX, "")
             .replace(TRAILING_SLASHES, "")
+
+    /**
+     * Configure page URL for an addon. An explicit `nexo.configure` override
+     * wins when it is a valid HTTPS URL; otherwise the page lives at
+     * `{base}/configure`, keeping any configured path segment in the install
+     * URL's base.
+     */
+    fun resolveConfigureUrl(
+        installUrl: String,
+        configureOverride: String? = null,
+    ): String {
+        if (!configureOverride.isNullOrEmpty()) {
+            try {
+                ManifestValidator.assertHttpsInstallUrl(configureOverride)
+                return configureOverride
+            } catch (_: AddonFetchException) {
+                // An invalid override falls back to the routed configure convention.
+            }
+        }
+        return "${resolveAddonBase(installUrl)}/configure"
+    }
 
     /**
      * `encodeURIComponent` with `%3A` restored to `:`, so `isbn:978…` stays

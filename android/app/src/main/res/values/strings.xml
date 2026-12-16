@@ -11,6 +11,9 @@
     <string name="a11y_device_other">Device</string>
     <string name="action_ok">OK</string>
     <!-- U5: addon capabilities -->
+    <string name="addon_configure_action">Configure</string>
+    <string name="addon_configure_required_body">This addon needs configuration before it can be installed. Open its configuration page and then install the configured link.</string>
+    <string name="addon_configure_required_title">Configuration required</string>
     <string name="addon_capability_detail_body">What this addon declares it can do with your catalog queries. Grant access only if you trust this source.</string>
     <string name="addon_capability_detail_title">%1$s capabilities</string>
     <string name="addon_consent_state_granted">Access granted: this addon may resolve reading links.</string>

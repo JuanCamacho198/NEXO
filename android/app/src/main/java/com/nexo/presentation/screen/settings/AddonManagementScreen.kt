@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +88,7 @@ fun AddonManagementRoute(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val uriHandler = LocalUriHandler.current
 
     val viewModel: AddonSettingsViewModel =
         rememberAddonSettingsViewModel(
@@ -98,6 +100,7 @@ fun AddonManagementRoute(
             onLibraryMetaConsentChange = onLibraryMetaConsentChange,
             allowLocalNetwork = allowLocalNetwork,
             onAllowLocalNetworkChange = onAllowLocalNetworkChange,
+            openUrl = { url -> runCatching { uriHandler.openUri(url) } },
         )
 
     LaunchedEffect(viewModel) { viewModel.refresh() }
@@ -124,6 +127,9 @@ fun AddonManagementRoute(
         onNavigateToLegal = onNavigateToLegal,
         onOpenCapabilities = onOpenCapabilities,
         onBack = onBack,
+        onConfigureAddon = viewModel::configure,
+        onOpenConfigurationRequired = viewModel::openConfigurationRequired,
+        onDismissConfigurationRequired = viewModel::dismissConfigurationRequired,
     )
 }
 
@@ -137,6 +143,7 @@ class AddonSettingsViewModelFactory(
     private val onLibraryMetaConsentChange: (String, Boolean) -> Unit = { _, _ -> },
     private val allowLocalNetwork: () -> Boolean = { false },
     private val onAllowLocalNetworkChange: (Boolean) -> Unit = {},
+    private val openUrl: (String) -> Unit = {},
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -150,6 +157,7 @@ class AddonSettingsViewModelFactory(
                 onLibraryMetaConsentChange,
                 allowLocalNetwork,
                 onAllowLocalNetworkChange,
+                openUrl,
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
@@ -179,6 +187,9 @@ fun AddonManagementScreen(
     onOpenCapabilities: (String) -> Unit = {},
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onAllowLocalNetworkChange: (Boolean) -> Unit = {},
+    onConfigureAddon: (String) -> Unit = {},
+    onOpenConfigurationRequired: () -> Unit = {},
+    onDismissConfigurationRequired: () -> Unit = {},
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         NexoSettingsSubPage(
@@ -246,6 +257,7 @@ fun AddonManagementScreen(
                                 canMoveDown = index < uiState.installed.lastIndex,
                                 hasConsent = row.id in uiState.consentedIds,
                                 hasLibraryMetaConsent = row.id in uiState.libraryMetaIds,
+                                configureUrl = uiState.configureUrls[row.id],
                                 onToggle = onToggle,
                                 onUninstall = onUninstall,
                                 onMoveUp = onMoveUp,
@@ -253,6 +265,7 @@ fun AddonManagementScreen(
                                 onConsentChange = onConsentChange,
                                 onLibraryMetaConsentChange = onLibraryMetaConsentChange,
                                 onOpenCapabilities = onOpenCapabilities,
+                                onConfigure = onConfigureAddon,
                             )
                         }
                     }
@@ -277,6 +290,17 @@ fun AddonManagementScreen(
             NexoSnackbar(
                 snackbarData = data,
                 dismissContentDescription = stringResource(com.nexo.R.string.action_dismiss_snackbar),
+            )
+        }
+        if (uiState.configurationRequiredUrl != null) {
+            NexoDialog(
+                title = stringResource(R.string.addon_configure_required_title),
+                body = stringResource(R.string.addon_configure_required_body),
+                confirmText = stringResource(R.string.addon_configure_action),
+                dismissText = stringResource(R.string.action_cancel),
+                onConfirm = onOpenConfigurationRequired,
+                onDismiss = onDismissConfigurationRequired,
+                variant = NexoDialogVariant.INFO,
             )
         }
     }
@@ -362,6 +386,7 @@ private fun AddonRow(
     canMoveDown: Boolean,
     hasConsent: Boolean,
     hasLibraryMetaConsent: Boolean,
+    configureUrl: String?,
     onToggle: (String, Boolean) -> Unit,
     onUninstall: (String) -> Unit,
     onMoveUp: (String) -> Unit,
@@ -369,6 +394,7 @@ private fun AddonRow(
     onConsentChange: (String, Boolean) -> Unit,
     onLibraryMetaConsentChange: (String, Boolean) -> Unit,
     onOpenCapabilities: (String) -> Unit,
+    onConfigure: (String) -> Unit,
 ) {
     var showUninstallDialog by remember { mutableStateOf(false) }
     val toggleDescription =
@@ -469,6 +495,16 @@ private fun AddonRow(
             }
 
             Spacer(Modifier.height(8.dp))
+
+            if (configureUrl != null) {
+                TextButton(
+                    onClick = { onConfigure(row.id) },
+                    enabled = !isBusy,
+                ) {
+                    Text(text = stringResource(R.string.settings_addons_configure))
+                }
+                Spacer(Modifier.height(8.dp))
+            }
 
             AddonCapabilityBadges(
                 capabilities = row.manifest.resources.map { it.name },

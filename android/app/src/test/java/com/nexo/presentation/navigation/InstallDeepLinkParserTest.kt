@@ -29,6 +29,15 @@ class InstallDeepLinkParserTest {
     }
 
     @Test
+    fun `configured manifest url is accepted unchanged`() {
+        val configured = "https://x.test/addons/x/config123/manifest.json"
+        val uri = Uri.parse("nextpage://install?url=" + Uri.encode(configured))
+        assertEquals(configured, InstallDeepLinkParser.parse(uri))
+        val canonical = Uri.parse("nexo://install?url=" + Uri.encode(configured))
+        assertEquals(configured, InstallDeepLinkParser.parse(canonical))
+    }
+
+    @Test
     fun `non-install hosts are not install uris`() {
         for (raw in listOf(
             "nextpage://auth/callback?access_token=t",

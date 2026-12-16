@@ -5,7 +5,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nexo.R
 import com.nexo.data.remote.addons.AddonFetchErrorCode
 import com.nexo.ui.components.atoms.NexoDialog
 
@@ -22,6 +25,7 @@ internal object AddonInstallDialogText {
     const val ERROR_TITLE = "Couldn't install addon"
     const val OK = "OK"
 
+    @Composable
     fun errorBody(code: AddonFetchErrorCode): String =
         when (code) {
             AddonFetchErrorCode.HTTPS_REQUIRED -> "Install links must use https."
@@ -31,6 +35,7 @@ internal object AddonInstallDialogText {
             AddonFetchErrorCode.INVALID_MANIFEST -> "This addon manifest is invalid."
             AddonFetchErrorCode.BLOCKED_ADDRESS -> "The addon server address is not allowed."
             AddonFetchErrorCode.UNSUPPORTED_TYPE -> "This addon type is not supported yet."
+            AddonFetchErrorCode.CONFIGURATION_REQUIRED -> stringResource(R.string.addon_configure_required_body)
         }
 }
 
@@ -44,6 +49,7 @@ internal object AddonInstallDialogText {
 @Composable
 fun AddonInstallDialogHost(controller: InstallDeepLinkController) {
     val state by controller.state.collectAsStateWithLifecycle()
+    val uriHandler = LocalUriHandler.current
     when (val current = state) {
         InstallUiState.Idle -> Unit
         InstallUiState.Fetching -> {
@@ -68,15 +74,42 @@ fun AddonInstallDialogHost(controller: InstallDeepLinkController) {
                 onDismiss = controller::cancel,
                 variant = com.nexo.ui.components.atoms.NexoDialogVariant.INFO,
             )
-        is InstallUiState.Error ->
+        is InstallUiState.Error -> {
+            val configurationRequired = current.code == AddonFetchErrorCode.CONFIGURATION_REQUIRED
             NexoDialog(
-                title = AddonInstallDialogText.ERROR_TITLE,
+                title =
+                    if (configurationRequired) {
+                        stringResource(R.string.addon_configure_required_title)
+                    } else {
+                        AddonInstallDialogText.ERROR_TITLE
+                    },
                 body = AddonInstallDialogText.errorBody(current.code),
-                confirmText = AddonInstallDialogText.OK,
-                dismissText = AddonInstallDialogText.CANCEL,
-                onConfirm = controller::dismissError,
+                confirmText =
+                    if (configurationRequired) {
+                        stringResource(R.string.addon_configure_action)
+                    } else {
+                        AddonInstallDialogText.OK
+                    },
+                dismissText =
+                    if (configurationRequired) {
+                        stringResource(R.string.action_cancel)
+                    } else {
+                        AddonInstallDialogText.CANCEL
+                    },
+                onConfirm = {
+                    if (configurationRequired) {
+                        current.configureUrl?.let { url -> runCatching { uriHandler.openUri(url) } }
+                    }
+                    controller.dismissError()
+                },
                 onDismiss = controller::dismissError,
-                variant = com.nexo.ui.components.atoms.NexoDialogVariant.DESTRUCTIVE,
+                variant =
+                    if (configurationRequired) {
+                        com.nexo.ui.components.atoms.NexoDialogVariant.INFO
+                    } else {
+                        com.nexo.ui.components.atoms.NexoDialogVariant.DESTRUCTIVE
+                    },
             )
+        }
     }
 }
