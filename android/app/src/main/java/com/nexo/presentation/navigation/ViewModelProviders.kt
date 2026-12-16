@@ -337,7 +337,15 @@ internal fun rememberDictionaryViewModel(
     val appContext = LocalContext.current.applicationContext
     val stringResolver = remember(appContext) { AndroidStringResolver(appContext) }
     return remember(dictionaryRepository, stringResolver) {
-        dictionaryRepository?.let { DictionaryViewModel(it, activeUser, stringResolver) }
+        dictionaryRepository?.let {
+            DictionaryViewModel(
+                it,
+                activeUser,
+                stringResolver,
+                nowMillis = System::currentTimeMillis,
+                zone = { java.time.ZoneId.systemDefault() },
+            )
+        }
     }
 }
 

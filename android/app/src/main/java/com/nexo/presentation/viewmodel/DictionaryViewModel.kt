@@ -80,8 +80,8 @@ class DictionaryViewModel(
     private val dictionaryRepository: DictionaryRepository,
     private val activeUser: ActiveUserProvider,
     private val stringResolver: StringResolver,
-    private val nowMillis: () -> Long = System::currentTimeMillis,
-    private val zone: () -> ZoneId = ZoneId::systemDefault,
+    private val nowMillis: () -> Long,
+    private val zone: () -> ZoneId,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(DictionaryUiState())
     val uiState: StateFlow<DictionaryUiState> = _uiState.asStateFlow()
