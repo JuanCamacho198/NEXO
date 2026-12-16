@@ -44,6 +44,15 @@ private fun manifestJson(
         ).put("resources", JSONArray().put("catalog"))
         .toString()
 
+/** A fetched-but-uninstalled manifest, as the confirm step hands it back. */
+private fun previewOf(json: String) =
+    AddonManifestPreview(
+        manifest =
+            com.nexo.data.remote.addons.protocol.AddonManifestParserV3
+                .loadManifestV3(json.toByteArray(Charsets.UTF_8), "application/json"),
+        rawJson = json,
+    )
+
 private fun resource(
     json: String? = null,
     name: String = "My Addon",
@@ -235,12 +244,7 @@ class AddonRegistryTest {
             val url = "https://example.com/manifest.json"
             val transport = ScriptedAddonTransport(resource())
             val reg = AddonRegistry(dao, transport)
-            val manifest =
-                ManifestValidator.validate(
-                    manifestJson().toByteArray(Charsets.UTF_8),
-                    "application/json",
-                )
-            reg.installManifest(url, manifest)
+            reg.installManifest(url, previewOf(manifestJson()))
             assertEquals(0, transport.calls)
             assertEquals(1, dao.rows.size)
             assertEquals(AddonId.fromUrl(url), dao.rows[0].id)
@@ -257,12 +261,7 @@ class AddonRegistryTest {
             val id = dao.rows[0].id
             val addedAt = dao.rows[0].addedAt
             reg.setEnabled(id, false)
-            val updated =
-                ManifestValidator.validate(
-                    manifestJson(version = "2.0.0").toByteArray(Charsets.UTF_8),
-                    "application/json",
-                )
-            reg.installManifest(url, updated)
+            reg.installManifest(url, previewOf(manifestJson(version = "2.0.0")))
             assertEquals(1, dao.rows.size)
             assertFalse(dao.rows[0].enabled)
             assertEquals(addedAt, dao.rows[0].addedAt)
@@ -274,13 +273,8 @@ class AddonRegistryTest {
         runTest {
             val dao = FakeAddonDao()
             val reg = registry(dao, resource())
-            val colliding =
-                ManifestValidator.validate(
-                    manifestJson(id = "gutendex").toByteArray(Charsets.UTF_8),
-                    "application/json",
-                )
             try {
-                reg.installManifest("https://example.com/manifest.json", colliding)
+                reg.installManifest("https://example.com/manifest.json", previewOf(manifestJson(id = "gutendex")))
                 fail("expected INVALID_MANIFEST")
             } catch (err: AddonFetchException) {
                 assertEquals(AddonFetchErrorCode.INVALID_MANIFEST, err.code)
@@ -304,8 +298,8 @@ class AddonRegistryTest {
         runTest {
             val dao = FakeAddonDao()
             val reg = registry(dao, resource(name = "Preview Addon"))
-            val manifest = reg.fetchManifest("https://example.com/manifest.json")
-            assertEquals("Preview Addon", manifest.name)
+            val preview = reg.fetchManifest("https://example.com/manifest.json")
+            assertEquals("Preview Addon", preview.manifest.name)
             assertEquals(0, dao.rows.size)
         }
 
@@ -364,6 +358,8 @@ class AddonRegistryTest {
                     builtIns = listOf(FakeCatalogProvider("g", CatalogSourceKind.BUILTIN), FakeCatalogProvider("ol", CatalogSourceKind.BUILTIN)),
                     curated = FakeCatalogProvider("curated", CatalogSourceKind.CURATED),
                     installedAddons = rows,
+                    // An addon is only registered when something can reach it: fail-closed.
+                    addonTransport = FakeAddonHttpTransport(),
                 )
             val sources = providers.flatMap { it.listSources() }
             assertEquals(1, sources.count { it.kind == CatalogSourceKind.ADDON })
@@ -388,25 +384,57 @@ class AddonRegistryTest {
     }
 
     @Test
-    fun `addon catalog provider is browse-only and exposes one addon source`() =
+    fun `a stored v2 row is served by the single addon fan-out, not a second provider`() =
         runTest {
-            val addonId = AddonId.fromUrl("https://example.com/manifest.json")
-            val manifest = ManifestValidator.validate(VALID_MANIFEST_JSON.toByteArray(), "application/json")
-            val provider = AddonCatalogProvider(manifest, addonId, FakeAddonHttpTransport())
-            val sources = provider.listSources()
-            assertEquals(1, sources.size)
-            assertEquals(addonSource(addonId), sources[0].sourceId)
-            assertEquals(CatalogSourceKind.ADDON, sources[0].kind)
-            assertEquals("My Addon", sources[0].name)
-            val page = provider.search("anything", 1)
-            assertEquals(0, page.results.size)
-            assertEquals(null, page.nexoPage)
-            assertEquals(0, page.totalCount)
-            try {
-                provider.getDetails("addon:$addonId:some-book")
-                fail("expected NOT_FOUND")
-            } catch (err: CatalogException) {
-                assertEquals(CatalogErrorCode.NOT_FOUND, err.code)
-            }
+            val v2Json =
+                """
+                {
+                  "id": "space-books",
+                  "name": "Space Books",
+                  "version": "2.0.0",
+                  "catalogs": [{ "type": "book-catalog", "id": "main", "name": "Main catalog" }],
+                  "resources": ["search", "book-details"],
+                  "searchUrl": "https://space.example/search?q={query}",
+                  "detailsUrl": "https://space.example/book/{bookId}"
+                }
+                """.trimIndent()
+            val dao = FakeAddonDao()
+            dao.upsert(
+                AddonEntity(
+                    id = "a1b2c3d4e5f60718",
+                    url = "https://space.example/manifest.json",
+                    manifestJson = v2Json,
+                    enabled = true,
+                    addedAt = 1L,
+                ),
+            )
+            val rows = AddonRegistry(dao, FakeAddonHttpTransport()).listInstalled()
+            assertEquals(
+                com.nexo.data.remote.addons.protocol.AddonShape.LEGACY_V2,
+                rows
+                    .single()
+                    .manifest.nexo
+                    ?.shape,
+            )
+
+            val providers =
+                catalogProvidersWithAddons(
+                    builtIns = listOf(FakeCatalogProvider("g", CatalogSourceKind.BUILTIN)),
+                    curated = FakeCatalogProvider("curated", CatalogSourceKind.CURATED),
+                    installedAddons = rows,
+                    addonTransport = FakeAddonHttpTransport(),
+                )
+
+            // One addon, one provider: the adapter's shape is a payload reading, not a class.
+            assertEquals(3, providers.size)
+            assertEquals(1, providers.count { it is AddonCatalogProvider })
+            assertEquals(
+                addonSource("a1b2c3d4e5f60718"),
+                providers
+                    .last()
+                    .listSources()
+                    .single()
+                    .sourceId,
+            )
         }
 }

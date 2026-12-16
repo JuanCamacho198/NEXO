@@ -14,6 +14,7 @@ import com.nexo.data.local.entity.SyncOperation
 import com.nexo.data.local.entity.SyncOutboxEntity
 import com.nexo.data.local.entity.legacyStatus
 import com.nexo.data.pdf.PdfParserService
+import com.nexo.data.remote.addons.LibraryMetaSource
 import com.nexo.data.remote.drive.coverFailureError
 import com.nexo.data.storage.CoverStorage
 import com.nexo.domain.model.Book
@@ -25,6 +26,7 @@ import com.nexo.domain.model.ReadingStatus
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.sync.OutboxDrainScheduler
 import com.nexo.domain.sync.SyncSettleGate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -71,6 +73,12 @@ class LibraryRepositoryImpl(
      */
     private val drainScheduler: OutboxDrainScheduler? = null,
     stampClock: () -> Long = System::currentTimeMillis,
+    /**
+     * Metadata-addon enrichment, resolved lazily so the repository can be built
+     * before the network module. Absent ⇒ import writes exactly what the file
+     * said and nothing is ever asked over the network.
+     */
+    private val libraryMeta: () -> LibraryMetaSource? = { null },
 ) : LibraryRepository {
     private val userState = BookUserStateWriter(bookDao, outboxDao, drainScheduler, stampClock)
 
@@ -155,6 +163,9 @@ class LibraryRepositoryImpl(
                     publisher = metadata.publisher,
                     tags = metadata.tags.joinToString(", ").takeIf { it.isNotBlank() },
                     publishedDate = metadata.publishedDate,
+                    sourceAddonId = request.sourceAddonId,
+                    sourceItemId = request.sourceItemId,
+                    isbn13 = request.isbn13,
                     updatedAtEpochMillis = now,
                 )
 
@@ -165,8 +176,10 @@ class LibraryRepositoryImpl(
             val existing = contentHash?.let { hash -> bookDao.observeAllBooks(userId).first().firstOrNull { it.contentHash == hash } }
             if (existing != null) throw DuplicateBookException(existingBookId = existing.id)
             bookDao.upsert(book.toEntity(userId).copy(contentHash = contentHash))
+            // The row exists now, so the metadata addons can be asked about it.
+            val enriched = enrichFromMetadataAddons(book, userId)
             queueBookOutboxEntry(bookId, userId)
-            book
+            enriched
         }
 
     override suspend fun importBookFromPdf(
@@ -194,13 +207,17 @@ class LibraryRepositoryImpl(
                     filePath = request.sourcePath,
                     format = BookFormat.PDF.id,
                     totalPages = metadata.pageCount,
+                    sourceAddonId = request.sourceAddonId,
+                    sourceItemId = request.sourceItemId,
+                    isbn13 = request.isbn13,
                     updatedAtEpochMillis = now,
                 )
 
             val contentHash = computeSha256(file.absolutePath)
             bookDao.upsert(book.toEntity(userId).copy(contentHash = contentHash))
+            val enriched = enrichFromMetadataAddons(book, userId)
             queueBookOutboxEntry(bookId, userId)
-            book
+            enriched
         }
 
     override suspend fun getBookById(
@@ -227,6 +244,11 @@ class LibraryRepositoryImpl(
                                 .equals(requestedAuthor, ignoreCase = true)
                     )
             }?.toDomain()
+    }
+
+    override suspend fun findOwned(sourceItemId: String): Book? {
+        if (sourceItemId.isBlank()) return null
+        return bookDao.getBySourceItemId(sourceItemId)?.toDomain()
     }
 
     override suspend fun startReading(
@@ -385,6 +407,73 @@ class LibraryRepositoryImpl(
         }
 
     /**
+     * The explicit per-book "refresh metadata" action: re-asks the metadata
+     * addons with the response cache bypassed and writes whatever they could
+     * contribute into the blanks. `false` means nothing was fillable.
+     */
+    override suspend fun refreshLibraryMetadata(
+        bookId: String,
+        userId: String,
+    ): Result<Boolean> =
+        runCatching {
+            val book = bookDao.getBookById(bookId, userId)?.toDomain() ?: return@runCatching false
+            val source = libraryMeta() ?: return@runCatching false
+            val enriched = source.enrich(book, force = true) ?: return@runCatching false
+            writeMergedMetadata(enriched, userId)
+            queueBookOutboxEntry(bookId, userId, SyncOperation.UPDATE)
+            true
+        }
+
+    /**
+     * Import-time enrichment, after the row exists. Silent by contract: a failing
+     * addon — or none configured at all — leaves the imported row exactly as the
+     * file described it.
+     */
+    private suspend fun enrichFromMetadataAddons(
+        book: Book,
+        userId: String,
+    ): Book {
+        val source = libraryMeta() ?: return book
+        val enriched =
+            try {
+                source.enrich(book)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                null
+            } ?: return book
+        return try {
+            writeMergedMetadata(enriched, userId)
+            enriched
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            book
+        }
+    }
+
+    /** Only the six metadata columns move: identity, provenance and progress stay put. */
+    private suspend fun writeMergedMetadata(
+        book: Book,
+        userId: String,
+    ) {
+        bookDao.updateMetadata(
+            bookId = book.id,
+            userId = userId,
+            title = book.title,
+            author = book.author,
+            description = book.description,
+            coverPath = book.coverPath,
+            genre = book.genre,
+            language = book.language,
+            publisher = book.publisher,
+            tags = book.tags,
+            publishedDate = book.publishedDate,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    /**
      * Lazy cover backfill (T7). Covers resolve at import time, so a book
      * imported before the extractor learned desktop's steps 3–4 keeps an empty
      * `cover_path` forever. When the library is actually read, any EPUB book
@@ -534,6 +623,9 @@ class LibraryRepositoryImpl(
             publisher = publisher,
             tags = tags,
             publishedDate = publishedDate,
+            sourceAddonId = sourceAddonId,
+            sourceItemId = sourceItemId,
+            isbn13 = isbn13,
         )
 
     private fun BookEntity.toDomainWithCanonical(canonical: ReadingProgressEntity): Book =
@@ -562,6 +654,9 @@ class LibraryRepositoryImpl(
             publisher = publisher,
             tags = tags,
             publishedDate = publishedDate,
+            sourceAddonId = sourceAddonId,
+            sourceItemId = sourceItemId,
+            isbn13 = isbn13,
         )
 
     private fun ReadingProgressEntity.toDomain(): ReadingProgress =
@@ -600,6 +695,9 @@ class LibraryRepositoryImpl(
             tags = tags,
             publishedDate = publishedDate,
             userId = userId,
+            sourceAddonId = sourceAddonId,
+            sourceItemId = sourceItemId,
+            isbn13 = isbn13,
         )
 
     /**

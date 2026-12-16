@@ -54,6 +54,12 @@ interface BookDao {
         userId: String,
     ): BookEntity?
 
+    @Query(
+        "SELECT * FROM books WHERE source_item_id = :sourceItemId " +
+            "AND deleted_at IS NULL LIMIT 1",
+    )
+    suspend fun getBySourceItemId(sourceItemId: String): BookEntity?
+
     @Query("UPDATE books SET deleted_at = :deletedAt, updated_at = :deletedAt WHERE id = :bookId AND user_id = :userId")
     suspend fun deleteBook(
         bookId: String,

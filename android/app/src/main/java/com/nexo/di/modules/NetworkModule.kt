@@ -13,11 +13,16 @@ import com.nexo.data.local.dao.ReadingSessionDao
 import com.nexo.data.local.dao.SyncFileMappingDao
 import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.remote.addons.AddonCatalogProvider
+import com.nexo.data.remote.addons.AddonProtocolTransport
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.addons.CuratedCatalogProvider
 import com.nexo.data.remote.addons.KtorAddonHttpTransport
+import com.nexo.data.remote.addons.LibraryMetadataService
 import com.nexo.data.remote.addons.PersistentAddonConsentStore
 import com.nexo.data.remote.addons.catalogProvidersWithAddons
+import com.nexo.data.remote.addons.protocol.AddonClient
+import com.nexo.data.remote.addons.protocol.CircuitBreaker
+import com.nexo.data.remote.addons.protocol.TtlCache
 import com.nexo.data.remote.catalog.ANDROID_USER_AGENT
 import com.nexo.data.remote.catalog.CatalogHttpTransport
 import com.nexo.data.remote.catalog.CatalogProvider
@@ -67,6 +72,7 @@ import com.nexo.data.session.PreferencesSessionStore
 import com.nexo.data.session.SessionManager
 import com.nexo.data.session.SessionStore
 import com.nexo.data.session.SupabaseSessionManager
+import com.nexo.data.storage.CoverStorage
 import com.nexo.data.sync.DictionarySyncService
 import com.nexo.data.update.AndroidUpdateNetworkGate
 import com.nexo.data.update.UpdateFeedService
@@ -79,6 +85,7 @@ import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogFileSource
 import com.nexo.domain.repository.AuthRepository
 import com.nexo.domain.session.ActiveUserProvider
+import com.nexo.presentation.navigation.CollectionInstallController
 import com.nexo.presentation.navigation.InstallDeepLinkController
 import dagger.Module
 import dagger.Provides
@@ -508,6 +515,52 @@ object NetworkModule {
             PersistentAddonConsentStore(context),
         )
 
+    /** One response cache for the whole process, shared across catalog rebuilds. */
+    @Provides
+    @Singleton
+    fun provideAddonTtlCache(): TtlCache = TtlCache()
+
+    /** One circuit breaker for the whole process, shared across catalog rebuilds. */
+    @Provides
+    @Singleton
+    fun provideAddonCircuitBreaker(): CircuitBreaker = CircuitBreaker()
+
+    @Provides
+    @Singleton
+    fun provideAddonClient(
+        transport: KtorAddonHttpTransport,
+        cache: TtlCache,
+        breaker: CircuitBreaker,
+    ): AddonClient = AddonClient(AddonProtocolTransport(transport), cache, breaker)
+
+    /**
+     * Library-side metadata enrichment (Task 19): asks the `meta` resource about
+     * books the reader already owns, gated on the per-addon `library_meta`
+     * consent. Reuses the shared response cache (24 h entries), the shared
+     * circuit breaker, the shared transport and the same CoverStorage import
+     * writes covers through.
+     */
+    @Provides
+    @Singleton
+    fun provideLibraryMetadataService(
+        addonRegistry: AddonRegistry,
+        client: AddonClient,
+        cache: TtlCache,
+        coverStorage: CoverStorage,
+        addonTransport: KtorAddonHttpTransport,
+    ): LibraryMetadataService =
+        LibraryMetadataService(
+            installedAddons = { addonRegistry.listInstalled() },
+            client = client,
+            consent = addonRegistry.consent,
+            cache = cache,
+            coverStorage = coverStorage,
+            fetchCover = { url ->
+                val resource = addonTransport.fetch(url)
+                if (resource.status in 200..299) resource.body else null
+            },
+        )
+
     @Provides
     @Singleton
     fun provideGutendexDataSource(
@@ -563,6 +616,8 @@ object NetworkModule {
         discoverCacheDao: DiscoverCacheDao,
         addonTransport: KtorAddonHttpTransport,
         addonRegistry: AddonRegistry,
+        addonClient: AddonClient,
+        libraryRepository: com.nexo.domain.repository.LibraryRepository,
     ): RebuildingCatalogProvider {
         val provider =
             RebuildingCatalogProvider {
@@ -584,8 +639,11 @@ object NetworkModule {
                         installedAddons = addonRegistry.listInstalled(),
                         addonTransport = addonTransport,
                         // U4: providers share the registry consent store so a
-                        // recorded disclosure consent unblocks resolveAccess.
+                        // recorded disclosure consent unblocks the stream resource.
                         addonConsent = addonRegistry.consent,
+                        // Shared across rebuilds, so ttl and breaker survive them.
+                        addonClient = addonClient,
+                        isOwned = { sourceItemId -> libraryRepository.findOwned(sourceItemId) != null },
                     ),
                     cache = RoomDiscoverCache(discoverCacheDao),
                 )
@@ -609,7 +667,8 @@ object NetworkModule {
     @Singleton
     fun provideAddonAccessResolver(
         addonRegistry: AddonRegistry,
-        addonTransport: KtorAddonHttpTransport,
+        addonClient: AddonClient,
+        libraryRepository: com.nexo.domain.repository.LibraryRepository,
     ): com.nexo.domain.access.AddonAccessResolver =
         object : com.nexo.domain.access.AddonAccessResolver {
             override suspend fun resolve(
@@ -617,14 +676,14 @@ object NetworkModule {
                 book: CatalogBook,
             ): LegalAccess {
                 val row = addonRegistry.listInstalled().find { it.id == addonId }
-                return if (row == null || !addonRegistry.hasAddonConsent(addonId)) {
+                return if (row == null) {
                     LegalAccess(book.id, false, null, emptyList())
                 } else {
                     AddonCatalogProvider(
-                        row.manifest,
-                        addonId,
-                        addonTransport,
+                        addons = listOf(row),
+                        client = addonClient,
                         consent = addonRegistry.consent,
+                        isOwned = { sourceItemId -> libraryRepository.findOwned(sourceItemId) != null },
                     ).resolveAccess(book)
                 }
             }
@@ -839,4 +898,16 @@ object NetworkModule {
     fun provideInstallDeepLinkController(
         addonRegistry: AddonRegistry,
     ): InstallDeepLinkController = createInstallDeepLinkController(registry = addonRegistry)
+
+    /** Addon collection deep links (nexo://collection?url=...). */
+    @Provides
+    @Singleton
+    fun provideCollectionInstallController(
+        addonRegistry: AddonRegistry,
+        transport: KtorAddonHttpTransport,
+    ): CollectionInstallController =
+        CollectionInstallController(
+            registry = addonRegistry,
+            transport = transport,
+        )
 }

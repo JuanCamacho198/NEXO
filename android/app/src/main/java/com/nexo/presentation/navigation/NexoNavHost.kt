@@ -153,6 +153,7 @@ internal fun effectiveHasDailyGoal(
 @Composable
 fun NexoNavHost(
     installDeepLinkController: InstallDeepLinkController,
+    collectionInstallController: CollectionInstallController,
     googleDriveAuthHelper: GoogleDriveAuthHelper,
     activeUserProvider: ActiveUserProvider,
     libraryRepository: LibraryRepository,
@@ -343,6 +344,9 @@ fun NexoNavHost(
 
     // ── Addon install deep-link dialog (nextpage://install) ─────────────
     AddonInstallDialogHost(controller = installDeepLinkController)
+
+    // ── Addon collection deep-link dialog (nexo://collection) ───────────
+    AddonCollectionInstallDialogHost(controller = collectionInstallController)
 
     // ── App-update self-check (SDD app-auto-update) ────────────────────
     // Single shared instance: the startup check fires once here, the About

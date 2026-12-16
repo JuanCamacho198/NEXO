@@ -16,6 +16,7 @@
         "@fontsource/manrope": "^5.3.0",
         "@fontsource/opendyslexic": "^5.3.1",
         "@internationalized/date": "^3.8.1",
+        "@nexo/addon-protocol": "workspace:*",
         "@nexo/manifest-validator": "workspace:*",
         "@sentry/browser": "^10.53.1",
         "@supabase/supabase-js": "^2.110.2",
@@ -73,6 +74,16 @@
         "vitest": "^4.1.11",
         "vitest-axe": "^0.1.0",
         "vitest-svelte-kit": "^0.0.7",
+      },
+    },
+    "packages/addon-protocol": {
+      "name": "@nexo/addon-protocol",
+      "version": "0.0.0",
+      "dependencies": {
+        "@nexo/manifest-validator": "workspace:*",
+      },
+      "devDependencies": {
+        "vitest": "^4.1.11",
       },
     },
     "packages/drive-filename-fixtures": {
@@ -356,6 +367,8 @@
     "@napi-rs/canvas-win32-x64-msvc": ["@napi-rs/canvas-win32-x64-msvc@1.0.9", "", { "os": "win32", "cpu": "x64" }, "sha512-QlSYQdMQslB81nlABo9wNfQ6npFhE7/O+saCZdqVGueGanyRk4jCogD5EwQenfP3kIq9e+mm6GreQBjX5MrA8g=="],
 
     "@napi-rs/wasm-runtime": ["@napi-rs/wasm-runtime@1.2.3", "", { "dependencies": { "@tybys/wasm-util": "^0.10.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || ^2.0.0-alpha.4", "@emnapi/runtime": "^1.7.1 || ^2.0.0-alpha.4" } }, "sha512-UMduMbqO5s5zF2NkNacMT/yK5Y5QiKvWr2+50bzIIxFDwVJ2h49b+oyjaCGPhJxd2/gC2x39EHv/gHVuu36x2Q=="],
+
+    "@nexo/addon-protocol": ["@nexo/addon-protocol@workspace:packages/addon-protocol"],
 
     "@nexo/drive-filename-fixtures": ["@nexo/drive-filename-fixtures@workspace:packages/drive-filename-fixtures"],
 

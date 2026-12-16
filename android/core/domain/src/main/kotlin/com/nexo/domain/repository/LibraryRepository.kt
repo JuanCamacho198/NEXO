@@ -81,6 +81,19 @@ interface LibraryRepository {
         publishedDate: String?,
     ): Result<Unit>
 
+    /**
+     * The explicit per-book "refresh metadata" action: re-asks the metadata
+     * addons for [bookId] with the response cache bypassed and writes whatever
+     * they could contribute into the blanks. Returns `true` when the row changed.
+     *
+     * Default `false` keeps lightweight fakes and partial implementations
+     * compiling; the production repository overrides it.
+     */
+    suspend fun refreshLibraryMetadata(
+        bookId: String,
+        userId: String,
+    ): Result<Boolean> = Result.success(false)
+
     suspend fun getBookById(
         bookId: String,
         userId: String,
@@ -99,6 +112,16 @@ interface LibraryRepository {
         author: String?,
         userId: String,
     ): Book? = null
+
+    /**
+     * Ownership lookup for addon sources: returns the active library book that
+     * carries [sourceItemId] (the frozen protocol id, e.g. `gutenberg:1342`),
+     * or `null` when the library does not own it yet.
+     *
+     * Default `null` keeps lightweight fakes and partial implementations
+     * compiling; the production repository overrides it.
+     */
+    suspend fun findOwned(sourceItemId: String): Book? = null
 
     suspend fun startReading(
         bookId: String,

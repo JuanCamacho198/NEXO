@@ -64,6 +64,8 @@ open class FakeBookDao : BookDao {
         userId: String,
     ): BookEntity? = books[bookId]?.takeIf { it.userId == userId }
 
+    override suspend fun getBySourceItemId(sourceItemId: String): BookEntity? = books.values.firstOrNull { it.sourceItemId == sourceItemId && it.deletedAtEpochMillis == null }
+
     override suspend fun deleteBook(
         bookId: String,
         userId: String,

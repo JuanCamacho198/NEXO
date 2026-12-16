@@ -202,6 +202,10 @@ fun NavGraphBuilder.settingsGraph(
                         addonRegistry.revokeAddonConsent(addonId)
                     }
                 },
+                hasLibraryMetaConsent = { addonId -> addonRegistry.hasLibraryMetaConsent(addonId) },
+                onLibraryMetaConsentChange = { addonId, granted ->
+                    addonRegistry.setLibraryMetaConsent(addonId, granted)
+                },
                 onNavigateToLegal = {
                     navController.navigate(NexoDestination.SettingsLegal.route)
                 },

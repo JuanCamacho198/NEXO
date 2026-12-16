@@ -1320,6 +1320,25 @@ object AppDatabaseMigrations {
             }
         }
 
+    /**
+     * Addon provenance on imported books (protocol v3). Three additive nullable
+     * columns — an existing local import has no provenance and nothing is
+     * backfilled, because guessing it would be wrong. `source_item_id` carries
+     * the frozen protocol id (`gutenberg:1342`) so the library can answer
+     * "do I already own this?". The index is non-unique on purpose: a partial
+     * unique index (`WHERE source_item_id IS NOT NULL`) cannot be expressed as a
+     * Room annotation, so uniqueness is enforced by the DAO query instead.
+     */
+    val MIGRATION_41_42 =
+        object : Migration(41, 42) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE books ADD COLUMN source_addon_id TEXT")
+                connection.execSQL("ALTER TABLE books ADD COLUMN source_item_id TEXT")
+                connection.execSQL("ALTER TABLE books ADD COLUMN isbn13 TEXT")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_books_source_item_id ON books(source_item_id)")
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1362,5 +1381,6 @@ object AppDatabaseMigrations {
             MIGRATION_38_39,
             MIGRATION_39_40,
             MIGRATION_40_41,
+            MIGRATION_41_42,
         )
 }

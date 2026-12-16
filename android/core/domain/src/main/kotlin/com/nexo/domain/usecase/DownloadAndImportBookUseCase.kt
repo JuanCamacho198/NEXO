@@ -90,6 +90,17 @@ class DownloadAndImportBookUseCase(
                 return@channelFlow
             }
 
+            // Ownership pre-check: the frozen protocol id proves ownership even
+            // when the addon rewrote the title or author metadata.
+            val owned =
+                withContext(ioDispatcher) {
+                    libraryRepository.findOwned(book.id)
+                }
+            if (owned != null) {
+                send(DownloadImportState.Duplicate(DUPLICATE_MESSAGE))
+                return@channelFlow
+            }
+
             // Cheap pre-check: never touch the network for a book already owned.
             val existing =
                 withContext(ioDispatcher) {
@@ -136,7 +147,17 @@ class DownloadAndImportBookUseCase(
                 val result =
                     importEpubBookUseCase(
                         userId = userId,
-                        request = BookImportRequest(sourcePath = finalFile.path, fallbackTitle = book.title),
+                        request =
+                            BookImportRequest(
+                                sourcePath = finalFile.path,
+                                fallbackTitle = book.title,
+                                // Provenance: the addon id is null for first-party
+                                // catalog sources, the item id is always the
+                                // namespaced catalog id used by the pre-checks.
+                                sourceAddonId = addonSourceIdOf(book.provider),
+                                sourceItemId = book.id,
+                                isbn13 = book.isbn13,
+                            ),
                         inputStreamProvider = { finalFile.inputStream() },
                     )
                 result.fold(
@@ -171,5 +192,15 @@ class DownloadAndImportBookUseCase(
 
     private companion object {
         const val DUPLICATE_MESSAGE = "Book already in the library"
+
+        private val ADDON_ID_RE = Regex("^[0-9a-f]{16}$")
+
+        /** Mirrors CatalogSources.addonIdOf without depending on :core:data. */
+        fun addonSourceIdOf(source: String): String? =
+            if (source.startsWith("addon:")) {
+                source.removePrefix("addon:").takeIf { ADDON_ID_RE.matches(it) }
+            } else {
+                null
+            }
     }
 }

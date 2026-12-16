@@ -377,4 +377,6 @@
     <string name="updates_wifi_blocked">Estás con datos móviles. Conéctate a Wi-Fi o desactiva Solo con Wi-Fi.</string>
     <string name="updates_auto_check">Buscar actualizaciones automáticamente</string>
     <string name="updates_all_releases">Ver todas las versiones</string>
+    <string name="addon_library_meta_state_granted">Metadatos de biblioteca activados: este complemento puede ver qué libros tienes.</string>
+    <string name="addon_library_meta_state_missing">Metadatos de biblioteca desactivados: este complemento no puede ver qué libros tienes.</string>
 </resources>

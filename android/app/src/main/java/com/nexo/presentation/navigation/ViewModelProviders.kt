@@ -264,6 +264,8 @@ internal fun rememberEditBookMetadataViewModel(
     // rule LocalContextGetResourceValueCall.
     val savedMessage = stringResource(R.string.library_snackbar_metadata_saved)
     val saveFailedMessage = stringResource(R.string.edit_metadata_save_failed)
+    val refreshNoneMessage = stringResource(R.string.edit_metadata_refresh_none)
+    val refreshFailedMessage = stringResource(R.string.edit_metadata_refresh_failed)
     return viewModel(
         factory =
             EditBookMetadataViewModel.Factory(
@@ -273,6 +275,8 @@ internal fun rememberEditBookMetadataViewModel(
                 coverStorage = coverStorage,
                 savedMessage = savedMessage,
                 saveFailedMessage = saveFailedMessage,
+                refreshNoneMessage = refreshNoneMessage,
+                refreshFailedMessage = refreshFailedMessage,
                 onSaved = onSaved,
             ),
     )
@@ -309,6 +313,8 @@ internal fun rememberAddonSettingsViewModel(
     onError: (String) -> Unit,
     hasConsent: (String) -> Boolean,
     onConsentChange: (String, Boolean) -> Unit,
+    hasLibraryMetaConsent: (String) -> Boolean,
+    onLibraryMetaConsentChange: (String, Boolean) -> Unit,
 ): AddonSettingsViewModel =
     viewModel(
         factory =
@@ -317,6 +323,8 @@ internal fun rememberAddonSettingsViewModel(
                 onError = onError,
                 hasConsent = hasConsent,
                 onConsentChange = onConsentChange,
+                hasLibraryMetaConsent = hasLibraryMetaConsent,
+                onLibraryMetaConsentChange = onLibraryMetaConsentChange,
             ),
     )
 

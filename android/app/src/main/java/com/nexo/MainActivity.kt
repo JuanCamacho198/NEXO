@@ -71,6 +71,8 @@ import com.nexo.domain.update.UpdateNetworkGate
 import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
+import com.nexo.presentation.navigation.CollectionDeepLinkParser
+import com.nexo.presentation.navigation.CollectionInstallController
 import com.nexo.presentation.navigation.DeepLinkSchemes
 import com.nexo.presentation.navigation.InstallDeepLinkController
 import com.nexo.presentation.navigation.InstallDeepLinkParser
@@ -104,6 +106,8 @@ private const val ACCOUNT_ID_CAP_MS = 5_000L
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
     @Inject lateinit var installDeepLinkController: InstallDeepLinkController
+
+    @Inject lateinit var collectionInstallController: CollectionInstallController
 
     @Inject lateinit var googleDriveAuthHelper: GoogleDriveAuthHelper
 
@@ -205,6 +209,10 @@ class MainActivity : AppCompatActivity() {
         // error dialog (verify D1).
         if (InstallDeepLinkParser.isInstallUri(intent?.data)) {
             installDeepLinkController.onInstallUri(intent?.data)
+        } else if (CollectionDeepLinkParser.isCollectionUri(intent?.data)) {
+            // Addon collection links (nexo://collection?url=…): one link installs
+            // a whole set. Routed before auth, exactly like install.
+            collectionInstallController.onCollectionUri(intent?.data)
         } else {
             // Email-confirmation / OAuth deep links (nexo://auth/..., legacy
             // nextpage://auth/...). supabase-kt parses the fragment and imports
@@ -297,6 +305,7 @@ class MainActivity : AppCompatActivity() {
                     ) {
                         NexoNavHost(
                             installDeepLinkController = installDeepLinkController,
+                            collectionInstallController = collectionInstallController,
                             googleDriveAuthHelper = googleDriveAuthHelper,
                             activeUserProvider = activeUserProvider,
                             libraryRepository = libraryRepository,
@@ -405,6 +414,10 @@ class MainActivity : AppCompatActivity() {
         val uri = intent.data
         if (InstallDeepLinkParser.isInstallUri(uri)) {
             installDeepLinkController.onInstallUri(uri)
+            return
+        }
+        if (CollectionDeepLinkParser.isCollectionUri(uri)) {
+            collectionInstallController.onCollectionUri(uri)
             return
         }
         // Warm-start email confirmation: import the session so the next launch

@@ -621,6 +621,11 @@ class LibraryRepositoryImplTest {
             userId: String,
         ): BookEntity? = booksState.value.firstOrNull { it.id == bookId && it.userId == userId }
 
+        override suspend fun getBySourceItemId(sourceItemId: String): BookEntity? =
+            booksState.value.firstOrNull {
+                it.sourceItemId == sourceItemId && it.deletedAtEpochMillis == null
+            }
+
         override suspend fun deleteBook(
             bookId: String,
             userId: String,

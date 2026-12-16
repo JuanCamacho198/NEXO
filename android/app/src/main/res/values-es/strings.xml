@@ -896,4 +896,10 @@
     <string name="quote_card_paper_parchment">Pergamino</string>
     <string name="quote_card_paper_lined">Cuaderno</string>
     <string name="quote_card_paper_night">Noche</string>
+    <string name="edit_metadata_refresh">Actualizar metadatos</string>
+    <string name="edit_metadata_refresh_running">Actualizando…</string>
+    <string name="edit_metadata_refresh_none">No se encontraron metadatos nuevos</string>
+    <string name="edit_metadata_refresh_failed">No se pudieron actualizar los metadatos</string>
+    <string name="addon_library_meta_state_granted">Metadatos de biblioteca activados: este complemento puede ver qué libros tienes.</string>
+    <string name="addon_library_meta_state_missing">Metadatos de biblioteca desactivados: este complemento no puede ver qué libros tienes.</string>
 </resources>

@@ -892,4 +892,10 @@
     <string name="quote_card_paper_parchment">Parchment</string>
     <string name="quote_card_paper_lined">Notebook</string>
     <string name="quote_card_paper_night">Night</string>
+    <string name="edit_metadata_refresh">Refresh metadata</string>
+    <string name="edit_metadata_refresh_running">Refreshing…</string>
+    <string name="edit_metadata_refresh_none">No new metadata was found</string>
+    <string name="edit_metadata_refresh_failed">Could not refresh metadata</string>
+    <string name="addon_library_meta_state_granted">Library metadata on: this addon can see which books you own.</string>
+    <string name="addon_library_meta_state_missing">Library metadata off: this addon can\'t see which books you own.</string>
 </resources>

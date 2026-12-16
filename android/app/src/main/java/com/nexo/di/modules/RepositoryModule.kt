@@ -12,6 +12,7 @@ import com.nexo.data.local.dao.ReadingSessionDao
 import com.nexo.data.local.dao.ReadingStatsDao
 import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.local.dao.TranslationCacheDao
+import com.nexo.data.remote.addons.LibraryMetadataService
 import com.nexo.data.remote.sync.SyncOrchestrator
 import com.nexo.data.remote.sync.SyncOrchestratorSettleGate
 import com.nexo.data.repository.CacheRepositoryImpl
@@ -86,6 +87,7 @@ object RepositoryModule {
         drainScheduler: OutboxDrainScheduler,
         clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
         timings: AppStartTimings,
+        libraryMetadata: LibraryMetadataService,
     ): LibraryRepository {
         val start = System.currentTimeMillis()
         val repository =
@@ -101,6 +103,7 @@ object RepositoryModule {
                 settleGate = settleGate,
                 stampClock = clockOffset::serverNowMillis,
                 drainScheduler = drainScheduler,
+                libraryMeta = { libraryMetadata },
             )
         timings.recordEpubImportInit(System.currentTimeMillis() - start)
         return repository

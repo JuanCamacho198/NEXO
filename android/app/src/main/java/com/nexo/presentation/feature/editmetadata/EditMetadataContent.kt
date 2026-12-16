@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +22,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.presentation.viewmodel.EditBookMetadataUiState
+import com.nexo.ui.components.atoms.NexoButton
+import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.components.molecules.GenreChips
 import com.nexo.ui.components.molecules.TagChips
 import com.nexo.ui.icons.NexoIcons
@@ -43,6 +46,7 @@ internal fun EditMetadataContent(
     onPublisherChange: (String) -> Unit,
     onLanguageChange: (String) -> Unit,
     onPublishedDateChange: (String?) -> Unit,
+    onRefreshMetadata: () -> Unit,
     onGenreAdd: (String) -> Unit,
     onGenreRemove: (String) -> Unit,
     onTagAdd: (String) -> Unit,
@@ -131,6 +135,24 @@ internal fun EditMetadataContent(
                 singleLine = true,
                 capitalization = KeyboardCapitalization.Words,
                 imeAction = ImeAction.Done,
+            )
+        }
+
+        NexoButton(
+            onClick = onRefreshMetadata,
+            enabled = !state.isRefreshing,
+            variant = NexoButtonVariant.OUTLINED,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        if (state.isRefreshing) {
+                            R.string.edit_metadata_refresh_running
+                        } else {
+                            R.string.edit_metadata_refresh
+                        },
+                    ),
             )
         }
 

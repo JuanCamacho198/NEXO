@@ -144,6 +144,14 @@ interface CatalogProvider {
     ): PagedResult = PagedResult(emptyList(), null, 0)
 
     /**
+     * True when this provider answers book ids no source prefix owns
+     * (`gutenberg:1342`). The composite's prefix routing cannot pick an owner for
+     * those, so it delegates to the first provider that opts in. Fail-closed
+     * default: absent opt-in keeps the composite's NOT_FOUND behaviour.
+     */
+    fun servesNamespacedIds(): Boolean = false
+
+    /**
      * Closed topic filter, NOT free text. Gutendex's `?topic=` selector is a
      * different parameter from `?search=`: measured live, `topic=science fiction`
      * answers 3 530 books while `search=science fiction` answers 6. [term] must be

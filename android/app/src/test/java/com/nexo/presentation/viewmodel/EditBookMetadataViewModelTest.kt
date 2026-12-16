@@ -344,11 +344,88 @@ class EditBookMetadataViewModelTest {
             }
         }
 
+    // ── Metadata refresh ───────────────────────────────────────────────
+
+    @Test
+    fun `refreshMetadata asks the repository with force and fills the form blanks`() =
+        runTest {
+            val repository = mockk<LibraryRepository>()
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.refreshLibraryMetadata("book-1", TEST_USER_ID) } returns Result.success(true)
+            coEvery { repository.getBookById("book-1", TEST_USER_ID) } returns
+                sampleBook.copy(description = "From the addon", language = "es")
+
+            val events = mutableListOf<UiEvent>()
+            val viewModel = createViewModel(repository)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.uiEvent.collect { events.add(it) }
+            }
+            advanceUntilIdle()
+
+            viewModel.refreshMetadata()
+            advanceUntilIdle()
+
+            coVerify { repository.refreshLibraryMetadata("book-1", TEST_USER_ID) }
+            // The blank form field takes the refreshed row; the seeded ones keep their value.
+            assertEquals("From the addon", viewModel.uiState.value.description)
+            assertEquals("Publisher X", viewModel.uiState.value.publisher)
+            assertEquals("en", viewModel.uiState.value.language)
+            assertEquals(
+                "Metadata updated",
+                (events.lastOrNull() as? UiEvent.ShowSnackbar)?.message,
+            )
+        }
+
+    @Test
+    fun `refreshMetadata reports when the addons had nothing to add`() =
+        runTest {
+            val repository = mockk<LibraryRepository>()
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.refreshLibraryMetadata("book-1", TEST_USER_ID) } returns Result.success(false)
+
+            val events = mutableListOf<UiEvent>()
+            val viewModel = createViewModel(repository)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.uiEvent.collect { events.add(it) }
+            }
+            advanceUntilIdle()
+
+            viewModel.refreshMetadata()
+            advanceUntilIdle()
+
+            assertEquals("No new metadata", (events.lastOrNull() as? UiEvent.ShowSnackbar)?.message)
+            assertEquals("", viewModel.uiState.value.description)
+        }
+
+    @Test
+    fun `refreshMetadata failure emits an error snackbar and never crashes`() =
+        runTest {
+            val repository = mockk<LibraryRepository>()
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery { repository.refreshLibraryMetadata("book-1", TEST_USER_ID) } returns
+                Result.failure(IllegalStateException("boom"))
+
+            val events = mutableListOf<UiEvent>()
+            val viewModel = createViewModel(repository)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.uiEvent.collect { events.add(it) }
+            }
+            advanceUntilIdle()
+
+            viewModel.refreshMetadata()
+            advanceUntilIdle()
+
+            assertEquals("Could not refresh", (events.lastOrNull() as? UiEvent.ShowSnackbar)?.message)
+            assertFalse(viewModel.uiState.value.isRefreshing)
+        }
+
     // ── Helpers ────────────────────────────────────────────────────────
 
     private fun createViewModel(
         repository: LibraryRepository,
         onSaved: () -> Unit = {},
+        refreshNoneMessage: String = "No new metadata",
+        refreshFailedMessage: String = "Could not refresh",
     ): EditBookMetadataViewModel =
         EditBookMetadataViewModel(
             bookId = "book-1",
@@ -356,6 +433,8 @@ class EditBookMetadataViewModelTest {
             coverStorage = mockk(),
             savedMessage = "Metadata updated",
             saveFailedMessage = "Could not save changes",
+            refreshNoneMessage = refreshNoneMessage,
+            refreshFailedMessage = refreshFailedMessage,
             onSaved = onSaved,
             activeUser = activeUserProviderFor(),
             mainDispatcher = UnconfinedTestDispatcher(),

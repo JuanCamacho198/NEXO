@@ -375,4 +375,6 @@
     <string name="updates_wifi_blocked">You\'re on mobile data. Connect to Wi-Fi or turn off Wi-Fi only.</string>
     <string name="updates_auto_check">Check for updates automatically</string>
     <string name="updates_all_releases">See all releases</string>
+    <string name="addon_library_meta_state_granted">Library metadata on: this addon can see which books you own.</string>
+    <string name="addon_library_meta_state_missing">Library metadata off: this addon cannot see which books you own.</string>
 </resources>

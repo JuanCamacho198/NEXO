@@ -56,6 +56,7 @@ data class EditBookMetadataUiState(
     val coverUri: Uri? = null,
     val coverBytes: ByteArray? = null,
     val isSaving: Boolean = false,
+    val isRefreshing: Boolean = false,
 ) {
     /**
      * Whether the form differs from the stored book. Compared against the same
@@ -95,6 +96,8 @@ class EditBookMetadataViewModel(
     private val coverStorage: CoverStorage,
     private val savedMessage: String,
     private val saveFailedMessage: String,
+    private val refreshNoneMessage: String = "",
+    private val refreshFailedMessage: String = "",
     private val onSaved: () -> Unit = {},
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
 ) : ViewModel() {
@@ -237,6 +240,61 @@ class EditBookMetadataViewModel(
         }
     }
 
+    /**
+     * The manual counterpart of import-time enrichment: re-asks the metadata
+     * addons for this book, bypassing the response cache, and writes whatever
+     * they could contribute into the row's blanks ([LibraryRepository.refreshLibraryMetadata]).
+     *
+     * Only the fields the merge can fill are copied back into the form, and only
+     * where the form is blank — the reader's unsaved edits are never replaced.
+     * The snackbar distinguishes "something was filled" from "the addons had
+     * nothing to add"; a failure is reported, never thrown.
+     */
+    fun refreshMetadata() {
+        val book = _uiState.value.book ?: return
+        if (_uiState.value.isRefreshing || _uiState.value.isSaving) return
+        _uiState.update { it.copy(isRefreshing = true) }
+
+        viewModelScope.launch(mainDispatcher) {
+            val userId = activeUser.requireUserId()
+            val result = libraryRepository.refreshLibraryMetadata(book.id, userId)
+            _uiState.update { it.copy(isRefreshing = false) }
+
+            result.fold(
+                onSuccess = { changed ->
+                    if (changed) {
+                        libraryRepository.getBookById(book.id, userId)?.let(::fillBlankFields)
+                        _uiEvent.tryEmit(
+                            UiEvent.ShowSnackbar(savedMessage),
+                        )
+                    } else {
+                        _uiEvent.tryEmit(
+                            UiEvent.ShowSnackbar(refreshNoneMessage),
+                        )
+                    }
+                },
+                onFailure = {
+                    _uiEvent.tryEmit(
+                        UiEvent.ShowSnackbar(refreshFailedMessage),
+                    )
+                },
+            )
+        }
+    }
+
+    /** Fill-only form update: a blank field takes the refreshed row, an edited one keeps its value. */
+    private fun fillBlankFields(fresh: Book) =
+        _uiState.update { state ->
+            state.copy(
+                description = state.description.ifBlank { fresh.description.orEmpty() },
+                publisher = state.publisher.ifBlank { fresh.publisher.orEmpty() },
+                publishedDate = state.publishedDate ?: fresh.publishedDate,
+                language = state.language ?: fresh.language,
+                genres = state.genres.ifEmpty { sanitizeChipList(parseChipList(fresh.genre), MAX_GENRES) },
+                tags = state.tags.ifEmpty { sanitizeChipList(parseChipList(fresh.tags), MAX_TAGS) },
+            )
+        }
+
     class Factory(
         private val bookId: String,
         private val libraryRepository: LibraryRepository,
@@ -244,6 +302,8 @@ class EditBookMetadataViewModel(
         private val coverStorage: CoverStorage,
         private val savedMessage: String,
         private val saveFailedMessage: String,
+        private val refreshNoneMessage: String = "",
+        private val refreshFailedMessage: String = "",
         private val onSaved: () -> Unit = {},
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -255,6 +315,8 @@ class EditBookMetadataViewModel(
                 coverStorage = coverStorage,
                 savedMessage = savedMessage,
                 saveFailedMessage = saveFailedMessage,
+                refreshNoneMessage = refreshNoneMessage,
+                refreshFailedMessage = refreshFailedMessage,
                 onSaved = onSaved,
             ) as T
     }
