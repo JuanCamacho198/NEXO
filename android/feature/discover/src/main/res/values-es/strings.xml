@@ -13,6 +13,7 @@
     <string name="addon_read_empty_body">«%1$s» no ofrece opciones de lectura para este título ahora.</string>
     <string name="addon_read_empty_title">Sin opciones de este complemento</string>
     <string name="addon_read_legal_notice">Fuente externa: los enlaces se abren en tu navegador. La disponibilidad y los derechos dependen del proveedor y de tu región.</string>
+    <string name="addon_torrent_unavailable">Las opciones de torrent no están disponibles en este dispositivo.</string>
     <string name="addon_read_resolving">Consultando al complemento…</string>
     <string name="discover_by_authors">por %1$s</string>
     <string name="discover_clear_content_desc">Borrar búsqueda</string>

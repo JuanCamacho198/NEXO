@@ -49,6 +49,7 @@ export interface TorrentTransfer {
   uploadSpeedBps: number;
   etaSeconds: number;
   errorCode?: string;
+  warningCode?: string;
   importStatus?: TorrentImportStatus;
   importErrorCode?: string;
   importBookId?: string;
@@ -145,6 +146,8 @@ function normalizeTransfer(raw: unknown): TorrentTransfer | null {
   if (fileMustInclude !== undefined) transfer.fileMustInclude = fileMustInclude;
   const errorCode = optionalString(record.errorCode);
   if (errorCode !== undefined) transfer.errorCode = errorCode;
+  const warningCode = optionalString(record.warningCode);
+  if (warningCode !== undefined) transfer.warningCode = warningCode;
   const importStatus = parseImportStatus(record.importStatus);
   if (importStatus !== undefined) transfer.importStatus = importStatus;
   const importErrorCode = optionalString(record.importErrorCode);
@@ -204,6 +207,34 @@ export function torrentTransferErrorMessageKey(code: string): MessageKey {
       return 'addons.torrentTransfers.error.notInClient';
     case 'TORRENT_TRANSFER_CLIENT_ERROR':
       return 'addons.torrentTransfers.error.clientReported';
+    case 'TORRENT_CLIENT_CONNECTION_REFUSED':
+      return 'addons.torrentTransfers.error.connectionRefused';
+    case 'TORRENT_CLIENT_UNREACHABLE':
+      return 'addons.torrentTransfers.error.unreachable';
+    case 'TORRENT_CLIENT_WRONG_PORT':
+      return 'addons.torrentTransfers.error.wrongPort';
+    case 'TORRENT_CLIENT_AUTH_FAILED':
+      return 'addons.torrentTransfers.error.authFailed';
+    case 'TORRENT_CLIENT_TOKEN_FAILED':
+      return 'addons.torrentTransfers.error.tokenFailed';
+    case 'TORRENT_CLIENT_UNEXPECTED_STATUS':
+      return 'addons.torrentTransfers.error.unexpectedStatus';
+    case 'TORRENT_CLIENT_PARSE_ERROR':
+      return 'addons.torrentTransfers.error.parseError';
+    case 'TORRENT_CLIENT_TIMEOUT':
+      return 'addons.torrentTransfers.error.timeout';
+    case 'TORRENT_CLIENT_RESPONSE_TOO_LARGE':
+      return 'addons.torrentTransfers.error.responseTooLarge';
+    case 'TORRENT_CLIENT_API_ERROR':
+      return 'addons.torrentTransfers.error.apiError';
+    case 'TORRENT_CLIENT_INVALID_CONFIG':
+      return 'addons.torrentTransfers.error.invalidConfig';
+    case 'TORRENT_CLIENT_ENDPOINT_NOT_ALLOWED':
+      return 'addons.torrentTransfers.error.endpointNotAllowed';
+    case 'TORRENT_CLIENT_DISK_FULL':
+      return 'addons.torrentTransfers.error.diskFull';
+    case 'TORRENT_TRANSFER_STALLED':
+      return 'addons.torrentTransfers.warning.stalled';
     case 'TORRENT_IMPORT_FILE_NOT_FOUND':
       return 'addons.torrentTransfers.import.notFound';
     case 'TORRENT_IMPORT_UNREADABLE':
@@ -228,6 +259,68 @@ export function torrentTransferErrorMessageKey(code: string): MessageKey {
       return 'addons.torrentTransfers.error.generic';
   }
 }
+export function torrentTransferErrorHintKey(code: string): MessageKey {
+  switch (code) {
+    case 'TORRENT_CLIENT_CONNECTION_REFUSED':
+      return 'addons.torrentTransfers.hint.connectionRefused';
+    case 'TORRENT_CLIENT_UNREACHABLE':
+      return 'addons.torrentTransfers.hint.unreachable';
+    case 'TORRENT_CLIENT_WRONG_PORT':
+      return 'addons.torrentTransfers.hint.wrongPort';
+    case 'TORRENT_CLIENT_AUTH_FAILED':
+      return 'addons.torrentTransfers.hint.authFailed';
+    case 'TORRENT_CLIENT_TOKEN_FAILED':
+      return 'addons.torrentTransfers.hint.tokenFailed';
+    case 'TORRENT_CLIENT_UNEXPECTED_STATUS':
+      return 'addons.torrentTransfers.hint.unexpectedStatus';
+    case 'TORRENT_CLIENT_PARSE_ERROR':
+      return 'addons.torrentTransfers.hint.parseError';
+    case 'TORRENT_CLIENT_TIMEOUT':
+      return 'addons.torrentTransfers.hint.timeout';
+    case 'TORRENT_CLIENT_RESPONSE_TOO_LARGE':
+      return 'addons.torrentTransfers.hint.responseTooLarge';
+    case 'TORRENT_CLIENT_API_ERROR':
+      return 'addons.torrentTransfers.hint.apiError';
+    case 'TORRENT_CLIENT_INVALID_CONFIG':
+      return 'addons.torrentTransfers.hint.invalidConfig';
+    case 'TORRENT_CLIENT_ENDPOINT_NOT_ALLOWED':
+      return 'addons.torrentTransfers.hint.endpointNotAllowed';
+    case 'TORRENT_CLIENT_DISK_FULL':
+      return 'addons.torrentTransfers.hint.diskFull';
+    case 'TORRENT_TRANSFER_CLIENT_ERROR':
+      return 'addons.torrentTransfers.hint.clientReported';
+    case 'TORRENT_TRANSFER_NOT_IN_CLIENT':
+      return 'addons.torrentTransfers.hint.notInClient';
+    case 'TORRENT_TRANSFER_STALLED':
+      return 'addons.torrentTransfers.hint.stalled';
+    case 'TORRENT_DISABLED':
+      return 'addons.torrentTransfers.hint.disabled';
+    case 'TORRENT_CONSENT_ACKNOWLEDGEMENT_REQUIRED':
+      return 'addons.torrentTransfers.hint.consentAck';
+    case 'TORRENT_ADDON_CONSENT_REQUIRED':
+      return 'addons.torrentTransfers.hint.addonConsent';
+    case 'TORRENT_TRANSFER_NOT_FOUND':
+      return 'addons.torrentTransfers.hint.notFound';
+    case 'TORRENT_INVALID_INPUT':
+      return 'addons.torrentTransfers.hint.invalidInput';
+    case 'TORRENT_REGISTRY_FULL':
+      return 'addons.torrentTransfers.hint.registryFull';
+    case 'TORRENT_IMPORT_FILE_NOT_FOUND':
+      return 'addons.torrentTransfers.hint.importNotFound';
+    case 'TORRENT_IMPORT_UNREADABLE':
+    case 'TORRENT_IMPORT_UNSAFE_PATH':
+    case 'TORRENT_IMPORT_PIPELINE_FAILED':
+      return 'addons.torrentTransfers.hint.importFailed';
+    case 'TORRENT_IMPORT_TOO_LARGE':
+      return 'addons.torrentTransfers.hint.importTooLarge';
+    case 'TORRENT_IMPORT_UNSUPPORTED_FORMAT':
+      return 'addons.torrentTransfers.hint.importUnsupported';
+    case 'TORRENT_IMPORT_NOT_READY':
+      return 'addons.torrentTransfers.hint.importNotReady';
+    default:
+      return 'addons.torrentTransfers.hint.generic';
+  }
+}
 function startPayload(input: StartTorrentTransferInput): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     addonId: input.addonId,
@@ -245,6 +338,7 @@ function startPayload(input: StartTorrentTransferInput): Record<string, unknown>
 export class TorrentTransfersStore {
   transfers = $state<TorrentTransfer[]>([]);
   loading = $state(false);
+  busyInfoHash = $state<string | null>(null);
   lastErrorCode = $state<string | null>(null);
   private initialized = false;
   private listenerStarted = false;
@@ -330,6 +424,17 @@ export class TorrentTransfersStore {
       this.lastErrorCode = parseTorrentTransferError(error).code;
     }
   }
+  async poll(): Promise<boolean> {
+    this.lastErrorCode = null;
+    try {
+      const raw = await this.runInvoke<unknown>('pollTorrentTransfers');
+      this.apply(raw);
+      return true;
+    } catch (error) {
+      this.lastErrorCode = parseTorrentTransferError(error).code;
+      return false;
+    }
+  }
   async start(input: StartTorrentTransferInput): Promise<TorrentTransfer | null> {
     this.lastErrorCode = null;
     try {
@@ -362,6 +467,7 @@ export class TorrentTransfersStore {
   }
   private async runTransferAction(command: string, infoHash: string): Promise<boolean> {
     this.lastErrorCode = null;
+    this.busyInfoHash = infoHash;
     try {
       const raw = await this.runInvoke<unknown>(command, { infoHash });
       this.apply(raw);
@@ -369,6 +475,8 @@ export class TorrentTransfersStore {
     } catch (error) {
       this.lastErrorCode = parseTorrentTransferError(error).code;
       return false;
+    } finally {
+      this.busyInfoHash = null;
     }
   }
   dispose(): void {

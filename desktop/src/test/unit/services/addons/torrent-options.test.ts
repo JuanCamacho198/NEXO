@@ -235,6 +235,8 @@ describe('AddonFanoutCatalogProvider torrent options', () => {
         url: 'https://a.example/pd.epub',
         opensInApp: false,
         accessType: 'public-domain',
+        label: 'EPUB',
+        downloadable: true,
       },
       {
         group: 'SUBSCRIBE',
@@ -243,6 +245,8 @@ describe('AddonFanoutCatalogProvider torrent options', () => {
         opensInApp: false,
         accessType: 'borrow',
         externalUrl: 'https://a.example/read',
+        label: 'EPUB',
+        downloadable: false,
       },
     ]);
     expect(resolution.torrentOptions).toBeUndefined();

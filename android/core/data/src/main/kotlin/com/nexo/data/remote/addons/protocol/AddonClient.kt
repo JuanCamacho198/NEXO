@@ -413,7 +413,6 @@ class AddonClient(
                     )
             }
         }
-        }
 
     private suspend fun <T> collect(spec: FanoutSpec<T>): FanoutResult<T> {
         val jobs = mutableListOf<Job<T>>()

@@ -4,7 +4,9 @@ use crate::commands::torrent_settings::{
     TORRENT_CONSENT_ACKNOWLEDGED_SETTING_KEY, TORRENT_ENABLED_SETTING_KEY,
 };
 use crate::repository::LibraryRepository;
-use crate::torrent::{info_hash_from_magnet, FilePriority, TorrentClientSettings, UTorrentClient};
+use crate::torrent::{
+    info_hash_from_magnet, status_bits, FilePriority, TorrentClientSettings, UTorrentClient,
+};
 use std::future::Future;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -25,8 +27,10 @@ fn test_connection() -> Connection {
     conn.execute_batch(include_str!("../../migrations/0001_init.sql")).unwrap();
     conn.execute_batch(include_str!("../../migrations/0004_desktop_feature_parity.sql")).unwrap();
     conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
-    conn.execute_batch(include_str!("../../migrations/0023_torrent_transfers.sql")).unwrap();
-    conn.execute_batch(include_str!("../../migrations/0024_torrent_import.sql")).unwrap();
+    conn.execute_batch(include_str!("../../migrations/0037_torrent_transfers.sql")).unwrap();
+    conn.execute_batch(include_str!("../../migrations/0038_torrent_import.sql")).unwrap();
+    conn.execute_batch(include_str!("../../migrations/0039_torrent_failure_isolation.sql"))
+        .unwrap();
     conn
 }
 fn test_repo() -> LibraryRepository {
@@ -398,8 +402,10 @@ fn reconcile_matches_registry_by_hash_across_restart_and_ignores_user_torrents()
         conn.execute_batch(include_str!("../../migrations/0004_desktop_feature_parity.sql"))
             .unwrap();
         conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
-        conn.execute_batch(include_str!("../../migrations/0023_torrent_transfers.sql")).unwrap();
-        conn.execute_batch(include_str!("../../migrations/0024_torrent_import.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0037_torrent_transfers.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0038_torrent_import.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0039_torrent_failure_isolation.sql"))
+            .unwrap();
         let repo = LibraryRepository::new(conn);
         enable_all(&repo, ADDON_A);
         let request = sample_request(ADDON_A, HASH);
@@ -468,6 +474,8 @@ fn progress_mapping_covers_every_status_and_keeps_terminal_rows() {
         upload_speed_bps: 0,
         eta_seconds: 0,
         updated_at: 1,
+        last_progress_at: None,
+        stalled: false,
         import_status: TorrentImportStatus::Pending,
         import_error_code: None,
         import_book_id: None,
@@ -708,4 +716,238 @@ fn loopback_mock_utorrent_start_and_progress_flow() {
     assert_eq!(setprio_count, 2, "select_files sets skip-all then wanted normal");
     let list_request = recorded.iter().find(|target| target.contains("list=1")).unwrap();
     assert!(list_request.starts_with("/gui/?token=tok-1&"));
+}
+fn base_row(addon_id: &str, hash: &str) -> TorrentTransferRow {
+    TorrentTransferRow {
+        info_hash: hash.to_string(),
+        addon_id: addon_id.to_string(),
+        book_id: None,
+        name: None,
+        title: None,
+        format_hint: None,
+        file_idx: None,
+        file_must_include: None,
+        sources: vec![],
+        added_at: 1,
+        last_status: TorrentTransferStatus::Queued,
+        error_code: None,
+        progress_percent: 0.0,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        download_speed_bps: 0,
+        upload_speed_bps: 0,
+        eta_seconds: 0,
+        updated_at: 1,
+        last_progress_at: None,
+        stalled: false,
+        import_status: TorrentImportStatus::Pending,
+        import_error_code: None,
+        import_book_id: None,
+        import_file_name: None,
+        import_attempted_at: None,
+        imported_at: None,
+    }
+}
+#[test]
+fn disk_full_status_maps_to_typed_hint_and_recovers() {
+    let mut row = base_row(ADDON_A, HASH);
+    let mut torrent = live_torrent(HASH, TorrentStatus::Error, status_bits::ERROR, 100);
+    torrent.status_message = Some("Not enough space on disk".to_string());
+    apply_torrent_snapshot(&mut row, Some(&torrent), 100);
+    assert_eq!(row.last_status, TorrentTransferStatus::Error);
+    assert_eq!(row.error_code.as_deref(), Some(ERROR_CODE_DISK_FULL));
+
+    let mut normal = live_torrent(HASH, TorrentStatus::Downloading, 1, 200);
+    normal.status_message = None;
+    apply_torrent_snapshot(&mut row, Some(&normal), 200);
+    assert_eq!(row.last_status, TorrentTransferStatus::Downloading);
+    assert_eq!(row.error_code, None);
+
+    let generic = live_torrent(HASH, TorrentStatus::Error, status_bits::ERROR, 200);
+    apply_torrent_snapshot(&mut row, Some(&generic), 300);
+    assert_eq!(row.error_code.as_deref(), Some(ERROR_CODE_CLIENT_ERROR));
+}
+#[test]
+fn stalled_tracking_warns_without_killing_row_and_recovers() {
+    let mut row = base_row(ADDON_A, HASH);
+    let mut torrent = live_torrent(HASH, TorrentStatus::Downloading, 1, 100);
+    torrent.downloaded_bytes = 512;
+    apply_torrent_snapshot(&mut row, Some(&torrent), 1000);
+    assert_eq!(row.last_status, TorrentTransferStatus::Downloading);
+    assert_eq!(row.last_progress_at, Some(1000));
+    assert!(!row.stalled);
+    assert!(row_keeps_poller_alive(&row));
+
+    apply_torrent_snapshot(&mut row, Some(&torrent), 1000 + TORRENT_STALL_WINDOW_SECONDS - 1);
+    assert!(!row.stalled);
+    apply_torrent_snapshot(&mut row, Some(&torrent), 1000 + TORRENT_STALL_WINDOW_SECONDS);
+    assert!(row.stalled);
+    assert_eq!(row.last_status, TorrentTransferStatus::Downloading);
+    let dto = row_to_dto(row.clone());
+    assert_eq!(dto.warning_code.as_deref(), Some(WARNING_CODE_STALLED));
+    assert!(!row_keeps_poller_alive(&row));
+
+    // Progress resumes: warning clears and the row keeps polling again.
+    torrent.downloaded_bytes = 1024;
+    torrent.progress_permille = 500;
+    torrent.progress_percent = 50.0;
+    let resumed_at = 1000 + TORRENT_STALL_WINDOW_SECONDS + 10;
+    apply_torrent_snapshot(&mut row, Some(&torrent), resumed_at);
+    assert!(!row.stalled);
+    assert_eq!(row.last_progress_at, Some(resumed_at));
+    assert_eq!(row.last_status, TorrentTransferStatus::Downloading);
+    assert!(row_keeps_poller_alive(&row));
+}
+#[test]
+fn poll_backoff_bounds_mock_server_hits_over_simulated_window() {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::Arc;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let hits = Arc::new(AtomicU32::new(0));
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let recorded = Arc::clone(&hits);
+    let stop = Arc::clone(&shutdown);
+    let handle = thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    recorded.fetch_add(1, Ordering::SeqCst);
+                    let mut buffer = [0u8; 1024];
+                    let _ = stream.read(&mut buffer);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    let _ = stream.flush();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let endpoint = format!("http://{addr}/gui/");
+    let client = UTorrentClient::from_settings(TorrentClientSettings::new(
+        endpoint, "admin", "secret", false,
+    ))
+    .unwrap();
+    let mut backoff = PollBackoff::new();
+    let mut clock_ms: u64 = 0;
+    let mut next_poll_ms: u64 = 0;
+    let window_ms: u64 = 120_000;
+    let mut scheduled_polls: u32 = 0;
+    let mut log_lines: u32 = 0;
+    let mut distinct_codes = std::collections::HashSet::new();
+    while clock_ms <= window_ms {
+        if clock_ms >= next_poll_ms {
+            scheduled_polls += 1;
+            let error = run(client.test_connection()).unwrap_err();
+            let (code, _) = torrent_client_error_code(&error);
+            distinct_codes.insert(code);
+            let (delay, should_log) = backoff.record_failure(code);
+            if should_log {
+                log_lines += 1;
+            }
+            next_poll_ms = clock_ms + delay.as_millis() as u64;
+        }
+        clock_ms += 50;
+    }
+    shutdown.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+    let mock_server_hits = hits.load(Ordering::SeqCst);
+    assert!(mock_server_hits <= 6, "mock server hits: {mock_server_hits}");
+    assert!(mock_server_hits >= 4);
+    assert_eq!(mock_server_hits, scheduled_polls);
+    assert_eq!(
+        log_lines,
+        distinct_codes.len() as u32,
+        "each distinct failure code logs once: {distinct_codes:?}"
+    );
+    assert!(
+        distinct_codes.iter().all(|code| code.starts_with("TORRENT_CLIENT_")),
+        "client failures stay typed: {distinct_codes:?}"
+    );
+    assert_eq!(backoff.consecutive_failures(), scheduled_polls);
+
+    let (_, should_log) = backoff.record_failure("TORRENT_CLIENT_TIMEOUT");
+    assert!(should_log, "a distinct code logs once");
+    let (_, should_log) = backoff.record_failure("TORRENT_CLIENT_TIMEOUT");
+    assert!(!should_log);
+
+    backoff.record_success();
+    assert_eq!(backoff.consecutive_failures(), 0);
+    let (delay, should_log) = backoff.record_failure("TORRENT_CLIENT_CONNECTION_REFUSED");
+    assert_eq!(delay, TORRENT_POLL_INTERVAL, "success resets backoff");
+    assert!(should_log, "codes log again after recovery");
+}
+#[test]
+fn addon_health_tracks_row_failures_rate_limits_and_recovers() {
+    use crate::commands::addon_health::load_addon_health;
+    let conn = test_connection();
+    let mut row_a = base_row(ADDON_A, HASH);
+    row_a.last_status = TorrentTransferStatus::Downloading;
+    let mut row_b = base_row(ADDON_B, HASH2);
+    row_b.last_status = TorrentTransferStatus::Done;
+    row_b.import_status = TorrentImportStatus::NotFound;
+    row_b.import_error_code = Some("TORRENT_IMPORT_FILE_NOT_FOUND".to_string());
+
+    assert!(sync_addon_health_from_rows(&conn, &[row_a.clone(), row_b.clone()], 100).unwrap());
+    let entries = load_addon_health(&conn, 110).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].addon_id, ADDON_B);
+    assert_eq!(entries[0].reason_code, "TORRENT_IMPORT_FILE_NOT_FOUND");
+
+    // The identical failure code repeated does not inflate counts or emit.
+    assert!(!sync_addon_health_from_rows(&conn, &[row_a.clone(), row_b], 120).unwrap());
+
+    row_a.last_status = TorrentTransferStatus::Error;
+    row_a.error_code = Some(ERROR_CODE_DISK_FULL.to_string());
+    assert!(sync_addon_health_from_rows(&conn, &[row_a.clone()], 130).unwrap());
+    assert!(!sync_addon_health_from_rows(&conn, &[row_a.clone()], 140).unwrap());
+    let entries = load_addon_health(&conn, 150).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .any(|entry| entry.addon_id == ADDON_A && entry.reason_code == ERROR_CODE_DISK_FULL));
+
+    // A healthy snapshot clears only the addon it evaluates.
+    row_a.last_status = TorrentTransferStatus::Done;
+    row_a.error_code = None;
+    row_a.import_status = TorrentImportStatus::Imported;
+    assert!(sync_addon_health_from_rows(&conn, &[row_a], 160).unwrap());
+    let entries = load_addon_health(&conn, 170).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].addon_id, ADDON_B);
+}
+#[test]
+fn poll_failure_health_is_attributed_to_targeted_addons_only() {
+    use crate::commands::addon_health::load_addon_health;
+    let conn = test_connection();
+    let mut active_a = base_row(ADDON_A, HASH);
+    active_a.last_status = TorrentTransferStatus::Downloading;
+    let mut paused_b = base_row(ADDON_B, HASH2);
+    paused_b.last_status = TorrentTransferStatus::Paused;
+
+    assert!(record_poll_failure_health(
+        &conn,
+        &[active_a.clone(), paused_b.clone()],
+        false,
+        "TORRENT_CLIENT_CONNECTION_REFUSED",
+        100,
+    )
+    .unwrap());
+    let entries = load_addon_health(&conn, 110).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].addon_id, ADDON_A);
+    assert_eq!(entries[0].reason_code, "TORRENT_CLIENT_CONNECTION_REFUSED");
+    assert!(!record_poll_failure_health(
+        &conn,
+        &[active_a, paused_b],
+        false,
+        "TORRENT_CLIENT_CONNECTION_REFUSED",
+        120,
+    )
+    .unwrap());
 }

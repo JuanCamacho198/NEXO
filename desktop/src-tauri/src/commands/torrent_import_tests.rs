@@ -22,9 +22,12 @@ fn test_connection() -> Connection {
     conn.execute_batch(include_str!("../../migrations/0002_books.sql")).unwrap();
     conn.execute_batch(include_str!("../../migrations/0004_desktop_feature_parity.sql")).unwrap();
     conn.execute_batch(include_str!("../../migrations/0005_hidden_books.sql")).unwrap();
-    conn.execute_batch(include_str!("../../migrations/0022_book_provenance.sql")).unwrap();
-    conn.execute_batch(include_str!("../../migrations/0023_torrent_transfers.sql")).unwrap();
-    conn.execute_batch(include_str!("../../migrations/0024_torrent_import.sql")).unwrap();
+    conn.execute_batch(include_str!("../../migrations/0011_book_metadata.sql")).unwrap();
+    conn.execute_batch(include_str!("../../migrations/0035_book_provenance.sql")).unwrap();
+    conn.execute_batch(include_str!("../../migrations/0037_torrent_transfers.sql")).unwrap();
+    conn.execute_batch(include_str!("../../migrations/0038_torrent_import.sql")).unwrap();
+    conn.execute_batch(include_str!("../../migrations/0039_torrent_failure_isolation.sql"))
+        .unwrap();
     conn
 }
 

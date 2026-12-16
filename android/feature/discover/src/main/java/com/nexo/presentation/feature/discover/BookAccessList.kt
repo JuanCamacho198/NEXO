@@ -254,7 +254,7 @@ fun BookAccessList(
             Text(
                 text = stringResource(R.string.addon_torrent_unavailable),
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                color = NexoColors.textSecondary,
+                color = colors.textSecondary,
                 modifier = Modifier.padding(top = 8.dp),
             )
         }

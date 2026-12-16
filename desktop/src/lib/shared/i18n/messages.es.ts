@@ -568,6 +568,84 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrentTransfers.error.clientUnavailable':
     'No se pudo contactar tu cliente de torrents. Verifica que esté activo y que el endpoint sea correcto.',
   'addons.torrentTransfers.error.generic': 'La transferencia por torrent falló.',
+  'addons.torrentTransfers.error.connectionRefused':
+    'uTorrent no acepta conexiones. Comprueba que esté abierto y que el puerto en Ajustes sea correcto.',
+  'addons.torrentTransfers.error.unreachable': 'No se puede contactar con uTorrent.',
+  'addons.torrentTransfers.error.wrongPort':
+    'El endpoint configurado no respondió como el WebUI clásico de uTorrent.',
+  'addons.torrentTransfers.error.authFailed': 'uTorrent rechazó el usuario o la contraseña.',
+  'addons.torrentTransfers.error.tokenFailed':
+    'uTorrent rechazó el token de sesión después de un reintento.',
+  'addons.torrentTransfers.error.unexpectedStatus':
+    'uTorrent devolvió una respuesta HTTP inesperada.',
+  'addons.torrentTransfers.error.parseError':
+    'uTorrent devolvió una respuesta que NEXO no pudo leer.',
+  'addons.torrentTransfers.error.timeout': 'uTorrent no respondió a tiempo.',
+  'addons.torrentTransfers.error.responseTooLarge':
+    'uTorrent devolvió una respuesta más grande de lo que NEXO acepta.',
+  'addons.torrentTransfers.error.apiError': 'uTorrent informó un error de API.',
+  'addons.torrentTransfers.error.invalidConfig': 'La configuración de uTorrent no es válida.',
+  'addons.torrentTransfers.error.endpointNotAllowed':
+    'La dirección del endpoint de uTorrent no está permitida.',
+  'addons.torrentTransfers.error.diskFull':
+    'uTorrent no pudo guardar la descarga porque el disco está lleno o sin espacio.',
+  'addons.torrentTransfers.warning.stalled':
+    'No se observó progreso en esta transferencia recientemente.',
+  'addons.torrentTransfers.refresh': 'Actualizar estado',
+  'addons.torrentTransfers.hint.connectionRefused':
+    'Abre uTorrent y verifica el puerto del endpoint en Ajustes.',
+  'addons.torrentTransfers.hint.unreachable':
+    'Comprueba que uTorrent esté abierto y que la configuración del endpoint sea correcta.',
+  'addons.torrentTransfers.hint.wrongPort':
+    'Revisa el puerto y la ruta base en Ajustes para el WebUI clásico de uTorrent.',
+  'addons.torrentTransfers.hint.authFailed': 'Actualiza las credenciales de uTorrent en Ajustes.',
+  'addons.torrentTransfers.hint.tokenFailed':
+    'Comprueba que el acceso WebUI esté habilitado y que las credenciales en Ajustes sean correctas.',
+  'addons.torrentTransfers.hint.unexpectedStatus':
+    'Comprueba que el endpoint configurado sea el WebUI clásico de uTorrent.',
+  'addons.torrentTransfers.hint.parseError':
+    'Revisa la configuración del endpoint e inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.timeout': 'Comprueba que uTorrent esté activo y responda.',
+  'addons.torrentTransfers.hint.responseTooLarge':
+    'Revisa el endpoint; otro servicio podría estar respondiendo.',
+  'addons.torrentTransfers.hint.apiError': 'Revisa uTorrent e inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.invalidConfig':
+    'Corrige la configuración del endpoint y las credenciales, luego inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.endpointNotAllowed':
+    'Usa una dirección de loopback o habilita el acceso a la LAN explícitamente en Ajustes.',
+  'addons.torrentTransfers.hint.diskFull':
+    'Libera espacio en el disco de descargas y luego reanuda la transferencia.',
+  'addons.torrentTransfers.hint.clientReported':
+    'Revisa uTorrent; puede quedarse sin espacio o no poder escribir en la carpeta de descargas.',
+  'addons.torrentTransfers.hint.notInClient':
+    'Reanuda o inicia el torrent de nuevo, o quita esta transferencia del panel.',
+  'addons.torrentTransfers.hint.disabled': 'Activa el soporte de torrents en Ajustes.',
+  'addons.torrentTransfers.hint.consentAck':
+    'Confirma el acuse de responsabilidad legal en Ajustes.',
+  'addons.torrentTransfers.hint.addonConsent': 'Concede permiso de torrents a este complemento.',
+  'addons.torrentTransfers.hint.notFound':
+    'Actualiza las transferencias o inicia el torrent de nuevo.',
+  'addons.torrentTransfers.hint.invalidInput': 'Elige otra opción de torrent.',
+  'addons.torrentTransfers.hint.registryFull':
+    'Cancela o termina una transferencia activa, luego inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.generic':
+    'Revisa uTorrent y la configuración de torrents, luego inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.stalled':
+    'Revisa uTorrent; la transferencia podría estar esperando peers. Actualiza el estado para volver a comprobar.',
+  'addons.torrentTransfers.hint.importNotFound':
+    'Asegúrate de que la descarga terminó y de que la carpeta de descargas es correcta, luego reintenta la importación.',
+  'addons.torrentTransfers.hint.importFailed':
+    'Comprueba que el archivo finalizado existe y se puede leer, luego reintenta la importación.',
+  'addons.torrentTransfers.hint.importUnsupported':
+    'Solo se pueden importar archivos EPUB, PDF o CBZ desde un torrent.',
+  'addons.torrentTransfers.hint.importTooLarge':
+    'Usa un archivo finalizado más pequeño; las importaciones están limitadas a 512 MiB.',
+  'addons.torrentTransfers.hint.importNotReady':
+    'Espera a que el torrent termine de descargarse, luego reintenta la importación.',
+  'addons.health.torrentReason': 'Problema de torrent: {{reason}}',
+  'addons.readSheet.torrent.degraded': 'Problema de torrent',
+  'addons.readSheet.torrent.degradedHint':
+    'Este complemento falló recientemente en el cliente de torrents; las demás opciones se listan primero.',
   'addons.torrentTransfers.import.pending': 'Esperando para importar a la biblioteca',
   'addons.torrentTransfers.import.imported': 'Importado a la biblioteca',
   'addons.torrentTransfers.import.notFound':

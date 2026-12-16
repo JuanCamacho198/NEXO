@@ -109,14 +109,16 @@ pub fn delete_addon_consent(conn: &rusqlite::Connection, addon_id: &str) -> rusq
     Ok(())
 }
 
-/// Delete both scope rows (`stream` + scope-qualified `library_meta`) for one
-/// addon. Uninstall and remote tombstones use this so no scope inherits.
+/// Delete every scope row (`stream` + scope-qualified `library_meta` and
+/// `torrent`) for one addon. Uninstall and remote tombstones use this so no
+/// scope inherits.
 pub fn delete_addon_consents_for(
     conn: &rusqlite::Connection,
     addon_id: &str,
 ) -> rusqlite::Result<usize> {
     conn.execute(
-        "DELETE FROM addon_consent WHERE addon_id = ?1 OR addon_id = ?1 || '#library_meta'",
+        "DELETE FROM addon_consent
+         WHERE addon_id = ?1 OR substr(addon_id, 1, length(?1) + 1) = ?1 || '#'",
         [addon_id],
     )
 }

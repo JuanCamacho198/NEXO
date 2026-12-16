@@ -164,8 +164,98 @@ describe('torrent transfers store', () => {
       'TORRENT_DISABLED',
     );
     expect(torrentTransferErrorMessageKey('TORRENT_CLIENT_CONNECTION_REFUSED')).toBe(
-      'addons.torrentTransfers.error.clientUnavailable',
+      'addons.torrentTransfers.error.connectionRefused',
     );
+  });
+  it('maps every typed torrent client failure to a distinct message and recovery hint', async () => {
+    const { torrentTransferErrorHintKey } =
+      await import('$lib/shared/services/addons/torrentTransfersStore.svelte');
+    const cases: Array<[string, string, string]> = [
+      [
+        'TORRENT_CLIENT_CONNECTION_REFUSED',
+        'addons.torrentTransfers.error.connectionRefused',
+        'addons.torrentTransfers.hint.connectionRefused',
+      ],
+      [
+        'TORRENT_CLIENT_UNREACHABLE',
+        'addons.torrentTransfers.error.unreachable',
+        'addons.torrentTransfers.hint.unreachable',
+      ],
+      [
+        'TORRENT_CLIENT_WRONG_PORT',
+        'addons.torrentTransfers.error.wrongPort',
+        'addons.torrentTransfers.hint.wrongPort',
+      ],
+      [
+        'TORRENT_CLIENT_AUTH_FAILED',
+        'addons.torrentTransfers.error.authFailed',
+        'addons.torrentTransfers.hint.authFailed',
+      ],
+      [
+        'TORRENT_CLIENT_TOKEN_FAILED',
+        'addons.torrentTransfers.error.tokenFailed',
+        'addons.torrentTransfers.hint.tokenFailed',
+      ],
+      [
+        'TORRENT_CLIENT_UNEXPECTED_STATUS',
+        'addons.torrentTransfers.error.unexpectedStatus',
+        'addons.torrentTransfers.hint.unexpectedStatus',
+      ],
+      [
+        'TORRENT_CLIENT_PARSE_ERROR',
+        'addons.torrentTransfers.error.parseError',
+        'addons.torrentTransfers.hint.parseError',
+      ],
+      [
+        'TORRENT_CLIENT_TIMEOUT',
+        'addons.torrentTransfers.error.timeout',
+        'addons.torrentTransfers.hint.timeout',
+      ],
+      [
+        'TORRENT_CLIENT_RESPONSE_TOO_LARGE',
+        'addons.torrentTransfers.error.responseTooLarge',
+        'addons.torrentTransfers.hint.responseTooLarge',
+      ],
+      [
+        'TORRENT_CLIENT_API_ERROR',
+        'addons.torrentTransfers.error.apiError',
+        'addons.torrentTransfers.hint.apiError',
+      ],
+      [
+        'TORRENT_CLIENT_INVALID_CONFIG',
+        'addons.torrentTransfers.error.invalidConfig',
+        'addons.torrentTransfers.hint.invalidConfig',
+      ],
+      [
+        'TORRENT_CLIENT_ENDPOINT_NOT_ALLOWED',
+        'addons.torrentTransfers.error.endpointNotAllowed',
+        'addons.torrentTransfers.hint.endpointNotAllowed',
+      ],
+      [
+        'TORRENT_CLIENT_DISK_FULL',
+        'addons.torrentTransfers.error.diskFull',
+        'addons.torrentTransfers.hint.diskFull',
+      ],
+      [
+        'TORRENT_TRANSFER_STALLED',
+        'addons.torrentTransfers.warning.stalled',
+        'addons.torrentTransfers.hint.stalled',
+      ],
+      [
+        'TORRENT_IMPORT_FILE_NOT_FOUND',
+        'addons.torrentTransfers.import.notFound',
+        'addons.torrentTransfers.hint.importNotFound',
+      ],
+      [
+        'TORRENT_UNKNOWN_ERROR',
+        'addons.torrentTransfers.error.generic',
+        'addons.torrentTransfers.hint.generic',
+      ],
+    ];
+    for (const [code, messageKey, hintKey] of cases) {
+      expect(torrentTransferErrorMessageKey(code)).toBe(messageKey);
+      expect(torrentTransferErrorHintKey(code)).toBe(hintKey);
+    }
   });
   it('pause, resume and cancel invoke their commands with the info hash', async () => {
     const invoke = vi.fn(async (command: string) => {

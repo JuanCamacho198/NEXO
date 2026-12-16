@@ -863,7 +863,7 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
     const ordered = uniqueByUrl(dedupeStreams(visibleStreams));
     const directStreams = ordered.filter(isBookStream);
     const owned = await this.ownedByLocalCatalog(book.id);
-    const downloadable = ordered.find((stream) => stream.source === 'download');
+    const downloadable = directStreams.find((stream) => stream.source === 'download');
     const canDownloadInApp = downloadable !== undefined && !owned;
     const torrentOptions = ordered.filter(isTorrentStream).map(toTorrentOption);
 

@@ -78,7 +78,7 @@ describe('AddonConsentService torrent scope', () => {
 
   it('withdrawal invokes the hook with the addon id', async () => {
     const hook = vi.fn();
-    const service = new AddonConsentService(new InMemoryAddonConsentStore(), hook);
+    const service = new AddonConsentService(new InMemoryAddonConsentStore(), undefined, hook);
     await service.grantTorrent(ADDON);
     await service.revokeTorrent(ADDON);
     expect(hook).toHaveBeenCalledTimes(1);
@@ -89,7 +89,7 @@ describe('AddonConsentService torrent scope', () => {
     const hook = vi.fn(async () => {
       throw new Error('torrent controller offline');
     });
-    const service = new AddonConsentService(new InMemoryAddonConsentStore(), hook);
+    const service = new AddonConsentService(new InMemoryAddonConsentStore(), undefined, hook);
     await service.grantTorrent(ADDON);
     await expect(service.revokeTorrent(ADDON)).resolves.toBeUndefined();
     expect(service.hasTorrentConsent(ADDON)).toBe(false);
@@ -98,7 +98,7 @@ describe('AddonConsentService torrent scope', () => {
   it('forget clears all three scopes and stops torrents for the addon', async () => {
     const hook = vi.fn();
     const store = new InMemoryAddonConsentStore();
-    const service = new AddonConsentService(store, hook);
+    const service = new AddonConsentService(store, undefined, hook);
     await service.grant(ADDON);
     await service.grantLibraryMeta(ADDON);
     await service.grantTorrent(ADDON);
@@ -119,7 +119,11 @@ describe('torrent transfer withdrawal seam', () => {
   });
 
   it('queues withdrawals when no controller is registered', async () => {
-    const hook = new AddonConsentService(new InMemoryAddonConsentStore(), stopAddonTorrents);
+    const hook = new AddonConsentService(
+      new InMemoryAddonConsentStore(),
+      undefined,
+      stopAddonTorrents,
+    );
     await hook.grantTorrent(ADDON);
     await hook.revokeTorrent(ADDON);
     expect(queuedTorrentWithdrawals()).toEqual([ADDON]);

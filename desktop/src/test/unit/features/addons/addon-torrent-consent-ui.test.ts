@@ -32,7 +32,7 @@ function harness(): {
   props: (granted: boolean) => Record<string, unknown>;
 } {
   const onRevoked = vi.fn();
-  const service = new AddonConsentService(new InMemoryAddonConsentStore(), onRevoked);
+  const service = new AddonConsentService(new InMemoryAddonConsentStore(), undefined, onRevoked);
   const state = createAddonConsentState({ consent: service });
   const props = (granted: boolean): Record<string, unknown> => ({
     t,

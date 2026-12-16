@@ -2,11 +2,14 @@
   import type { MessageKey } from '$lib/shared/i18n';
   import type { AccessGroup } from '$lib/shared/services/catalog';
   import type { TorrentAccessOption } from '$lib/shared/services/catalog/CatalogProvider';
+  import { torrentTransferErrorMessageKey } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
   import type { AddonReadState } from '../useAddonReadSheet.svelte';
 
   type Props = {
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     state: AddonReadState;
+    /** Addon id -> torrent failure reason code for degraded addons (T13). */
+    degradedByAddon?: Record<string, string>;
     onClose: () => void;
     onRetry: () => void;
     onAllow: () => void;
@@ -19,6 +22,7 @@
   let {
     t,
     state,
+    degradedByAddon = {},
     onClose,
     onRetry,
     onAllow,
@@ -27,6 +31,24 @@
     onDownloadOption = () => {},
     onStartTorrent = () => {},
   }: Props = $props();
+
+  function degradedReason(option: TorrentAccessOption): string | null {
+    const addonId = option.addonId ?? option.contributors[0];
+    if (addonId === undefined) return null;
+    const code = degradedByAddon[addonId];
+    if (code === undefined) return null;
+    return code.length > 0 ? code : 'TORRENT_UNKNOWN_ERROR';
+  }
+
+  function orderedTorrentOptions(options: readonly TorrentAccessOption[]): TorrentAccessOption[] {
+    const healthy: TorrentAccessOption[] = [];
+    const delayed: TorrentAccessOption[] = [];
+    for (const option of options) {
+      if (degradedReason(option) === null) healthy.push(option);
+      else delayed.push(option);
+    }
+    return [...healthy, ...delayed];
+  }
 
   const GROUP_ORDER: readonly AccessGroup[] = ['FREE', 'BUY', 'SUBSCRIBE'];
 
@@ -111,18 +133,32 @@
             {t('addons.readSheet.torrent.title')}
           </p>
           <ul class="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
-            {#each state.access.torrentOptions ?? [] as option (option.infoHash)}
-              <li class="flex items-center gap-2">
-                <span class="text-sm">
-                  {option.title ?? option.name ?? option.infoHash}
-                </span>
-                <button
-                  type="button"
-                  class="text-sm text-(--color-primary)"
-                  onclick={() => onStartTorrent?.(option)}
-                >
-                  {t('addons.readSheet.torrent.start')}
-                </button>
+            {#each orderedTorrentOptions(state.access.torrentOptions ?? []) as option (option.infoHash)}
+              {@const reason = degradedReason(option)}
+              <li class="flex flex-col gap-0.5">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm">
+                    {option.title ?? option.name ?? option.infoHash}
+                  </span>
+                  {#if reason !== null}
+                    <span role="status" class="text-xs text-(--color-text-muted)">
+                      {t('addons.readSheet.torrent.degraded')}:
+                      {t(torrentTransferErrorMessageKey(reason))}
+                    </span>
+                  {/if}
+                  <button
+                    type="button"
+                    class="text-sm text-(--color-primary)"
+                    onclick={() => onStartTorrent?.(option)}
+                  >
+                    {t('addons.readSheet.torrent.start')}
+                  </button>
+                </div>
+                {#if reason !== null}
+                  <p class="m-0 text-xs text-(--color-text-muted)">
+                    {t('addons.readSheet.torrent.degradedHint')}
+                  </p>
+                {/if}
               </li>
             {/each}
           </ul>

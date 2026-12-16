@@ -109,6 +109,39 @@ impl Torrent {
     pub fn is_complete(&self) -> bool {
         self.progress_permille >= 1000
     }
+
+    /// True when uTorrent reports an error whose status message indicates the
+    /// download target is out of disk space (or the volume cannot be written).
+    pub fn indicates_disk_full(&self) -> bool {
+        status_message_indicates_disk_full(self.status_message.as_deref().unwrap_or(""))
+    }
+}
+
+/// Bounded, case-insensitive heuristic over uTorrent's status message text for
+/// disk-full failures. Kept independent of the status bitfield so either the
+/// error bit or the text alone can surface the typed disk-full hint.
+pub fn status_message_indicates_disk_full(message: &str) -> bool {
+    let text = message.trim().to_ascii_lowercase();
+    if text.is_empty() {
+        return false;
+    }
+    const PATTERNS: [&str; 14] = [
+        "disk full",
+        "disk is full",
+        "no disk space",
+        "no space",
+        "not enough space",
+        "not enough disk",
+        "not enough room",
+        "insufficient space",
+        "insufficient disk",
+        "out of disk",
+        "out of space",
+        "disco lleno",
+        "sin espacio",
+        "espacio insuficiente",
+    ];
+    PATTERNS.iter().any(|pattern| text.contains(pattern))
 }
 
 /// One entry parsed from `action=getfiles`.
@@ -149,6 +182,30 @@ pub fn info_hash_from_magnet(magnet: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn disk_full_torrent(message: Option<&str>) -> Torrent {
+        Torrent {
+            hash: "A".repeat(40),
+            status_bits: status_bits::ERROR,
+            status: TorrentStatus::Error,
+            name: String::new(),
+            size_bytes: 0,
+            progress_permille: 0,
+            progress_percent: 0.0,
+            downloaded_bytes: 0,
+            uploaded_bytes: 0,
+            ratio_permille: 0,
+            upload_speed_bps: 0,
+            download_speed_bps: 0,
+            eta_seconds: 0,
+            label: String::new(),
+            download_url: None,
+            status_message: message.map(str::to_string),
+            added_at: None,
+            completed_at: None,
+            save_path: None,
+        }
+    }
 
     #[test]
     fn magnet_hash_is_uppercased() {
@@ -201,6 +258,18 @@ mod tests {
         assert_eq!(derive_status(status_bits::QUEUED, 10), TorrentStatus::Queued);
         assert_eq!(derive_status(status_bits::STARTED, 500), TorrentStatus::Downloading);
         assert_eq!(derive_status(status_bits::LOADED, 500), TorrentStatus::Queued);
+    }
+
+    #[test]
+    fn disk_full_status_message_detection_is_case_insensitive_and_bounded() {
+        assert!(status_message_indicates_disk_full("Not enough disk space"));
+        assert!(status_message_indicates_disk_full("DISK FULL"));
+        assert!(status_message_indicates_disk_full("No space left on device"));
+        assert!(status_message_indicates_disk_full("Insufficient space"));
+        assert!(!status_message_indicates_disk_full("Tracker error"));
+        assert!(!status_message_indicates_disk_full(""));
+        assert!(disk_full_torrent(Some("Not enough space on disk")).indicates_disk_full());
+        assert!(!disk_full_torrent(None).indicates_disk_full());
     }
 
     #[test]

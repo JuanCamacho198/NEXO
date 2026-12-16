@@ -73,7 +73,6 @@ export interface AddonReadSheetDeps {
 function hasOptions(access: AddonAccessResolution): boolean {
   return access.options.length > 0 || (access.torrentOptions?.length ?? 0) > 0;
 }
-}
 
 function hasUsableAccess(access: AddonAccessResolution): boolean {
   return hasOptions(access) || access.canDownloadInApp;

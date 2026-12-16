@@ -2,6 +2,7 @@
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import {
     isTorrentTransferActive,
+    torrentTransferErrorHintKey,
     torrentTransferErrorMessageKey,
     torrentTransfersStore,
     type TorrentTransfer,
@@ -32,6 +33,9 @@
   }
   function errorKey(code: string | null): MessageKey {
     return torrentTransferErrorMessageKey(code ?? '');
+  }
+  function hintKey(code: string | null): MessageKey {
+    return torrentTransferErrorHintKey(code ?? '');
   }
   function showProgress(transfer: TorrentTransfer): boolean {
     return (
@@ -74,9 +78,14 @@
       {t('addons.torrentTransfers.title')}
     </h2>
     {#if store.lastErrorCode !== null}
-      <p role="alert" class="m-0 text-sm text-(--color-text-muted)">
-        {t(errorKey(store.lastErrorCode))}
-      </p>
+      <div role="alert" class="flex flex-col gap-0.5">
+        <p class="m-0 text-sm text-(--color-text-muted)">
+          {t(errorKey(store.lastErrorCode))}
+        </p>
+        <p class="m-0 text-xs text-(--color-text-muted)">
+          {t(hintKey(store.lastErrorCode))}
+        </p>
+      </div>
     {/if}
     <ul class="m-0 flex list-none flex-col gap-2 p-0">
       {#each store.transfers as transfer (transfer.infoHash)}
@@ -97,20 +106,49 @@
             <p role="status" class="m-0 text-xs text-(--color-text-muted)">
               {t(errorKey(transfer.errorCode ?? null))}
             </p>
+            <p class="m-0 text-xs text-(--color-text-muted)">
+              {t(hintKey(transfer.errorCode ?? null))}
+            </p>
           {/if}
-          {#if showImportState(transfer)}
+          {#if transfer.warningCode}
             <div class="flex items-center gap-2">
               <p role="status" class="m-0 text-xs text-(--color-text-muted)">
-                {t(importMessageKey(transfer))}
+                {t(errorKey(transfer.warningCode))}
               </p>
+              <button
+                type="button"
+                class="text-sm"
+                disabled={store.busyInfoHash === transfer.infoHash}
+                onclick={() => void store.poll()}
+              >
+                {t('addons.torrentTransfers.refresh')}
+              </button>
+            </div>
+            <p class="m-0 text-xs text-(--color-text-muted)">
+              {t(hintKey(transfer.warningCode))}
+            </p>
+          {/if}
+          {#if showImportState(transfer)}
+            <div class="flex flex-col gap-0.5">
+              <div class="flex items-center gap-2">
+                <p role="status" class="m-0 text-xs text-(--color-text-muted)">
+                  {t(importMessageKey(transfer))}
+                </p>
+                {#if canRetryImport(transfer)}
+                  <button
+                    type="button"
+                    class="text-sm"
+                    disabled={store.busyInfoHash === transfer.infoHash}
+                    onclick={() => void store.retryImport(transfer.infoHash)}
+                  >
+                    {t('addons.torrentTransfers.import.retry')}
+                  </button>
+                {/if}
+              </div>
               {#if canRetryImport(transfer)}
-                <button
-                  type="button"
-                  class="text-sm"
-                  onclick={() => void store.retryImport(transfer.infoHash)}
-                >
-                  {t('addons.torrentTransfers.import.retry')}
-                </button>
+                <p class="m-0 text-xs text-(--color-text-muted)">
+                  {t(hintKey(transfer.importErrorCode ?? null))}
+                </p>
               {/if}
             </div>
           {/if}
@@ -119,6 +157,7 @@
               <button
                 type="button"
                 class="text-sm"
+                disabled={store.busyInfoHash === transfer.infoHash}
                 onclick={() => void store.resume(transfer.infoHash)}
               >
                 {t('addons.torrentTransfers.resume')}
@@ -127,6 +166,7 @@
               <button
                 type="button"
                 class="text-sm"
+                disabled={store.busyInfoHash === transfer.infoHash}
                 onclick={() => void store.pause(transfer.infoHash)}
               >
                 {t('addons.torrentTransfers.pause')}
@@ -135,6 +175,7 @@
             <button
               type="button"
               class="text-sm"
+              disabled={store.busyInfoHash === transfer.infoHash}
               onclick={() => void store.cancel(transfer.infoHash)}
             >
               {t('addons.torrentTransfers.cancel')}

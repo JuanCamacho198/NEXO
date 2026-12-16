@@ -156,6 +156,98 @@ describe('TorrentTransfersPanel', () => {
     await user.click(screen.getByRole('button', { name: 'addons.torrentTransfers.cancel' }));
     await vi.waitFor(() => expect(screen.queryByText('Moby Dick, EPUB')).toBeNull());
   });
+  it('shows a localized message and recovery hint for typed client failures', async () => {
+    const invoke = vi.fn(async (command: string) => {
+      if (command === 'getTorrentTransfers') {
+        return [
+          transferDto({
+            status: 'error',
+            errorCode: 'TORRENT_CLIENT_DISK_FULL',
+            progressPercent: 0,
+          }),
+          transferDto({
+            infoHash: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b',
+            title: 'Second book',
+            status: 'error',
+            errorCode: 'TORRENT_CLIENT_CONNECTION_REFUSED',
+            progressPercent: 0,
+          }),
+        ];
+      }
+      return [];
+    });
+    const store = new TorrentTransfersStore({
+      invoke: invoke as unknown as TorrentTransferInvoke,
+      listen: async () => () => undefined,
+    });
+    render(TorrentTransfersPanel, { t, store });
+    await vi.waitFor(() =>
+      expect(screen.getByText('addons.torrentTransfers.error.diskFull')).toBeTruthy(),
+    );
+    expect(screen.getByText('addons.torrentTransfers.hint.diskFull')).toBeTruthy();
+    expect(screen.getByText('addons.torrentTransfers.error.connectionRefused')).toBeTruthy();
+    expect(screen.getByText('addons.torrentTransfers.hint.connectionRefused')).toBeTruthy();
+  });
+  it('shows a stalled warning with a refresh affordance and recovers', async () => {
+    const user = userEvent.setup();
+    let stalled = true;
+    const invoke = vi.fn(async (command: string) => {
+      if (command === 'getTorrentTransfers') {
+        return [transferDto({ warningCode: stalled ? 'TORRENT_TRANSFER_STALLED' : undefined })];
+      }
+      if (command === 'pollTorrentTransfers') {
+        stalled = false;
+        return [transferDto({ status: 'downloading', progressPercent: 80 })];
+      }
+      return [];
+    });
+    const store = new TorrentTransfersStore({
+      invoke: invoke as unknown as TorrentTransferInvoke,
+      listen: async () => () => undefined,
+    });
+    render(TorrentTransfersPanel, { t, store });
+    await vi.waitFor(() =>
+      expect(screen.getByText('addons.torrentTransfers.warning.stalled')).toBeTruthy(),
+    );
+    expect(screen.getByText('addons.torrentTransfers.hint.stalled')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'addons.torrentTransfers.refresh' }));
+    await vi.waitFor(() =>
+      expect(screen.queryByText('addons.torrentTransfers.warning.stalled')).toBeNull(),
+    );
+    expect(invoke).toHaveBeenCalledWith('pollTorrentTransfers');
+    expect(store.transfers[0]?.warningCode).toBeUndefined();
+  });
+  it('disables row actions while an action is in flight', async () => {
+    const pending: { resolve: ((value: unknown) => void) | null } = { resolve: null };
+    const invoke = vi.fn((command: string) => {
+      if (command === 'getTorrentTransfers') {
+        return Promise.resolve([transferDto({ status: 'paused' })]);
+      }
+      if (command === 'resumeTorrentTransfer') {
+        return new Promise((resolve) => {
+          pending.resolve = resolve;
+        });
+      }
+      return Promise.resolve([]);
+    });
+    const store = new TorrentTransfersStore({
+      invoke: invoke as unknown as TorrentTransferInvoke,
+      listen: async () => () => undefined,
+    });
+    render(TorrentTransfersPanel, { t, store });
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'addons.torrentTransfers.resume' })).toBeTruthy(),
+    );
+    const resumePromise = store.resume(HASH);
+    await vi.waitFor(() => expect(store.busyInfoHash).toBe(HASH));
+    const resumeButton = screen.getByRole('button', { name: 'addons.torrentTransfers.resume' });
+    expect((resumeButton as HTMLButtonElement).disabled).toBe(true);
+    const cancelButton = screen.getByRole('button', { name: 'addons.torrentTransfers.cancel' });
+    expect((cancelButton as HTMLButtonElement).disabled).toBe(true);
+    pending.resolve?.([transferDto({ status: 'downloading' })]);
+    await resumePromise;
+    expect(store.busyInfoHash).toBeNull();
+  });
   it('shows a typed error alert when a transfer command is blocked', async () => {
     const invoke = vi.fn(async (command: string) => {
       if (command === 'getTorrentTransfers') {

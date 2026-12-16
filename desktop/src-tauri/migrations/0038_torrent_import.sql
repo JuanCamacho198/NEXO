@@ -1,4 +1,4 @@
--- 0024_torrent_import: import state for completed torrent transfers and the
+-- 0038_torrent_import: import state for completed torrent transfers and the
 -- provenance record of each file handed to the local-library import pipeline.
 --
 -- `torrent_transfers` keeps the T11 registry shape; the import columns are

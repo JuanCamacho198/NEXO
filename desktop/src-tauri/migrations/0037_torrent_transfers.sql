@@ -1,4 +1,4 @@
--- 0023_torrent_transfers: bounded registry of torrent transfers NEXO started.
+-- 0037_torrent_transfers: bounded registry of torrent transfers NEXO started.
 -- The primary key is the normalized lowercase 40-char hex info hash. Only
 -- rows in this table are ever adopted by torrent commands or reconciled
 -- against the local client; user-added torrents are never touched.

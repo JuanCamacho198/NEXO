@@ -22,6 +22,9 @@
 //! `code`; [`TorrentError`] maps onto stable client error codes that a later
 //! health surface can refine.
 use crate::commands::addon_consent::has_addon_torrent_consent;
+use crate::commands::addon_health::{
+    clear_addon_health, publish_addon_health, record_addon_health_failure,
+};
 use crate::commands::torrent_import::{
     attempt_transfer_imports, load_torrent_download_dir, transfer_is_complete_for_import,
     TorrentImportStatus,
@@ -35,7 +38,7 @@ use crate::torrent::{Torrent, TorrentClient, TorrentError, TorrentFile, TorrentS
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,6 +57,12 @@ pub const MAX_MAGNET_BYTES: usize = 8192;
 pub const MAX_REGISTRY_TRANSFERS: usize = 200;
 pub const ERROR_CODE_NOT_IN_CLIENT: &str = "TORRENT_TRANSFER_NOT_IN_CLIENT";
 pub const ERROR_CODE_CLIENT_ERROR: &str = "TORRENT_TRANSFER_CLIENT_ERROR";
+pub const ERROR_CODE_DISK_FULL: &str = "TORRENT_CLIENT_DISK_FULL";
+pub const WARNING_CODE_STALLED: &str = "TORRENT_TRANSFER_STALLED";
+/// No-progress window after which an active download is flagged as stalled.
+pub const TORRENT_STALL_WINDOW_SECONDS: i64 = 120;
+/// Upper bound for the capped exponential poll backoff.
+pub const TORRENT_POLL_BACKOFF_CAP: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TorrentTransferStatus {
@@ -240,6 +249,8 @@ pub struct TorrentTransferDto {
     pub upload_speed_bps: u64,
     pub eta_seconds: u64,
     pub error_code: Option<String>,
+    /// Derived warning for a transfer that is still alive but not moving.
+    pub warning_code: Option<String>,
     pub import_status: TorrentImportStatus,
     pub import_error_code: Option<String>,
     pub import_book_id: Option<String>,
@@ -290,6 +301,8 @@ pub struct TorrentTransferRow {
     pub upload_speed_bps: u64,
     pub eta_seconds: u64,
     pub updated_at: i64,
+    pub last_progress_at: Option<i64>,
+    pub stalled: bool,
     pub import_status: TorrentImportStatus,
     pub import_error_code: Option<String>,
     pub import_book_id: Option<String>,
@@ -506,7 +519,7 @@ pub fn check_torrent_start_gates(
 }
 #[derive(Debug, Clone)]
 pub enum PreparedStart {
-    Existing(TorrentTransferDto),
+    Existing(Box<TorrentTransferDto>),
     New(ValidatedStartRequest),
 }
 /// Gate + validate + idempotency precheck run inside one repository lock.
@@ -523,7 +536,7 @@ pub fn prepare_start(
     if let Some(existing) = load_transfer_row(repo.connection(), &request.info_hash)
         .map_err(|error| TorrentTransferError::store_error(error.to_string()))?
     {
-        return Ok(PreparedStart::Existing(row_to_dto(existing)));
+        return Ok(PreparedStart::Existing(Box::new(row_to_dto(existing))));
     }
     Ok(PreparedStart::New(request))
 }
@@ -648,6 +661,8 @@ fn row_from_db(row: &rusqlite::Row<'_>) -> rusqlite::Result<TorrentTransferRow> 
         upload_speed_bps: row.get(16)?,
         eta_seconds: row.get(17)?,
         updated_at: row.get(18)?,
+        last_progress_at: row.get(25)?,
+        stalled: row.get::<_, i64>(26)? != 0,
         import_status,
         import_error_code: row.get(20)?,
         import_book_id: row.get(21)?,
@@ -662,7 +677,8 @@ pub fn load_transfer_rows(conn: &Connection) -> rusqlite::Result<Vec<TorrentTran
                 file_must_include, sources_json, added_at, last_status, error_code,
                 progress_percent, downloaded_bytes, total_bytes, download_speed_bps,
                 upload_speed_bps, eta_seconds, updated_at, import_status, import_error_code,
-                import_book_id, import_file_name, import_attempted_at, imported_at
+                import_book_id, import_file_name, import_attempted_at, imported_at,
+                last_progress_at, stalled
          FROM torrent_transfers
          ORDER BY added_at ASC, info_hash ASC",
     )?;
@@ -678,7 +694,8 @@ pub fn load_transfer_row(
                 file_must_include, sources_json, added_at, last_status, error_code,
                 progress_percent, downloaded_bytes, total_bytes, download_speed_bps,
                 upload_speed_bps, eta_seconds, updated_at, import_status, import_error_code,
-                import_book_id, import_file_name, import_attempted_at, imported_at
+                import_book_id, import_file_name, import_attempted_at, imported_at,
+                last_progress_at, stalled
          FROM torrent_transfers WHERE info_hash = ?1",
         params![info_hash],
         row_from_db,
@@ -725,9 +742,9 @@ pub fn persist_started_transfer(
             info_hash, addon_id, book_id, name, title, format_hint, file_idx,
             file_must_include, sources_json, added_at, last_status, error_code,
             progress_percent, downloaded_bytes, total_bytes, download_speed_bps,
-            upload_speed_bps, eta_seconds, updated_at
+            upload_speed_bps, eta_seconds, updated_at, last_progress_at, stalled
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL,
-                   0, 0, 0, 0, 0, 0, ?10)",
+                   0, 0, 0, 0, 0, 0, ?10, ?10, 0)",
         params![
             request.info_hash,
             request.addon_id,
@@ -752,8 +769,8 @@ pub fn persist_row_snapshot(conn: &Connection, row: &TorrentTransferRow) -> rusq
         "UPDATE torrent_transfers
          SET last_status = ?1, error_code = ?2, progress_percent = ?3, downloaded_bytes = ?4,
              total_bytes = ?5, download_speed_bps = ?6, upload_speed_bps = ?7, eta_seconds = ?8,
-             updated_at = ?9
-         WHERE info_hash = ?10",
+             updated_at = ?9, last_progress_at = ?10, stalled = ?11
+         WHERE info_hash = ?12",
         params![
             row.last_status.as_db_str(),
             row.error_code,
@@ -764,6 +781,8 @@ pub fn persist_row_snapshot(conn: &Connection, row: &TorrentTransferRow) -> rusq
             row.upload_speed_bps,
             row.eta_seconds,
             row.updated_at,
+            row.last_progress_at,
+            i64::from(row.stalled),
             row.info_hash,
         ],
     )?;
@@ -788,6 +807,7 @@ fn row_to_dto(row: TorrentTransferRow) -> TorrentTransferDto {
         upload_speed_bps: row.upload_speed_bps,
         eta_seconds: row.eta_seconds,
         error_code: row.error_code,
+        warning_code: if row.stalled { Some(WARNING_CODE_STALLED.to_string()) } else { None },
         import_status: row.import_status,
         import_error_code: row.import_error_code,
         import_book_id: row.import_book_id,
@@ -807,9 +827,16 @@ fn rows_to_dtos(rows: Vec<TorrentTransferRow>) -> Vec<TorrentTransferDto> {
 pub fn apply_torrent_snapshot(row: &mut TorrentTransferRow, torrent: Option<&Torrent>, now: i64) {
     match torrent {
         Some(torrent) => {
+            let previous_status = row.last_status;
+            let previous_downloaded = row.downloaded_bytes;
+            let previous_progress = row.progress_percent;
             let next = TorrentTransferStatus::from_client_status(torrent.status);
             row.error_code = if next == TorrentTransferStatus::Error {
-                Some(ERROR_CODE_CLIENT_ERROR.to_string())
+                if torrent.indicates_disk_full() {
+                    Some(ERROR_CODE_DISK_FULL.to_string())
+                } else {
+                    Some(ERROR_CODE_CLIENT_ERROR.to_string())
+                }
             } else {
                 None
             };
@@ -821,6 +848,7 @@ pub fn apply_torrent_snapshot(row: &mut TorrentTransferRow, torrent: Option<&Tor
             row.upload_speed_bps = torrent.upload_speed_bps;
             row.eta_seconds = torrent.eta_seconds;
             row.updated_at = now;
+            update_stall_state(row, previous_status, previous_downloaded, previous_progress, now);
         }
         None => {
             if row.last_status.is_terminal() {
@@ -828,12 +856,45 @@ pub fn apply_torrent_snapshot(row: &mut TorrentTransferRow, torrent: Option<&Tor
             }
             row.last_status = TorrentTransferStatus::Error;
             row.error_code = Some(ERROR_CODE_NOT_IN_CLIENT.to_string());
+            row.stalled = false;
             row.download_speed_bps = 0;
             row.upload_speed_bps = 0;
             row.eta_seconds = 0;
             row.updated_at = now;
         }
     }
+}
+
+fn update_stall_state(
+    row: &mut TorrentTransferRow,
+    previous_status: TorrentTransferStatus,
+    previous_downloaded: u64,
+    previous_progress: f64,
+    now: i64,
+) {
+    if row.last_status != TorrentTransferStatus::Downloading {
+        row.stalled = false;
+        return;
+    }
+    let progress_changed = row.downloaded_bytes != previous_downloaded
+        || (row.progress_percent - previous_progress).abs() > f64::EPSILON;
+    let was_downloading = previous_status == TorrentTransferStatus::Downloading;
+    if progress_changed || !was_downloading || row.last_progress_at.is_none() {
+        row.last_progress_at = Some(now);
+        row.stalled = false;
+        return;
+    }
+    let last_progress = row.last_progress_at.unwrap_or(now);
+    if now.saturating_sub(last_progress) >= TORRENT_STALL_WINDOW_SECONDS {
+        row.stalled = true;
+    }
+}
+
+/// Whether a registry row should keep the background poller alive. Stalled
+/// transfers stay visible and recover on a later poll/refresh but do not keep
+/// polling by themselves.
+pub fn row_keeps_poller_alive(row: &TorrentTransferRow) -> bool {
+    (row.last_status.is_poll_active() && !row.stalled) || import_pending_for_row(row)
 }
 /// Reconcile registry rows against a client `list_torrents()` snapshot.
 /// Matching is by case-insensitive hash and only registry rows are inspected;
@@ -886,7 +947,7 @@ fn apply_pause(conn: &Connection, hash: &str, now: i64) -> Result<(), TorrentTra
     conn.execute(
         "UPDATE torrent_transfers
          SET last_status = ?1, download_speed_bps = 0, upload_speed_bps = 0, eta_seconds = 0,
-             updated_at = ?2
+             stalled = 0, updated_at = ?2
          WHERE info_hash = ?3",
         params![TorrentTransferStatus::Paused.as_db_str(), now, hash],
     )
@@ -910,7 +971,8 @@ fn resume_decision(conn: &Connection, hash: &str) -> Result<ResumeDecision, Torr
 fn apply_resume(conn: &Connection, hash: &str, now: i64) -> Result<(), TorrentTransferError> {
     conn.execute(
         "UPDATE torrent_transfers
-         SET last_status = ?1, error_code = NULL, updated_at = ?2
+         SET last_status = ?1, error_code = NULL, stalled = 0, last_progress_at = ?2,
+             updated_at = ?2
          WHERE info_hash = ?3",
         params![TorrentTransferStatus::Queued.as_db_str(), now, hash],
     )
@@ -979,6 +1041,97 @@ pub(crate) fn import_pending_for_row(row: &TorrentTransferRow) -> bool {
         && row.import_status == TorrentImportStatus::Pending
         && counts_as_registry_row(row)
 }
+/// Reflect registry row failures in per-addon health: a failing row degrades
+/// its owning addon, otherwise a healthy snapshot clears that addon's health.
+pub fn sync_addon_health_from_rows(
+    conn: &Connection,
+    rows: &[TorrentTransferRow],
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let mut per_addon: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for row in rows {
+        if row.addon_id.is_empty() {
+            continue;
+        }
+        per_addon.entry(row.addon_id.as_str()).or_insert(None);
+    }
+    // Client/transfer errors take precedence over import errors for the same addon.
+    for row in rows {
+        if let Some(code) = row.error_code.as_deref() {
+            if let Some(entry) = per_addon.get_mut(row.addon_id.as_str()) {
+                if entry.is_none() {
+                    *entry = Some(code);
+                }
+            }
+        }
+    }
+    for row in rows {
+        if !matches!(row.import_status, TorrentImportStatus::Error | TorrentImportStatus::NotFound)
+        {
+            continue;
+        }
+        if let Some(code) = row.import_error_code.as_deref() {
+            if let Some(entry) = per_addon.get_mut(row.addon_id.as_str()) {
+                if entry.is_none() {
+                    *entry = Some(code);
+                }
+            }
+        }
+    }
+    let mut changed = false;
+    for (addon_id, failure) in per_addon {
+        changed |= match failure {
+            Some(code) => record_addon_health_failure(conn, addon_id, code, now)?,
+            None => clear_addon_health(conn, addon_id)?,
+        };
+    }
+    Ok(changed)
+}
+
+/// Addons that own a registry row targeted by a poll pass. Used to attribute
+/// a client-level poll failure to the options that depend on it.
+pub fn record_poll_failure_health(
+    conn: &Connection,
+    rows: &[TorrentTransferRow],
+    reconcile_paused: bool,
+    error_code: &str,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let addons: BTreeSet<&str> = rows
+        .iter()
+        .filter(|row| row_is_poll_target(row, reconcile_paused))
+        .map(|row| row.addon_id.as_str())
+        .filter(|addon_id| !addon_id.is_empty())
+        .collect();
+    let mut changed = false;
+    for addon_id in addons {
+        changed |= record_addon_health_failure(conn, addon_id, error_code, now)?;
+    }
+    Ok(changed)
+}
+
+fn row_is_poll_target(row: &TorrentTransferRow, reconcile_paused: bool) -> bool {
+    if reconcile_paused {
+        !row.last_status.is_terminal() || import_pending_for_row(row)
+    } else {
+        row.last_status.is_poll_active() || import_pending_for_row(row)
+    }
+}
+
+fn record_poll_failure_for_state(
+    state: &AppState,
+    rows: &[TorrentTransferRow],
+    reconcile_paused: bool,
+    code: &str,
+    now: i64,
+) -> bool {
+    let Ok(repo) = state.repository.lock() else {
+        return false;
+    };
+    record_poll_failure_health(repo.connection(), rows, reconcile_paused, code, now)
+        .unwrap_or(false)
+}
+
 pub(crate) fn snapshot_from_state(
     state: &AppState,
 ) -> Result<Vec<TorrentTransferDto>, TorrentTransferError> {
@@ -1013,7 +1166,43 @@ fn poller_should_continue(app: &AppHandle) -> bool {
     let Ok(rows) = load_transfer_rows(repo.connection()) else {
         return false;
     };
-    rows.iter().any(|row| row.last_status.is_poll_active() || import_pending_for_row(row))
+    rows.iter().any(row_keeps_poller_alive)
+}
+
+/// Capped exponential poll backoff with once-per-distinct-code logging.
+#[derive(Debug, Default)]
+pub struct PollBackoff {
+    consecutive_failures: u32,
+    logged_codes: HashSet<String>,
+}
+
+impl PollBackoff {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn consecutive_failures(&self) -> u32 {
+        self.consecutive_failures
+    }
+
+    pub fn record_success(&mut self) {
+        self.consecutive_failures = 0;
+        self.logged_codes.clear();
+    }
+
+    /// Returns the delay before the next poll and whether this failure code is
+    /// new since the last success (callers log only when it is new).
+    pub fn record_failure(&mut self, code: &str) -> (Duration, bool) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        let should_log = self.logged_codes.insert(code.to_string());
+        (poll_backoff_delay(self.consecutive_failures), should_log)
+    }
+}
+
+pub fn poll_backoff_delay(failures: u32) -> Duration {
+    let exponent = failures.saturating_sub(1).min(4);
+    let delay = TORRENT_POLL_INTERVAL.saturating_mul(1u32 << exponent);
+    delay.min(TORRENT_POLL_BACKOFF_CAP)
 }
 /// Ensure the bounded background poller is running (idempotent: one loop).
 pub fn ensure_torrent_poller(app: &AppHandle) {
@@ -1051,9 +1240,9 @@ fn clear_poller_flag(app: &AppHandle) {
     }
     drop(slot);
 }
-async fn sleep_until_next_poll(flag: &AtomicBool) -> bool {
+async fn sleep_until_next_poll(flag: &AtomicBool, wait: Duration) -> bool {
     let mut waited = Duration::ZERO;
-    while waited < TORRENT_POLL_INTERVAL {
+    while waited < wait {
         if !flag.load(Ordering::SeqCst) {
             return false;
         }
@@ -1068,17 +1257,28 @@ async fn tokio_sleep_step() {
         tauri::async_runtime::spawn_blocking(|| std::thread::sleep(TORRENT_POLL_SLEEP_STEP)).await;
 }
 async fn poller_loop(app: AppHandle, flag: Arc<AtomicBool>) {
+    let mut backoff = PollBackoff::new();
     loop {
         if !flag.load(Ordering::SeqCst) {
             break;
         }
-        if let Err(error) = poll_once_inner(&app, false).await {
-            eprintln!("[nexo] torrent transfer poll failed: {}", error.code);
-        }
+        let wait = match poll_once_inner(&app, false).await {
+            Ok(_) => {
+                backoff.record_success();
+                TORRENT_POLL_INTERVAL
+            }
+            Err(error) => {
+                let (delay, should_log) = backoff.record_failure(&error.code);
+                if should_log {
+                    eprintln!("[nexo] torrent transfer poll failed: {}", error.code);
+                }
+                delay
+            }
+        };
         if !poller_should_continue(&app) {
             break;
         }
-        if !sleep_until_next_poll(&flag).await {
+        if !sleep_until_next_poll(&flag, wait).await {
             break;
         }
     }
@@ -1109,13 +1309,7 @@ async fn poll_once_inner(
         }
         let settings = load_torrent_settings(&repo)
             .map_err(|error| TorrentTransferError::store_error(error.to_string()))?;
-        let has_targets = rows.iter().any(|row| {
-            if reconcile_paused {
-                !row.last_status.is_terminal() || import_pending_for_row(row)
-            } else {
-                row.last_status.is_poll_active() || import_pending_for_row(row)
-            }
-        });
+        let has_targets = rows.iter().any(|row| row_is_poll_target(row, reconcile_paused));
         if !settings.enabled || !settings.consent_acknowledged || !has_targets {
             return Ok(rows_to_dtos(rows));
         }
@@ -1127,11 +1321,33 @@ async fn poll_once_inner(
             .lock()
             .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
         let store = credential_store_for(&state.app_data_dir);
-        build_utorrent_client(&repo, &store).map_err(TorrentTransferError::from)?
+        let client = build_utorrent_client(&repo, &store);
+        match client {
+            Ok(client) => client,
+            Err(error) => {
+                drop(repo);
+                let mapped = TorrentTransferError::from(error);
+                let now = Utc::now().timestamp();
+                if record_poll_failure_for_state(&state, &rows, reconcile_paused, &mapped.code, now)
+                {
+                    publish_addon_health(app);
+                }
+                return Err(mapped);
+            }
+        }
     };
     let now = Utc::now().timestamp();
-    let (updated, torrents) = fetch_and_reconcile_with_list(&client, rows, now).await?;
-    let (dtos, pending_imports, download_dir) = {
+    let (updated, torrents) = match fetch_and_reconcile_with_list(&client, rows.clone(), now).await
+    {
+        Ok(result) => result,
+        Err(error) => {
+            if record_poll_failure_for_state(&state, &rows, reconcile_paused, &error.code, now) {
+                publish_addon_health(app);
+            }
+            return Err(error);
+        }
+    };
+    let (dtos, pending_imports, download_dir, mut health_changed) = {
         let repo = state
             .repository
             .lock()
@@ -1143,12 +1359,17 @@ async fn poll_once_inner(
         }
         let rows = load_transfer_rows(conn)
             .map_err(|error| TorrentTransferError::store_error(error.to_string()))?;
+        let health_changed = sync_addon_health_from_rows(conn, &rows, now)
+            .map_err(|error| TorrentTransferError::store_error(error.to_string()))?;
         let pending_imports: Vec<TorrentTransferRow> =
             rows.iter().filter(|row| import_pending_for_row(row)).cloned().collect();
         let download_dir = load_torrent_download_dir(&repo);
-        (rows_to_dtos(rows), pending_imports, download_dir)
+        (rows_to_dtos(rows), pending_imports, download_dir, health_changed)
     };
     if pending_imports.is_empty() {
+        if health_changed {
+            publish_addon_health(app);
+        }
         emit_snapshot(app, &dtos);
         return Ok(dtos);
     }
@@ -1167,16 +1388,23 @@ async fn poll_once_inner(
     {
         eprintln!("[nexo] torrent transfer import pass failed: {}", error.code);
     }
+    let now_after = Utc::now().timestamp();
     let dtos = {
         let repo = state
             .repository
             .lock()
             .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
-        rows_to_dtos(
-            load_transfer_rows(repo.connection())
-                .map_err(|error| TorrentTransferError::store_error(error.to_string()))?,
-        )
+        let conn = repo.connection();
+        let rows = load_transfer_rows(conn)
+            .map_err(|error| TorrentTransferError::store_error(error.to_string()))?;
+        let changed = sync_addon_health_from_rows(conn, &rows, now_after)
+            .map_err(|error| TorrentTransferError::store_error(error.to_string()))?;
+        health_changed |= changed;
+        rows_to_dtos(rows)
     };
+    if health_changed {
+        publish_addon_health(app);
+    }
     emit_snapshot(app, &dtos);
     Ok(dtos)
 }
@@ -1207,7 +1435,7 @@ pub async fn startTorrentTransfer(
     match prepared {
         PreparedStart::Existing(existing) => {
             ensure_torrent_poller(&app);
-            Ok(existing)
+            Ok(*existing)
         }
         PreparedStart::New(request) => {
             let client = {
@@ -1217,15 +1445,38 @@ pub async fn startTorrentTransfer(
                 let store = credential_store_for(&state.app_data_dir);
                 build_utorrent_client(&repo, &store).map_err(TorrentTransferError::from)?
             };
-            add_transfer_to_client(&client, &request).await?;
+            if let Err(error) = add_transfer_to_client(&client, &request).await {
+                let now = Utc::now().timestamp();
+                let changed = {
+                    let repo = state.repository.lock().map_err(|_| {
+                        TorrentTransferError::store_error("repository lock is poisoned")
+                    })?;
+                    record_addon_health_failure(
+                        repo.connection(),
+                        &request.addon_id,
+                        &error.code,
+                        now,
+                    )
+                    .unwrap_or(false)
+                };
+                if changed {
+                    publish_addon_health(&app);
+                }
+                return Err(error);
+            }
             let now = Utc::now().timestamp();
-            let dto = {
+            let (dto, health_changed) = {
                 let repo = state.repository.lock().map_err(|_| {
                     TorrentTransferError::store_error("repository lock is poisoned")
                 })?;
                 let row = persist_started_transfer(repo.connection(), &request, now)?;
-                row_to_dto(row)
+                let health_changed =
+                    clear_addon_health(repo.connection(), &request.addon_id).unwrap_or(false);
+                (row_to_dto(row), health_changed)
             };
+            if health_changed {
+                publish_addon_health(&app);
+            }
             publish_snapshot(&app);
             ensure_torrent_poller(&app);
             Ok(dto)
@@ -1239,7 +1490,10 @@ pub fn getTorrentTransfers(
     state: State<'_, AppState>,
 ) -> Result<Vec<TorrentTransferDto>, TorrentTransferError> {
     let dtos = snapshot_from_state(&state)?;
-    if dtos.iter().any(|transfer| transfer.status.is_poll_active()) {
+    if dtos
+        .iter()
+        .any(|transfer| transfer.status.is_poll_active() && transfer.warning_code.is_none())
+    {
         ensure_torrent_poller(&app);
     }
     Ok(dtos)
@@ -1249,7 +1503,11 @@ pub fn getTorrentTransfers(
 pub async fn pollTorrentTransfers(
     app: AppHandle,
 ) -> Result<Vec<TorrentTransferDto>, TorrentTransferError> {
-    poll_once_inner(&app, false).await
+    let result = poll_once_inner(&app, false).await?;
+    if poller_should_continue(&app) {
+        ensure_torrent_poller(&app);
+    }
+    Ok(result)
 }
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]

@@ -85,7 +85,7 @@ describe('torrent import ledger state', () => {
       'addons.torrentTransfers.import.unsafePath',
     );
     expect(torrentTransferErrorMessageKey('TORRENT_CLIENT_TIMEOUT')).toBe(
-      'addons.torrentTransfers.error.clientUnavailable',
+      'addons.torrentTransfers.error.timeout',
     );
   });
   it('retryImport invokes the manual command and surfaces typed errors', async () => {

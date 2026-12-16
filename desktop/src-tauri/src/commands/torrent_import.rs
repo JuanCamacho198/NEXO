@@ -18,11 +18,12 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::commands::addon_health::{publish_addon_health, record_addon_health_failure};
 use crate::commands::torrent_settings::{build_utorrent_client, credential_store_for};
 use crate::commands::torrent_transfers::{
-    emit_snapshot, load_transfer_row, normalize_info_hash, snapshot_from_state,
-    torrent_client_error_code, TorrentTransferDto, TorrentTransferError, TorrentTransferRow,
-    TorrentTransferStatus,
+    emit_snapshot, load_transfer_row, load_transfer_rows, normalize_info_hash, snapshot_from_state,
+    sync_addon_health_from_rows, torrent_client_error_code, TorrentTransferDto,
+    TorrentTransferError, TorrentTransferRow, TorrentTransferStatus,
 };
 use crate::repository::LibraryRepository;
 use crate::state::AppState;
@@ -783,27 +784,78 @@ pub async fn importFinishedTorrentTransfer(
     info_hash: String,
 ) -> Result<Vec<TorrentTransferDto>, TorrentTransferError> {
     let hash = normalize_info_hash(&info_hash)?;
+    let addon_id = {
+        let repo = state
+            .repository
+            .lock()
+            .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
+        load_transfer_row(repo.connection(), &hash).ok().flatten().map(|row| row.addon_id)
+    };
     let (client, download_dir) = {
         let repo = state
             .repository
             .lock()
             .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
         let store = credential_store_for(&state.app_data_dir);
-        let client = build_utorrent_client(&repo, &store).map_err(TorrentTransferError::from)?;
+        let client = match build_utorrent_client(&repo, &store) {
+            Ok(client) => client,
+            Err(error) => {
+                let mapped = TorrentTransferError::from(error);
+                let now = Utc::now().timestamp();
+                let changed = addon_id.as_deref().is_some_and(|id| {
+                    record_addon_health_failure(repo.connection(), id, &mapped.code, now)
+                        .unwrap_or(false)
+                });
+                drop(repo);
+                if changed {
+                    publish_addon_health(&app);
+                }
+                return Err(mapped);
+            }
+        };
         let download_dir = load_torrent_download_dir(&repo);
         (client, download_dir)
     };
     let books_dir = crate::layout::resolved_books_dir(&state.app_data_dir);
-    retry_finished_transfer_import(
+    let now = Utc::now().timestamp();
+    let result = retry_finished_transfer_import(
         state.repository.as_ref(),
         &books_dir,
         Some(&app),
         &client,
         &hash,
         download_dir.as_deref(),
-        Utc::now().timestamp(),
+        now,
     )
-    .await?;
+    .await;
+    let health_changed = {
+        let repo = state
+            .repository
+            .lock()
+            .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
+        let conn = repo.connection();
+        match &result {
+            Ok(()) => {
+                let rows = load_transfer_rows(conn)
+                    .map_err(|error| TorrentTransferError::store_error(error.to_string()))?;
+                let subset: Vec<TorrentTransferRow> = rows
+                    .into_iter()
+                    .filter(|row| addon_id.as_deref().is_none_or(|id| row.addon_id == id))
+                    .collect();
+                sync_addon_health_from_rows(conn, &subset, now).unwrap_or(false)
+            }
+            Err(error) => match addon_id.as_deref() {
+                Some(id) => {
+                    record_addon_health_failure(conn, id, &error.code, now).unwrap_or(false)
+                }
+                None => false,
+            },
+        }
+    };
+    if health_changed {
+        publish_addon_health(&app);
+    }
+    result?;
     let dtos = snapshot_from_state(&state)?;
     emit_snapshot(&app, &dtos);
     Ok(dtos)

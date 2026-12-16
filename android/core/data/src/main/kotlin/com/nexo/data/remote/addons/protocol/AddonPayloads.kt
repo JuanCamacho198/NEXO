@@ -345,15 +345,16 @@ object AddonPayloads {
     private fun compareStreamPriority(
         left: StreamDelivery,
         right: StreamDelivery,
-    ): Int =
-        when {
-            left.addonPosition != null && right.addonPosition != null ->
-                left.addonPosition.compareTo(right.addonPosition)
-            left.addonPosition == null && right.addonPosition == null ->
+    ): Int {
+        val leftPosition = left.addonPosition
+        val rightPosition = right.addonPosition
+        return when {
+            leftPosition != null && rightPosition != null -> leftPosition.compareTo(rightPosition)
+            leftPosition == null && rightPosition == null ->
                 (left.addedAt ?: UNSTAMPED_ADDON_ADDED_AT).compareTo(right.addedAt ?: UNSTAMPED_ADDON_ADDED_AT)
-            else ->
-                (left.addonPosition ?: Int.MAX_VALUE).compareTo(right.addonPosition ?: Int.MAX_VALUE)
+            else -> (leftPosition ?: Int.MAX_VALUE).compareTo(rightPosition ?: Int.MAX_VALUE)
         }
+    }
 
     /**
      * The product order of the option list, not install order: `public-domain` →

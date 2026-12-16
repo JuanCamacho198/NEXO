@@ -21,6 +21,7 @@
     torrentTransfersStore,
     type StartTorrentTransferInput,
   } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
+  import { addonHealthStore } from '$lib/shared/services/addons/addonHealthStore.svelte';
   import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import type { CatalogBook } from '$lib/shared/services/catalog/CatalogProvider';
@@ -67,6 +68,11 @@
     void addonsState.refresh().finally(() => {
       isLoading = false;
     });
+  });
+
+  $effect(() => {
+    void addonHealthStore.init();
+    return () => addonHealthStore.dispose();
   });
 
   // The consent snapshot follows the visible rows: whenever the installed
@@ -187,6 +193,7 @@
         {isLoading}
         showInstallForm={false}
         consentById={consentState.consentById}
+        degradedByAddon={addonHealthStore.reasonByAddon}
         onUrlChange={(v: string) => (addonsState.url = v)}
         onInstall={() => void addonsState.handleInstall()}
         onToggle={(id: string, enabled: boolean) => void addonsState.handleToggle(id, enabled)}
@@ -266,6 +273,7 @@
   <AddonReadSheet
     state={readSheet.state}
     {t}
+    degradedByAddon={addonHealthStore.reasonByAddon}
     onClose={() => readSheet.close()}
     onRetry={() => void readSheet.retry()}
     onAllow={() => void readSheet.allow()}
