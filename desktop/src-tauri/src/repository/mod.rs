@@ -841,7 +841,7 @@ pub(crate) mod tests {
     fn apply_test_migrations(connection: &Connection) {
         apply_test_migrations_through_0021(connection);
         connection
-            .execute_batch(include_str!("../../migrations/0022_book_provenance.sql"))
+            .execute_batch(include_str!("../../migrations/0035_book_provenance.sql"))
             .unwrap();
     }
 
@@ -975,7 +975,7 @@ pub(crate) mod tests {
         assert!(column(&before, "source_addon_id").is_none(), "precondition: column absent");
 
         connection
-            .execute_batch(include_str!("../../migrations/0022_book_provenance.sql"))
+            .execute_batch(include_str!("../../migrations/0035_book_provenance.sql"))
             .unwrap();
 
         let after = book_columns(&connection);
@@ -1001,7 +1001,7 @@ pub(crate) mod tests {
             .unwrap();
 
         connection
-            .execute_batch(include_str!("../../migrations/0022_book_provenance.sql"))
+            .execute_batch(include_str!("../../migrations/0035_book_provenance.sql"))
             .unwrap();
 
         let row: (String, Option<String>, Option<String>, Option<String>) = connection
