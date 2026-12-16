@@ -8,9 +8,10 @@
  * `AddonReadSheet` buttons so the screen's own `onClose` / `onRetry` / `onAllow`
  * / `onDeny` / `onCancel` bindings execute.
  *
- * The screen owns its machine privately (and the spec deliberately ships no
- * user-reachable trigger — verify S1), so the hook factory is wrapped with
- * `importOriginal`: the REAL machine is created and every port stays real —
+ * The Addons screen owns its machine privately and still ships no trigger of
+ * its own (the user-reachable trigger now lives at the Discover detail level),
+ * so the hook factory is wrapped with `importOriginal`: the REAL machine is
+ * created and every port stays real —
  * production `liveCatalogProvider` → rebuilding composite → consent-gated
  * `AddonCatalogProvider` → mocked Tauri transport seam (`fetchAddonResource`),
  * production `addonConsent` singleton, production `AddonReadSheet`. The

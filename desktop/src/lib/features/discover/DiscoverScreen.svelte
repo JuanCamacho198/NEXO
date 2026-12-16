@@ -7,6 +7,7 @@
   import type { DiscoverRailState } from './DiscoverRailsDomainState.svelte';
   import {
     BUILTIN_GUTENDEX,
+    addonSourceIdOf,
     type CatalogBook,
     type CatalogErrorCode,
     type CatalogSourceInfo,
@@ -16,6 +17,7 @@
   import type { ReaderBook } from '$lib/shared/types';
   import { openableLibraryBook } from './discoverLibraryMatch';
   import { filterBooksBySource } from './discoverSourceFilter';
+  import { createDiscoverAddonReadSheet } from './discoverAddonAccess';
   import DiscoverCard from './DiscoverCard.svelte';
   import DiscoverDetail from './DiscoverDetail.svelte';
   import DiscoverHero from './DiscoverHero.svelte';
@@ -71,6 +73,26 @@
   function openLibraryBook(): void {
     if (libraryBook) onOpenBook?.(libraryBook);
   }
+
+  const addonReadSheet = createDiscoverAddonReadSheet();
+  let openedAddonDetailKey: string | null = null;
+
+  $effect(() => {
+    const detail = discoverState.detail;
+    const status = discoverState.detailStatus;
+    const addonId = detail !== null ? addonSourceIdOf(detail.provider) : null;
+    if (status !== 'loaded' || detail === null || addonId === null) {
+      if (openedAddonDetailKey !== null) {
+        openedAddonDetailKey = null;
+        addonReadSheet.close();
+      }
+      return;
+    }
+    const key = `${detail.id}::${addonId}`;
+    if (key === openedAddonDetailKey) return;
+    openedAddonDetailKey = key;
+    void addonReadSheet.open(detail, addonId);
+  });
 
   async function loadRails(): Promise<void> {
     await discoverState.ensureRailsLoaded();
@@ -220,6 +242,12 @@
       onRetryDetail={() => void discoverState.retryDetail()}
       inLibrary={libraryBook !== null}
       onOpenBook={openLibraryBook}
+      addonState={addonReadSheet.state}
+      onAddonClose={() => addonReadSheet.close()}
+      onAddonRetry={() => void addonReadSheet.retry()}
+      onAddonAllow={() => void addonReadSheet.allow()}
+      onAddonDeny={() => void addonReadSheet.deny()}
+      onAddonCancel={() => addonReadSheet.cancelDownload()}
     />
   {/if}
 

@@ -7,6 +7,8 @@
   import { resolveAccess, type CatalogBook } from '$lib/shared/services/catalog';
   import type { DiscoverDetailStatus, DiscoverDownloadState } from './DiscoverDomainState.svelte';
   import DiscoverAccessSection from './DiscoverAccessSection.svelte';
+  import AddonReadSheet from '$lib/features/addons/components/AddonReadSheet.svelte';
+  import type { AddonReadState } from '$lib/features/addons/useAddonReadSheet.svelte';
   import BookSynopsis from '$lib/shared/ui/books/BookSynopsis.svelte';
   import { discoverExternalLink, discoverFormatLabels } from './discoverDetailFormat';
   import { providerLabel } from './discoverProviderLabel';
@@ -28,6 +30,12 @@
     onRetryDetail = () => {},
     inLibrary = false,
     onOpenBook = () => {},
+    addonState = undefined,
+    onAddonClose = () => {},
+    onAddonRetry = () => {},
+    onAddonAllow = () => {},
+    onAddonDeny = () => {},
+    onAddonCancel = () => {},
     measureOverflow,
   }: {
     detail: CatalogBook | null;
@@ -46,6 +54,13 @@
     inLibrary?: boolean;
     /** Opens the library book in the reader (the in-library affordance). */
     onOpenBook?: () => void;
+    /** Addon read-sheet state for addon-sourced books (undefined on non-addon). */
+    addonState?: AddonReadState;
+    onAddonClose?: () => void;
+    onAddonRetry?: () => void;
+    onAddonAllow?: () => void;
+    onAddonDeny?: () => void;
+    onAddonCancel?: () => void;
     /** Overflow probe forwarded to the synopsis clamp (jsdom does not lay out). */
     measureOverflow?: (element: HTMLElement) => boolean;
   } = $props();
@@ -291,6 +306,19 @@
       </div>
 
       <BookSynopsis text={detail.description} {t} id="discover-description" {measureOverflow} />
+      {#if addonState !== undefined && addonState.kind !== 'Hidden'}
+        <div class="mt-6 border-t border-(--color-edge) pt-5">
+          <AddonReadSheet
+            state={addonState}
+            {t}
+            onClose={onAddonClose}
+            onRetry={onAddonRetry}
+            onAllow={onAddonAllow}
+            onDeny={onAddonDeny}
+            onCancel={onAddonCancel}
+          />
+        </div>
+      {/if}
       {#if access !== null}
         <DiscoverAccessSection {access} {t} />
       {/if}
