@@ -268,7 +268,7 @@
         {t('settings.about.license')}:
         <span class="font-medium text-(--color-primary)">{t('settings.about.licenseName')}</span>
       </span>
-      <Button variant="link" size="sm" onclick={() => void openUrl(LICENSE_URL)}>
+      <Button variant="link" size="sm" class="-mr-3" onclick={() => void openUrl(LICENSE_URL)}>
         {t('settings.about.viewLicense')}
       </Button>
     </div>

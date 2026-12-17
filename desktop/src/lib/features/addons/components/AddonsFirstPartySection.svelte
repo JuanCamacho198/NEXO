@@ -16,9 +16,11 @@
 -->
 <section class="flex flex-col gap-3">
   <div class="flex flex-col gap-1">
-    <h2 class="m-0 text-base font-semibold text-(--color-primary)">
-      {t('addons.firstParty.title')}
-    </h2>
+    <div class="flex min-h-9 items-center">
+      <h2 class="m-0 text-base font-semibold text-(--color-primary)">
+        {t('addons.firstParty.title')}
+      </h2>
+    </div>
     <p class="m-0 text-sm text-(--color-text-muted)">{t('addons.firstParty.readOnly')}</p>
   </div>
   <ul class="m-0 flex list-none flex-col divide-y divide-(--color-edge) p-0">

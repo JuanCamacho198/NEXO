@@ -89,7 +89,7 @@
 
 <li class="flex flex-col gap-3 py-4">
   <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-    <div class="flex min-w-0 items-center gap-3">
+    <div class="flex min-w-0 flex-1 basis-48 items-center gap-3">
       <span
         class="flex size-10 shrink-0 items-center justify-center rounded-(--radius-md) border border-(--color-edge) bg-(--color-surface-subtle) {addon.enabled
           ? 'text-(--color-brand-text)'
@@ -99,9 +99,17 @@
         <Puzzle size={18} strokeWidth={1.8} />
       </span>
       <div class="min-w-0">
-        <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <p class="m-0 truncate text-base font-semibold text-(--color-primary)">{name}</p>
-          <span role="status" aria-label={healthLabel} title={healthTitle} data-health={health}>
+        <div class="flex min-w-0 items-center gap-2">
+          <p class="m-0 truncate text-base font-semibold text-(--color-primary)" title={name}>
+            {name}
+          </p>
+          <span
+            role="status"
+            class="shrink-0"
+            aria-label={healthLabel}
+            title={healthTitle}
+            data-health={health}
+          >
             <StatusChip text={healthLabel} tone={healthTone} />
           </span>
         </div>
@@ -120,7 +128,7 @@
         {/if}
       </div>
     </div>
-    <div class="flex shrink-0 items-center gap-2">
+    <div class="ml-auto flex shrink-0 items-center gap-2">
       {#if health === 'error' && onRefreshManifests}
         <Button
           variant="secondary"
