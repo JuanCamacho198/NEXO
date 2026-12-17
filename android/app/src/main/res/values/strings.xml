@@ -901,4 +901,32 @@
     <string name="edit_metadata_refresh_failed">Could not refresh metadata</string>
     <string name="addon_library_meta_state_granted">Library metadata on: this addon can see which books you own.</string>
     <string name="addon_library_meta_state_missing">Library metadata off: this addon can\'t see which books you own.</string>
+    <string name="addon_install_title">Install addon?</string>
+    <string name="addon_install_action">Install</string>
+    <string name="addon_install_summary">%1$s v%2$s · %3$s</string>
+    <plurals name="addon_install_catalog_count">
+        <item quantity="one">%d catalog</item>
+        <item quantity="other">%d catalogs</item>
+    </plurals>
+    <string name="addon_install_publisher">Publisher: %1$s</string>
+    <string name="addon_installing_title">Installing addon…</string>
+    <string name="addon_install_error_title">Couldn\'t install addon</string>
+    <string name="addon_install_error_https_required">Install links must use https.</string>
+    <string name="addon_install_error_network">Could not download the addon. Check your connection and try again.</string>
+    <string name="addon_install_error_too_large">The addon manifest is too large.</string>
+    <string name="addon_install_error_bad_content_type">The addon manifest is not valid JSON.</string>
+    <string name="addon_install_error_invalid_manifest">This addon manifest is invalid.</string>
+    <string name="addon_install_error_blocked_address">The addon server address is not allowed.</string>
+    <string name="addon_install_error_unsupported_type">This addon type is not supported yet.</string>
+    <string name="addon_collection_install_title">Install addon collection?</string>
+    <string name="addon_collection_install_action">Install all</string>
+    <string name="addon_collection_installing_title">Installing addon collection…</string>
+    <string name="addon_collection_error_title">Couldn\'t install collection</string>
+    <string name="addon_collection_entry">• %1$s v%2$s</string>
+    <string name="addon_collection_entry_stream">• %1$s v%2$s · stream access — asked separately</string>
+    <string name="addon_collection_stream_note">Addons that offer reading links ask for your permission one by one. Installing this collection does not allow them.</string>
+    <plurals name="addon_collection_skipped_note">
+        <item quantity="one">%d entry in this collection can\'t be imported.</item>
+        <item quantity="other">%d entries in this collection can\'t be imported.</item>
+    </plurals>
 </resources>

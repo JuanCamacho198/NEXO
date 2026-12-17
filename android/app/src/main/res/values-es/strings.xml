@@ -905,4 +905,32 @@
     <string name="edit_metadata_refresh_failed">No se pudieron actualizar los metadatos</string>
     <string name="addon_library_meta_state_granted">Metadatos de biblioteca activados: este complemento puede ver qué libros tienes.</string>
     <string name="addon_library_meta_state_missing">Metadatos de biblioteca desactivados: este complemento no puede ver qué libros tienes.</string>
+    <string name="addon_install_title">¿Instalar este complemento?</string>
+    <string name="addon_install_action">Instalar</string>
+    <string name="addon_install_summary">%1$s v%2$s · %3$s</string>
+    <plurals name="addon_install_catalog_count">
+        <item quantity="one">%d catálogo</item>
+        <item quantity="other">%d catálogos</item>
+    </plurals>
+    <string name="addon_install_publisher">Publicador: %1$s</string>
+    <string name="addon_installing_title">Instalando complemento…</string>
+    <string name="addon_install_error_title">No se pudo instalar el complemento</string>
+    <string name="addon_install_error_https_required">El enlace de instalación debe usar https.</string>
+    <string name="addon_install_error_network">No se pudo descargar el complemento. Comprueba tu conexión e inténtalo de nuevo.</string>
+    <string name="addon_install_error_too_large">El manifiesto del complemento es demasiado grande.</string>
+    <string name="addon_install_error_bad_content_type">El manifiesto del complemento no es un JSON válido.</string>
+    <string name="addon_install_error_invalid_manifest">El manifiesto de este complemento no es válido.</string>
+    <string name="addon_install_error_blocked_address">La dirección del servidor del complemento no está permitida.</string>
+    <string name="addon_install_error_unsupported_type">Este tipo de complemento todavía no es compatible.</string>
+    <string name="addon_collection_install_title">¿Instalar esta colección de complementos?</string>
+    <string name="addon_collection_install_action">Instalar todo</string>
+    <string name="addon_collection_installing_title">Instalando colección de complementos…</string>
+    <string name="addon_collection_error_title">No se pudo instalar la colección</string>
+    <string name="addon_collection_entry">• %1$s v%2$s</string>
+    <string name="addon_collection_entry_stream">• %1$s v%2$s · acceso a enlaces de lectura: se pide aparte</string>
+    <string name="addon_collection_stream_note">Los complementos que ofrecen enlaces de lectura piden tu permiso uno por uno. Instalar esta colección no se lo concede.</string>
+    <plurals name="addon_collection_skipped_note">
+        <item quantity="one">%d entrada de esta colección no se puede importar.</item>
+        <item quantity="other">%d entradas de esta colección no se pueden importar.</item>
+    </plurals>
 </resources>
