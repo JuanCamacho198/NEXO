@@ -80,6 +80,8 @@ export function createPdfViewMemory(deps: {
   begin(targetPage: number): { scale: number | null; restore: () => void };
   /** The reader scrolled, turned a page or zoomed. */
   touch(): void;
+  /** Cancels any pending deferred save on unmount. */
+  cleanup(): void;
 } {
   let ready = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -114,6 +116,12 @@ export function createPdfViewMemory(deps: {
       if (!ready) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(persist, SAVE_DELAY_MS);
+    },
+    cleanup() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
     },
   };
 }

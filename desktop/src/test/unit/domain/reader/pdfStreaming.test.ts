@@ -315,4 +315,33 @@ describe('pdfStreaming — createPdfDocument', () => {
     const result = await createPdfDocument('/book.pdf', { onProgress });
     expect(result.document).toBeDefined();
   });
+
+  it('evicts oldest cached documents when createPdfDocument exceeds max cache size', async () => {
+    for (let i = 0; i < 10; i++) {
+      await createPdfDocument(`/stream-book-${i}.pdf`);
+    }
+    expect(documentCache.size).toBeLessThanOrEqual(8);
+    expect(getCachedDocument('/stream-book-0.pdf')).toBeUndefined();
+    expect(getCachedDocument('/stream-book-9.pdf')).toBeDefined();
+    expect(mockDestroy).toHaveBeenCalled();
+  });
+
+  it('refreshes LRU order on cache hit so accessed books are not evicted first', async () => {
+    for (let i = 0; i < 8; i++) {
+      await createPdfDocument(`/lru-${i}.pdf`);
+    }
+    // Touch lru-0 so lru-1 becomes the oldest
+    await createPdfDocument('/lru-0.pdf');
+    await createPdfDocument('/lru-8.pdf');
+
+    expect(getCachedDocument('/lru-0.pdf')).toBeDefined();
+    expect(getCachedDocument('/lru-1.pdf')).toBeUndefined();
+  });
+
+  it('invokes onLoadingTask with the active loadingTask', async () => {
+    const onLoadingTask = vi.fn();
+    await createPdfDocument('/task-hook.pdf', { onLoadingTask });
+    expect(onLoadingTask).toHaveBeenCalledTimes(1);
+    expect(onLoadingTask.mock.calls[0][0]).toHaveProperty('destroy');
+  });
 });

@@ -8,6 +8,7 @@ import type * as pdfjsLib from 'pdfjs-dist';
 import {
   createPdfDocument,
   clearDocumentCache,
+  getCachedDocument,
   removeCachedDocument,
 } from '$lib/features/reader/viewer-pdf/pdfStreaming';
 
@@ -75,8 +76,11 @@ export function createPdfDocumentState(deps: PdfDocumentDeps): {
 
   function destroyActiveLoadingTask(): void {
     if (!activeLoadingTask) return;
-    activeLoadingTask.destroy();
+    const task = activeLoadingTask;
     activeLoadingTask = null;
+    void task.destroy().catch(() => {
+      /* swallow teardown errors */
+    });
   }
 
   async function loadPdf(): Promise<{
@@ -89,22 +93,52 @@ export function createPdfDocumentState(deps: PdfDocumentDeps): {
     if (!filePath) {
       return { pdfDoc: null, loadRequestId: activeLoadRequestId, totalPages, error };
     }
+    const previousDoc = pdfDoc;
+    const previousPath = lastLoadedFilePath;
+    destroyActiveLoadingTask();
+    pdfDoc = null;
+    if (previousDoc && previousPath && previousPath !== filePath) {
+      // If the previous document is no longer tracked by the cache, destroy it
+      // explicitly so switching filePath on a mounted viewer never leaks a proxy.
+      if (getCachedDocument(previousPath)?.document !== previousDoc) {
+        void previousDoc.loadingTask.destroy().catch(() => {
+          /* swallow */
+        });
+      }
+    }
     const loadRequestId = resetForNewLoad();
 
     try {
-      const { document: loadedDoc } = await createPdfDocument(filePath, {
+      const { document: loadedDoc, loadingTask } = await createPdfDocument(filePath, {
         onProgress: (loaded, total) => {
+          if (isStaleLoad(loadRequestId)) return;
           loadProgress = loaded;
           loadProgressMax = total;
           deps.onProgress?.(loaded, total);
         },
+        onLoadingTask: (task) => {
+          if (isStaleLoad(loadRequestId)) {
+            void task.destroy().catch(() => {
+              /* swallow stale */
+            });
+            return;
+          }
+          activeLoadingTask = task;
+        },
       });
+      if (loadingTask && activeLoadingTask === loadingTask) {
+        activeLoadingTask = null;
+      }
 
       if (isStaleLoad(loadRequestId)) {
-        try {
-          await loadedDoc.loadingTask.destroy();
-        } catch {
-          /* swallow stale */
+        if (getCachedDocument(filePath)?.document === loadedDoc) {
+          removeCachedDocument(filePath);
+        } else {
+          try {
+            await loadedDoc.loadingTask.destroy();
+          } catch {
+            /* swallow stale */
+          }
         }
         return { pdfDoc: null, loadRequestId, totalPages, error: null };
       }

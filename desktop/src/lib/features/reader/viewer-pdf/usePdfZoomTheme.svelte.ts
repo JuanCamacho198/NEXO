@@ -39,9 +39,12 @@ export function createPdfZoomThemeState(deps: PdfZoomThemeDeps): {
   resolveThemePalette: typeof resolveThemePalette;
 } {
   const readerThemePalette = $derived(resolveThemePalette(deps.getReaderSettings().themeMode));
-  const visualFilterStyle = $derived(
-    `brightness(${clamp(deps.getReaderSettings().brightness, 50, 150)}%) contrast(${clamp(deps.getReaderSettings().contrast, 50, 150)}%)`,
-  );
+  const visualFilterStyle = $derived.by(() => {
+    const brightness = clamp(deps.getReaderSettings().brightness, 50, 150);
+    const contrast = clamp(deps.getReaderSettings().contrast, 50, 150);
+    if (brightness === 100 && contrast === 100) return 'none';
+    return `brightness(${brightness}%) contrast(${contrast}%)`;
+  });
 
   return {
     get readerThemePalette(): ReaderThemePalette {
