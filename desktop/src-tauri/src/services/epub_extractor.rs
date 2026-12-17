@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use epub::doc::EpubDoc;
 use regex::Regex;
@@ -207,6 +209,17 @@ fn heuristic_cover_from_zip(epub_path: &Path) -> Option<String> {
         }
     }
     cover_candidate.or(first_image)
+}
+
+/// One lock per book cache: extracting, purging, clearing and reading the same
+/// book's cache never overlap (opening a book and indexing its text both touch
+/// it). Keyed by the cache folder's name, the book's path segment, so callers
+/// that reach the folder from different roots still share it.
+pub(crate) fn book_cache_lock(cache_dir: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = cache_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    locks.entry(key).or_default().clone()
 }
 
 /// Writes `data` next to `path` and renames it into place, so a concurrent
@@ -630,6 +643,15 @@ pub fn strip_html(html: &str) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn one_book_cache_shares_one_lock() {
+        let a = book_cache_lock(Path::new("cache/epub/book-a"));
+        let again = book_cache_lock(Path::new("other-root/epub_cache/book-a"));
+        let other = book_cache_lock(Path::new("cache/epub/book-b"));
+        assert!(Arc::ptr_eq(&a, &again));
+        assert!(!Arc::ptr_eq(&a, &other));
+    }
 
     #[test]
     fn a_reader_never_sees_a_half_written_spine() {

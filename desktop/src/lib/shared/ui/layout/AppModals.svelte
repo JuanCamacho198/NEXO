@@ -27,6 +27,7 @@
     readLastEventId,
     startAutoFlush,
     flushFeedbackQueue,
+    feedbackBookContext,
     type FlushTransport,
   } from '$lib/shared/feedback/feedbackStore';
   import * as Sentry from '@sentry/browser';
@@ -100,7 +101,8 @@
       send: async (item) => {
         try {
           Sentry.withScope((scope) => {
-            scope.setContext('book', item.contexts.book as unknown as Record<string, unknown>);
+            const book = feedbackBookContext(item);
+            if (book) scope.setContext('book', book as unknown as Record<string, unknown>);
             // Consent-gated diagnostics bundle carried by the queued entry.
             // Oversized bundles were already dropped by flushFeedbackQueue.
             if (item.bundle) {

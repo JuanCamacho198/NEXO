@@ -30,6 +30,7 @@ import {
   type FlushTransport,
   FEEDBACK_QUEUE_CAP,
   FEEDBACK_ENTRY_MAX_BYTES,
+  feedbackBookContext,
 } from '$lib/shared/feedback/feedbackStore';
 
 const QUEUE_KEY = 'np.feedback.queue';
@@ -355,7 +356,14 @@ describe('feedbackStore', () => {
       await flushFeedbackQueue({ send });
 
       expect(received[0]?.bundle).toBeUndefined();
-      expect(received[0]?.contexts.book.title).toBe('La Odisea');
+      expect(received[0]?.contexts?.book.title).toBe('La Odisea');
+    });
+
+    it('the sample book an older version queued is never sent', () => {
+      const sample = { ...entry('e-old'), contexts: { book: { ...ctx(), bookId: 'sample' } } };
+      expect(feedbackBookContext(sample)).toBeNull();
+      expect(feedbackBookContext(entry('e-real'))?.title).toBe('La Odisea');
+      expect(feedbackBookContext({ ...entry('e-none'), contexts: undefined })).toBeNull();
     });
   });
 });

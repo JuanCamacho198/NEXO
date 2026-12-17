@@ -12,7 +12,7 @@ import {
   readLaunchDeepLinks,
   registerDeepLinkListener,
 } from './lib/shared/ports/adapters/tauri/tauriDeepLink';
-import { takeLaunchUrls } from './lib/features/addons/launchDeepLink';
+import { createLaunchLinkGate } from './lib/features/addons/launchDeepLink';
 import { logger } from './lib/shared/logger/Logger';
 import { consoleSink } from './lib/shared/logger/ConsoleSink';
 import { tauriSink } from './lib/shared/logger/TauriSink';
@@ -80,9 +80,10 @@ const sessionStore = (): Storage | undefined => {
 };
 
 // Cold start: the launch link and the plugin event can both carry the same
-// URL; takeLaunchUrls lets it through once per window session.
-void readLaunchDeepLinks().then((urls) => routeDeepLinks(takeLaunchUrls(urls, sessionStore())));
-void onOpenUrl((urls) => routeDeepLinks(takeLaunchUrls(urls, sessionStore())));
+// URL; the gate lets that pair through once. Later events always go through.
+const launchGate = createLaunchLinkGate(sessionStore());
+void readLaunchDeepLinks().then((urls) => routeDeepLinks(launchGate.fromLaunch(urls)));
+void onOpenUrl((urls) => routeDeepLinks(launchGate.fromOpenUrl(urls)));
 
 // Warm start: single-instance plugin forwards the scheme argv (nexo:// and the
 // legacy nextpage*://) via this event.

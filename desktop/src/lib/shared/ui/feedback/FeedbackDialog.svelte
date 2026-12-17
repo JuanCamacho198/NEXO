@@ -65,15 +65,14 @@
   // Opt-in diagnostics attachment. Never persisted: reset to false on every
   // dialog open so consent is strictly per-submission (spec feedback delta).
   let attachBundle = $state(false);
-  let context: BookContext = $state(
-    buildBookContext({
-      bookId: 'sample',
-      chapterIndex: 0,
-      page: FEEDBACK_SAMPLE_BOOK.page,
-      title: FEEDBACK_SAMPLE_BOOK.title,
-      chapterLabel: FEEDBACK_SAMPLE_BOOK.chapter,
-    }),
-  );
+  // Sample shown in the card only: it is never sent (see doSend).
+  const context: BookContext = buildBookContext({
+    bookId: 'sample',
+    chapterIndex: 0,
+    page: FEEDBACK_SAMPLE_BOOK.page,
+    title: FEEDBACK_SAMPLE_BOOK.title,
+    chapterLabel: FEEDBACK_SAMPLE_BOOK.chapter,
+  });
 
   $effect(() => {
     if (!open) return;
@@ -105,7 +104,6 @@
     const entry: QueuedFeedback = {
       eventId,
       message,
-      contexts: { book: context },
       enqueuedAt: Date.now(),
       ...(attachBundle ? await consentBundle() : {}),
     };
@@ -116,12 +114,12 @@
     }
     try {
       // The browser Sentry SDK does not accept `contexts` on captureFeedback,
-      // so the book context is attached via withScope → setContext (same
-      // pattern AppModals transport uses). The opt-in diagnostics bundle is
-      // attached the same way, only for this submission. captureFeedback only
-      // supports message + associatedEventId at the call site.
+      // so the opt-in diagnostics bundle is attached via withScope →
+      // setContext (same pattern AppModals transport uses), only for this
+      // submission. No book context: the dialog has no real book to report.
+      // captureFeedback only supports message + associatedEventId at the call
+      // site.
       Sentry.withScope((scope) => {
-        scope.setContext('book', entry.contexts.book as unknown as Record<string, unknown>);
         if (entry.bundle) {
           scope.setContext('diagnostics', { bundle: entry.bundle });
         }

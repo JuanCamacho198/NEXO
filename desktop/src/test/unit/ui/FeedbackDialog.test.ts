@@ -328,7 +328,7 @@ describe('FeedbackDialog (sdd/sentry-observability-v2 PR3)', () => {
   });
 
   describe('HYNft scrubber allowlist (bookTitle/chapterLabel only via feedback events)', () => {
-    it('the entry sent to captureFeedback carries book context via withScope + setContext', async () => {
+    it('the entry is sent through withScope', async () => {
       renderDialog({ eventId: 'evt-scope-1' });
       const ta = screen.getByLabelText(FEEDBACK_INPUT_LABEL) as HTMLTextAreaElement;
       await fireEvent.input(ta, { target: { value: 'algo' } });
@@ -339,6 +339,33 @@ describe('FeedbackDialog (sdd/sentry-observability-v2 PR3)', () => {
       const scopeArg = withScope.mock.calls[0]?.[0];
       expect(typeof scopeArg).toBe('function');
     });
+  });
+
+  it('without a crash or a real book, sends no book fields (never the sample book)', async () => {
+    renderDialog({ eventId: null });
+    const ta = screen.getByLabelText(FEEDBACK_INPUT_LABEL) as HTMLTextAreaElement;
+    await fireEvent.input(ta, { target: { value: 'una idea' } });
+    await tick();
+    await fireEvent.click(screen.getByRole('button', { name: FEEDBACK_SEND_LABEL }));
+    await waitFor(() => expect(captureFeedback).toHaveBeenCalledTimes(1));
+
+    expect(lastScope?.setContext).not.toHaveBeenCalledWith('book', expect.anything());
+    expect(captureFeedback).toHaveBeenCalledWith({
+      message: 'una idea',
+      associatedEventId: undefined,
+    });
+  });
+
+  it('an offline entry is queued without book fields', async () => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+    renderDialog({ eventId: null });
+    const ta = screen.getByLabelText(FEEDBACK_INPUT_LABEL) as HTMLTextAreaElement;
+    await fireEvent.input(ta, { target: { value: 'sin red' } });
+    await tick();
+    await fireEvent.click(screen.getByRole('button', { name: FEEDBACK_SEND_LABEL }));
+    await waitFor(() => expect(readFeedbackQueue().length).toBe(1));
+
+    expect(readFeedbackQueue()[0]).not.toHaveProperty('contexts');
   });
 
   describe('opt-in bundle attachment (spec feedback delta)', () => {
@@ -358,9 +385,9 @@ describe('FeedbackDialog (sdd/sentry-observability-v2 PR3)', () => {
       await waitFor(() => expect(captureFeedback).toHaveBeenCalledTimes(1));
 
       expect(invokeMock).not.toHaveBeenCalledWith('collectDiagnosticsBundle');
-      // Byte-identical bundle-free shape: only the book context is attached.
+      // Bundle-free shape: no context is attached at all.
       const contextKeys = (lastScope?.setContext.mock.calls ?? []).map((c) => c[0]);
-      expect(contextKeys).toEqual(['book']);
+      expect(contextKeys).toEqual([]);
     });
 
     it('opt-in submission invokes the command and attaches the bundle text to the feedback context', async () => {

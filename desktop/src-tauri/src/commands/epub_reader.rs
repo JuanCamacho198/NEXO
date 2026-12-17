@@ -1,27 +1,18 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
 
 use tauri::{AppHandle, State};
 
 use crate::commands::confine::{resolve_within, resolve_within_app_data, AppDataRoot};
 use crate::models::IndexBookTextInput;
 use crate::services::epub_extractor::{
-    extract_plain_texts, write_atomic, EpubChapterContent, EpubExtractor, EpubMetadataExtract,
+    book_cache_lock, extract_plain_texts, write_atomic, EpubChapterContent, EpubExtractor,
+    EpubMetadataExtract,
 };
 use crate::state::AppState;
 
 use super::{lock_repository, CommandError};
 
 const CACHE_VERSION: u32 = 4;
-
-/// One lock per book cache: extracting, purging and reading the same book's
-/// cache never overlap (opening a book and indexing its text both touch it).
-fn book_cache_lock(cache_dir: &std::path::Path) -> Arc<Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    locks.entry(cache_dir.to_path_buf()).or_default().clone()
-}
 
 fn get_cache_dir(app: &AppHandle, book_id: &str) -> Result<PathBuf, CommandError> {
     let app_data = app.app_data_root().map_err(CommandError::from)?;
@@ -315,15 +306,6 @@ mod tests {
             total_chapters: total,
             resources_path: "/tmp".to_string(),
         }
-    }
-
-    #[test]
-    fn one_book_cache_shares_one_lock() {
-        let a = book_cache_lock(std::path::Path::new("cache/epub/book-a"));
-        let again = book_cache_lock(std::path::Path::new("cache/epub/book-a"));
-        let other = book_cache_lock(std::path::Path::new("cache/epub/book-b"));
-        assert!(Arc::ptr_eq(&a, &again));
-        assert!(!Arc::ptr_eq(&a, &other));
     }
 
     #[test]

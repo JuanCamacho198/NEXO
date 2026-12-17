@@ -256,6 +256,12 @@ impl EmbeddedTorrentClient {
         Ok(folder)
     }
 
+    /// Drops the per-hash output folder when a failed add left it empty; a
+    /// folder holding any file (earlier data) is kept.
+    fn remove_empty_output_folder(&self, normalized_hash: &str) {
+        let _ = std::fs::remove_dir(self.settings.download_root.join(normalized_hash));
+    }
+
     fn add_options(&self, output_folder: Option<PathBuf>, paused: bool) -> AddTorrentOptions {
         AddTorrentOptions {
             paused,
@@ -293,6 +299,7 @@ impl EmbeddedTorrentClient {
                     Ok(Ok(response)) => finish_added(response, &hash),
                     Ok(Err(err)) => {
                         let _ = self.session.delete(TorrentIdOrHash::Hash(id20), false).await;
+                        self.remove_empty_output_folder(&hash);
                         Err(map_engine_error(err))
                     }
                     Err(_) => {
@@ -300,6 +307,7 @@ impl EmbeddedTorrentClient {
                         // resolution; remove any partial registration while
                         // keeping files on disk (never delete user data here).
                         let _ = self.session.delete(TorrentIdOrHash::Hash(id20), false).await;
+                        self.remove_empty_output_folder(&hash);
                         Err(TorrentError::MetadataTimeout)
                     }
                 }
@@ -339,10 +347,12 @@ impl EmbeddedTorrentClient {
                     Ok(Ok(response)) => finish_added(response, &hash),
                     Ok(Err(err)) => {
                         let _ = self.session.delete(TorrentIdOrHash::Hash(id20), false).await;
+                        self.remove_empty_output_folder(&hash);
                         Err(map_engine_error(err))
                     }
                     Err(_) => {
                         let _ = self.session.delete(TorrentIdOrHash::Hash(id20), false).await;
+                        self.remove_empty_output_folder(&hash);
                         Err(TorrentError::Timeout)
                     }
                 }
@@ -420,7 +430,7 @@ impl EmbeddedTorrentClient {
         hashes: &[String],
         delete_files: bool,
     ) -> Result<(), TorrentError> {
-        for (_, id20) in normalize_hashes(hashes)? {
+        for (hash, id20) in normalize_hashes(hashes)? {
             if self.session.get(TorrentIdOrHash::Hash(id20)).is_none() {
                 continue;
             }
@@ -429,6 +439,9 @@ impl EmbeddedTorrentClient {
                     continue;
                 }
                 return Err(map_engine_error(err));
+            }
+            if delete_files {
+                self.remove_empty_output_folder(&hash);
             }
         }
         Ok(())
