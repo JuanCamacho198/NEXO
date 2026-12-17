@@ -150,33 +150,50 @@ pub fn reportErrorEvent(
         state.logger.lock().map_err(|_| CommandError::internal("logger lock is poisoned"))?;
     logger.log_to_file(&event).map_err(CommandError::internal)?;
 
-    // Forward to Sentry when initialized. The PII scrubber is already wired
-    // via `before_send` in `sentry_init` (reuses `Logger::redact_json_value`),
-    // so we attach the DTO as raw extras — `before_send` runs before egress.
-    // The severity string is mapped to a Sentry Level; `code` and `source`
-    // become tags for Sentry UI filtering.
-    if crate::sentry_init::is_enabled() {
-        let level = match event.severity.to_lowercase().as_str() {
-            "debug" => sentry::Level::Debug,
-            "info" => sentry::Level::Info,
-            "warning" | "warn" => sentry::Level::Warning,
-            "critical" | "fatal" => sentry::Level::Fatal,
-            _ => sentry::Level::Error,
-        };
-        let mut sentry_event = sentry::protocol::Event::new();
-        sentry_event.level = level;
-        sentry_event.logger = Some(event.source.clone());
-        sentry_event.message = Some(format!("[{}] {}", event.code, event.message));
-        sentry_event.tags.insert("code".to_string(), event.code.clone());
-        sentry_event.tags.insert("source".to_string(), event.source.clone());
-        sentry_event.tags.insert("category".to_string(), event.category.clone());
-        sentry_event.tags.insert("correlation_id".to_string(), event.correlation_id.clone());
-        sentry_event.extra.insert("context".to_string(), event.context.clone());
-        sentry_event.extra.insert("recoverable".to_string(), serde_json::json!(event.recoverable));
-        sentry::capture_event(sentry_event);
-    }
-
+    // Not forwarded to Sentry from here: the frontend `SentrySink` already
+    // reports the same event through the JS SDK (with breadcrumbs and release
+    // health), so forwarding would file every error twice. Rust-side Sentry
+    // covers native panics only.
     Ok(())
+}
+
+const TELEMETRY_CONSENT_KEY: &str = "telemetry.consent";
+
+/// Records the user's telemetry choice for the Rust-side Sentry client.
+/// The frontend calls it at startup and on every toggle; the choice is
+/// persisted so a native panic early in the next launch still honors it.
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub fn setTelemetryConsent(state: State<'_, AppState>, enabled: bool) -> Result<(), CommandError> {
+    crate::sentry_init::set_consent(enabled);
+    let mut repository = lock_repository(&state)?;
+    if !repository.has_desktop_parity_schema().unwrap_or(true) {
+        return Ok(());
+    }
+    repository
+        .upsert_settings(vec![AppSettingDto {
+            key: TELEMETRY_CONSENT_KEY.to_string(),
+            value_json: enabled.to_string(),
+            updated_at: chrono::Utc::now().to_rfc3339(),
+        }])
+        .map_err(CommandError::from)
+}
+
+/// Loads the persisted choice into the Sentry gate. Leaves it unset (closed)
+/// when nothing was ever recorded.
+pub fn restore_telemetry_consent(state: &AppState) {
+    let Ok(repository) = lock_repository(state) else {
+        return;
+    };
+    if !repository.has_desktop_parity_schema().unwrap_or(false) {
+        return;
+    }
+    let stored = repository.get_settings().ok().and_then(|rows| {
+        rows.into_iter().find(|row| row.key == TELEMETRY_CONSENT_KEY).map(|row| row.value_json)
+    });
+    if let Some(value) = stored.and_then(|v| v.parse::<bool>().ok()) {
+        crate::sentry_init::set_consent(value);
+    }
 }
 
 #[allow(non_snake_case)]
