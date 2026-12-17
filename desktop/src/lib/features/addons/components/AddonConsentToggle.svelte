@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/shared/ui/forms/Button.svelte';
+  import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
   import type { MessageKey } from '$lib/shared/i18n';
   import type { AddonConsentScope } from '$lib/shared/services/addons/AddonConsent';
   /**
@@ -11,23 +12,32 @@
    */
   const SCOPE_KEYS: Record<
     AddonConsentScope,
-    { label: MessageKey; granted: MessageKey; title: MessageKey; body: MessageKey }
+    {
+      label: MessageKey;
+      name: MessageKey;
+      hint: MessageKey;
+      title: MessageKey;
+      body: MessageKey;
+    }
   > = {
     stream: {
       label: 'addons.consent.label',
-      granted: 'addons.consent.granted',
+      name: 'addons.consent.name',
+      hint: 'addons.consent.description',
       title: 'addons.consent.title',
       body: 'addons.consent.body',
     },
     library_meta: {
       label: 'addons.libraryMeta.label',
-      granted: 'addons.libraryMeta.granted',
+      name: 'addons.libraryMeta.name',
+      hint: 'addons.libraryMeta.description',
       title: 'addons.libraryMeta.title',
       body: 'addons.libraryMeta.body',
     },
     torrent: {
       label: 'addons.torrent.label',
-      granted: 'addons.torrent.granted',
+      name: 'addons.torrent.name',
+      hint: 'addons.torrent.description',
       title: 'addons.torrent.title',
       body: 'addons.torrent.body',
     },
@@ -62,37 +72,43 @@
   const keys = $derived(SCOPE_KEYS[scope]);
   const warningId = $derived(`addon-torrent-warning-${addonId}`);
   let confirming = $state(false);
-  function onCheck(e: Event): void {
-    const checked = (e.currentTarget as HTMLInputElement).checked;
-    if (checked && !granted) {
+
+  function onSwitch(): void {
+    if (!granted && !confirming) {
       confirming = true;
       return;
     }
     confirming = false;
-    onToggle(addonId, checked);
+    if (granted) onToggle(addonId, false);
   }
 </script>
 
 <!--
-  AddonConsentToggle — per-addon consent control (slice 8, extended by the
-  library-metadata and torrent scopes): a checkbox bound to the persisted grant
-  plus an inline disclosure shown while granting. Purely presentational: every
-  value arrives via props and the grant leaves through onToggle. Fills the
-  `consentControl` slot of AddonsInstalledList from the Addons screen.
+  AddonConsentToggle — per-addon consent control (extended by the
+  library-metadata and torrent scopes): a switch row bound to the persisted
+  grant plus an inline disclosure shown while granting. Turning the switch on
+  only opens the disclosure; nothing is granted until Allow. Purely
+  presentational: every value arrives via props and the grant leaves through
+  onToggle. Fills the `consentControl` slot of the installed list.
 -->
-<div class="flex shrink-0 flex-col gap-1">
-  <label class="flex cursor-pointer items-center gap-2 text-sm text-(--color-secondary)">
-    <input
-      type="checkbox"
-      class="size-4 accent-(--color-brand)"
-      checked={granted}
-      {disabled}
-      aria-label={t(keys.label, { name: addonName })}
-      aria-describedby={scope === 'torrent' ? warningId : undefined}
-      onchange={onCheck}
-    />
-    <span>{granted ? t(keys.granted) : t(keys.label, { name: addonName })}</span>
-  </label>
+<div class="flex flex-col gap-1">
+  <Button
+    variant="ghost"
+    size="sm"
+    role="switch"
+    aria-checked={granted}
+    aria-label={t(keys.label, { name: addonName })}
+    aria-describedby={scope === 'torrent' ? warningId : undefined}
+    {disabled}
+    class="-mx-3 w-[calc(100%+1.5rem)] justify-between gap-4 text-left"
+    onclick={onSwitch}
+  >
+    <span class="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left whitespace-normal">
+      <span class="text-sm text-(--color-primary)">{t(keys.name)}</span>
+      <span class="text-xs font-normal text-(--color-text-muted)">{t(keys.hint)}</span>
+    </span>
+    <SwitchTrack checked={granted} />
+  </Button>
   {#if scope === 'torrent'}
     <p id={warningId} class="m-0 max-w-md text-xs text-(--color-warning)">
       {t('addons.torrent.warning')}
@@ -101,8 +117,8 @@
   {#if confirming && !granted}
     <div
       role="dialog"
-      aria-label={t(keys.title)}
-      class="flex max-w-md flex-col gap-2 rounded-(--radius-md) border border-(--color-edge) bg-(--color-surface-subtle) p-3 text-sm"
+      aria-label={t(keys.title, { name: addonName })}
+      class="flex w-full flex-col gap-2 rounded-(--radius-md) border border-(--color-edge) bg-(--color-surface-subtle) p-3 text-sm"
     >
       <p class="m-0 font-semibold text-(--color-primary)">{t(keys.title, { name: addonName })}</p>
       <p class="m-0 text-(--color-text-muted)">{t(keys.body, { name: addonName })}</p>

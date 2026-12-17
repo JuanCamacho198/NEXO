@@ -86,8 +86,10 @@ describe('AddonLocalNetworkToggle component', () => {
 
     const toggle = screen.getByRole('switch', { name: 'addons.localNetwork.label' });
     expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(toggle.classList.contains('inline-flex')).toBe(true);
     expect(screen.getByText('addons.localNetwork.description')).toBeTruthy();
-    expect(screen.getByText('addons.localNetwork.warning')).toBeTruthy();
+    expect(screen.queryByText('addons.localNetwork.warning')).toBeNull();
+    expect(toggle.getAttribute('aria-describedby')).not.toContain('warning');
 
     await user.click(toggle);
     expect(onToggle).toHaveBeenCalledWith(true);
@@ -102,6 +104,8 @@ describe('AddonLocalNetworkToggle component', () => {
     });
     const toggle = screen.getByRole('switch', { name: 'addons.localNetwork.label' });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText('addons.localNetwork.warning')).toBeTruthy();
+    expect(toggle.getAttribute('aria-describedby')).toContain('addon-local-network-warning');
     expect((toggle as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -177,9 +177,7 @@ describe('i18n es/en parity (REQ-X-Cross-2)', () => {
       'addons.title',
       'addons.subtitle',
       'addons.firstParty.title',
-      'addons.firstParty.builtinTitle',
       'addons.firstParty.readOnly',
-      'addons.firstParty.builtinBadge',
       'addons.install.errorInline',
       'addons.install.offline',
       'addons.install.retry',
@@ -188,7 +186,6 @@ describe('i18n es/en parity (REQ-X-Cross-2)', () => {
       'addons.configureAria',
       'addons.configureRequired',
       'addons.consent.label',
-      'addons.consent.granted',
       'addons.consent.title',
       'addons.consent.body',
       'addons.consent.allow',
@@ -203,8 +200,6 @@ describe('i18n es/en parity (REQ-X-Cross-2)', () => {
     // Exact copy: screen title + badge + progress states + consent actions.
     expect(messagesEn['addons.title']).toBe('Addons');
     expect(messagesEs['addons.title']).toBe('Addons');
-    expect(messagesEn['addons.firstParty.builtinBadge']).toBe('Built-in');
-    expect(messagesEs['addons.firstParty.builtinBadge']).toBe('Integrada');
     expect(messagesEn['addons.install.retry']).toBe('Retry');
     expect(messagesEs['addons.install.retry']).toBe('Reintentar');
     expect(messagesEn['addons.install.installing']).toBe('Installing…');

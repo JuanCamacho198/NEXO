@@ -2,6 +2,8 @@
   import { headingMarker } from '$lib/shared/ui/emberStyles';
   import { onMount } from 'svelte';
   import Star from 'lucide-svelte/icons/star';
+  import Copy from 'lucide-svelte/icons/copy';
+  import Check from 'lucide-svelte/icons/check';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { invoke } from '@tauri-apps/api/core';
   import Button from '$lib/shared/ui/forms/Button.svelte';
@@ -14,12 +16,9 @@
     resolveUpdateFeedUrl,
     type UpdateCheckDeps,
   } from '$lib/features/settings/update/updateChecker';
+  import DailyQuote from '$lib/features/settings/about/DailyQuote.svelte';
   import UpdatesSection from '$lib/features/settings/update/UpdatesSection.svelte';
-  import {
-    READING_QUOTES,
-    quoteDisplayText,
-    selectDailyQuote,
-  } from '$lib/features/settings/about/readingQuotes';
+  import { READING_QUOTES, selectDailyQuote } from '$lib/features/settings/about/readingQuotes';
 
   type Props = {
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -144,30 +143,46 @@
     <p class="text-sm text-(--color-text-muted)">{t('settings.about.subtitle')}</p>
   </header>
 
-  <!-- Identity: icon, name, real version (copyable), channel. The Panel
-       carries no title so the app name keeps its existing span (not a
-       heading) and the page h1 stays the sole top heading. -->
   <Panel>
-    <div class="flex items-center gap-4">
-      <span class="block h-12 w-[2.125rem] shrink-0 overflow-hidden" aria-hidden="true">
-        <img src="./nexo-logo-horizontal-dark.svg" alt="" class="h-12 w-auto max-w-none" />
-      </span>
-      <div class="flex min-w-0 flex-col">
-        <span class="text-xl font-semibold text-(--color-primary)"
-          >{t('settings.about.appName')}</span
-        >
+    <div class="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
+      <div class="flex min-w-0 items-center gap-4">
+        <img src="./nexo-mark.svg" alt="" aria-hidden="true" class="h-12 w-auto shrink-0" />
+        <div class="flex min-w-0 flex-col gap-0.5">
+          <span class="text-xl leading-tight font-semibold text-(--color-primary)"
+            >{t('settings.about.appName')}</span
+          >
+          <p class="m-0 text-sm text-(--color-text-muted)">{t('settings.about.tagline')}</p>
+        </div>
+      </div>
+      <div class="flex shrink-0 items-center gap-3">
+        <span class="text-xs text-(--color-text-muted)">
+          {t('settings.about.channel', { channel: t('settings.about.channelStable') })}
+        </span>
         {#if installedVersion}
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
-            class="-ml-3 self-start"
+            class="gap-2 tabular-nums"
             onclick={() => void copyVersion()}
             aria-label={t('settings.about.copyVersion')}
+            title={t('settings.about.copyVersion')}
           >
             <span>{t('settings.about.version', { version: installedVersion })}</span>
-            <span class="ml-2 text-xs font-normal text-(--color-text-muted)" aria-live="polite">
-              {versionCopied ? t('settings.about.versionCopied') : t('settings.about.copyVersion')}
-            </span>
+            {#if versionCopied}
+              <Check
+                size={14}
+                strokeWidth={1.8}
+                class="text-(--color-text-muted)"
+                aria-hidden="true"
+              />
+            {:else}
+              <Copy
+                size={14}
+                strokeWidth={1.8}
+                class="text-(--color-text-muted)"
+                aria-hidden="true"
+              />
+            {/if}
           </Button>
         {:else if versionFailed}
           <span class="text-xs text-(--color-text-muted)">{t('settings.about.versionUnknown')}</span
@@ -176,128 +191,53 @@
           <span class="text-xs text-(--color-text-muted)">{t('settings.about.versionLoading')}</span
           >
         {/if}
-        <span class="text-xs text-(--color-text-muted)">
-          {t('settings.about.channel', { channel: t('settings.about.channelStable') })}
+        <span class="sr-only" aria-live="polite">
+          {versionCopied ? t('settings.about.versionCopied') : ''}
         </span>
       </div>
     </div>
-    <p class="mt-4 text-sm leading-relaxed text-(--color-secondary)">
-      {t('settings.about.tagline')}
-    </p>
   </Panel>
 
   {#if feedEnabled}
     <UpdatesSection {t} {locale} deps={buildDeps} />
   {/if}
 
-  <!-- Daily quote: discrete, factual, verifiable. No protagonist heading, and
-       it never displaces version, update or support. The recessed Panel
-       variant replaces the hand-rolled surface-dim figure; the caption uses
-       a div because figcaption requires a figure parent. -->
-  {#if dailyQuote}
-    {@const quote = dailyQuote}
-    {@const display = quoteDisplayText(quote, locale)}
-    <Panel>
-      <blockquote class="m-0 border-l-2 border-(--color-brand) pl-4">
-        <p
-          class="whitespace-pre-line text-[1.0625rem] leading-relaxed text-(--color-primary)"
-          style="font-family: var(--font-serif)"
-        >
-          {display.text}
-        </p>
-      </blockquote>
-      <div
-        class="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-(--color-text-muted)"
-      >
-        <span class="font-medium text-(--color-primary)">{quote.author}</span>
-        <span aria-hidden="true">·</span>
-        <span>{quote.work}</span>
-        <span aria-hidden="true">·</span>
-        <span>{quote.year}</span>
-        {#if display.isTranslation}
-          <span class="rounded-full border border-(--color-edge) px-2 py-0.5">
-            {t('settings.about.quoteTranslated')}
-          </span>
-        {/if}
-        <!-- Ghost keeps the link quiet; underline styling does not clash
-             with the atom's own chrome so it travels in `class`. -->
-        <Button
-          variant="ghost"
-          size="sm"
-          class="underline decoration-dotted underline-offset-2"
-          onclick={() => void openUrl(quote.sourceUrl)}
-        >
-          {t('settings.about.quoteSource')}
+  <Panel title={t('settings.about.help')}>
+    <div class="divide-y divide-(--color-edge)">
+      <div class="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 pb-4">
+        <div class="min-w-0 flex-1 basis-72">
+          <h3 class="m-0 text-sm font-medium text-(--color-primary)">
+            {t('settings.about.reportIssueTitle')}
+          </h3>
+          <p class="m-0 mt-1 text-sm text-(--color-text-muted)">
+            {t('settings.about.reportIssueBody')}
+          </p>
+        </div>
+        <Button onclick={() => void openUrl(ISSUES_URL)} variant="secondary" size="sm">
+          {t('settings.about.reportIssue')}
         </Button>
-        {#if display.isTranslation}
-          <details class="w-full text-xs text-(--color-text-muted)">
-            <summary class="cursor-pointer">
-              {t('settings.about.quoteOriginal', { lang: quote.lang })}
-            </summary>
-            <p lang={quote.lang} class="mt-1 whitespace-pre-line italic text-(--color-primary)">
-              {quote.original}
-            </p>
-          </details>
-        {/if}
       </div>
-    </Panel>
-  {/if}
 
-  <!-- Product license: NEXO's own license, kept as a discrete, small block.
-       Third-party library notices no longer live in the UI; their obligation
-       is preserved in THIRD-PARTY-NOTICES.md at the repository root. No
-       Panel title: the license line is a span, not a heading. -->
-  <Panel>
-    <div class="flex items-center justify-between gap-3">
-      <span class="text-sm text-(--color-text-muted)">
-        {t('settings.about.license')}:
-        <span class="font-medium text-(--color-primary)">{t('settings.about.licenseName')}</span>
-      </span>
-      <Button variant="link" size="sm" onclick={() => void openUrl(LICENSE_URL)}>
-        {t('settings.about.viewLicense')}
-      </Button>
-    </div>
-    <p class="mt-3 mb-0 text-xs text-(--color-text-muted)" data-testid="about-sounds-credit">
-      {t('settings.about.sounds')}
-    </p>
-    <p class="mt-2 mb-0 text-xs text-(--color-text-muted)" data-testid="about-fonts-credit">
-      {t('settings.about.fonts')}
-    </p>
-  </Panel>
-
-  <!-- Support: real repository URLs, opened through the Tauri opener.
-       No Panel title: the h3 below must stay an h3 (heading-order test). -->
-  <Panel>
-    <h3 class="mt-0 mb-1 text-base font-semibold text-(--color-primary)">
-      {t('settings.about.links')}
-    </h3>
-    <p class="m-0 text-sm text-(--color-text-muted)">{t('settings.about.starBody')}</p>
-    <div class="mt-4 flex flex-wrap items-center gap-2">
-      <Button onclick={() => void openUrl(REPOSITORY_URL)} variant="accent" size="sm">
-        <Star size={14} strokeWidth={1.8} aria-hidden="true" />
-        <span class="ml-1.5">{t('settings.about.starCta')}</span>
-      </Button>
-      <Button onclick={() => void openUrl(REPOSITORY_URL)} variant="secondary" size="sm">
-        {t('settings.about.github')}
-      </Button>
-      <Button onclick={() => void openUrl(ISSUES_URL)} variant="secondary" size="sm">
-        {t('settings.about.reportIssue')}
-      </Button>
-    </div>
-
-    <!-- T14: diagnostics reachable without the debug panel. This is the path a
-         user in trouble (or the person helping them) actually finds, so the
-         bundle is one click and copies to the clipboard rather than opening a
-         viewer. Redaction happens in Rust before IPC; this button cannot make
-         the payload less redacted, only fail closed. -->
-    <div class="mt-5 border-t border-(--color-edge) pt-5">
-      <h4 class="mt-0 mb-1 text-sm font-semibold text-(--color-primary)">
-        {t('settings.about.diagnostics')}
-      </h4>
-      <p class="text-sm leading-relaxed text-(--color-text-muted)">
-        {t('settings.about.diagnosticsBody')}
-      </p>
-      <div class="mt-3 flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 pt-4">
+        <div class="min-w-0 flex-1 basis-72">
+          <h3 class="m-0 text-sm font-medium text-(--color-primary)">
+            {t('settings.about.diagnostics')}
+          </h3>
+          <p class="m-0 mt-1 text-sm text-(--color-text-muted)">
+            {t('settings.about.diagnosticsBody')}
+          </p>
+          <span
+            class="mt-2 block text-xs text-(--color-text-muted)"
+            role="status"
+            aria-live="polite"
+          >
+            {#if diagnosticsPhase === 'copied'}
+              {t('settings.about.diagnosticsCopied')}
+            {:else if diagnosticsPhase === 'failed'}
+              {t('settings.about.diagnosticsFailed')}
+            {/if}
+          </span>
+        </div>
         <Button
           onclick={() => void exportDiagnostics()}
           variant="secondary"
@@ -309,14 +249,44 @@
             ? t('settings.about.diagnosticsExporting')
             : t('settings.about.diagnosticsExport')}
         </Button>
-        <span class="text-xs text-(--color-text-muted)" role="status" aria-live="polite">
-          {#if diagnosticsPhase === 'copied'}
-            {t('settings.about.diagnosticsCopied')}
-          {:else if diagnosticsPhase === 'failed'}
-            {t('settings.about.diagnosticsFailed')}
-          {/if}
-        </span>
       </div>
     </div>
   </Panel>
+
+  <Panel inline title={t('settings.about.support')} subtitle={t('settings.about.starBody')}>
+    <Button onclick={() => void openUrl(REPOSITORY_URL)} variant="secondary" size="sm">
+      {#snippet leadingIcon()}
+        <Star size={14} strokeWidth={1.8} aria-hidden="true" />
+      {/snippet}
+      {t('settings.about.starCta')}
+    </Button>
+  </Panel>
+
+  <Panel title={t('settings.about.legal')}>
+    <div class="flex items-center justify-between gap-3">
+      <span class="text-sm text-(--color-text-muted)">
+        {t('settings.about.license')}:
+        <span class="font-medium text-(--color-primary)">{t('settings.about.licenseName')}</span>
+      </span>
+      <Button variant="link" size="sm" onclick={() => void openUrl(LICENSE_URL)}>
+        {t('settings.about.viewLicense')}
+      </Button>
+    </div>
+    <p
+      class="mt-3 mb-0 max-w-prose text-xs text-(--color-text-muted)"
+      data-testid="about-sounds-credit"
+    >
+      {t('settings.about.sounds')}
+    </p>
+    <p
+      class="mt-2 mb-0 max-w-prose text-xs text-(--color-text-muted)"
+      data-testid="about-fonts-credit"
+    >
+      {t('settings.about.fonts')}
+    </p>
+  </Panel>
+
+  {#if dailyQuote}
+    <DailyQuote quote={dailyQuote} {t} {locale} />
+  {/if}
 </section>

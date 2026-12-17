@@ -239,18 +239,20 @@ describe('addons installed list (presentational)', () => {
             updatedAt: 1,
           },
         ],
+        url: INSTALL_URL,
         onToggle,
         onUninstall,
         onInstall,
       }),
     );
     expect(container.textContent).toContain('Space Books');
-    expect(container.textContent).toContain(INSTALL_URL);
-    await user.click(screen.getByRole('button', { name: 'settings.addons.disable' }));
+    expect(container.querySelector(`[title="${INSTALL_URL}"]`)).not.toBeNull();
+    expect(container.textContent).toContain('space.example · v1.0.0');
+    await user.click(screen.getByRole('switch', { name: 'addons.enabledAria' }));
     expect(onToggle).toHaveBeenCalledWith('addon-1', false);
     // ADD-01 B: uninstall is destructive and now requires an explicit
     // confirmation that names the addon; the first click only arms it.
-    await user.click(screen.getByRole('button', { name: 'settings.addons.uninstall' }));
+    await user.click(screen.getByRole('button', { name: 'addons.uninstall.aria' }));
     expect(onUninstall).not.toHaveBeenCalled();
     expect(container.textContent).toContain('addons.uninstall.confirm');
     await user.click(screen.getByRole('button', { name: 'addons.uninstall.confirmAction' }));
@@ -287,7 +289,7 @@ describe('addons installed list (presentational)', () => {
     expect(alert?.textContent).toContain('addons.install.errorInline');
     // …and the installed list stays mounted and usable.
     expect(container.textContent).toContain('Space Books');
-    await user.click(screen.getByRole('button', { name: 'settings.addons.disable' }));
+    await user.click(screen.getByRole('switch', { name: 'addons.enabledAria' }));
     expect(onToggle).toHaveBeenCalledWith('addon-1', false);
     await user.click(screen.getByRole('button', { name: 'addons.install.retry' }));
     expect(onInstall).toHaveBeenCalledTimes(1);
@@ -315,7 +317,8 @@ describe('addons installed list (presentational)', () => {
       'addons.install.offline',
     );
     expect(container.textContent).toContain('Space Books');
-    expect(container.textContent).toContain(INSTALL_URL);
+    expect(container.querySelector(`[title="${INSTALL_URL}"]`)).not.toBeNull();
+    expect(container.textContent).toContain('space.example · v1.0.0');
   });
 });
 

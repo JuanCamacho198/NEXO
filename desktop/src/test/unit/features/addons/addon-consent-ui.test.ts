@@ -54,9 +54,10 @@ describe('addon consent toggle (real component + real state)', () => {
   it('renders unchecked with the label copy when nothing is persisted', () => {
     const { props } = consentHarness();
     const { container } = render(AddonConsentToggle, props(false));
-    const box = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
-    expect(box.checked).toBe(false);
-    expect(container.textContent).toContain('addons.consent.label');
+    expect(
+      screen.getByRole('switch', { name: 'addons.consent.label' }).getAttribute('aria-checked'),
+    ).toBe('false');
+    expect(container.textContent).toContain('addons.consent.name');
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
@@ -65,7 +66,7 @@ describe('addon consent toggle (real component + real state)', () => {
     const { service, state, props } = consentHarness();
     const { container } = render(AddonConsentToggle, props(false));
 
-    await user.click(container.querySelector('input[type="checkbox"]') as HTMLInputElement);
+    await user.click(screen.getByRole('switch', { name: 'addons.consent.label' }));
     // Informed consent: a disclosure opens BEFORE anything is persisted.
     expect(container.querySelector('[role="dialog"]')?.textContent).toContain(
       'addons.consent.title',
@@ -80,12 +81,22 @@ describe('addon consent toggle (real component + real state)', () => {
     expect(state.consentById[ADDON_ID]).toBe(true);
   });
 
+  it('keeps the switch off while the disclosure is open', async () => {
+    const user = userEvent.setup();
+    const { props } = consentHarness();
+    render(AddonConsentToggle, props(false));
+    await user.click(screen.getByRole('switch', { name: 'addons.consent.label' }));
+    expect(
+      screen.getByRole('switch', { name: 'addons.consent.label' }).getAttribute('aria-checked'),
+    ).toBe('false');
+  });
+
   it('Deny closes the disclosure without granting', async () => {
     const user = userEvent.setup();
     const { service, props } = consentHarness();
     const { container } = render(AddonConsentToggle, props(false));
 
-    await user.click(container.querySelector('input[type="checkbox"]') as HTMLInputElement);
+    await user.click(screen.getByRole('switch', { name: 'addons.consent.label' }));
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
     await user.click(screen.getByRole('button', { name: 'addons.consent.deny' }));
     expect(container.querySelector('[role="dialog"]')).toBeNull();
@@ -99,26 +110,26 @@ describe('addon consent toggle (real component + real state)', () => {
     expect(service.hasConsent(ADDON_ID)).toBe(true);
 
     const { container } = render(AddonConsentToggle, props(true));
-    expect((container.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(
-      true,
-    );
-    await user.click(container.querySelector('input[type="checkbox"]') as HTMLInputElement);
+    expect(
+      screen.getByRole('switch', { name: 'addons.consent.label' }).getAttribute('aria-checked'),
+    ).toBe('true');
+    await user.click(screen.getByRole('switch', { name: 'addons.consent.label' }));
     await vi.waitFor(() => expect(service.hasConsent(ADDON_ID)).toBe(false));
 
     await state.refresh([ADDON_ID]);
     expect(state.consentById[ADDON_ID]).toBe(false);
   });
 
-  it('the control reflects the persisted state on render (granted ⇒ checked + granted copy)', async () => {
+  it('the control reflects the persisted state on render (granted ⇒ switch on)', async () => {
     const { state, props } = consentHarness();
     await state.handleConsentToggle(ADDON_ID, true);
     await state.refresh([ADDON_ID]);
 
     const { container } = render(AddonConsentToggle, props(state.consentById[ADDON_ID] ?? false));
-    expect((container.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(
-      true,
-    );
-    expect(container.textContent).toContain('addons.consent.granted');
+    expect(
+      screen.getByRole('switch', { name: 'addons.consent.label' }).getAttribute('aria-checked'),
+    ).toBe('true');
+    expect(container.textContent).toContain('addons.consent.name');
   });
 
   it('a restart (new state over the same store) still renders the persisted grant', async () => {
@@ -132,9 +143,9 @@ describe('addon consent toggle (real component + real state)', () => {
       AddonConsentToggle,
       propsWith(after.consentById[ADDON_ID] ?? false),
     );
-    expect((container.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(
-      true,
-    );
+    expect(
+      screen.getByRole('switch', { name: 'addons.consent.label' }).getAttribute('aria-checked'),
+    ).toBe('true');
 
     function propsWith(granted: boolean): Record<string, unknown> {
       return {
