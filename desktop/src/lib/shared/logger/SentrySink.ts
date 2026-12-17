@@ -61,28 +61,15 @@ export class SentrySink implements LoggerSink {
         dsn: this.settings.dsn,
         release: this.settings.release,
         environment: this.settings.environment,
-        tracesSampleRate: this.settings.tracesSampleRate ?? 0.1,
+        tracesSampleRate: this.settings.tracesSampleRate ?? 0,
         sendDefaultPii: this.settings.sendDefaultPii ?? false,
-        replaysSessionSampleRate: this.settings.replaysSessionSampleRate ?? 0,
-        replaysOnErrorSampleRate: this.settings.replaysOnErrorSampleRate ?? 0.1,
-        // `maskAllText` / `maskAllInputs` are replay-integration options, not
-        // top-level init options in `@sentry/browser` v10. See
-        // https://docs.sentry.io/platforms/javascript/session-replay/configuration/
-        //
         // Spec C2 — explicit session tracking. `@sentry/browser` v10 removed
         // the `autoSessionTracking` top-level option; session health now
         // flows via `browserSessionIntegration()` (`lifecycle: 'route'` matches
         // the desktop SPA's history-instrumentation behavior). Without this,
         // the crash-free metric in Releases is empty and Phase 3 alerting has
         // no baseline to gate on.
-        integrations: [
-          Sentry.browserSessionIntegration(),
-          Sentry.browserTracingIntegration(),
-          Sentry.replayIntegration({
-            maskAllText: this.settings.maskAllText ?? true,
-            maskAllInputs: this.settings.maskAllInputs ?? true,
-          }),
-        ],
+        integrations: [Sentry.browserSessionIntegration()],
         beforeSend: (event) =>
           scrubEvent(event as unknown as SentryLikeEvent) as unknown as Sentry.ErrorEvent,
       });

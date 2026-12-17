@@ -550,9 +550,8 @@ export const messagesEs: Record<MessageKey, string> = {
     'Permite que este complemento ofrezca descargas mediante tu cliente de torrent local.',
   'addons.torrent.title': '¿Permitir que este complemento ofrezca descargas por torrent?',
   'addons.torrent.body':
-    '{{name}} podrá ofrecer opciones de torrent. NEXO envía solo el info hash validado, los trackers y los metadatos de selección de archivos a tu cliente de torrent local, nunca tu biblioteca ni tus archivos. Eres responsable de descargar solo contenido que tengas derecho legal a descargar. Esto es independiente del acceso a la red y del uso compartido de la biblioteca, y está desactivado por defecto.',
-  'addons.torrent.warning':
-    'Responsabilidad legal: descarga solo contenido que tengas derecho a descargar. Cuando los torrents están permitidos y el soporte de torrents está activo, NEXO entrega a tu cliente de torrent local el info hash validado (o un enlace magnet reconstruido), los trackers y los metadatos; no envía tu biblioteca ni tus archivos.',
+    '{{name}} podrá ofrecer opciones de torrent. NEXO envía solo el info hash validado (o un enlace magnet reconstruido), los trackers y los metadatos de selección de archivos a tu cliente de torrent local, nunca tu biblioteca ni tus archivos. Eres responsable de descargar solo contenido que tengas derecho legal a descargar. Esto es independiente del acceso a la red y del uso compartido de la biblioteca, y está desactivado por defecto.',
+  'addons.torrent.warning': 'Descarga solo contenido que tengas derecho legal a descargar.',
   'addons.capabilities.title': 'Capacidades',
   'addons.capabilities.detail': 'Lo que este complemento puede hacer.',
   'addons.capabilities.resolve': 'Resolver acceso de lectura',
@@ -1857,7 +1856,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'reader.toolbar': 'Barra de herramientas del lector',
   'settings.privacy.title': 'Privacidad y telemetría',
   'settings.privacy.description':
-    'Recopilamos informes de fallos, tiempos de rendimiento agrupados y versión/plataforma de la app vía Sentry. Nunca recopilamos contenido de libros, títulos, resaltados ni tus búsquedas.',
+    'Recopilamos informes de fallos y errores, sesiones de la app y versión/plataforma de la app vía Sentry. Nunca recopilamos contenido de libros, títulos, resaltados ni tus búsquedas.',
   'settings.privacy.sendTelemetry': 'Enviar telemetría',
   'settings.privacy.telemetryOn': 'Se está enviando telemetría.',
   'settings.privacy.telemetryOff': 'El envío de telemetría está detenido.',

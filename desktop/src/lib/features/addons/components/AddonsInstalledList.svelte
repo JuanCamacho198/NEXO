@@ -96,7 +96,7 @@
   render slots forwarded to each row.
 -->
 <div class="flex flex-col gap-3" aria-busy={isLoading}>
-  <div class="flex items-center justify-between gap-3">
+  <div class="flex min-h-9 items-center justify-between gap-3">
     <div class="flex items-baseline gap-2">
       <h2 class="m-0 text-base font-semibold text-(--color-primary)">
         {t('addons.installed.title')}

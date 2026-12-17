@@ -260,3 +260,41 @@ describe('scrubEvent — Sentry PII scrubber', () => {
     expect(out.extra?.['theme']).toBe('dark');
   });
 });
+
+describe('scrubEvent — URL query strings and breadcrumbs', () => {
+  it('strips query strings from request URL and message', () => {
+    const scrubbed = scrubEvent({
+      request: { url: 'https://www.googleapis.com/books/v1/volumes?q=secret+book&key=AIzaXYZ' },
+      message: 'fetch failed https://www.googleapis.com/books/v1/volumes?q=dune&key=AIzaXYZ',
+    });
+    expect(scrubbed.request?.url).toBe('https://www.googleapis.com/books/v1/volumes');
+    expect(scrubbed.message).toBe('fetch failed https://www.googleapis.com/books/v1/volumes');
+  });
+
+  it('strips query strings from exception values', () => {
+    const scrubbed = scrubEvent({
+      exception: { values: [{ value: 'GET https://x.test/search?q=private failed' }] },
+    });
+    expect(scrubbed.exception?.values?.[0]?.value).toBe('GET https://x.test/search failed');
+  });
+
+  it('passes breadcrumbs through the scrubber', () => {
+    const scrubbed = scrubEvent({
+      breadcrumbs: [
+        {
+          message: 'GET https://x.test/search?q=private',
+          data: {
+            url: 'https://x.test/search?q=private&key=AIzaXYZ',
+            accessToken: 'abc',
+            filePath: 'C:\\Users\\jane\\Books\\a.epub',
+          },
+        },
+      ],
+    });
+    const crumb = scrubbed.breadcrumbs?.[0];
+    expect(crumb?.message).toBe('GET https://x.test/search');
+    expect(crumb?.data?.url).toBe('https://x.test/search');
+    expect(crumb?.data?.accessToken).toBe('[Redacted]');
+    expect(crumb?.data?.filePath).toBe('a.epub');
+  });
+});

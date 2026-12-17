@@ -517,6 +517,14 @@ class SupabaseBookCatalogSync(
         }
     }
 
+    private fun hasPlausibleSignature(
+        bytes: ByteArray,
+        format: String,
+    ): Boolean {
+        val signature = if (format.equals(BookFormat.PDF.id, ignoreCase = true)) PDF_SIGNATURE else ZIP_SIGNATURE
+        return bytes.size >= signature.size && signature.indices.all { bytes[it] == signature[it] }
+    }
+
     /**
      * Downloads a remote book from Drive storage, saves it locally,
      * and creates a [BookEntity] so it appears in the user's library.
@@ -608,10 +616,14 @@ class SupabaseBookCatalogSync(
                     ?.removePrefix("sha256:")
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
-                    ?: throw AppError(ErrorCategory.VALIDATION, "HASH_REQUIRED", "Catalog SHA-256 is required", "SupabaseBookCatalogSync")
-            if (!expectedHash.matches(Regex("[0-9a-fA-F]{64}")) || actualHash != expectedHash.lowercase()) {
+            if (expectedHash == null) {
+                if (!hasPlausibleSignature(bytes, bookFormat)) {
+                    throw AppError(ErrorCategory.VALIDATION, "CONTENT_INVALID", "Downloaded file is empty or not a valid $bookFormat", "SupabaseBookCatalogSync")
+                }
+            } else if (!expectedHash.matches(Regex("[0-9a-fA-F]{64}")) || actualHash != expectedHash.lowercase()) {
                 throw AppError(ErrorCategory.VALIDATION, "HASH_MISMATCH", "Downloaded content does not match catalog", "SupabaseBookCatalogSync")
             }
+            val storedHash = if (expectedHash == null) actualHash else row.contentHash
             val previousBook = bookDao.getBookById(bookId, userId)
             if (targetFile.exists() && !targetFile.renameTo(backupFile)) throw IOException("Import backup failed")
             try {
@@ -631,7 +643,7 @@ class SupabaseBookCatalogSync(
                         tags = row.tags,
                         publishedDate = row.publishedDate,
                         updatedAtEpochMillis = System.currentTimeMillis(),
-                        contentHash = row.contentHash,
+                        contentHash = storedHash,
                         remoteFileId = row.remoteFileId,
                         remotePath = row.remotePath ?: row.filePath,
                         remoteLifecycle = row.lifecycle,
@@ -677,7 +689,7 @@ class SupabaseBookCatalogSync(
             DebugLog.success(TAG, "downloadRemoteBook: '$bookId' downloaded and saved OK")
             Result.success(Unit)
         } catch (e: AppError) {
-            DebugLog.error(TAG, "downloadRemoteBook: FAILED for $bookId (${e.code}) — ${e.message}")
+            DebugLog.warn(TAG, "downloadRemoteBook: FAILED for $bookId (${e.code}) — ${e.message}")
             File(ownerBooksDir, ".$bookId.$bookFormat.part").delete()
             File(ownerBooksDir, ".$bookId.$bookFormat.backup").delete()
             if (e.category == ErrorCategory.AUTH) {
@@ -688,14 +700,14 @@ class SupabaseBookCatalogSync(
                 Result.failure(e)
             }
         } catch (e: IOException) {
-            DebugLog.error(TAG, "downloadRemoteBook: FAILED for $bookId (IOException) — ${e.message}")
+            DebugLog.warn(TAG, "downloadRemoteBook: FAILED for $bookId (IOException) — ${e.message}")
             File(ownerBooksDir, ".$bookId.$bookFormat.part").delete()
             File(ownerBooksDir, ".$bookId.$bookFormat.backup").delete()
             Result.failure(
                 AppError(ErrorCategory.STORAGE, "DOWNLOAD_FAILED", "Failed to download/save book $bookId: ${e.message}", "SupabaseBookCatalogSync"),
             )
         } catch (e: Exception) {
-            DebugLog.error(TAG, "downloadRemoteBook: FAILED for $bookId (${e.javaClass.simpleName}) — ${e.message}")
+            DebugLog.warn(TAG, "downloadRemoteBook: FAILED for $bookId (${e.javaClass.simpleName}) — ${e.message}")
             Result.failure(
                 AppError(ErrorCategory.UNKNOWN, "DOWNLOAD_ERROR", "Unexpected error downloading book $bookId: ${e.message}", "SupabaseBookCatalogSync"),
             )
@@ -810,5 +822,7 @@ class SupabaseBookCatalogSync(
 
     private companion object {
         private const val TAG = "SupabaseBookCatalogSync"
+        private val ZIP_SIGNATURE = "PK".toByteArray(Charsets.US_ASCII)
+        private val PDF_SIGNATURE = "%PDF-".toByteArray(Charsets.US_ASCII)
     }
 }

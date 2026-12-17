@@ -1,16 +1,102 @@
 //! Sentry initialization for the Tauri backend.
 //!
 //! Init is defensive: failure MUST NOT prevent the app from booting.
-//! Gated by the `SENTRY_DSN` env var — if absent, init is a silent no-op.
+//! Gated by the DSN (`SENTRY_DSN` at runtime, else baked in at compile time) —
+//! if absent, init is a silent no-op.
 //!
 //! The global [`SENTRY_GUARD`] is kept alive for the program's lifetime and
 //! dropped at process exit. Panics on any thread are captured by the
 //! `PanicIntegration` that ships in our default integrations (the
 //! `sentry` crate's `panic` feature pulls it in).
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::logger::Logger;
+
+const CONSENT_UNSET: u8 = 0;
+const CONSENT_GRANTED: u8 = 1;
+const CONSENT_DENIED: u8 = 2;
+
+/// Telemetry consent, as last reported by the frontend (or restored from the
+/// settings store at startup). Starts unset and stays closed until a value is
+/// recorded, so nothing leaves the device before the user's choice is known.
+static CONSENT: AtomicU8 = AtomicU8::new(CONSENT_UNSET);
+
+/// How long the exit flush may block the process.
+const EXIT_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub fn set_consent(granted: bool) {
+    CONSENT.store(if granted { CONSENT_GRANTED } else { CONSENT_DENIED }, Ordering::SeqCst);
+}
+
+fn consent_granted() -> bool {
+    CONSENT.load(Ordering::SeqCst) == CONSENT_GRANTED
+}
+
+fn configured_dsn() -> Option<String> {
+    std::env::var("SENTRY_DSN")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| option_env!("SENTRY_DSN").filter(|v| !v.is_empty()).map(str::to_string))
+}
+
+fn default_environment() -> &'static str {
+    if cfg!(debug_assertions) {
+        "development"
+    } else {
+        "production"
+    }
+}
+
+fn redact_opt(value: &mut Option<String>) {
+    if let Some(text) = value.as_mut() {
+        *text = Logger::redact_text(text);
+    }
+}
+
+/// Single egress gate: drops the event unless consent was granted, otherwise
+/// scrubs every free-text field before it can leave the device.
+fn scrub_event(
+    mut event: sentry::protocol::Event<'static>,
+    consent: bool,
+) -> Option<sentry::protocol::Event<'static>> {
+    if !consent {
+        return None;
+    }
+
+    redact_opt(&mut event.message);
+    if let Some(entry) = event.logentry.as_mut() {
+        entry.message = Logger::redact_text(&entry.message);
+    }
+    for exception in event.exception.values.iter_mut() {
+        redact_opt(&mut exception.value);
+    }
+    for breadcrumb in event.breadcrumbs.values.iter_mut() {
+        redact_opt(&mut breadcrumb.message);
+        let mut data = serde_json::Value::Object(
+            std::mem::take(&mut breadcrumb.data).into_iter().collect::<serde_json::Map<_, _>>(),
+        );
+        Logger::redact_json_value(&mut data);
+        if let serde_json::Value::Object(map) = data {
+            breadcrumb.data = map.into_iter().collect();
+        }
+    }
+
+    // `event.extra` is a `BTreeMap<String, Value>`; lift it into a
+    // `Value::Object` for the scrubber, then drop back into the map.
+    let mut as_value = serde_json::Value::Object(
+        std::mem::take(&mut event.extra)
+            .into_iter()
+            .collect::<serde_json::Map<String, serde_json::Value>>(),
+    );
+    Logger::redact_json_value(&mut as_value);
+    if let serde_json::Value::Object(map) = as_value {
+        event.extra = map.into_iter().collect();
+    }
+    Some(event)
+}
 
 /// Global guard — dropped at process exit. `None` when Sentry is disabled
 /// (no DSN provided or init failed).
@@ -22,47 +108,30 @@ static SENTRY_GUARD: OnceLock<Option<sentry::ClientInitGuard>> = OnceLock::new()
 /// shape the Android and web builds emit for the same commit (spec C1).
 const SENTRY_RELEASE_PREFIX: &str = "nexo-desktop";
 
-/// Build a [`sentry::ClientOptions`] from env vars.
+/// Build a [`sentry::ClientOptions`] from the DSN.
 ///
-/// Returns `None` when `SENTRY_DSN` is absent or empty — callers treat that
-/// as a deliberate opt-out and skip initialization entirely.
+/// Returns `None` when no DSN is configured — callers treat that as a
+/// deliberate opt-out and skip initialization entirely.
 fn build_options() -> Option<sentry::ClientOptions> {
-    let dsn = std::env::var("SENTRY_DSN").ok().filter(|v| !v.is_empty())?;
+    let dsn = configured_dsn()?;
     // Release scheme per spec C1: `nexo-desktop@<semver>+<sha12>`.
     // `NEXO_GIT_SHA` is emitted by `build.rs` from `git rev-parse --short=12 HEAD`,
     // falling back to `unknown` when git is unavailable. Identical suffix to the
     // TS web build for the same commit — see `sdd/sentry-observability-v2/design`.
     let release =
         format!("{}@{}+{}", SENTRY_RELEASE_PREFIX, env!("CARGO_PKG_VERSION"), env!("NEXO_GIT_SHA"));
-    let environment =
-        std::env::var("SENTRY_ENVIRONMENT").unwrap_or_else(|_| "development".to_string());
-    let traces_sample_rate = std::env::var("SENTRY_TRACES_SAMPLE_RATE")
+    let environment = std::env::var("SENTRY_ENVIRONMENT")
         .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.1_f32);
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default_environment().to_string());
 
     Some(
         sentry::ClientOptions::new()
             .dsn(dsn.as_str())
             .release(release)
             .environment(environment)
-            .traces_sample_rate(traces_sample_rate)
-            .before_send(|mut event| {
-                // Single source of truth for PII scrubbing — reused by the
-                // local file logger and any other egress sink. `event.extra`
-                // is a `BTreeMap<String, Value>`; we lift it into a `Value::Object`
-                // for the scrubber, then drop back into the map.
-                let mut as_value = serde_json::Value::Object(
-                    std::mem::take(&mut event.extra)
-                        .into_iter()
-                        .collect::<serde_json::Map<String, serde_json::Value>>(),
-                );
-                Logger::redact_json_value(&mut as_value);
-                if let serde_json::Value::Object(map) = as_value {
-                    event.extra = map.into_iter().collect();
-                }
-                Some(event)
-            }),
+            .traces_sample_rate(0.0)
+            .before_send(|event| scrub_event(event, consent_granted())),
     )
 }
 
@@ -97,6 +166,14 @@ pub fn init_or_log() -> bool {
 
     let _ = SENTRY_GUARD.set(Some(guard));
     true
+}
+
+/// Flush pending events with a bounded wait. The static guard never drops, so
+/// this is what delivers a last event on normal app exit.
+pub fn flush_on_exit() {
+    if let Some(client) = sentry::Hub::current().client() {
+        client.close(Some(EXIT_FLUSH_TIMEOUT));
+    }
 }
 
 /// Returns `true` if Sentry was successfully initialized.
@@ -211,5 +288,77 @@ mod tests {
         let sha = env!("NEXO_GIT_SHA");
 
         assert_eq!(release, format!("{}@{}+{}", SENTRY_RELEASE_PREFIX, version, sha));
+    }
+
+    /// Regression: with default features off, no HTTP transport was compiled
+    /// in and a configured DSN could not produce a working client. A valid
+    /// dummy DSN on an unroutable host must init without panicking and yield a
+    /// client that has a transport.
+    #[test]
+    fn init_with_dummy_dsn_builds_client_with_transport() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe {
+            std::env::set_var("SENTRY_DSN", "https://public@localhost.invalid/1");
+        }
+        let opts = build_options().expect("DSN set → opts present");
+        unsafe {
+            std::env::remove_var("SENTRY_DSN");
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sentry::init(opts)));
+        let guard = result.expect("sentry::init must not panic with a valid DSN");
+        assert!(guard.is_enabled(), "client must be enabled: DSN set and transport present");
+        guard.close(Some(Duration::from_millis(200)));
+    }
+
+    #[test]
+    fn default_environment_follows_build_profile() {
+        let expected = if cfg!(debug_assertions) { "development" } else { "production" };
+        assert_eq!(default_environment(), expected);
+    }
+
+    #[test]
+    fn consent_fails_closed_then_follows_the_flag() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        CONSENT.store(CONSENT_UNSET, Ordering::SeqCst);
+        assert!(!consent_granted(), "unset consent must not send");
+        set_consent(true);
+        assert!(consent_granted());
+        set_consent(false);
+        assert!(!consent_granted(), "turning the switch off applies immediately");
+        CONSENT.store(CONSENT_UNSET, Ordering::SeqCst);
+    }
+
+    fn sample_event() -> sentry::protocol::Event<'static> {
+        let mut event = sentry::protocol::Event::new();
+        event.message = Some("open failed C:\\Users\\jane\\Books\\a.epub token:abc123".to_string());
+        event.exception.values.push(sentry::protocol::Exception {
+            ty: "IoError".to_string(),
+            value: Some("cannot read /home/jane/library/b.epub".to_string()),
+            ..Default::default()
+        });
+        let mut crumb = sentry::protocol::Breadcrumb {
+            message: Some("opened C:\\Users\\jane\\Books\\c.epub".to_string()),
+            ..Default::default()
+        };
+        crumb.data.insert("path".to_string(), serde_json::json!("/home/jane/library/d.epub"));
+        crumb.data.insert("apiToken".to_string(), serde_json::json!("secret-value"));
+        event.breadcrumbs.values.push(crumb);
+        event
+    }
+
+    #[test]
+    fn scrub_event_drops_everything_without_consent() {
+        assert!(scrub_event(sample_event(), false).is_none());
+    }
+
+    #[test]
+    fn scrub_event_redacts_message_exception_and_breadcrumbs() {
+        let event = scrub_event(sample_event(), true).expect("consent granted");
+        let flat = serde_json::to_string(&event).expect("serializable");
+        for leaked in ["jane", "abc123", "secret-value", "a.epub", "b.epub", "c.epub", "d.epub"] {
+            assert!(!flat.contains(leaked), "`{leaked}` leaked: {flat}");
+        }
+        assert!(flat.contains("[REDACTED"));
     }
 }

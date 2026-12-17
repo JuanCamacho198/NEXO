@@ -6,6 +6,7 @@ import com.google.api.client.http.HttpResponseException
 import com.google.api.services.drive.Drive
 import com.google.api.services.drive.model.File
 import com.google.api.services.drive.model.FileList
+import com.nexo.debug.DebugLog
 import com.nexo.domain.error.AppError
 import io.mockk.every
 import io.mockk.mockk
@@ -14,6 +15,7 @@ import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.OutputStream
@@ -30,11 +32,12 @@ class GoogleDriveStorageRemoteDataSourceTest {
         listResults.clear()
         downloadBytes = byteArrayOf()
         GoogleDriveStorageRemoteDataSource.__resetGDriveFolderCache()
+        DebugLog.clear()
     }
 
     @After fun tearDown() = unmockkAll()
 
-    private fun source(): GoogleDriveStorageRemoteDataSource {
+    private fun source(tokenRefresher: (suspend () -> Result<String>)? = null): GoogleDriveStorageRemoteDataSource {
         val drive = mockk<Drive>()
         val list = mockk<Drive.Files.List>()
         every { list.setQ(any()) } returns list
@@ -57,7 +60,7 @@ class GoogleDriveStorageRemoteDataSourceTest {
         }
         every { files.get(any()) } returns get
         every { drive.files() } returns files
-        return GoogleDriveStorageRemoteDataSource(drive)
+        return GoogleDriveStorageRemoteDataSource(drive, tokenRefresher = tokenRefresher)
     }
 
     private fun id(id: String) = FileList().apply { files = listOf(File().setId(id)) }
@@ -168,5 +171,45 @@ class GoogleDriveStorageRemoteDataSourceTest {
             listResults.clear()
             val badRequest = uploadFailure(HttpResponseException.Builder(400, null, HttpHeaders()).build())
             assertEquals(SyncFailureKind.Rejected, classifySyncFailure(badRequest))
+        }
+
+    private fun failFirstUploadWith401(
+        source: GoogleDriveStorageRemoteDataSource,
+        secondAttemptFails: Boolean,
+    ) {
+        val unauthorized = HttpResponseException.Builder(401, null, HttpHeaders()).build()
+        val create = mockk<Drive.Files.Create>()
+        every { create.setFields(any()) } returns create
+        var calls = 0
+        every { create.execute() } answers {
+            calls++
+            if (calls == 1 || secondAttemptFails) throw unauthorized else File().setId("f1")
+        }
+        every { files.create(any<File>(), any<AbstractInputStreamContent>()) } returns create
+    }
+
+    @Test fun recoveredUnauthorized_doesNotRaiseAnErrorEvent() =
+        runBlocking {
+            repeat(8) { listResults.add(empty()) }
+            val source = source(tokenRefresher = { Result.success("fresh") })
+            failFirstUploadWith401(source, secondAttemptFails = false)
+
+            source.upload("books/u1/b.pdf", "c".toByteArray())
+
+            assertTrue(DebugLog.errorEvents.value.isEmpty())
+        }
+
+    @Test fun unauthorizedAgainAfterRefresh_raisesOneErrorEvent() =
+        runBlocking {
+            repeat(8) { listResults.add(empty()) }
+            val source = source(tokenRefresher = { Result.success("fresh") })
+            failFirstUploadWith401(source, secondAttemptFails = true)
+
+            try {
+                source.upload("books/u1/b.pdf", "c".toByteArray())
+            } catch (_: AppError) {
+            }
+
+            assertEquals(1, DebugLog.errorEvents.value.size)
         }
 }

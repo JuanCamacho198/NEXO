@@ -7,6 +7,7 @@ import com.nexo.data.remote.supabase.SupabaseBookCatalogSync
 import com.nexo.data.remote.sync.DriveSyncState
 import com.nexo.data.remote.sync.SyncService
 import com.nexo.debug.DebugLog
+import com.nexo.domain.error.AppError
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookStatus
@@ -627,7 +628,7 @@ class LibraryViewModel
                         }
                         mutableDownloadState.update { it - bookId }
                     }.onFailure { error ->
-                        DebugLog.error(TAG, "downloadBook: FAILED for $bookId — ${error.message}")
+                        DebugLog.error(TAG, "downloadBook: FAILED for $bookId (${(error as? AppError)?.code ?: error.javaClass.simpleName}) — ${error.message}")
                         // Surface as a transient toast (NavHost collects uiEvent) so the
                         // error never renders as an inline banner that collides with the
                         // cross-device section header.

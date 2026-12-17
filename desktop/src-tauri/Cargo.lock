@@ -4910,10 +4910,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a88b65feb368d9dde5d531a2b59b25016e36fd6e4978432371a3ee77746ca2"
 dependencies = [
  "cfg_aliases",
+ "httpdate",
  "reqwest 0.13.4",
  "rustls",
  "sentry-core",
  "sentry-panic",
+ "tokio",
  "ureq",
 ]
 
