@@ -828,7 +828,18 @@ pub fn build_utorrent_client(
     repo: &LibraryRepository,
     store: &dyn CredentialStore,
 ) -> Result<UTorrentClient, TorrentError> {
-    prepare_utorrent_client(repo, store).map_err(|error| match error {
+    prepare_utorrent_client(repo, store).map_err(map_client_setup_error)
+}
+/// Build a uTorrent client from an already-loaded settings record. Used by the
+/// T6 engine factory so commands load settings once under the repository lock.
+pub fn build_utorrent_client_from_settings(
+    settings: &TorrentSettingsRecord,
+    store: &dyn CredentialStore,
+) -> Result<UTorrentClient, TorrentError> {
+    prepare_utorrent_client_from_settings(settings, store).map_err(map_client_setup_error)
+}
+fn map_client_setup_error(error: ClientSetupError) -> TorrentError {
+    match error {
         ClientSetupError::Endpoint(err) => err,
         ClientSetupError::MissingCredentials => {
             TorrentError::InvalidConfig("torrent client credentials are not configured".to_string())
@@ -837,7 +848,7 @@ pub fn build_utorrent_client(
             TorrentError::InvalidConfig(format!("credential store is unavailable: {message}"))
         }
         ClientSetupError::Settings(message) => TorrentError::InvalidConfig(message),
-    })
+    }
 }
 
 pub fn torrent_error_status(error: &TorrentError) -> TorrentConnectionStatus {
@@ -988,17 +999,26 @@ pub fn getTorrentSettings(state: State<'_, AppState>) -> Result<TorrentSettingsD
 
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
-pub fn saveTorrentSettings(
+pub async fn saveTorrentSettings(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     input: TorrentSettingsInput,
 ) -> Result<TorrentSettingsDto, String> {
-    let repository = state.repository.lock().map_err(|error| error.to_string())?;
-    if !repository.has_desktop_parity_schema().unwrap_or(false) {
-        return Err("settings store is not ready".to_string());
+    let (previous, saved, store) = {
+        let repository = state.repository.lock().map_err(|error| error.to_string())?;
+        if !repository.has_desktop_parity_schema().unwrap_or(false) {
+            return Err("settings store is not ready".to_string());
+        }
+        let previous = load_torrent_settings(&repository).map_err(|error| error.to_string())?;
+        let default_dir = default_builtin_download_dir(&state.app_data_dir);
+        let saved =
+            save_torrent_settings_with_default_dir(&repository, &input, Some(&default_dir))?;
+        let store = credential_store_for(&state.app_data_dir);
+        (previous, saved, store)
+    };
+    if previous.engine != saved.engine {
+        crate::commands::torrent_engine::handle_engine_switch(&app, &previous, &saved).await;
     }
-    let default_dir = default_builtin_download_dir(&state.app_data_dir);
-    let saved = save_torrent_settings_with_default_dir(&repository, &input, Some(&default_dir))?;
-    let store = credential_store_for(&state.app_data_dir);
     Ok(torrent_settings_dto(&saved, &store, &state.app_data_dir))
 }
 

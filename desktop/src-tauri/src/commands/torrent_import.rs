@@ -19,11 +19,12 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::commands::addon_health::{publish_addon_health, record_addon_health_failure};
-use crate::commands::torrent_settings::{build_utorrent_client, credential_store_for};
+use crate::commands::torrent_engine::client_for_app_state;
+use crate::commands::torrent_settings::{load_torrent_settings, TorrentSeedPolicy};
 use crate::commands::torrent_transfers::{
-    emit_snapshot, load_transfer_row, load_transfer_rows, normalize_info_hash, snapshot_from_state,
-    sync_addon_health_from_rows, torrent_client_error_code, TorrentTransferDto,
-    TorrentTransferError, TorrentTransferRow, TorrentTransferStatus,
+    apply_pause, emit_snapshot, load_transfer_row, load_transfer_rows, normalize_info_hash,
+    snapshot_from_state, sync_addon_health_from_rows, torrent_client_error_code,
+    TorrentTransferDto, TorrentTransferError, TorrentTransferRow, TorrentTransferStatus,
 };
 use crate::repository::LibraryRepository;
 use crate::state::AppState;
@@ -664,6 +665,30 @@ fn perform_import_locked(
     result
 }
 
+/// Apply the persisted seed policy after a successful import. `stop-after-import`
+/// pauses the NEXO-started torrent (data kept); `keep-seeding` leaves it
+/// seeding. Never removes torrents or deletes data for either policy, and is
+/// idempotent because pausing an already paused torrent and rewriting the
+/// same registry status are no-ops.
+pub async fn apply_seed_policy_after_import(
+    repo: &Mutex<LibraryRepository>,
+    client: &dyn TorrentClient,
+    info_hash: &str,
+    policy: TorrentSeedPolicy,
+    now: i64,
+) -> bool {
+    if policy != TorrentSeedPolicy::StopAfterImport {
+        return false;
+    }
+    let hashes = [info_hash.to_string()];
+    if client.pause_torrents(&hashes).await.is_err() {
+        return false;
+    }
+    if let Ok(guard) = repo.lock() {
+        let _ = apply_pause(guard.connection(), info_hash, now);
+    }
+    true
+}
 /// Attempt imports for the supplied rows. Per-row failures are persisted on the
 /// registry row and never abort the remaining rows.
 #[allow(clippy::too_many_arguments)]
@@ -675,6 +700,7 @@ pub async fn attempt_transfer_imports(
     rows: &[TorrentTransferRow],
     torrents: &[Torrent],
     download_dir: Option<&Path>,
+    seed_policy: TorrentSeedPolicy,
     now: i64,
 ) -> Result<(), TorrentTransferError> {
     for row in rows {
@@ -727,8 +753,14 @@ pub async fn attempt_transfer_imports(
                 &guard, app, books_dir, row, matched, &located, &bytes, &title, &author, now,
             )
         };
-        if let Err(error) = outcome {
-            eprintln!("[nexo] torrent import failed for {}: {}", row.info_hash, error.code);
+        match outcome {
+            Ok(()) => {
+                apply_seed_policy_after_import(repo, client, &row.info_hash, seed_policy, now)
+                    .await;
+            }
+            Err(error) => {
+                eprintln!("[nexo] torrent import failed for {}: {}", row.info_hash, error.code);
+            }
         }
     }
     Ok(())
@@ -744,6 +776,7 @@ pub async fn retry_finished_transfer_import(
     client: &dyn TorrentClient,
     info_hash: &str,
     download_dir: Option<&Path>,
+    seed_policy: TorrentSeedPolicy,
     now: i64,
 ) -> Result<(), TorrentTransferError> {
     let hash = normalize_info_hash(info_hash)?;
@@ -772,8 +805,18 @@ pub async fn retry_finished_transfer_import(
         return Ok(());
     }
     let torrents = client.list_torrents().await.map_err(TorrentTransferError::from)?;
-    attempt_transfer_imports(repo, books_dir, app, client, &[row], &torrents, download_dir, now)
-        .await
+    attempt_transfer_imports(
+        repo,
+        books_dir,
+        app,
+        client,
+        &[row],
+        &torrents,
+        download_dir,
+        seed_policy,
+        now,
+    )
+    .await
 }
 
 #[allow(non_snake_case)]
@@ -791,30 +834,36 @@ pub async fn importFinishedTorrentTransfer(
             .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
         load_transfer_row(repo.connection(), &hash).ok().flatten().map(|row| row.addon_id)
     };
-    let (client, download_dir) = {
+    let (seed_policy, download_dir) = {
         let repo = state
             .repository
             .lock()
             .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
-        let store = credential_store_for(&state.app_data_dir);
-        let client = match build_utorrent_client(&repo, &store) {
-            Ok(client) => client,
-            Err(error) => {
-                let mapped = TorrentTransferError::from(error);
-                let now = Utc::now().timestamp();
-                let changed = addon_id.as_deref().is_some_and(|id| {
+        let seed_policy = load_torrent_settings(&repo)
+            .map(|settings| settings.builtin_seed_policy)
+            .unwrap_or_default();
+        let download_dir = load_torrent_download_dir(&repo);
+        (seed_policy, download_dir)
+    };
+    let client = match client_for_app_state(&state).await {
+        Ok(client) => client,
+        Err(error) => {
+            let mapped = TorrentTransferError::from(error);
+            let now = Utc::now().timestamp();
+            let changed = {
+                let repo = state.repository.lock().map_err(|_| {
+                    TorrentTransferError::store_error("repository lock is poisoned")
+                })?;
+                addon_id.as_deref().is_some_and(|id| {
                     record_addon_health_failure(repo.connection(), id, &mapped.code, now)
                         .unwrap_or(false)
-                });
-                drop(repo);
-                if changed {
-                    publish_addon_health(&app);
-                }
-                return Err(mapped);
+                })
+            };
+            if changed {
+                publish_addon_health(&app);
             }
-        };
-        let download_dir = load_torrent_download_dir(&repo);
-        (client, download_dir)
+            return Err(mapped);
+        }
     };
     let books_dir = crate::layout::resolved_books_dir(&state.app_data_dir);
     let now = Utc::now().timestamp();
@@ -822,9 +871,10 @@ pub async fn importFinishedTorrentTransfer(
         state.repository.as_ref(),
         &books_dir,
         Some(&app),
-        &client,
+        client.as_client(),
         &hash,
         download_dir.as_deref(),
+        seed_policy,
         now,
     )
     .await;

@@ -607,6 +607,60 @@ fn stop_all_and_addon_withdrawal_only_pause_registry_hashes() {
     assert!(state.unpaused.is_empty());
 }
 #[test]
+fn engine_switch_pauses_active_rows_on_old_engine_and_new_reconcile_marks_unknown() {
+    let repo = test_repo();
+    enable_all(&repo, ADDON_A);
+    let mut row =
+        persist_started_transfer(repo.connection(), &sample_request(ADDON_A, HASH), 1000).unwrap();
+    row.last_status = TorrentTransferStatus::Downloading;
+    persist_row_snapshot(repo.connection(), &row).unwrap();
+
+    let old_engine = FakeTorrentClient::default();
+    {
+        let mut state = old_engine.snapshot();
+        state.torrents = vec![
+            live_torrent(HASH, TorrentStatus::Downloading, 16, 200),
+            live_torrent(USER_HASH, TorrentStatus::Seeding, 1, 1000),
+        ];
+    }
+    // Switch step: pause active registry rows on the old engine (best effort),
+    // leaving registry rows for the new engine's reconcile.
+    let targets = stop_target_hashes(repo.connection(), None).unwrap();
+    assert_eq!(targets, vec![HASH.to_string()]);
+    assert!(run(crate::commands::torrent_engine::pause_active_best_effort(
+        Some(&old_engine),
+        &targets
+    )));
+    {
+        let state = old_engine.snapshot();
+        assert_eq!(state.paused, vec![vec![HASH.to_uppercase()]]);
+        assert!(!state.paused.iter().flatten().any(|hash| hash == USER_HASH));
+        assert!(state.removed.is_empty());
+        assert!(state.removed_with_data.is_empty());
+    }
+    assert_eq!(
+        load_transfer_row(repo.connection(), HASH).unwrap().unwrap().last_status,
+        TorrentTransferStatus::Downloading,
+        "switch pause does not rewrite registry rows"
+    );
+
+    // New engine does not know the old NEXO-started torrent: reconcile marks it
+    // with the existing NOT_IN_CLIENT code and never adopts user torrents.
+    let new_engine = FakeTorrentClient::default();
+    {
+        let mut state = new_engine.snapshot();
+        state.torrents = vec![live_torrent(USER_HASH, TorrentStatus::Seeding, 1, 1000)];
+    }
+    let mut rows = load_transfer_rows(repo.connection()).unwrap();
+    let reconciled = run(fetch_and_reconcile(&new_engine, rows.clone(), 2000)).unwrap();
+    assert_eq!(reconciled.len(), 1);
+    assert_eq!(reconciled[0].last_status, TorrentTransferStatus::Error);
+    assert_eq!(reconciled[0].error_code.as_deref(), Some(ERROR_CODE_NOT_IN_CLIENT));
+    rows[0].last_status = TorrentTransferStatus::Paused;
+    reconcile_rows_with_torrents(&mut rows, &[], 2000);
+    assert_eq!(new_engine.snapshot().removed_with_data.len(), 0);
+}
+#[test]
 fn finished_transfers_expose_the_t12_import_handoff_snapshot() {
     let repo = test_repo();
     enable_all(&repo, ADDON_A);

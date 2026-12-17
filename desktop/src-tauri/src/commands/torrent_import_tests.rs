@@ -101,6 +101,10 @@ struct FakeClientState {
     get_files_error: Option<TorrentError>,
     list_calls: usize,
     get_files_calls: usize,
+    paused: Vec<String>,
+    pause_error: bool,
+    removed: usize,
+    removed_with_data: usize,
 }
 
 #[derive(Default)]
@@ -153,17 +157,30 @@ impl TorrentClient for FakeClient {
     fn stop_torrents<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn pause_torrents<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
-        Box::pin(async { Ok(()) })
+    fn pause_torrents<'a>(&'a self, hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+        Box::pin(async move {
+            let mut state = self.state.lock().unwrap();
+            if state.pause_error {
+                return Err(TorrentError::ApiError("pause failed".to_string()));
+            }
+            state.paused.extend_from_slice(hashes);
+            Ok(())
+        })
     }
     fn unpause_torrents<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
     fn remove_torrents<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            self.state.lock().unwrap().removed += 1;
+            Ok(())
+        })
     }
     fn remove_torrents_and_data<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            self.state.lock().unwrap().removed_with_data += 1;
+            Ok(())
+        })
     }
     fn set_file_priorities<'a>(
         &'a self,
@@ -356,8 +373,18 @@ fn automatic_import_on_done_records_provenance_and_never_touches_source() {
         vec![torrent_file("moby-dick.epub"), torrent_file("cover.jpg")],
     );
     let torrents = client.state.lock().unwrap().torrents.clone();
-    run(attempt_transfer_imports(&repo, &books_dir, None, &client, &[row], &torrents, None, 2000))
-        .unwrap();
+    run(attempt_transfer_imports(
+        &repo,
+        &books_dir,
+        None,
+        &client,
+        &[row],
+        &torrents,
+        None,
+        TorrentSeedPolicy::KeepSeeding,
+        2000,
+    ))
+    .unwrap();
 
     let guard = repo.lock().unwrap();
     let row = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
@@ -437,10 +464,29 @@ fn automatic_import_on_done_records_provenance_and_never_touches_source() {
 
     // Idempotent re-import: no duplicate book or provenance row.
     let torrents = client.state.lock().unwrap().torrents.clone();
-    run(attempt_transfer_imports(&repo, &books_dir, None, &client, &[row], &torrents, None, 3000))
-        .unwrap();
-    run(retry_finished_transfer_import(&repo, &books_dir, None, &client, HASH, None, 4000))
-        .unwrap();
+    run(attempt_transfer_imports(
+        &repo,
+        &books_dir,
+        None,
+        &client,
+        &[row],
+        &torrents,
+        None,
+        TorrentSeedPolicy::KeepSeeding,
+        3000,
+    ))
+    .unwrap();
+    run(retry_finished_transfer_import(
+        &repo,
+        &books_dir,
+        None,
+        &client,
+        HASH,
+        None,
+        TorrentSeedPolicy::KeepSeeding,
+        4000,
+    ))
+    .unwrap();
     let guard = repo.lock().unwrap();
     let book_count: i64 =
         guard.connection().query_row("SELECT COUNT(*) FROM books", [], |row| row.get(0)).unwrap();
@@ -477,6 +523,7 @@ fn missing_file_records_not_found_and_manual_retry_imports_when_it_appears() {
         &[row.clone()],
         &torrents,
         None,
+        TorrentSeedPolicy::KeepSeeding,
         2000,
     ))
     .unwrap();
@@ -500,8 +547,17 @@ fn missing_file_records_not_found_and_manual_retry_imports_when_it_appears() {
     }
     // Manual retry after the file becomes available.
     fs::write(save_root.join("moby-dick.epub"), b"late-file").unwrap();
-    run(retry_finished_transfer_import(&repo, &books_dir, None, &client, HASH, None, 3000))
-        .unwrap();
+    run(retry_finished_transfer_import(
+        &repo,
+        &books_dir,
+        None,
+        &client,
+        HASH,
+        None,
+        TorrentSeedPolicy::KeepSeeding,
+        3000,
+    ))
+    .unwrap();
     let guard = repo.lock().unwrap();
     let row = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
     assert_eq!(row.import_status, TorrentImportStatus::Imported);
@@ -525,8 +581,18 @@ fn unsafe_path_and_client_errors_are_recorded_as_typed_import_errors() {
         vec![torrent_file("../moby-dick.epub")],
     );
     let torrents = client.state.lock().unwrap().torrents.clone();
-    run(attempt_transfer_imports(&repo, &books_dir, None, &client, &[row], &torrents, None, 2000))
-        .unwrap();
+    run(attempt_transfer_imports(
+        &repo,
+        &books_dir,
+        None,
+        &client,
+        &[row],
+        &torrents,
+        None,
+        TorrentSeedPolicy::KeepSeeding,
+        2000,
+    ))
+    .unwrap();
     {
         let guard = repo.lock().unwrap();
         let row = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
@@ -548,6 +614,7 @@ fn unsafe_path_and_client_errors_are_recorded_as_typed_import_errors() {
         &[row2],
         &torrents,
         None,
+        TorrentSeedPolicy::KeepSeeding,
         2000,
     ))
     .unwrap();
@@ -615,6 +682,7 @@ fn import_uses_configured_download_dir_fallback_and_file_idx() {
         &[row],
         &torrents,
         Some(&download_dir),
+        TorrentSeedPolicy::KeepSeeding,
         2000,
     ))
     .unwrap();
@@ -675,12 +743,127 @@ fn seeding_transfer_with_complete_progress_is_imported() {
     torrent.status = TorrentStatus::Seeding;
     let client = FakeClient::new(vec![torrent], vec![torrent_file("moby-dick.epub")]);
     let torrents = client.state.lock().unwrap().torrents.clone();
-    run(attempt_transfer_imports(&repo, &books_dir, None, &client, &[row], &torrents, None, 2000))
-        .unwrap();
+    run(attempt_transfer_imports(
+        &repo,
+        &books_dir,
+        None,
+        &client,
+        &[row],
+        &torrents,
+        None,
+        TorrentSeedPolicy::KeepSeeding,
+        2000,
+    ))
+    .unwrap();
     let guard = repo.lock().unwrap();
     let row = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
     assert_eq!(row.import_status, TorrentImportStatus::Imported);
     assert_eq!(row.last_status, TorrentTransferStatus::Seeding);
+}
+
+#[test]
+fn stop_after_import_pauses_torrent_and_keeps_data_while_keep_seeding_leaves_it() {
+    fn seed_fixture(
+    ) -> (tempfile::TempDir, std::sync::Mutex<LibraryRepository>, TorrentTransferRow, FakeClient)
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let save_root = dir.path().join("save");
+        fs::create_dir_all(&save_root).unwrap();
+        fs::write(save_root.join("moby-dick.epub"), b"seed-bytes").unwrap();
+        let repo = test_repo();
+        let request = validate_start_request(StartTorrentTransferInput {
+            addon_id: ADDON.to_string(),
+            book_id: Some(BOOK_ID.to_string()),
+            info_hash: HASH.to_string(),
+            name: None,
+            title: Some("Moby Dick".to_string()),
+            format_hint: Some("epub".to_string()),
+            file_idx: None,
+            file_must_include: Some("moby-dick.epub".to_string()),
+            sources: vec![],
+        })
+        .unwrap();
+        let row = {
+            let guard = repo.lock().unwrap();
+            let mut row = persist_started_transfer(guard.connection(), &request, 1000).unwrap();
+            row.last_status = TorrentTransferStatus::Seeding;
+            row.progress_percent = 100.0;
+            persist_row_snapshot(guard.connection(), &row).unwrap();
+            row
+        };
+        let mut torrent = torrent_entry(HASH, "Moby Dick", Some(&save_root));
+        torrent.status = TorrentStatus::Seeding;
+        let client = FakeClient::new(vec![torrent], vec![torrent_file("moby-dick.epub")]);
+        (dir, repo, row, client)
+    }
+
+    // Default policy: pause after import, keep data, mark registry row paused.
+    let (dir, repo, row, client) = seed_fixture();
+    let books_dir = dir.path().join("books");
+    let torrents = client.state.lock().unwrap().torrents.clone();
+    run(attempt_transfer_imports(
+        &repo,
+        &books_dir,
+        None,
+        &client,
+        &[row.clone()],
+        &torrents,
+        None,
+        TorrentSeedPolicy::StopAfterImport,
+        2000,
+    ))
+    .unwrap();
+    {
+        let guard = repo.lock().unwrap();
+        let stored = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
+        assert_eq!(stored.import_status, TorrentImportStatus::Imported);
+        assert_eq!(stored.last_status, TorrentTransferStatus::Paused);
+    }
+    {
+        let state = client.state.lock().unwrap();
+        assert_eq!(state.paused, vec![HASH.to_string()]);
+        assert_eq!(state.removed_with_data, 0, "seed policy must never delete data");
+        assert_eq!(state.removed, 0);
+    }
+    assert!(dir.path().join("save").join("moby-dick.epub").exists());
+    // Idempotent second pass keeps the same state and never deletes anything.
+    run(apply_seed_policy_after_import(
+        &repo,
+        &client,
+        HASH,
+        TorrentSeedPolicy::StopAfterImport,
+        2100,
+    ));
+    {
+        let state = client.state.lock().unwrap();
+        assert_eq!(state.removed_with_data, 0);
+        assert_eq!(state.removed, 0);
+    }
+    assert!(dir.path().join("save").join("moby-dick.epub").exists());
+
+    // Pause failure is best-effort: the import still succeeds, no deletion.
+    let (dir, repo, row, client) = seed_fixture();
+    client.state.lock().unwrap().pause_error = true;
+    let books_dir = dir.path().join("books");
+    let torrents = client.state.lock().unwrap().torrents.clone();
+    run(attempt_transfer_imports(
+        &repo,
+        &books_dir,
+        None,
+        &client,
+        &[row],
+        &torrents,
+        None,
+        TorrentSeedPolicy::StopAfterImport,
+        2000,
+    ))
+    .unwrap();
+    {
+        let guard = repo.lock().unwrap();
+        let stored = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
+        assert_eq!(stored.import_status, TorrentImportStatus::Imported);
+    }
+    assert_eq!(client.state.lock().unwrap().removed_with_data, 0);
 }
 
 #[test]
@@ -704,9 +887,17 @@ fn retry_rejects_unfinished_transfer_without_client_io() {
     }
     let dir = tempfile::tempdir().unwrap();
     let client = FakeClient::default();
-    let error =
-        run(retry_finished_transfer_import(&repo, dir.path(), None, &client, HASH, None, 2000))
-            .unwrap_err();
+    let error = run(retry_finished_transfer_import(
+        &repo,
+        dir.path(),
+        None,
+        &client,
+        HASH,
+        None,
+        TorrentSeedPolicy::KeepSeeding,
+        2000,
+    ))
+    .unwrap_err();
     assert_eq!(error.code, ERROR_CODE_NOT_READY);
     assert_eq!(client.state.lock().unwrap().list_calls, 0);
 }

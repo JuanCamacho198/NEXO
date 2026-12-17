@@ -43,7 +43,7 @@ futures-util = { version = "0.3", default-features = false }
 url = "2"
 unicode-normalization = "0.1"
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["sync", "time"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
