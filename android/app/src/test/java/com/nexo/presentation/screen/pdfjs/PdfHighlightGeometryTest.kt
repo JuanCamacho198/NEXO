@@ -245,4 +245,23 @@ class PdfHighlightGeometryTest {
     fun highlightTint_appliesTheSharedAlpha() {
         assertEquals(0x66 / 255f, highlightTint("#FACC15").alpha, 0.0001f)
     }
+
+    @Test
+    fun prepareHighlightsByPage_groupsPaintableHighlightsAndSkipsMissingGeometry() {
+        val grouped =
+            prepareHighlightsByPage(
+                listOf(
+                    highlight(id = "p4a", page = 4),
+                    highlight(id = "p4b", page = 4),
+                    highlight(id = "p5", page = 5),
+                    highlight(id = "noPage", page = null),
+                    highlight(id = "noRects", page = 4, rects = null),
+                    highlight(id = "emptyRects", page = 4, rects = emptyList()),
+                ),
+            )
+        assertEquals(setOf(4, 5), grouped.keys)
+        assertEquals(2, grouped[4]?.size)
+        assertEquals(1, grouped[5]?.size)
+        assertEquals(highlightTint("#FACC15"), grouped[5]?.single()?.tint)
+    }
 }
