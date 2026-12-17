@@ -10,6 +10,7 @@
     <string name="addon_consent_title">¿Compartir los datos del libro con este complemento?</string>
     <string name="access_action_download">Descargar</string>
     <string name="addon_read_downloading">Descargando…</string>
+    <string name="addon_read_download_failed_title">No se pudo añadir el libro</string>
     <string name="addon_read_empty_body">«%1$s» no ofrece opciones de lectura para este título ahora.</string>
     <string name="addon_read_empty_title">Sin opciones de este complemento</string>
     <string name="addon_read_legal_notice">Fuente externa: los archivos y enlaces son del proveedor del complemento, no de NEXO. Se descargan en la app o se abren en tu navegador. La disponibilidad y los derechos dependen del proveedor y de tu región.</string>
@@ -42,6 +43,8 @@
     <string name="discover_format_txt">TXT</string>
     <string name="discover_idle_source_empty">No hay destacados de %1$s. Elige otra fuente para ver las estanterías.</string>
     <string name="discover_imported">Ya está en tu estantería</string>
+    <string name="discover_import_failed">No se pudo añadir el libro a tu estantería. Puede que el archivo esté dañado.</string>
+    <string name="discover_import_unsupported">El archivo no es un EPUB ni un PDF. NEXO no admite su formato.</string>
     <string name="discover_offline">Parece que estás sin conexión. Revisa tu red e inténtalo de nuevo.</string>
     <string name="discover_offline_body">No puedes explorar el catálogo sin internet, pero tu Estantería sigue disponible offline.</string>
     <string name="discover_offline_title">Estás sin conexión</string>

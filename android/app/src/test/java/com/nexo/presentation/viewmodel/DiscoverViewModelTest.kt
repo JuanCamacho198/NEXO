@@ -2381,6 +2381,29 @@ class DiscoverViewModelTest {
         }
 
     @Test
+    fun downloadAddonStream_importFailure_isNotShownAsAConnectionError() =
+        runTest {
+            val failure = DownloadImportState.Failure(error = null, unsupportedFormat = true)
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            coEvery { useCase.invoke(any(), any()) } returns flowOf(failure)
+            val vm =
+                consentViewModel(
+                    DetailConsentProvider(consentAddonBook()),
+                    ConsentBackend().apply { consented.add("abcdef1234567890") },
+                    resolve = { _, _ -> addonStreamAccess() },
+                    downloadAndImportBookUseCase = useCase,
+                )
+            vm.openDetail("addon:abcdef1234567890:1")
+            advanceUntilIdle()
+            vm.openAddonRead("abcdef1234567890", "Test Addon")
+            advanceUntilIdle()
+
+            vm.downloadAddonStream(ADDON_DOWNLOAD_URL)
+
+            assertEquals(AddonReadState.DownloadFailed(failure), vm.uiState.value.addonRead)
+        }
+
+    @Test
     fun downloadAddonStream_rejectsUrlsOutsideLoadedDownloadableOptions() =
         runTest {
             val useCase = mockk<DownloadAndImportBookUseCase>()

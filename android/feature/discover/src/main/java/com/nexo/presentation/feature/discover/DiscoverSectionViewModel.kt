@@ -206,7 +206,7 @@ class DiscoverSectionViewModel(
                 SentryMetrics.count("discover_download_complete", mapOf("provider" to provider))
             is DownloadImportState.Failure -> {
                 val code = state.error?.name
-                DebugLog.warn(TAG, "download failed: code=$code provider=$provider hasAccount=${!activeUser.isAnonymous()}")
+                DebugLog.warn(TAG, "download failed: code=$code unsupportedFormat=${state.unsupportedFormat} provider=$provider hasAccount=${!activeUser.isAnonymous()}")
                 val tags =
                     if (code != null) {
                         mapOf("provider" to provider, "code" to code)

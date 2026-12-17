@@ -543,7 +543,7 @@ private fun DiscoverDownloadCta(
             }
             is DownloadImportState.Failure -> {
                 Text(
-                    text = stringResource(R.string.discover_download_failed),
+                    text = stringResource(downloadFailureCopy(download)),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.errorSoft,
                 )

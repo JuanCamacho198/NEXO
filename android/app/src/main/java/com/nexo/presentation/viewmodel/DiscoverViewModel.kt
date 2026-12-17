@@ -612,7 +612,7 @@ class DiscoverViewModel(
                 SentryMetrics.count("discover_download_complete", mapOf("provider" to provider))
             is DownloadImportState.Failure -> {
                 val code = state.error?.name
-                DebugLog.warn(TAG, "download failed: code=$code provider=$provider hasAccount=${!activeUser.isAnonymous()}")
+                DebugLog.warn(TAG, "download failed: code=$code unsupportedFormat=${state.unsupportedFormat} provider=$provider hasAccount=${!activeUser.isAnonymous()}")
                 val tags =
                     if (code != null) {
                         mapOf("provider" to provider, "code" to code)
@@ -634,7 +634,8 @@ class DiscoverViewModel(
      * non-owned downloadable option in that access, nothing happens. Shares
      * [downloadJob]/[downloadingBookId] with [startDownload] so only one
      * import runs at a time. On success/duplicate the loaded options are
-     * updated as owned; on failure the sheet maps to [AddonReadState.Error].
+     * updated as owned; on failure the sheet maps to [AddonReadState.Error]
+     * (no connection) or [AddonReadState.DownloadFailed] (anything else).
      */
     fun downloadAddonStream(url: String) {
         val useCase = downloadAndImportBookUseCase
@@ -694,7 +695,7 @@ class DiscoverViewModel(
                                                 options = access.options.map { it.copy(owned = true) },
                                             ),
                                         )
-                                    downloadState is DownloadImportState.Failure -> AddonReadState.Error
+                                    downloadState is DownloadImportState.Failure -> addonDownloadFailure(downloadState)
                                     else -> current.addonRead
                                 }
                             current.copy(addonRead = nextAddonRead)
@@ -707,7 +708,7 @@ class DiscoverViewModel(
                     pendingAddonDownloadAccess = null
                     _uiState.update { current ->
                         if (current.addonRead == AddonReadState.Downloading) {
-                            current.copy(addonRead = AddonReadState.Error)
+                            current.copy(addonRead = AddonReadState.DownloadFailed(DownloadImportState.Failure(null)))
                         } else {
                             current
                         }
@@ -715,6 +716,8 @@ class DiscoverViewModel(
                 }
             }
     }
+
+    private fun addonDownloadFailure(failure: DownloadImportState.Failure): AddonReadState = if (failure.error == CatalogErrorCode.NETWORK_ERROR) AddonReadState.Error else AddonReadState.DownloadFailed(failure)
 
     /** User-initiated cancel: stops the job and returns the CTA to Idle. */
     fun cancelDownload() {

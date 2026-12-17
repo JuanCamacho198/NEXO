@@ -1,6 +1,7 @@
 package com.nexo.domain.usecase
 
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
@@ -43,20 +44,25 @@ sealed interface DownloadImportState {
         val existing: Book? = null,
     ) : DownloadImportState
 
-    /** [error] is the downloader's typed code, or `null` for import failures. */
+    /**
+     * [error] is the downloader's typed code, or `null` for import failures.
+     * [unsupportedFormat] narrows an import failure: the file is neither an EPUB nor a PDF.
+     */
     data class Failure(
         val error: CatalogErrorCode?,
+        val unsupportedFormat: Boolean = false,
     ) : DownloadImportState
 }
 
 /**
- * Downloads a catalog EPUB into internal storage, atomically renames it into
- * place and imports it into the library, exposing progress as a cold [Flow].
+ * Downloads a catalog EPUB or PDF into internal storage, atomically renames it
+ * into place and imports it into the library, exposing progress as a cold [Flow].
+ * The format comes from the downloaded bytes, never from the URL or its label.
  *
  * Invariants:
  * - The deterministic `<sanitized-id>.part` download file is always deleted,
  *   on every exit path (success, failure, cancellation).
- * - The renamed `<sanitized-id>.epub` file is kept only when the import
+ * - The renamed `<sanitized-id>.<epub|pdf>` file is kept only when the import
  *   committed (the library references it); otherwise it is removed so a failed
  *   run never leaves an orphan.
  * - [CancellationException] is never mapped to [DownloadImportState.Failure].
@@ -118,8 +124,8 @@ class DownloadAndImportBookUseCase(
             ownerBooksDir.mkdirs()
             val key = DriveFilename.canonicalStem(book.id)
             val partFile = File(tempDir, "$key.part")
-            val stagedFile = File(tempDir, "$key.epub")
-            val finalFile = File(ownerBooksDir, "$key.epub")
+            var stagedFile: File? = null
+            var finalFile: File? = null
             var committed = false
 
             try {
@@ -131,35 +137,43 @@ class DownloadAndImportBookUseCase(
                     trySend(DownloadImportState.Downloading(bytesSoFar, totalBytes))
                 }
 
+                val format = withContext(ioDispatcher) { formatOf(partFile) }
+                if (format == null) {
+                    send(DownloadImportState.Failure(error = null, unsupportedFormat = true))
+                    return@channelFlow
+                }
+                val staged = File(tempDir, "$key.${format.extension}").also { stagedFile = it }
+                val libraryFile = File(ownerBooksDir, staged.name).also { finalFile = it }
+
                 // Atomic same-volume move inside the cache staging dir, then a
                 // second same-volume move into the durable `filesDir/books/{userId}`
                 // tree (WU6, FR-03): staging is disposable, the library file is not.
-                if (stagedFile.exists()) stagedFile.delete()
-                if (!partFile.renameTo(stagedFile)) {
+                if (staged.exists()) staged.delete()
+                if (!partFile.renameTo(staged)) {
                     throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "atomic rename failed")
                 }
-                if (finalFile.exists()) finalFile.delete()
-                if (!stagedFile.renameTo(finalFile)) {
+                if (libraryFile.exists()) libraryFile.delete()
+                if (!staged.renameTo(libraryFile)) {
                     throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "library move failed")
                 }
 
                 send(DownloadImportState.Importing)
-                val result =
-                    importEpubBookUseCase(
-                        userId = userId,
-                        request =
-                            BookImportRequest(
-                                sourcePath = finalFile.path,
-                                fallbackTitle = book.title,
-                                // Provenance: the addon id is null for first-party
-                                // catalog sources, the item id is always the
-                                // namespaced catalog id used by the pre-checks.
-                                sourceAddonId = addonSourceIdOf(book.provider),
-                                sourceItemId = book.id,
-                                isbn13 = book.isbn13,
-                            ),
-                        inputStreamProvider = { finalFile.inputStream() },
+                val request =
+                    BookImportRequest(
+                        sourcePath = libraryFile.path,
+                        fallbackTitle = book.title,
+                        // Provenance: the addon id is null for first-party
+                        // catalog sources, the item id is always the
+                        // namespaced catalog id used by the pre-checks.
+                        sourceAddonId = addonSourceIdOf(book.provider),
+                        sourceItemId = book.id,
+                        isbn13 = book.isbn13,
                     )
+                val result =
+                    when (format) {
+                        BookFormat.EPUB -> importEpubBookUseCase(userId, request) { libraryFile.inputStream() }
+                        BookFormat.PDF -> libraryRepository.importBookFromPdf(userId, request, libraryFile)
+                    }
                 result.fold(
                     onSuccess = { imported ->
                         committed = true
@@ -170,7 +184,7 @@ class DownloadAndImportBookUseCase(
                             val owned = error.existingBookId?.let { id -> withContext(ioDispatcher) { libraryRepository.getBookById(id, userId) } }
                             // Identical bytes at the path the owned book already points to: deleting
                             // them in `finally` would leave that book without its file.
-                            if (owned?.filePath == finalFile.path) committed = true
+                            if (owned?.filePath == libraryFile.path) committed = true
                             send(DownloadImportState.Duplicate(DUPLICATE_MESSAGE, owned))
                         } else {
                             send(DownloadImportState.Failure(null))
@@ -185,13 +199,19 @@ class DownloadAndImportBookUseCase(
                 send(DownloadImportState.Failure(null))
             } finally {
                 partFile.delete()
-                stagedFile.delete()
-                if (!committed) finalFile.delete()
+                stagedFile?.delete()
+                if (!committed) finalFile?.delete()
             }
         }
 
     private companion object {
         const val DUPLICATE_MESSAGE = "Book already in the library"
+
+        fun formatOf(file: File): BookFormat? {
+            val header = ByteArray(BookFormat.HEADER_BYTES)
+            val read = file.inputStream().use { it.read(header) }.coerceAtLeast(0)
+            return BookFormat.fromHeader(header.copyOf(read))
+        }
 
         private val ADDON_ID_RE = Regex("^[0-9a-f]{16}$")
 
