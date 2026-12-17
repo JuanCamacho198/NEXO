@@ -173,3 +173,83 @@ describe('AddonsScreen structure (ADD-01 D / ADD-02 H)', () => {
     expect(source).toContain('bindAddonsNotifier({ t, pushToast');
   });
 });
+describe('AddonsInstalledList local health badges', () => {
+  const healthCopy = (key: MessageKey, params: Record<string, string | number> = {}): string => {
+    switch (key) {
+      case 'addons.health.active':
+        return 'Active';
+      case 'addons.health.error':
+        return 'Error';
+      case 'addons.health.unknown':
+        return 'Unchecked';
+      case 'addons.health.errorDetail':
+        return `Last error: ${String(params.code)}`;
+      case 'addons.manifestRefresh.action':
+        return 'Refresh manifests';
+      case 'addons.manifestRefresh.refreshing':
+        return 'Refreshing…';
+      case 'addons.manifestRefresh.retryAria':
+        return `Retry ${String(params.name)}`;
+      default:
+        return key;
+    }
+  };
+  it('shows the active badge for a recent success and a refresh-all control', async () => {
+    const user = userEvent.setup();
+    const onRefreshManifests = vi.fn();
+    const healthy: InstalledAddonRow = { ...ROW, lastOkAt: 100, lastErrorAt: 0 };
+    const { container } = render(
+      AddonsInstalledList,
+      listProps({ installed: [healthy], onRefreshManifests, t: healthCopy }),
+    );
+    expect(container.querySelector('[data-health="ok"]')).not.toBeNull();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Refresh manifests' }));
+    expect(onRefreshManifests).toHaveBeenCalledWith();
+  });
+  it('shows the error badge with last error code and a per-row retry', async () => {
+    const user = userEvent.setup();
+    const onRefreshManifests = vi.fn();
+    const failing: InstalledAddonRow = {
+      ...ROW,
+      lastOkAt: 100,
+      lastErrorAt: 200,
+      lastErrorCode: 'HTTP_503',
+    };
+    const { container } = render(
+      AddonsInstalledList,
+      listProps({ installed: [failing], onRefreshManifests, t: healthCopy }),
+    );
+    const badge = container.querySelector('[data-health="error"]');
+    expect(badge).not.toBeNull();
+    expect(badge?.getAttribute('title')).toContain('HTTP_503');
+    expect(screen.getByText('Error')).toBeInTheDocument();
+    expect(screen.getByText('Last error: HTTP_503')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry Space Books' }));
+    expect(onRefreshManifests).toHaveBeenCalledWith('addon-1');
+  });
+  it('shows an unknown badge when the addon was never checked', () => {
+    const { container } = render(AddonsInstalledList, listProps({ installed: [ROW] }));
+    expect(container.querySelector('[data-health="unknown"]')).not.toBeNull();
+    expect(screen.getByText('addons.health.unknown')).toBeInTheDocument();
+  });
+  it('keeps refresh controls disabled while a refresh is in flight', () => {
+    const row: InstalledAddonRow = {
+      ...ROW,
+      health: 'error',
+      lastErrorCode: 'TIMEOUT',
+      lastErrorAt: 1,
+    };
+    render(
+      AddonsInstalledList,
+      listProps({
+        installed: [row],
+        isRefreshingManifests: true,
+        onRefreshManifests: vi.fn(),
+        t: healthCopy,
+      }),
+    );
+    const refreshAll = screen.getByRole('button', { name: 'Refreshing…' });
+    expect((refreshAll as HTMLButtonElement).disabled).toBe(true);
+  });
+});

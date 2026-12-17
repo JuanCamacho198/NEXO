@@ -1068,4 +1068,53 @@ class AppDatabaseMigrationTest {
         )
         db.close()
     }
+
+    @Test
+    fun `migration 43 to 44 adds local manifest refresh and health columns with zero defaults`() {
+        val dbPath =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext
+                .getDatabasePath("migration-43-44")
+                .absolutePath
+        helper.createDatabase(dbPath, 43).use { db ->
+            db.execSQL(
+                "INSERT INTO installed_addons (id, url, manifest_json, enabled, added_at, position, updated_at_epoch_millis) " +
+                    "VALUES ('aaaaaaaaaaaaaaaa', 'https://a.example/m.json', '{}', 1, 100, 2, 200)",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(dbPath, 44, true, AppDatabaseMigrations.MIGRATION_43_44)
+
+        val columns = columnNames(db, "installed_addons")
+        for (
+        column in
+        listOf(
+            "manifest_etag",
+            "manifest_checked_at",
+            "last_error_code",
+            "last_error_at",
+            "last_ok_at",
+        )
+        ) {
+            assertTrue("installed_addons is missing $column", columns.contains(column))
+        }
+
+        db
+            .query(
+                "SELECT manifest_etag, manifest_checked_at, last_error_code, last_error_at, last_ok_at, " +
+                    "enabled, position, updated_at_epoch_millis FROM installed_addons",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(cursor.isNull(0))
+                assertEquals(0L, cursor.getLong(1))
+                assertTrue(cursor.isNull(2))
+                assertEquals(0L, cursor.getLong(3))
+                assertEquals(0L, cursor.getLong(4))
+                assertEquals(1, cursor.getInt(5))
+                assertEquals(2, cursor.getInt(6))
+                assertEquals(200L, cursor.getLong(7))
+            }
+        db.close()
+    }
 }

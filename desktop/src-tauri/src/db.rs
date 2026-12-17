@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 36] = [
+const MIGRATIONS: [(&str, &str); 37] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -66,6 +66,7 @@ const MIGRATIONS: [(&str, &str); 36] = [
     ("0034_half_star_ratings", include_str!("../migrations/0034_half_star_ratings.sql")),
     ("0035_book_provenance", include_str!("../migrations/0035_book_provenance.sql")),
     ("0036_addon_sync_fields", include_str!("../migrations/0036_addon_sync_fields.sql")),
+    ("0037_addon_resilience", include_str!("../migrations/0037_addon_resilience.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -125,6 +126,8 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
                         && has_column(&tx, "reading_progress", "current_chapter")?)
                     || (name == "0036_addon_sync_fields"
                         && has_column(&tx, "installed_addons", "updated_at")?)
+                    || (name == "0037_addon_resilience"
+                        && has_column(&tx, "installed_addons", "last_ok_at")?)
                     // 0014/0019 are all-or-nothing batches of ADD COLUMN statements, so the
                     // last column is the completion marker: SQLite applies a batch with
                     // execute_batch atomically, so either every column landed or none did.
@@ -570,10 +573,29 @@ mod tests {
         let names: Vec<&str> = columns.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
-            vec!["id", "url", "manifest_json", "enabled", "added_at", "position", "updated_at"]
+            vec![
+                "id",
+                "url",
+                "manifest_json",
+                "enabled",
+                "added_at",
+                "position",
+                "updated_at",
+                "manifest_etag",
+                "manifest_checked_at",
+                "last_error_code",
+                "last_error_at",
+                "last_ok_at",
+            ]
         );
         let types: Vec<&str> = columns.iter().map(|(_, t)| t.as_str()).collect();
-        assert_eq!(types, vec!["TEXT", "TEXT", "TEXT", "INTEGER", "INTEGER", "INTEGER", "INTEGER"]);
+        assert_eq!(
+            types,
+            vec![
+                "TEXT", "TEXT", "TEXT", "INTEGER", "INTEGER", "INTEGER", "INTEGER", "TEXT",
+                "INTEGER", "TEXT", "INTEGER", "INTEGER",
+            ]
+        );
 
         let sql: String = connection
             .query_row(
@@ -1054,6 +1076,36 @@ mod tests {
         assert!(repaired.is_some(), "the ledger must be repaired after a tolerated replay");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The 0037 replay window: the local addon metadata columns landed but the
+    /// ledger row never did. Replaying `ADD COLUMN` must be tolerated.
+    #[test]
+    fn test_open_and_migrate_tolerates_a_replayed_0037() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("nexo.db");
+        open_and_migrate(&db_path).expect("first launch migrates cleanly");
+        {
+            let connection = Connection::open(&db_path).expect("reopen");
+            connection
+                .execute("DELETE FROM schema_migrations WHERE name = '0037_addon_resilience'", [])
+                .expect("ledger row dropped");
+        }
+        let connection =
+            open_and_migrate(&db_path).expect("replaying an applied 0037 must succeed");
+        assert!(
+            has_column(&connection, "installed_addons", "last_ok_at").unwrap(),
+            "the replay must leave the health column in place"
+        );
+        let repaired: Option<i32> = connection
+            .query_row(
+                "SELECT 1 FROM schema_migrations WHERE name = '0037_addon_resilience' LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .expect("query");
+        assert!(repaired.is_some(), "the ledger must be repaired after a tolerated replay");
     }
 
     /// The 0028 backfill: a `synced` row whose OPF declares a language must be

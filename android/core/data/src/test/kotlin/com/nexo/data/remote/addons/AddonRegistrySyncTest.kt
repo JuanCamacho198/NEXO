@@ -29,7 +29,10 @@ private const val URL_B = "https://b.example.com/manifest.json"
 private const val URL_C = "https://c.example.com/manifest.json"
 
 private class ManifestTransport : AddonHttpTransport {
-    override suspend fun fetch(url: String): AddonResource = AddonResource(200, "application/json", MANIFEST_JSON.toByteArray(Charsets.UTF_8))
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource = AddonResource(200, "application/json", MANIFEST_JSON.toByteArray(Charsets.UTF_8))
 }
 
 @RunWith(RobolectricTestRunner::class)

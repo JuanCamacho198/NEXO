@@ -29,6 +29,7 @@ import {
   type AddonManifest,
 } from '@nexo/manifest-validator';
 import {
+  TtlCache,
   createAddonClient,
   loadManifest,
   resolveConfigureUrl,
@@ -37,6 +38,22 @@ import {
   type AddonManifestV3,
   type ResourceTransport,
 } from '@nexo/addon-protocol';
+import { deriveAddonHealth, type AddonHealth } from './addonHealth';
+import {
+  ADDON_REFRESH_ERROR_MANIFEST_ID_CHANGED,
+  MANIFEST_REFRESH_CONCURRENCY,
+  isManifestRefreshDue,
+  refreshErrorCode,
+  runWithConcurrency,
+  type AddonRefreshOptions,
+  type AddonRefreshSummary,
+} from './addonRefresh';
+import {
+  AddonResponseCache,
+  cachePolicyForBody,
+  defaultAddonResponseTtlMs,
+  type CachedAddonResponse,
+} from './addonResponseCache';
 
 /** Closed set of built-in source names addon manifests must not claim. */
 const BUILTIN_SOURCE_NAMES = new Set(['gutendex', 'openlibrary']);
@@ -76,6 +93,9 @@ function assertInstallable(manifest: AddonManifestV3, installUrl: string): void 
     );
   }
 }
+function isReservedAddonId(id: string): boolean {
+  return BUILTIN_SOURCE_NAMES.has(id) || id.includes(':') || id.startsWith('builtin');
+}
 
 /**
  * A registry entry. `manifest` is the parsed v3 view of `manifestJson`:
@@ -91,6 +111,14 @@ export interface InstalledAddonRow {
   addedAt: number;
   position: number;
   updatedAt: number;
+  /** Local-only manifest-reflection metadata (never synced). */
+  manifestEtag?: string | null;
+  manifestCheckedAt?: number;
+  /** Local-only health, derived from lastOkAt/lastErrorAt. */
+  health?: AddonHealth;
+  lastErrorCode?: string | null;
+  lastErrorAt?: number;
+  lastOkAt?: number;
 }
 
 /** Raw persistence row; mirrors Rust `InstalledAddonDto` / Room `AddonEntity`. */
@@ -102,6 +130,13 @@ export interface RegistryStoreRow {
   addedAt: number;
   position: number;
   updatedAt: number;
+  /** Local-only columns (0037 on desktop); optional so older fakes still compile. */
+  manifestEtag?: string | null;
+  manifestCheckedAt?: number;
+  lastErrorCode?: string | null;
+  lastErrorAt?: number;
+  lastOkAt?: number;
+  health?: AddonHealth | string;
 }
 
 export interface AddonRegistryStore {
@@ -110,6 +145,18 @@ export interface AddonRegistryStore {
   setEnabled(id: string, enabled: boolean, updatedAt: number): Promise<void>;
   uninstall(id: string): Promise<void>;
   setPositions?(orderedIds: string[], updatedAt: number): Promise<RegistryStoreRow[]>;
+  /** 304 / unchanged manifest check: update checked_at + last_ok_at (+ etag). */
+  markManifestChecked?(id: string, etag: string | null, checkedAt: number): Promise<void>;
+  /** 2xx changed manifest: replace manifest + etag + timestamps + updated_at. */
+  applyManifestRefresh?(
+    id: string,
+    manifestJson: string,
+    etag: string | null,
+    checkedAt: number,
+    updatedAt: number,
+  ): Promise<void>;
+  /** Local-only health transition. */
+  recordHealth?(id: string, ok: boolean, errorCode: string | null, at: number): Promise<void>;
 }
 
 /** Default store: the thin Rust CRUD commands (desktop only). */
@@ -133,16 +180,46 @@ class TauriAddonRegistryStore implements AddonRegistryStore {
   async setPositions(orderedIds: string[], updatedAt: number): Promise<RegistryStoreRow[]> {
     return invoke<RegistryStoreRow[]>('setAddonPositions', { orderedIds, updatedAt });
   }
+  async markManifestChecked(id: string, etag: string | null, checkedAt: number): Promise<void> {
+    await invoke('markAddonChecked', { id, etag, checkedAt });
+  }
+  async applyManifestRefresh(
+    id: string,
+    manifestJson: string,
+    etag: string | null,
+    checkedAt: number,
+    updatedAt: number,
+  ): Promise<void> {
+    await invoke('applyAddonManifestRefresh', {
+      id,
+      manifestJson,
+      etag,
+      checkedAt,
+      updatedAt,
+    });
+  }
+  async recordHealth(id: string, ok: boolean, errorCode: string | null, at: number): Promise<void> {
+    await invoke('recordAddonHealth', { id, ok, errorCode, at });
+  }
 }
 
 export interface AddonFetchResult {
   status: number;
   contentType: string | null;
   body: Uint8Array;
+  /** Response ETag header, verbatim (including quotes) when the server sent one. */
+  etag?: string | null;
+}
+
+export interface AddonFetchOptions {
+  ifNoneMatch?: string | null;
 }
 
 /** Platform network layer seam (desktop: the Rust fetchAddonResource command). */
-export type AddonTransport = (url: string) => Promise<AddonFetchResult>;
+export type AddonTransport = (
+  url: string,
+  options?: AddonFetchOptions,
+) => Promise<AddonFetchResult>;
 
 /**
  * Platform network layer seam (desktop: the Rust fetchAddonResource command
@@ -150,12 +227,21 @@ export type AddonTransport = (url: string) => Promise<AddonFetchResult>;
  * flow and AddonCatalogProvider; tests inject fakes via the constructors.
  */
 export function defaultAddonTransport(): AddonTransport {
-  return async (url) => {
-    const res = await invoke<{ status: number; contentType: string | null; body: number[] }>(
-      'fetchAddonResource',
-      { url },
-    );
-    return { status: res.status, contentType: res.contentType, body: new Uint8Array(res.body) };
+  return async (url, options) => {
+    const ifNoneMatch = options?.ifNoneMatch?.trim();
+    const args = ifNoneMatch ? { url, ifNoneMatch } : { url };
+    const res = await invoke<{
+      status: number;
+      contentType: string | null;
+      body: number[];
+      etag?: string | null;
+    }>('fetchAddonResource', args);
+    return {
+      status: res.status,
+      contentType: res.contentType,
+      body: new Uint8Array(res.body ?? []),
+      etag: res.etag ?? null,
+    };
   };
 }
 
@@ -176,6 +262,25 @@ export interface AddonResourceTransportOptions {
   /** Fallback deadline when the caller passes none. */
   timeoutMs?: number;
   maxConcurrentPerHost?: number;
+  /** Hint-aware response cache; defaults to one owned by the transport. */
+  responseCache?: AddonResponseCache<CachedAddonResponse>;
+  /** Clock seam for cache TTL/SWR tests. */
+  now?: () => number;
+}
+/** Marker for transports that already implement hint-aware response caching. */
+const HINT_AWARE_TRANSPORT = Symbol('addonHintAwareTransport');
+type HintAwareResourceTransport = ResourceTransport & { [HINT_AWARE_TRANSPORT]?: true };
+/** Protocol item cache disabled when the response transport already caches. */
+class HintAwareBypassCache extends TtlCache {
+  override get(_key: string): unknown {
+    return undefined;
+  }
+  override set(_key: string, _value: unknown, _ttlMs: number): void {
+    // The response transport owns caching (including cacheMaxAge: 0 bypass).
+  }
+  override clear(): void {
+    // Nothing is ever stored.
+  }
 }
 
 /** Per-host gate: at most `limit` requests in flight, FIFO beyond that. */
@@ -250,7 +355,10 @@ export function createAddonResourceTransport(
   const fetchResource = options.fetch ?? defaultAddonTransport();
   const defaultTimeoutMs = options.timeoutMs ?? DEFAULT_ADDON_TIMEOUT_MS;
   const limit = Math.max(1, Math.floor(options.maxConcurrentPerHost ?? MAX_CONCURRENT_PER_HOST));
+  const cache =
+    options.responseCache ?? new AddonResponseCache<CachedAddonResponse>({ now: options.now });
   const hosts = new Map<string, HostSlots>();
+  const refreshes = new Set<string>();
 
   const slotsFor = (host: string): HostSlots => {
     let slots = hosts.get(host);
@@ -261,18 +369,60 @@ export function createAddonResourceTransport(
     return slots;
   };
 
-  return async (url, opts) => {
-    const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs;
-    const request = async (): Promise<{ status: number; body: unknown }> => {
+  const storeResponse = (url: string, response: CachedAddonResponse): void => {
+    if (response.status < 200 || response.status > 299) return;
+    const policy = cachePolicyForBody(response.body, defaultAddonResponseTtlMs(url));
+    if (policy.ttlMs <= 0) {
+      cache.delete(url);
+      return;
+    }
+    cache.set(url, response, policy.ttlMs, policy.staleWindowMs);
+  };
+
+  const fetchAndStore = async (url: string, timeoutMs: number): Promise<CachedAddonResponse> => {
+    const request = async (): Promise<CachedAddonResponse> => {
       const response = await withDeadline(fetchResource(url), timeoutMs);
       if (response.status < 200 || response.status > 299) {
         return { status: response.status, body: undefined };
       }
-      return { status: response.status, body: decodeJson(response.body) };
+      const decoded: CachedAddonResponse = {
+        status: response.status,
+        body: decodeJson(response.body),
+      };
+      storeResponse(url, decoded);
+      return decoded;
     };
     const host = hostOf(url);
     return host === null ? request() : slotsFor(host).run(request);
   };
+
+  /** One background refresh per stale key; failure keeps the stale entry. */
+  const refreshInBackground = (url: string, timeoutMs: number): void => {
+    if (refreshes.has(url)) return;
+    refreshes.add(url);
+    void (async () => {
+      try {
+        await fetchAndStore(url, timeoutMs);
+      } catch {
+        // Keep serving the stale entry until the revalidate window ends.
+      } finally {
+        refreshes.delete(url);
+      }
+    })();
+  };
+
+  const transport: HintAwareResourceTransport = async (url, opts) => {
+    const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs;
+    const cached = cache.lookup(url);
+    if (cached?.state === 'fresh') return cached.value;
+    if (cached?.state === 'stale') {
+      refreshInBackground(url, timeoutMs);
+      return cached.value;
+    }
+    return fetchAndStore(url, timeoutMs);
+  };
+  transport[HINT_AWARE_TRANSPORT] = true;
+  return transport;
 }
 
 interface ParsedRow {
@@ -299,9 +449,12 @@ export class AddonRegistry {
   private readonly store: AddonRegistryStore;
   private readonly transport: AddonTransport;
   private readonly resourceTransport: ResourceTransport;
+  private readonly hintAwareTransport: boolean;
   private readonly now: () => number;
   private readonly listeners = new Set<(version: number) => void>();
   private readonly clients = new Map<string, AddonClient>();
+  private readonly healthStates = new Map<string, { ok: boolean; code: string | null }>();
+  private refreshInFlight: Promise<AddonRefreshSummary> | null = null;
   private readonly onUninstalled: ((addonId: string) => Promise<void>) | undefined;
   private readonly onMutation: ((event: AddonSyncEvent) => Promise<void>) | undefined;
   private readonly readConsents: (
@@ -330,7 +483,10 @@ export class AddonRegistry {
   ) {
     this.store = options.store ?? new TauriAddonRegistryStore();
     this.transport = options.transport ?? defaultAddonTransport();
-    this.resourceTransport = options.resourceTransport ?? createAddonResourceTransport();
+    const resourceTransport = options.resourceTransport ?? createAddonResourceTransport();
+    this.resourceTransport = resourceTransport;
+    this.hintAwareTransport =
+      (resourceTransport as HintAwareResourceTransport)[HINT_AWARE_TRANSPORT] === true;
     this.now = options.now ?? (() => Date.now());
     this.onUninstalled = options.onUninstalled;
     this.onMutation = options.onMutation;
@@ -351,7 +507,10 @@ export class AddonRegistry {
     const manifest = loadManifest(fetched.body, fetched.contentType);
     assertInstallable(manifest, url);
     const raw = new TextDecoder('utf-8').decode(fetched.body);
-    return this.persist(url, raw, manifest);
+    return this.persist(url, raw, manifest, {
+      etag: fetched.etag ?? null,
+      checkedAt: this.now(),
+    });
   }
 
   /** Install with a manifest already fetched + validated (deep-link preview flow). */
@@ -362,7 +521,7 @@ export class AddonRegistry {
     const json = JSON.stringify(manifest);
     const parsed = loadManifest(new TextEncoder().encode(json), STORED_MANIFEST_CONTENT_TYPE);
     assertInstallable(parsed, url);
-    return this.persist(url, json, parsed);
+    return this.persist(url, json, parsed, { etag: null, checkedAt: this.now() });
   }
 
   async listInstalled(): Promise<InstalledAddonRow[]> {
@@ -375,6 +534,12 @@ export class AddonRegistry {
       addedAt: row.addedAt,
       position: row.position,
       updatedAt: row.updatedAt,
+      manifestEtag: row.manifestEtag ?? null,
+      manifestCheckedAt: row.manifestCheckedAt ?? 0,
+      health: deriveAddonHealth(row),
+      lastErrorCode: row.lastErrorCode ?? null,
+      lastErrorAt: row.lastErrorAt ?? 0,
+      lastOkAt: row.lastOkAt ?? 0,
     }));
   }
 
@@ -402,10 +567,232 @@ export class AddonRegistry {
   addonClient(addonId: string): AddonClient {
     let client = this.clients.get(addonId);
     if (client === undefined) {
-      client = createAddonClient({ transport: this.resourceTransport });
+      client = createAddonClient({
+        transport: this.resourceTransport,
+        // The desktop response transport applies cache hints and SWR; the
+        // package's item cache would otherwise hide cacheMaxAge: 0.
+        ...(this.hintAwareTransport ? { cache: new HintAwareBypassCache() } : {}),
+      });
       this.clients.set(addonId, client);
     }
     return client;
+  }
+
+  /**
+   * Refresh installed manifests. Due by the 24h TTL unless `force`; bounded
+   * concurrency keeps the network quiet and every failure is isolated: the
+   * previously stored manifest stays active and only local health flips.
+   * A 2xx with a changed valid manifest replaces the snapshot, bumps
+   * updated_at and enqueues the ADDON outbox row; a 304 only records the check.
+   */
+  async refreshManifests(options: AddonRefreshOptions = {}): Promise<AddonRefreshSummary> {
+    if (this.refreshInFlight !== null) return this.refreshInFlight;
+    const run = this.performRefresh(options);
+    this.refreshInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this.refreshInFlight === run) this.refreshInFlight = null;
+    }
+  }
+
+  /** Catalog/meta/stream success sink (local health only, transition-throttled). */
+  async markAddonOk(id: string): Promise<void> {
+    await this.applyHealth(id, true, null, true, true, this.now());
+  }
+
+  /** Catalog/meta/stream failure sink (local health only, transition-throttled). */
+  async markAddonError(id: string, code: string): Promise<void> {
+    await this.applyHealth(id, false, code, true, true, this.now());
+  }
+
+  private async performRefresh(options: AddonRefreshOptions): Promise<AddonRefreshSummary> {
+    const force = options.force === true;
+    let rows: RegistryStoreRow[];
+    try {
+      rows = await this.store.listInstalled();
+    } catch {
+      return { total: 0, attempted: 0, updated: 0, notModified: 0, failed: 0, skipped: 0 };
+    }
+    if (options.addonId !== undefined) {
+      rows = rows.filter((row) => row.id === options.addonId);
+    }
+    const now = this.now();
+    const due = rows.filter(
+      (row) =>
+        parseStoredManifest(row.manifestJson) !== null &&
+        isManifestRefreshDue(row.manifestCheckedAt, now, force),
+    );
+    const summary: AddonRefreshSummary = {
+      total: rows.length,
+      attempted: due.length,
+      updated: 0,
+      notModified: 0,
+      failed: 0,
+      skipped: rows.length - due.length,
+    };
+    if (due.length === 0) return summary;
+    const outcomes = await runWithConcurrency(
+      due,
+      MANIFEST_REFRESH_CONCURRENCY,
+      async (
+        row,
+      ): Promise<{ kind: 'updated' | 'notModified' | 'failed'; healthChanged: boolean }> => {
+        try {
+          return await this.refreshOneManifest(row);
+        } catch (error) {
+          const healthChanged = await this.applyHealth(
+            row.id,
+            false,
+            refreshErrorCode(error),
+            true,
+            false,
+            this.now(),
+          );
+          return { kind: 'failed', healthChanged };
+        }
+      },
+    );
+    let anyHealthChanged = false;
+    for (const outcome of outcomes) {
+      if (outcome.kind === 'updated') summary.updated += 1;
+      else if (outcome.kind === 'notModified') summary.notModified += 1;
+      else summary.failed += 1;
+      if (outcome.healthChanged) anyHealthChanged = true;
+    }
+    if (summary.updated > 0 || anyHealthChanged) this.notifyChanged();
+    return summary;
+  }
+
+  private async refreshOneManifest(
+    row: RegistryStoreRow,
+  ): Promise<{ kind: 'updated' | 'notModified' | 'failed'; healthChanged: boolean }> {
+    const existing = parseStoredManifest(row.manifestJson);
+    if (existing === null) {
+      const healthChanged = await this.applyHealth(
+        row.id,
+        false,
+        AddonFetchErrorCode.INVALID_MANIFEST,
+        true,
+        false,
+        this.now(),
+      );
+      return { kind: 'failed', healthChanged };
+    }
+    let fetched: AddonFetchResult;
+    try {
+      const etag = row.manifestEtag?.trim() || null;
+      fetched = await withDeadline(
+        this.transport(row.url, etag ? { ifNoneMatch: etag } : undefined),
+        DEFAULT_ADDON_TIMEOUT_MS,
+      );
+    } catch (error) {
+      const healthChanged = await this.applyHealth(
+        row.id,
+        false,
+        refreshErrorCode(error),
+        true,
+        false,
+        this.now(),
+      );
+      return { kind: 'failed', healthChanged };
+    }
+    const checkedAt = this.now();
+    if (fetched.status === 304) {
+      await this.store.markManifestChecked?.(row.id, fetched.etag ?? null, checkedAt);
+      const healthChanged = await this.applyHealth(row.id, true, null, false, false, checkedAt);
+      return { kind: 'notModified', healthChanged };
+    }
+    if (fetched.status < 200 || fetched.status >= 300) {
+      const healthChanged = await this.applyHealth(
+        row.id,
+        false,
+        `HTTP_${fetched.status}`,
+        true,
+        false,
+        checkedAt,
+      );
+      return { kind: 'failed', healthChanged };
+    }
+    let manifest: AddonManifestV3;
+    try {
+      manifest = loadManifest(fetched.body, fetched.contentType);
+    } catch (error) {
+      const code =
+        error instanceof AddonFetchError ? error.code : AddonFetchErrorCode.INVALID_MANIFEST;
+      const healthChanged = await this.applyHealth(row.id, false, code, true, false, checkedAt);
+      return { kind: 'failed', healthChanged };
+    }
+    if (isReservedAddonId(manifest.id) || manifest.id !== existing.id) {
+      const code =
+        manifest.id !== existing.id
+          ? ADDON_REFRESH_ERROR_MANIFEST_ID_CHANGED
+          : AddonFetchErrorCode.INVALID_MANIFEST;
+      const healthChanged = await this.applyHealth(row.id, false, code, true, false, checkedAt);
+      return { kind: 'failed', healthChanged };
+    }
+    const rawJson = new TextDecoder('utf-8').decode(fetched.body);
+    if (rawJson === row.manifestJson) {
+      await this.store.markManifestChecked?.(row.id, fetched.etag ?? null, checkedAt);
+      const healthChanged = await this.applyHealth(row.id, true, null, false, false, checkedAt);
+      return { kind: 'notModified', healthChanged };
+    }
+    const updatedAt = checkedAt;
+    if (this.store.applyManifestRefresh) {
+      await this.store.applyManifestRefresh(
+        row.id,
+        rawJson,
+        fetched.etag ?? null,
+        checkedAt,
+        updatedAt,
+      );
+    } else {
+      await this.store.upsert({
+        ...row,
+        manifestJson: rawJson,
+        updatedAt,
+        manifestEtag: fetched.etag ?? null,
+        manifestCheckedAt: checkedAt,
+        lastOkAt: checkedAt,
+      });
+    }
+    this.clients.delete(row.id);
+    await this.emitMutation({
+      addonId: row.id,
+      url: row.url,
+      manifestJson: rawJson,
+      enabled: row.enabled,
+      position: row.position,
+      updatedAt,
+      deletedAt: null,
+    });
+    const healthChanged = await this.applyHealth(row.id, true, null, false, false, checkedAt);
+    return { kind: 'updated', healthChanged };
+  }
+
+  private async applyHealth(
+    id: string,
+    ok: boolean,
+    code: string | null,
+    writeStore: boolean,
+    notify: boolean,
+    at: number,
+  ): Promise<boolean> {
+    const nextCode = ok ? null : code;
+    const previous = this.healthStates.get(id);
+    if (previous !== undefined && previous.ok === ok && previous.code === nextCode) {
+      return false;
+    }
+    this.healthStates.set(id, { ok, code: nextCode });
+    if (writeStore) {
+      try {
+        await this.store.recordHealth?.(id, ok, nextCode, at);
+      } catch {
+        // Health is best-effort local bookkeeping; it never fails a request.
+      }
+    }
+    if (notify) this.notifyChanged();
+    return true;
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<void> {
@@ -437,6 +824,7 @@ export class AddonRegistry {
       await this.store.uninstall(id);
     } finally {
       this.clients.delete(id);
+      this.healthStates.delete(id);
       // Consent is per addon and survives the row unless it is cleared here,
       // so a reinstall would inherit a grant. Both scopes go.
       try {
@@ -502,6 +890,7 @@ export class AddonRegistry {
   /** Pull applied remote rows outside the registry: rebuild clients + listeners. */
   notifyExternalChange(): void {
     this.clients.clear();
+    this.healthStates.clear();
     this.notifyChanged();
   }
 
@@ -521,12 +910,9 @@ export class AddonRegistry {
     url: string,
     manifestJson: string,
     manifest: AddonManifestV3,
+    fetchMeta: { etag: string | null; checkedAt: number } = { etag: null, checkedAt: 0 },
   ): Promise<AddonManifestV3> {
-    if (
-      BUILTIN_SOURCE_NAMES.has(manifest.id) ||
-      manifest.id.includes(':') ||
-      manifest.id.startsWith('builtin')
-    ) {
+    if (isReservedAddonId(manifest.id)) {
       throw new AddonFetchError(
         AddonFetchErrorCode.INVALID_MANIFEST,
         `addon id must not collide with built-in source ids: ${manifest.id}`,
@@ -548,6 +934,9 @@ export class AddonRegistry {
       addedAt: existing ? existing.addedAt : now,
       position,
       updatedAt: now,
+      manifestEtag: fetchMeta.etag,
+      manifestCheckedAt: fetchMeta.checkedAt,
+      lastOkAt: fetchMeta.checkedAt,
     });
     await this.emitMutation({
       addonId,

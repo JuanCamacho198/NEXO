@@ -8,6 +8,7 @@ export * from './payload';
 export * from './router';
 export * from './library';
 export * from './cache';
+export * from './cacheHints';
 export * from './breaker';
 export * from './fanout';
 export * from './networkGuard';

@@ -1,5 +1,7 @@
-//! Addon registry CRUD — thin Tauri commands over `installed_addons` (0017, 0036).
-//! No user_books/outbox/sync access: isolation is structural.
+//! Addon registry CRUD — thin Tauri commands over `installed_addons` (0017, 0036, 0037).
+//! No user_books/outbox/sync access: isolation is structural. The 0037 columns
+//! (manifest catalog metadata + health) are local-only and never enter a sync
+//! payload.
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -24,6 +26,31 @@ pub struct InstalledAddonDto {
     pub position: i64,
     #[serde(default)]
     pub updated_at: i64,
+    #[serde(default)]
+    pub manifest_etag: Option<String>,
+    #[serde(default)]
+    pub manifest_checked_at: i64,
+    #[serde(default)]
+    pub last_error_code: Option<String>,
+    #[serde(default)]
+    pub last_error_at: i64,
+    #[serde(default)]
+    pub last_ok_at: i64,
+    /// Derived from `last_ok_at` / `last_error_at`; ignored on write.
+    #[serde(default)]
+    pub health: String,
+}
+/// Local health status derived from the two local-only timestamps.
+/// An error at the same millisecond as the last ok wins; neither set = unknown.
+pub fn addon_health_of(last_ok_at: i64, last_error_at: i64) -> &'static str {
+    if last_ok_at == 0 && last_error_at == 0 {
+        return "unknown";
+    }
+    if last_error_at >= last_ok_at {
+        "error"
+    } else {
+        "ok"
+    }
 }
 
 /// Remote `user_addons` row after TS validation, applied with local LWW.
@@ -50,10 +77,13 @@ pub fn list_installed_addons(
     conn: &rusqlite::Connection,
 ) -> rusqlite::Result<Vec<InstalledAddonDto>> {
     let mut statement = conn.prepare(
-        "SELECT id, url, manifest_json, enabled, added_at, position, updated_at
+        "SELECT id, url, manifest_json, enabled, added_at, position, updated_at,
+                manifest_etag, manifest_checked_at, last_error_code, last_error_at, last_ok_at
          FROM installed_addons ORDER BY position ASC, id ASC",
     )?;
     let rows = statement.query_map([], |row| {
+        let last_ok_at: i64 = row.get(11)?;
+        let last_error_at: i64 = row.get(10)?;
         Ok(InstalledAddonDto {
             id: row.get(0)?,
             url: row.get(1)?,
@@ -62,6 +92,12 @@ pub fn list_installed_addons(
             added_at: row.get(4)?,
             position: row.get(5)?,
             updated_at: row.get(6)?,
+            manifest_etag: row.get(7)?,
+            manifest_checked_at: row.get(8)?,
+            last_error_code: row.get(9)?,
+            last_error_at,
+            last_ok_at,
+            health: addon_health_of(last_ok_at, last_error_at).to_string(),
         })
     })?;
     rows.collect()
@@ -84,15 +120,28 @@ pub fn upsert_installed_addon(
         Some(_) => {
             conn.execute(
                 "UPDATE installed_addons
-                 SET url = ?2, manifest_json = ?3, updated_at = ?4
+                 SET url = ?2, manifest_json = ?3, updated_at = ?4,
+                     manifest_etag = ?5, manifest_checked_at = ?6,
+                     last_ok_at = MAX(last_ok_at, ?7)
                  WHERE id = ?1",
-                rusqlite::params![addon.id, addon.url, addon.manifest_json, updated_at],
+                rusqlite::params![
+                    addon.id,
+                    addon.url,
+                    addon.manifest_json,
+                    updated_at,
+                    addon.manifest_etag,
+                    addon.manifest_checked_at,
+                    addon.last_ok_at
+                ],
             )?;
         }
         None => {
             conn.execute(
-                "INSERT INTO installed_addons (id, url, manifest_json, enabled, added_at, position, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO installed_addons (
+                    id, url, manifest_json, enabled, added_at, position, updated_at,
+                    manifest_etag, manifest_checked_at, last_error_code, last_error_at, last_ok_at
+                 )
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 rusqlite::params![
                     addon.id,
                     addon.url,
@@ -100,12 +149,78 @@ pub fn upsert_installed_addon(
                     addon.enabled as i64,
                     addon.added_at,
                     addon.position,
-                    updated_at
+                    updated_at,
+                    addon.manifest_etag,
+                    addon.manifest_checked_at,
+                    addon.last_error_code,
+                    addon.last_error_at,
+                    addon.last_ok_at
                 ],
             )?;
         }
     }
     Ok(())
+}
+/// 2xx refresh with a changed manifest: replace the manifest, etag, check
+/// timestamp and mark healthy; bump `updated_at` so LWW sync propagates.
+/// Preserves enabled/position/added_at and the historical error fields.
+pub fn apply_manifest_refresh(
+    conn: &rusqlite::Connection,
+    id: &str,
+    manifest_json: &str,
+    etag: Option<&str>,
+    checked_at: i64,
+    updated_at: i64,
+) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE installed_addons
+         SET manifest_json = ?2, manifest_etag = ?3, manifest_checked_at = ?4,
+             last_ok_at = ?4, updated_at = ?5
+         WHERE id = ?1",
+        rusqlite::params![id, manifest_json, etag, checked_at, updated_at],
+    )?;
+    Ok(changed > 0)
+}
+/// 304 or an unchanged 2xx: record the successful conditional check without
+/// changing `manifest_json` or the sync `updated_at` stamp.
+pub fn mark_addon_checked(
+    conn: &rusqlite::Connection,
+    id: &str,
+    etag: Option<&str>,
+    checked_at: i64,
+) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE installed_addons
+         SET manifest_etag = COALESCE(?2, manifest_etag),
+             manifest_checked_at = ?3,
+             last_ok_at = ?3
+         WHERE id = ?1",
+        rusqlite::params![id, etag, checked_at],
+    )?;
+    Ok(changed > 0)
+}
+/// Local-only health update. `ok = true` updates `last_ok_at`; `ok = false`
+/// updates `last_error_code` / `last_error_at`. The other side is preserved
+/// as history, so the UI derives current health from the two timestamps.
+pub fn record_addon_health(
+    conn: &rusqlite::Connection,
+    id: &str,
+    ok: bool,
+    error_code: Option<&str>,
+    at: i64,
+) -> rusqlite::Result<bool> {
+    let changed = if ok {
+        conn.execute(
+            "UPDATE installed_addons SET last_ok_at = ?2 WHERE id = ?1",
+            rusqlite::params![id, at],
+        )?
+    } else {
+        conn.execute(
+            "UPDATE installed_addons SET last_error_code = ?2, last_error_at = ?3 WHERE id = ?1",
+            rusqlite::params![id, error_code, at],
+        )?
+    };
+    Ok(changed > 0)
 }
 
 pub fn set_addon_enabled_at(
@@ -330,6 +445,52 @@ pub fn setAddonPositions(
 
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
+pub fn applyAddonManifestRefresh(
+    state: State<'_, AppState>,
+    id: String,
+    manifest_json: String,
+    etag: Option<String>,
+    checked_at: i64,
+    updated_at: i64,
+) -> Result<bool, CommandError> {
+    let repository = lock_repository(&state)?;
+    apply_manifest_refresh(
+        repository.connection(),
+        &id,
+        &manifest_json,
+        etag.as_deref(),
+        checked_at,
+        updated_at,
+    )
+    .map_err(|e| CommandError::from(crate::error::AppError::Database(e)))
+}
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub fn markAddonChecked(
+    state: State<'_, AppState>,
+    id: String,
+    etag: Option<String>,
+    checked_at: i64,
+) -> Result<bool, CommandError> {
+    let repository = lock_repository(&state)?;
+    mark_addon_checked(repository.connection(), &id, etag.as_deref(), checked_at)
+        .map_err(|e| CommandError::from(crate::error::AppError::Database(e)))
+}
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub fn recordAddonHealth(
+    state: State<'_, AppState>,
+    id: String,
+    ok: bool,
+    error_code: Option<String>,
+    at: i64,
+) -> Result<bool, CommandError> {
+    let repository = lock_repository(&state)?;
+    record_addon_health(repository.connection(), &id, ok, error_code.as_deref(), at)
+        .map_err(|e| CommandError::from(crate::error::AppError::Database(e)))
+}
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
 pub fn deleteInstalledAddon(state: State<'_, AppState>, id: String) -> Result<(), CommandError> {
     let repository = lock_repository(&state)?;
     delete_installed_addon(repository.connection(), &id)
@@ -364,6 +525,7 @@ mod addon_registry_tests {
         conn.execute_batch(include_str!("../../migrations/0017_addon_registry.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0036_addon_sync_fields.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0037_addon_resilience.sql")).unwrap();
         conn
     }
 
@@ -376,6 +538,12 @@ mod addon_registry_tests {
             added_at,
             position: 0,
             updated_at: added_at,
+            manifest_etag: None,
+            manifest_checked_at: 0,
+            last_error_code: None,
+            last_error_at: 0,
+            last_ok_at: 0,
+            health: String::new(),
         }
     }
 
@@ -395,6 +563,12 @@ mod addon_registry_tests {
             added_at,
             position,
             updated_at,
+            manifest_etag: None,
+            manifest_checked_at: 0,
+            last_error_code: None,
+            last_error_at: 0,
+            last_ok_at: 0,
+            health: String::new(),
         }
     }
 
@@ -413,6 +587,7 @@ mod addon_registry_tests {
         .unwrap();
         conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0036_addon_sync_fields.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0037_addon_resilience.sql")).unwrap();
 
         let rows = list_installed_addons(&conn).unwrap();
         assert_eq!(
@@ -640,5 +815,118 @@ mod addon_registry_tests {
             conn.query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get(0)).unwrap();
         assert_eq!(books_before, books_after);
         assert_eq!(outbox_before, outbox_after);
+    }
+    #[test]
+    fn migration_0037_adds_local_columns_with_zero_defaults() {
+        let conn = registry_connection();
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", true, 10, 0, 10))
+            .unwrap();
+        let rows = list_installed_addons(&conn).unwrap();
+        let row = &rows[0];
+        assert_eq!(row.manifest_etag, None);
+        assert_eq!(row.manifest_checked_at, 0);
+        assert_eq!(row.last_error_code, None);
+        assert_eq!(row.last_error_at, 0);
+        assert_eq!(row.last_ok_at, 0);
+        assert_eq!(row.health, "unknown");
+    }
+    #[test]
+    fn manifest_refresh_updates_manifest_and_preserves_user_fields() {
+        let conn = registry_connection();
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", false, 50, 2, 50))
+            .unwrap();
+        record_addon_health(&conn, "x", false, Some("HTTP_500"), 100).unwrap();
+        assert!(
+            apply_manifest_refresh(&conn, "x", "{\"v\":3}", Some("\"etag-1\""), 200, 300).unwrap()
+        );
+        let rows = list_installed_addons(&conn).unwrap();
+        let row = &rows[0];
+        assert_eq!(row.manifest_json, "{\"v\":3}");
+        assert_eq!(row.manifest_etag.as_deref(), Some("\"etag-1\""));
+        assert_eq!(row.manifest_checked_at, 200);
+        assert_eq!(row.last_ok_at, 200);
+        assert_eq!(row.updated_at, 300, "changed manifest bumps the sync stamp");
+        assert!(!row.enabled, "enabled preserved");
+        assert_eq!(row.added_at, 50, "added_at preserved");
+        assert_eq!(row.position, 2, "position preserved");
+        assert_eq!(row.last_error_code.as_deref(), Some("HTTP_500"), "history preserved");
+        assert_eq!(row.last_error_at, 100);
+        assert_eq!(row.health, "ok", "last_ok_at newer than last_error_at");
+        assert!(!apply_manifest_refresh(&conn, "missing", "{}", None, 1, 1).unwrap());
+    }
+    #[test]
+    fn mark_checked_updates_check_and_ok_without_touching_sync_stamp() {
+        let conn = registry_connection();
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", true, 50, 0, 50))
+            .unwrap();
+        assert!(mark_addon_checked(&conn, "x", Some("\"etag-2\""), 400).unwrap());
+        let rows = list_installed_addons(&conn).unwrap();
+        let row = &rows[0];
+        assert_eq!(row.manifest_json, "{\"v\":1}", "manifest untouched by 304");
+        assert_eq!(row.manifest_etag.as_deref(), Some("\"etag-2\""));
+        assert_eq!(row.manifest_checked_at, 400);
+        assert_eq!(row.last_ok_at, 400);
+        assert_eq!(row.updated_at, 50, "304 does not bump the sync stamp");
+        assert!(mark_addon_checked(&conn, "x", None, 500).unwrap());
+        let rows = list_installed_addons(&conn).unwrap();
+        assert_eq!(
+            rows[0].manifest_etag.as_deref(),
+            Some("\"etag-2\""),
+            "absent etag keeps stored"
+        );
+        assert_eq!(rows[0].manifest_checked_at, 500);
+        assert!(!mark_addon_checked(&conn, "missing", None, 1).unwrap());
+    }
+    #[test]
+    fn record_health_error_and_recovery_derive_status() {
+        let conn = registry_connection();
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", true, 50, 0, 50))
+            .unwrap();
+        assert!(record_addon_health(&conn, "x", false, Some("TIMEOUT"), 100).unwrap());
+        let rows = list_installed_addons(&conn).unwrap();
+        assert_eq!(rows[0].health, "error");
+        assert_eq!(rows[0].last_error_code.as_deref(), Some("TIMEOUT"));
+        assert_eq!(rows[0].last_error_at, 100);
+        assert_eq!(rows[0].last_ok_at, 0);
+        assert_eq!(rows[0].updated_at, 50, "health never touches sync stamp");
+        assert!(record_addon_health(&conn, "x", true, None, 200).unwrap());
+        let rows = list_installed_addons(&conn).unwrap();
+        assert_eq!(rows[0].health, "ok");
+        assert_eq!(rows[0].last_ok_at, 200);
+        assert_eq!(rows[0].last_error_code.as_deref(), Some("TIMEOUT"), "error history kept");
+        assert_eq!(rows[0].last_error_at, 100);
+        assert_eq!(rows[0].updated_at, 50);
+        assert!(!record_addon_health(&conn, "missing", true, None, 300).unwrap());
+    }
+    #[test]
+    fn apply_remote_addon_preserves_local_only_columns() {
+        let conn = registry_connection();
+        upsert_installed_addon(&conn, &row_at("x", "https://x.example/m.json", true, 10, 0, 10))
+            .unwrap();
+        apply_manifest_refresh(&conn, "x", "{\"v\":2}", Some("\"etag\""), 100, 100).unwrap();
+        record_addon_health(&conn, "x", false, Some("HTTP_503"), 150).unwrap();
+        let remote = RemoteAddonApplyDto {
+            addon_id: "x".to_string(),
+            url: "https://x.example/m.json".to_string(),
+            manifest_json: "{\"v\":3}".to_string(),
+            enabled: true,
+            position: 0,
+            added_at: Some(999),
+            updated_at: 200,
+            deleted: false,
+            stream_consent: false,
+            library_meta_consent: false,
+        };
+        assert!(apply_remote_addon(&conn, &remote).unwrap());
+        let rows = list_installed_addons(&conn).unwrap();
+        let row = &rows[0];
+        assert_eq!(row.manifest_json, "{\"v\":3}");
+        assert_eq!(row.updated_at, 200);
+        assert_eq!(row.manifest_etag.as_deref(), Some("\"etag\""), "local etag preserved");
+        assert_eq!(row.manifest_checked_at, 100, "local checked_at preserved");
+        assert_eq!(row.last_error_code.as_deref(), Some("HTTP_503"));
+        assert_eq!(row.last_error_at, 150);
+        assert_eq!(row.last_ok_at, 100);
+        assert_eq!(row.health, "error");
     }
 }
