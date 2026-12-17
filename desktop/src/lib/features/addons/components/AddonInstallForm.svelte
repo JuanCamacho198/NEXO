@@ -32,27 +32,28 @@
 </script>
 
 <!--
-  AddonInstallForm — the secondary install-by-URL affordance (ADD-01 A).
-  Extracted from AddonsInstalledList so the Addons screen can present it as the
-  last block, after the installed list and the first-party catalogue. Settings
-  keeps rendering it inside AddonsInstalledList through `showInstallForm`.
+  AddonInstallForm — the install-by-URL block. A real form, so Enter installs.
   Owns no state: url/isBusy/installOutcome arrive via props and every mutation
   leaves through onInstall. The inline role="alert" keeps retry reachable
-  without unmounting either list (ADD-01 I).
+  without unmounting the installed list.
 -->
 <div
-  class="flex max-w-3xl flex-col gap-3 {framed
-    ? `${panelClass} p-5`
-    : 'border-t border-(--color-edge) pt-5'}"
+  class="flex flex-col gap-3 {framed ? `${panelClass} p-5` : 'border-t border-(--color-edge) pt-5'}"
 >
   <div class="flex flex-col gap-1">
+    <h2 class="m-0 text-base font-semibold text-(--color-primary)">{t('addons.install.title')}</h2>
     <p class="m-0 text-sm text-(--color-text-muted)">{t('addons.install.description')}</p>
-    <label class="text-sm font-medium text-(--color-secondary)" for="addon-install-url">
-      {t('settings.addons.urlLabel')}
-    </label>
   </div>
 
-  <div class="flex flex-col gap-2 sm:flex-row">
+  <form
+    novalidate
+    class="flex flex-col gap-2 sm:flex-row"
+    onsubmit={(e) => {
+      e.preventDefault();
+      onInstall();
+    }}
+  >
+    <label class="sr-only" for="addon-install-url">{t('settings.addons.urlLabel')}</label>
     <input
       id="addon-install-url"
       type="url"
@@ -61,10 +62,10 @@
       value={url}
       oninput={(e) => onUrlChange((e.currentTarget as HTMLInputElement).value)}
     />
-    <Button variant="accent" disabled={isBusy} onclick={onInstall}>
+    <Button type="submit" variant="accent" disabled={isBusy || url.trim() === ''}>
       {isBusy ? t('settings.addons.installing') : t('settings.addons.install')}
     </Button>
-  </div>
+  </form>
 
   {#if hasInlineProblem}
     <div

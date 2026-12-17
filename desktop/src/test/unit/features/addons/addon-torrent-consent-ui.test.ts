@@ -1,5 +1,5 @@
 /**
- * Torrent consent control (T8 UI): a separate per-addon checkbox with a
+ * Torrent consent control (T8 UI): a separate per-addon switch with a
  * visible legal/responsibility warning, informed-consent disclosure on grant,
  * immediate withdrawal through the real state hook, and the independence from
  * the stream / library_meta scopes. The screen wiring is pinned by source-read
@@ -49,12 +49,11 @@ describe('torrent consent toggle (real component + real state)', () => {
   it('renders unchecked, off copy, and the always-visible legal warning', () => {
     const { props } = harness();
     const { container } = render(AddonConsentToggle, props(false));
-    const box = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
-    expect(box.checked).toBe(false);
-    expect(box.getAttribute('aria-label')).toBe('addons.torrent.label');
-    expect(container.textContent).toContain('addons.torrent.label');
+    const control = screen.getByRole('switch', { name: 'addons.torrent.label' });
+    expect(control.getAttribute('aria-checked')).toBe('false');
+    expect(container.textContent).toContain('addons.torrent.name');
     expect(container.textContent).toContain('addons.torrent.warning');
-    const describedBy = box.getAttribute('aria-describedby');
+    const describedBy = control.getAttribute('aria-describedby');
     expect(describedBy).toBeTruthy();
     expect(container.querySelector(`#${describedBy}`)?.textContent).toContain(
       'addons.torrent.warning',
@@ -66,7 +65,7 @@ describe('torrent consent toggle (real component + real state)', () => {
     const user = userEvent.setup();
     const { service, state, props } = harness();
     const { container } = render(AddonConsentToggle, props(false));
-    await user.click(container.querySelector('input[type="checkbox"]') as HTMLInputElement);
+    await user.click(screen.getByRole('switch', { name: 'addons.torrent.label' }));
     expect(container.querySelector('[role="dialog"]')?.textContent).toContain(
       'addons.torrent.title',
     );
@@ -84,7 +83,7 @@ describe('torrent consent toggle (real component + real state)', () => {
     const user = userEvent.setup();
     const { service, props } = harness();
     const { container } = render(AddonConsentToggle, props(false));
-    await user.click(container.querySelector('input[type="checkbox"]') as HTMLInputElement);
+    await user.click(screen.getByRole('switch', { name: 'addons.torrent.label' }));
     await user.click(screen.getByRole('button', { name: 'addons.consent.deny' }));
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(service.hasTorrentConsent(ADDON_ID)).toBe(false);
@@ -98,11 +97,9 @@ describe('torrent consent toggle (real component + real state)', () => {
     await state.handleTorrentToggle(ADDON_ID, true);
     expect(service.hasTorrentConsent(ADDON_ID)).toBe(true);
     const { container } = render(AddonConsentToggle, props(true));
-    expect(container.textContent).toContain('addons.torrent.granted');
-    expect((container.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(
-      true,
-    );
-    await user.click(container.querySelector('input[type="checkbox"]') as HTMLInputElement);
+    const control = screen.getByRole('switch', { name: 'addons.torrent.label' });
+    expect(control.getAttribute('aria-checked')).toBe('true');
+    await user.click(control);
     await vi.waitFor(() => expect(service.hasTorrentConsent(ADDON_ID)).toBe(false));
     expect(onRevoked).toHaveBeenCalledWith(ADDON_ID);
     await state.refresh([ADDON_ID]);
@@ -120,7 +117,7 @@ describe('torrent consent toggle (real component + real state)', () => {
     await after.refresh([ADDON_ID]);
     expect(after.torrentById[ADDON_ID]).toBe(true);
     expect(after.consentById[ADDON_ID]).toBe(false);
-    const { container } = render(AddonConsentToggle, {
+    render(AddonConsentToggle, {
       t,
       scope: 'torrent',
       addonId: ADDON_ID,
@@ -128,9 +125,9 @@ describe('torrent consent toggle (real component + real state)', () => {
       granted: after.torrentById[ADDON_ID] ?? false,
       onToggle: (id: string, next: boolean) => void after.handleTorrentToggle(id, next),
     });
-    expect((container.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(
-      true,
-    );
+    expect(
+      screen.getByRole('switch', { name: 'addons.torrent.label' }).getAttribute('aria-checked'),
+    ).toBe('true');
   });
 });
 

@@ -41,8 +41,10 @@ const dictionary: Record<string, string> = {
   'settings.about.license': 'Licencia',
   'settings.about.licenseName': 'Apache-2.0',
   'settings.about.viewLicense': 'Ver LICENSE',
-  'settings.about.links': 'Enlaces',
-  'settings.about.github': 'GitHub',
+  'settings.about.help': 'Ayuda',
+  'settings.about.reportIssueTitle': '¿Algo no funciona?',
+  'settings.about.support': 'Apoya el proyecto',
+  'settings.about.legal': 'Licencia y créditos',
   'settings.about.reportIssue': 'Reportar un problema',
   'settings.about.starBody':
     'Si NEXO te sirve, una estrella en GitHub ayuda a que más gente lo encuentre.',
@@ -88,7 +90,7 @@ describe('SettingsAboutTab', () => {
   it('opens the repository and issue pages through the Tauri opener, not window.open', async () => {
     const user = userEvent.setup();
     renderAbout();
-    await user.click(screen.getByRole('button', { name: 'GitHub' }));
+    await user.click(screen.getByRole('button', { name: 'Danos una estrella en GitHub' }));
     expect(openUrl).toHaveBeenCalledWith(REPOSITORY_URL);
     await user.click(screen.getByRole('button', { name: 'Reportar un problema' }));
     expect(openUrl).toHaveBeenCalledWith(ISSUES_URL);
@@ -98,7 +100,7 @@ describe('SettingsAboutTab', () => {
   it('links the product license to the real LICENSE file', async () => {
     const user = userEvent.setup();
     renderAbout();
-    expect(screen.getByText(/Licencia/)).toBeInTheDocument();
+    expect(screen.getByText(/Licencia:/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Ver LICENSE' }));
     expect(openUrl).toHaveBeenCalledWith(LICENSE_URL);
   });
@@ -175,18 +177,33 @@ describe('SettingsAboutTab', () => {
     expect(container.querySelector('blockquote')).not.toBeNull();
   });
 
-  it('keeps descending heading levels (no H4 before an H3)', () => {
+  it('never skips a heading level', () => {
     const { container } = renderAbout();
-    // The Panel container (its h2 title) is gone: the page header is now the h1
-    // and the first sub-heading is the h3 "Enlaces" section, so include h1.
-    const headings = Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6')).map(
-      (node) => ({
-        level: Number(node.tagName.slice(1)),
-        text: node.textContent?.trim() ?? '',
-      }),
+    const levels = Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6')).map((node) =>
+      Number(node.tagName.slice(1)),
     );
-    expect(headings[0]?.level).toBe(1);
-    const firstNonOne = headings.find((heading) => heading.level !== 1);
-    expect(firstNonOne?.level).toBe(3);
+    expect(levels[0]).toBe(1);
+    levels.slice(1).forEach((level, index) => {
+      expect(level - Math.max(...levels.slice(0, index + 1))).toBeLessThanOrEqual(1);
+    });
+  });
+
+  it('places the daily quote after the help section', () => {
+    const { container } = renderAbout();
+    const help = screen.getByRole('heading', { name: 'Ayuda' }).closest('section');
+    const quote = container.querySelector('blockquote')?.closest('section');
+    expect(help).not.toBeNull();
+    expect(quote).not.toBeNull();
+    expect(help!.compareDocumentPosition(quote!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('exposes exactly one button that opens the repository', async () => {
+    const user = userEvent.setup();
+    renderAbout();
+    const buttons = screen.getAllByRole('button', { name: /GitHub/ });
+    expect(buttons).toHaveLength(1);
+    await user.click(buttons[0]!);
+    expect(openUrl).toHaveBeenCalledTimes(1);
+    expect(openUrl).toHaveBeenCalledWith(REPOSITORY_URL);
   });
 });

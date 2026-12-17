@@ -149,13 +149,12 @@
 </script>
 
 <!--
-  Addons screen content (slices 7–9): the shared installed list, the read-only
-  first-party section, and the inline install error/offline block (rendered by
-  AddonsInstalledList without unmounting either list). The consent toggle
-  (slice 8) fills the list's consentControl slot and the capability badges
-  (slice 9) fill its capabilityBadges slot; the read sheet (slice 9) is hosted
-  at screen level with the production ports above (Hidden by default, so it
-  composes nothing until an addon-source book opens it).
+  Addons screen content: the installed list, the install form and the local
+  network preference stacked in one left column, with the read-only first-party
+  section beside it on wide windows. The consent toggle fills the list's
+  consentControl slot and the capability badges its capabilityBadges slot; the
+  read sheet is hosted at screen level with the production ports above (hidden
+  by default, so it composes nothing until an addon-source book opens it).
 -->
 <section aria-labelledby="addons-heading" class="flex h-auto max-w-6xl flex-col gap-6">
   <div class="flex max-w-3xl flex-col gap-1">
@@ -172,18 +171,8 @@
     <p class="m-0 text-sm text-(--color-text-muted)">{t('addons.subtitle')}</p>
   </div>
 
-  <AddonLocalNetworkToggle
-    {t}
-    enabled={localNetworkState.enabled}
-    disabled={localNetworkState.isLoading || localNetworkState.isSaving}
-    onToggle={(next: boolean) => void localNetworkState.handleToggle(next)}
-  />
-
-  <!-- Wide windows: your addons and the install form on the left, the
-       read-only first-party sources beside them. Grid placement keeps the DOM
-       (and reading) order: list, first-party, install form. -->
-  <div class="grid items-start gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
-    <div class="min-w-0 lg:col-start-1 lg:row-start-1">
+  <div class="grid items-start gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
+    <div class="flex max-w-3xl min-w-0 flex-col gap-8">
       <AddonsInstalledList
         {t}
         url={addonsState.url}
@@ -254,14 +243,7 @@
           />
         {/snippet}
       </AddonsInstalledList>
-    </div>
 
-    <div class="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-      <AddonsFirstPartySection {t} />
-    </div>
-
-    <!-- ADD-01 A: install-by-URL is the secondary affordance, presented last. -->
-    <div class="min-w-0 lg:col-start-1 lg:row-start-2">
       <AddonInstallForm
         {t}
         url={addonsState.url}
@@ -270,6 +252,17 @@
         onUrlChange={(v: string) => (addonsState.url = v)}
         onInstall={() => void addonsState.handleInstall()}
       />
+
+      <AddonLocalNetworkToggle
+        {t}
+        enabled={localNetworkState.enabled}
+        disabled={localNetworkState.isLoading || localNetworkState.isSaving}
+        onToggle={(next: boolean) => void localNetworkState.handleToggle(next)}
+      />
+    </div>
+
+    <div class="min-w-0">
+      <AddonsFirstPartySection {t} />
     </div>
   </div>
 

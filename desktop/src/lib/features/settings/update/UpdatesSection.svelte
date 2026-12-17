@@ -104,7 +104,7 @@
   });
 </script>
 
-<div class="flex flex-col gap-4" data-testid="updates-section">
+<div data-testid="updates-section">
   <Panel title={t('update.section.title')}>
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex min-w-0 flex-col gap-0.5" role="status" aria-live="polite">
@@ -220,28 +220,28 @@
         </div>
       </div>
     {/if}
-  </Panel>
 
-  <Panel>
-    <Button
-      variant="ghost"
-      size="md"
-      role="switch"
-      aria-checked={prompt.autoCheck}
-      data-testid="update-auto-check-switch"
-      class="-mx-4 w-[calc(100%+2rem)] gap-4"
-      onclick={() => prompt.setAutoCheck(!prompt.autoCheck)}
-    >
-      <span class="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left whitespace-normal">
-        <span class="text-(--color-primary)">{t('update.autoCheck')}</span>
-        <span class="text-xs font-normal text-(--color-text-muted)"
-          >{t('update.autoCheckHint')}</span
-        >
-      </span>
-      <SwitchTrack checked={prompt.autoCheck} />
-    </Button>
-    <div class="mt-2">
-      <Button variant="link" size="sm" onclick={() => void openUrl(RELEASES_URL)}>
+    <div class="mt-4 border-t border-(--color-edge) pt-1">
+      <Button
+        variant="ghost"
+        size="md"
+        role="switch"
+        aria-checked={prompt.autoCheck}
+        data-testid="update-auto-check-switch"
+        class="-mx-4 w-[calc(100%+2rem)] gap-4"
+        onclick={() => prompt.setAutoCheck(!prompt.autoCheck)}
+      >
+        <span class="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left whitespace-normal">
+          <span class="text-(--color-primary)">{t('update.autoCheck')}</span>
+          <span class="text-xs font-normal text-(--color-text-muted)"
+            >{t('update.autoCheckHint')}</span
+          >
+        </span>
+        <SwitchTrack checked={prompt.autoCheck} />
+      </Button>
+    </div>
+    <div class="mt-1">
+      <Button variant="link" size="sm" class="-ml-3" onclick={() => void openUrl(RELEASES_URL)}>
         {t('update.allReleases')}
       </Button>
     </div>

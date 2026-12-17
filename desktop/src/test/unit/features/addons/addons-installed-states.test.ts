@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
+import AddonInstallForm from '$lib/features/addons/components/AddonInstallForm.svelte';
 import AddonsInstalledList from '$lib/features/addons/components/AddonsInstalledList.svelte';
 import type { InstalledAddonRow } from '$lib/shared/services/addons/AddonRegistry';
 import type { MessageKey } from '$lib/shared/i18n';
@@ -102,7 +103,7 @@ describe('AddonsInstalledList uninstall confirmation (ADD-01 B / C)', () => {
     const onUninstall = vi.fn();
     const { container } = render(AddonsInstalledList, listProps({ installed: [ROW], onUninstall }));
 
-    await user.click(screen.getByRole('button', { name: 'settings.addons.uninstall' }));
+    await user.click(screen.getByRole('button', { name: 'addons.uninstall.aria' }));
     expect(onUninstall).not.toHaveBeenCalled();
     expect(container.textContent).toContain('addons.uninstall.confirm');
     expect(container.textContent).toContain('Space Books');
@@ -116,17 +117,17 @@ describe('AddonsInstalledList uninstall confirmation (ADD-01 B / C)', () => {
     const onUninstall = vi.fn();
     render(AddonsInstalledList, listProps({ installed: [ROW], onUninstall }));
 
-    await user.click(screen.getByRole('button', { name: 'settings.addons.uninstall' }));
+    await user.click(screen.getByRole('button', { name: 'addons.uninstall.aria' }));
     await user.click(screen.getByRole('button', { name: 'addons.uninstall.cancel' }));
 
     expect(onUninstall).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'addons.uninstall.confirmAction' })).toBeNull();
   });
 
-  it('keeps enable/disable and uninstall as named buttons in every row', () => {
+  it('keeps the enable switch and the uninstall button named in every row', () => {
     render(AddonsInstalledList, listProps({ installed: [ROW] }));
-    expect(screen.getByRole('button', { name: 'settings.addons.disable' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'settings.addons.uninstall' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'addons.enabledAria' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'addons.uninstall.aria' })).toBeTruthy();
   });
 });
 
@@ -160,6 +161,60 @@ describe('AddonsInstalledList priority reorder controls', () => {
     expect(onReorder).toHaveBeenLastCalledWith('addon-2', 'up');
     await user.click(downs[0]);
     expect(onReorder).toHaveBeenLastCalledWith('addon-1', 'down');
+  });
+});
+
+describe('AddonsInstalledList row contract', () => {
+  it('shows the disabled chip even with a recent success', () => {
+    const disabled: InstalledAddonRow = { ...ROW, enabled: false, lastOkAt: 100, lastErrorAt: 0 };
+    const { container } = render(AddonsInstalledList, listProps({ installed: [disabled] }));
+    const chip = container.querySelector('[role="status"]');
+    expect(chip?.textContent).toContain('addons.health.disabled');
+    expect(chip?.textContent).not.toContain('addons.health.active');
+  });
+
+  it('renders no reorder buttons for a single addon', () => {
+    render(AddonsInstalledList, listProps({ installed: [ROW] }));
+    expect(screen.queryByRole('button', { name: 'addons.reorder.up' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'addons.reorder.down' })).toBeNull();
+  });
+
+  it('installs on Enter in the URL field and disables Install when empty', async () => {
+    const user = userEvent.setup();
+    const onInstall = vi.fn();
+    const { rerender } = render(AddonInstallForm, {
+      t,
+      url: '',
+      isBusy: false,
+      installOutcome: { kind: 'idle' as const },
+      onUrlChange: vi.fn(),
+      onInstall,
+    });
+    expect(
+      (screen.getByRole('button', { name: 'settings.addons.install' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    await rerender({ url: INSTALL_URL });
+    await user.type(screen.getByRole('textbox'), '{Enter}');
+    expect(onInstall).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AddonInstallForm validation', () => {
+  it('opts out of native validation and still installs a malformed URL', async () => {
+    const user = userEvent.setup();
+    const onInstall = vi.fn();
+    const { container } = render(AddonInstallForm, {
+      t,
+      url: 'foo',
+      isBusy: false,
+      installOutcome: { kind: 'idle' as const },
+      onUrlChange: vi.fn(),
+      onInstall,
+    });
+    expect((container.querySelector('form') as HTMLFormElement).noValidate).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'settings.addons.install' }));
+    expect(onInstall).toHaveBeenCalledTimes(1);
   });
 });
 

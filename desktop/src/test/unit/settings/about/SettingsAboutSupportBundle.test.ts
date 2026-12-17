@@ -60,8 +60,6 @@ const dictionary: Record<string, string> = {
   'settings.about.license': 'Licencia',
   'settings.about.licenseName': 'Apache-2.0',
   'settings.about.viewLicense': 'Ver LICENSE',
-  'settings.about.links': 'Enlaces',
-  'settings.about.github': 'GitHub',
   'settings.about.reportIssue': 'Reportar un problema',
   'settings.about.starBody': 'Estrella en GitHub.',
   'settings.about.starCta': 'Danos una estrella',
