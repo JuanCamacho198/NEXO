@@ -308,17 +308,19 @@
         </p>
         <div class="flex items-center gap-2">
           <Button variant="secondary" size="sm" onclick={handleRestart}>
-            <svg
-              class="h-3.5 w-3.5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              aria-hidden="true"
-            >
-              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-              <path d="M3 3v5h5" />
-            </svg>
+            {#snippet leadingIcon()}
+              <svg
+                class="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                aria-hidden="true"
+              >
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+            {/snippet}
             {FEEDBACK_RESTART_LABEL}
           </Button>
           <Button
@@ -328,7 +330,7 @@
           >
             {dialogState === 'sending' ? tFn('feedback.sending') : FEEDBACK_SEND_LABEL}
             <svg
-              class="h-3.5 w-3.5"
+              class="ml-1.5 h-3.5 w-3.5"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"

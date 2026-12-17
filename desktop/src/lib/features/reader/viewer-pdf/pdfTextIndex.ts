@@ -1,6 +1,7 @@
 import type { IndexBookTextInput, ViewerPort } from '$lib/shared/ports/ViewerPort';
 import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewerAdapter';
-import { handleError } from '$lib/shared/utils/errors';
+import { logger } from '$lib/shared/logger/Logger';
+import { describeError } from '$lib/shared/utils/describeError';
 
 type TextItemLike = { str?: string; hasEOL?: boolean };
 export type PdfTextSource = {
@@ -72,7 +73,12 @@ export function schedulePdfTextIndex(
     indexPdfTextIfNeeded(doc, bookId, port, isCancelled).catch((err: unknown) => {
       // Closing the book destroys the document under an in-flight page read.
       if (isCancelled()) return;
-      handleError(err, 'reader', { format: 'pdf', bookId, action: 'index_text' });
+      // Search is a background extra; the book itself opened fine.
+      logger.warn(
+        'reader: text index failed',
+        { format: 'pdf', bookId, error: describeError(err) },
+        'reader',
+      );
     });
   }, INDEX_START_DELAY_MS);
 }

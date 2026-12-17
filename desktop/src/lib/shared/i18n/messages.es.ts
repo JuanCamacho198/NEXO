@@ -512,7 +512,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.installDialog.version': 'Versión',
   'addons.installDialog.id': 'ID',
   'addons.installDialog.alreadyInstalled': 'Ya lo tienes instalado: se actualizará.',
-  'addons.installDialog.errorTitle': 'No se pudo instalar el complemento',
+  'addons.installDialog.errorTitle': 'No se pudo instalar',
   'addons.collectionDialog.title': 'Instalar varios complementos',
   'addons.collectionDialog.description':
     'Este enlace instala todos los complementos de la lista. Puedes quitar cualquiera cuando quieras desde Addons.',
@@ -523,7 +523,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.collectionDialog.skippedOne': '1 complemento de la lista no se puede instalar.',
   'addons.collectionDialog.skippedMany':
     '{{count}} complementos de la lista no se pueden instalar.',
-  'addons.collectionDialog.errorTitle': 'No se pudieron instalar los complementos',
+  'addons.collectionDialog.errorTitle': 'No se pudieron instalar',
   'addons.configure': 'Configurar',
   'addons.configureAria': 'Configurar {{name}}',
   'addons.enabledAria': 'Activar {{name}}',
@@ -622,6 +622,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrentTransfers.error.parseError':
     'El motor de torrents devolvió una respuesta que NEXO no pudo leer.',
   'addons.torrentTransfers.error.timeout': 'El motor de torrents no respondió a tiempo.',
+  'addons.torrentTransfers.error.noPeers':
+    'Nadie está compartiendo este torrent ahora, o no se encontró.',
   'addons.torrentTransfers.error.responseTooLarge':
     'uTorrent devolvió una respuesta más grande de lo que NEXO acepta.',
   'addons.torrentTransfers.error.apiError': 'El motor de torrents no pudo completar la operación.',
@@ -646,6 +648,7 @@ export const messagesEs: Record<MessageKey, string> = {
     'Comprueba que el endpoint configurado sea el WebUI clásico de uTorrent.',
   'addons.torrentTransfers.hint.parseError':
     'Inténtalo de nuevo. Si usas uTorrent, revisa su dirección en Ajustes.',
+  'addons.torrentTransfers.hint.noPeers': 'Inténtalo más tarde.',
   'addons.torrentTransfers.hint.timeout':
     'Puede que nadie esté compartiendo el archivo ahora: inténtalo más tarde. Si usas uTorrent, comprueba que esté abierto.',
   'addons.torrentTransfers.hint.responseTooLarge':

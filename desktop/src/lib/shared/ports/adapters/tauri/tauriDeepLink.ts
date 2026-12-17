@@ -6,6 +6,7 @@
  * running Tauri host; the caller decides what each URL means.
  */
 import { listen } from '@tauri-apps/api/event';
+import { getCurrent } from '@tauri-apps/plugin-deep-link';
 
 const DEEP_LINK_INSTALL_EVENT = 'deep-link-install';
 
@@ -27,5 +28,18 @@ export async function registerDeepLinkListener(onUrl: DeepLinkInstallHandler): P
     });
   } catch {
     listenersRegistered = false;
+  }
+}
+
+/**
+ * The link the app was launched with (Windows/Linux pass it as the only
+ * argument). The plugin also emits it as an event, but during setup, before
+ * any page listens, so this read is the only reliable cold-start source.
+ */
+export async function readLaunchDeepLinks(): Promise<string[] | null> {
+  try {
+    return await getCurrent();
+  } catch {
+    return null;
   }
 }

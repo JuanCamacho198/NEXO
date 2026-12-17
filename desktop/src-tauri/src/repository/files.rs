@@ -4,6 +4,7 @@ use crate::filename::{book_path_segment, canonical_extension, canonical_stem};
 use crate::models::BookFormat;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -179,10 +180,13 @@ pub(crate) fn save_book_file_with_provenance_under(
     // stored path existed and differed from the sanitized target (a legacy
     // unsanitized path). A brand-new row has no stored path and is already
     // visible, and a healthy row stores exactly the target, so neither counts as
-    // a repair. Only a repair may clear a hidden flag: background sync writes a
-    // missing file through this same path and must not resurrect a hidden book.
+    // a repair. Background sync writes a missing file through this same path
+    // and must not resurrect a hidden book, so besides a repair only a catalog
+    // download (it carries the item it came from) may show a hidden row again:
+    // the reader asked for that book.
     let repaired =
         existing_path.as_deref().is_some_and(|path| Path::new(path) != destination.as_path());
+    let reveal = repaired || source_item_id.is_some();
 
     write_book_file(&destination, data)?;
 
@@ -201,7 +205,7 @@ pub(crate) fn save_book_file_with_provenance_under(
         BookFileRow {
             book_id,
             destination: &destination,
-            repaired,
+            reveal,
             title,
             author,
             fmt,
@@ -217,6 +221,60 @@ pub(crate) fn save_book_file_with_provenance_under(
     }
 
     Ok(())
+}
+
+/// The library row a catalog download belongs in, hidden ones included: the
+/// row that already holds `catalog_item_id` (as `source_item_id`, or as its id
+/// for downloads made before local ids were UUIDs), else a row whose file has
+/// the same bytes as `file`. A visible row wins over a hidden one. `None` means
+/// the download is a new book.
+pub(crate) fn find_reusable_book(
+    conn: &rusqlite::Connection,
+    catalog_item_id: &str,
+    file: Option<&Path>,
+) -> AppResult<Option<String>> {
+    let by_identity: Option<String> = conn
+        .query_row(
+            "SELECT id FROM books
+             WHERE deleted_at IS NULL AND (source_item_id = ?1 OR id = ?1)
+             ORDER BY hidden_at IS NOT NULL, updated_at DESC
+             LIMIT 1",
+            params![catalog_item_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if by_identity.is_some() {
+        return Ok(by_identity);
+    }
+    let Some(file) = file else { return Ok(None) };
+    let size = fs::metadata(file)?.len();
+    let mut stmt = conn.prepare(
+        "SELECT id, file_path FROM books
+         WHERE deleted_at IS NULL AND file_path <> ''
+         ORDER BY hidden_at IS NOT NULL, updated_at DESC",
+    )?;
+    let rows: Vec<(String, String)> =
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?;
+    let mut digest: Option<Vec<u8>> = None;
+    for (id, path) in rows {
+        let same_size = fs::metadata(&path).is_ok_and(|meta| meta.len() == size);
+        if !same_size {
+            continue;
+        }
+        let wanted = match &digest {
+            Some(value) => value.clone(),
+            None => {
+                let value = Sha256::digest(fs::read(file)?).to_vec();
+                digest = Some(value.clone());
+                value
+            }
+        };
+        let Ok(existing) = fs::read(&path) else { continue };
+        if Sha256::digest(existing).as_slice() == wanted.as_slice() {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
 }
 
 /// Atomic file write: temp file then rename. A failed write or rename removes
@@ -256,10 +314,10 @@ fn write_book_file(path: &Path, data: &[u8]) -> AppResult<()> {
 /// non-empty value wins; an absent or blank one leaves the stored value alone,
 /// so a metadata-less sync can never overwrite a good title with the raw id.
 ///
-/// `repaired` is true only when this call rewrote a legacy unsanitized
-/// destination. The hidden-flag clear is conditional on it, so a write that was
-/// not user-initiated (background sync filling in a missing file) cannot un-hide
-/// a book the user hid.
+/// `reveal` is true when this call rewrote a legacy unsanitized destination or
+/// stores a catalog download. The hidden-flag clear is conditional on it, so a
+/// write that was not user-initiated (background sync filling in a missing
+/// file) cannot un-hide a book the user hid.
 ///
 /// `language` is the value read from the file's own OPF (see
 /// [`read_declared_language`]). It is filled on INSERT, and on conflict only
@@ -271,7 +329,7 @@ fn write_book_file(path: &Path, data: &[u8]) -> AppResult<()> {
 struct BookFileRow<'a> {
     book_id: &'a str,
     destination: &'a Path,
-    repaired: bool,
+    reveal: bool,
     title: Option<&'a str>,
     author: Option<&'a str>,
     fmt: &'a str,
@@ -284,7 +342,7 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
     let BookFileRow {
         book_id,
         destination,
-        repaired,
+        reveal,
         title,
         author,
         fmt,
@@ -339,7 +397,7 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
                  updated_at = ?1,
                  version = version + 1
              WHERE id = ?2",
-        params![now, book_id, repaired],
+        params![now, book_id, reveal],
     )?;
     transaction.commit()?;
     // The book row now exists with a real path, so any highlight deferred while
@@ -539,6 +597,77 @@ mod tests {
             .collect();
         entries.sort();
         assert_eq!(entries, vec!["gutendex2701~3aaeca3583b05352.epub".to_string()], "{entries:?}");
+    }
+
+    #[test]
+    fn find_reusable_book_prefers_the_catalog_item_then_the_same_bytes() {
+        let repo = new_repository();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let books_dir = dir.path().join("books");
+        let conn = &repo.connection;
+        assert_eq!(find_reusable_book(conn, "archive:xyz", None).unwrap(), None);
+
+        // An older download stored the catalog id as its row id, and was hidden.
+        seed_legacy_hidden_row(&repo, &books_dir, "archive:xyz");
+        assert_eq!(
+            find_reusable_book(conn, "archive:xyz", None).unwrap().as_deref(),
+            Some("archive:xyz")
+        );
+
+        // A visible row carrying the item as `source_item_id` wins.
+        save_book_file_with_provenance_under(
+            &repo,
+            &books_dir,
+            "uuid-1",
+            b"same-bytes",
+            Some("T"),
+            None,
+            Some("epub"),
+            Some("aaaaaaaaaaaaaaaa"),
+            Some("archive:xyz"),
+        )
+        .expect("save");
+        assert_eq!(
+            find_reusable_book(conn, "archive:xyz", None).unwrap().as_deref(),
+            Some("uuid-1")
+        );
+
+        // Another catalog item with the same bytes is the same book.
+        let download = dir.path().join("download.epub");
+        fs::write(&download, b"same-bytes").unwrap();
+        assert_eq!(
+            find_reusable_book(conn, "other:1", Some(&download)).unwrap().as_deref(),
+            Some("uuid-1")
+        );
+        fs::write(&download, b"different!").unwrap();
+        assert_eq!(find_reusable_book(conn, "other:1", Some(&download)).unwrap(), None);
+    }
+
+    #[test]
+    fn a_catalog_download_shows_a_hidden_row_again() {
+        let repo = new_repository();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let books_dir = dir.path().join("books");
+        seed_hidden_row_at_sanitized_path(&repo, &books_dir, "uuid-2");
+
+        save_book_file_with_provenance_under(
+            &repo,
+            &books_dir,
+            "uuid-2",
+            b"epub-bytes",
+            Some("T"),
+            None,
+            Some("epub"),
+            None,
+            Some("archive:xyz"),
+        )
+        .expect("save");
+
+        let hidden_at: Option<String> = repo
+            .connection
+            .query_row("SELECT hidden_at FROM books WHERE id = 'uuid-2'", [], |row| row.get(0))
+            .expect("row");
+        assert_eq!(hidden_at, None);
     }
 
     /// Regression guard: a healthy row already stores exactly the sanitized

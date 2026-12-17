@@ -94,6 +94,13 @@ pub trait TorrentClient: Send + Sync {
     /// when available; uTorrent's `add-url` response does not include one.
     fn add_url<'a>(&'a self, source: &'a str) -> TorrentFuture<'a, Option<String>>;
 
+    /// Like [`Self::add_url`], but nothing downloads until the torrent is
+    /// unpaused, so its files can be chosen first. Clients that cannot add a
+    /// torrent paused fall back to a plain add.
+    fn add_url_paused<'a>(&'a self, source: &'a str) -> TorrentFuture<'a, Option<String>> {
+        self.add_url(source)
+    }
+
     fn list_torrents(&self) -> TorrentFuture<'_, Vec<Torrent>>;
 
     fn get_files<'a>(&'a self, hash: &'a str) -> TorrentFuture<'a, Vec<TorrentFile>>;

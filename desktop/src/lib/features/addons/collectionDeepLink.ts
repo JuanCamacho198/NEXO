@@ -19,17 +19,23 @@ export interface CollectionDeepLinkDeps {
 }
 
 let onCollectionUrl: CollectionDeepLinkDeps['onCollectionUrl'] | null = null;
+/** Links that arrived before the app shell mounted (a cold start from a link). */
+let pending: string[] = [];
 
 /** Register the collection-flow handler (production: useCollectionDeepLink store). */
 export function setCollectionDeepLinkHandler(
   next: CollectionDeepLinkDeps['onCollectionUrl'],
 ): void {
   onCollectionUrl = next;
+  const queued = pending;
+  pending = [];
+  for (const collectionUrl of queued) next(collectionUrl);
 }
 
 /** Test seam: clear the handler between tests. */
 export function resetCollectionDeepLinkHandler(): void {
   onCollectionUrl = null;
+  pending = [];
 }
 
 /**
@@ -70,11 +76,7 @@ export async function handleCollectionDeepLinkUrls(urls: string[]): Promise<void
       continue;
     }
     if (!onCollectionUrl) {
-      logger.warn(
-        'collection deep link received before handler registration',
-        undefined,
-        'app_shell',
-      );
+      pending.push(parsed.collectionUrl);
       continue;
     }
     onCollectionUrl(parsed.collectionUrl);

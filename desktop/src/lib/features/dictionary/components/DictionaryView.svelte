@@ -328,7 +328,7 @@
             />
             <input
               type="text"
-              class="h-10 w-32 rounded-full border border-(--color-panel-border) bg-(--color-panel) px-3 text-xs text-(--color-primary) placeholder:text-(--color-text-muted)"
+              class="h-10 w-32 min-w-0 shrink-0 basis-32 rounded-full border border-(--color-panel-border) bg-(--color-panel) px-3 text-xs text-(--color-primary) placeholder:text-(--color-text-muted)"
               placeholder={t('dictionary.tagsPlaceholder')}
               bind:value={newTags}
               disabled={isAdding}

@@ -504,7 +504,7 @@ export const messagesEn = {
   'addons.installDialog.version': 'Version',
   'addons.installDialog.id': 'ID',
   'addons.installDialog.alreadyInstalled': 'You already have it: it will be updated.',
-  'addons.installDialog.errorTitle': 'Could not install the addon',
+  'addons.installDialog.errorTitle': 'Could not install',
   'addons.collectionDialog.title': 'Install several addons',
   'addons.collectionDialog.description':
     'This link installs every addon listed below. You can remove any of them any time from Addons.',
@@ -514,7 +514,7 @@ export const messagesEn = {
     'Installing them does not give them network access: you decide later, one by one.',
   'addons.collectionDialog.skippedOne': '1 addon in the list cannot be installed.',
   'addons.collectionDialog.skippedMany': '{{count}} addons in the list cannot be installed.',
-  'addons.collectionDialog.errorTitle': 'Could not install the addons',
+  'addons.collectionDialog.errorTitle': 'Could not install them',
   'addons.configure': 'Configure',
   'addons.configureAria': 'Configure {{name}}',
   'addons.enabledAria': 'Enable {{name}}',
@@ -614,6 +614,8 @@ export const messagesEn = {
   'addons.torrentTransfers.error.parseError':
     'The torrent engine returned a response NEXO could not read.',
   'addons.torrentTransfers.error.timeout': 'The torrent engine did not respond in time.',
+  'addons.torrentTransfers.error.noPeers':
+    'Nobody is sharing this torrent right now, or it could not be found.',
   'addons.torrentTransfers.error.responseTooLarge':
     'uTorrent returned a response larger than NEXO accepts.',
   'addons.torrentTransfers.error.apiError': 'The torrent engine could not complete the operation.',
@@ -637,6 +639,7 @@ export const messagesEn = {
     'Check that the configured endpoint is the classic uTorrent WebUI.',
   'addons.torrentTransfers.hint.parseError':
     'Try again. If you use uTorrent, check its address in Settings.',
+  'addons.torrentTransfers.hint.noPeers': 'Try again later.',
   'addons.torrentTransfers.hint.timeout':
     'Nobody may be sharing the file right now: try again later. If you use uTorrent, check that it is open.',
   'addons.torrentTransfers.hint.responseTooLarge':

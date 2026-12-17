@@ -92,6 +92,10 @@ export class TauriLibraryAdapter implements LibraryPort {
     return tauriClient.saveBookFile(id, data, meta);
   }
 
+  findLibraryBookForDownload(sourceItemId: string, filePath: string): Promise<string | null> {
+    return tauriClient.findLibraryBookForDownload(sourceItemId, filePath);
+  }
+
   fileExists(path: string): Promise<boolean> {
     return tauriClient.fileExists(path);
   }

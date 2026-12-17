@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use epub::doc::EpubDoc;
 use regex::Regex;
@@ -208,6 +209,21 @@ fn heuristic_cover_from_zip(epub_path: &Path) -> Option<String> {
     cover_candidate.or(first_image)
 }
 
+/// Writes `data` next to `path` and renames it into place, so a concurrent
+/// reader sees the old file or the whole new one, never a half-written one.
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let temp = path.with_file_name(format!(
+        "{name}.{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::write(&temp, data).and_then(|()| fs::rename(&temp, path)).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
+}
+
 #[derive(Debug)]
 pub struct EpubExtractor;
 
@@ -254,7 +270,7 @@ impl EpubExtractor {
                 let _ = fs::create_dir_all(parent);
             }
             if let Some(data) = doc.get_resource_by_path(rel_path) {
-                if let Err(e) = fs::write(&target_path, &data) {
+                if let Err(e) = write_atomic(&target_path, &data) {
                     eprintln!("Warning: failed to write resource {:?}: {}", rel_path, e);
                 }
             }
@@ -279,7 +295,7 @@ impl EpubExtractor {
                         let _ = fs::create_dir_all(parent);
                     }
                     if !target_path.exists() {
-                        if let Err(e) = fs::write(&target_path, sanitized.as_bytes()) {
+                        if let Err(e) = write_atomic(&target_path, sanitized.as_bytes()) {
                             eprintln!("Warning: failed to write chapter {:?}: {}", href, e);
                         }
                     } else {
@@ -288,7 +304,7 @@ impl EpubExtractor {
                         if existing.contains("chrome-extension://")
                             || existing.contains("floatBarImgId")
                         {
-                            let _ = fs::write(&target_path, sanitized.as_bytes());
+                            let _ = write_atomic(&target_path, sanitized.as_bytes());
                         }
                     }
                 }
@@ -299,7 +315,8 @@ impl EpubExtractor {
         let spine_path = cache_dir.join("spine.json");
         let spine_data = serde_json::to_string(&spine_hrefs)
             .map_err(|e| format!("Failed to serialize spine: {}", e))?;
-        let _ = std::fs::write(&spine_path, &spine_data);
+        write_atomic(&spine_path, spine_data.as_bytes())
+            .map_err(|e| format!("Failed to write spine cache: {}", e))?;
 
         // --- Build spine map: filename -> filtered spine index ---
         let mut spine_map: std::collections::HashMap<String, usize> =
@@ -613,6 +630,38 @@ pub fn strip_html(html: &str) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_reader_never_sees_a_half_written_spine() {
+        let dir = std::env::temp_dir().join(format!("nexo_atomic_spine_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("spine.json");
+        let spine: Vec<String> = (0..20_000).map(|i| format!("OEBPS/chapter-{i}.xhtml")).collect();
+        let data = serde_json::to_vec(&spine).unwrap();
+        write_atomic(&path, &data).unwrap();
+
+        let writer_path = path.clone();
+        let writer = std::thread::spawn(move || {
+            for _ in 0..100 {
+                write_atomic(&writer_path, &data).unwrap();
+            }
+        });
+        let mut reads = 0;
+        while !writer.is_finished() || reads == 0 {
+            // A rename can briefly deny access on Windows; what must never
+            // happen is reading a truncated file.
+            if let Ok(text) = fs::read_to_string(&path) {
+                let parsed: Result<Vec<String>, _> = serde_json::from_str(&text);
+                assert!(parsed.is_ok(), "partial spine read: {} bytes", text.len());
+                reads += 1;
+            }
+        }
+        writer.join().unwrap();
+        let leftovers = fs::read_dir(&dir).unwrap().count();
+        assert_eq!(leftovers, 1, "no temp file may remain");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn test_strip_html_simple() {

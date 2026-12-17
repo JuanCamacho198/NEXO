@@ -121,6 +121,28 @@ pub async fn saveBookFile(
         .map_err(CommandError::from)
 }
 
+/// The library row a finished catalog download (`file_path`, still in the
+/// downloads folder) should land in, hidden rows included, so downloading a
+/// removed book again brings back that row instead of adding a second one.
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub async fn findLibraryBookForDownload(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    source_item_id: String,
+    file_path: Option<String>,
+) -> Result<Option<String>, CommandError> {
+    // A file outside app data is never read; the lookup then goes by item only.
+    let file = file_path.and_then(|path| confined(&app, &path).ok());
+    let repository = lock_repository(&state)?;
+    crate::repository::files::find_reusable_book(
+        repository.connection(),
+        source_item_id.trim(),
+        file.as_deref(),
+    )
+    .map_err(CommandError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

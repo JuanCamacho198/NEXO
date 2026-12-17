@@ -217,15 +217,19 @@
           {/if}
 
           <div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
-            {#if showDownloadCta}
+            <!--
+              An addon book has no in-app download CTA (its options live in the
+              read sheet), but once it is in the library it still says so here.
+            -->
+            {#if showDownloadCta || (isAddonSourced && inLibrary)}
               <div class="min-w-0">
                 {#if downloadState === 'idle'}
                   {#if inLibrary}
                     <!--
-                      The catalog id is the library id for Discover imports, so an
-                      exact match means the transfer is already done. Only the idle
-                      state reaches this branch: an in-flight or terminal transfer
-                      state keeps its own rendering below.
+                      A library row holds this catalog item (see
+                      openableCatalogBook). Only the idle state reaches this
+                      branch: an in-flight or terminal transfer state keeps its
+                      own rendering below.
                     -->
                     <div class="flex flex-wrap items-center gap-3">
                       <p role="status" class="text-sm font-medium text-(--color-primary)">

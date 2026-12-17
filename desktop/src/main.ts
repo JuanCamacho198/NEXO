@@ -8,7 +8,11 @@ import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { registerSupabaseCallbackHandler } from './lib/shared/services';
 import { handleDeepLinkUrls } from './lib/features/addons/installDeepLink';
 import { handleCollectionDeepLinkUrls } from './lib/features/addons/collectionDeepLink';
-import { registerDeepLinkListener } from './lib/shared/ports/adapters/tauri/tauriDeepLink';
+import {
+  readLaunchDeepLinks,
+  registerDeepLinkListener,
+} from './lib/shared/ports/adapters/tauri/tauriDeepLink';
+import { takeLaunchUrls } from './lib/features/addons/launchDeepLink';
 import { logger } from './lib/shared/logger/Logger';
 import { consoleSink } from './lib/shared/logger/ConsoleSink';
 import { tauriSink } from './lib/shared/logger/TauriSink';
@@ -58,24 +62,33 @@ const initLoggerOnce = async (): Promise<void> => {
   handlersRegistered = true;
 };
 
-onOpenUrl((urls) => {
-  // sdd/addon-deeplink-v1: cold-start routing. handleDeepLinkUrls is the
-  // single entry point shared with the warm-start single-instance event —
-  // non-install URLs stay ignored (REQ-7: deep-link reserved, OAuth loopback).
+const routeDeepLinks = (urls: string[]): void => {
+  // handleDeepLinkUrls is the single entry point shared with the warm-start
+  // single-instance event; non-install URLs stay ignored (REQ-7: deep-link
+  // reserved, OAuth loopback). A collection link is a different host, so the
+  // install router leaves it alone. Both queue until AppModals registers.
   void handleDeepLinkUrls(urls);
-  // task 15: a collection link installs a whole set. Same batch, different
-  // host, so the install router above leaves it alone.
   void handleCollectionDeepLinkUrls(urls);
-});
+};
+
+const sessionStore = (): Storage | undefined => {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+};
+
+// Cold start: the launch link and the plugin event can both carry the same
+// URL; takeLaunchUrls lets it through once per window session.
+void readLaunchDeepLinks().then((urls) => routeDeepLinks(takeLaunchUrls(urls, sessionStore())));
+void onOpenUrl((urls) => routeDeepLinks(takeLaunchUrls(urls, sessionStore())));
 
 // Warm start: single-instance plugin forwards the scheme argv (nexo:// and the
 // legacy nextpage*://) via this event.
 // The listener is Tauri wiring and lives in the adapter; routing stays in the
 // pure feature module, which is what keeps that module free of Tauri imports.
-void registerDeepLinkListener((url) => {
-  void handleDeepLinkUrls([url]);
-  void handleCollectionDeepLinkUrls([url]);
-});
+void registerDeepLinkListener((url) => routeDeepLinks([url]));
 
 // Supabase OAuth wiring: listen for OAuth callback on loopback URL.
 registerSupabaseCallbackHandler();

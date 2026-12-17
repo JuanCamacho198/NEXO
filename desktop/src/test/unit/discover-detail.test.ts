@@ -504,6 +504,29 @@ describe('discover in-library derivation (X2)', () => {
     expect(screen.queryByText('discover.download')).not.toBeInTheDocument();
   });
 
+  it('an addon book already in the library says so and offers to open it', async () => {
+    const onOpenBook = vi.fn();
+    render(DiscoverDetail, {
+      props: {
+        detail: fakeBook({
+          id: 'archive:xyz',
+          provider: 'addon:0123456789abcdef' as CatalogBook['provider'],
+          isPublicDomain: false,
+          downloadUrl: null,
+          formats: {},
+        }),
+        detailStatus: 'loaded',
+        t,
+        onDismiss: vi.fn(),
+        inLibrary: true,
+        onOpenBook,
+      },
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('discover.inLibrary');
+    await fireEvent.click(screen.getByRole('button', { name: 'discover.openBook' }));
+    expect(onOpenBook).toHaveBeenCalledOnce();
+  });
+
   it('treats a whitespace-only or missing row as not in-library', () => {
     const blank = fakeLibraryBook({ filePath: '   ' });
     expect(openableCatalogBook([blank], blank.id)).toBeNull();

@@ -7,6 +7,7 @@
  * `importRecoveredBook` pipeline. A source-read assertion also proves that no
  * webview `fetch` path survives anywhere in `features/discover/*`.
  */
+import { logger } from '$lib/shared/logger/Logger';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -530,14 +531,14 @@ const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 describe('importDiscoverFile local identity', () => {
   const saveBookFile = vi.fn(async () => undefined);
-  const listBooks = vi.fn(async (): Promise<unknown[]> => []);
+  const findLibraryBookForDownload = vi.fn(async (): Promise<string | null> => null);
 
   beforeEach(() => {
     saveBookFile.mockClear();
-    listBooks.mockReset().mockResolvedValue([]);
+    findLibraryBookForDownload.mockReset().mockResolvedValue(null);
     setDiscoverLibraryPort({
       saveBookFile,
-      listBooks,
+      findLibraryBookForDownload,
       extractEpubCover: async () => true,
     } as unknown as LibraryPort);
   });
@@ -567,15 +568,25 @@ describe('importDiscoverFile local identity', () => {
     );
   });
 
-  it.each([
-    ['a UUID row', { id: 'a1b2', sourceItemId: 'gutendex:1342' }],
-    ['a row from an older version', { id: 'gutendex:1342', sourceItemId: null }],
-  ])('a repeated download reuses %s instead of duplicating it', async (_name, row) => {
-    listBooks.mockResolvedValue([{ id: 'other', sourceItemId: null }, row]);
+  it('a repeated download, even of a removed book, reuses the row the library finds', async () => {
+    findLibraryBookForDownload.mockResolvedValue('hidden-row');
 
     await importBook(fakeBook());
 
-    expect(saveBookFile).toHaveBeenCalledWith(row.id, expect.anything(), expect.anything());
+    expect(findLibraryBookForDownload).toHaveBeenCalledWith('gutendex:1342', '/tmp/x.epub');
+    expect(saveBookFile).toHaveBeenCalledWith('hidden-row', expect.anything(), expect.anything());
+  });
+
+  it('a failed lookup still imports, as a new book', async () => {
+    findLibraryBookForDownload.mockRejectedValue(new Error('db busy'));
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    expect(await importBook(fakeBook())).toEqual({ ok: true, error: null });
+    expect(saveBookFile).toHaveBeenCalledWith(
+      expect.stringMatching(UUID_RE),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it('a cloud failure after the book landed does not fail the import', async () => {

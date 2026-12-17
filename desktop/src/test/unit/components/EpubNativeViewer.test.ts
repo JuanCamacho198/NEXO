@@ -1,5 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { get } from 'svelte/store';
+import { errorState } from '$lib/shared/stores/ErrorState';
 import EpubNativeViewer from '$lib/features/reader/viewer-epub/EpubNativeViewer.svelte';
 import {
   createEpubViewerHandle,
@@ -54,6 +56,27 @@ describe('EpubNativeViewer', () => {
       }
       return Promise.reject(new Error(`Unknown command: ${cmd}`));
     });
+  });
+
+  it('a failed text index never shows an error to the reader', async () => {
+    errorState.reset();
+    const base = mockInvoke.getMockImplementation()!;
+    let indexed = false;
+    mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) => {
+      if (cmd === 'index_epub_text') {
+        indexed = true;
+        return Promise.reject(
+          'Failed to parse spine cache: EOF while parsing a list at line 1 column 0',
+        );
+      }
+      return base(cmd, ...rest);
+    });
+
+    render(EpubNativeViewer, { filePath: '/test/book.epub', bookId: 'test-book', t });
+
+    await vi.waitFor(() => expect(indexed).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(get(errorState).currentError).toBeNull();
   });
 
   // ─── Task 1.3: Loading progress indicator ────────────────

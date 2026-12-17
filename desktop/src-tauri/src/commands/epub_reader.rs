@@ -1,17 +1,27 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tauri::{AppHandle, State};
 
 use crate::commands::confine::{resolve_within, resolve_within_app_data, AppDataRoot};
 use crate::models::IndexBookTextInput;
 use crate::services::epub_extractor::{
-    extract_plain_texts, EpubChapterContent, EpubExtractor, EpubMetadataExtract,
+    extract_plain_texts, write_atomic, EpubChapterContent, EpubExtractor, EpubMetadataExtract,
 };
 use crate::state::AppState;
 
 use super::{lock_repository, CommandError};
 
 const CACHE_VERSION: u32 = 4;
+
+/// One lock per book cache: extracting, purging and reading the same book's
+/// cache never overlap (opening a book and indexing its text both touch it).
+fn book_cache_lock(cache_dir: &std::path::Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    locks.entry(cache_dir.to_path_buf()).or_default().clone()
+}
 
 fn get_cache_dir(app: &AppHandle, book_id: &str) -> Result<PathBuf, CommandError> {
     let app_data = app.app_data_root().map_err(CommandError::from)?;
@@ -95,6 +105,8 @@ pub async fn parse_epub(
     // under app data (`repository::library::import_book`). A user-selected file
     // is read by `importBook` from the dialog, not from here.
     let source_path = resolve_within_app_data(&app, &file_path).map_err(CommandError::from)?;
+    let lock = book_cache_lock(&cache_dir);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
 
     // Check if already cached
     let metadata_path = cache_dir.join("metadata.json");
@@ -136,19 +148,19 @@ pub async fn parse_epub(
     std::fs::create_dir_all(&cache_dir).map_err(|e| io_failure("Failed to create cache dir", e))?;
     let data =
         serde_json::to_string(&meta).map_err(|e| io_failure("Failed to serialize metadata", e))?;
-    std::fs::write(&metadata_path, &data)
+    write_atomic(&metadata_path, data.as_bytes())
         .map_err(|e| io_failure("Failed to write metadata cache", e))?;
 
     // Write cache version (bumped 2→3)
     let version_path = cache_version_path(&cache_dir);
-    let _ = std::fs::write(&version_path, CACHE_VERSION.to_string());
+    let _ = write_atomic(&version_path, CACHE_VERSION.to_string().as_bytes());
 
     // Ensure spine.json is written (extractor already does, but verify)
     let spine_path = cache_dir.join("spine.json");
     if !spine_path.exists() {
         let spine_data = serde_json::to_string(&meta.spine_hrefs)
             .map_err(|e| io_failure("Failed to serialize spine", e))?;
-        let _ = std::fs::write(&spine_path, &spine_data);
+        let _ = write_atomic(&spine_path, spine_data.as_bytes());
     }
 
     Ok(meta)
@@ -162,6 +174,8 @@ pub async fn get_epub_chapter(
     chapter_index: usize,
 ) -> Result<EpubChapterContent, CommandError> {
     let cache_dir = get_cache_dir(&app, &book_id)?;
+    let lock = book_cache_lock(&cache_dir);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     EpubExtractor::get_chapter(&cache_dir, chapter_index).map_err(extractor_failure)
 }
 
@@ -195,6 +209,8 @@ pub async fn is_epub_cached(app: AppHandle, book_id: String) -> Result<bool, Com
 #[tauri::command(rename_all = "camelCase")]
 pub async fn clear_epub_cache(app: AppHandle, book_id: String) -> Result<(), CommandError> {
     let cache_dir = get_cache_dir(&app, &book_id)?;
+    let lock = book_cache_lock(&cache_dir);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     if cache_dir.exists() {
         std::fs::remove_dir_all(&cache_dir)
             .map_err(|e| io_failure("Failed to clear EPUB cache", e))?;
@@ -223,7 +239,11 @@ pub async fn index_epub_text(
         return Ok(());
     }
 
-    let chunks = extract_plain_texts(&cache_dir).map_err(extractor_failure)?;
+    let chunks = {
+        let lock = book_cache_lock(&cache_dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        extract_plain_texts(&cache_dir).map_err(extractor_failure)?
+    };
     if chunks.is_empty() {
         return Ok(()); // Nothing to index
     }
@@ -295,6 +315,15 @@ mod tests {
             total_chapters: total,
             resources_path: "/tmp".to_string(),
         }
+    }
+
+    #[test]
+    fn one_book_cache_shares_one_lock() {
+        let a = book_cache_lock(std::path::Path::new("cache/epub/book-a"));
+        let again = book_cache_lock(std::path::Path::new("cache/epub/book-a"));
+        let other = book_cache_lock(std::path::Path::new("cache/epub/book-b"));
+        assert!(Arc::ptr_eq(&a, &again));
+        assert!(!Arc::ptr_eq(&a, &other));
     }
 
     #[test]

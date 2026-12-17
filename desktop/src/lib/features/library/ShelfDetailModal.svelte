@@ -257,18 +257,20 @@
       </div>
     {/snippet}
     {#snippet footer()}
-      <Button size="sm" variant="ghost" onclick={() => onEdit(shelfDetail)}
-        ><SquarePen size={14} strokeWidth={1.8} /> {t('shelf.editMetadata' as MessageKey)}</Button
-      >
+      <Button size="sm" variant="ghost" onclick={() => onEdit(shelfDetail)}>
+        {#snippet leadingIcon()}<SquarePen size={14} strokeWidth={1.8} />{/snippet}
+        {t('shelf.editMetadata' as MessageKey)}
+      </Button>
       {#if shelfDetail.filePath}
-        <Button size="sm" variant="ghost" onclick={() => revealFile(shelfDetail)}
-          ><FolderOpen size={14} strokeWidth={1.8} />
-          {t('shelf.showInFolder' as MessageKey)}</Button
-        >
+        <Button size="sm" variant="ghost" onclick={() => revealFile(shelfDetail)}>
+          {#snippet leadingIcon()}<FolderOpen size={14} strokeWidth={1.8} />{/snippet}
+          {t('shelf.showInFolder' as MessageKey)}
+        </Button>
       {/if}
-      <Button size="sm" variant="ghost" onclick={() => onRemove(shelfDetail)}
-        ><Trash2 size={14} strokeWidth={1.8} /> {t('shelf.removeLibrary' as MessageKey)}</Button
-      >
+      <Button size="sm" variant="ghost" onclick={() => onRemove(shelfDetail)}>
+        {#snippet leadingIcon()}<Trash2 size={14} strokeWidth={1.8} />{/snippet}
+        {t('shelf.removeLibrary' as MessageKey)}
+      </Button>
       <Button size="sm" variant="ghost" onclick={onClose}>{t('common.close' as MessageKey)}</Button>
     {/snippet}
   </Modal>

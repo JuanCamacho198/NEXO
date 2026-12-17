@@ -1107,6 +1107,13 @@ export const saveBookFile = async (
   });
 };
 
+export const findLibraryBookForDownload = async (
+  sourceItemId: string,
+  filePath: string,
+): Promise<string | null> => {
+  return invoke<string | null>('findLibraryBookForDownload', { sourceItemId, filePath });
+};
+
 export const upsertBookCover = async (payload: UpsertBookCoverInput): Promise<void> => {
   try {
     await invoke('upsertBookCover', { payload });

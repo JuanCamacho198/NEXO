@@ -26,7 +26,6 @@ import { logger } from '$lib/shared/logger/Logger';
 import { describeError } from '$lib/shared/utils/describeError';
 import type { DownloadTransferPort } from './downloadTransfer';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
-import { isCatalogItem } from '$lib/shared/books/catalogItem';
 
 export type { DiscoverProgressFn } from './downloadTransfer';
 
@@ -66,17 +65,22 @@ async function defaultReadFile(filePath: string): Promise<Uint8Array> {
 }
 
 /**
- * The local id the download lands under: the row this catalog item already has
- * (so a repeated download never duplicates the book), else a fresh UUID. The
- * catalog id itself is never used: its `:` is not valid in a Windows file name.
+ * The local id the download lands under: the row that already holds this
+ * catalog item or these bytes, hidden ones included (downloading a removed
+ * book brings that row back instead of adding a second one), else a fresh
+ * UUID. The catalog id itself is never used: its `:` is not valid in a Windows
+ * file name.
  */
-async function localIdFor(book: CatalogBook): Promise<string> {
+async function localIdFor(book: CatalogBook, filePath: string): Promise<string> {
   try {
-    const rows = await discoverLibraryPort.listBooks();
-    const existing = rows.find((row) => isCatalogItem(row, book.id));
-    if (existing) return existing.id;
-  } catch {
-    // An unreadable library is treated as "not there yet".
+    const existing = await discoverLibraryPort.findLibraryBookForDownload(book.id, filePath);
+    if (existing) return existing;
+  } catch (err) {
+    logger.warn(
+      '[Discover] library lookup before import failed; importing as a new book',
+      { error: describeError(err) },
+      'import',
+    );
   }
   return crypto.randomUUID();
 }
@@ -169,7 +173,7 @@ export async function importDiscoverFile(
   filePath: string,
   ports: DiscoverDownloadPorts = {},
 ): Promise<DiscoverImportResult> {
-  const row = buildDiscoverImportRow(book, await localIdFor(book));
+  const row = buildDiscoverImportRow(book, await localIdFor(book, filePath));
   const readFile = ports.readFile ?? defaultReadFile;
   const importFn = ports.importFn ?? importRecoveredBook;
   const result = await importFn(row, {
