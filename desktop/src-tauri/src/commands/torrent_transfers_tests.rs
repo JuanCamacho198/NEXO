@@ -1005,3 +1005,59 @@ fn poll_failure_health_is_attributed_to_targeted_addons_only() {
     )
     .unwrap());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn embedded_failures_attribute_and_clear_per_addon_health() {
+    use crate::commands::addon_health::load_addon_health;
+    use crate::torrent::{EmbeddedTorrentClient, EmbeddedTorrentSettings};
+
+    // Real stopped embedded engine error maps to the stable unreachable code.
+    let temp = tempfile::tempdir().unwrap();
+    let settings = EmbeddedTorrentSettings::new(temp.path().join("torrents"))
+        .with_listen_addr("127.0.0.1:0".parse().expect("loopback addr"))
+        .with_dht(false)
+        .with_trackers(false);
+    let client = EmbeddedTorrentClient::start(settings).await.expect("start engine");
+    client.shutdown().await;
+    let mapped = TorrentTransferError::from(client.test_connection().await.unwrap_err());
+    assert_eq!(mapped.code, "TORRENT_CLIENT_UNREACHABLE");
+
+    let repo = test_repo();
+    let conn = repo.connection();
+
+    // Disk-full row error (set by reconcile from the embedded snapshot) degrades
+    // the owning addon's health; a healthy snapshot clears it.
+    let mut failing = base_row(ADDON_A, HASH);
+    failing.last_status = TorrentTransferStatus::Error;
+    failing.error_code = Some(ERROR_CODE_DISK_FULL.to_string());
+    assert!(sync_addon_health_from_rows(conn, &[failing.clone()], 1000).unwrap());
+    let health = load_addon_health(conn, 1001).unwrap();
+    assert_eq!(health.len(), 1);
+    assert_eq!(health[0].addon_id, ADDON_A);
+    assert_eq!(health[0].reason_code, ERROR_CODE_DISK_FULL);
+    assert_eq!(health[0].status, "degraded");
+
+    let mut healthy = base_row(ADDON_A, HASH);
+    healthy.last_status = TorrentTransferStatus::Downloading;
+    assert!(sync_addon_health_from_rows(conn, &[healthy.clone()], 1010).unwrap());
+    assert!(load_addon_health(conn, 1011).unwrap().is_empty());
+
+    // Repeated identical sync never inflates the health failure count.
+    assert!(sync_addon_health_from_rows(conn, &[failing.clone()], 1012).unwrap());
+    assert!(!sync_addon_health_from_rows(conn, &[failing], 1013).unwrap());
+    let health = load_addon_health(conn, 1014).unwrap();
+    assert_eq!(health.len(), 1);
+    assert_eq!(health[0].failure_count, 1);
+
+    // A poll failure from the stopped engine attributes to the addon owning the
+    // targeted row only, then clears on the next healthy sync.
+    assert!(
+        record_poll_failure_health(conn, &[healthy.clone()], false, &mapped.code, 1020).unwrap()
+    );
+    let health = load_addon_health(conn, 1021).unwrap();
+    assert_eq!(health.len(), 1);
+    assert_eq!(health[0].addon_id, ADDON_A);
+    assert_eq!(health[0].reason_code, "TORRENT_CLIENT_UNREACHABLE");
+    assert!(sync_addon_health_from_rows(conn, &[healthy], 1030).unwrap());
+    assert!(load_addon_health(conn, 1031).unwrap().is_empty());
+}

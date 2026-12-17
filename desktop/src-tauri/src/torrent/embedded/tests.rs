@@ -13,9 +13,9 @@ use tempfile::tempdir;
 use tokio::time::sleep;
 
 use super::{
-    bounded_status_message, normalize_hash, normalize_hashes, validate_add_source,
-    validate_settings, AddSourceKind, EmbeddedTorrentClient, EmbeddedTorrentSettings,
-    MAX_ERROR_MESSAGE_CHARS, MAX_SOURCE_BYTES,
+    bounded_status_message, fs_config_error, map_engine_error, normalize_hash, normalize_hashes,
+    validate_add_source, validate_settings, AddSourceKind, EmbeddedTorrentClient,
+    EmbeddedTorrentSettings, MAX_ERROR_MESSAGE_CHARS, MAX_SOURCE_BYTES,
 };
 use crate::torrent::error::TorrentError;
 use crate::torrent::model::{
@@ -528,4 +528,140 @@ async fn persistence_writes_only_under_the_configured_folder() {
     client.test_connection().await.expect("test_connection");
     assert!(persistence.is_dir());
     client.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failure_paths_map_to_typed_codes_without_crashing_and_never_storm() {
+    use crate::commands::torrent_import::TorrentImportStatus;
+    use crate::commands::torrent_transfers::TorrentTransferStatus;
+    use crate::commands::torrent_transfers::{
+        apply_torrent_snapshot, poll_backoff_delay, row_keeps_poller_alive,
+        torrent_client_error_code, PollBackoff, TorrentTransferRow, TORRENT_POLL_BACKOFF_CAP,
+        TORRENT_POLL_INTERVAL, TORRENT_STALL_WINDOW_SECONDS,
+    };
+
+    // Unwritable/unsafe download root: a regular file used as the root fails
+    // typed at engine start (settings validation) and never panics.
+    let temp = tempdir().expect("tempdir");
+    let blocker = temp.path().join("not-a-dir");
+    std::fs::write(&blocker, b"file").expect("write blocker");
+    let err =
+        EmbeddedTorrentClient::start(test_settings(&blocker)).await.err().expect("start must fail");
+    assert!(
+        matches!(&err, TorrentError::InvalidConfig(message) if message.contains("could not create torrent download root")),
+        "got {err:?}"
+    );
+    assert_eq!(torrent_client_error_code(&err), ("TORRENT_CLIENT_INVALID_CONFIG", false));
+
+    // Disk-full filesystem error becomes bounded disk-full text -> disk-full code.
+    let full = fs_config_error(
+        "could not create torrent output folder",
+        &std::io::Error::new(std::io::ErrorKind::Other, "There is not enough space on the disk"),
+    );
+    assert!(matches!(&full, TorrentError::ApiError(message) if message.starts_with("disk full: ")));
+    assert_eq!(torrent_client_error_code(&full), ("TORRENT_CLIENT_DISK_FULL", true));
+    let generic = map_engine_error("connection reset by peer");
+    assert_eq!(torrent_client_error_code(&generic), ("TORRENT_CLIENT_API_ERROR", true));
+    let timed = map_engine_error("operation timed out");
+    assert_eq!(torrent_client_error_code(&timed), ("TORRENT_CLIENT_TIMEOUT", true));
+
+    // Corrupt .torrent bytes: typed error, no state left behind.
+    let server = LoopbackTorrentServer::start(
+        b"this is not bencoded torrent data".to_vec(),
+        "200 OK",
+        "application/x-bittorrent",
+    );
+    let client =
+        EmbeddedTorrentClient::start(test_settings(temp.path())).await.expect("start engine");
+    let corrupt = client.add_url(&server.url()).await.err().expect("corrupt torrent rejected");
+    assert!(
+        matches!(corrupt, TorrentError::ParseError(_) | TorrentError::ApiError(_)),
+        "got {corrupt:?}"
+    );
+    assert!(client.list_torrents().await.expect("list").is_empty());
+
+    // Invalid magnet: typed input error before any client I/O.
+    let invalid = client.add_url("magnet:?dn=no-hash").await.unwrap_err();
+    assert_eq!(torrent_client_error_code(&invalid), ("TORRENT_INVALID_INPUT", false));
+
+    // No peers: a valid .torrent with trackers/DHT off stays Downloading at 0%
+    // (no crash, no internal retry storms); reconcile flags it stalled after
+    // the no-progress window and it stops keeping the poller alive.
+    let source_dir = temp.path().join("source");
+    std::fs::create_dir_all(&source_dir).unwrap();
+    let source_file = source_dir.join("sample.epub");
+    std::fs::write(&source_file, b"no-peer payload ".repeat(100)).unwrap();
+    let (id20, bytes) = create_file_torrent(&source_file).await;
+    let hash = id20.as_string().to_ascii_uppercase();
+    let server2 = LoopbackTorrentServer::start(bytes, "200 OK", "application/x-bittorrent");
+    assert_eq!(client.add_url(&server2.url()).await.unwrap(), Some(hash.clone()));
+    let downloading =
+        wait_for_torrent(&client, &hash, |t| t.status == TorrentStatus::Downloading).await;
+    assert_eq!(downloading.progress_permille, 0);
+    assert_eq!(downloading.download_speed_bps, 0);
+
+    let mut row = TorrentTransferRow {
+        info_hash: hash.to_ascii_lowercase(),
+        addon_id: "aaaaaaaaaaaaaaaa".to_string(),
+        book_id: None,
+        name: None,
+        title: None,
+        format_hint: None,
+        file_idx: None,
+        file_must_include: None,
+        sources: vec![],
+        added_at: 1,
+        last_status: TorrentTransferStatus::Downloading,
+        error_code: None,
+        progress_percent: 0.0,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        download_speed_bps: 0,
+        upload_speed_bps: 0,
+        eta_seconds: 0,
+        updated_at: 1,
+        last_progress_at: None,
+        stalled: false,
+        import_status: TorrentImportStatus::Pending,
+        import_error_code: None,
+        import_book_id: None,
+        import_file_name: None,
+        import_attempted_at: None,
+        imported_at: None,
+    };
+    apply_torrent_snapshot(&mut row, Some(&downloading), 1000);
+    assert_eq!(row.last_progress_at, Some(1000));
+    assert!(!row.stalled);
+    assert!(row_keeps_poller_alive(&row));
+    apply_torrent_snapshot(&mut row, Some(&downloading), 1000 + TORRENT_STALL_WINDOW_SECONDS);
+    assert!(row.stalled);
+    assert_eq!(row.last_status, TorrentTransferStatus::Downloading);
+    assert!(!row_keeps_poller_alive(&row));
+
+    // Backoff: repeated identical engine failures log once and bound polling.
+    let mut backoff = PollBackoff::new();
+    let mut previous_delay = TORRENT_POLL_INTERVAL;
+    for attempt in 1..=8u32 {
+        let (delay, should_log) = backoff.record_failure("TORRENT_CLIENT_TIMEOUT");
+        assert_eq!(should_log, attempt == 1, "distinct failure logged once");
+        assert!(delay >= previous_delay);
+        assert!(delay <= TORRENT_POLL_BACKOFF_CAP);
+        previous_delay = delay;
+    }
+    assert_eq!(backoff.consecutive_failures(), 8);
+    assert_eq!(poll_backoff_delay(1), TORRENT_POLL_INTERVAL);
+    assert_eq!(poll_backoff_delay(5), TORRENT_POLL_BACKOFF_CAP);
+    assert_eq!(poll_backoff_delay(50), TORRENT_POLL_BACKOFF_CAP);
+    backoff.record_success();
+    assert_eq!(backoff.consecutive_failures(), 0);
+
+    // Stopped engine: operations fail typed (never panic); new work fails with
+    // a recoverable code instead of hanging forever.
+    client.shutdown().await;
+    let stopped = client.test_connection().await.unwrap_err();
+    assert_eq!(torrent_client_error_code(&stopped), ("TORRENT_CLIENT_UNREACHABLE", true));
+    let _ = client.list_torrents().await;
+    let unknown = "C".repeat(40);
+    let missing = client.get_files(&unknown).await.unwrap_err();
+    assert_eq!(torrent_client_error_code(&missing), ("TORRENT_CLIENT_API_ERROR", true));
 }

@@ -195,7 +195,16 @@ pub fn torrent_client_error_code(error: &TorrentError) -> (&'static str, bool) {
         TorrentError::ParseError(_) => ("TORRENT_CLIENT_PARSE_ERROR", true),
         TorrentError::Timeout => ("TORRENT_CLIENT_TIMEOUT", true),
         TorrentError::ResponseTooLarge => ("TORRENT_CLIENT_RESPONSE_TOO_LARGE", true),
-        TorrentError::ApiError(_) => ("TORRENT_CLIENT_API_ERROR", true),
+        TorrentError::ApiError(message) => {
+            // Engine-level failures (add, start, stats) surface as API errors;
+            // the same disk-full text heuristic used for torrent status
+            // messages promotes them to the stable disk-full code.
+            if crate::torrent::status_message_indicates_disk_full(message) {
+                (ERROR_CODE_DISK_FULL, true)
+            } else {
+                ("TORRENT_CLIENT_API_ERROR", true)
+            }
+        }
         TorrentError::InvalidConfig(_) => ("TORRENT_CLIENT_INVALID_CONFIG", false),
         TorrentError::InvalidInput(_) => ("TORRENT_INVALID_INPUT", false),
         TorrentError::EndpointNotAllowed(_) => ("TORRENT_CLIENT_ENDPOINT_NOT_ALLOWED", false),

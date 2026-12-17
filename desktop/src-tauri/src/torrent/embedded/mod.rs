@@ -153,14 +153,11 @@ impl EmbeddedTorrentClient {
         validate_settings(&settings)?;
         if let Some(persistence_dir) = settings.persistence_dir.as_ref() {
             std::fs::create_dir_all(persistence_dir).map_err(|err| {
-                TorrentError::InvalidConfig(format!(
-                    "could not create torrent persistence folder: {err}"
-                ))
+                fs_config_error("could not create torrent persistence folder", &err)
             })?;
         }
-        std::fs::create_dir_all(&settings.download_root).map_err(|err| {
-            TorrentError::InvalidConfig(format!("could not create torrent download root: {err}"))
-        })?;
+        std::fs::create_dir_all(&settings.download_root)
+            .map_err(|err| fs_config_error("could not create torrent download root", &err))?;
 
         let persistence = settings
             .persistence_dir
@@ -201,9 +198,15 @@ impl EmbeddedTorrentClient {
         let session = Session::new_with_opts(settings.download_root.clone(), options)
             .await
             .map_err(|err| {
+                let text = format!("{err:#}");
+                if status_message_indicates_disk_full(&text) {
+                    return TorrentError::ApiError(bounded_status_message(&format!(
+                        "embedded torrent engine could not start: {text}"
+                    )));
+                }
                 TorrentError::InvalidConfig(format!(
                     "embedded torrent engine could not start: {}",
-                    truncate_message(&format!("{err:#}"))
+                    truncate_message(&text)
                 ))
             })?;
         Ok(Self { settings, session })
@@ -248,9 +251,8 @@ impl EmbeddedTorrentClient {
                 "torrent output folder escaped the download root".to_string(),
             ));
         }
-        std::fs::create_dir_all(&folder).map_err(|err| {
-            TorrentError::InvalidConfig(format!("could not create torrent output folder: {err}"))
-        })?;
+        std::fs::create_dir_all(&folder)
+            .map_err(|err| fs_config_error("could not create torrent output folder", &err))?;
         Ok(folder)
     }
 
@@ -795,6 +797,18 @@ fn map_engine_error(err: impl std::fmt::Display) -> TorrentError {
         return TorrentError::Timeout;
     }
     TorrentError::ApiError(bounded_status_message(&raw))
+}
+
+/// Filesystem setup failures are configuration errors unless the OS reports
+/// out-of-space, in which case the bounded disk-full text is returned as an API
+/// error so the shared disk-full mapping yields `TORRENT_CLIENT_DISK_FULL`.
+fn fs_config_error(context: &str, err: &std::io::Error) -> TorrentError {
+    let text = format!("{context}: {err}");
+    if status_message_indicates_disk_full(&text) {
+        TorrentError::ApiError(bounded_status_message(&format!("{context}: {err}")))
+    } else {
+        TorrentError::InvalidConfig(format!("{context}: {err}"))
+    }
 }
 
 fn bounded_status_message(raw: &str) -> String {
