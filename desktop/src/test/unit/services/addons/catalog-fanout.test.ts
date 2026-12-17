@@ -15,8 +15,13 @@ import {
   type AddonManifestV3,
   type ResourceTransport,
 } from '@nexo/addon-protocol';
-import { AddonFanoutCatalogProvider } from '$lib/shared/services/addons/AddonCatalogProvider';
+import {
+  AddonCatalogProvider,
+  AddonFanoutCatalogProvider,
+} from '$lib/shared/services/addons/AddonCatalogProvider';
 import { addonSource, type CatalogSource } from '$lib/shared/services/catalog/CatalogProvider';
+import type { AddonManifest } from '@nexo/manifest-validator';
+import type { AddonTransport } from '$lib/shared/services/addons/AddonRegistry';
 
 const ADDON_A = 'aaaaaaaaaaaaaaaa';
 const ADDON_B = 'bbbbbbbbbbbbbbbb';
@@ -320,5 +325,53 @@ describe('AddonFanoutCatalogProvider.searchSource', () => {
 
     expect(page).toEqual({ results: [], nexoPage: null, totalCount: 0 });
     expect(urls).toEqual([]);
+  });
+});
+describe('addon health outcome sinks', () => {
+  it('reports per-addon fanout success and failure codes', async () => {
+    const outcomes: Array<{ id: string; ok: boolean; code: string | null }> = [];
+    const { client } = scriptedClient((url) =>
+      url.includes('a.example') ? twoAddonHandler(url) : { status: 503 },
+    );
+    const provider = new AddonFanoutCatalogProvider({
+      loadAddons: async () => [ADDON_A_DESCRIPTOR, ADDON_B_DESCRIPTOR],
+      clientFor: () => client,
+      onAddonHealth: (id, ok, code) => outcomes.push({ id, ok, code }),
+    });
+    await provider.search('whale', 1);
+    expect(outcomes).toEqual([
+      { id: ADDON_A, ok: true, code: null },
+      { id: ADDON_B, ok: false, code: 'ADDON_STATUS' },
+    ]);
+  });
+  it('reports v2 provider outcomes for success and transport failure', async () => {
+    const manifest: AddonManifest = {
+      id: 'org.example.legacy',
+      name: 'Legacy',
+      version: '2.0.0',
+      catalogs: [{ type: 'book', id: 'main', name: 'Main' }],
+      resources: ['catalog'],
+      searchUrl: 'https://legacy.example/search?q={query}&page={page}',
+    };
+    const outcomes: Array<{ ok: boolean; code: string | null }> = [];
+    let status = 200;
+    const transport: AddonTransport = async () => ({
+      status,
+      contentType: 'application/json',
+      body: new TextEncoder().encode(JSON.stringify({ results: [], totalCount: 0 })),
+    });
+    const provider = new AddonCatalogProvider(
+      manifest,
+      'aaaaaaaaaaaaaaaa',
+      transport,
+      0,
+      undefined,
+      (ok, code) => outcomes.push({ ok, code }),
+    );
+    await provider.search('x', 1);
+    expect(outcomes).toEqual([{ ok: true, code: null }]);
+    status = 503;
+    await expect(provider.search('x', 1)).rejects.toMatchObject({ code: 'UPSTREAM_ERROR' });
+    expect(outcomes.at(-1)).toEqual({ ok: false, code: 'UPSTREAM_ERROR' });
   });
 });

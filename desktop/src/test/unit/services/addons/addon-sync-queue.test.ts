@@ -121,6 +121,35 @@ describe('AddonSyncQueue', () => {
     expect(add).not.toHaveBeenCalled();
   });
 
+  it('never serializes local manifest metadata or health in the outbox payload', () => {
+    const payload = JSON.parse(
+      addonOutboxPayload('user-1', {
+        ...event,
+        // Local-only fields are not part of the sync event type; cast to prove
+        // even accidental extra members are dropped from the payload shape.
+        ...({
+          manifestEtag: '"etag"',
+          manifestCheckedAt: 123,
+          lastErrorCode: 'HTTP_503',
+          lastErrorAt: 456,
+          lastOkAt: 789,
+          health: 'error',
+        } as Record<string, unknown>),
+      }),
+    ) as Record<string, unknown>;
+    expect(payload).toEqual({
+      userId: 'user-1',
+      addonId: 'addon-1',
+      url: 'https://example.com/manifest.json',
+      manifestJson: '{"id":"my-addon"}',
+      enabled: true,
+      position: 2,
+      streamConsent: true,
+      libraryMetaConsent: false,
+      updatedAt: new Date(1_700_000_000_000).toISOString(),
+      deletedAt: null,
+    });
+  });
   it('AddonConsentService reports both consent booleans on every mutation', async () => {
     const onChanged = vi.fn(async () => undefined);
     const consent = new AddonConsentService(new InMemoryAddonConsentStore(), onChanged);

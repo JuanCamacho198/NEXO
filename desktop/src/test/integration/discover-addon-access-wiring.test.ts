@@ -115,6 +115,7 @@ function registeredAddonRow(): Record<string, unknown> {
     manifestJson: JSON.stringify(ADDON_MANIFEST),
     enabled: true,
     addedAt: 1,
+    manifestCheckedAt: Date.now(),
   };
 }
 

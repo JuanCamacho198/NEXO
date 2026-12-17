@@ -5,6 +5,8 @@
   import type { InstallOutcome } from '$lib/features/settings/useSettingsAddons.svelte';
   import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
+  import StatusChip from '$lib/shared/ui/forms/StatusChip.svelte';
+  import { deriveAddonHealth } from '$lib/shared/services/addons/addonHealth';
   import Puzzle from 'lucide-svelte/icons/puzzle';
   import ChevronUp from 'lucide-svelte/icons/chevron-up';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
@@ -51,6 +53,10 @@
     consentControl?: Snippet<[{ addon: InstalledAddonRow; granted: boolean }]>;
     /** Slice 9 fill point: capability badges. */
     capabilityBadges?: Snippet<[InstalledAddonRow]>;
+    /** Manifest refresh in flight (manual refresh disables its controls). */
+    isRefreshingManifests?: boolean;
+    /** Manual manifest refresh; optional addonId scopes a per-row retry. */
+    onRefreshManifests?: (addonId?: string) => void;
   };
 
   let {
@@ -70,9 +76,30 @@
     onReorder,
     consentControl,
     capabilityBadges,
+    isRefreshingManifests = false,
+    onRefreshManifests,
   }: Props = $props();
 
   const frame = $derived(framed ? `${panelClass} px-5` : '');
+  const healthOf = (addon: InstalledAddonRow): 'ok' | 'error' | 'unknown' =>
+    deriveAddonHealth(addon);
+  const healthKey = (addon: InstalledAddonRow): MessageKey => {
+    const health = healthOf(addon);
+    if (health === 'ok') return 'addons.health.active';
+    if (health === 'error') return 'addons.health.error';
+    return 'addons.health.unknown';
+  };
+  const healthLabel = (addon: InstalledAddonRow): string => t(healthKey(addon));
+  const healthTone = (addon: InstalledAddonRow): 'accent' | 'danger' | 'neutral' => {
+    const health = healthOf(addon);
+    if (health === 'ok') return 'accent';
+    if (health === 'error') return 'danger';
+    return 'neutral';
+  };
+  const healthTitle = (addon: InstalledAddonRow): string =>
+    healthOf(addon) === 'error'
+      ? t('addons.health.errorDetail', { code: addon.lastErrorCode ?? 'ADDON_ERROR' })
+      : healthLabel(addon);
 
   // ADD-01 B: uninstall is destructive, so the first click only arms the
   // confirmation for that row; the mutation leaves on the explicit confirm.
@@ -90,6 +117,21 @@
   list. consentControl / capabilityBadges are render slots that slices 8–9 fill.
 -->
 <div class="flex flex-col gap-4" aria-busy={isLoading}>
+  {#if installed.length > 0 && onRefreshManifests}
+    <div class="flex max-w-3xl items-center justify-end">
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={isBusy || isRefreshingManifests}
+        aria-busy={isRefreshingManifests}
+        onclick={() => onRefreshManifests?.()}
+      >
+        {isRefreshingManifests
+          ? t('addons.manifestRefresh.refreshing')
+          : t('addons.manifestRefresh.action')}
+      </Button>
+    </div>
+  {/if}
   {#if isLoading && installed.length === 0}
     <ul class="flex max-w-3xl flex-col divide-y divide-(--color-edge) {frame}" aria-hidden="true">
       {#each [0, 1, 2] as row (row)}
@@ -127,13 +169,42 @@
                 <Puzzle size={18} strokeWidth={1.8} />
               </span>
               <div class="min-w-0">
-                <p class="m-0 truncate text-base font-semibold text-(--color-primary)">
-                  {addon.manifest.name}
-                </p>
+                <div class="flex min-w-0 items-center gap-2">
+                  <p class="m-0 truncate text-base font-semibold text-(--color-primary)">
+                    {addon.manifest.name}
+                  </p>
+                  <span
+                    role="status"
+                    aria-label={healthLabel(addon)}
+                    title={healthTitle(addon)}
+                    data-health={healthOf(addon)}
+                  >
+                    <StatusChip text={healthLabel(addon)} tone={healthTone(addon)} />
+                  </span>
+                </div>
                 <p class="m-0 truncate text-xs text-(--color-text-muted)">{addon.url}</p>
+                {#if healthOf(addon) === 'error' && addon.lastErrorCode}
+                  <p class="m-0 truncate text-xs text-(--color-error)">
+                    {t('addons.health.errorDetail', { code: addon.lastErrorCode })}
+                  </p>
+                {/if}
               </div>
             </div>
             <div class="flex shrink-0 items-center gap-2">
+              {#if healthOf(addon) === 'error' && onRefreshManifests}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('addons.manifestRefresh.retryAria', {
+                    name: addon.manifest.name,
+                  })}
+                  title={healthTitle(addon)}
+                  disabled={isBusy || isRefreshingManifests}
+                  onclick={() => onRefreshManifests?.(addon.id)}
+                >
+                  {t('addons.manifestRefresh.retry')}
+                </Button>
+              {/if}
               <div class="flex items-center gap-1">
                 <Button
                   variant="secondary"

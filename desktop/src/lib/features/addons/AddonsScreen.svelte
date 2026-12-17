@@ -159,8 +159,11 @@
         url={addonsState.url}
         installed={addonsState.installed}
         isBusy={addonsState.isBusy}
+        isRefreshingManifests={addonsState.isRefreshingManifests}
         installOutcome={addonsState.installOutcome}
         {isLoading}
+        onRefreshManifests={(addonId?: string) =>
+          void addonsState.refreshManifests({ force: true, addonId })}
         showInstallForm={false}
         consentById={consentState.consentById}
         onUrlChange={(v: string) => (addonsState.url = v)}

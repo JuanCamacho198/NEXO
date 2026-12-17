@@ -124,11 +124,22 @@ export function defaultCatalogProviders(
   addonTransport?: AddonTransport,
   googleBooksKey = '',
   consent?: AddonConsentGate,
+  onAddonHealth?: (addonId: string, ok: boolean, errorCode: string | null) => void,
 ): CatalogProvider[] {
   const addonProviders = installedAddons
     .filter((row) => row.enabled)
     .map(
-      (row) => new AddonCatalogProvider(row.manifest, row.id, addonTransport, undefined, consent),
+      (row) =>
+        new AddonCatalogProvider(
+          row.manifest,
+          row.id,
+          addonTransport,
+          undefined,
+          consent,
+          onAddonHealth === undefined
+            ? undefined
+            : (ok, errorCode) => onAddonHealth(row.id, ok, errorCode),
+        ),
     );
   const googleBooks: GoogleBooksCatalogProvider | null = googleBooksProviderOrNull(googleBooksKey);
   return [
