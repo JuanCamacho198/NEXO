@@ -607,6 +607,60 @@ fn stop_all_and_addon_withdrawal_only_pause_registry_hashes() {
     assert!(state.unpaused.is_empty());
 }
 #[test]
+fn engine_switch_pauses_active_rows_on_old_engine_and_new_reconcile_marks_unknown() {
+    let repo = test_repo();
+    enable_all(&repo, ADDON_A);
+    let mut row =
+        persist_started_transfer(repo.connection(), &sample_request(ADDON_A, HASH), 1000).unwrap();
+    row.last_status = TorrentTransferStatus::Downloading;
+    persist_row_snapshot(repo.connection(), &row).unwrap();
+
+    let old_engine = FakeTorrentClient::default();
+    {
+        let mut state = old_engine.snapshot();
+        state.torrents = vec![
+            live_torrent(HASH, TorrentStatus::Downloading, 16, 200),
+            live_torrent(USER_HASH, TorrentStatus::Seeding, 1, 1000),
+        ];
+    }
+    // Switch step: pause active registry rows on the old engine (best effort),
+    // leaving registry rows for the new engine's reconcile.
+    let targets = stop_target_hashes(repo.connection(), None).unwrap();
+    assert_eq!(targets, vec![HASH.to_string()]);
+    assert!(run(crate::commands::torrent_engine::pause_active_best_effort(
+        Some(&old_engine),
+        &targets
+    )));
+    {
+        let state = old_engine.snapshot();
+        assert_eq!(state.paused, vec![vec![HASH.to_uppercase()]]);
+        assert!(!state.paused.iter().flatten().any(|hash| hash == USER_HASH));
+        assert!(state.removed.is_empty());
+        assert!(state.removed_with_data.is_empty());
+    }
+    assert_eq!(
+        load_transfer_row(repo.connection(), HASH).unwrap().unwrap().last_status,
+        TorrentTransferStatus::Downloading,
+        "switch pause does not rewrite registry rows"
+    );
+
+    // New engine does not know the old NEXO-started torrent: reconcile marks it
+    // with the existing NOT_IN_CLIENT code and never adopts user torrents.
+    let new_engine = FakeTorrentClient::default();
+    {
+        let mut state = new_engine.snapshot();
+        state.torrents = vec![live_torrent(USER_HASH, TorrentStatus::Seeding, 1, 1000)];
+    }
+    let mut rows = load_transfer_rows(repo.connection()).unwrap();
+    let reconciled = run(fetch_and_reconcile(&new_engine, rows.clone(), 2000)).unwrap();
+    assert_eq!(reconciled.len(), 1);
+    assert_eq!(reconciled[0].last_status, TorrentTransferStatus::Error);
+    assert_eq!(reconciled[0].error_code.as_deref(), Some(ERROR_CODE_NOT_IN_CLIENT));
+    rows[0].last_status = TorrentTransferStatus::Paused;
+    reconcile_rows_with_torrents(&mut rows, &[], 2000);
+    assert_eq!(new_engine.snapshot().removed_with_data.len(), 0);
+}
+#[test]
 fn finished_transfers_expose_the_t12_import_handoff_snapshot() {
     let repo = test_repo();
     enable_all(&repo, ADDON_A);
@@ -950,4 +1004,60 @@ fn poll_failure_health_is_attributed_to_targeted_addons_only() {
         120,
     )
     .unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn embedded_failures_attribute_and_clear_per_addon_health() {
+    use crate::commands::addon_health::load_addon_health;
+    use crate::torrent::{EmbeddedTorrentClient, EmbeddedTorrentSettings};
+
+    // Real stopped embedded engine error maps to the stable unreachable code.
+    let temp = tempfile::tempdir().unwrap();
+    let settings = EmbeddedTorrentSettings::new(temp.path().join("torrents"))
+        .with_listen_addr("127.0.0.1:0".parse().expect("loopback addr"))
+        .with_dht(false)
+        .with_trackers(false);
+    let client = EmbeddedTorrentClient::start(settings).await.expect("start engine");
+    client.shutdown().await;
+    let mapped = TorrentTransferError::from(client.test_connection().await.unwrap_err());
+    assert_eq!(mapped.code, "TORRENT_CLIENT_UNREACHABLE");
+
+    let repo = test_repo();
+    let conn = repo.connection();
+
+    // Disk-full row error (set by reconcile from the embedded snapshot) degrades
+    // the owning addon's health; a healthy snapshot clears it.
+    let mut failing = base_row(ADDON_A, HASH);
+    failing.last_status = TorrentTransferStatus::Error;
+    failing.error_code = Some(ERROR_CODE_DISK_FULL.to_string());
+    assert!(sync_addon_health_from_rows(conn, &[failing.clone()], 1000).unwrap());
+    let health = load_addon_health(conn, 1001).unwrap();
+    assert_eq!(health.len(), 1);
+    assert_eq!(health[0].addon_id, ADDON_A);
+    assert_eq!(health[0].reason_code, ERROR_CODE_DISK_FULL);
+    assert_eq!(health[0].status, "degraded");
+
+    let mut healthy = base_row(ADDON_A, HASH);
+    healthy.last_status = TorrentTransferStatus::Downloading;
+    assert!(sync_addon_health_from_rows(conn, &[healthy.clone()], 1010).unwrap());
+    assert!(load_addon_health(conn, 1011).unwrap().is_empty());
+
+    // Repeated identical sync never inflates the health failure count.
+    assert!(sync_addon_health_from_rows(conn, &[failing.clone()], 1012).unwrap());
+    assert!(!sync_addon_health_from_rows(conn, &[failing], 1013).unwrap());
+    let health = load_addon_health(conn, 1014).unwrap();
+    assert_eq!(health.len(), 1);
+    assert_eq!(health[0].failure_count, 1);
+
+    // A poll failure from the stopped engine attributes to the addon owning the
+    // targeted row only, then clears on the next healthy sync.
+    assert!(
+        record_poll_failure_health(conn, &[healthy.clone()], false, &mapped.code, 1020).unwrap()
+    );
+    let health = load_addon_health(conn, 1021).unwrap();
+    assert_eq!(health.len(), 1);
+    assert_eq!(health[0].addon_id, ADDON_A);
+    assert_eq!(health[0].reason_code, "TORRENT_CLIENT_UNREACHABLE");
+    assert!(sync_addon_health_from_rows(conn, &[healthy], 1030).unwrap());
+    assert!(load_addon_health(conn, 1031).unwrap().is_empty());
 }

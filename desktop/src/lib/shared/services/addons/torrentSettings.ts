@@ -20,6 +20,14 @@ export const TORRENT_DEFAULT_HOST = '127.0.0.1';
 export const TORRENT_DEFAULT_PORT = 8080;
 export const TORRENT_DEFAULT_BASE_PATH = '/gui/';
 export const TORRENT_DEFAULT_ENDPOINT = 'http://127.0.0.1:8080/gui/';
+export const TORRENT_DEFAULT_ENGINE: TorrentEngine = 'builtin';
+export const TORRENT_DEFAULT_BUILTIN_LISTEN_PORT = 0;
+export const TORRENT_DEFAULT_SEED_POLICY: TorrentSeedPolicy = 'stop-after-import';
+export const TORRENT_MAX_BUILTIN_DOWNLOAD_DIR_CHARS = 1024;
+export const TORRENT_MAX_BUILTIN_RATE_CAP_BPS = 1_000_000_000;
+
+export type TorrentEngine = 'builtin' | 'utorrent';
+export type TorrentSeedPolicy = 'stop-after-import' | 'keep-seeding';
 
 export type TorrentSettings = {
   enabled: boolean;
@@ -30,6 +38,18 @@ export type TorrentSettings = {
   consentAcknowledged: boolean;
   hasStoredUsername: boolean;
   hasStoredPassword: boolean;
+  engine: TorrentEngine;
+  /** Custom builtin folder; empty string means the server-resolved default. */
+  builtinDownloadDir: string;
+  /** Server-resolved default folder (`<app_data>/torrents`). */
+  builtinDefaultDownloadDir: string;
+  builtinListenPort: number;
+  builtinDht: boolean;
+  builtinLsd: boolean;
+  builtinUpnp: boolean;
+  builtinSeedPolicy: TorrentSeedPolicy;
+  builtinDownloadRateCapBps: number;
+  builtinUploadRateCapBps: number;
 };
 
 export type TorrentSettingsInput = {
@@ -39,6 +59,15 @@ export type TorrentSettingsInput = {
   endpointBasePath: string;
   allowLan: boolean;
   consentAcknowledged: boolean;
+  engine: TorrentEngine;
+  builtinDownloadDir: string;
+  builtinListenPort: number;
+  builtinDht: boolean;
+  builtinLsd: boolean;
+  builtinUpnp: boolean;
+  builtinSeedPolicy: TorrentSeedPolicy;
+  builtinDownloadRateCapBps: number;
+  builtinUploadRateCapBps: number;
 };
 
 export type TorrentCredentialsInput = {
@@ -79,6 +108,8 @@ export type TorrentConnectionResult = {
 export type TorrentEndpointValidationError =
   'hostRequired' | 'hostInvalid' | 'portInvalid' | 'basePathInvalid';
 
+export type TorrentBuiltinValidationError = 'portInvalid' | 'dirInvalid' | 'rateCapInvalid';
+
 export const DEFAULT_TORRENT_SETTINGS: TorrentSettings = {
   enabled: false,
   endpointHost: TORRENT_DEFAULT_HOST,
@@ -88,6 +119,16 @@ export const DEFAULT_TORRENT_SETTINGS: TorrentSettings = {
   consentAcknowledged: false,
   hasStoredUsername: false,
   hasStoredPassword: false,
+  engine: TORRENT_DEFAULT_ENGINE,
+  builtinDownloadDir: '',
+  builtinDefaultDownloadDir: '',
+  builtinListenPort: TORRENT_DEFAULT_BUILTIN_LISTEN_PORT,
+  builtinDht: true,
+  builtinLsd: false,
+  builtinUpnp: false,
+  builtinSeedPolicy: TORRENT_DEFAULT_SEED_POLICY,
+  builtinDownloadRateCapBps: 0,
+  builtinUploadRateCapBps: 0,
 };
 
 export type TorrentInvoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -121,6 +162,19 @@ function validPort(raw: unknown): raw is number {
   return typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 65535;
 }
 
+function validBuiltinPort(raw: unknown): raw is number {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= 65535;
+}
+
+function validRateCap(raw: unknown): raw is number {
+  return (
+    typeof raw === 'number' &&
+    Number.isInteger(raw) &&
+    raw >= 0 &&
+    raw <= TORRENT_MAX_BUILTIN_RATE_CAP_BPS
+  );
+}
+
 /** Defensive parse of backend DTOs; any unexpected shape fails closed to off. */
 export function normalizeTorrentSettings(raw: unknown): TorrentSettings {
   const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -142,6 +196,27 @@ export function normalizeTorrentSettings(raw: unknown): TorrentSettings {
     consentAcknowledged,
     hasStoredUsername: source.hasStoredUsername === true,
     hasStoredPassword: source.hasStoredPassword === true,
+    engine: source.engine === 'utorrent' ? 'utorrent' : 'builtin',
+    builtinDownloadDir:
+      typeof source.builtinDownloadDir === 'string' ? source.builtinDownloadDir.trim() : '',
+    builtinDefaultDownloadDir:
+      typeof source.builtinDefaultDownloadDir === 'string'
+        ? source.builtinDefaultDownloadDir.trim()
+        : '',
+    builtinListenPort: validBuiltinPort(source.builtinListenPort)
+      ? source.builtinListenPort
+      : TORRENT_DEFAULT_BUILTIN_LISTEN_PORT,
+    builtinDht: source.builtinDht !== false,
+    builtinLsd: source.builtinLsd === true,
+    builtinUpnp: source.builtinUpnp === true,
+    builtinSeedPolicy:
+      source.builtinSeedPolicy === 'keep-seeding' ? 'keep-seeding' : 'stop-after-import',
+    builtinDownloadRateCapBps: validRateCap(source.builtinDownloadRateCapBps)
+      ? source.builtinDownloadRateCapBps
+      : 0,
+    builtinUploadRateCapBps: validRateCap(source.builtinUploadRateCapBps)
+      ? source.builtinUploadRateCapBps
+      : 0,
   };
 }
 
@@ -214,6 +289,38 @@ export function validateTorrentEndpoint(input: {
   return null;
 }
 
+/** Mirrors the Rust-side builtin setting bounds for immediate UI feedback. */
+export function validateBuiltinSettings(input: {
+  builtinDownloadDir: string;
+  builtinListenPort: number;
+  builtinDownloadRateCapBps: number;
+  builtinUploadRateCapBps: number;
+}): TorrentBuiltinValidationError | null {
+  if (!validBuiltinPort(input.builtinListenPort)) return 'portInvalid';
+  if (
+    !validRateCap(input.builtinDownloadRateCapBps) ||
+    !validRateCap(input.builtinUploadRateCapBps)
+  ) {
+    return 'rateCapInvalid';
+  }
+  const dir = input.builtinDownloadDir.trim();
+  if (dir === '') return null;
+  if (dir.length > TORRENT_MAX_BUILTIN_DOWNLOAD_DIR_CHARS) return 'dirInvalid';
+  if (/[\u0000-\u001f\u007f]/.test(dir)) return 'dirInvalid';
+  if (dir.startsWith('\\\\?\\') || dir.startsWith('\\\\.\\')) return 'dirInvalid';
+  if (dir.split(/[\\/]/).some((segment) => segment === '..' || segment === '.')) {
+    return 'dirInvalid';
+  }
+  const isAbsolute = /^([a-zA-Z]:[\\/]|[\\/])/.test(dir);
+  if (!isAbsolute) return 'dirInvalid';
+  const hasNormalSegment = dir
+    .replace(/^[a-zA-Z]:/, '')
+    .split(/[\\/]/)
+    .some((segment) => segment !== '');
+  if (!hasNormalSegment) return 'dirInvalid';
+  return null;
+}
+
 export function buildTorrentEndpoint(input: {
   endpointHost: string;
   endpointPort: number;
@@ -259,6 +366,10 @@ export async function saveTorrentSettings(
   if (validationError !== null) {
     throw new Error(`invalid torrent endpoint: ${validationError}`);
   }
+  const builtinError = validateBuiltinSettings(input);
+  if (builtinError !== null) {
+    throw new Error(`invalid builtin torrent settings: ${builtinError}`);
+  }
   if (input.enabled && !input.consentAcknowledged) {
     throw new Error('torrent support requires consent acknowledgement');
   }
@@ -271,6 +382,16 @@ export async function saveTorrentSettings(
     endpointBasePath: input.endpointBasePath.trim(),
     allowLan: input.allowLan,
     consentAcknowledged: input.consentAcknowledged,
+    engine: input.engine === 'utorrent' ? 'utorrent' : 'builtin',
+    builtinDownloadDir: input.builtinDownloadDir.trim(),
+    builtinListenPort: input.builtinListenPort,
+    builtinDht: input.builtinDht,
+    builtinLsd: input.builtinLsd,
+    builtinUpnp: input.builtinUpnp,
+    builtinSeedPolicy:
+      input.builtinSeedPolicy === 'keep-seeding' ? 'keep-seeding' : 'stop-after-import',
+    builtinDownloadRateCapBps: input.builtinDownloadRateCapBps,
+    builtinUploadRateCapBps: input.builtinUploadRateCapBps,
   };
   const raw = await runInvoke('saveTorrentSettings', { input: payload });
   const saved = normalizeTorrentSettings(raw);

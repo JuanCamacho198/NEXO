@@ -25,13 +25,12 @@ use crate::commands::addon_consent::has_addon_torrent_consent;
 use crate::commands::addon_health::{
     clear_addon_health, publish_addon_health, record_addon_health_failure,
 };
+use crate::commands::torrent_engine::{client_for_app_state, resolve_torrent_client};
 use crate::commands::torrent_import::{
-    attempt_transfer_imports, load_torrent_download_dir, transfer_is_complete_for_import,
+    attempt_transfer_imports, load_torrent_download_dir, row_is_complete_for_import,
     TorrentImportStatus,
 };
-use crate::commands::torrent_settings::{
-    build_utorrent_client, credential_store_for, load_torrent_settings,
-};
+use crate::commands::torrent_settings::{credential_store_for, load_torrent_settings};
 use crate::error::AppResult;
 use crate::state::AppState;
 use crate::torrent::{Torrent, TorrentClient, TorrentError, TorrentFile, TorrentStatus};
@@ -196,7 +195,16 @@ pub fn torrent_client_error_code(error: &TorrentError) -> (&'static str, bool) {
         TorrentError::ParseError(_) => ("TORRENT_CLIENT_PARSE_ERROR", true),
         TorrentError::Timeout => ("TORRENT_CLIENT_TIMEOUT", true),
         TorrentError::ResponseTooLarge => ("TORRENT_CLIENT_RESPONSE_TOO_LARGE", true),
-        TorrentError::ApiError(_) => ("TORRENT_CLIENT_API_ERROR", true),
+        TorrentError::ApiError(message) => {
+            // Engine-level failures (add, start, stats) surface as API errors;
+            // the same disk-full text heuristic used for torrent status
+            // messages promotes them to the stable disk-full code.
+            if crate::torrent::status_message_indicates_disk_full(message) {
+                (ERROR_CODE_DISK_FULL, true)
+            } else {
+                ("TORRENT_CLIENT_API_ERROR", true)
+            }
+        }
         TorrentError::InvalidConfig(_) => ("TORRENT_CLIENT_INVALID_CONFIG", false),
         TorrentError::InvalidInput(_) => ("TORRENT_INVALID_INPUT", false),
         TorrentError::EndpointNotAllowed(_) => ("TORRENT_CLIENT_ENDPOINT_NOT_ALLOWED", false),
@@ -943,7 +951,11 @@ fn pause_decision(conn: &Connection, hash: &str) -> Result<PauseDecision, Torren
     }
     Ok(PauseDecision::NeedsClient(row.info_hash))
 }
-fn apply_pause(conn: &Connection, hash: &str, now: i64) -> Result<(), TorrentTransferError> {
+pub(crate) fn apply_pause(
+    conn: &Connection,
+    hash: &str,
+    now: i64,
+) -> Result<(), TorrentTransferError> {
     conn.execute(
         "UPDATE torrent_transfers
          SET last_status = ?1, download_speed_bps = 0, upload_speed_bps = 0, eta_seconds = 0,
@@ -1037,7 +1049,7 @@ pub fn finished_transfers_for_import(conn: &Connection) -> AppResult<Vec<Torrent
         .collect())
 }
 pub(crate) fn import_pending_for_row(row: &TorrentTransferRow) -> bool {
-    transfer_is_complete_for_import(row.last_status)
+    row_is_complete_for_import(row)
         && row.import_status == TorrentImportStatus::Pending
         && counts_as_registry_row(row)
 }
@@ -1297,7 +1309,7 @@ async fn poll_once_inner(
     reconcile_paused: bool,
 ) -> Result<Vec<TorrentTransferDto>, TorrentTransferError> {
     let state = app.state::<AppState>();
-    let rows = {
+    let (rows, settings) = {
         let repo = state
             .repository
             .lock()
@@ -1313,19 +1325,15 @@ async fn poll_once_inner(
         if !settings.enabled || !settings.consent_acknowledged || !has_targets {
             return Ok(rows_to_dtos(rows));
         }
-        rows
+        (rows, settings)
     };
-    let client = {
-        let repo = state
-            .repository
-            .lock()
-            .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
-        let store = credential_store_for(&state.app_data_dir);
-        let client = build_utorrent_client(&repo, &store);
-        match client {
+    let store = credential_store_for(&state.app_data_dir);
+    let client =
+        match resolve_torrent_client(&state.torrent_engine, &state.app_data_dir, &store, &settings)
+            .await
+        {
             Ok(client) => client,
             Err(error) => {
-                drop(repo);
                 let mapped = TorrentTransferError::from(error);
                 let now = Utc::now().timestamp();
                 if record_poll_failure_for_state(&state, &rows, reconcile_paused, &mapped.code, now)
@@ -1334,19 +1342,19 @@ async fn poll_once_inner(
                 }
                 return Err(mapped);
             }
-        }
-    };
+        };
     let now = Utc::now().timestamp();
-    let (updated, torrents) = match fetch_and_reconcile_with_list(&client, rows.clone(), now).await
-    {
-        Ok(result) => result,
-        Err(error) => {
-            if record_poll_failure_for_state(&state, &rows, reconcile_paused, &error.code, now) {
-                publish_addon_health(app);
+    let (updated, torrents) =
+        match fetch_and_reconcile_with_list(client.as_client(), rows.clone(), now).await {
+            Ok(result) => result,
+            Err(error) => {
+                if record_poll_failure_for_state(&state, &rows, reconcile_paused, &error.code, now)
+                {
+                    publish_addon_health(app);
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-    };
+        };
     let (dtos, pending_imports, download_dir, mut health_changed) = {
         let repo = state
             .repository
@@ -1378,10 +1386,11 @@ async fn poll_once_inner(
         state.repository.as_ref(),
         &books_dir,
         Some(app),
-        &client,
+        client.as_client(),
         &pending_imports,
         &torrents,
         download_dir.as_deref(),
+        settings.builtin_seed_policy,
         Utc::now().timestamp(),
     )
     .await
@@ -1438,14 +1447,8 @@ pub async fn startTorrentTransfer(
             Ok(*existing)
         }
         PreparedStart::New(request) => {
-            let client = {
-                let repo = state.repository.lock().map_err(|_| {
-                    TorrentTransferError::store_error("repository lock is poisoned")
-                })?;
-                let store = credential_store_for(&state.app_data_dir);
-                build_utorrent_client(&repo, &store).map_err(TorrentTransferError::from)?
-            };
-            if let Err(error) = add_transfer_to_client(&client, &request).await {
+            let client = client_for_app_state(&state).await.map_err(TorrentTransferError::from)?;
+            if let Err(error) = add_transfer_to_client(client.as_client(), &request).await {
                 let now = Utc::now().timestamp();
                 let changed = {
                     let repo = state.repository.lock().map_err(|_| {
@@ -1527,15 +1530,8 @@ pub async fn pauseTorrentTransfer(
     let PauseDecision::NeedsClient(target) = decision else {
         return snapshot_from_state(&state);
     };
-    let client = {
-        let repo = state
-            .repository
-            .lock()
-            .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
-        let store = credential_store_for(&state.app_data_dir);
-        build_utorrent_client(&repo, &store).map_err(TorrentTransferError::from)?
-    };
-    client.pause_torrents(&[target]).await.map_err(TorrentTransferError::from)?;
+    let client = client_for_app_state(&state).await.map_err(TorrentTransferError::from)?;
+    client.as_client().pause_torrents(&[target]).await.map_err(TorrentTransferError::from)?;
     let now = Utc::now().timestamp();
     let dtos = {
         let repo = state
@@ -1571,15 +1567,8 @@ pub async fn resumeTorrentTransfer(
     let ResumeDecision::NeedsClient(target) = decision else {
         return snapshot_from_state(&state);
     };
-    let client = {
-        let repo = state
-            .repository
-            .lock()
-            .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
-        let store = credential_store_for(&state.app_data_dir);
-        build_utorrent_client(&repo, &store).map_err(TorrentTransferError::from)?
-    };
-    client.unpause_torrents(&[target]).await.map_err(TorrentTransferError::from)?;
+    let client = client_for_app_state(&state).await.map_err(TorrentTransferError::from)?;
+    client.as_client().unpause_torrents(&[target]).await.map_err(TorrentTransferError::from)?;
     let now = Utc::now().timestamp();
     let dtos = {
         let repo = state
@@ -1614,17 +1603,11 @@ pub async fn cancelTorrentTransfer(
             .map_err(|error| TorrentTransferError::store_error(error.to_string()))?
             .ok_or_else(|| TorrentTransferError::not_found(&hash))?
     };
-    let client = {
-        let repo = state
-            .repository
-            .lock()
-            .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
-        let store = credential_store_for(&state.app_data_dir);
-        build_utorrent_client(&repo, &store).map_err(TorrentTransferError::from)?
-    };
+    let client = client_for_app_state(&state).await.map_err(TorrentTransferError::from)?;
     // Cancel removes the torrent from the client while KEEPING downloaded data
     // (explicit, reversible; data deletion is never wired here).
     client
+        .as_client()
         .remove_torrents(std::slice::from_ref(&row.info_hash))
         .await
         .map_err(TorrentTransferError::from)?;
@@ -1659,15 +1642,8 @@ async fn stop_transfers_inner(
     if targets.is_empty() {
         return snapshot_from_state(&state);
     }
-    let client = {
-        let repo = state
-            .repository
-            .lock()
-            .map_err(|_| TorrentTransferError::store_error("repository lock is poisoned"))?;
-        let store = credential_store_for(&state.app_data_dir);
-        build_utorrent_client(&repo, &store).map_err(TorrentTransferError::from)?
-    };
-    client.pause_torrents(&targets).await.map_err(TorrentTransferError::from)?;
+    let client = client_for_app_state(&state).await.map_err(TorrentTransferError::from)?;
+    client.as_client().pause_torrents(&targets).await.map_err(TorrentTransferError::from)?;
     let now = Utc::now().timestamp();
     let dtos = {
         let repo = state

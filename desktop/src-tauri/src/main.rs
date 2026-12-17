@@ -399,9 +399,19 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, event| {
+        .run(|app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 sentry_init::flush_on_exit();
+                // T6: stop the embedded torrent engine on app exit so its listener
+                // and session files are released; bounded and best effort.
+                let state = app_handle.state::<AppState>();
+                let _ = tauri::async_runtime::block_on(async {
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        commands::shutdown_embedded_engine(&state),
+                    )
+                    .await
+                });
             }
         });
 }

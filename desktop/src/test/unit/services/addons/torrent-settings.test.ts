@@ -21,10 +21,12 @@ import {
   hydrateTorrentMasterSwitch,
   isTorrentMasterEnabled,
   normalizeConnectionResult,
+  normalizeTorrentSettings,
   resetTorrentMasterSwitchForTests,
   saveTorrentCredentials,
   saveTorrentSettings,
   testTorrentConnection,
+  validateBuiltinSettings,
   validateTorrentEndpoint,
   type TorrentSettings,
   type TorrentSettingsInput,
@@ -73,6 +75,15 @@ function settingsInput(overrides: Partial<TorrentSettingsInput> = {}): TorrentSe
     endpointBasePath: '/gui/',
     allowLan: false,
     consentAcknowledged: false,
+    engine: 'builtin',
+    builtinDownloadDir: '',
+    builtinListenPort: 0,
+    builtinDht: true,
+    builtinLsd: false,
+    builtinUpnp: false,
+    builtinSeedPolicy: 'stop-after-import',
+    builtinDownloadRateCapBps: 0,
+    builtinUploadRateCapBps: 0,
     ...overrides,
   };
 }
@@ -93,6 +104,16 @@ describe('torrent settings defaults and normalization', () => {
     expect(DEFAULT_TORRENT_SETTINGS.endpointBasePath).toBe('/gui/');
     expect(buildTorrentEndpoint(DEFAULT_TORRENT_SETTINGS)).toBe(TORRENT_DEFAULT_ENDPOINT);
     expect(isTorrentMasterEnabled()).toBe(false);
+    expect(DEFAULT_TORRENT_SETTINGS.engine).toBe('builtin');
+    expect(DEFAULT_TORRENT_SETTINGS.builtinDownloadDir).toBe('');
+    expect(DEFAULT_TORRENT_SETTINGS.builtinDefaultDownloadDir).toBe('');
+    expect(DEFAULT_TORRENT_SETTINGS.builtinListenPort).toBe(0);
+    expect(DEFAULT_TORRENT_SETTINGS.builtinDht).toBe(true);
+    expect(DEFAULT_TORRENT_SETTINGS.builtinLsd).toBe(false);
+    expect(DEFAULT_TORRENT_SETTINGS.builtinUpnp).toBe(false);
+    expect(DEFAULT_TORRENT_SETTINGS.builtinSeedPolicy).toBe('stop-after-import');
+    expect(DEFAULT_TORRENT_SETTINGS.builtinDownloadRateCapBps).toBe(0);
+    expect(DEFAULT_TORRENT_SETTINGS.builtinUploadRateCapBps).toBe(0);
   });
 
   it('getTorrentSettings fail-closed on backend failure and keeps live master off', async () => {
@@ -125,6 +146,44 @@ describe('torrent settings defaults and normalization', () => {
     expect(settings.endpointBasePath).toBe('/gui/');
     expect(settings.hasStoredPassword).toBe(true);
     expect(isTorrentMasterEnabled()).toBe(false);
+    // Missing/invalid engine settings fail closed to defaults.
+    expect(settings.engine).toBe('builtin');
+    expect(settings.builtinDownloadDir).toBe('');
+    expect(settings.builtinDefaultDownloadDir).toBe('');
+    expect(settings.builtinListenPort).toBe(0);
+    expect(settings.builtinDht).toBe(true);
+    expect(settings.builtinLsd).toBe(false);
+    expect(settings.builtinUpnp).toBe(false);
+    expect(settings.builtinSeedPolicy).toBe('stop-after-import');
+    expect(settings.builtinDownloadRateCapBps).toBe(0);
+    expect(settings.builtinUploadRateCapBps).toBe(0);
+  });
+
+  it('normalizes persisted engine and builtin settings from the backend DTO', async () => {
+    const settings = normalizeTorrentSettings({
+      enabled: true,
+      consentAcknowledged: true,
+      engine: 'utorrent',
+      builtinDownloadDir: '  C:\\Torrents  ',
+      builtinDefaultDownloadDir: ' C:\\AppData\\torrents ',
+      builtinListenPort: 51413,
+      builtinDht: false,
+      builtinLsd: true,
+      builtinUpnp: true,
+      builtinSeedPolicy: 'keep-seeding',
+      builtinDownloadRateCapBps: 125000,
+      builtinUploadRateCapBps: 25000,
+    });
+    expect(settings.engine).toBe('utorrent');
+    expect(settings.builtinDownloadDir).toBe('C:\\Torrents');
+    expect(settings.builtinDefaultDownloadDir).toBe('C:\\AppData\\torrents');
+    expect(settings.builtinListenPort).toBe(51413);
+    expect(settings.builtinDht).toBe(false);
+    expect(settings.builtinLsd).toBe(true);
+    expect(settings.builtinUpnp).toBe(true);
+    expect(settings.builtinSeedPolicy).toBe('keep-seeding');
+    expect(settings.builtinDownloadRateCapBps).toBe(125000);
+    expect(settings.builtinUploadRateCapBps).toBe(25000);
   });
 
   it('hydrates the live master switch from persisted settings', async () => {
@@ -186,25 +245,11 @@ describe('saveTorrentSettings wire and withdrawal seam', () => {
       settingsDto({ enabled: true, consentAcknowledged: true, hasStoredUsername: true }),
     );
     const saved = await saveTorrentSettings(
-      {
-        enabled: true,
-        endpointHost: ' localhost ',
-        endpointPort: 8080,
-        endpointBasePath: '/gui/',
-        allowLan: false,
-        consentAcknowledged: true,
-      },
+      settingsInput({ enabled: true, endpointHost: ' localhost ', consentAcknowledged: true }),
       { invoke: runInvoke },
     );
     expect(runInvoke).toHaveBeenCalledWith('saveTorrentSettings', {
-      input: {
-        enabled: true,
-        endpointHost: 'localhost',
-        endpointPort: 8080,
-        endpointBasePath: '/gui/',
-        allowLan: false,
-        consentAcknowledged: true,
-      },
+      input: settingsInput({ enabled: true, endpointHost: 'localhost', consentAcknowledged: true }),
     });
     expect(saved.enabled).toBe(true);
     expect(saved.hasStoredUsername).toBe(true);
@@ -284,6 +329,113 @@ describe('saveTorrentSettings wire and withdrawal seam', () => {
       },
     });
     await expect(stopAllTorrents()).resolves.toBeUndefined();
+  });
+});
+
+describe('builtin engine settings validation and payload', () => {
+  const validBuiltin = {
+    builtinDownloadDir: '',
+    builtinListenPort: 0,
+    builtinDownloadRateCapBps: 0,
+    builtinUploadRateCapBps: 0,
+  };
+
+  it('validates listen port, custom folder and rate caps', () => {
+    expect(validateBuiltinSettings(validBuiltin)).toBeNull();
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinListenPort: 65535 })).toBeNull();
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinListenPort: -1 })).toBe('portInvalid');
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinListenPort: 65536 })).toBe(
+      'portInvalid',
+    );
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinListenPort: 80.5 })).toBe(
+      'portInvalid',
+    );
+    expect(
+      validateBuiltinSettings({ ...validBuiltin, builtinDownloadDir: 'C:\\Torrents' }),
+    ).toBeNull();
+    expect(
+      validateBuiltinSettings({ ...validBuiltin, builtinDownloadDir: '/home/u/torrents' }),
+    ).toBeNull();
+    expect(
+      validateBuiltinSettings({ ...validBuiltin, builtinDownloadDir: 'relative/torrents' }),
+    ).toBe('dirInvalid');
+    expect(
+      validateBuiltinSettings({ ...validBuiltin, builtinDownloadDir: 'C:\\Torrents\\..\\escape' }),
+    ).toBe('dirInvalid');
+    expect(
+      validateBuiltinSettings({ ...validBuiltin, builtinDownloadDir: '\\\\?\\C:\\device' }),
+    ).toBe('dirInvalid');
+    expect(
+      validateBuiltinSettings({ ...validBuiltin, builtinDownloadDir: 'C:\\bad\u0001dir' }),
+    ).toBe('dirInvalid');
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinDownloadDir: 'C:\\' })).toBe(
+      'dirInvalid',
+    );
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinDownloadDir: 'x'.repeat(1025) })).toBe(
+      'dirInvalid',
+    );
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinDownloadRateCapBps: -1 })).toBe(
+      'rateCapInvalid',
+    );
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinUploadRateCapBps: 1000000001 })).toBe(
+      'rateCapInvalid',
+    );
+    expect(
+      validateBuiltinSettings({ ...validBuiltin, builtinDownloadRateCapBps: 1000000000 }),
+    ).toBeNull();
+  });
+
+  it('rejects invalid builtin fields before IPC and sends the full camelCase payload', async () => {
+    const runInvoke = vi.fn(async (_cmd: string, _args?: Record<string, unknown>) =>
+      settingsDto({ enabled: true, consentAcknowledged: true }),
+    );
+    await expect(
+      saveTorrentSettings(settingsInput({ builtinListenPort: 70000 }), { invoke: runInvoke }),
+    ).rejects.toThrow(/invalid builtin torrent settings: portInvalid/);
+    await expect(
+      saveTorrentSettings(settingsInput({ builtinDownloadDir: '../escape' }), {
+        invoke: runInvoke,
+      }),
+    ).rejects.toThrow(/invalid builtin torrent settings: dirInvalid/);
+    await expect(
+      saveTorrentSettings(settingsInput({ builtinUploadRateCapBps: 1000000001 }), {
+        invoke: runInvoke,
+      }),
+    ).rejects.toThrow(/invalid builtin torrent settings: rateCapInvalid/);
+    expect(runInvoke).not.toHaveBeenCalled();
+
+    await saveTorrentSettings(
+      settingsInput({
+        engine: 'builtin',
+        builtinDownloadDir: '  C:\\Torrents  ',
+        builtinListenPort: 51413,
+        builtinDht: false,
+        builtinLsd: true,
+        builtinUpnp: true,
+        builtinSeedPolicy: 'keep-seeding',
+        builtinDownloadRateCapBps: 125000,
+        builtinUploadRateCapBps: 25000,
+      }),
+      { invoke: runInvoke },
+    );
+    expect(runInvoke).toHaveBeenCalledWith('saveTorrentSettings', {
+      input: settingsInput({
+        engine: 'builtin',
+        builtinDownloadDir: 'C:\\Torrents',
+        builtinListenPort: 51413,
+        builtinDht: false,
+        builtinLsd: true,
+        builtinUpnp: true,
+        builtinSeedPolicy: 'keep-seeding',
+        builtinDownloadRateCapBps: 125000,
+        builtinUploadRateCapBps: 25000,
+      }),
+    });
+
+    await saveTorrentSettings(settingsInput({ engine: 'utorrent' }), { invoke: runInvoke });
+    expect(runInvoke).toHaveBeenLastCalledWith('saveTorrentSettings', {
+      input: settingsInput({ engine: 'utorrent' }),
+    });
   });
 });
 

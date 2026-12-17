@@ -1,14 +1,35 @@
-//! Persistent uTorrent settings, credential wiring and connection test (T9).
+//! Persistent torrent engine settings, credential wiring and connection test.
 //!
-//! Non-secret settings live as scalar rows in `app_settings` under the reserved
-//! `torrent.*` prefix; the generic `upsertSettings` command rejects that prefix
-//! so the renderer cannot bypass the master-switch consent invariant or the
-//! endpoint guard. Credentials are stored only through the `CredentialStore`
+//! The default engine is the in-process `builtin` engine; `utorrent` remains an
+//! optional external engine. Non-secret settings live as scalar rows in
+//! `app_settings` under the reserved `torrent.*` prefix; the generic
+//! `upsertSettings` command rejects that prefix so the renderer cannot bypass
+//! the master-switch consent invariant, the endpoint guard or the builtin
+//! path/rate bounds. Credentials are stored only through the `CredentialStore`
 //! port (DPAPI-backed `DpapiFileCredentialStore` in production), never in
 //! `app_settings`, never returned to the renderer in clear and never logged.
+//!
+//! Persisted keys:
+//! - `torrent.enabled`, `torrent.consentAcknowledged` (master switch + legal ack)
+//! - `torrent.engine`: `"builtin"` (default) or `"utorrent"`
+//! - `torrent.endpointHost`, `torrent.endpointPort`, `torrent.endpointBasePath`,
+//!   `torrent.allowLan` (uTorrent external endpoint; validated on save regardless
+//!   of the selected engine so stored fields can never hold unsafe values)
+//! - `torrent.builtin.downloadDir`: custom absolute folder, `""` = default
+//!   `<app_data>/torrents` resolved server-side
+//! - `torrent.builtin.listenPort`: `0` = ephemeral (default) or 1..=65535
+//! - `torrent.builtin.dht` (default true), `torrent.builtin.lsd` (default false),
+//!   `torrent.builtin.upnp` (default false)
+//! - `torrent.builtin.seedPolicy`: `"stop-after-import"` (default) or
+//!   `"keep-seeding"`
+//! - `torrent.builtin.downloadRateCapBps`, `torrent.builtin.uploadRateCapBps`:
+//!   bytes per second, `0` = unlimited (default)
 
-use std::path::{Path, PathBuf};
+use std::net::SocketAddr;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -17,8 +38,8 @@ use crate::layout;
 use crate::repository::LibraryRepository;
 use crate::state::AppState;
 use crate::torrent::{
-    CredentialStore, DpapiFileCredentialStore, TorrentClient, TorrentClientSettings, TorrentError,
-    UTorrentClient, UTORRENT_SERVICE,
+    CredentialStore, DpapiFileCredentialStore, EmbeddedTorrentClient, EmbeddedTorrentSettings,
+    TorrentClient, TorrentClientSettings, TorrentError, UTorrentClient, UTORRENT_SERVICE,
 };
 
 pub const TORRENT_ENABLED_SETTING_KEY: &str = "torrent.enabled";
@@ -27,10 +48,23 @@ pub const TORRENT_ENDPOINT_PORT_SETTING_KEY: &str = "torrent.endpointPort";
 pub const TORRENT_ENDPOINT_BASE_PATH_SETTING_KEY: &str = "torrent.endpointBasePath";
 pub const TORRENT_ALLOW_LAN_SETTING_KEY: &str = "torrent.allowLan";
 pub const TORRENT_CONSENT_ACKNOWLEDGED_SETTING_KEY: &str = "torrent.consentAcknowledged";
+pub const TORRENT_ENGINE_SETTING_KEY: &str = "torrent.engine";
+pub const TORRENT_BUILTIN_DOWNLOAD_DIR_SETTING_KEY: &str = "torrent.builtin.downloadDir";
+pub const TORRENT_BUILTIN_LISTEN_PORT_SETTING_KEY: &str = "torrent.builtin.listenPort";
+pub const TORRENT_BUILTIN_DHT_SETTING_KEY: &str = "torrent.builtin.dht";
+pub const TORRENT_BUILTIN_LSD_SETTING_KEY: &str = "torrent.builtin.lsd";
+pub const TORRENT_BUILTIN_UPNP_SETTING_KEY: &str = "torrent.builtin.upnp";
+pub const TORRENT_BUILTIN_SEED_POLICY_SETTING_KEY: &str = "torrent.builtin.seedPolicy";
+pub const TORRENT_BUILTIN_DOWNLOAD_RATE_CAP_SETTING_KEY: &str =
+    "torrent.builtin.downloadRateCapBps";
+pub const TORRENT_BUILTIN_UPLOAD_RATE_CAP_SETTING_KEY: &str = "torrent.builtin.uploadRateCapBps";
 
 pub const DEFAULT_TORRENT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_TORRENT_PORT: u16 = 8080;
 pub const DEFAULT_TORRENT_BASE_PATH: &str = "/gui/";
+pub const BUILTIN_TORRENTS_DIR_NAME: &str = "torrents";
+pub const MAX_BUILTIN_DOWNLOAD_DIR_CHARS: usize = 1024;
+pub const MAX_BUILTIN_RATE_CAP_BPS: u32 = 1_000_000_000;
 
 pub const UTORRENT_USERNAME_ACCOUNT: &str = "username";
 pub const UTORRENT_PASSWORD_ACCOUNT: &str = "password";
@@ -42,8 +76,41 @@ const MAX_USERNAME_BYTES: usize = 256;
 const MAX_PASSWORD_BYTES: usize = 4096;
 const MAX_DETAIL_CHARS: usize = 300;
 
-/// Non-secret persisted torrent settings. T11 reads this with
-/// [`load_torrent_settings`] and builds clients with [`build_utorrent_client`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TorrentEngine {
+    #[default]
+    Builtin,
+    UTorrent,
+}
+
+impl TorrentEngine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Builtin => "builtin",
+            Self::UTorrent => "utorrent",
+        }
+    }
+}
+
+/// `stop-after-import` (default: seed only until the file is imported) or
+/// `keep-seeding`. Downloaded data is never deleted automatically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TorrentSeedPolicy {
+    #[default]
+    StopAfterImport,
+    KeepSeeding,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Non-secret persisted torrent settings. T6 reads this with
+/// [`load_torrent_settings`], builds the embedded engine with
+/// [`embedded_settings_for`] and the uTorrent client with
+/// [`build_utorrent_client`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TorrentSettingsRecord {
     pub enabled: bool,
@@ -52,6 +119,18 @@ pub struct TorrentSettingsRecord {
     pub endpoint_base_path: String,
     pub allow_lan: bool,
     pub consent_acknowledged: bool,
+    pub engine: TorrentEngine,
+    /// Custom download folder; `None` means the default app-data `torrents/`.
+    pub builtin_download_dir: Option<String>,
+    /// `0` = ephemeral listener.
+    pub builtin_listen_port: u16,
+    pub builtin_dht: bool,
+    pub builtin_lsd: bool,
+    pub builtin_upnp: bool,
+    pub builtin_seed_policy: TorrentSeedPolicy,
+    /// Bytes per second; `0` = unlimited.
+    pub builtin_download_rate_cap_bps: u32,
+    pub builtin_upload_rate_cap_bps: u32,
 }
 
 impl Default for TorrentSettingsRecord {
@@ -63,6 +142,15 @@ impl Default for TorrentSettingsRecord {
             endpoint_base_path: DEFAULT_TORRENT_BASE_PATH.to_string(),
             allow_lan: false,
             consent_acknowledged: false,
+            engine: TorrentEngine::Builtin,
+            builtin_download_dir: None,
+            builtin_listen_port: 0,
+            builtin_dht: true,
+            builtin_lsd: false,
+            builtin_upnp: false,
+            builtin_seed_policy: TorrentSeedPolicy::StopAfterImport,
+            builtin_download_rate_cap_bps: 0,
+            builtin_upload_rate_cap_bps: 0,
         }
     }
 }
@@ -78,6 +166,18 @@ pub struct TorrentSettingsDto {
     pub consent_acknowledged: bool,
     pub has_stored_username: bool,
     pub has_stored_password: bool,
+    pub engine: TorrentEngine,
+    /// Custom builtin download folder; `""` means the default folder.
+    pub builtin_download_dir: String,
+    /// Server-resolved default folder (`<app_data>/torrents`).
+    pub builtin_default_download_dir: String,
+    pub builtin_listen_port: u16,
+    pub builtin_dht: bool,
+    pub builtin_lsd: bool,
+    pub builtin_upnp: bool,
+    pub builtin_seed_policy: TorrentSeedPolicy,
+    pub builtin_download_rate_cap_bps: u32,
+    pub builtin_upload_rate_cap_bps: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +189,24 @@ pub struct TorrentSettingsInput {
     pub endpoint_base_path: String,
     pub allow_lan: bool,
     pub consent_acknowledged: bool,
+    #[serde(default)]
+    pub engine: TorrentEngine,
+    #[serde(default)]
+    pub builtin_download_dir: String,
+    #[serde(default)]
+    pub builtin_listen_port: u16,
+    #[serde(default = "default_true")]
+    pub builtin_dht: bool,
+    #[serde(default)]
+    pub builtin_lsd: bool,
+    #[serde(default)]
+    pub builtin_upnp: bool,
+    #[serde(default)]
+    pub builtin_seed_policy: TorrentSeedPolicy,
+    #[serde(default)]
+    pub builtin_download_rate_cap_bps: u32,
+    #[serde(default)]
+    pub builtin_upload_rate_cap_bps: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,23 +286,80 @@ fn parse_port_setting(settings: &[crate::models::AppSettingDto], key: &str) -> O
         .filter(|port| *port > 0)
 }
 
+fn parse_u16_setting(settings: &[crate::models::AppSettingDto], key: &str) -> Option<u16> {
+    settings
+        .iter()
+        .find(|setting| setting.key == key)
+        .and_then(|setting| serde_json::from_str::<u16>(&setting.value_json).ok())
+}
+
+fn parse_u32_setting(settings: &[crate::models::AppSettingDto], key: &str) -> Option<u32> {
+    settings
+        .iter()
+        .find(|setting| setting.key == key)
+        .and_then(|setting| serde_json::from_str::<u32>(&setting.value_json).ok())
+}
+
+fn parse_serde_setting<T: DeserializeOwned>(
+    settings: &[crate::models::AppSettingDto],
+    key: &str,
+) -> Option<T> {
+    settings
+        .iter()
+        .find(|setting| setting.key == key)
+        .and_then(|setting| serde_json::from_str::<T>(&setting.value_json).ok())
+}
+
 pub fn load_torrent_settings(repo: &LibraryRepository) -> AppResult<TorrentSettingsRecord> {
     let settings = repo.get_settings()?;
     let defaults = TorrentSettingsRecord::default();
     Ok(TorrentSettingsRecord {
-        enabled: parse_bool_setting(&settings, TORRENT_ENABLED_SETTING_KEY).unwrap_or(false),
+        enabled: parse_bool_setting(&settings, TORRENT_ENABLED_SETTING_KEY)
+            .unwrap_or(defaults.enabled),
         endpoint_host: parse_string_setting(&settings, TORRENT_ENDPOINT_HOST_SETTING_KEY)
             .unwrap_or(defaults.endpoint_host),
         endpoint_port: parse_port_setting(&settings, TORRENT_ENDPOINT_PORT_SETTING_KEY)
             .unwrap_or(defaults.endpoint_port),
         endpoint_base_path: parse_string_setting(&settings, TORRENT_ENDPOINT_BASE_PATH_SETTING_KEY)
             .unwrap_or(defaults.endpoint_base_path),
-        allow_lan: parse_bool_setting(&settings, TORRENT_ALLOW_LAN_SETTING_KEY).unwrap_or(false),
+        allow_lan: parse_bool_setting(&settings, TORRENT_ALLOW_LAN_SETTING_KEY)
+            .unwrap_or(defaults.allow_lan),
         consent_acknowledged: parse_bool_setting(
             &settings,
             TORRENT_CONSENT_ACKNOWLEDGED_SETTING_KEY,
         )
-        .unwrap_or(false),
+        .unwrap_or(defaults.consent_acknowledged),
+        engine: parse_serde_setting(&settings, TORRENT_ENGINE_SETTING_KEY)
+            .unwrap_or(defaults.engine),
+        builtin_download_dir: parse_string_setting(
+            &settings,
+            TORRENT_BUILTIN_DOWNLOAD_DIR_SETTING_KEY,
+        ),
+        builtin_listen_port: parse_u16_setting(&settings, TORRENT_BUILTIN_LISTEN_PORT_SETTING_KEY)
+            .unwrap_or(defaults.builtin_listen_port),
+        builtin_dht: parse_bool_setting(&settings, TORRENT_BUILTIN_DHT_SETTING_KEY)
+            .unwrap_or(defaults.builtin_dht),
+        builtin_lsd: parse_bool_setting(&settings, TORRENT_BUILTIN_LSD_SETTING_KEY)
+            .unwrap_or(defaults.builtin_lsd),
+        builtin_upnp: parse_bool_setting(&settings, TORRENT_BUILTIN_UPNP_SETTING_KEY)
+            .unwrap_or(defaults.builtin_upnp),
+        builtin_seed_policy: parse_serde_setting(
+            &settings,
+            TORRENT_BUILTIN_SEED_POLICY_SETTING_KEY,
+        )
+        .unwrap_or(defaults.builtin_seed_policy),
+        builtin_download_rate_cap_bps: parse_u32_setting(
+            &settings,
+            TORRENT_BUILTIN_DOWNLOAD_RATE_CAP_SETTING_KEY,
+        )
+        .filter(|bps| *bps <= MAX_BUILTIN_RATE_CAP_BPS)
+        .unwrap_or(defaults.builtin_download_rate_cap_bps),
+        builtin_upload_rate_cap_bps: parse_u32_setting(
+            &settings,
+            TORRENT_BUILTIN_UPLOAD_RATE_CAP_SETTING_KEY,
+        )
+        .filter(|bps| *bps <= MAX_BUILTIN_RATE_CAP_BPS)
+        .unwrap_or(defaults.builtin_upload_rate_cap_bps),
     })
 }
 
@@ -270,9 +445,81 @@ pub fn validate_endpoint_fields(
     Ok(endpoint)
 }
 
+/// Validate the optional custom builtin download folder. Empty means the
+/// server-resolved default folder; a custom folder must be an absolute path
+/// with normal components only (no device paths, parent/current segments,
+/// control characters) and a bounded length.
+pub fn validate_builtin_download_dir(raw: &str) -> Result<Option<String>, TorrentError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_BUILTIN_DOWNLOAD_DIR_CHARS {
+        return Err(TorrentError::InvalidConfig("builtin download folder is too long".to_string()));
+    }
+    if trimmed.bytes().any(|byte| byte.is_ascii_control()) {
+        return Err(TorrentError::InvalidConfig(
+            "builtin download folder must not contain control characters".to_string(),
+        ));
+    }
+    if trimmed.starts_with(r"\\?\") || trimmed.starts_with(r"\\.\") {
+        return Err(TorrentError::InvalidConfig(
+            "builtin download folder must not be a device path".to_string(),
+        ));
+    }
+    if trimmed.split(['/', '\\']).any(|segment| segment == "..") {
+        return Err(TorrentError::InvalidConfig(
+            "builtin download folder must not contain parent segments".to_string(),
+        ));
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err(TorrentError::InvalidConfig(
+            "builtin download folder must be an absolute path".to_string(),
+        ));
+    }
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => {}
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir | Component::ParentDir => {
+                return Err(TorrentError::InvalidConfig(
+                    "builtin download folder must not contain relative segments".to_string(),
+                ));
+            }
+        }
+    }
+    if !has_normal {
+        return Err(TorrentError::InvalidConfig(
+            "builtin download folder must not be a root directory".to_string(),
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+pub fn validate_builtin_rate_cap(bps: u32) -> Result<u32, TorrentError> {
+    if bps > MAX_BUILTIN_RATE_CAP_BPS {
+        return Err(TorrentError::InvalidConfig(format!(
+            "builtin rate cap must be between 0 and {MAX_BUILTIN_RATE_CAP_BPS} bytes per second"
+        )));
+    }
+    Ok(bps)
+}
+
 pub fn save_torrent_settings(
     repo: &LibraryRepository,
     input: &TorrentSettingsInput,
+) -> Result<TorrentSettingsRecord, String> {
+    save_torrent_settings_with_default_dir(repo, input, None)
+}
+
+/// Save settings; `default_download_dir` lets the command collapse a custom
+/// path equal to the server-resolved default folder back to "use default".
+pub fn save_torrent_settings_with_default_dir(
+    repo: &LibraryRepository,
+    input: &TorrentSettingsInput,
+    default_download_dir: Option<&Path>,
 ) -> Result<TorrentSettingsRecord, String> {
     if input.enabled && !input.consent_acknowledged {
         return Err(
@@ -287,9 +534,21 @@ pub fn save_torrent_settings(
         input.allow_lan,
     )
     .map_err(|error| error.to_string())?;
+    validate_builtin_rate_cap(input.builtin_download_rate_cap_bps)
+        .map_err(|error| error.to_string())?;
+    validate_builtin_rate_cap(input.builtin_upload_rate_cap_bps)
+        .map_err(|error| error.to_string())?;
     let host = validate_host(&input.endpoint_host).map_err(|error| error.to_string())?;
     let base_path =
         normalize_base_path(&input.endpoint_base_path).map_err(|error| error.to_string())?;
+    let mut download_dir = validate_builtin_download_dir(&input.builtin_download_dir)
+        .map_err(|error| error.to_string())?;
+    if let (Some(custom), Some(default)) = (download_dir.as_deref(), default_download_dir) {
+        if Path::new(custom) == default {
+            download_dir = None;
+        }
+    }
+    let download_dir_value = download_dir.clone().unwrap_or_default();
     let values = [
         (TORRENT_ENABLED_SETTING_KEY, serde_json::to_string(&input.enabled).unwrap()),
         (TORRENT_ENDPOINT_HOST_SETTING_KEY, serde_json::to_string(&host).unwrap()),
@@ -299,6 +558,30 @@ pub fn save_torrent_settings(
         (
             TORRENT_CONSENT_ACKNOWLEDGED_SETTING_KEY,
             serde_json::to_string(&input.consent_acknowledged).unwrap(),
+        ),
+        (TORRENT_ENGINE_SETTING_KEY, serde_json::to_string(&input.engine).unwrap()),
+        (
+            TORRENT_BUILTIN_DOWNLOAD_DIR_SETTING_KEY,
+            serde_json::to_string(&download_dir_value).unwrap(),
+        ),
+        (
+            TORRENT_BUILTIN_LISTEN_PORT_SETTING_KEY,
+            serde_json::to_string(&input.builtin_listen_port).unwrap(),
+        ),
+        (TORRENT_BUILTIN_DHT_SETTING_KEY, serde_json::to_string(&input.builtin_dht).unwrap()),
+        (TORRENT_BUILTIN_LSD_SETTING_KEY, serde_json::to_string(&input.builtin_lsd).unwrap()),
+        (TORRENT_BUILTIN_UPNP_SETTING_KEY, serde_json::to_string(&input.builtin_upnp).unwrap()),
+        (
+            TORRENT_BUILTIN_SEED_POLICY_SETTING_KEY,
+            serde_json::to_string(&input.builtin_seed_policy).unwrap(),
+        ),
+        (
+            TORRENT_BUILTIN_DOWNLOAD_RATE_CAP_SETTING_KEY,
+            serde_json::to_string(&input.builtin_download_rate_cap_bps).unwrap(),
+        ),
+        (
+            TORRENT_BUILTIN_UPLOAD_RATE_CAP_SETTING_KEY,
+            serde_json::to_string(&input.builtin_upload_rate_cap_bps).unwrap(),
         ),
     ];
     let conn = repo.connection();
@@ -321,7 +604,51 @@ pub fn save_torrent_settings(
         endpoint_base_path: base_path,
         allow_lan: input.allow_lan,
         consent_acknowledged: input.consent_acknowledged,
+        engine: input.engine,
+        builtin_download_dir: download_dir,
+        builtin_listen_port: input.builtin_listen_port,
+        builtin_dht: input.builtin_dht,
+        builtin_lsd: input.builtin_lsd,
+        builtin_upnp: input.builtin_upnp,
+        builtin_seed_policy: input.builtin_seed_policy,
+        builtin_download_rate_cap_bps: input.builtin_download_rate_cap_bps,
+        builtin_upload_rate_cap_bps: input.builtin_upload_rate_cap_bps,
     })
+}
+
+pub fn default_builtin_download_dir(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(BUILTIN_TORRENTS_DIR_NAME)
+}
+
+pub fn effective_builtin_download_dir(
+    settings: &TorrentSettingsRecord,
+    app_data_dir: &Path,
+) -> PathBuf {
+    match settings.builtin_download_dir.as_deref() {
+        Some(custom) => PathBuf::from(custom),
+        None => default_builtin_download_dir(app_data_dir),
+    }
+}
+
+/// Build embedded engine settings from the persisted record. T6 uses this to
+/// instantiate the engine; the connection test uses it for a start+stop probe.
+pub fn embedded_settings_for(
+    settings: &TorrentSettingsRecord,
+    app_data_dir: &Path,
+) -> EmbeddedTorrentSettings {
+    let download_root = effective_builtin_download_dir(settings, app_data_dir);
+    let listen_addr = SocketAddr::from(([0, 0, 0, 0], settings.builtin_listen_port));
+    let upload_cap =
+        (settings.builtin_upload_rate_cap_bps > 0).then_some(settings.builtin_upload_rate_cap_bps);
+    let download_cap = (settings.builtin_download_rate_cap_bps > 0)
+        .then_some(settings.builtin_download_rate_cap_bps);
+    EmbeddedTorrentSettings::new(download_root)
+        .with_listen_addr(listen_addr)
+        .with_dht(settings.builtin_dht)
+        .with_trackers(true)
+        .with_local_service_discovery(settings.builtin_lsd)
+        .with_upnp(settings.builtin_upnp)
+        .with_rate_caps(upload_cap, download_cap)
 }
 
 fn credential_status(store: &dyn CredentialStore) -> TorrentCredentialsStatusDto {
@@ -405,14 +732,16 @@ pub fn clear_torrent_credentials_with(
 pub fn get_torrent_settings_with(
     repo: &LibraryRepository,
     store: &dyn CredentialStore,
+    app_data_dir: &Path,
 ) -> Result<TorrentSettingsDto, String> {
     let record = load_torrent_settings(repo).map_err(|error| error.to_string())?;
-    Ok(torrent_settings_dto(&record, store))
+    Ok(torrent_settings_dto(&record, store, app_data_dir))
 }
 
 fn torrent_settings_dto(
     record: &TorrentSettingsRecord,
     store: &dyn CredentialStore,
+    app_data_dir: &Path,
 ) -> TorrentSettingsDto {
     let status = credential_status(store);
     TorrentSettingsDto {
@@ -424,6 +753,18 @@ fn torrent_settings_dto(
         consent_acknowledged: record.consent_acknowledged,
         has_stored_username: status.has_stored_username,
         has_stored_password: status.has_stored_password,
+        engine: record.engine,
+        builtin_download_dir: record.builtin_download_dir.clone().unwrap_or_default(),
+        builtin_default_download_dir: default_builtin_download_dir(app_data_dir)
+            .to_string_lossy()
+            .into_owned(),
+        builtin_listen_port: record.builtin_listen_port,
+        builtin_dht: record.builtin_dht,
+        builtin_lsd: record.builtin_lsd,
+        builtin_upnp: record.builtin_upnp,
+        builtin_seed_policy: record.builtin_seed_policy,
+        builtin_download_rate_cap_bps: record.builtin_download_rate_cap_bps,
+        builtin_upload_rate_cap_bps: record.builtin_upload_rate_cap_bps,
     }
 }
 
@@ -456,6 +797,13 @@ fn prepare_utorrent_client(
 ) -> Result<UTorrentClient, ClientSetupError> {
     let settings = load_torrent_settings(repo)
         .map_err(|error| ClientSetupError::Settings(error.to_string()))?;
+    prepare_utorrent_client_from_settings(&settings, store)
+}
+
+fn prepare_utorrent_client_from_settings(
+    settings: &TorrentSettingsRecord,
+    store: &dyn CredentialStore,
+) -> Result<UTorrentClient, ClientSetupError> {
     let endpoint = validate_endpoint_fields(
         &settings.endpoint_host,
         settings.endpoint_port,
@@ -480,7 +828,18 @@ pub fn build_utorrent_client(
     repo: &LibraryRepository,
     store: &dyn CredentialStore,
 ) -> Result<UTorrentClient, TorrentError> {
-    prepare_utorrent_client(repo, store).map_err(|error| match error {
+    prepare_utorrent_client(repo, store).map_err(map_client_setup_error)
+}
+/// Build a uTorrent client from an already-loaded settings record. Used by the
+/// T6 engine factory so commands load settings once under the repository lock.
+pub fn build_utorrent_client_from_settings(
+    settings: &TorrentSettingsRecord,
+    store: &dyn CredentialStore,
+) -> Result<UTorrentClient, TorrentError> {
+    prepare_utorrent_client_from_settings(settings, store).map_err(map_client_setup_error)
+}
+fn map_client_setup_error(error: ClientSetupError) -> TorrentError {
+    match error {
         ClientSetupError::Endpoint(err) => err,
         ClientSetupError::MissingCredentials => {
             TorrentError::InvalidConfig("torrent client credentials are not configured".to_string())
@@ -489,7 +848,7 @@ pub fn build_utorrent_client(
             TorrentError::InvalidConfig(format!("credential store is unavailable: {message}"))
         }
         ClientSetupError::Settings(message) => TorrentError::InvalidConfig(message),
-    })
+    }
 }
 
 pub fn torrent_error_status(error: &TorrentError) -> TorrentConnectionStatus {
@@ -549,13 +908,77 @@ pub async fn run_torrent_connection_test(client: &UTorrentClient) -> TorrentConn
     }
 }
 
+static WRITE_PROBE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn prepare_builtin_download_root(download_root: &Path) -> Result<(), TorrentError> {
+    std::fs::create_dir_all(download_root).map_err(|err| {
+        TorrentError::InvalidConfig(format!("could not create torrent download folder: {err}"))
+    })?;
+    let probe = download_root.join(format!(
+        ".nexo-write-test-{}-{}",
+        std::process::id(),
+        WRITE_PROBE_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&probe, b"").map_err(|err| {
+        TorrentError::InvalidConfig(format!("torrent download folder is not writable: {err}"))
+    })?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
+}
+
+/// Builtin engine connection test: verify the download folder is creatable and
+/// writable, then start the embedded engine with the current settings, run its
+/// operational check and stop it again. Never downloads or deletes anything.
+pub async fn test_builtin_connection_with_settings(
+    settings: &TorrentSettingsRecord,
+    app_data_dir: &Path,
+) -> TorrentConnectionResultDto {
+    let download_root = effective_builtin_download_dir(settings, app_data_dir);
+    if let Err(error) = prepare_builtin_download_root(&download_root) {
+        return result_from_torrent_error(error);
+    }
+    let engine_settings = embedded_settings_for(settings, app_data_dir);
+    match EmbeddedTorrentClient::start(engine_settings).await {
+        Ok(client) => {
+            let result = match <EmbeddedTorrentClient as TorrentClient>::test_connection(&client)
+                .await
+            {
+                Ok(()) => {
+                    TorrentConnectionResultDto { status: TorrentConnectionStatus::Ok, detail: None }
+                }
+                Err(error) => result_from_torrent_error(error),
+            };
+            client.shutdown().await;
+            result
+        }
+        Err(error) => result_from_torrent_error(error),
+    }
+}
+
+pub async fn test_torrent_connection_for_settings(
+    settings: &TorrentSettingsRecord,
+    store: &dyn CredentialStore,
+    app_data_dir: &Path,
+) -> TorrentConnectionResultDto {
+    match settings.engine {
+        TorrentEngine::Builtin => {
+            test_builtin_connection_with_settings(settings, app_data_dir).await
+        }
+        TorrentEngine::UTorrent => match prepare_utorrent_client_from_settings(settings, store) {
+            Ok(client) => run_torrent_connection_test(&client).await,
+            Err(error) => result_from_setup_error(error),
+        },
+    }
+}
+
 pub async fn test_torrent_connection_with(
     repo: &LibraryRepository,
     store: &dyn CredentialStore,
+    app_data_dir: &Path,
 ) -> TorrentConnectionResultDto {
-    match prepare_utorrent_client(repo, store) {
-        Ok(client) => run_torrent_connection_test(&client).await,
-        Err(error) => result_from_setup_error(error),
+    match load_torrent_settings(repo) {
+        Ok(settings) => test_torrent_connection_for_settings(&settings, store, app_data_dir).await,
+        Err(error) => result_from_torrent_error(TorrentError::InvalidConfig(error.to_string())),
     }
 }
 
@@ -565,24 +988,38 @@ pub fn getTorrentSettings(state: State<'_, AppState>) -> Result<TorrentSettingsD
     let repository = state.repository.lock().map_err(|error| error.to_string())?;
     let store = credential_store_for(&state.app_data_dir);
     if !repository.has_desktop_parity_schema().unwrap_or(false) {
-        return Ok(torrent_settings_dto(&TorrentSettingsRecord::default(), &store));
+        return Ok(torrent_settings_dto(
+            &TorrentSettingsRecord::default(),
+            &store,
+            &state.app_data_dir,
+        ));
     }
-    get_torrent_settings_with(&repository, &store)
+    get_torrent_settings_with(&repository, &store, &state.app_data_dir)
 }
 
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
-pub fn saveTorrentSettings(
+pub async fn saveTorrentSettings(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     input: TorrentSettingsInput,
 ) -> Result<TorrentSettingsDto, String> {
-    let repository = state.repository.lock().map_err(|error| error.to_string())?;
-    if !repository.has_desktop_parity_schema().unwrap_or(false) {
-        return Err("settings store is not ready".to_string());
+    let (previous, saved, store) = {
+        let repository = state.repository.lock().map_err(|error| error.to_string())?;
+        if !repository.has_desktop_parity_schema().unwrap_or(false) {
+            return Err("settings store is not ready".to_string());
+        }
+        let previous = load_torrent_settings(&repository).map_err(|error| error.to_string())?;
+        let default_dir = default_builtin_download_dir(&state.app_data_dir);
+        let saved =
+            save_torrent_settings_with_default_dir(&repository, &input, Some(&default_dir))?;
+        let store = credential_store_for(&state.app_data_dir);
+        (previous, saved, store)
+    };
+    if previous.engine != saved.engine {
+        crate::commands::torrent_engine::handle_engine_switch(&app, &previous, &saved).await;
     }
-    let saved = save_torrent_settings(&repository, &input)?;
-    let store = credential_store_for(&state.app_data_dir);
-    Ok(torrent_settings_dto(&saved, &store))
+    Ok(torrent_settings_dto(&saved, &store, &state.app_data_dir))
 }
 
 #[allow(non_snake_case)]
@@ -609,7 +1046,11 @@ pub fn clearTorrentCredentials(
 pub async fn testTorrentConnection(
     state: State<'_, AppState>,
 ) -> Result<TorrentConnectionResultDto, String> {
-    let prepared = {
+    enum ConnectionPlan {
+        Builtin { settings: TorrentSettingsRecord, app_data_dir: PathBuf },
+        UTorrent(Result<UTorrentClient, ClientSetupError>),
+    }
+    let plan = {
         let repository = state.repository.lock().map_err(|error| error.to_string())?;
         if !repository.has_desktop_parity_schema().unwrap_or(false) {
             return Ok(TorrentConnectionResultDto {
@@ -618,11 +1059,30 @@ pub async fn testTorrentConnection(
             });
         }
         let store = credential_store_for(&state.app_data_dir);
-        prepare_utorrent_client(&repository, &store)
+        let settings = match load_torrent_settings(&repository) {
+            Ok(settings) => settings,
+            Err(error) => {
+                return Ok(TorrentConnectionResultDto {
+                    status: TorrentConnectionStatus::InvalidConfig,
+                    detail: Some(sanitize_detail(error.to_string())),
+                });
+            }
+        };
+        match settings.engine {
+            TorrentEngine::Builtin => {
+                ConnectionPlan::Builtin { settings, app_data_dir: state.app_data_dir.clone() }
+            }
+            TorrentEngine::UTorrent => {
+                ConnectionPlan::UTorrent(prepare_utorrent_client_from_settings(&settings, &store))
+            }
+        }
     };
-    match prepared {
-        Ok(client) => Ok(run_torrent_connection_test(&client).await),
-        Err(error) => Ok(result_from_setup_error(error)),
+    match plan {
+        ConnectionPlan::Builtin { settings, app_data_dir } => {
+            Ok(test_builtin_connection_with_settings(&settings, &app_data_dir).await)
+        }
+        ConnectionPlan::UTorrent(Ok(client)) => Ok(run_torrent_connection_test(&client).await),
+        ConnectionPlan::UTorrent(Err(error)) => Ok(result_from_setup_error(error)),
     }
 }
 
@@ -713,7 +1173,29 @@ mod torrent_settings_tests {
             endpoint_base_path: "/gui/".to_string(),
             allow_lan: false,
             consent_acknowledged: true,
+            engine: TorrentEngine::UTorrent,
+            builtin_download_dir: String::new(),
+            builtin_listen_port: 0,
+            builtin_dht: true,
+            builtin_lsd: false,
+            builtin_upnp: false,
+            builtin_seed_policy: TorrentSeedPolicy::StopAfterImport,
+            builtin_download_rate_cap_bps: 0,
+            builtin_upload_rate_cap_bps: 0,
         }
+    }
+
+    fn builtin_input(download_dir: &str) -> TorrentSettingsInput {
+        TorrentSettingsInput {
+            engine: TorrentEngine::Builtin,
+            builtin_download_dir: download_dir.to_string(),
+            builtin_dht: false,
+            ..input("127.0.0.1", DEFAULT_TORRENT_PORT)
+        }
+    }
+
+    fn test_app_data() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
     }
 
     fn stored_credentials(store: &MemoryCredentialStore) {
@@ -742,11 +1224,31 @@ mod torrent_settings_tests {
             DEFAULT_UTORRENT_ENDPOINT
         );
 
+        assert_eq!(settings.engine, TorrentEngine::Builtin);
+        assert_eq!(settings.builtin_download_dir, None);
+        assert_eq!(settings.builtin_listen_port, 0);
+        assert!(settings.builtin_dht);
+        assert!(!settings.builtin_lsd);
+        assert!(!settings.builtin_upnp);
+        assert_eq!(settings.builtin_seed_policy, TorrentSeedPolicy::StopAfterImport);
+        assert_eq!(settings.builtin_download_rate_cap_bps, 0);
+        assert_eq!(settings.builtin_upload_rate_cap_bps, 0);
+
         let store = MemoryCredentialStore::default();
-        let dto = get_torrent_settings_with(&repo, &store).unwrap();
+        let app_data = test_app_data();
+        let dto = get_torrent_settings_with(&repo, &store, app_data.path()).unwrap();
         assert!(!dto.enabled);
         assert!(!dto.has_stored_username);
         assert!(!dto.has_stored_password);
+        assert_eq!(dto.engine, TorrentEngine::Builtin);
+        assert_eq!(dto.builtin_download_dir, "");
+        assert_eq!(
+            PathBuf::from(&dto.builtin_default_download_dir),
+            default_builtin_download_dir(app_data.path())
+        );
+        assert_eq!(dto.builtin_listen_port, 0);
+        assert!(dto.builtin_dht);
+        assert_eq!(dto.builtin_seed_policy, TorrentSeedPolicy::StopAfterImport);
     }
 
     #[test]
@@ -769,6 +1271,15 @@ mod torrent_settings_tests {
         assert!(keys.contains(&TORRENT_ENDPOINT_BASE_PATH_SETTING_KEY));
         assert!(keys.contains(&TORRENT_ALLOW_LAN_SETTING_KEY));
         assert!(keys.contains(&TORRENT_CONSENT_ACKNOWLEDGED_SETTING_KEY));
+        assert!(keys.contains(&TORRENT_ENGINE_SETTING_KEY));
+        assert!(keys.contains(&TORRENT_BUILTIN_DOWNLOAD_DIR_SETTING_KEY));
+        assert!(keys.contains(&TORRENT_BUILTIN_LISTEN_PORT_SETTING_KEY));
+        assert!(keys.contains(&TORRENT_BUILTIN_DHT_SETTING_KEY));
+        assert!(keys.contains(&TORRENT_BUILTIN_LSD_SETTING_KEY));
+        assert!(keys.contains(&TORRENT_BUILTIN_UPNP_SETTING_KEY));
+        assert!(keys.contains(&TORRENT_BUILTIN_SEED_POLICY_SETTING_KEY));
+        assert!(keys.contains(&TORRENT_BUILTIN_DOWNLOAD_RATE_CAP_SETTING_KEY));
+        assert!(keys.contains(&TORRENT_BUILTIN_UPLOAD_RATE_CAP_SETTING_KEY));
         for row in &rows {
             let parsed: serde_json::Value = serde_json::from_str(&row.value_json).unwrap();
             assert!(parsed.is_boolean() || parsed.is_string() || parsed.is_number());
@@ -873,7 +1384,8 @@ mod torrent_settings_tests {
         assert!(!settings_rows.contains(username));
         assert!(!settings_rows.contains(password));
         assert!(!settings_rows.contains("password"));
-        let dto = get_torrent_settings_with(&repo, &store).unwrap();
+        let app_data = test_app_data();
+        let dto = get_torrent_settings_with(&repo, &store, app_data.path()).unwrap();
         let dto_json = serde_json::to_string(&dto).unwrap();
         assert!(!dto_json.contains(username));
         assert!(!dto_json.contains(password));
@@ -1145,7 +1657,8 @@ mod torrent_settings_tests {
         let store = MemoryCredentialStore::default();
         stored_credentials(&store);
 
-        let result = run(test_torrent_connection_with(&repo, &store));
+        let app_data = test_app_data();
+        let result = run(test_torrent_connection_with(&repo, &store, app_data.path()));
         assert_eq!(result.status, TorrentConnectionStatus::Ok, "detail: {:?}", result.detail);
         assert!(result.detail.is_none());
         let targets = server.targets();
@@ -1163,7 +1676,8 @@ mod torrent_settings_tests {
         let store = MemoryCredentialStore::default();
         stored_credentials(&store);
 
-        let result = run(test_torrent_connection_with(&repo, &store));
+        let app_data = test_app_data();
+        let result = run(test_torrent_connection_with(&repo, &store, app_data.path()));
         assert_eq!(result.status, TorrentConnectionStatus::AuthFailed);
         assert_eq!(server.targets().len(), 1);
     }
@@ -1178,7 +1692,8 @@ mod torrent_settings_tests {
         let store = MemoryCredentialStore::default();
         stored_credentials(&store);
 
-        let result = run(test_torrent_connection_with(&repo, &store));
+        let app_data = test_app_data();
+        let result = run(test_torrent_connection_with(&repo, &store, app_data.path()));
         assert_eq!(result.status, TorrentConnectionStatus::ConnectionRefused);
     }
 
@@ -1197,10 +1712,22 @@ mod torrent_settings_tests {
                 ],
             )
             .unwrap();
+        repo.connection()
+            .execute(
+                "INSERT INTO app_settings (key, value_json, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                rusqlite::params![
+                    TORRENT_ENGINE_SETTING_KEY,
+                    "\"utorrent\"",
+                    chrono::Utc::now().to_rfc3339()
+                ],
+            )
+            .unwrap();
         let store = MemoryCredentialStore::default();
         stored_credentials(&store);
 
-        let result = run(test_torrent_connection_with(&repo, &store));
+        let app_data = test_app_data();
+        let result = run(test_torrent_connection_with(&repo, &store, app_data.path()));
         assert_eq!(result.status, TorrentConnectionStatus::EndpointRejected);
         assert!(result.detail.is_some());
     }
@@ -1210,7 +1737,8 @@ mod torrent_settings_tests {
         let repo = new_repository();
         save_torrent_settings(&repo, &input("127.0.0.1", 8080)).unwrap();
         let store = MemoryCredentialStore::default();
-        let result = run(test_torrent_connection_with(&repo, &store));
+        let app_data = test_app_data();
+        let result = run(test_torrent_connection_with(&repo, &store, app_data.path()));
         assert_eq!(result.status, TorrentConnectionStatus::MissingCredentials);
     }
 
@@ -1227,7 +1755,8 @@ mod torrent_settings_tests {
         save_torrent_settings(&repo, &input("127.0.0.1", server.port())).unwrap();
         let store = MemoryCredentialStore::default();
         stored_credentials(&store);
-        let result = run(test_torrent_connection_with(&repo, &store));
+        let app_data = test_app_data();
+        let result = run(test_torrent_connection_with(&repo, &store, app_data.path()));
         assert_eq!(result.status, TorrentConnectionStatus::BadToken);
     }
 
@@ -1263,5 +1792,224 @@ mod torrent_settings_tests {
         let cleared = clear_torrent_credentials_with(&store).unwrap();
         assert!(!cleared.has_stored_username);
         assert!(!cleared.has_stored_password);
+    }
+
+    #[test]
+    fn builtin_settings_round_trip_persists_scalar_rows() {
+        let repo = new_repository();
+        let app_data = test_app_data();
+        let custom_root = tempfile::tempdir().unwrap();
+        let custom_dir = custom_root.path().join("library-downloads");
+        let mut draft = builtin_input(&custom_dir.to_string_lossy());
+        draft.builtin_listen_port = 51413;
+        draft.builtin_dht = false;
+        draft.builtin_lsd = true;
+        draft.builtin_upnp = true;
+        draft.builtin_seed_policy = TorrentSeedPolicy::KeepSeeding;
+        draft.builtin_download_rate_cap_bps = 250_000;
+        draft.builtin_upload_rate_cap_bps = 50_000;
+
+        let saved = save_torrent_settings(&repo, &draft).unwrap();
+        assert_eq!(saved.engine, TorrentEngine::Builtin);
+        assert_eq!(
+            saved.builtin_download_dir.as_deref(),
+            Some(draft.builtin_download_dir.as_str())
+        );
+        assert_eq!(saved.builtin_listen_port, 51413);
+        assert!(!saved.builtin_dht);
+        assert!(saved.builtin_lsd);
+        assert!(saved.builtin_upnp);
+        assert_eq!(saved.builtin_seed_policy, TorrentSeedPolicy::KeepSeeding);
+        assert_eq!(saved.builtin_download_rate_cap_bps, 250_000);
+        assert_eq!(saved.builtin_upload_rate_cap_bps, 50_000);
+
+        let reloaded = load_torrent_settings(&repo).unwrap();
+        assert_eq!(reloaded, saved);
+        let store = MemoryCredentialStore::default();
+        let dto = get_torrent_settings_with(&repo, &store, app_data.path()).unwrap();
+        assert_eq!(dto.engine, TorrentEngine::Builtin);
+        assert_eq!(dto.builtin_download_dir, draft.builtin_download_dir);
+        assert_eq!(
+            dto.builtin_default_download_dir,
+            default_builtin_download_dir(app_data.path()).to_string_lossy().into_owned()
+        );
+        assert_eq!(dto.builtin_seed_policy, TorrentSeedPolicy::KeepSeeding);
+        assert_eq!(dto.builtin_download_rate_cap_bps, 250_000);
+        assert_eq!(dto.builtin_upload_rate_cap_bps, 50_000);
+
+        let mut default_draft = draft.clone();
+        default_draft.builtin_download_dir = "   ".to_string();
+        let saved_default = save_torrent_settings(&repo, &default_draft).unwrap();
+        assert_eq!(saved_default.builtin_download_dir, None);
+        let reloaded = load_torrent_settings(&repo).unwrap();
+        assert_eq!(
+            effective_builtin_download_dir(&reloaded, app_data.path()),
+            default_builtin_download_dir(app_data.path())
+        );
+    }
+
+    #[test]
+    fn builtin_settings_default_dir_collapses_and_legacy_payloads_stay_valid() {
+        let repo = new_repository();
+        let app_data = test_app_data();
+        let default_dir = default_builtin_download_dir(app_data.path());
+        let draft = builtin_input("");
+        let saved =
+            save_torrent_settings_with_default_dir(&repo, &draft, Some(&default_dir)).unwrap();
+        assert_eq!(saved.builtin_download_dir, None);
+
+        let mut explicit = draft.clone();
+        explicit.builtin_download_dir = default_dir.to_string_lossy().into_owned();
+        let saved =
+            save_torrent_settings_with_default_dir(&repo, &explicit, Some(&default_dir)).unwrap();
+        assert_eq!(saved.builtin_download_dir, None);
+
+        let legacy: TorrentSettingsInput = serde_json::from_value(serde_json::json!({
+            "enabled": false,
+            "endpointHost": "127.0.0.1",
+            "endpointPort": 8080,
+            "endpointBasePath": "/gui/",
+            "allowLan": false,
+            "consentAcknowledged": false
+        }))
+        .unwrap();
+        assert_eq!(legacy.engine, TorrentEngine::Builtin);
+        assert_eq!(legacy.builtin_download_dir, "");
+        assert_eq!(legacy.builtin_listen_port, 0);
+        assert!(legacy.builtin_dht);
+        assert!(!legacy.builtin_lsd);
+        assert!(!legacy.builtin_upnp);
+        assert_eq!(legacy.builtin_seed_policy, TorrentSeedPolicy::StopAfterImport);
+        assert_eq!(legacy.builtin_download_rate_cap_bps, 0);
+        assert_eq!(legacy.builtin_upload_rate_cap_bps, 0);
+
+        assert_eq!(serde_json::to_string(&TorrentEngine::Builtin).unwrap(), "\"builtin\"");
+        assert_eq!(serde_json::to_string(&TorrentEngine::UTorrent).unwrap(), "\"utorrent\"");
+        assert_eq!(
+            serde_json::to_string(&TorrentSeedPolicy::StopAfterImport).unwrap(),
+            "\"stop-after-import\""
+        );
+        assert_eq!(
+            serde_json::to_string(&TorrentSeedPolicy::KeepSeeding).unwrap(),
+            "\"keep-seeding\""
+        );
+    }
+
+    #[test]
+    fn builtin_settings_validation_rejects_unsafe_and_unbounded_values() {
+        let repo = new_repository();
+        let base = tempfile::tempdir().unwrap();
+        let valid_dir = base.path().join("downloads").to_string_lossy().into_owned();
+        assert_eq!(
+            validate_builtin_download_dir(&valid_dir).unwrap().as_deref(),
+            Some(valid_dir.as_str())
+        );
+        assert_eq!(validate_builtin_download_dir("").unwrap(), None);
+        assert_eq!(validate_builtin_download_dir("   ").unwrap(), None);
+
+        let root = base.path().ancestors().last().unwrap().to_string_lossy().into_owned();
+        let bad_dirs = vec![
+            "relative/downloads".to_string(),
+            "../escape".to_string(),
+            format!("{valid_dir}/../escape"),
+            format!("{valid_dir}\u{0007}"),
+            r"\\?\C:\device\path".to_string(),
+            root,
+            "x".repeat(MAX_BUILTIN_DOWNLOAD_DIR_CHARS + 1),
+        ];
+        for bad in bad_dirs {
+            assert!(
+                matches!(validate_builtin_download_dir(&bad), Err(TorrentError::InvalidConfig(_))),
+                "expected InvalidConfig for {bad:?}"
+            );
+        }
+
+        assert!(validate_builtin_rate_cap(0).is_ok());
+        assert!(validate_builtin_rate_cap(MAX_BUILTIN_RATE_CAP_BPS).is_ok());
+        assert!(validate_builtin_rate_cap(MAX_BUILTIN_RATE_CAP_BPS + 1).is_err());
+
+        for (draft, label) in [
+            (builtin_input("relative/downloads"), "relative dir"),
+            (builtin_input("../escape"), "parent dir"),
+            (builtin_input(&format!("{valid_dir}/../escape")), "nested parent"),
+            (builtin_input(&format!("{valid_dir}\u{0001}")), "control char"),
+            (builtin_input(r"\\?\C:\device\path"), "device path"),
+        ] {
+            assert!(save_torrent_settings(&repo, &draft).is_err(), "{label}");
+        }
+        let mut too_fast = builtin_input(&valid_dir);
+        too_fast.builtin_download_rate_cap_bps = MAX_BUILTIN_RATE_CAP_BPS + 1;
+        assert!(save_torrent_settings(&repo, &too_fast).is_err());
+        too_fast.builtin_download_rate_cap_bps = 0;
+        too_fast.builtin_upload_rate_cap_bps = MAX_BUILTIN_RATE_CAP_BPS + 1;
+        assert!(save_torrent_settings(&repo, &too_fast).is_err());
+        // Validation failures never persist partial state.
+        assert_eq!(load_torrent_settings(&repo).unwrap(), TorrentSettingsRecord::default());
+
+        // The uTorrent endpoint guard still applies to stored fields regardless of engine.
+        let mut bad_endpoint = builtin_input(&valid_dir);
+        bad_endpoint.endpoint_host = "8.8.8.8".to_string();
+        assert!(save_torrent_settings(&repo, &bad_endpoint).is_err());
+
+        // Persisted garbage engine values fall back to the default engine.
+        repo.connection()
+            .execute(
+                "INSERT INTO app_settings (key, value_json, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                rusqlite::params![
+                    TORRENT_ENGINE_SETTING_KEY,
+                    "\"bogus\"",
+                    chrono::Utc::now().to_rfc3339()
+                ],
+            )
+            .unwrap();
+        assert_eq!(load_torrent_settings(&repo).unwrap().engine, TorrentEngine::Builtin);
+    }
+
+    #[test]
+    fn test_connection_builtin_starts_engine_and_creates_default_download_dir() {
+        let repo = new_repository();
+        let app_data = test_app_data();
+        let draft = builtin_input("");
+        save_torrent_settings(&repo, &draft).unwrap();
+        let store = MemoryCredentialStore::default();
+
+        let result = run(test_torrent_connection_with(&repo, &store, app_data.path()));
+        assert_eq!(result.status, TorrentConnectionStatus::Ok, "detail: {:?}", result.detail);
+        assert!(result.detail.is_none());
+        assert!(default_builtin_download_dir(app_data.path()).is_dir());
+        // Builtin never asks for uTorrent credentials.
+        assert_eq!(store.get(UTORRENT_USERNAME_ACCOUNT), None);
+    }
+
+    #[test]
+    fn test_connection_builtin_uses_custom_download_dir() {
+        let repo = new_repository();
+        let app_data = test_app_data();
+        let custom_root = tempfile::tempdir().unwrap();
+        let custom_dir = custom_root.path().join("custom-torrents");
+        let draft = builtin_input(&custom_dir.to_string_lossy());
+        save_torrent_settings(&repo, &draft).unwrap();
+        let store = MemoryCredentialStore::default();
+
+        let result = run(test_torrent_connection_with(&repo, &store, app_data.path()));
+        assert_eq!(result.status, TorrentConnectionStatus::Ok, "detail: {:?}", result.detail);
+        assert!(custom_dir.is_dir());
+        assert!(!default_builtin_download_dir(app_data.path()).exists());
+    }
+
+    #[test]
+    fn test_connection_builtin_reports_invalid_config_when_download_folder_is_a_file() {
+        let repo = new_repository();
+        let app_data = test_app_data();
+        let blocker = tempfile::NamedTempFile::new().unwrap();
+        let draft = builtin_input(&blocker.path().to_string_lossy());
+        save_torrent_settings(&repo, &draft).unwrap();
+        let store = MemoryCredentialStore::default();
+
+        let result = run(test_torrent_connection_with(&repo, &store, app_data.path()));
+        assert_eq!(result.status, TorrentConnectionStatus::InvalidConfig);
+        let detail = result.detail.unwrap_or_default();
+        assert!(detail.contains("download folder"), "detail was {detail}");
     }
 }

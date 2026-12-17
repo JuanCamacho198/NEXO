@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use crate::commands::torrent_engine::EmbeddedEngineManager;
 use crate::logger::Logger;
 use crate::queue::repository::QueueRepository;
 use crate::queue::types::WorkerConfig;
@@ -19,6 +20,8 @@ pub struct AppState {
     pub app_data_dir: PathBuf,
     /// Running torrent transfer poller flag (T11); `None`/false means idle.
     pub torrent_poller: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    /// Lazy, shared embedded torrent engine instance (T6).
+    pub torrent_engine: EmbeddedEngineManager,
 }
 
 /// Single source of truth for which account is active on the desktop.
@@ -102,6 +105,7 @@ impl AppState {
             active_user: ActiveUser::new(),
             app_data_dir,
             torrent_poller: Arc::new(Mutex::new(None)),
+            torrent_engine: EmbeddedEngineManager::new(),
         }
     }
 

@@ -425,7 +425,7 @@ The three delivery classes are:
 |-------|----------------|----------|
 | Direct file | `url` | NEXO downloads the file and imports it into the library |
 | External page | `externalUrl` | NEXO opens the page in the browser |
-| Torrent | `infoHash` | Desktop hands a rebuilt magnet to the local uTorrent client; Android has no torrent engine and omits the option |
+| Torrent | `infoHash` | Desktop hands a rebuilt magnet to the native torrent backend, which uses the embedded engine by default or a local uTorrent client when selected; Android has no torrent engine and omits the option |
 
 Torrent delivery requires consent beyond the `stream` scope. The per-addon `torrent`
 scope defaults to off and is never implied by consenting to `stream` or
@@ -433,16 +433,20 @@ scope defaults to off and is never implied by consenting to `stream` or
 removes torrent options from the option list and pauses or stops the torrents NEXO
 started, without affecting direct-file or external options.
 
-On desktop, torrents are delivered through the user's local uTorrent client. The client
-is reached over loopback unless the user explicitly opts in to a LAN host, using a
-separate per-integration setting; credentials stay in the OS credential store. The
-webview never fetches a magnet and never calls local torrent APIs — all uTorrent
-requests come from the native backend. On Android there is no torrent engine: torrent
-entries are classified for protocol parity, and torrent options are omitted gracefully.
+On desktop, torrents are delivered by the native backend through either the default
+in-process embedded engine (`builtin`, no external client) or the optional local uTorrent
+client (`utorrent`), selected in Settings. When uTorrent is selected it is reached over
+loopback unless the user explicitly opts in to a LAN host, using a separate
+per-integration setting; credentials stay in the OS credential store. The webview never
+fetches a magnet and never calls local torrent APIs — all torrent requests come from the
+native backend. On Android there is no torrent engine: torrent entries are classified for
+protocol parity, and torrent options are omitted gracefully.
 
 The network address policy in section 2 is unchanged for addon traffic: addon hosts stay
 under the HTTPS and address guard, and torrent delivery never relaxes it. The uTorrent
-endpoint uses the separate loopback/LAN opt-in above.
+endpoint uses the separate loopback/LAN opt-in above. Consent gating and the torrent
+stream schema are identical for both engines. See `docs/desktop-torrent-delivery.md` for
+engine settings, storage layout, seed policy and failure mapping.
 
 ### Response cache hints
 

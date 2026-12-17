@@ -70,6 +70,7 @@ pub mod secrets;
 pub mod session;
 pub mod settings;
 pub mod storage;
+pub mod torrent_engine;
 pub mod torrent_import;
 pub mod torrent_settings;
 pub mod torrent_transfers;
@@ -136,6 +137,7 @@ pub use settings::*;
 #[allow(unused_imports)]
 pub use storage::*;
 #[allow(unused_imports)]
+pub use torrent_engine::shutdown_embedded_engine;
 pub use torrent_import::*;
 #[allow(unused_imports)]
 pub use torrent_settings::*;

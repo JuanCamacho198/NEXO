@@ -668,9 +668,9 @@ export const messagesEn = {
     'The finished file could not be imported into the library.',
   'addons.torrentTransfers.import.notReady': 'The torrent has not finished downloading yet.',
   'addons.torrentTransfers.import.retry': 'Retry import',
-  'settings.torrent.title': 'Torrent support (uTorrent)',
+  'settings.torrent.title': 'Torrent support',
   'settings.torrent.description':
-    'Deliver torrent options from addons to a local uTorrent WebUI you control. Off by default.',
+    'Download torrent options from addons with the built-in engine (default) or a local uTorrent WebUI you control. Off by default.',
   'settings.torrent.warning':
     'Legal responsibility: only download content you have the legal right to download. When torrent support is on and you allow torrents for an addon, NEXO sends your local torrent client only the validated info hash (or rebuilt magnet link), trackers, and file-selection metadata — never your library or your files.',
   'settings.torrent.master.label': 'Enable torrent support',
@@ -739,6 +739,46 @@ export const messagesEn = {
   'settings.torrent.test.credentialStoreError':
     'The credential store is unavailable, so stored credentials could not be read.',
   'settings.torrent.test.invalidConfig': 'The torrent client configuration is invalid.',
+  'settings.torrent.engine.label': 'Torrent engine',
+  'settings.torrent.engine.builtin': 'Built-in engine (recommended)',
+  'settings.torrent.engine.builtinDescription':
+    'Downloads directly inside NEXO. No separate app, port, or credentials required.',
+  'settings.torrent.engine.utorrent': 'uTorrent (external)',
+  'settings.torrent.engine.utorrentDescription': 'Connects to a local uTorrent WebUI you control.',
+  'settings.torrent.builtin.title': 'Built-in engine settings',
+  'settings.torrent.builtin.description':
+    'Downloads stay inside NEXO app data unless you choose another folder. Downloaded data is never deleted automatically.',
+  'settings.torrent.builtin.defaultDir': 'Default folder: {{dir}}',
+  'settings.torrent.builtin.downloadDir.label': 'Custom download folder (optional)',
+  'settings.torrent.builtin.downloadDir.placeholder': 'Leave empty to use the default folder',
+  'settings.torrent.builtin.downloadDir.hint':
+    'Use an absolute folder path. Leave empty to use the default folder above.',
+  'settings.torrent.builtin.listenPort.label': 'Listen port',
+  'settings.torrent.builtin.listenPort.hint': '0 uses a random free port.',
+  'settings.torrent.builtin.dht.label': 'Enable DHT',
+  'settings.torrent.builtin.dht.description':
+    'Helps find peers when a torrent has no HTTP trackers. On by default.',
+  'settings.torrent.builtin.lsd.label': 'Local peer discovery (LSD)',
+  'settings.torrent.builtin.lsd.description':
+    'Off by default. Finds peers only on your local network.',
+  'settings.torrent.builtin.upnp.label': 'UPnP port forwarding',
+  'settings.torrent.builtin.upnp.description':
+    'Off by default. Asks your router to forward the listen port.',
+  'settings.torrent.builtin.seedPolicy.label': 'Seed policy',
+  'settings.torrent.builtin.seedPolicy.stopAfterImport': 'Stop seeding after import (default)',
+  'settings.torrent.builtin.seedPolicy.keepSeeding': 'Keep seeding after import',
+  'settings.torrent.builtin.seedPolicy.hint':
+    'Seeding stops once the file is imported unless you keep it running. Downloaded data is never deleted automatically.',
+  'settings.torrent.builtin.downloadRateCap.label': 'Download limit (bytes/s)',
+  'settings.torrent.builtin.uploadRateCap.label': 'Upload limit (bytes/s)',
+  'settings.torrent.builtin.rateCap.hint': '0 means unlimited.',
+  'settings.torrent.builtin.errors.portInvalid':
+    'Listen port must be a whole number between 0 and 65535.',
+  'settings.torrent.builtin.errors.dirInvalid':
+    'Download folder must be an absolute path without ".." segments or control characters.',
+  'settings.torrent.builtin.errors.rateCapInvalid':
+    'Rate limits must be whole numbers between 0 and 1000000000 bytes per second.',
+  'settings.torrent.test.okBuiltin': 'Built-in torrent engine is ready.',
   'settings.data.exportHighlights': 'Export highlights',
   'settings.data.exportHighlightsDescription': 'Highlights and notes · JSON or Markdown',
   'settings.data.allBooks': 'All books',

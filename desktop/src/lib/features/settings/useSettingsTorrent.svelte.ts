@@ -13,8 +13,11 @@ import type { MessageKey } from '$lib/shared/i18n';
 import {
   DEFAULT_TORRENT_SETTINGS,
   TORRENT_DEFAULT_BASE_PATH,
+  TORRENT_DEFAULT_BUILTIN_LISTEN_PORT,
+  TORRENT_DEFAULT_ENGINE,
   TORRENT_DEFAULT_HOST,
   TORRENT_DEFAULT_PORT,
+  TORRENT_DEFAULT_SEED_POLICY,
   buildTorrentEndpoint,
   clearTorrentCredentials as defaultClearCredentials,
   getTorrentSettings as defaultGetSettings,
@@ -24,12 +27,16 @@ import {
   saveTorrentCredentials as defaultSaveCredentials,
   saveTorrentSettings as defaultSaveSettings,
   testTorrentConnection as defaultTestConnection,
+  validateBuiltinSettings,
   validateTorrentEndpoint,
+  type TorrentBuiltinValidationError,
   type TorrentConnectionResult,
   type TorrentConnectionStatus,
   type TorrentCredentialsInput,
   type TorrentCredentialsStatus,
   type TorrentEndpointValidationError,
+  type TorrentEngine,
+  type TorrentSeedPolicy,
   type TorrentSettings,
   type TorrentSettingsInput,
 } from '$lib/shared/services/addons/torrentSettings';
@@ -57,10 +64,24 @@ export function endpointValidationMessageKey(code: TorrentEndpointValidationErro
   }
 }
 
-export function torrentConnectionMessageKey(status: TorrentConnectionStatus): MessageKey {
+export function builtinValidationMessageKey(code: TorrentBuiltinValidationError): MessageKey {
+  switch (code) {
+    case 'portInvalid':
+      return 'settings.torrent.builtin.errors.portInvalid';
+    case 'dirInvalid':
+      return 'settings.torrent.builtin.errors.dirInvalid';
+    case 'rateCapInvalid':
+      return 'settings.torrent.builtin.errors.rateCapInvalid';
+  }
+}
+
+export function torrentConnectionMessageKey(
+  status: TorrentConnectionStatus,
+  engine: TorrentEngine = 'utorrent',
+): MessageKey {
   switch (status) {
     case 'ok':
-      return 'settings.torrent.test.ok';
+      return engine === 'builtin' ? 'settings.torrent.test.okBuiltin' : 'settings.torrent.test.ok';
     case 'endpointRejected':
       return 'settings.torrent.test.endpointRejected';
     case 'authFailed':
@@ -103,6 +124,17 @@ export interface SettingsTorrentState {
   readonly endpointBasePath: string;
   readonly endpointPreview: string;
   readonly endpointValidationError: TorrentEndpointValidationError | null;
+  readonly engine: TorrentEngine;
+  readonly builtinDownloadDir: string;
+  readonly builtinDefaultDownloadDir: string;
+  readonly builtinListenPort: number;
+  readonly builtinDht: boolean;
+  readonly builtinLsd: boolean;
+  readonly builtinUpnp: boolean;
+  readonly builtinSeedPolicy: TorrentSeedPolicy;
+  readonly builtinDownloadRateCapBps: number;
+  readonly builtinUploadRateCapBps: number;
+  readonly builtinValidationError: TorrentBuiltinValidationError | null;
   readonly username: string;
   readonly password: string;
   readonly hasStoredUsername: boolean;
@@ -122,6 +154,15 @@ export interface SettingsTorrentState {
   handleSaveCredentials: () => Promise<void>;
   handleClearCredentials: () => Promise<void>;
   handleTestConnection: () => Promise<void>;
+  setEngine: (value: TorrentEngine) => void;
+  setBuiltinDownloadDir: (value: string) => void;
+  setBuiltinListenPort: (value: number) => void;
+  setBuiltinDht: (value: boolean) => void;
+  setBuiltinLsd: (value: boolean) => void;
+  setBuiltinUpnp: (value: boolean) => void;
+  setBuiltinSeedPolicy: (value: TorrentSeedPolicy) => void;
+  setBuiltinDownloadRateCapBps: (value: number) => void;
+  setBuiltinUploadRateCapBps: (value: number) => void;
   setEndpointHost: (value: string) => void;
   setEndpointPort: (value: number) => void;
   setEndpointBasePath: (value: string) => void;
@@ -147,6 +188,16 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
   let endpointHost = $state(TORRENT_DEFAULT_HOST);
   let endpointPort = $state(TORRENT_DEFAULT_PORT);
   let endpointBasePath = $state(TORRENT_DEFAULT_BASE_PATH);
+  let engine = $state<TorrentEngine>(TORRENT_DEFAULT_ENGINE);
+  let builtinDownloadDir = $state('');
+  let builtinDefaultDownloadDir = $state('');
+  let builtinListenPort = $state(TORRENT_DEFAULT_BUILTIN_LISTEN_PORT);
+  let builtinDht = $state(true);
+  let builtinLsd = $state(false);
+  let builtinUpnp = $state(false);
+  let builtinSeedPolicy = $state<TorrentSeedPolicy>(TORRENT_DEFAULT_SEED_POLICY);
+  let builtinDownloadRateCapBps = $state(0);
+  let builtinUploadRateCapBps = $state(0);
   let username = $state('');
   let password = $state('');
   let hasStoredUsername = $state(false);
@@ -159,6 +210,29 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
   let lastErrorKey = $state<MessageKey | null>(null);
   let lastSaved: TorrentSettings = { ...DEFAULT_TORRENT_SETTINGS };
 
+  function builtinInputSnapshot(): Pick<
+    TorrentSettingsInput,
+    | 'builtinDownloadDir'
+    | 'builtinListenPort'
+    | 'builtinDht'
+    | 'builtinLsd'
+    | 'builtinUpnp'
+    | 'builtinSeedPolicy'
+    | 'builtinDownloadRateCapBps'
+    | 'builtinUploadRateCapBps'
+  > {
+    return {
+      builtinDownloadDir: builtinDownloadDir.trim(),
+      builtinListenPort,
+      builtinDht,
+      builtinLsd,
+      builtinUpnp,
+      builtinSeedPolicy,
+      builtinDownloadRateCapBps,
+      builtinUploadRateCapBps,
+    };
+  }
+
   function applyLoaded(settings: TorrentSettings, resetCredentialInputs = false): void {
     lastSaved = settings;
     enabled = settings.enabled;
@@ -167,6 +241,16 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     endpointHost = settings.endpointHost;
     endpointPort = settings.endpointPort;
     endpointBasePath = settings.endpointBasePath;
+    engine = settings.engine;
+    builtinDownloadDir = settings.builtinDownloadDir;
+    builtinDefaultDownloadDir = settings.builtinDefaultDownloadDir;
+    builtinListenPort = settings.builtinListenPort;
+    builtinDht = settings.builtinDht;
+    builtinLsd = settings.builtinLsd;
+    builtinUpnp = settings.builtinUpnp;
+    builtinSeedPolicy = settings.builtinSeedPolicy;
+    builtinDownloadRateCapBps = settings.builtinDownloadRateCapBps;
+    builtinUploadRateCapBps = settings.builtinUploadRateCapBps;
     hasStoredUsername = settings.hasStoredUsername;
     hasStoredPassword = settings.hasStoredPassword;
     if (resetCredentialInputs) {
@@ -183,6 +267,8 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
       endpointBasePath: endpointBasePath.trim(),
       allowLan,
       consentAcknowledged,
+      engine,
+      ...builtinInputSnapshot(),
       ...overrides,
     };
   }
@@ -193,17 +279,32 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
   ): Promise<TorrentSettings | null> {
     let input = currentInput(overrides);
     let invalid = validateTorrentEndpoint(input);
-    if (invalid !== null && fallbackToSavedEndpoint) {
+    let builtinInvalid = validateBuiltinSettings(input);
+    if ((invalid !== null || builtinInvalid !== null) && fallbackToSavedEndpoint) {
       input = {
         ...input,
         endpointHost: lastSaved.endpointHost,
         endpointPort: lastSaved.endpointPort,
         endpointBasePath: lastSaved.endpointBasePath,
+        builtinDownloadDir: lastSaved.builtinDownloadDir,
+        builtinListenPort: lastSaved.builtinListenPort,
+        builtinDht: lastSaved.builtinDht,
+        builtinLsd: lastSaved.builtinLsd,
+        builtinUpnp: lastSaved.builtinUpnp,
+        builtinSeedPolicy: lastSaved.builtinSeedPolicy,
+        builtinDownloadRateCapBps: lastSaved.builtinDownloadRateCapBps,
+        builtinUploadRateCapBps: lastSaved.builtinUploadRateCapBps,
       };
       invalid = validateTorrentEndpoint(input);
+      builtinInvalid = validateBuiltinSettings(input);
     }
     if (invalid !== null) {
       lastErrorKey = endpointValidationMessageKey(invalid);
+      notify('error', translate(lastErrorKey));
+      return null;
+    }
+    if (builtinInvalid !== null) {
+      lastErrorKey = builtinValidationMessageKey(builtinInvalid);
       notify('error', translate(lastErrorKey));
       return null;
     }
@@ -341,7 +442,13 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
       notify('error', translate(lastErrorKey));
       return;
     }
-    if (username.trim() === '' && password !== '') {
+    const builtinInvalid = validateBuiltinSettings(currentInput());
+    if (builtinInvalid !== null) {
+      lastErrorKey = builtinValidationMessageKey(builtinInvalid);
+      notify('error', translate(lastErrorKey));
+      return;
+    }
+    if (engine === 'utorrent' && username.trim() === '' && password !== '') {
       lastErrorKey = 'settings.torrent.credentials.usernameRequired';
       notify('error', translate(lastErrorKey));
       return;
@@ -350,7 +457,7 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     try {
       const saved = await persist({}, false);
       if (saved === null) return;
-      if (username.trim() !== '') {
+      if (saved.engine === 'utorrent' && username.trim() !== '') {
         const savedCredentials = await persistCredentials();
         if (savedCredentials === null) return;
       }
@@ -365,6 +472,52 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     } finally {
       isTesting = false;
     }
+  }
+
+  function setEngine(value: TorrentEngine): void {
+    engine = value === 'utorrent' ? 'utorrent' : 'builtin';
+    lastErrorKey = null;
+    testResult = null;
+  }
+
+  function setBuiltinDownloadDir(value: string): void {
+    builtinDownloadDir = value;
+    lastErrorKey = null;
+  }
+
+  function setBuiltinListenPort(value: number): void {
+    builtinListenPort = value;
+    lastErrorKey = null;
+  }
+
+  function setBuiltinDht(value: boolean): void {
+    builtinDht = value;
+    lastErrorKey = null;
+  }
+
+  function setBuiltinLsd(value: boolean): void {
+    builtinLsd = value;
+    lastErrorKey = null;
+  }
+
+  function setBuiltinUpnp(value: boolean): void {
+    builtinUpnp = value;
+    lastErrorKey = null;
+  }
+
+  function setBuiltinSeedPolicy(value: TorrentSeedPolicy): void {
+    builtinSeedPolicy = value === 'keep-seeding' ? 'keep-seeding' : 'stop-after-import';
+    lastErrorKey = null;
+  }
+
+  function setBuiltinDownloadRateCapBps(value: number): void {
+    builtinDownloadRateCapBps = value;
+    lastErrorKey = null;
+  }
+
+  function setBuiltinUploadRateCapBps(value: number): void {
+    builtinUploadRateCapBps = value;
+    lastErrorKey = null;
   }
 
   function setEndpointHost(value: string): void {
@@ -417,6 +570,44 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     get endpointValidationError() {
       return validateTorrentEndpoint({ endpointHost, endpointPort, endpointBasePath });
     },
+    get engine() {
+      return engine;
+    },
+    get builtinDownloadDir() {
+      return builtinDownloadDir;
+    },
+    get builtinDefaultDownloadDir() {
+      return builtinDefaultDownloadDir;
+    },
+    get builtinListenPort() {
+      return builtinListenPort;
+    },
+    get builtinDht() {
+      return builtinDht;
+    },
+    get builtinLsd() {
+      return builtinLsd;
+    },
+    get builtinUpnp() {
+      return builtinUpnp;
+    },
+    get builtinSeedPolicy() {
+      return builtinSeedPolicy;
+    },
+    get builtinDownloadRateCapBps() {
+      return builtinDownloadRateCapBps;
+    },
+    get builtinUploadRateCapBps() {
+      return builtinUploadRateCapBps;
+    },
+    get builtinValidationError() {
+      return validateBuiltinSettings({
+        builtinDownloadDir,
+        builtinListenPort,
+        builtinDownloadRateCapBps,
+        builtinUploadRateCapBps,
+      });
+    },
     get username() {
       return username;
     },
@@ -460,6 +651,15 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     handleSaveCredentials,
     handleClearCredentials,
     handleTestConnection,
+    setEngine,
+    setBuiltinDownloadDir,
+    setBuiltinListenPort,
+    setBuiltinDht,
+    setBuiltinLsd,
+    setBuiltinUpnp,
+    setBuiltinSeedPolicy,
+    setBuiltinDownloadRateCapBps,
+    setBuiltinUploadRateCapBps,
     setEndpointHost,
     setEndpointPort,
     setEndpointBasePath,
