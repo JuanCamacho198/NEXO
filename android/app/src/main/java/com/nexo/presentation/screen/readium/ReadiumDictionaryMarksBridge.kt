@@ -7,17 +7,22 @@ import androidx.compose.runtime.LaunchedEffect
 import com.nexo.domain.model.DictionaryMarkStyle
 import com.nexo.presentation.viewmodel.DictionaryMarks
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.distinctUntilChanged
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 
 private const val RESOURCE_SETTLE_MS = 350L
 
+private data class DictionaryMarksInjectKey(
+    val hrefWithoutFragment: String,
+    val scrollMode: Boolean,
+)
+
 /**
- * Re-runs on every locator and settings change because switching reading mode
- * reloads the page without moving the locator; the script is a no-op when the
- * marks are already painted.
+ * Re-runs only when the chapter document (href without fragment) or scroll mode
+ * changes, avoiding redundant JS evaluation on every page turn within the same
+ * chapter. The script itself is also a no-op when the marks are already painted.
  */
 @Composable
 fun rememberDictionaryMarksBridge(
@@ -32,7 +37,12 @@ fun rememberDictionaryMarksBridge(
             } else {
                 dictionaryMarkScript(marks.words, underline = marks.style == DictionaryMarkStyle.UNDERLINE)
             }
-        merge(frag.currentLocator.map { }, frag.settings.map { })
+        combine(frag.currentLocator, frag.settings) { locator, settings ->
+            DictionaryMarksInjectKey(
+                hrefWithoutFragment = locator.href.toString().substringBefore('#'),
+                scrollMode = settings.scroll,
+            )
+        }.distinctUntilChanged()
             .debounce(RESOURCE_SETTLE_MS)
             .collectLatest { runCatching { frag.evaluateJavascript(script) } }
     }

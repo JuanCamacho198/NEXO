@@ -197,6 +197,7 @@ class ReadingProgressTrackerTest {
                     readerRepository = repository,
                     activeUser = activeUserProviderFor(),
                     updateReadingProgressUseCase = updateProgress,
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
                 )
             tracker.openOnSavedPosition(progressRow("readium:$MID_CHAPTER_HREF"))
 
@@ -247,6 +248,63 @@ class ReadingProgressTrackerTest {
             )
         }
 
+    @Test
+    fun `rapid page turns coalesce into a single debounced persistence write`() =
+        runTest {
+            val updateProgress = mockk<UpdateReadingProgressUseCase>(relaxed = true)
+            val tracker = createTracker(updateProgress = updateProgress, progress = null)
+            tracker.restoreProgressForBook(BOOK_ID)
+            testScheduler.advanceUntilIdle()
+
+            tracker.onReadiumLocatorChanged(coverLocator())
+            tracker.onReadiumLocatorChanged(midBookLocator())
+            tracker.onReadiumLocatorChanged(otherChapterLocator())
+            // Before the debounce window elapses, nothing has been persisted yet.
+            testScheduler.runCurrent()
+            coVerify(exactly = 0) { updateProgress(any(), any(), any(), any(), any()) }
+
+            testScheduler.advanceUntilIdle()
+
+            coVerify(exactly = 1) {
+                updateProgress(
+                    bookId = BOOK_ID,
+                    userId = TEST_USER_ID,
+                    cfiLocation = "readium:$OTHER_CHAPTER_HREF",
+                    percentage = 50f,
+                    locatorJson = any(),
+                )
+            }
+        }
+
+    @Test
+    fun `flushPendingProgress persists immediately without waiting for debounce`() =
+        runTest {
+            val updateProgress = mockk<UpdateReadingProgressUseCase>(relaxed = true)
+            val tracker = createTracker(updateProgress = updateProgress, progress = null)
+            tracker.restoreProgressForBook(BOOK_ID)
+            testScheduler.advanceUntilIdle()
+
+            tracker.onReadiumLocatorChanged(otherChapterLocator())
+            testScheduler.runCurrent()
+            coVerify(exactly = 0) { updateProgress(any(), any(), any(), any(), any()) }
+
+            tracker.flushPendingProgress()
+            testScheduler.runCurrent()
+
+            coVerify(exactly = 1) {
+                updateProgress(
+                    bookId = BOOK_ID,
+                    userId = TEST_USER_ID,
+                    cfiLocation = "readium:$OTHER_CHAPTER_HREF",
+                    percentage = 50f,
+                    locatorJson = any(),
+                )
+            }
+            // Advancing past the original debounce window must not double-write.
+            testScheduler.advanceUntilIdle()
+            coVerify(exactly = 1) { updateProgress(any(), any(), any(), any(), any()) }
+        }
+
     // ── Helpers ──────────────────────────────────────────────────────
 
     private fun TestScope.createTracker(
@@ -267,6 +325,7 @@ class ReadingProgressTrackerTest {
                 readerRepository = repository,
                 activeUser = activeUserProviderFor(),
                 updateReadingProgressUseCase = updateProgress,
+                ioDispatcher = StandardTestDispatcher(testScheduler),
             )
         // The loader hands over the row it read synchronously, before the
         // navigator can emit anything.
@@ -287,6 +346,8 @@ class ReadingProgressTrackerTest {
 
         /** The reader navigated deliberately — see `ReadingProgressTracker.onReaderMoved`. */
         fun onReaderMoved() = tracker.onReaderMoved()
+
+        fun flushPendingProgress() = tracker.flushPendingProgress()
     }
 
     private fun chapters() =

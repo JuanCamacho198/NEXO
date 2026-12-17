@@ -71,7 +71,6 @@ class ReaderRepositoryImpl(
         readingProgressDao.upsert(progress.toEntity(userId))
         userState.onProgressIncreased(progress.bookId, userId, previousPercentage, progress.percentage)
         val payload = buildProgressPayload(progress)
-        ensureValidJson(payload)
         val dao = outboxDao ?: return
         val entity =
             SyncOutboxEntity(
@@ -105,14 +104,6 @@ class ReaderRepositoryImpl(
         obj.put("updatedAtEpochMillis", progress.updatedAtEpochMillis)
         if (progress.currentPage != null) obj.put("currentPage", progress.currentPage) else obj.put("currentPage", org.json.JSONObject.NULL)
         return obj.toString()
-    }
-
-    private fun ensureValidJson(json: String) {
-        require(json.isNotEmpty()) { "payloadJson must be non-empty valid JSON" }
-        val parsed = org.json.JSONObject(json)
-
-        @Suppress("UNUSED_VARIABLE")
-        val check = parsed
     }
 
     override suspend fun updateBookReadingState(
@@ -157,7 +148,6 @@ class ReaderRepositoryImpl(
         if (bookDao.getBookById(highlight.bookId, userId) == null) return
         highlightDao.upsert(highlight.toEntity(userId))
         val payload = buildHighlightPayload(highlight)
-        ensureValidJson(payload)
         // HIGHLIGHT per id — atomic enqueue, never coalesced across ids (desktop parity)
         // Distinguish DELETE: when deletedAt != null, outbox must be DELETE so Supabase softDelete path runs
         val operation = if (highlight.deletedAtEpochMillis != null) SyncOperation.DELETE else SyncOperation.UPDATE
@@ -238,7 +228,6 @@ class ReaderRepositoryImpl(
         }
         bookmarkDao.upsert(bookmark.toEntity(userId))
         val payload = buildBookmarkPayload(bookmark)
-        ensureValidJson(payload)
         // BOOKMARK per id — atomic enqueue, never coalesced across ids
         val dao = outboxDao ?: return
         dao.insert(
