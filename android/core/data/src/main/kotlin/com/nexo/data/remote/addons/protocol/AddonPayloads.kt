@@ -17,6 +17,7 @@ enum class StreamSource(
 ) {
     DOWNLOAD("download"),
     EXTERNAL("external"),
+    TORRENT("torrent"),
 }
 
 enum class StreamAccessType(
@@ -49,23 +50,68 @@ data class MetaPreview(
     val publisher: String? = null,
 )
 
+/** One accepted delivery option: a direct/external book stream or a validated torrent. */
+sealed interface StreamDelivery {
+    val source: StreamSource
+
+    val accessType: StreamAccessType
+
+    val format: StreamFormat
+
+    val addonId: String?
+
+    val name: String?
+
+    val title: String?
+
+    val addedAt: Long?
+
+    val addonPosition: Int?
+}
+
 data class BookStream(
-    val source: StreamSource,
+    override val source: StreamSource,
     val url: String,
-    val accessType: StreamAccessType,
-    val format: StreamFormat,
-    val addonId: String? = null,
-    val name: String? = null,
-    val title: String? = null,
+    override val accessType: StreamAccessType,
+    override val format: StreamFormat,
+    override val addonId: String? = null,
+    override val name: String? = null,
+    override val title: String? = null,
     /**
      * Addon install time in epoch milliseconds, stamped by the caller. It is the
      * third ordering tier, so it rides on the stream: the ordering function never
      * reads the registry.
      */
-    val addedAt: Long? = null,
+    override val addedAt: Long? = null,
     /** Registry priority (`position`) for the addon tie-break; null falls back to [addedAt]. */
-    val addonPosition: Int? = null,
-)
+    override val addonPosition: Int? = null,
+) : StreamDelivery
+
+/**
+ * A validated torrent delivery option. `infoHash` is always the normalized
+ * 40-char lowercase hex v1 form (base32 inputs are decoded), so callers can
+ * rebuild a magnet only from validated fields. `sources` holds the validated
+ * http(s) URLs from `sources[].url`; magnet/torrent/other schemes are rejected
+ * and raw `magnet` strings are never accepted.
+ */
+data class TorrentStream(
+    val infoHash: String,
+    override val accessType: StreamAccessType,
+    override val format: StreamFormat,
+    val sources: List<String> = emptyList(),
+    val formatHint: String? = null,
+    val fileIdx: Int? = null,
+    val fileMustInclude: String? = null,
+    override val addonId: String? = null,
+    override val name: String? = null,
+    override val title: String? = null,
+    override val addedAt: Long? = null,
+    /** Registry priority (`position`) for the addon tie-break; null falls back to [addedAt]. */
+    override val addonPosition: Int? = null,
+) : StreamDelivery {
+    override val source: StreamSource
+        get() = StreamSource.TORRENT
+}
 
 data class CatalogPayload(
     val metas: List<MetaPreview>,
@@ -73,7 +119,7 @@ data class CatalogPayload(
 )
 
 data class StreamPayload(
-    val streams: List<BookStream>,
+    val streams: List<StreamDelivery>,
     val skipped: Int,
 )
 
@@ -260,7 +306,7 @@ object AddonPayloads {
     fun parseStreamPayload(body: Any?): StreamPayload {
         val entries = readEnvelopeList(body, "streams") ?: return StreamPayload(emptyList(), 1)
 
-        val streams = mutableListOf<BookStream>()
+        val streams = mutableListOf<StreamDelivery>()
         var skipped = 0
         for (index in 0 until entries.length()) {
             val stream = AddonDeliveryGuard.assertDeliverableStream(entries.opt(index))
@@ -281,7 +327,7 @@ object AddonPayloads {
     ): Int = (left ?: "").compareTo(right ?: "")
 
     private val COMPARE_STREAMS =
-        Comparator<BookStream> { left, right ->
+        Comparator<StreamDelivery> { left, right ->
             val byAccess = ACCESS_RANK.getValue(left.accessType) - ACCESS_RANK.getValue(right.accessType)
             if (byAccess != 0) {
                 byAccess
@@ -297,17 +343,18 @@ object AddonPayloads {
         }
 
     private fun compareStreamPriority(
-        left: BookStream,
-        right: BookStream,
-    ): Int =
-        when {
-            left.addonPosition != null && right.addonPosition != null ->
-                left.addonPosition.compareTo(right.addonPosition)
-            left.addonPosition == null && right.addonPosition == null ->
+        left: StreamDelivery,
+        right: StreamDelivery,
+    ): Int {
+        val leftPosition = left.addonPosition
+        val rightPosition = right.addonPosition
+        return when {
+            leftPosition != null && rightPosition != null -> leftPosition.compareTo(rightPosition)
+            leftPosition == null && rightPosition == null ->
                 (left.addedAt ?: UNSTAMPED_ADDON_ADDED_AT).compareTo(right.addedAt ?: UNSTAMPED_ADDON_ADDED_AT)
-            else ->
-                (left.addonPosition ?: Int.MAX_VALUE).compareTo(right.addonPosition ?: Int.MAX_VALUE)
+            else -> (leftPosition ?: Int.MAX_VALUE).compareTo(rightPosition ?: Int.MAX_VALUE)
         }
+    }
 
     /**
      * The product order of the option list, not install order: `public-domain` →
@@ -315,7 +362,7 @@ object AddonPayloads {
      * priority (`position`, legacy `addedAt` when unset), then addon `id`.
      * Stable, so ties keep the fan-out order.
      */
-    fun orderStreams(streams: List<BookStream>): List<BookStream> = streams.sortedWith(COMPARE_STREAMS)
+    fun orderStreams(streams: List<StreamDelivery>): List<StreamDelivery> = streams.sortedWith(COMPARE_STREAMS)
 
     // ------------------------------------------------------------------ gutendex
 

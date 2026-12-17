@@ -30,6 +30,7 @@
 import type { CatalogBook } from '$lib/shared/services/catalog/CatalogProvider';
 import { isCatalogError, type CatalogErrorCode } from '$lib/shared/services/catalog/errors';
 import type { AddonAccessResolution } from '$lib/shared/services/addons/AddonCatalogProvider';
+import type { TorrentAccessOption } from '$lib/shared/services/catalog/CatalogProvider';
 
 export type AddonReadState =
   | { kind: 'Hidden' }
@@ -62,10 +63,15 @@ export interface AddonReadSheetDeps {
     url: string,
     onProgress: (downloaded: number, total: number | null) => void,
   ) => AddonReadDownloadTask;
+  /**
+   * Explicit user action on one torrent option (T11). Never called
+   * automatically when a book resolves; only from the sheet's start button.
+   */
+  startTorrent?: (book: CatalogBook, option: TorrentAccessOption) => Promise<void> | void;
 }
 
 function hasOptions(access: AddonAccessResolution): boolean {
-  return access.options.length > 0;
+  return access.options.length > 0 || (access.torrentOptions?.length ?? 0) > 0;
 }
 
 function hasUsableAccess(access: AddonAccessResolution): boolean {
@@ -87,6 +93,7 @@ export function createAddonReadSheet(deps: AddonReadSheetDeps): {
   deny: () => Promise<void>;
   downloadOption: (url: string) => Promise<void>;
   cancelDownload: () => void;
+  startTorrent: (option: TorrentAccessOption) => Promise<void>;
 } {
   let state = $state<AddonReadState>({ kind: 'Hidden' });
   /** Bumped on every open/close so a stale async settle can never land. */
@@ -189,6 +196,11 @@ export function createAddonReadSheet(deps: AddonReadSheetDeps): {
     task?.cancel();
   }
 
+  async function startTorrent(option: TorrentAccessOption): Promise<void> {
+    if (!current || !deps.startTorrent) return;
+    await deps.startTorrent(current.book, option);
+  }
+
   return {
     get state() {
       return state;
@@ -200,5 +212,6 @@ export function createAddonReadSheet(deps: AddonReadSheetDeps): {
     deny,
     downloadOption,
     cancelDownload,
+    startTorrent,
   };
 }

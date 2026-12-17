@@ -13,7 +13,11 @@
  */
 import { catalogError, mapHttpStatusToCode } from '../catalog/errors';
 import { backoffDelayMs, MAX_PAGE_SIZE, shouldRetryStatus } from '../catalog/policy';
-import { consentedCandidates, type AddonConsentGate } from './AddonConsent';
+import {
+  consentedCandidates,
+  type AddonConsentGate,
+  type TorrentConsentGate,
+} from './AddonConsent';
 import type {
   CatalogBook,
   CatalogFeaturedSort,
@@ -22,14 +26,14 @@ import type {
   CatalogSourceInfo,
   PagedResult,
 } from '../catalog/CatalogProvider';
-import type { AddonAccessResolution } from '../catalog/CatalogProvider';
+import type { AddonAccessResolution, TorrentAccessOption } from '../catalog/CatalogProvider';
 import type { AccessGroup, AccessOption, AccessType } from '../catalog/accessResolver';
 import { addonSource } from '../catalog/CatalogProvider';
 import { computeNextPage, resolveDownloadUrl } from '../catalog/mappers';
 import { MAX_MANIFEST_BYTES, type AddonManifest } from '@nexo/manifest-validator';
 import {
   TYPE_BOOK,
-  orderStreams,
+  dedupeStreams,
   selectAddons,
   type AddonClient,
   type AddonDescriptor,
@@ -37,7 +41,9 @@ import {
   type AddonManifestV3,
   type BookStream,
   type MetaPreview,
+  type StreamDelivery,
   type StreamItem,
+  type TorrentStream,
 } from '@nexo/addon-protocol';
 import { defaultAddonTransport, type AddonTransport } from './AddonRegistry';
 import type { AddonFetchResult } from './AddonRegistry';
@@ -520,6 +526,19 @@ export interface AddonFanoutCatalogOptions {
    */
   consent?: AddonConsentGate;
   /**
+   * Per-addon `torrent` consent gate. Independent from `consent` (`stream`):
+   * an addon without this grant never exposes torrent options even when both
+   * the master switch is on and it has stream consent. Omitted ⇒ every torrent
+   * is hidden (fail-closed).
+   */
+  torrentConsent?: TorrentConsentGate;
+  /**
+   * Global torrent master switch input (added in T9 settings). Omitted/false
+   * ⇒ every torrent option is hidden. Accepts a getter so a live provider can
+   * read the setting at resolve time.
+   */
+  torrentMasterEnabled?: boolean | (() => boolean);
+  /**
    * Local-catalog lookup by `books.source_item_id`. An owned item is flagged
    * and never re-downloaded. Omitted ⇒ nothing is owned (a book with no
    * provenance row can never be "already on the shelf").
@@ -539,6 +558,42 @@ function groupOfAccessType(accessType: AccessType): AccessGroup {
     default:
       return 'FREE';
   }
+}
+
+/** Whether a stream option may be shown to the user. */
+export interface StreamVisibilityFlags {
+  /** Global torrent master switch (T9 settings); omitted/false ⇒ off. */
+  torrentMasterEnabled?: boolean;
+  /** Per-addon `torrent` consent check; omitted ⇒ every addon denied. */
+  hasTorrentConsent?: (addonId: string) => boolean;
+}
+
+/**
+ * Torrent options are exposed only when the global torrent master switch is on
+ * AND the originating addon holds the `torrent` consent scope. Direct-file and
+ * external-page streams always pass through untouched (same order, same list).
+ * Runs BEFORE cross-addon dedupe so contributors and unioned trackers only
+ * come from addons whose torrent options are actually exposed.
+ */
+export function visibleStreamOptions<T extends StreamDelivery>(
+  streams: readonly T[],
+  flags: StreamVisibilityFlags = {},
+): T[] {
+  const masterEnabled = flags.torrentMasterEnabled === true;
+  const hasTorrentConsent = flags.hasTorrentConsent;
+  return streams.filter((stream) => {
+    if (stream.source !== 'torrent') return true;
+    if (!masterEnabled || hasTorrentConsent === undefined) return false;
+    return stream.addonId !== undefined && hasTorrentConsent(stream.addonId);
+  });
+}
+
+function isBookStream(stream: StreamDelivery): stream is BookStream {
+  return stream.source !== 'torrent';
+}
+
+function isTorrentStream(stream: StreamDelivery): stream is TorrentStream {
+  return stream.source === 'torrent';
 }
 
 /**
@@ -571,16 +626,51 @@ function toStreamOption(stream: BookStream, owned: boolean): AccessOption {
   return option;
 }
 
+function toTorrentOption(stream: TorrentStream): TorrentAccessOption {
+  const option: TorrentAccessOption = {
+    source: 'torrent',
+    infoHash: stream.infoHash,
+    accessType: stream.accessType,
+    format: stream.format,
+    sources: [...stream.sources],
+    contributors: [
+      ...(stream.contributors ?? (stream.addonId === undefined ? [] : [stream.addonId])),
+    ],
+  };
+  if (stream.addonId !== undefined) option.addonId = stream.addonId;
+  if (stream.name !== undefined) option.name = stream.name;
+  if (stream.title !== undefined) option.title = stream.title;
+  if (stream.formatHint !== undefined) option.formatHint = stream.formatHint;
+  if (stream.fileIdx !== undefined) option.fileIdx = stream.fileIdx;
+  if (stream.fileMustInclude !== undefined) option.fileMustInclude = stream.fileMustInclude;
+  return option;
+}
+
 /** First occurrence wins, so a duplicate link keeps its better-ranked option. */
-function uniqueByUrl(streams: BookStream[]): BookStream[] {
+function uniqueByUrl(streams: StreamDelivery[]): StreamDelivery[] {
   const seen = new Set<string>();
-  const unique: BookStream[] = [];
+  const unique: StreamDelivery[] = [];
   for (const stream of streams) {
+    if (stream.source === 'torrent') {
+      unique.push(stream);
+      continue;
+    }
     if (seen.has(stream.url)) continue;
     seen.add(stream.url);
     unique.push(stream);
   }
   return unique;
+}
+
+function torrentMasterSwitchOf(value: boolean | (() => boolean) | undefined): boolean {
+  if (typeof value === 'function') {
+    try {
+      return value() === true;
+    } catch {
+      return false;
+    }
+  }
+  return value === true;
 }
 
 /** `MetaPreview` → the internal catalog shape. Ids stay namespaced. */
@@ -756,8 +846,12 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
    *   zero I/O; an unconsented addon is skipped while a consented one still
    *   answers.
    * - Every answering addon contributes, ordered by the product rule
-   *   (`orderStreams`): access type, then format, then install time, then id.
+   *   (`dedupeStreams`/`orderStreams`): access type, then format, then install
+   *   time, then id. Torrent options collapse by infoHash with `contributors`.
    *   One addon failing is a notice, never an empty list.
+   * - Torrent options are exposed only when the addon holds `torrent` consent
+   *   AND the global master switch is on; direct/external options are not
+   *   affected by either flag.
    * - An owned book (local catalog match on `sourceItemId`) keeps its options
    *   but is never downloaded again.
    */
@@ -778,6 +872,8 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
       throw catalogError('CONSENT_REQUIRED', `no addon consented to stream ${book.id}`);
     }
 
+    const torrentGate = this.options.torrentConsent;
+    await torrentGate?.ensureLoaded();
     const settled = await Promise.allSettled(
       consented.map((addon) =>
         this.options.clientFor(addon.id).getStreams([addon], { id: book.id }),
@@ -803,18 +899,27 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
     });
     this.reportFailures(failures);
 
-    // `orderStreams` re-orders the union: each addon's own answer is already
-    // sorted, and the product rule is global across addons.
-    const ordered = uniqueByUrl(orderStreams(streams));
+    // Torrents are gated per addon before cross-addon dedupe, so a hidden
+    // addon never contributes fields, trackers or a contributor entry.
+    const visibleStreams = visibleStreamOptions(streams, {
+      torrentMasterEnabled: torrentMasterSwitchOf(this.options.torrentMasterEnabled),
+      hasTorrentConsent: (addonId) => torrentGate?.hasTorrentConsent(addonId) === true,
+    });
+    // `dedupeStreams` re-orders the union by the product rule and collapses
+    // torrents by infoHash across addons, keeping contributors.
+    const ordered = uniqueByUrl(dedupeStreams(visibleStreams));
+    const directStreams = ordered.filter(isBookStream);
     const owned = await this.ownedByLocalCatalog(book.id);
-    const downloadable = ordered.find((stream) => stream.source === 'download');
+    const downloadable = directStreams.find((stream) => stream.source === 'download');
     const canDownloadInApp = downloadable !== undefined && !owned;
+    const torrentOptions = ordered.filter(isTorrentStream).map(toTorrentOption);
 
     return {
       canDownloadInApp,
       downloadUrl: canDownloadInApp && downloadable !== undefined ? downloadable.url : null,
       owned,
-      options: ordered.map((stream) => toStreamOption(stream, owned)),
+      options: directStreams.map((stream) => toStreamOption(stream, owned)),
+      ...(torrentOptions.length > 0 ? { torrentOptions } : {}),
     };
   }
 

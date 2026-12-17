@@ -77,8 +77,74 @@ export type {
   CollectionInstallResult,
   ParsedCollection,
 } from './collection';
-export { AddonFanoutCatalogProvider } from './AddonCatalogProvider';
-export type { AddonFanoutCatalogOptions, AddonFailureListener } from './AddonCatalogProvider';
+export { AddonFanoutCatalogProvider, visibleStreamOptions } from './AddonCatalogProvider';
+export type {
+  AddonFanoutCatalogOptions,
+  AddonFailureListener,
+  StreamVisibilityFlags,
+} from './AddonCatalogProvider';
+export {
+  bindBackendTorrentTransferController,
+  createBackendTorrentTransferController,
+  isTorrentStopAllQueued,
+  queuedTorrentWithdrawals,
+  registerTorrentTransferController,
+  stopAddonTorrents,
+  stopAllTorrents,
+} from './torrentTransfers';
+export type {
+  BackendTorrentTransferControllerDeps,
+  TorrentTransferController,
+  TorrentTransferInvoke,
+  TorrentWithdrawalHook,
+} from './torrentTransfers';
+export {
+  TORRENT_TRANSFER_EVENT,
+  TORRENT_TRANSFER_POLL_MS,
+  TorrentTransfersStore,
+  isTorrentTransferActive,
+  normalizeTorrentTransferList,
+  parseTorrentTransferError,
+  torrentTransferErrorMessageKey,
+  torrentTransfersStore,
+} from './torrentTransfersStore.svelte';
+export type {
+  StartTorrentTransferInput,
+  TorrentTransfer,
+  TorrentTransferErrorInfo,
+  TorrentTransferListen,
+  TorrentTransferStatus,
+  TorrentTransfersDeps,
+} from './torrentTransfersStore.svelte';
+export {
+  DEFAULT_TORRENT_SETTINGS,
+  TORRENT_DEFAULT_BASE_PATH,
+  TORRENT_DEFAULT_ENDPOINT,
+  TORRENT_DEFAULT_HOST,
+  TORRENT_DEFAULT_PORT,
+  buildTorrentEndpoint,
+  clearTorrentCredentials,
+  getTorrentSettings,
+  hydrateTorrentMasterSwitch,
+  isTorrentMasterEnabled,
+  normalizeConnectionResult,
+  normalizeCredentialStatus,
+  normalizeTorrentSettings,
+  saveTorrentCredentials,
+  saveTorrentSettings,
+  testTorrentConnection,
+  validateTorrentEndpoint,
+} from './torrentSettings';
+export type {
+  TorrentConnectionResult,
+  TorrentConnectionStatus,
+  TorrentCredentialsInput,
+  TorrentCredentialsStatus,
+  TorrentEndpointValidationError,
+  TorrentSettings,
+  TorrentSettingsDeps,
+  TorrentSettingsInput,
+} from './torrentSettings';
 export {
   LIBRARY_META_CACHE_TTL_MS,
   LibraryMetadataService,

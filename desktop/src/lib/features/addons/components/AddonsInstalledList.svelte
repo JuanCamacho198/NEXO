@@ -3,6 +3,7 @@
   import type { MessageKey } from '$lib/shared/i18n';
   import type { InstalledAddonRow } from '$lib/shared/services/addons/AddonRegistry';
   import type { InstallOutcome } from '$lib/features/settings/useSettingsAddons.svelte';
+  import { torrentTransferErrorMessageKey } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
   import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import StatusChip from '$lib/shared/ui/forms/StatusChip.svelte';
@@ -44,6 +45,8 @@
     framed?: boolean;
     /** Slice 8 fills: per-addon consent control. Receives the row + current grant. */
     consentById?: Record<string, boolean>;
+    /** Addon id -> torrent failure reason code for degraded addons (T13). */
+    degradedByAddon?: Record<string, string>;
     onUrlChange: (value: string) => void;
     onInstall: () => void;
     onToggle: (id: string, enabled: boolean) => void;
@@ -69,6 +72,7 @@
     showInstallForm = true,
     framed = true,
     consentById = {},
+    degradedByAddon = {},
     onUrlChange,
     onInstall,
     onToggle,
@@ -104,6 +108,11 @@
   // ADD-01 B: uninstall is destructive, so the first click only arms the
   // confirmation for that row; the mutation leaves on the explicit confirm.
   let confirmingId = $state<string | null>(null);
+  function degradedReasonKey(addonId: string): MessageKey | null {
+    const code = degradedByAddon[addonId];
+    if (code === undefined) return null;
+    return torrentTransferErrorMessageKey(code.length > 0 ? code : 'TORRENT_UNKNOWN_ERROR');
+  }
 </script>
 
 <!--
@@ -157,6 +166,7 @@
   {:else}
     <ul class="flex max-w-3xl flex-col divide-y divide-(--color-edge) {frame}">
       {#each installed as addon, index (addon.id)}
+        {@const degradedKey = degradedReasonKey(addon.id)}
         <li class="flex flex-col gap-3 py-4">
           <div class="flex items-start justify-between gap-3">
             <div class="flex min-w-0 items-center gap-3">
@@ -186,6 +196,11 @@
                 {#if healthOf(addon) === 'error' && addon.lastErrorCode}
                   <p class="m-0 truncate text-xs text-(--color-error)">
                     {t('addons.health.errorDetail', { code: addon.lastErrorCode })}
+                  </p>
+                {/if}
+                {#if degradedKey !== null}
+                  <p role="status" class="m-0 truncate text-xs text-(--color-text-muted)">
+                    {t('addons.health.torrentReason', { reason: t(degradedKey) })}
                   </p>
                 {/if}
               </div>

@@ -128,6 +128,53 @@ class AddonStreamResolveTest {
         }
 
     @Test
+    fun `torrent options are omitted and flagged as unavailable on this device`() =
+        runTest {
+            val consent = InMemoryAddonConsentStore().apply { recordConsent(STREAM_ADDON_A) }
+            val transport =
+                FanoutTransport(
+                    mapOf(
+                        "https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json" to
+                            streamsEnvelope(
+                                """{"name":"Torrent","infoHash":"8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70","behaviorHints":{"format":"epub"}}""",
+                            ),
+                    ),
+                )
+            val provider = providerFor(listOf(addonRow(STREAM_ADDON_A, "A", manifest = streamManifest(STREAM_ADDON_A))), transport, consent = consent)
+
+            val access = provider.resolveAccess(book())
+
+            assertTrue(access.options.isEmpty())
+            assertFalse(access.canDownloadInApp)
+            assertNull(access.downloadUrl)
+            assertTrue(access.hasUnavailableTorrentOptions)
+        }
+
+    @Test
+    fun `a valid torrent is omitted while a url option stays playable and flagged`() =
+        runTest {
+            val consent = InMemoryAddonConsentStore().apply { recordConsent(STREAM_ADDON_A) }
+            val transport =
+                FanoutTransport(
+                    mapOf(
+                        "https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json" to
+                            streamsEnvelope(
+                                """{"name":"Torrent","infoHash":"8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70","behaviorHints":{"format":"epub"}}""",
+                                """{"name":"Web","url":"https://cdn.example/b.epub","behaviorHints":{"accessType":"public-domain","format":"epub"}}""",
+                            ),
+                    ),
+                )
+            val provider = providerFor(listOf(addonRow(STREAM_ADDON_A, "A", manifest = streamManifest(STREAM_ADDON_A))), transport, consent = consent)
+
+            val access = provider.resolveAccess(book())
+
+            assertEquals(listOf("https://cdn.example/b.epub"), access.options.map { it.url })
+            assertTrue(access.canDownloadInApp)
+            assertEquals("https://cdn.example/b.epub", access.downloadUrl)
+            assertTrue(access.hasUnavailableTorrentOptions)
+        }
+
+    @Test
     fun `options follow the product order and a duplicate link is offered once`() =
         runTest {
             val consent = InMemoryAddonConsentStore().apply { recordConsent(STREAM_ADDON_A) }

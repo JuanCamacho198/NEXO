@@ -34,6 +34,8 @@ import { resolveDownloadUrl } from './mappers';
 import { AddonRegistry, getAddonRegistry } from '../addons/AddonRegistry';
 import { AddonFanoutCatalogProvider } from '../addons/AddonCatalogProvider';
 import { addonConsent } from '../addons/AddonConsent';
+import { hydrateTorrentMasterSwitch, isTorrentMasterEnabled } from '../addons/torrentSettings';
+import { bindBackendTorrentTransferController } from '../addons/torrentTransfers';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { i18n } from '$lib/shared/i18n';
@@ -142,6 +144,12 @@ async function buildComposite(): Promise<CompositeCatalogProvider> {
     // `stream` is the one consent-gated resource; the same per-addon gate the
     // v2 adapters receive, so a grant covers both paths for one addon.
     consent: addonConsent,
+    // Torrent options need the separate `torrent` scope AND the persisted
+    // master switch. The getter is read at resolve time, so toggling the
+    // master switch (T9) gates live without rebuilding the composite; the
+    // cache is fail-closed off until the persisted setting hydrates.
+    torrentConsent: addonConsent,
+    torrentMasterEnabled: isTorrentMasterEnabled,
     isOwned: isOwnedSourceItem,
   });
   // `listSources` is a synchronous port method, so the roster is loaded once
@@ -187,6 +195,13 @@ function createLiveSupplier(): CatalogProviderSupplier {
 
 const supplier: CatalogProviderSupplier = createLiveSupplier();
 registry.onChanged(() => supplier.invalidate());
+// Hydrate the persisted torrent master switch once at startup. Fail-closed:
+// until this resolves, `isTorrentMasterEnabled()` answers false.
+void hydrateTorrentMasterSwitch();
+// T11: bind the backend torrent transfer controller so master-switch-off and
+// per-addon consent withdrawals stop NEXO-started transfers, replaying any
+// withdrawal queued while no controller was bound.
+void bindBackendTorrentTransferController();
 
 class LiveCatalogProvider implements CatalogProvider {
   constructor(private readonly supplier: CatalogProviderSupplier) {}

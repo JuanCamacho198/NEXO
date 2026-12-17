@@ -536,6 +536,13 @@ export const messagesEs: Record<MessageKey, string> = {
     '{{name}} recibirá los identificadores de los libros que ya están en tu biblioteca —su ISBN o el id de catálogo que publicó— para poder añadir descripción, géneros y portada. Solo se envían los libros que ese complemento declara. Es independiente del acceso a la red y está desactivado por defecto.',
   'addons.libraryMeta.description':
     'Permite que los complementos de metadatos enriquezcan los libros que ya tienes.',
+  'addons.torrent.label': 'Permitir torrents para {{name}}',
+  'addons.torrent.granted': 'Descargas por torrent permitidas',
+  'addons.torrent.title': '¿Permitir que este complemento ofrezca descargas por torrent?',
+  'addons.torrent.body':
+    '{{name}} podrá ofrecer opciones de torrent. NEXO envía solo el info hash validado, los trackers y los metadatos de selección de archivos a tu cliente de torrent local, nunca tu biblioteca ni tus archivos. Eres responsable de descargar solo contenido que tengas derecho legal a descargar. Esto es independiente del acceso a la red y del uso compartido de la biblioteca, y está desactivado por defecto.',
+  'addons.torrent.warning':
+    'Responsabilidad legal: descarga solo contenido que tengas derecho a descargar. Cuando los torrents están permitidos y el soporte de torrents está activo, NEXO entrega a tu cliente de torrent local el info hash validado (o un enlace magnet reconstruido), los trackers y los metadatos; no envía tu biblioteca ni tus archivos.',
   'addons.capabilities.title': 'Capacidades',
   'addons.capabilities.detail': 'Lo que este complemento puede hacer.',
   'addons.capabilities.resolve': 'Resolver acceso de lectura',
@@ -544,8 +551,201 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.readSheet.error': 'No se pudo resolver el acceso de lectura.',
   'addons.readSheet.legalNotice':
     'Solo las obras de dominio público pueden descargarse en la aplicación; el resto se abre externamente.',
+  'addons.readSheet.torrent.title': 'Opciones de torrent',
+  'addons.readSheet.torrent.start': 'Iniciar torrent',
+  'addons.torrentTransfers.title': 'Transferencias por torrent',
+  'addons.torrentTransfers.status.queued': 'En cola',
+  'addons.torrentTransfers.status.downloading': 'Descargando',
+  'addons.torrentTransfers.status.seeding': 'Compartiendo',
+  'addons.torrentTransfers.status.error': 'Error',
+  'addons.torrentTransfers.status.paused': 'En pausa',
+  'addons.torrentTransfers.status.checking': 'Comprobando',
+  'addons.torrentTransfers.status.done': 'Completado',
+  'addons.torrentTransfers.pause': 'Pausar',
+  'addons.torrentTransfers.resume': 'Reanudar',
+  'addons.torrentTransfers.cancel': 'Cancelar',
+  'addons.torrentTransfers.error.disabled': 'El soporte de torrents está desactivado en Ajustes.',
+  'addons.torrentTransfers.error.consentAck':
+    'El soporte de torrents requiere el acuse de responsabilidad legal en Ajustes.',
+  'addons.torrentTransfers.error.addonConsent': 'Este complemento no tiene permiso para torrents.',
+  'addons.torrentTransfers.error.notFound': 'NEXO ya no registra esta transferencia.',
+  'addons.torrentTransfers.error.invalidInput': 'La opción de torrent no es válida.',
+  'addons.torrentTransfers.error.registryFull':
+    'Demasiadas transferencias activas. Cancela una e inténtalo de nuevo.',
+  'addons.torrentTransfers.error.notInClient': 'El torrent ya no está en tu cliente de torrents.',
+  'addons.torrentTransfers.error.clientReported': 'Tu cliente de torrents informó un error.',
+  'addons.torrentTransfers.error.clientUnavailable':
+    'No se pudo contactar tu cliente de torrents. Verifica que esté activo y que el endpoint sea correcto.',
+  'addons.torrentTransfers.error.generic': 'La transferencia por torrent falló.',
+  'addons.torrentTransfers.error.connectionRefused':
+    'uTorrent no acepta conexiones. Comprueba que esté abierto y que el puerto en Ajustes sea correcto.',
+  'addons.torrentTransfers.error.unreachable': 'No se puede contactar con uTorrent.',
+  'addons.torrentTransfers.error.wrongPort':
+    'El endpoint configurado no respondió como el WebUI clásico de uTorrent.',
+  'addons.torrentTransfers.error.authFailed': 'uTorrent rechazó el usuario o la contraseña.',
+  'addons.torrentTransfers.error.tokenFailed':
+    'uTorrent rechazó el token de sesión después de un reintento.',
+  'addons.torrentTransfers.error.unexpectedStatus':
+    'uTorrent devolvió una respuesta HTTP inesperada.',
+  'addons.torrentTransfers.error.parseError':
+    'uTorrent devolvió una respuesta que NEXO no pudo leer.',
+  'addons.torrentTransfers.error.timeout': 'uTorrent no respondió a tiempo.',
+  'addons.torrentTransfers.error.responseTooLarge':
+    'uTorrent devolvió una respuesta más grande de lo que NEXO acepta.',
+  'addons.torrentTransfers.error.apiError': 'uTorrent informó un error de API.',
+  'addons.torrentTransfers.error.invalidConfig': 'La configuración de uTorrent no es válida.',
+  'addons.torrentTransfers.error.endpointNotAllowed':
+    'La dirección del endpoint de uTorrent no está permitida.',
+  'addons.torrentTransfers.error.diskFull':
+    'uTorrent no pudo guardar la descarga porque el disco está lleno o sin espacio.',
+  'addons.torrentTransfers.warning.stalled':
+    'No se observó progreso en esta transferencia recientemente.',
+  'addons.torrentTransfers.refresh': 'Actualizar estado',
+  'addons.torrentTransfers.hint.connectionRefused':
+    'Abre uTorrent y verifica el puerto del endpoint en Ajustes.',
+  'addons.torrentTransfers.hint.unreachable':
+    'Comprueba que uTorrent esté abierto y que la configuración del endpoint sea correcta.',
+  'addons.torrentTransfers.hint.wrongPort':
+    'Revisa el puerto y la ruta base en Ajustes para el WebUI clásico de uTorrent.',
+  'addons.torrentTransfers.hint.authFailed': 'Actualiza las credenciales de uTorrent en Ajustes.',
+  'addons.torrentTransfers.hint.tokenFailed':
+    'Comprueba que el acceso WebUI esté habilitado y que las credenciales en Ajustes sean correctas.',
+  'addons.torrentTransfers.hint.unexpectedStatus':
+    'Comprueba que el endpoint configurado sea el WebUI clásico de uTorrent.',
+  'addons.torrentTransfers.hint.parseError':
+    'Revisa la configuración del endpoint e inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.timeout': 'Comprueba que uTorrent esté activo y responda.',
+  'addons.torrentTransfers.hint.responseTooLarge':
+    'Revisa el endpoint; otro servicio podría estar respondiendo.',
+  'addons.torrentTransfers.hint.apiError': 'Revisa uTorrent e inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.invalidConfig':
+    'Corrige la configuración del endpoint y las credenciales, luego inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.endpointNotAllowed':
+    'Usa una dirección de loopback o habilita el acceso a la LAN explícitamente en Ajustes.',
+  'addons.torrentTransfers.hint.diskFull':
+    'Libera espacio en el disco de descargas y luego reanuda la transferencia.',
+  'addons.torrentTransfers.hint.clientReported':
+    'Revisa uTorrent; puede quedarse sin espacio o no poder escribir en la carpeta de descargas.',
+  'addons.torrentTransfers.hint.notInClient':
+    'Reanuda o inicia el torrent de nuevo, o quita esta transferencia del panel.',
+  'addons.torrentTransfers.hint.disabled': 'Activa el soporte de torrents en Ajustes.',
+  'addons.torrentTransfers.hint.consentAck':
+    'Confirma el acuse de responsabilidad legal en Ajustes.',
+  'addons.torrentTransfers.hint.addonConsent': 'Concede permiso de torrents a este complemento.',
+  'addons.torrentTransfers.hint.notFound':
+    'Actualiza las transferencias o inicia el torrent de nuevo.',
+  'addons.torrentTransfers.hint.invalidInput': 'Elige otra opción de torrent.',
+  'addons.torrentTransfers.hint.registryFull':
+    'Cancela o termina una transferencia activa, luego inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.generic':
+    'Revisa uTorrent y la configuración de torrents, luego inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.stalled':
+    'Revisa uTorrent; la transferencia podría estar esperando peers. Actualiza el estado para volver a comprobar.',
+  'addons.torrentTransfers.hint.importNotFound':
+    'Asegúrate de que la descarga terminó y de que la carpeta de descargas es correcta, luego reintenta la importación.',
+  'addons.torrentTransfers.hint.importFailed':
+    'Comprueba que el archivo finalizado existe y se puede leer, luego reintenta la importación.',
+  'addons.torrentTransfers.hint.importUnsupported':
+    'Solo se pueden importar archivos EPUB, PDF o CBZ desde un torrent.',
+  'addons.torrentTransfers.hint.importTooLarge':
+    'Usa un archivo finalizado más pequeño; las importaciones están limitadas a 512 MiB.',
+  'addons.torrentTransfers.hint.importNotReady':
+    'Espera a que el torrent termine de descargarse, luego reintenta la importación.',
+  'addons.health.torrentReason': 'Problema de torrent: {{reason}}',
+  'addons.readSheet.torrent.degraded': 'Problema de torrent',
+  'addons.readSheet.torrent.degradedHint':
+    'Este complemento falló recientemente en el cliente de torrents; las demás opciones se listan primero.',
+  'addons.torrentTransfers.import.pending': 'Esperando para importar a la biblioteca',
+  'addons.torrentTransfers.import.imported': 'Importado a la biblioteca',
+  'addons.torrentTransfers.import.notFound':
+    'No se encontró el archivo finalizado en la carpeta de descargas del torrent.',
+  'addons.torrentTransfers.import.unreadable': 'No se pudo leer el archivo finalizado.',
+  'addons.torrentTransfers.import.tooLarge':
+    'El archivo finalizado es demasiado grande para importarlo.',
+  'addons.torrentTransfers.import.unsafePath': 'La ruta del archivo finalizado no es segura.',
+  'addons.torrentTransfers.import.unsupportedFormat':
+    'El archivo finalizado no es EPUB, PDF ni CBZ.',
+  'addons.torrentTransfers.import.failed':
+    'No se pudo importar el archivo finalizado a la biblioteca.',
+  'addons.torrentTransfers.import.notReady': 'El torrent aún no ha terminado de descargarse.',
+  'addons.torrentTransfers.import.retry': 'Reintentar importación',
   'addons.readSheet.empty.title': 'Sin acceso de lectura',
   'addons.readSheet.empty.body': 'Este complemento no ofrece opciones de lectura para este título.',
+  'settings.torrent.title': 'Soporte de torrents (uTorrent)',
+  'settings.torrent.description':
+    'Entrega opciones de torrent de los complementos a un WebUI local de uTorrent que tú controlas. Desactivado por defecto.',
+  'settings.torrent.warning':
+    'Responsabilidad legal: descarga solo contenido que tengas derecho legal a descargar. Cuando el soporte de torrents está activo y permites torrents para un complemento, NEXO envía a tu cliente de torrent local solo el info hash validado (o el enlace magnet reconstruido), los trackers y los metadatos de selección de archivos; nunca tu biblioteca ni tus archivos.',
+  'settings.torrent.master.label': 'Activar soporte de torrents',
+  'settings.torrent.master.description':
+    'Permite que NEXO ofrezca descargas por torrent a través de tu cliente local cuando un complemento también tiene consentimiento de torrents por complemento. Al desactivarlo se ocultan todas las opciones de torrent y se pausan o detienen los torrents que NEXO inició.',
+  'settings.torrent.consentAck.label':
+    'Entiendo que soy responsable de descargar solo contenido que tengo derecho legal a descargar',
+  'settings.torrent.consentAck.description':
+    'Es necesario antes de activar el soporte de torrents.',
+  'settings.torrent.ackRequired':
+    'Confirma el acuse de responsabilidad legal antes de activar el soporte de torrents.',
+  'settings.torrent.endpoint.title': 'Endpoint de uTorrent',
+  'settings.torrent.endpoint.description':
+    'Dirección del WebUI clásico de uTorrent en este equipo (por defecto http://127.0.0.1:8080/gui/). Las direcciones públicas siempre se bloquean.',
+  'settings.torrent.endpoint.host': 'Host',
+  'settings.torrent.endpoint.hostPlaceholder': '127.0.0.1',
+  'settings.torrent.endpoint.port': 'Puerto',
+  'settings.torrent.endpoint.basePath': 'Ruta base',
+  'settings.torrent.endpoint.basePathPlaceholder': '/gui/',
+  'settings.torrent.endpoint.current': 'Endpoint: {{endpoint}}',
+  'settings.torrent.endpoint.errors.hostRequired': 'El host es obligatorio.',
+  'settings.torrent.endpoint.errors.hostInvalid':
+    'El host debe ser una IP de loopback, localhost o una dirección IPv6 entre corchetes, sin esquema, ruta ni credenciales.',
+  'settings.torrent.endpoint.errors.portInvalid':
+    'El puerto debe ser un número entero entre 1 y 65535.',
+  'settings.torrent.endpoint.errors.basePathInvalid':
+    'La ruta base debe ser una ruta como /gui/ sin consultas, fragmentos, espacios ni segmentos padre.',
+  'settings.torrent.save': 'Guardar ajustes',
+  'settings.torrent.saveFailed': 'No se pudieron guardar los ajustes de torrents',
+  'settings.torrent.allowLan.label': 'Permitir uTorrent en un host de la red local',
+  'settings.torrent.allowLan.description':
+    'Desactivado por defecto. Actívalo solo si uTorrent se ejecuta en otro dispositivo de tu red local privada. Las direcciones públicas y de metadatos de la nube siguen bloqueadas.',
+  'settings.torrent.allowLan.warning':
+    'El acceso a la red local es una opción separada solo para el cliente de torrent; nunca relaja el guard de red de los complementos.',
+  'settings.torrent.allowLan.saveFailed': 'No se pudo guardar la opción de acceso a la red local',
+  'settings.torrent.credentials.title': 'Credenciales de uTorrent',
+  'settings.torrent.credentials.description':
+    'Se guardan cifradas con la protección de credenciales del sistema operativo (DPAPI) y nunca se vuelven a mostrar. El usuario es obligatorio; la contraseña puede quedarse vacía si tu usuario de uTorrent no tiene contraseña.',
+  'settings.torrent.credentials.username': 'Usuario',
+  'settings.torrent.credentials.password': 'Contraseña',
+  'settings.torrent.credentials.passwordPlaceholder':
+    'Déjala vacía si no hay contraseña (solo escritura)',
+  'settings.torrent.credentials.save': 'Guardar credenciales',
+  'settings.torrent.credentials.clear': 'Borrar credenciales',
+  'settings.torrent.credentials.statusNone': 'No hay credenciales guardadas.',
+  'settings.torrent.credentials.statusUsernameOnly':
+    'Usuario guardado; no hay contraseña guardada.',
+  'settings.torrent.credentials.statusStored': 'Credenciales guardadas de forma segura.',
+  'settings.torrent.credentials.usernameRequired':
+    'Introduce un usuario antes de guardar las credenciales.',
+  'settings.torrent.credentials.saveFailed': 'No se pudieron guardar las credenciales',
+  'settings.torrent.credentials.clearFailed': 'No se pudieron borrar las credenciales',
+  'settings.torrent.test.button': 'Probar conexión',
+  'settings.torrent.test.testing': 'Probando…',
+  'settings.torrent.test.ok': 'Conexión con uTorrent correcta.',
+  'settings.torrent.test.endpointRejected':
+    'El endpoint fue rechazado por el guard de direcciones locales o no es una dirección loopback/LAN válida.',
+  'settings.torrent.test.authFailed': 'La autenticación falló. Revisa el usuario y la contraseña.',
+  'settings.torrent.test.unreachable': 'No se puede alcanzar el cliente de uTorrent.',
+  'settings.torrent.test.connectionRefused':
+    'Conexión rechazada. ¿Está uTorrent en ejecución y el WebUI activo en este puerto?',
+  'settings.torrent.test.timeout': 'La conexión agotó el tiempo de espera.',
+  'settings.torrent.test.wrongPort':
+    'El endpoint respondió, pero no parece ser el WebUI de uTorrent.',
+  'settings.torrent.test.badToken': 'uTorrent rechazó la negociación del token de sesión.',
+  'settings.torrent.test.unexpectedStatus': 'uTorrent devolvió un estado HTTP inesperado.',
+  'settings.torrent.test.failed': 'La prueba de conexión falló.',
+  'settings.torrent.test.missingCredentials':
+    'Guarda un usuario (y la contraseña si existe) antes de probar la conexión.',
+  'settings.torrent.test.credentialStoreError':
+    'El almacén de credenciales no está disponible, por lo que no se pudieron leer las credenciales guardadas.',
+  'settings.torrent.test.invalidConfig': 'La configuración del cliente de torrents no es válida.',
   'settings.data.exportHighlights': 'Exportar resaltados',
   'settings.data.exportHighlightsDescription': 'Resaltados y notas · JSON o Markdown',
   'settings.data.allBooks': 'Todos los libros',

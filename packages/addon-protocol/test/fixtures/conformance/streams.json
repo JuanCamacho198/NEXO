@@ -33,7 +33,7 @@
       }
     },
     {
-      "name": "an infoHash is rejected",
+      "name": "a torrent stream with an unexpected url field is rejected",
       "stream": {
         "name": "ThePirateBay+",
         "title": "2160p",

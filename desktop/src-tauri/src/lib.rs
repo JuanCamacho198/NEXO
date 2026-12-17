@@ -1,3 +1,4 @@
+pub mod addon;
 pub mod commands;
 pub mod db;
 pub mod error;
@@ -13,3 +14,4 @@ pub mod retention;
 pub mod sentry_init;
 pub mod services;
 pub mod state;
+pub mod torrent;

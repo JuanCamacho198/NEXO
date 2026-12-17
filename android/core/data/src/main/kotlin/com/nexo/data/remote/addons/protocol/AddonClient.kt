@@ -392,7 +392,7 @@ class AddonClient(
     suspend fun getStreams(
         addons: List<AddonDescriptorV3>,
         request: IdRequest,
-    ): FanoutResult<BookStream> {
+    ): FanoutResult<StreamDelivery> {
         val result =
             collect(
                 FanoutSpec(
@@ -429,9 +429,22 @@ class AddonClient(
     private fun readStreams(
         body: Any?,
         addon: AddonDescriptorV3,
-    ): List<BookStream> =
-        AddonPayloads.parseStreamPayload(body).streams.map {
-            it.copy(addonId = addon.id, addedAt = addon.addedAt, addonPosition = addon.position)
+    ): List<StreamDelivery> =
+        AddonPayloads.parseStreamPayload(body).streams.map { stream ->
+            when (stream) {
+                is BookStream ->
+                    stream.copy(
+                        addonId = addon.id,
+                        addedAt = addon.addedAt,
+                        addonPosition = addon.position,
+                    )
+                is TorrentStream ->
+                    stream.copy(
+                        addonId = addon.id,
+                        addedAt = addon.addedAt,
+                        addonPosition = addon.position,
+                    )
+            }
         }
 
     private suspend fun <T> collect(spec: FanoutSpec<T>): FanoutResult<T> {

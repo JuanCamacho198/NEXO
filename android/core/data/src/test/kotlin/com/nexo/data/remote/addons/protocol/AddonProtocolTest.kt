@@ -1477,7 +1477,7 @@ class AddonProtocolTest {
             )
 
         assertEquals(1, parsed.streams.size)
-        assertEquals("https://example.org/book.epub", parsed.streams[0].url)
+        assertEquals("https://example.org/book.epub", (parsed.streams[0] as BookStream).url)
         assertEquals(3, parsed.skipped)
     }
 
@@ -1515,7 +1515,7 @@ class AddonProtocolTest {
                 ),
             )
 
-        assertEquals(listOf("https://example.org/c.epub"), sources.streams.map { it.url })
+        assertEquals(listOf("https://example.org/c.epub"), sources.streams.filterIsInstance<BookStream>().map { it.url })
         assertEquals(2, sources.skipped)
     }
 
@@ -1620,7 +1620,7 @@ class AddonProtocolTest {
     }
 
     @Test
-    fun `parseStreamPayload gives a TPB-shaped addon zero options and zero errors`() {
+    fun `parseStreamPayload accepts a valid base32 torrent and rejects unknown torrent shapes`() {
         val parsed =
             AddonPayloads.parseStreamPayload(
                 json(
@@ -1636,8 +1636,38 @@ class AddonProtocolTest {
                 ),
             )
 
-        assertEquals(emptyList<BookStream>(), parsed.streams)
-        assertEquals(3, parsed.skipped)
+        assertEquals(2, parsed.skipped)
+        val torrent = parsed.streams.single() as TorrentStream
+        assertEquals(StreamSource.TORRENT, torrent.source)
+        assertEquals("1900309085190030908519003090851900309085", torrent.infoHash)
+        assertEquals("ThePirateBay+", torrent.name)
+        assertEquals("1080p", torrent.title)
+        assertEquals(StreamFormat.EPUB, torrent.format)
+        assertEquals(StreamAccessType.UNKNOWN, torrent.accessType)
+        assertEquals(emptyList<String>(), torrent.sources)
+    }
+
+    @Test
+    fun `assertDeliverableStream accepts a valid torrent and rejects a raw magnet`() {
+        assertEquals(
+            TorrentStream(
+                infoHash = "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+                accessType = StreamAccessType.PUBLIC_DOMAIN,
+                format = StreamFormat.EPUB,
+                formatHint = "epub",
+                name = "Torrent Books",
+            ),
+            AddonDeliveryGuard.assertDeliverableStream(
+                json(
+                    """{ "name": "Torrent Books", "infoHash": "8F2A1C4B6D9E0F3A5C7B1D2E4F6A8C0B1D3E5F70", "behaviorHints": { "format": "EPUB", "accessType": "public-domain" } }""",
+                ),
+            ),
+        )
+        assertNull(
+            AddonDeliveryGuard.assertDeliverableStream(
+                json("""{ "magnet": "magnet:?xt=urn:btih:8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70" }"""),
+            ),
+        )
     }
 
     @Test

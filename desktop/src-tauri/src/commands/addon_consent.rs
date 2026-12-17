@@ -5,6 +5,10 @@
 //! SAME connection, so uninstall revokes consent atomically and a reinstall
 //! cannot inherit it.
 //!
+//! Besides the bare addon-id `stream` row, the `library_meta` and `torrent`
+//! scopes live in the same table under scope-qualified keys (`<addonId>#torrent`),
+//! mirroring the TS `storeKey`. Uninstall deletes every scoped row for the addon.
+//!
 //! No user_books/outbox/sync access: the table is a separate consent namespace,
 //! so isolation is structural.
 
@@ -22,6 +26,14 @@ pub struct AddonConsentDto {
     pub addon_id: String,
     pub granted: bool,
     pub updated_at: i64,
+}
+
+/// Scope-qualified key suffix for the `torrent` scope (mirrors TS `storeKey`).
+pub const TORRENT_CONSENT_SUFFIX: &str = "#torrent";
+
+/// The `addon_consent.addon_id` key that stores an addon's `torrent` consent.
+pub fn torrent_consent_key(addon_id: &str) -> String {
+    format!("{}{}", addon_id, TORRENT_CONSENT_SUFFIX)
 }
 
 /// List every stored consent row, ordered by addon id. A fresh addon has no
@@ -57,22 +69,56 @@ pub fn set_addon_consent(
     Ok(())
 }
 
-/// Revoke consent for one addon. Called from `delete_installed_addon` on the
-/// SAME connection, so uninstall revokes atomically and a reinstall cannot
-/// inherit consent. Idempotent: revoking an absent row is a no-op success.
+/// Persist the `torrent` scope for one addon under its scope-qualified key.
+pub fn set_addon_torrent_consent(
+    conn: &rusqlite::Connection,
+    addon_id: &str,
+    granted: bool,
+    updated_at: i64,
+) -> rusqlite::Result<()> {
+    set_addon_consent(conn, &torrent_consent_key(addon_id), granted, updated_at)
+}
+
+/// Backend torrent consent check (fail-closed): absent/withdrawn ⇒ `false`.
+/// A `stream` row (bare addon id) can never answer here; torrent commands in
+/// T11 must gate on this helper instead of trusting a renderer flag.
+pub fn has_addon_torrent_consent(
+    conn: &rusqlite::Connection,
+    addon_id: &str,
+) -> rusqlite::Result<bool> {
+    let key = torrent_consent_key(addon_id);
+    match conn.query_row("SELECT granted FROM addon_consent WHERE addon_id = ?1", [key], |row| {
+        row.get::<_, i64>(0)
+    }) {
+        Ok(granted) => Ok(granted != 0),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Revoke consent for one addon and every scope-qualified row it owns.
+/// Called from `delete_installed_addon` on the SAME connection, so uninstall
+/// revokes atomically and a reinstall cannot inherit consent. Idempotent:
+/// revoking absent rows is a no-op success.
 pub fn delete_addon_consent(conn: &rusqlite::Connection, addon_id: &str) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM addon_consent WHERE addon_id = ?1", [addon_id])?;
+    conn.execute(
+        "DELETE FROM addon_consent
+         WHERE addon_id = ?1 OR substr(addon_id, 1, length(?1) + 1) = ?1 || '#'",
+        [addon_id],
+    )?;
     Ok(())
 }
 
-/// Delete both scope rows (`stream` + scope-qualified `library_meta`) for one
-/// addon. Uninstall and remote tombstones use this so no scope inherits.
+/// Delete every scope row (`stream` + scope-qualified `library_meta` and
+/// `torrent`) for one addon. Uninstall and remote tombstones use this so no
+/// scope inherits.
 pub fn delete_addon_consents_for(
     conn: &rusqlite::Connection,
     addon_id: &str,
 ) -> rusqlite::Result<usize> {
     conn.execute(
-        "DELETE FROM addon_consent WHERE addon_id = ?1 OR addon_id = ?1 || '#library_meta'",
+        "DELETE FROM addon_consent
+         WHERE addon_id = ?1 OR substr(addon_id, 1, length(?1) + 1) = ?1 || '#'",
         [addon_id],
     )
 }
@@ -304,5 +350,66 @@ mod addon_consent_tests {
         assert_eq!(json, r#"{"addonId":"addon-a","granted":true,"updatedAt":1000}"#);
         let parsed: AddonConsentDto = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, dto);
+    }
+
+    /// Torrent consent is fail-closed: a fresh addon has no torrent grant.
+    #[test]
+    fn torrent_consent_defaults_to_false() {
+        let conn = consent_connection();
+        assert!(!has_addon_torrent_consent(&conn, "addon-a").unwrap());
+    }
+
+    /// A stream grant lives under the bare addon id and never implies torrent.
+    #[test]
+    fn stream_consent_never_implies_torrent_consent() {
+        let conn = consent_connection();
+        set_addon_consent(&conn, "addon-a", true, 1_000).unwrap();
+        assert!(!has_addon_torrent_consent(&conn, "addon-a").unwrap());
+    }
+
+    /// Torrent grant/withdrawal persist under the scoped key and survive restart.
+    #[test]
+    fn torrent_consent_round_trips_under_scoped_key() {
+        let conn = consent_connection();
+        set_addon_torrent_consent(&conn, "addon-a", true, 1_000).unwrap();
+        let rows = list_addon_consents(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].addon_id, "addon-a#torrent");
+        assert!(rows[0].granted);
+        assert!(has_addon_torrent_consent(&conn, "addon-a").unwrap());
+        assert!(!has_addon_consent_stream(&conn, "addon-a"));
+
+        set_addon_torrent_consent(&conn, "addon-a", false, 2_000).unwrap();
+        let rows = list_addon_consents(&conn).unwrap();
+        assert_eq!(rows.len(), 1, "withdrawal keeps the denial row");
+        assert!(!rows[0].granted);
+        assert!(!has_addon_torrent_consent(&conn, "addon-a").unwrap());
+    }
+
+    fn has_addon_consent_stream(conn: &rusqlite::Connection, addon_id: &str) -> bool {
+        conn.query_row("SELECT granted FROM addon_consent WHERE addon_id = ?1", [addon_id], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map(|value| value != 0)
+        .unwrap_or(false)
+    }
+
+    /// Uninstall deletes the stream row AND every scope-qualified row, while a
+    /// sibling addon's scoped consents survive.
+    #[test]
+    fn uninstall_removes_scoped_consent_rows() {
+        let conn = consent_connection();
+        upsert_installed_addon(&conn, &installed_row("addon-a")).unwrap();
+        upsert_installed_addon(&conn, &installed_row("addon-b")).unwrap();
+        set_addon_consent(&conn, "addon-a", true, 1_000).unwrap();
+        set_addon_consent(&conn, "addon-a#library_meta", true, 1_000).unwrap();
+        set_addon_torrent_consent(&conn, "addon-a", true, 1_000).unwrap();
+        set_addon_torrent_consent(&conn, "addon-b", true, 1_000).unwrap();
+        assert!(delete_installed_addon(&conn, "addon-a").unwrap());
+        let rows = list_addon_consents(&conn).unwrap();
+        assert_eq!(rows.len(), 1, "all addon-a scoped rows are removed");
+        assert_eq!(rows[0].addon_id, "addon-b#torrent");
+        assert!(rows[0].granted);
+        assert!(!has_addon_torrent_consent(&conn, "addon-a").unwrap());
     }
 }

@@ -365,4 +365,41 @@ describe('createAddonClient stamping and ordering', () => {
     // The torrent entry is dropped by the payload guard, not counted as a failure.
     expect(result.failures).toEqual([]);
   });
+
+  it('collapses the same torrent infoHash across addons and keeps the winner + contributors', async () => {
+    const infoHash = '8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70';
+    const { transport } = spy((url) =>
+      url.includes('late.test')
+        ? {
+            status: 200,
+            body: {
+              streams: [
+                { infoHash, name: 'Late torrent', behaviorHints: { accessType: 'borrow' } },
+              ],
+            },
+          }
+        : {
+            status: 200,
+            body: {
+              streams: [
+                { infoHash, name: 'Early torrent', behaviorHints: { accessType: 'public-domain' } },
+              ],
+            },
+          },
+    );
+    const client = createAddonClient({ transport });
+
+    const result = await client.getStreams([addon('late', 2), addon('early', 1)], {
+      id: 'gutenberg:1342',
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      source: 'torrent',
+      infoHash,
+      name: 'Early torrent',
+      addonId: 'early',
+      contributors: ['early', 'late'],
+    });
+  });
 });

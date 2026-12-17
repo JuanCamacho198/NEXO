@@ -2,6 +2,7 @@
  * CatalogProvider port — identical contract on desktop (TS) and Android (Kotlin).
  * Gutendex is metadata/download authority; Open Library enriches + cover fallback.
  */
+import type { StreamAccessType, StreamFormat } from '@nexo/addon-protocol';
 import { catalogError, type CatalogErrorCode } from './errors';
 import type { AccessOption } from './accessResolver';
 
@@ -102,6 +103,28 @@ export interface PagedResult {
 }
 
 /**
+ * One validated torrent delivery option exposed after the torrent gate passed
+ * (per-addon `torrent` consent AND the global master switch). `infoHash` is
+ * the normalized 40-char lowercase hex v1 hash; `sources` are validated http(s)
+ * trackers; `contributors` lists every addon that offered the hash, winner
+ * first (cross-addon dedupe).
+ */
+export interface TorrentAccessOption {
+  source: 'torrent';
+  addonId?: string;
+  infoHash: string;
+  name?: string;
+  title?: string;
+  accessType: StreamAccessType;
+  format: StreamFormat;
+  formatHint?: string;
+  fileIdx?: number;
+  fileMustInclude?: string;
+  sources: string[];
+  contributors: string[];
+}
+
+/**
  * Addon access resolution (slice 9): the in-app download gate plus the
  * external-open options. `downloadUrl` is non-null only when
  * `canDownloadInApp` is true. `options` reuses the `AccessOption` shape with
@@ -111,6 +134,12 @@ export interface AddonAccessResolution {
   canDownloadInApp: boolean;
   downloadUrl: string | null;
   options: AccessOption[];
+  /**
+   * Additive torrent delivery options, present only when at least one torrent
+   * passed the consent + master-switch gate. Omitted otherwise, so the direct
+   * `options` shape is exactly what it was before torrents.
+   */
+  torrentOptions?: TorrentAccessOption[];
   /**
    * True when the local library already holds this item (a `books.source_item_id`
    * match). Flagged, never hidden: the options stay, the re-download does not.

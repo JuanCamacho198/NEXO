@@ -42,6 +42,7 @@
 
 pub mod addon_consent;
 pub mod addon_fetch;
+pub mod addon_health;
 pub mod addon_registry;
 pub mod book_descriptive;
 pub mod book_user_state;
@@ -69,6 +70,9 @@ pub mod secrets;
 pub mod session;
 pub mod settings;
 pub mod storage;
+pub mod torrent_import;
+pub mod torrent_settings;
+pub mod torrent_transfers;
 pub mod translate;
 pub mod translation;
 pub mod update_feed;
@@ -78,6 +82,8 @@ pub mod wiktionary;
 pub use addon_consent::*;
 #[allow(unused_imports)]
 pub use addon_fetch::*;
+#[allow(unused_imports)]
+pub use addon_health::*;
 #[allow(unused_imports)]
 pub use addon_registry::*;
 #[allow(unused_imports)]
@@ -129,6 +135,12 @@ pub use session::*;
 pub use settings::*;
 #[allow(unused_imports)]
 pub use storage::*;
+#[allow(unused_imports)]
+pub use torrent_import::*;
+#[allow(unused_imports)]
+pub use torrent_settings::*;
+#[allow(unused_imports)]
+pub use torrent_transfers::*;
 #[allow(unused_imports)]
 pub use translate::*;
 #[allow(unused_imports)]

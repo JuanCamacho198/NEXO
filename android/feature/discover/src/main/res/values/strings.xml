@@ -13,6 +13,7 @@
     <string name="addon_read_empty_body">“%1$s” offers no reading options for this title right now.</string>
     <string name="addon_read_empty_title">No options from this addon</string>
     <string name="addon_read_legal_notice">External source: links open in your browser. Availability and rights depend on the provider and your region.</string>
+    <string name="addon_torrent_unavailable">Torrent options are not available on this device.</string>
     <string name="addon_read_resolving">Asking the addon…</string>
     <string name="discover_by_authors">by %1$s</string>
     <string name="discover_clear_content_desc">Clear search</string>

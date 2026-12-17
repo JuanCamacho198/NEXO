@@ -90,6 +90,14 @@ fn startup_diagnostic_for(protection_available: bool) -> Option<String> {
     ))
 }
 
+pub(crate) fn protect_secret_bytes(plaintext: &[u8]) -> Result<Vec<u8>, AppError> {
+    platform::protect(plaintext)
+}
+
+pub(crate) fn unprotect_secret_bytes(ciphertext: &[u8]) -> Result<Vec<u8>, AppError> {
+    platform::unprotect(ciphertext)
+}
+
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);

@@ -103,6 +103,26 @@ fn save_book_file_under(
     author: Option<&str>,
     format: Option<&str>,
 ) -> AppResult<()> {
+    save_book_file_with_provenance_under(
+        repo, books_dir, book_id, data, title, author, format, None, None,
+    )
+}
+
+/// Same pipeline as [`save_book_file_under`], with optional addon provenance
+/// written in the same transaction as the `books` row. Used by the torrent
+/// import handoff; disk and sync imports keep `None` provenance.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn save_book_file_with_provenance_under(
+    repo: &LibraryRepository,
+    books_dir: &Path,
+    book_id: &str,
+    data: &[u8],
+    title: Option<&str>,
+    author: Option<&str>,
+    format: Option<&str>,
+    source_addon_id: Option<&str>,
+    source_item_id: Option<&str>,
+) -> AppResult<()> {
     let existing_path: Option<String> = repo
         .connection
         .query_row(
@@ -167,6 +187,8 @@ fn save_book_file_under(
             author,
             fmt,
             language: declared_language,
+            source_addon_id,
+            source_item_id,
         },
     ) {
         if is_new_row {
@@ -235,10 +257,22 @@ struct BookFileRow<'a> {
     author: Option<&'a str>,
     fmt: &'a str,
     language: Option<String>,
+    source_addon_id: Option<&'a str>,
+    source_item_id: Option<&'a str>,
 }
 
 fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppResult<()> {
-    let BookFileRow { book_id, destination, repaired, title, author, fmt, language } = row;
+    let BookFileRow {
+        book_id,
+        destination,
+        repaired,
+        title,
+        author,
+        fmt,
+        language,
+        source_addon_id,
+        source_item_id,
+    } = row;
     let now = Utc::now().to_rfc3339();
     // A blank string is treated the same as absent: the caller has no metadata
     // to offer, so the stored value must survive.
@@ -247,14 +281,16 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
     let supplied_language = language.as_deref().map(str::trim).filter(|v| !v.is_empty());
     let transaction = repo.connection.unchecked_transaction()?;
     transaction.execute(
-        "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, language)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'local', 0, 0, ?6, ?6, 1, ?9)
+        "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, language, source_addon_id, source_item_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'local', 0, 0, ?6, ?6, 1, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET
                  file_path = excluded.file_path,
                  format = excluded.format,
                  title = CASE WHEN ?7 IS NOT NULL THEN ?7 ELSE books.title END,
                  author = CASE WHEN ?8 IS NOT NULL THEN ?8 ELSE books.author END,
                  language = CASE WHEN ?9 IS NOT NULL THEN ?9 ELSE books.language END,
+                 source_addon_id = COALESCE(?10, books.source_addon_id),
+                 source_item_id = COALESCE(?11, books.source_item_id),
                  updated_at = excluded.updated_at,
                  version = version + 1",
         params![
@@ -266,7 +302,9 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
             now,
             supplied_title,
             supplied_author,
-            supplied_language
+            supplied_language,
+            source_addon_id,
+            source_item_id
         ],
     )?;
     // A cleared flag is warranted only for a repair: a legacy row created before

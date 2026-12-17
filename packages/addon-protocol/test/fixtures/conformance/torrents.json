@@ -1,0 +1,442 @@
+{
+  "cases": [
+    {
+      "name": "a 40-char hex infoHash is accepted as a torrent",
+      "stream": {
+        "name": "Torrent Books",
+        "title": "Pride and Prejudice",
+        "infoHash": "8F2A1C4B6D9E0F3A5C7B1D2E4F6A8C0B1D3E5F70",
+        "behaviorHints": {
+          "format": "EPUB",
+          "bingeGroup": "ignored-group",
+          "accessType": "public-domain"
+        },
+        "fileIdx": 2,
+        "fileMustInclude": "pride-and-prejudice.epub",
+        "sources": [
+          {
+            "url": "https://tracker.example.org/announce"
+          },
+          {
+            "url": "http://mirror.example.org/book.torrent"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": true,
+        "source": "torrent",
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "format": "epub",
+        "accessType": "public-domain",
+        "sources": [
+          "https://tracker.example.org/announce",
+          "http://mirror.example.org/book.torrent"
+        ],
+        "formatHint": "epub",
+        "fileIdx": 2,
+        "fileMustInclude": "pride-and-prejudice.epub",
+        "name": "Torrent Books",
+        "title": "Pride and Prejudice"
+      }
+    },
+    {
+      "name": "a 32-char base32 infoHash is normalized to lowercase hex",
+      "stream": {
+        "name": "Base32 Torrent",
+        "infoHash": "AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH",
+        "behaviorHints": {
+          "format": "pdf"
+        }
+      },
+      "expected": {
+        "accepted": true,
+        "source": "torrent",
+        "infoHash": "0123456789abcdef0123456789abcdef01234567",
+        "format": "pdf",
+        "accessType": "unknown",
+        "sources": [],
+        "formatHint": "pdf",
+        "name": "Base32 Torrent"
+      }
+    },
+    {
+      "name": "a lowercase 32-char base32 infoHash is accepted",
+      "stream": {
+        "infoHash": "aerukz4jvpg66ajdivtytk6n54asgrlh"
+      },
+      "expected": {
+        "accepted": true,
+        "source": "torrent",
+        "infoHash": "0123456789abcdef0123456789abcdef01234567",
+        "format": "epub",
+        "accessType": "unknown",
+        "sources": []
+      }
+    },
+    {
+      "name": "a minimal torrent stream defaults its optional fields",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70"
+      },
+      "expected": {
+        "accepted": true,
+        "source": "torrent",
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "format": "epub",
+        "accessType": "unknown",
+        "sources": []
+      }
+    },
+    {
+      "name": "a filename-style format hint selects pdf",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "behaviorHints": {
+          "format": "Pride.and.Prejudice.PDF"
+        },
+        "fileMustInclude": "Pride.and.Prejudice.PDF"
+      },
+      "expected": {
+        "accepted": true,
+        "source": "torrent",
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "format": "pdf",
+        "accessType": "unknown",
+        "sources": [],
+        "formatHint": "pride.and.prejudice.pdf",
+        "fileMustInclude": "Pride.and.Prejudice.PDF"
+      }
+    },
+    {
+      "name": "a malformed infoHash is rejected",
+      "stream": {
+        "infoHash": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "name": "Broken"
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a truncated 39-char infoHash is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f7"
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a v2 64-char infoHash is rejected",
+      "stream": {
+        "infoHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a 32-char infoHash with base32 padding is rejected",
+      "stream": {
+        "infoHash": "AERUKZ4JVPG66AJDIVTYTK6N54ASGRL="
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a non-string infoHash is rejected",
+      "stream": {
+        "infoHash": 42
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a sources url with a udp tracker scheme is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "sources": [
+          {
+            "url": "udp://tracker.example.org:1337/announce"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a sources url with a magnet scheme is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "sources": [
+          {
+            "url": "magnet:?xt=urn:btih:8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a sources url with an ftp scheme is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "sources": [
+          {
+            "url": "ftp://mirror.example.org/book.torrent"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a string entry in sources is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "sources": [
+          "https://tracker.example.org/announce"
+        ]
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a source entry with extra keys is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "sources": [
+          {
+            "url": "https://tracker.example.org/announce",
+            "type": "web"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "an oversized name is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "an oversized fileMustInclude is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "fileMustInclude": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "too many sources are rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "sources": [
+          {
+            "url": "https://tracker0.example.org/announce"
+          },
+          {
+            "url": "https://tracker1.example.org/announce"
+          },
+          {
+            "url": "https://tracker2.example.org/announce"
+          },
+          {
+            "url": "https://tracker3.example.org/announce"
+          },
+          {
+            "url": "https://tracker4.example.org/announce"
+          },
+          {
+            "url": "https://tracker5.example.org/announce"
+          },
+          {
+            "url": "https://tracker6.example.org/announce"
+          },
+          {
+            "url": "https://tracker7.example.org/announce"
+          },
+          {
+            "url": "https://tracker8.example.org/announce"
+          },
+          {
+            "url": "https://tracker9.example.org/announce"
+          },
+          {
+            "url": "https://tracker10.example.org/announce"
+          },
+          {
+            "url": "https://tracker11.example.org/announce"
+          },
+          {
+            "url": "https://tracker12.example.org/announce"
+          },
+          {
+            "url": "https://tracker13.example.org/announce"
+          },
+          {
+            "url": "https://tracker14.example.org/announce"
+          },
+          {
+            "url": "https://tracker15.example.org/announce"
+          },
+          {
+            "url": "https://tracker16.example.org/announce"
+          },
+          {
+            "url": "https://tracker17.example.org/announce"
+          },
+          {
+            "url": "https://tracker18.example.org/announce"
+          },
+          {
+            "url": "https://tracker19.example.org/announce"
+          },
+          {
+            "url": "https://tracker20.example.org/announce"
+          },
+          {
+            "url": "https://tracker21.example.org/announce"
+          },
+          {
+            "url": "https://tracker22.example.org/announce"
+          },
+          {
+            "url": "https://tracker23.example.org/announce"
+          },
+          {
+            "url": "https://tracker24.example.org/announce"
+          },
+          {
+            "url": "https://tracker25.example.org/announce"
+          },
+          {
+            "url": "https://tracker26.example.org/announce"
+          },
+          {
+            "url": "https://tracker27.example.org/announce"
+          },
+          {
+            "url": "https://tracker28.example.org/announce"
+          },
+          {
+            "url": "https://tracker29.example.org/announce"
+          },
+          {
+            "url": "https://tracker30.example.org/announce"
+          },
+          {
+            "url": "https://tracker31.example.org/announce"
+          },
+          {
+            "url": "https://tracker32.example.org/announce"
+          }
+        ]
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "an out-of-range fileIdx is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "fileIdx": 10001
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a non-integer fileIdx is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "fileIdx": 1.5
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "unknown extra fields are rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "description": "unknown extra field"
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "unknown behaviorHints fields are rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "behaviorHints": {
+          "proxyHeaders": {}
+        }
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a raw magnet field is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "magnet": "magnet:?xt=urn:btih:8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70"
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a stream carrying only a raw magnet field is rejected",
+      "stream": {
+        "name": "Magnet only",
+        "magnet": "magnet:?xt=urn:btih:8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70"
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a torrent stream carrying a url is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "url": "https://example.org/book.epub"
+      },
+      "expected": {
+        "accepted": false
+      }
+    },
+    {
+      "name": "a torrent stream with behaviorHints bittorrent is rejected",
+      "stream": {
+        "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+        "behaviorHints": {
+          "bittorrent": {
+            "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70"
+          }
+        }
+      },
+      "expected": {
+        "accepted": false
+      }
+    }
+  ]
+}

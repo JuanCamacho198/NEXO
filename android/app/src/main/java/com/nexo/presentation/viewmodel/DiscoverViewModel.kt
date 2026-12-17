@@ -511,7 +511,7 @@ class DiscoverViewModel(
                 _uiState.update {
                     it.copy(
                         addonRead =
-                            if (access.options.isEmpty() && !access.canDownloadInApp) {
+                            if (access.options.isEmpty() && !access.canDownloadInApp && !access.hasUnavailableTorrentOptions) {
                                 AddonReadState.Empty
                             } else {
                                 AddonReadState.Loaded(access)

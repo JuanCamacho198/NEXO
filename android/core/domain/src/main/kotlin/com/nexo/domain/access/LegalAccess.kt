@@ -41,10 +41,13 @@ data class AccessOption(
 /**
  * Resolved access for [bookId]. [downloadUrl] is non-null only when
  * [canDownloadInApp] is true (public-domain `https` download).
+ * [hasUnavailableTorrentOptions] flags accepted torrent deliveries that are
+ * omitted from [options] because this device has no torrent engine.
  */
 data class LegalAccess(
     val bookId: String,
     val canDownloadInApp: Boolean,
     val downloadUrl: String?,
     val options: List<AccessOption>,
+    val hasUnavailableTorrentOptions: Boolean = false,
 )

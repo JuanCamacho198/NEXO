@@ -13,6 +13,7 @@ import com.nexo.data.remote.addons.protocol.IdRequest
 import com.nexo.data.remote.addons.protocol.StreamAccessType
 import com.nexo.data.remote.addons.protocol.StreamFormat
 import com.nexo.data.remote.addons.protocol.StreamSource
+import com.nexo.data.remote.addons.protocol.TorrentStream
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.CatalogSourceInfo
 import com.nexo.data.remote.catalog.CatalogSourceKind
@@ -148,8 +149,10 @@ class AddonCatalogProvider(
      * - Every answering addon contributes, in the product order the client
      *   already applied (access type, format, install time, id). One addon
      *   failing is a dropped contribution, never an error.
-     * - `AddonDeliveryGuard.assertDeliverableStream` has already dropped every
-     *   torrent; this class adds no second filtering path.
+     * - `AddonDeliveryGuard.assertDeliverableStream` classifies both direct and
+     *   torrent streams; on Android an accepted [TorrentStream] is omitted from the
+     *   playable options and only flagged via `hasUnavailableTorrentOptions` (no
+     *   torrent engine exists on this device).
      * - Every direct `url` stream from a consented addon is downloadable in-app
      *   regardless of its declared `accessType`; `externalUrl` streams stay
      *   external. The first downloadable stream becomes [LegalAccess.downloadUrl].
@@ -173,8 +176,17 @@ class AddonCatalogProvider(
         for (addon in consented) {
             recordFanoutOutcome(addon.id, result.failures.firstOrNull { it.addonId == addon.id }?.reason, result.skipped)
         }
-        val streams = uniqueByUrl(result.items)
-        if (streams.isEmpty()) return emptyAccess(book.id)
+        val hasUnavailableTorrents = result.items.any { it is TorrentStream }
+        val streams = uniqueByUrl(result.items.filterIsInstance<BookStream>())
+        if (streams.isEmpty()) {
+            return LegalAccess(
+                bookId = book.id,
+                canDownloadInApp = false,
+                downloadUrl = null,
+                options = emptyList(),
+                hasUnavailableTorrentOptions = hasUnavailableTorrents,
+            )
+        }
 
         val owned = ownedByLocalCatalog(book.id)
         val downloadable = streams.firstOrNull { it.source == StreamSource.DOWNLOAD }
@@ -184,6 +196,7 @@ class AddonCatalogProvider(
             canDownloadInApp = canDownloadInApp,
             downloadUrl = if (canDownloadInApp) downloadable?.url else null,
             options = streams.map { toAccessOption(it, owned) },
+            hasUnavailableTorrentOptions = hasUnavailableTorrents,
         )
     }
 

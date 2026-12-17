@@ -230,6 +230,13 @@ fn main() {
             #[cfg(desktop)]
             app.deep_link().register("nextpage")?;
 
+            // T11: reconcile registry transfers on startup and resume the
+            // bounded poller if any NEXO-started transfer is still active.
+            let startup_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                nexo_desktop::commands::reconcile_torrent_transfers_on_startup(startup_handle)
+                    .await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -371,7 +378,22 @@ fn main() {
             commands::listTranslationHistory,
             commands::clearTranslationHistory,
             commands::setActiveUser,
-            commands::clearActiveUser
+            commands::clearActiveUser,
+            commands::getTorrentSettings,
+            commands::saveTorrentSettings,
+            commands::saveTorrentCredentials,
+            commands::clearTorrentCredentials,
+            commands::testTorrentConnection,
+            commands::startTorrentTransfer,
+            commands::getTorrentTransfers,
+            commands::pollTorrentTransfers,
+            commands::pauseTorrentTransfer,
+            commands::resumeTorrentTransfer,
+            commands::cancelTorrentTransfer,
+            commands::stopAddonTorrentTransfers,
+            commands::stopAllTorrentTransfers,
+            commands::importFinishedTorrentTransfer,
+            commands::getAddonHealth
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

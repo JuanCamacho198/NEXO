@@ -170,6 +170,15 @@ pub(super) fn validate_setting(setting: &AppSettingDto) -> AppResult<()> {
             setting.key
         )));
     }
+    // Torrent settings carry security invariants (master switch requires an
+    // explicit consent acknowledgement, endpoint host must pass the guard) and
+    // are written only by the dedicated torrent settings commands.
+    if key.starts_with("torrent.") {
+        return Err(AppError::InvalidInput(format!(
+            "Setting '{}' is managed by the torrent settings commands",
+            setting.key
+        )));
+    }
 
     let parsed: Value = serde_json::from_str(&setting.value_json).map_err(|_| {
         AppError::InvalidInput(format!(
