@@ -366,7 +366,7 @@ jobs:
 
       - name: Verify Sentry DSN is inlined in the frontend bundle
         # Builds the frontend with the release env and fails before anything is
-        # uploaded when the bundle carries no Sentry ingest host. Prints only
+        # uploaded when the bundle does not contain the exact DSN. Prints only
         # pass or fail, never the DSN.
         if: startsWith(github.ref, 'refs/tags/')
         working-directory: desktop
@@ -379,10 +379,14 @@ jobs:
         shell: bash
         run: |
           bun run build > /dev/null 2>&1 || { echo "::error::Frontend build failed."; exit 1; }
-          if grep -rqE 'ingest(\.[a-z]+)?\.sentry\.io' dist --include='*.js'; then
-            echo "Sentry ingest host present in the built JS: pass"
+          if [ -z "${VITE_SENTRY_DSN:-}" ]; then
+            echo "::error::VITE_SENTRY_DSN is empty: fail."
+            exit 1
+          fi
+          if grep -rqF -- "$VITE_SENTRY_DSN" dist --include='*.js'; then
+            echo "Sentry DSN present in the built JS: pass"
           else
-            echo "::error::Sentry ingest host missing from the built JS: fail. The DSN was not inlined, so the shipped app would report nothing."
+            echo "::error::Sentry DSN missing from the built JS: fail. It was not inlined, so the shipped app would report nothing."
             exit 1
           fi
 
