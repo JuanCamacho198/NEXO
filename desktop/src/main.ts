@@ -16,6 +16,7 @@ import { SentrySink } from './lib/shared/logger/SentrySink';
 import { SentryMetricsSink } from './lib/shared/logger/SentryMetricsSink';
 import { metricsStore } from './lib/shared/logger/MetricsStore';
 import { getSentrySettings } from './lib/shared/logger/sentryConfig';
+import { syncTelemetryConsent } from './lib/shared/logger/telemetryConsent';
 import { METRIC_NAMES } from './lib/shared/logger/metricTypes';
 import { bucketDurationMs } from './lib/shared/logger/metricBuckets';
 import * as Sentry from '@sentry/browser';
@@ -31,6 +32,7 @@ const initLogger = async (): Promise<void> => {
   logger.registerSink(tauriSink);
 
   const sentrySettings = await getSentrySettings();
+  void syncTelemetryConsent(sentrySettings.enabled && sentrySettings.dsn.length > 0);
   if (sentrySettings.dsn) {
     const sentrySink = new SentrySink(sentrySettings);
     logger.registerSink(sentrySink);

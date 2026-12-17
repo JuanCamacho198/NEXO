@@ -76,10 +76,12 @@ export type SentryLikeEvent = {
   user?: { ip_address?: string | null; email?: string | null; username?: string | null };
   request?: {
     url?: string;
+    query_string?: unknown;
     cookies?: string | Record<string, string>;
     headers?: Record<string, string>;
   };
   message?: string;
+  breadcrumbs?: Array<{ message?: string; data?: Record<string, unknown> }>;
   exception?: { values?: Array<{ value?: string }> };
   [key: string]: unknown;
 };
@@ -130,6 +132,34 @@ function redactStringMessage(input: string): string {
     const escaped = param.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(`([?&])${escaped}=[^&\\s]+`, 'gi');
     result = result.replace(regex, `$1${param}=${REDACTED_VALUE}`);
+  }
+  return result;
+}
+
+// Search terms and API keys travel in URL query strings (`?q=...&key=...`).
+// Breadcrumbs, request URLs and messages keep the origin and path only.
+const URL_QUERY_PATTERN = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]*)\?[^\s#"'<>]*/gi;
+
+function stripUrlQueries(input: string): string {
+  return input.replace(URL_QUERY_PATTERN, '$1');
+}
+
+function scrubText(input: string): string {
+  return stripUrlQueries(redactStringMessage(input));
+}
+
+function scrubBreadcrumbData(data: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (shouldRedactKey(key)) {
+      result[key] = REDACTED_VALUE;
+    } else if (PATH_KEYS.includes(key) && typeof value === 'string') {
+      result[key] = basename(value);
+    } else if (typeof value === 'string') {
+      result[key] = scrubText(value);
+    } else {
+      result[key] = value;
+    }
   }
   return result;
 }
@@ -205,18 +235,30 @@ export function scrubEvent<T extends SentryLikeEvent>(event: T): T {
         request.cookies && Object.keys(request.cookies).length > 0
           ? REDACTED_VALUE
           : request.cookies,
+      ...(typeof request.url === 'string' ? { url: scrubText(request.url) } : {}),
+      ...(request.query_string === undefined ? {} : { query_string: REDACTED_VALUE }),
     };
   }
 
+  if (Array.isArray(event.breadcrumbs)) {
+    next.breadcrumbs = event.breadcrumbs.map((crumb) => ({
+      ...crumb,
+      ...(typeof crumb?.message === 'string' ? { message: scrubText(crumb.message) } : {}),
+      ...(crumb?.data && typeof crumb.data === 'object'
+        ? { data: scrubBreadcrumbData(crumb.data) }
+        : {}),
+    }));
+  }
+
   if (typeof event.message === 'string') {
-    next.message = redactStringMessage(event.message);
+    next.message = scrubText(event.message);
   }
 
   if (event.exception?.values) {
     next.exception = {
       ...event.exception,
       values: event.exception.values.map((v) =>
-        typeof v?.value === 'string' ? { ...v, value: redactStringMessage(v.value) } : v,
+        typeof v?.value === 'string' ? { ...v, value: scrubText(v.value) } : v,
       ),
     };
   }

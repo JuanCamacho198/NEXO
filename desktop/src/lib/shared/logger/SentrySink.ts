@@ -61,10 +61,10 @@ export class SentrySink implements LoggerSink {
         dsn: this.settings.dsn,
         release: this.settings.release,
         environment: this.settings.environment,
-        tracesSampleRate: this.settings.tracesSampleRate ?? 0.1,
+        tracesSampleRate: this.settings.tracesSampleRate ?? 0,
         sendDefaultPii: this.settings.sendDefaultPii ?? false,
         replaysSessionSampleRate: this.settings.replaysSessionSampleRate ?? 0,
-        replaysOnErrorSampleRate: this.settings.replaysOnErrorSampleRate ?? 0.1,
+        replaysOnErrorSampleRate: this.settings.replaysOnErrorSampleRate ?? 0,
         // `maskAllText` / `maskAllInputs` are replay-integration options, not
         // top-level init options in `@sentry/browser` v10. See
         // https://docs.sentry.io/platforms/javascript/session-replay/configuration/
