@@ -671,9 +671,9 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrentTransfers.import.retry': 'Reintentar importación',
   'addons.readSheet.empty.title': 'Sin acceso de lectura',
   'addons.readSheet.empty.body': 'Este complemento no ofrece opciones de lectura para este título.',
-  'settings.torrent.title': 'Soporte de torrents (uTorrent)',
+  'settings.torrent.title': 'Soporte de torrents',
   'settings.torrent.description':
-    'Entrega opciones de torrent de los complementos a un WebUI local de uTorrent que tú controlas. Desactivado por defecto.',
+    'Descarga opciones de torrent de los complementos con el motor integrado (predeterminado) o un WebUI local de uTorrent que tú controlas. Desactivado por defecto.',
   'settings.torrent.warning':
     'Responsabilidad legal: descarga solo contenido que tengas derecho legal a descargar. Cuando el soporte de torrents está activo y permites torrents para un complemento, NEXO envía a tu cliente de torrent local solo el info hash validado (o el enlace magnet reconstruido), los trackers y los metadatos de selección de archivos; nunca tu biblioteca ni tus archivos.',
   'settings.torrent.master.label': 'Activar soporte de torrents',
@@ -746,6 +746,49 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.torrent.test.credentialStoreError':
     'El almacén de credenciales no está disponible, por lo que no se pudieron leer las credenciales guardadas.',
   'settings.torrent.test.invalidConfig': 'La configuración del cliente de torrents no es válida.',
+  'settings.torrent.engine.label': 'Motor de torrents',
+  'settings.torrent.engine.builtin': 'Motor integrado (recomendado)',
+  'settings.torrent.engine.builtinDescription':
+    'Descarga directamente dentro de NEXO. No requiere otra aplicación, puerto ni credenciales.',
+  'settings.torrent.engine.utorrent': 'uTorrent (externo)',
+  'settings.torrent.engine.utorrentDescription':
+    'Se conecta a un WebUI local de uTorrent que tú controlas.',
+  'settings.torrent.builtin.title': 'Ajustes del motor integrado',
+  'settings.torrent.builtin.description':
+    'Las descargas se guardan en los datos de la aplicación de NEXO salvo que elijas otra carpeta. Los datos descargados nunca se eliminan automáticamente.',
+  'settings.torrent.builtin.defaultDir': 'Carpeta predeterminada: {{dir}}',
+  'settings.torrent.builtin.downloadDir.label': 'Carpeta de descargas personalizada (opcional)',
+  'settings.torrent.builtin.downloadDir.placeholder':
+    'Déjala vacía para usar la carpeta predeterminada',
+  'settings.torrent.builtin.downloadDir.hint':
+    'Usa una ruta absoluta. Déjala vacía para usar la carpeta predeterminada de arriba.',
+  'settings.torrent.builtin.listenPort.label': 'Puerto de escucha',
+  'settings.torrent.builtin.listenPort.hint': '0 usa un puerto libre aleatorio.',
+  'settings.torrent.builtin.dht.label': 'Activar DHT',
+  'settings.torrent.builtin.dht.description':
+    'Ayuda a encontrar pares cuando un torrent no tiene trackers HTTP. Activado por defecto.',
+  'settings.torrent.builtin.lsd.label': 'Descubrimiento local de pares (LSD)',
+  'settings.torrent.builtin.lsd.description':
+    'Desactivado por defecto. Solo busca pares en tu red local.',
+  'settings.torrent.builtin.upnp.label': 'Reenvío de puertos UPnP',
+  'settings.torrent.builtin.upnp.description':
+    'Desactivado por defecto. Pide al router que reenvíe el puerto de escucha.',
+  'settings.torrent.builtin.seedPolicy.label': 'Política de siembra',
+  'settings.torrent.builtin.seedPolicy.stopAfterImport':
+    'Detener la siembra tras importar (predeterminado)',
+  'settings.torrent.builtin.seedPolicy.keepSeeding': 'Seguir sembrando tras importar',
+  'settings.torrent.builtin.seedPolicy.hint':
+    'La siembra se detiene cuando el archivo se importa, salvo que elijas mantenerla. Los datos descargados nunca se eliminan automáticamente.',
+  'settings.torrent.builtin.downloadRateCap.label': 'Límite de descarga (bytes/s)',
+  'settings.torrent.builtin.uploadRateCap.label': 'Límite de subida (bytes/s)',
+  'settings.torrent.builtin.rateCap.hint': '0 significa sin límite.',
+  'settings.torrent.builtin.errors.portInvalid':
+    'El puerto de escucha debe ser un número entero entre 0 y 65535.',
+  'settings.torrent.builtin.errors.dirInvalid':
+    'La carpeta de descargas debe ser una ruta absoluta sin segmentos ".." ni caracteres de control.',
+  'settings.torrent.builtin.errors.rateCapInvalid':
+    'Los límites de velocidad deben ser números enteros entre 0 y 1000000000 bytes por segundo.',
+  'settings.torrent.test.okBuiltin': 'El motor de torrents integrado está listo.',
   'settings.data.exportHighlights': 'Exportar resaltados',
   'settings.data.exportHighlightsDescription': 'Resaltados y notas · JSON o Markdown',
   'settings.data.allBooks': 'Todos los libros',

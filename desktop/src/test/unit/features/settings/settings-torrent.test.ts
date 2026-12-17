@@ -14,6 +14,7 @@ import userEvent from '@testing-library/user-event';
 import { invoke } from '@tauri-apps/api/core';
 import SettingsTorrentSection from '$lib/features/settings/components/SettingsTorrentSection.svelte';
 import {
+  builtinValidationMessageKey,
   createSettingsTorrentState,
   endpointValidationMessageKey,
   torrentConnectionMessageKey,
@@ -98,6 +99,94 @@ describe('settings torrent state', () => {
     expect(state.hasStoredUsername).toBe(false);
     expect(state.hasStoredPassword).toBe(false);
     expect(state.credentialsStatus).toBe('none');
+    expect(state.engine).toBe('builtin');
+    expect(state.builtinDownloadDir).toBe('');
+    expect(state.builtinDefaultDownloadDir).toBe('');
+    expect(state.builtinListenPort).toBe(0);
+    expect(state.builtinDht).toBe(true);
+    expect(state.builtinLsd).toBe(false);
+    expect(state.builtinUpnp).toBe(false);
+    expect(state.builtinSeedPolicy).toBe('stop-after-import');
+    expect(state.builtinDownloadRateCapBps).toBe(0);
+    expect(state.builtinUploadRateCapBps).toBe(0);
+    expect(state.builtinValidationError).toBeNull();
+  });
+
+  it('engine switch keeps the master switch/consent untouched and persists the chosen engine', async () => {
+    const { state, save } = hooked();
+    await state.refresh();
+    await state.handleToggleConsentAcknowledged(true);
+    state.setEngine('utorrent');
+    expect(state.engine).toBe('utorrent');
+    expect(state.consentAcknowledged).toBe(true);
+    expect(state.enabled).toBe(false);
+    await state.handleSaveSettings();
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        engine: 'utorrent',
+        builtinDht: true,
+        builtinSeedPolicy: 'stop-after-import',
+        builtinListenPort: 0,
+      }),
+    );
+    state.setEngine('builtin');
+    expect(state.engine).toBe('builtin');
+  });
+
+  it('builtin settings validation blocks saving invalid values and reports the key', async () => {
+    const { state, save, pushToast } = hooked();
+    await state.refresh();
+    state.setBuiltinDownloadDir('relative/folder');
+    expect(state.builtinValidationError).toBe('dirInvalid');
+    expect(builtinValidationMessageKey('dirInvalid')).toBe(
+      'settings.torrent.builtin.errors.dirInvalid',
+    );
+    await state.handleSaveSettings();
+    expect(save).not.toHaveBeenCalled();
+    expect(state.lastErrorKey).toBe('settings.torrent.builtin.errors.dirInvalid');
+    expect(pushToast).toHaveBeenCalledWith('error', 'settings.torrent.builtin.errors.dirInvalid');
+
+    state.setBuiltinDownloadDir('');
+    state.setBuiltinListenPort(70000);
+    expect(state.builtinValidationError).toBe('portInvalid');
+    state.setBuiltinListenPort(0);
+    state.setBuiltinUploadRateCapBps(1000000001);
+    expect(state.builtinValidationError).toBe('rateCapInvalid');
+    state.setBuiltinUploadRateCapBps(0);
+    expect(state.builtinValidationError).toBeNull();
+    await state.handleSaveSettings();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('builtin test connection skips credentials and uses the builtin ok message', async () => {
+    const testConnection = vi.fn(async (): Promise<TorrentConnectionResult> => ({
+      status: 'ok',
+      detail: null,
+    }));
+    const { state, save, saveCredentials } = hooked({ testConnection });
+    await state.refresh();
+    state.setBuiltinDownloadDir('C:\\Torrents');
+    state.setBuiltinListenPort(51413);
+    state.setBuiltinDht(false);
+    state.setBuiltinSeedPolicy('keep-seeding');
+    state.setUsername('admin');
+    state.setPassword('secret');
+    await state.handleTestConnection();
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        engine: 'builtin',
+        builtinDownloadDir: 'C:\\Torrents',
+        builtinListenPort: 51413,
+        builtinDht: false,
+        builtinSeedPolicy: 'keep-seeding',
+      }),
+    );
+    expect(saveCredentials).not.toHaveBeenCalled();
+    expect(testConnection).toHaveBeenCalledTimes(1);
+    expect(state.testResult).toEqual({ status: 'ok', detail: null });
+    expect(torrentConnectionMessageKey('ok', 'builtin')).toBe('settings.torrent.test.okBuiltin');
+    expect(torrentConnectionMessageKey('ok')).toBe('settings.torrent.test.ok');
+    expect(torrentConnectionMessageKey('timeout', 'builtin')).toBe('settings.torrent.test.timeout');
   });
 
   it('master switch stays off until the legal acknowledgement is confirmed', async () => {
@@ -269,6 +358,7 @@ describe('settings torrent state', () => {
       }),
     });
     await state.refresh();
+    state.setEngine('utorrent');
     state.setEndpointHost('localhost');
     state.setUsername('admin');
     state.setPassword('secret');
@@ -302,7 +392,9 @@ describe('settings torrent state', () => {
 });
 
 describe('SettingsTorrentSection component', () => {
-  function installBackend(): { current: TorrentSettings; calls: string[] } {
+  function installBackend(
+    testResult: TorrentConnectionResult = { status: 'connectionRefused', detail: 'refused' },
+  ): { current: TorrentSettings; calls: string[] } {
     const backend = {
       current: { ...DEFAULT_TORRENT_SETTINGS } as TorrentSettings,
       calls: [] as string[],
@@ -335,7 +427,7 @@ describe('SettingsTorrentSection component', () => {
           };
           return { hasStoredUsername: false, hasStoredPassword: false };
         case 'testTorrentConnection':
-          return { status: 'connectionRefused', detail: 'refused' };
+          return testResult;
         default:
           throw new Error(`unexpected command ${cmd}`);
       }
@@ -343,7 +435,7 @@ describe('SettingsTorrentSection component', () => {
     return backend;
   }
 
-  it('renders warnings, defaults off, gates enabling on acknowledgement and shows typed test result', async () => {
+  it('defaults to the builtin engine, keeps warnings and consent visible and adapts the connection test', async () => {
     const user = userEvent.setup();
     const backend = installBackend();
     render(SettingsTorrentSection, { t });
@@ -351,14 +443,15 @@ describe('SettingsTorrentSection component', () => {
     await waitFor(() => expect(master.disabled).toBe(false));
     expect(master.getAttribute('aria-checked')).toBe('false');
     expect(screen.getByText('settings.torrent.warning')).toBeTruthy();
-    expect(screen.getByText('settings.torrent.allowLan.warning')).toBeTruthy();
-    expect((screen.getByTestId('torrent-endpoint-host') as HTMLInputElement).value).toBe(
-      '127.0.0.1',
+    expect((screen.getByTestId('torrent-engine-select') as HTMLSelectElement).value).toBe(
+      'builtin',
     );
-    expect((screen.getByTestId('torrent-endpoint-port') as HTMLInputElement).value).toBe('8080');
-    expect((screen.getByTestId('torrent-endpoint-base-path') as HTMLInputElement).value).toBe(
-      '/gui/',
-    );
+    expect(screen.getByTestId('torrent-builtin-section')).toBeTruthy();
+    expect(screen.getByTestId('torrent-builtin-default-dir')).toBeTruthy();
+    expect(screen.queryByTestId('torrent-endpoint-host')).toBeNull();
+    expect(screen.queryByTestId('torrent-allow-lan-switch')).toBeNull();
+    expect(screen.queryByTestId('torrent-username')).toBeNull();
+    expect(screen.queryByText('settings.torrent.allowLan.warning')).toBeNull();
 
     await user.click(master);
     expect(master.getAttribute('aria-checked')).toBe('false');
@@ -377,18 +470,73 @@ describe('SettingsTorrentSection component', () => {
     expect(result.textContent).toContain('settings.torrent.test.connectionRefused');
   });
 
-  it('shows endpoint validation errors, disables save, and keeps credentials write-only', async () => {
+  it('saves builtin settings from the UI and shows the builtin ok message', async () => {
+    const user = userEvent.setup();
+    const backend = installBackend({ status: 'ok', detail: null });
+    render(SettingsTorrentSection, { t });
+    const master = screen.getByTestId('torrent-master-switch') as HTMLButtonElement;
+    await waitFor(() => expect(master.disabled).toBe(false));
+
+    const dirInput = screen.getByTestId('torrent-builtin-download-dir') as HTMLInputElement;
+    await user.type(dirInput, 'C:\\Torrents');
+    const portInput = screen.getByTestId('torrent-builtin-listen-port') as HTMLInputElement;
+    await user.clear(portInput);
+    await user.type(portInput, '51413');
+    await user.click(screen.getByTestId('torrent-builtin-lsd'));
+    await user.selectOptions(screen.getByTestId('torrent-builtin-seed-policy'), 'keep-seeding');
+    const downloadCap = screen.getByTestId('torrent-builtin-download-cap') as HTMLInputElement;
+    await user.clear(downloadCap);
+    await user.type(downloadCap, '125000');
+
+    await user.click(screen.getByRole('button', { name: 'settings.torrent.save' }));
+    await waitFor(() => expect(backend.current.builtinLsd).toBe(true));
+    expect(backend.current.engine).toBe('builtin');
+    expect(backend.current.builtinDownloadDir).toBe('C:\\Torrents');
+    expect(backend.current.builtinListenPort).toBe(51413);
+    expect(backend.current.builtinSeedPolicy).toBe('keep-seeding');
+    expect(backend.current.builtinDownloadRateCapBps).toBe(125000);
+
+    await user.click(screen.getByRole('button', { name: 'settings.torrent.test.button' }));
+    const result = await screen.findByTestId('torrent-test-result');
+    expect(result.getAttribute('data-status')).toBe('ok');
+    expect(result.textContent).toContain('settings.torrent.test.okBuiltin');
+  });
+
+  it('switches between builtin and uTorrent sections', async () => {
+    const user = userEvent.setup();
+    installBackend();
+    render(SettingsTorrentSection, { t });
+    const engine = screen.getByTestId('torrent-engine-select') as HTMLSelectElement;
+    await waitFor(() => expect(engine.disabled).toBe(false));
+
+    await user.selectOptions(engine, 'utorrent');
+    expect(screen.getByTestId('torrent-utorrent-section')).toBeTruthy();
+    expect(screen.queryByTestId('torrent-builtin-section')).toBeNull();
+    expect(screen.getByText('settings.torrent.allowLan.warning')).toBeTruthy();
+    expect((screen.getByTestId('torrent-endpoint-host') as HTMLInputElement).value).toBe(
+      '127.0.0.1',
+    );
+    expect((screen.getByTestId('torrent-endpoint-port') as HTMLInputElement).value).toBe('8080');
+    expect((screen.getByTestId('torrent-endpoint-base-path') as HTMLInputElement).value).toBe(
+      '/gui/',
+    );
+
+    await user.selectOptions(engine, 'builtin');
+    expect(screen.getByTestId('torrent-builtin-section')).toBeTruthy();
+    expect(screen.queryByTestId('torrent-endpoint-host')).toBeNull();
+  });
+
+  it('shows builtin validation errors, disables save, and keeps credentials write-only', async () => {
     const user = userEvent.setup();
     const backend = installBackend();
     render(SettingsTorrentSection, { t });
     const master = screen.getByTestId('torrent-master-switch') as HTMLButtonElement;
     await waitFor(() => expect(master.disabled).toBe(false));
 
-    const hostInput = screen.getByTestId('torrent-endpoint-host') as HTMLInputElement;
-    await user.clear(hostInput);
-    await user.type(hostInput, '127.0.0.1/evil');
+    const dirInput = screen.getByTestId('torrent-builtin-download-dir') as HTMLInputElement;
+    await user.type(dirInput, 'relative/folder');
     expect(screen.getByRole('alert').textContent).toBe(
-      'settings.torrent.endpoint.errors.hostInvalid',
+      'settings.torrent.builtin.errors.dirInvalid',
     );
     const saveButton = screen.getByRole('button', { name: 'settings.torrent.save' });
     expect((saveButton as HTMLButtonElement).disabled).toBe(true);
@@ -397,6 +545,16 @@ describe('SettingsTorrentSection component', () => {
     expect(backend.calls.filter((cmd) => cmd === 'saveTorrentSettings').length).toBe(
       saveCallsBefore,
     );
+    await user.clear(dirInput);
+
+    await user.selectOptions(screen.getByTestId('torrent-engine-select'), 'utorrent');
+    const hostInput = screen.getByTestId('torrent-endpoint-host') as HTMLInputElement;
+    await user.clear(hostInput);
+    await user.type(hostInput, '127.0.0.1/evil');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'settings.torrent.endpoint.errors.hostInvalid',
+    );
+    expect((saveButton as HTMLButtonElement).disabled).toBe(true);
 
     await user.clear(hostInput);
     await user.type(hostInput, 'localhost');
@@ -410,6 +568,7 @@ describe('SettingsTorrentSection component', () => {
     );
     expect((screen.getByTestId('torrent-username') as HTMLInputElement).value).toBe('');
     expect((screen.getByTestId('torrent-password') as HTMLInputElement).value).toBe('');
+    expect((saveButton as HTMLButtonElement).disabled).toBe(false);
   });
 });
 
@@ -428,6 +587,8 @@ describe('settings torrent composition wiring', () => {
     expect(component).toContain('settings.torrent.allowLan.warning');
     expect(component).toContain('role="switch"');
     expect(component).toContain('type="password"');
+    expect(component).toContain('settings.torrent.engine.label');
+    expect(component).toContain('settings.torrent.builtin.title');
   });
 
   it('ships English and neutral Spanish strings for every torrent settings surface', () => {
@@ -439,6 +600,11 @@ describe('settings torrent composition wiring', () => {
       'settings.torrent.allowLan.warning',
       'settings.torrent.test.connectionRefused',
       'settings.torrent.credentials.description',
+      'settings.torrent.engine.label',
+      'settings.torrent.builtin.title',
+      'settings.torrent.builtin.seedPolicy.keepSeeding',
+      'settings.torrent.builtin.errors.dirInvalid',
+      'settings.torrent.test.okBuiltin',
     ]) {
       expect(en).toContain(`'${key}'`);
       expect(es).toContain(`'${key}'`);
