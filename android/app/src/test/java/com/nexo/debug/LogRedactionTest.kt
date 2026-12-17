@@ -102,4 +102,35 @@ class LogRedactionTest {
         assertTrue(LogRedaction.isSensitiveKey("BOOK_CONTENT"))
         assertFalse(LogRedaction.isSensitiveKey("author"))
     }
+
+    private val accountId = "3f2b8c1e-5d4a-4b7e-9a10-c0ffee123456"
+    private val bookId = "0a1b2c3d-1111-2222-3333-444455556666"
+
+    @Test
+    fun `account ids are redacted in keyed and path positions`() {
+        val inputs =
+            listOf(
+                "GET /rest/v1/user_books?user_id=eq.$accountId&select=*",
+                "{\"userId\":\"$accountId\"}",
+                "sync failed userId: $accountId",
+                "download books/$accountId/$bookId.epub failed",
+            )
+        for (input in inputs) {
+            val out = LogRedaction.redactString(input)
+            assertFalse("account id leaked: $out", out.contains(accountId))
+            assertEquals("not idempotent: $out", out, LogRedaction.redactString(out))
+        }
+    }
+
+    @Test
+    fun `book ids stay readable for diagnosis`() {
+        val out = LogRedaction.redactString("download books/$accountId/$bookId.epub failed bookId=$bookId")
+        assertTrue("book id must survive: $out", out.contains(bookId))
+    }
+
+    @Test
+    fun `sentry scrubber redacts account ids too`() {
+        val out = SentryPiiScrubber.redactStringMessage("permission denied for user_id=eq.$accountId")
+        assertFalse(out.contains(accountId))
+    }
 }
