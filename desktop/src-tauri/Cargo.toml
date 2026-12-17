@@ -42,6 +42,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 futures-util = { version = "0.3", default-features = false }
 url = "2"
 unicode-normalization = "0.1"
+librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", features = ["time"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
@@ -87,6 +89,7 @@ tempfile = "3.10"
 # The `define` cascade tests drive the production shape — a task awaiting a
 # source that does real I/O — which needs a runtime that is NOT started inside a
 # conventional `#[test]`. `tokio` is the runtime Tauri itself uses, so the test
-# exercises the real thing rather than a stand-in. Test-only: production never
-# names it (it reaches the runtime through `tauri`).
-tokio = { version = "1", features = ["rt", "macros", "net", "time"] }
+# exercises the real thing rather than a stand-in. Production only uses
+# `tokio::time` (the embedded torrent engine); the extra test features add the
+# multi-thread runtime librqbit's blocking spawner requires.
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "time"] }
