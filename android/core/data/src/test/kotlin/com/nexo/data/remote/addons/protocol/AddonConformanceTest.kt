@@ -21,6 +21,7 @@ import org.json.JSONTokener
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Shared conformance corpus, read from the same JSON the TypeScript package
@@ -361,6 +362,37 @@ class AddonConformanceTest {
         }
 
         assertNoDiffs(diffs)
+    }
+
+    @Test
+    fun `cache hints every fixture case parses to its expected hints`() {
+        val corpus = readCorpusJson("cache-hints.json")
+        val diffs = mutableListOf<String>()
+        for ((index, element) in corpus.getValue("cases").jsonArray.withIndex()) {
+            val case = element.jsonObject
+            val name = case["name"]?.jsonPrimitive?.contentOrNull ?: "case #$index"
+            val raw = JSONTokener(case.getValue("raw").toString()).nextValue()
+            val actual = readCacheHints(raw)
+            val expectedMax = case.getValue("cacheMaxAge")
+            val expectedStale = case.getValue("staleRevalidate")
+            if (!matchesHint(actual.cacheMaxAge, expectedMax)) {
+                diffs += "$name: cacheMaxAge: expected $expectedMax, got ${actual.cacheMaxAge}"
+            }
+            if (!matchesHint(actual.staleRevalidate, expectedStale)) {
+                diffs += "$name: staleRevalidate: expected $expectedStale, got ${actual.staleRevalidate}"
+            }
+        }
+        assertNoDiffs(diffs)
+    }
+
+    private fun matchesHint(
+        actual: Double?,
+        expected: JsonElement,
+    ): Boolean {
+        if (expected is JsonNull) return actual == null
+        if (actual == null) return false
+        val expectedNumber = expected.jsonPrimitive.doubleOrNull ?: return false
+        return abs(actual - expectedNumber) < 1e-9
     }
 
     /**

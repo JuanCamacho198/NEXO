@@ -29,4 +29,16 @@ data class AddonEntity(
     val position: Int = 0,
     @ColumnInfo(name = "updated_at_epoch_millis", defaultValue = "0")
     val updatedAtEpochMillis: Long = addedAt,
+    /** Local-only manifest refresh metadata (never synced). */
+    @ColumnInfo(name = "manifest_etag")
+    val manifestEtag: String? = null,
+    @ColumnInfo(name = "manifest_checked_at", defaultValue = "0")
+    val manifestCheckedAt: Long = 0L,
+    /** Local-only per-addon health (never synced). */
+    @ColumnInfo(name = "last_error_code")
+    val lastErrorCode: String? = null,
+    @ColumnInfo(name = "last_error_at", defaultValue = "0")
+    val lastErrorAt: Long = 0L,
+    @ColumnInfo(name = "last_ok_at", defaultValue = "0")
+    val lastOkAt: Long = 0L,
 )

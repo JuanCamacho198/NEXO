@@ -86,6 +86,11 @@ class AddonSync(
                 addedAt = local?.addedAt ?: remoteAt,
                 position = remote.position,
                 updatedAtEpochMillis = remoteAt,
+                manifestEtag = local?.manifestEtag,
+                manifestCheckedAt = local?.manifestCheckedAt ?: 0L,
+                lastErrorCode = local?.lastErrorCode,
+                lastErrorAt = local?.lastErrorAt ?: 0L,
+                lastOkAt = local?.lastOkAt ?: 0L,
             ),
         )
         consent.setConsentSnapshot(

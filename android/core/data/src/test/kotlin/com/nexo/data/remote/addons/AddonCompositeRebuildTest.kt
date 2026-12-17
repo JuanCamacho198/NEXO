@@ -69,13 +69,19 @@ private class ScriptedTransport(
 ) : AddonHttpTransport {
     private val queue = resources.toMutableList()
 
-    override suspend fun fetch(url: String): AddonResource = queue.removeAt(0)
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource = queue.removeAt(0)
 }
 
 private class PayloadTransport : AddonHttpTransport {
     val calls = mutableListOf<String>()
 
-    override suspend fun fetch(url: String): AddonResource {
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource {
         calls.add(url)
         return AddonResource(200, "application/json", DETAILS_PAYLOAD.toByteArray(Charsets.UTF_8))
     }

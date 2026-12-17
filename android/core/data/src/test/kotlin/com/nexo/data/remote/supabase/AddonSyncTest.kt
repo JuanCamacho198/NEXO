@@ -110,6 +110,10 @@ class AddonSyncTest {
         assertEquals("true", row.getValue("stream_consent").toString())
         assertEquals("null", row.getValue("deleted_at").toString())
         assertTrue(row.getValue("manifest_json") is JsonObject)
+        assertFalse(row.containsKey("manifest_etag"))
+        assertFalse(row.containsKey("manifest_checked_at"))
+        assertFalse(row.containsKey("last_error_code"))
+        assertFalse(row.containsKey("last_ok_at"))
 
         val malformed = JSONObject(push.toPayload()).put("manifestJson", "not-an-object").toString()
         assertNull(parseAddonPush(malformed))
@@ -182,6 +186,40 @@ class AddonSyncTest {
             assertTrue(consent.hasConsent(addonId()))
             assertTrue(consent.hasLibraryMetaConsent(addonId()))
             assertEquals(remoteStampMillis(remote.updatedAt), consent.consentUpdatedAt(addonId()))
+        }
+
+    @Test
+    fun `pull preserves local-only manifest refresh and health columns`() =
+        runBlocking {
+            db.addonDao().upsert(
+                AddonEntity(
+                    id = addonId(),
+                    url = URL,
+                    manifestJson = MANIFEST,
+                    enabled = true,
+                    addedAt = 123L,
+                    position = 0,
+                    updatedAtEpochMillis = 1_000L,
+                    manifestEtag = "\"local-etag\"",
+                    manifestCheckedAt = 2_000L,
+                    lastErrorCode = "STATUS",
+                    lastErrorAt = 3_000L,
+                    lastOkAt = 4_000L,
+                ),
+            )
+            coEvery { dataSource.fetchChangesSince(USER, null) } returns
+                AddonChanges(listOf(remote(updatedAt = "2026-12-16T10:00:05Z", enabled = false, position = 4)))
+
+            sync.pull(USER, null)
+
+            val row = db.addonDao().getById(addonId())!!
+            assertFalse(row.enabled)
+            assertEquals(4, row.position)
+            assertEquals("\"local-etag\"", row.manifestEtag)
+            assertEquals(2_000L, row.manifestCheckedAt)
+            assertEquals("STATUS", row.lastErrorCode)
+            assertEquals(3_000L, row.lastErrorAt)
+            assertEquals(4_000L, row.lastOkAt)
         }
 
     @Test

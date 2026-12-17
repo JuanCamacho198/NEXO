@@ -2,15 +2,20 @@ package com.nexo.data.remote.addons.protocol
 
 import com.nexo.data.remote.addons.AddonFetchException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 
 /** Response bound from the protocol contract: 512 KiB per payload body. */
 private const val MAX_BODY_BYTES = 512 * 1024
@@ -37,6 +42,18 @@ private val DEFAULT_TTL_MS =
  * sleeping, and entries are held least-recently-used first: a `get` moves a
  * key to the back, and `set` evicts from the front at `maxEntries`.
  */
+sealed class CacheLookup {
+    data class Fresh(
+        val value: Any,
+    ) : CacheLookup()
+
+    data class Stale(
+        val value: Any,
+    ) : CacheLookup()
+
+    data object Miss : CacheLookup()
+}
+
 class TtlCache(
     private val now: () -> Long = System::currentTimeMillis,
     maxEntries: Int = DEFAULT_MAX_CACHE_ENTRIES,
@@ -44,29 +61,36 @@ class TtlCache(
     private class Entry(
         val value: Any,
         val expiresAt: Long,
+        val staleUntil: Long,
     )
 
     private val capacity: Int = maxOf(1, maxEntries)
     private val entries = LinkedHashMap<String, Entry>()
 
-    /** `null` when absent or expired. A ttl boundary is already expired. */
-    fun get(key: String): Any? {
-        val entry = entries[key] ?: return null
-        if (entry.expiresAt <= now()) {
+    /** Fresh, stale within the revalidate window, or missing. A ttl boundary is already expired. */
+    fun lookup(key: String): CacheLookup {
+        val entry = entries[key] ?: return CacheLookup.Miss
+        val current = now()
+        if (entry.expiresAt > current) {
+            // Re-inserting moves the key to the back of the map: the LRU order.
             entries.remove(key)
-            return null
+            entries[key] = entry
+            return CacheLookup.Fresh(entry.value)
         }
-        // Re-inserting moves the key to the back of the map: the LRU order.
+        if (entry.staleUntil > current) return CacheLookup.Stale(entry.value)
         entries.remove(key)
-        entries[key] = entry
-        return entry.value
+        return CacheLookup.Miss
     }
+
+    /** `null` when absent or expired. A ttl boundary is already expired. */
+    fun get(key: String): Any? = (lookup(key) as? CacheLookup.Fresh)?.value
 
     /** A non-positive ttl stores nothing and drops any stale value for the key. */
     fun set(
         key: String,
         value: Any,
         ttlMs: Long,
+        staleWindowMs: Long = 0L,
     ) {
         entries.remove(key)
         if (ttlMs <= 0) return
@@ -78,7 +102,10 @@ class TtlCache(
                 entries.remove(oldest)
             }
         }
-        entries[key] = Entry(value, now() + ttlMs)
+        val expiresAt = now() + ttlMs
+        val window = maxOf(0L, staleWindowMs)
+        val staleUntil = if (window > Long.MAX_VALUE - expiresAt) Long.MAX_VALUE else expiresAt + window
+        entries[key] = Entry(value, expiresAt, staleUntil)
     }
 
     fun clear() {
@@ -89,7 +116,7 @@ class TtlCache(
         val current = now()
         val iterator = entries.entries.iterator()
         while (iterator.hasNext()) {
-            if (iterator.next().value.expiresAt <= current) iterator.remove()
+            if (iterator.next().value.staleUntil <= current) iterator.remove()
         }
     }
 }
@@ -285,6 +312,7 @@ class AddonClient(
     breaker: CircuitBreaker? = null,
     timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     now: () -> Long = System::currentTimeMillis,
+    refreshScope: CoroutineScope? = null,
 ) {
     private class Job<T>(
         val addon: AddonDescriptorV3,
@@ -298,12 +326,14 @@ class AddonClient(
         val items: List<T>?,
         val reason: FailureReason?,
         val addonId: String,
+        val fromCache: Boolean = false,
     ) {
         companion object {
             fun <T> ok(
                 items: List<T>,
                 addonId: String,
-            ): Attempt<T> = Attempt(items, null, addonId)
+                fromCache: Boolean = false,
+            ): Attempt<T> = Attempt(items, null, addonId, fromCache)
 
             fun <T> failed(
                 reason: FailureReason,
@@ -325,6 +355,9 @@ class AddonClient(
     private val timeout: Long = timeoutMs
     private val cacheStore: TtlCache = cache ?: TtlCache(now = now)
     private val circuit: CircuitBreaker = breaker ?: CircuitBreaker(now = now)
+    private val backgroundScope: CoroutineScope =
+        refreshScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val refreshInFlight = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun searchCatalog(
         addons: List<AddonDescriptorV3>,
@@ -474,10 +507,17 @@ class AddonClient(
     }
 
     private suspend fun <T> readAddonResource(job: Job<T>): Attempt<T> {
-        val cached = cacheStore.get(job.cacheKey)
-        if (cached != null) {
-            @Suppress("UNCHECKED_CAST")
-            return Attempt.ok(cached as List<T>, job.addon.id)
+        when (val found = cacheStore.lookup(job.cacheKey)) {
+            is CacheLookup.Fresh -> {
+                @Suppress("UNCHECKED_CAST")
+                return Attempt.ok(found.value as List<T>, job.addon.id, fromCache = true)
+            }
+            is CacheLookup.Stale -> {
+                triggerBackgroundRefresh(job)
+                @Suppress("UNCHECKED_CAST")
+                return Attempt.ok(found.value as List<T>, job.addon.id, fromCache = true)
+            }
+            CacheLookup.Miss -> Unit
         }
 
         val response =
@@ -500,8 +540,54 @@ class AddonClient(
             } catch (_: Exception) {
                 return Attempt.failed(FailureReason.PAYLOAD, job.addon.id)
             }
-        cacheStore.set(job.cacheKey, items, effectiveTtlMs(job.ttlMs, response.cacheControl))
+        storeResponse(job, response, items)
         return Attempt.ok(items, job.addon.id)
+    }
+
+    private fun <T> storeResponse(
+        job: Job<T>,
+        response: ResourceResponse,
+        items: List<T>,
+    ) {
+        val hints = readCacheHints(response.body)
+        val hintTtlMs = hints.cacheMaxAge?.let(::secondsToMillis)
+        val baseTtlMs = hintTtlMs ?: job.ttlMs
+        val ttlMs = if (hintTtlMs == 0L) 0L else effectiveTtlMs(baseTtlMs, response.cacheControl)
+        val staleWindowMs = hints.staleRevalidate?.let(::secondsToMillis) ?: 0L
+        cacheStore.set(job.cacheKey, items, ttlMs, staleWindowMs)
+    }
+
+    private fun <T> triggerBackgroundRefresh(job: Job<T>) {
+        if (!refreshInFlight.add(job.cacheKey)) return
+        backgroundScope.launch {
+            try {
+                val response =
+                    try {
+                        transport.fetch(job.url, timeout)
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Exception) {
+                        return@launch
+                    }
+                if (response.status !in 200..299) return@launch
+                if (exceedsBodyCap(response.body)) return@launch
+                val items =
+                    try {
+                        job.read(response.body, job.addon)
+                    } catch (_: Exception) {
+                        return@launch
+                    }
+                storeResponse(job, response, items)
+            } finally {
+                refreshInFlight.remove(job.cacheKey)
+            }
+        }
+    }
+
+    private fun secondsToMillis(seconds: Double): Long {
+        val ms = seconds * MILLIS_PER_SECOND
+        if (ms <= 0.0) return 0L
+        return if (ms >= Long.MAX_VALUE.toDouble()) Long.MAX_VALUE else ms.toLong()
     }
 
     private fun cacheKeyOf(

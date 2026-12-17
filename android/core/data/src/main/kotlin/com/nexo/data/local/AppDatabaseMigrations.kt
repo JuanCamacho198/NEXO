@@ -1359,6 +1359,22 @@ object AppDatabaseMigrations {
             }
         }
 
+    /**
+     * Local-only manifest refresh + health columns on installed_addons. Never
+     * synced: outbox payloads stay the full synced row, so these columns default
+     * to absent/zero and an existing row is untouched until it refreshes.
+     */
+    val MIGRATION_43_44 =
+        object : Migration(43, 44) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE installed_addons ADD COLUMN manifest_etag TEXT")
+                connection.execSQL("ALTER TABLE installed_addons ADD COLUMN manifest_checked_at INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE installed_addons ADD COLUMN last_error_code TEXT")
+                connection.execSQL("ALTER TABLE installed_addons ADD COLUMN last_error_at INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE installed_addons ADD COLUMN last_ok_at INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1403,5 +1419,6 @@ object AppDatabaseMigrations {
             MIGRATION_40_41,
             MIGRATION_41_42,
             MIGRATION_42_43,
+            MIGRATION_43_44,
         )
 }

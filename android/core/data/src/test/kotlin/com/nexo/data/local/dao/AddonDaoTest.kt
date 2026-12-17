@@ -108,6 +108,27 @@ class AddonDaoTest {
         }
 
     @Test
+    fun `local refresh and health columns roundtrip through upsert and getById`() =
+        runBlocking {
+            val addon =
+                entity(urlA()).copy(
+                    manifestEtag = "\"etag-1\"",
+                    manifestCheckedAt = 123L,
+                    lastErrorCode = "STATUS",
+                    lastErrorAt = 456L,
+                    lastOkAt = 789L,
+                )
+            dao.upsert(addon)
+
+            val stored = dao.getById(addon.id)!!
+            assertEquals("\"etag-1\"", stored.manifestEtag)
+            assertEquals(123L, stored.manifestCheckedAt)
+            assertEquals("STATUS", stored.lastErrorCode)
+            assertEquals(456L, stored.lastErrorAt)
+            assertEquals(789L, stored.lastOkAt)
+        }
+
+    @Test
     fun `delete removes only target row`() =
         runBlocking {
             dao.upsertPreservingEnabled(entity(urlA()))

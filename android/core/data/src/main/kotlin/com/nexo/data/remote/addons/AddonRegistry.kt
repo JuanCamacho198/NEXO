@@ -9,18 +9,33 @@ import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.isHttpSuccess
 import com.nexo.data.remote.supabase.AddonPush
 import com.nexo.data.remote.supabase.isoTimestamp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 /** The stored column is always JSON, whatever shape the addon served. */
 private const val STORED_MANIFEST_CONTENT_TYPE = "application/json"
+
+/** Auto-refresh cadence for installed manifests. */
+const val ADDON_MANIFEST_REFRESH_TTL_MS: Long = 24L * 60 * 60 * 1000
+
+/** Per-request manifest refresh budget and fan-out bound. */
+const val ADDON_MANIFEST_REFRESH_TIMEOUT_MS: Long = 8_000L
+const val ADDON_MANIFEST_REFRESH_CONCURRENCY: Int = 3
 
 /**
  * Row shape for [catalogProvidersWithAddons]; mirrors desktop `InstalledAddonRow`.
@@ -31,6 +46,14 @@ private const val STORED_MANIFEST_CONTENT_TYPE = "application/json"
  * every other addon — the `legacy-v2` shape is a payload reading, not a
  * separate provider.
  */
+
+/** Local-only health derived from the two timestamps, mirroring desktop/Rust. */
+enum class AddonHealth {
+    OK,
+    ERROR,
+    UNKNOWN,
+}
+
 data class InstalledAddonRow(
     val id: String,
     val url: String,
@@ -38,6 +61,29 @@ data class InstalledAddonRow(
     val enabled: Boolean,
     val addedAt: Long,
     val position: Int? = null,
+    /** Local-only manifest refresh metadata. */
+    val manifestEtag: String? = null,
+    val manifestCheckedAt: Long = 0L,
+    /** Local-only health history: an error at the same millisecond as the last ok wins. */
+    val lastErrorCode: String? = null,
+    val lastErrorAt: Long = 0L,
+    val lastOkAt: Long = 0L,
+) {
+    val health: AddonHealth get() = deriveAddonHealth(lastOkAt, lastErrorAt)
+
+    val isHealthy: Boolean get() = health == AddonHealth.OK
+}
+
+/** Outcome counts of one manifest auto-refresh pass. */
+data class AddonRefreshSummary(
+    /** Installed rows examined. */
+    val total: Int = 0,
+    val attempted: Int = 0,
+    val updated: Int = 0,
+    val notModified: Int = 0,
+    val failed: Int = 0,
+    /** Rows skipped because their last check is still inside the TTL. */
+    val skipped: Int = 0,
 )
 
 /** Direction for [AddonRegistryLike.move]; bounds are a no-op. */
@@ -54,6 +100,7 @@ enum class AddonMoveDirection {
 data class AddonManifestPreview(
     val manifest: AddonManifestV3,
     val rawJson: String,
+    val etag: String? = null,
 )
 
 /**
@@ -92,6 +139,12 @@ interface AddonRegistryLike {
     suspend fun moveUp(id: String) = move(id, AddonMoveDirection.UP)
 
     suspend fun moveDown(id: String) = move(id, AddonMoveDirection.DOWN)
+
+    /**
+     * Refresh installed manifests due by the 24 h TTL, or all when [force].
+     * An unchanged/failed manifest is kept; failures never abort the pass.
+     */
+    suspend fun refreshManifests(force: Boolean = false): AddonRefreshSummary = AddonRefreshSummary()
 }
 
 /**
@@ -212,7 +265,7 @@ class AddonRegistry(
         }
         val manifest = AddonManifestParserV3.loadManifestV3(fetched.body, fetched.contentType)
         assertNotConfigurationRequired(manifest)
-        return AddonManifestPreview(manifest = manifest, rawJson = fetched.body.decodeToString())
+        return AddonManifestPreview(manifest = manifest, rawJson = fetched.body.decodeToString(), etag = fetched.etag)
     }
 
     private fun assertNotConfigurationRequired(manifest: AddonManifestV3) {
@@ -261,6 +314,11 @@ class AddonRegistry(
                 addedAt = existing?.addedAt ?: timestamp,
                 position = position,
                 updatedAtEpochMillis = stamp,
+                manifestEtag = preview.etag,
+                manifestCheckedAt = timestamp,
+                lastErrorCode = existing?.lastErrorCode,
+                lastErrorAt = existing?.lastErrorAt ?: 0L,
+                lastOkAt = timestamp,
             ),
         )
         syncOutbox?.enqueueCurrent(addonId)
@@ -286,8 +344,207 @@ class AddonRegistry(
             enabled = enabled,
             addedAt = addedAt,
             position = position,
+            manifestEtag = manifestEtag,
+            manifestCheckedAt = manifestCheckedAt,
+            lastErrorCode = lastErrorCode,
+            lastErrorAt = lastErrorAt,
+            lastOkAt = lastOkAt,
         )
     }
+
+    override suspend fun refreshManifests(force: Boolean): AddonRefreshSummary {
+        val checkedAt = now()
+        val rows = dao.getAll().sortedWith(compareBy({ it.position }, { it.id }))
+        val due =
+            rows.filter { row ->
+                parseStoredManifest(row.manifestJson) != null &&
+                    (
+                        force ||
+                            row.manifestCheckedAt <= 0L ||
+                            checkedAt - row.manifestCheckedAt >= ADDON_MANIFEST_REFRESH_TTL_MS
+                    )
+            }
+        val base =
+            AddonRefreshSummary(
+                total = rows.size,
+                attempted = due.size,
+                skipped = rows.size - due.size,
+            )
+        if (due.isEmpty()) return base
+
+        val semaphore = Semaphore(ADDON_MANIFEST_REFRESH_CONCURRENCY)
+        val outcomes =
+            coroutineScope {
+                due
+                    .map { row ->
+                        async {
+                            semaphore.withPermit {
+                                try {
+                                    refreshManifest(row, checkedAt)
+                                } catch (cancellation: CancellationException) {
+                                    throw cancellation
+                                } catch (_: Exception) {
+                                    RefreshResult(
+                                        RefreshOutcome.FAILED,
+                                        recordRefreshError(row.id, AddonHealthCodes.NETWORK, checkedAt),
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
+            }
+
+        if (outcomes.any { it.notify }) notifyChanged()
+        return base.copy(
+            updated = outcomes.count { it.outcome == RefreshOutcome.UPDATED },
+            notModified = outcomes.count { it.outcome == RefreshOutcome.NOT_MODIFIED },
+            failed = outcomes.count { it.outcome == RefreshOutcome.FAILED },
+        )
+    }
+
+    private enum class RefreshOutcome {
+        UPDATED,
+        NOT_MODIFIED,
+        FAILED,
+    }
+
+    private data class RefreshResult(
+        val outcome: RefreshOutcome,
+        val notify: Boolean,
+    )
+
+    private suspend fun refreshManifest(
+        row: AddonEntity,
+        checkedAt: Long,
+    ): RefreshResult {
+        val fetched =
+            try {
+                withTimeout(ADDON_MANIFEST_REFRESH_TIMEOUT_MS) {
+                    transport.fetch(row.url, ifNoneMatch = row.manifestEtag)
+                }
+            } catch (_: TimeoutCancellationException) {
+                return RefreshResult(
+                    RefreshOutcome.FAILED,
+                    recordRefreshError(row.id, AddonHealthCodes.TIMEOUT, checkedAt),
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (err: AddonFetchException) {
+                return RefreshResult(
+                    RefreshOutcome.FAILED,
+                    recordRefreshError(row.id, err.code.wireCode, checkedAt),
+                )
+            } catch (_: Exception) {
+                return RefreshResult(
+                    RefreshOutcome.FAILED,
+                    recordRefreshError(row.id, AddonHealthCodes.NETWORK, checkedAt),
+                )
+            }
+
+        if (fetched.status == HTTP_NOT_MODIFIED) {
+            val current = dao.getById(row.id) ?: return RefreshResult(RefreshOutcome.FAILED, false)
+            val updated =
+                current.copy(
+                    manifestEtag = fetched.etag ?: current.manifestEtag,
+                    manifestCheckedAt = checkedAt,
+                    lastOkAt = checkedAt,
+                )
+            dao.upsert(updated)
+            return RefreshResult(
+                RefreshOutcome.NOT_MODIFIED,
+                deriveAddonHealth(current.lastOkAt, current.lastErrorAt) !=
+                    deriveAddonHealth(updated.lastOkAt, updated.lastErrorAt),
+            )
+        }
+        if (fetched.status !in 200..299) {
+            return RefreshResult(
+                RefreshOutcome.FAILED,
+                recordRefreshError(row.id, AddonHealthCodes.refreshStatus(fetched.status), checkedAt),
+            )
+        }
+
+        val manifest =
+            try {
+                AddonManifestParserV3.loadManifestV3(fetched.body, fetched.contentType)
+            } catch (err: AddonFetchException) {
+                return RefreshResult(
+                    RefreshOutcome.FAILED,
+                    recordRefreshError(row.id, err.code.wireCode, checkedAt),
+                )
+            } catch (_: Exception) {
+                return RefreshResult(
+                    RefreshOutcome.FAILED,
+                    recordRefreshError(row.id, AddonFetchErrorCode.INVALID_MANIFEST.wireCode, checkedAt),
+                )
+            }
+
+        val current = dao.getById(row.id) ?: return RefreshResult(RefreshOutcome.FAILED, false)
+        val previousManifest = parseStoredManifest(current.manifestJson)
+        if (previousManifest != null && manifest.id != previousManifest.id) {
+            return RefreshResult(
+                RefreshOutcome.FAILED,
+                recordRefreshError(current.id, AddonHealthCodes.MANIFEST_ID_CHANGED, checkedAt),
+            )
+        }
+        if (isReservedAddonId(manifest.id)) {
+            return RefreshResult(
+                RefreshOutcome.FAILED,
+                recordRefreshError(current.id, AddonFetchErrorCode.INVALID_MANIFEST.wireCode, checkedAt),
+            )
+        }
+
+        val newRaw = fetched.body.decodeToString()
+        if (newRaw == current.manifestJson) {
+            val updated =
+                current.copy(
+                    manifestEtag = fetched.etag ?: current.manifestEtag,
+                    manifestCheckedAt = checkedAt,
+                    lastOkAt = checkedAt,
+                )
+            dao.upsert(updated)
+            return RefreshResult(
+                RefreshOutcome.NOT_MODIFIED,
+                deriveAddonHealth(current.lastOkAt, current.lastErrorAt) !=
+                    deriveAddonHealth(updated.lastOkAt, updated.lastErrorAt),
+            )
+        }
+
+        val stamp = nextStamp(maxOf(current.updatedAtEpochMillis, consent.consentUpdatedAt(current.id)))
+        val updated =
+            current.copy(
+                manifestJson = newRaw,
+                manifestEtag = fetched.etag,
+                manifestCheckedAt = checkedAt,
+                lastOkAt = checkedAt,
+                updatedAtEpochMillis = stamp,
+            )
+        dao.upsert(updated)
+        syncOutbox?.enqueueCurrent(current.id)
+        return RefreshResult(RefreshOutcome.UPDATED, true)
+    }
+
+    /** Returns true when the error persisted (a repeat of the same error state is a no-op). */
+    private suspend fun recordRefreshError(
+        addonId: String,
+        code: String,
+        at: Long,
+    ): Boolean {
+        val current = dao.getById(addonId) ?: return false
+        val alreadySameError =
+            current.lastErrorAt > 0L &&
+                current.lastErrorAt >= current.lastOkAt &&
+                current.lastErrorCode == code
+        if (alreadySameError) return false
+        dao.upsert(current.copy(lastErrorCode = code, lastErrorAt = at))
+        return true
+    }
+
+    private fun parseStoredManifest(raw: String): AddonManifestV3? =
+        runCatching {
+            AddonManifestParserV3.loadManifestV3(raw.toByteArray(Charsets.UTF_8), STORED_MANIFEST_CONTENT_TYPE)
+        }.getOrNull()
+
+    private fun isReservedAddonId(id: String): Boolean = id in BUILTIN_SOURCE_NAMES || id.contains(':') || id.startsWith("builtin")
 
     override suspend fun setEnabled(
         id: String,
@@ -354,6 +611,8 @@ class AddonRegistry(
     }
 
     private companion object {
+        const val HTTP_NOT_MODIFIED = 304
+
         /** Closed set of built-in source names addon manifests must not claim. */
         val BUILTIN_SOURCE_NAMES = setOf("gutendex", "openlibrary")
     }
@@ -377,6 +636,7 @@ fun catalogProvidersWithAddons(
     addonConsent: AddonConsentStore? = null,
     addonClient: AddonClient? = null,
     isOwned: suspend (sourceItemId: String) -> Boolean = { false },
+    addonHealth: AddonHealthRecorder? = null,
 ): List<CatalogProvider> {
     val enabled = installedAddons.filter { it.enabled }
     val consent = addonConsent ?: InMemoryAddonConsentStore()
@@ -384,6 +644,6 @@ fun catalogProvidersWithAddons(
     val addons =
         client
             ?.takeIf { enabled.isNotEmpty() }
-            ?.let { AddonCatalogProvider(enabled, it, consent, isOwned) }
+            ?.let { AddonCatalogProvider(enabled, it, consent, isOwned, addonHealth) }
     return builtIns + curated + listOfNotNull(addons)
 }

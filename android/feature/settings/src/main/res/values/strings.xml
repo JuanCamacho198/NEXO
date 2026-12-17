@@ -84,6 +84,10 @@
     <string name="settings_addons_disable">Disable</string>
     <string name="settings_addons_empty">No addons installed</string>
     <string name="settings_addons_enable">Enable</string>
+    <string name="settings_addons_health_active">Active</string>
+    <string name="settings_addons_health_error">Error</string>
+    <string name="settings_addons_health_last_error">Last error: %1$s · %2$s</string>
+    <string name="settings_addons_health_unknown">Unchecked</string>
     <string name="settings_addons_install">Install</string>
     <string name="settings_addons_installing">Installing…</string>
     <string name="settings_addons_local_network_label">Allow local network access</string>
@@ -91,6 +95,8 @@
     <string name="settings_addons_local_network_warning">Turn this on only if you run your own server. It never unlocks cloud metadata addresses.</string>
     <string name="settings_addons_move_down">Move down</string>
     <string name="settings_addons_move_up">Move up</string>
+    <string name="settings_addons_refresh">Refresh</string>
+    <string name="settings_addons_refreshing">Refreshing…</string>
     <string name="settings_addons_state_disabled">Disabled</string>
     <string name="settings_addons_state_enabled">Enabled</string>
     <string name="settings_addons_title">Catalog addons</string>
