@@ -66,10 +66,27 @@ class GoogleDriveStorageRemoteDataSource(
             return call()
         } catch (error: AppError) {
             val refresher = tokenRefresher
-            if (error.category != ErrorCategory.AUTH || refresher == null) throw error
+            if (error.category != ErrorCategory.AUTH || refresher == null) {
+                reportUnrecoveredAuth(error)
+                throw error
+            }
             val refreshed = runCatching { refresher() }.getOrElse { Result.failure(it) }
-            if (refreshed.isFailure) throw error
-            return call()
+            if (refreshed.isFailure) {
+                reportUnrecoveredAuth(error)
+                throw error
+            }
+            try {
+                return call()
+            } catch (retryError: AppError) {
+                reportUnrecoveredAuth(retryError)
+                throw retryError
+            }
+        }
+    }
+
+    private fun reportUnrecoveredAuth(error: AppError) {
+        if (error.category == ErrorCategory.AUTH) {
+            DebugLog.error(component, "${error.code}: auth not recovered | ${error.message}")
         }
     }
 
@@ -456,10 +473,10 @@ class GoogleDriveStorageRemoteDataSource(
                 code == "GOOGLE_DRIVE_FILE_NOT_FOUND" -> "REMOTE_NOT_FOUND"
                 else -> code
             }
-        DebugLog.error(
-            component,
-            "$errorCode: $message | status=$statusCode | ${throwable.javaClass.simpleName}: ${throwable.message}",
-        )
+        val detail = "$errorCode: $message | status=$statusCode | ${throwable.javaClass.simpleName}: ${throwable.message}"
+        // AUTH failures are reported by withAuthRetry only once the refresh-and-retry
+        // has also failed; a recovered 401 must not reach Sentry.
+        if (unauthorized) DebugLog.warn(component, detail) else DebugLog.error(component, detail)
         return AppError(
             category = category,
             code = errorCode,
