@@ -48,6 +48,10 @@
 #   the missing file with `file.exists()`, so a build without it succeeds but
 #   produces an APK with EMPTY runtime config — a broken release. That is why
 #   this job fails loud instead of shipping it.
+# - SENTRY_DSN_DESKTOP (REQUIRED for the desktop job): the desktop Sentry DSN.
+#   Passed as SENTRY_DSN (Rust, baked in at compile time) and VITE_SENTRY_DSN
+#   (webview, inlined by Vite). Without it the app ships with error reporting
+#   silently off.
 # - VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, VITE_GOOGLE_OAUTH_CLIENT_ID,
 #   VITE_GOOGLE_BOOKS_KEY (REQUIRED for the desktop job): read by Vite at
 #   build time and inlined into the bundle. The
@@ -167,8 +171,9 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.VITE_GOOGLE_OAUTH_CLIENT_ID }}
           VITE_GOOGLE_BOOKS_KEY: ${{ secrets.VITE_GOOGLE_BOOKS_KEY }}
+          SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
         run: |
-          for v in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY VITE_GOOGLE_OAUTH_CLIENT_ID VITE_GOOGLE_BOOKS_KEY; do
+          for v in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY VITE_GOOGLE_OAUTH_CLIENT_ID VITE_GOOGLE_BOOKS_KEY SENTRY_DSN_DESKTOP; do
             if [ -z "${!v:-}" ]; then
               echo "::error::Secret ${v} is missing or empty. The desktop frontend reads it at Vite build time; without it the bundled app ships with unusable runtime config (Supabase init throws, home screen never loads). Set the repository secret from desktop/.env."
               exit 1
@@ -359,6 +364,28 @@ jobs:
           done
           echo "Apple signing env export finished; empty secrets were skipped, not exported."
 
+      - name: Verify Sentry DSN is inlined in the frontend bundle
+        # Builds the frontend with the release env and fails before anything is
+        # uploaded when the bundle carries no Sentry ingest host. Prints only
+        # pass or fail, never the DSN.
+        if: startsWith(github.ref, 'refs/tags/')
+        working-directory: desktop
+        env:
+          VITE_SENTRY_DSN: ${{ secrets.SENTRY_DSN_DESKTOP }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.VITE_GOOGLE_OAUTH_CLIENT_ID }}
+          VITE_GOOGLE_BOOKS_KEY: ${{ secrets.VITE_GOOGLE_BOOKS_KEY }}
+        shell: bash
+        run: |
+          bun run build > /dev/null 2>&1 || { echo "::error::Frontend build failed."; exit 1; }
+          if grep -rqE 'ingest(\.[a-z]+)?\.sentry\.io' dist --include='*.js'; then
+            echo "Sentry ingest host present in the built JS: pass"
+          else
+            echo "::error::Sentry ingest host missing from the built JS: fail. The DSN was not inlined, so the shipped app would report nothing."
+            exit 1
+          fi
+
       - name: Build Tauri bundles and attach to release
         # Pinned to a released tag: this is the release path, and the v0.2.0
         # incident was caused by a floating action ref changing behavior
@@ -392,6 +419,10 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.VITE_GOOGLE_OAUTH_CLIENT_ID }}
           VITE_GOOGLE_BOOKS_KEY: ${{ secrets.VITE_GOOGLE_BOOKS_KEY }}
+          # Error reporting: the Rust backend bakes SENTRY_DSN in at compile
+          # time; the webview gets VITE_SENTRY_DSN inlined by Vite.
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN_DESKTOP }}
+          VITE_SENTRY_DSN: ${{ secrets.SENTRY_DSN_DESKTOP }}
           # OS code signing is NOT wired through this env block on purpose:
           # tauri-bundler decides to sign by checking whether the variables
           # EXIST, not whether they have a value, so an unset secret arriving
