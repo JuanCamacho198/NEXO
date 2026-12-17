@@ -106,4 +106,31 @@ class CoverThumbnailLoadFailureTest {
             absent.contains("failed for"),
         )
     }
+
+    @Test
+    fun `offline remote cover is a warning not an error event`() {
+        reportCoverLoadFailure("https://covers.example/a.jpg", java.net.UnknownHostException("covers.example"))
+
+        assertTrue(DebugLog.errorEvents.value.isEmpty())
+        assertEquals(
+            DebugLog.Level.WARN,
+            DebugLog.events.value
+                .single()
+                .level,
+        )
+    }
+
+    @Test
+    fun `remote cover with a non network failure stays an error`() {
+        reportCoverLoadFailure("https://covers.example/a.jpg", IllegalStateException("decode"))
+
+        assertEquals(1, DebugLog.errorEvents.value.size)
+    }
+
+    @Test
+    fun `local cover that fails with an io error stays an error`() {
+        reportCoverLoadFailure("/data/covers/a.jpg", java.io.IOException("corrupt"))
+
+        assertEquals(1, DebugLog.errorEvents.value.size)
+    }
 }

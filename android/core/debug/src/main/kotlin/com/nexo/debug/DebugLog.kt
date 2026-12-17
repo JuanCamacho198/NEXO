@@ -179,6 +179,26 @@ object DebugLog {
         message: String,
     ) = log(Level.ERROR, tag, message)
 
+    /**
+     * An expected, self-healing failure (offline, 503): a WARN entry plus a Sentry
+     * breadcrumb, never an error event.
+     */
+    fun expected(
+        tag: String,
+        message: String,
+    ) {
+        warn(tag, message)
+        runCatching {
+            Sentry.addBreadcrumb(
+                io.sentry.Breadcrumb().apply {
+                    category = tag
+                    this.message = LogRedaction.redactString(message)
+                    level = SentryLevel.WARNING
+                },
+            )
+        }
+    }
+
     fun success(
         tag: String,
         message: String,
