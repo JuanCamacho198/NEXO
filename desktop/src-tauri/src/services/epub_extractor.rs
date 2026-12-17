@@ -1,10 +1,75 @@
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use epub::doc::EpubDoc;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+
+const SPINE_CACHE_CAP: usize = 16;
+
+struct SpineCache {
+    entries: HashMap<PathBuf, Arc<Vec<String>>>,
+    order: VecDeque<PathBuf>,
+}
+
+fn spine_cache() -> &'static Mutex<SpineCache> {
+    static CACHE: OnceLock<Mutex<SpineCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(SpineCache {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        })
+    })
+}
+
+/// Remove a book's cached `spine.json` entry from memory (e.g. on cache purge/clear).
+pub fn invalidate_spine_cache(cache_dir: &Path) {
+    if let Ok(mut cache) = spine_cache().lock() {
+        if cache.entries.remove(cache_dir).is_some() {
+            cache.order.retain(|p| p != cache_dir);
+        }
+    }
+}
+
+fn put_spine_cache(cache_dir: &Path, spine: Arc<Vec<String>>) {
+    if let Ok(mut cache) = spine_cache().lock() {
+        let key = cache_dir.to_path_buf();
+        if cache.entries.contains_key(&key) {
+            cache.order.retain(|p| p != &key);
+        } else if cache.entries.len() >= SPINE_CACHE_CAP {
+            if let Some(oldest) = cache.order.pop_front() {
+                cache.entries.remove(&oldest);
+            }
+        }
+        cache.order.push_back(key.clone());
+        cache.entries.insert(key, spine);
+    }
+}
+
+fn load_spine_paths(cache_dir: &Path) -> Result<Arc<Vec<String>>, String> {
+    if let Ok(mut cache) = spine_cache().lock() {
+        if let Some(paths) = cache.entries.get(cache_dir).cloned() {
+            // Refresh LRU order
+            cache.order.retain(|p| p != cache_dir);
+            cache.order.push_back(cache_dir.to_path_buf());
+            return Ok(paths);
+        }
+    }
+    let spine_path = cache_dir.join("spine.json");
+    if !spine_path.exists() {
+        return Err("EPUB not cached / no spine data".to_string());
+    }
+    let spine_data = fs::read_to_string(&spine_path)
+        .map_err(|e| format!("Failed to read spine cache: {}", e))?;
+    let spine_paths: Vec<String> = serde_json::from_str(&spine_data)
+        .map_err(|e| format!("Failed to parse spine cache: {}", e))?;
+    let arc = Arc::new(spine_paths);
+    put_spine_cache(cache_dir, Arc::clone(&arc));
+    Ok(arc)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,31 +124,40 @@ fn strip_fragment(href: &str) -> String {
 /// Strip injected `chrome-extension://` and `floatBarImgId` content.
 /// Guarantees zero `chrome-extension://` in output.
 pub fn sanitize_html(html: &str) -> String {
-    let mut result = html.to_string();
+    if !html.contains("chrome-extension://") && !html.contains("floatBarImgId") {
+        return html.to_string();
+    }
+
+    static RE_FLOAT: OnceLock<Regex> = OnceLock::new();
+    static RE_CHROME_TAG: OnceLock<Regex> = OnceLock::new();
+    static RE_CHROME_URL: OnceLock<Regex> = OnceLock::new();
+    static RE_EMPTY_SRC: OnceLock<Regex> = OnceLock::new();
+
+    let re_float = RE_FLOAT.get_or_init(|| {
+        Regex::new(r#"<[^>]*\bfloatBarImgId\b[^>]*>"#).expect("valid floatBarImgId regex")
+    });
+    let re_chrome_tag = RE_CHROME_TAG.get_or_init(|| {
+        Regex::new(r#"<[^>]*\bsrc\s*=\s*["']chrome-extension://[^"']*["'][^>]*>"#)
+            .expect("valid chrome tag regex")
+    });
+    let re_chrome_url = RE_CHROME_URL.get_or_init(|| {
+        Regex::new(r#"chrome-extension://[^"'\s>]+"#).expect("valid chrome url regex")
+    });
+    let re_empty_src = RE_EMPTY_SRC.get_or_init(|| {
+        Regex::new(r#"\s+src\s*=\s*["']\s*["']"#).expect("valid empty src regex")
+    });
 
     // Remove whole tags containing floatBarImgId (e.g. <img id="floatBarImgId" ...>)
-    // Use regex to match <[^>]*floatBarImgId[^>]*>
-    if let Ok(re_float) = Regex::new(r#"<[^>]*\bfloatBarImgId\b[^>]*>"#) {
-        result = re_float.replace_all(&result, "").to_string();
-    }
+    let result = re_float.replace_all(html, "");
     // Remove whole tags where src="chrome-extension://..."
-    if let Ok(re_chrome_tag) =
-        Regex::new(r#"<[^>]*\bsrc\s*=\s*["']chrome-extension://[^"']*["'][^>]*>"#)
-    {
-        result = re_chrome_tag.replace_all(&result, "").to_string();
-    }
+    let result = re_chrome_tag.replace_all(&result, "");
     // Remove any remaining chrome-extension:// URLs (fallback)
-    if let Ok(re_chrome_url) = Regex::new(r#"chrome-extension://[^"'\s>]+"#) {
-        result = re_chrome_url.replace_all(&result, "").to_string();
-    }
+    let result = re_chrome_url.replace_all(&result, "");
     // Final guarantee: string replace remaining tokens
-    result = result.replace("chrome-extension://", "");
+    let mut result = result.replace("chrome-extension://", "");
     result = result.replace("floatBarImgId", "");
     // Clean up empty src attributes left behind like src="" or src=''
-    if let Ok(re_empty_src) = Regex::new(r#"\s+src\s*=\s*["']\s*["']"#) {
-        result = re_empty_src.replace_all(&result, "").to_string();
-    }
-    result
+    re_empty_src.replace_all(&result, "").into_owned()
 }
 
 /// Resolve cover href via OPF chain: cover-image → meta name=cover → guide type=cover → heuristic
@@ -225,12 +299,17 @@ impl EpubExtractor {
 
         // --- Build filtered spineHrefs (linear=no excluded) ---
         let mut spine_hrefs: Vec<String> = Vec::new();
+        let mut spine_items: Vec<(String, String)> = Vec::new();
+        let mut spine_href_set: HashSet<String> = HashSet::new();
         for item in &doc.spine {
             if !item.linear {
                 continue;
             }
             if let Some(res) = doc.resources.get(&item.idref) {
-                spine_hrefs.push(normalize_href(&res.path.to_string_lossy()));
+                let normalized = normalize_href(&res.path.to_string_lossy());
+                spine_href_set.insert(normalized.clone());
+                spine_items.push((item.idref.clone(), normalized.clone()));
+                spine_hrefs.push(normalized);
             }
         }
         let total_chapters = spine_hrefs.len();
@@ -242,9 +321,15 @@ impl EpubExtractor {
         fs::create_dir_all(&resources_dir)
             .map_err(|e| format!("Failed to create resources dir: {}", e))?;
 
-        // First extract all resources from manifest
-        let resource_paths: Vec<PathBuf> =
-            doc.resources.values().map(|item| item.path.clone()).collect();
+        // Extract non-spine resources from manifest in a single pass; spine HTML
+        // documents are extracted & sanitized directly below so they are neither
+        // extracted twice nor re-read from disk.
+        let resource_paths: Vec<PathBuf> = doc
+            .resources
+            .values()
+            .filter(|item| !spine_href_set.contains(&normalize_href(&item.path.to_string_lossy())))
+            .map(|item| item.path.clone())
+            .collect();
         for rel_path in &resource_paths {
             let target_path = resources_dir.join(rel_path);
             if target_path.exists() {
@@ -260,37 +345,25 @@ impl EpubExtractor {
             }
         }
 
-        // Then extract all spine chapters — save at their original resource paths
-        // so that relative URLs (../css/foo.css etc.) resolve correctly
-        // Use filtered spine_hrefs order: iterate by filtered set and pull html via idref
-        // For filtered spine, we need to map idref -> path and fetch via doc.get_resource
-        for href in &spine_hrefs {
-            // Find idref for this href
-            let idref_opt = doc
-                .resources
-                .iter()
-                .find(|(_, res)| normalize_href(&res.path.to_string_lossy()) == *href)
-                .map(|(id, _)| id.clone());
-            if let Some(idref) = idref_opt {
-                if let Some((html, _mime)) = doc.get_resource_str(&idref) {
-                    let sanitized = sanitize_html(&html);
-                    let target_path = resources_dir.join(href);
-                    if let Some(parent) = target_path.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    if !target_path.exists() {
-                        if let Err(e) = fs::write(&target_path, sanitized.as_bytes()) {
-                            eprintln!("Warning: failed to write chapter {:?}: {}", href, e);
-                        }
-                    } else {
-                        // Overwrite with sanitized version if not yet sanitized (ensure zero chrome-extension)
-                        let existing = fs::read_to_string(&target_path).unwrap_or_default();
-                        if existing.contains("chrome-extension://")
-                            || existing.contains("floatBarImgId")
-                        {
-                            let _ = fs::write(&target_path, sanitized.as_bytes());
-                        }
-                    }
+        // Extract and sanitize each spine chapter once using the prebuilt idref mapping.
+        for (idref, href) in &spine_items {
+            let target_path = resources_dir.join(href);
+            if target_path.exists() {
+                // Only re-sanitize if an existing cached file is unsanitized
+                let existing = fs::read_to_string(&target_path).unwrap_or_default();
+                if existing.contains("chrome-extension://") || existing.contains("floatBarImgId") {
+                    let sanitized = sanitize_html(&existing);
+                    let _ = fs::write(&target_path, sanitized.as_bytes());
+                }
+                continue;
+            }
+            if let Some((html, _mime)) = doc.get_resource_str(idref) {
+                let sanitized = sanitize_html(&html);
+                if let Some(parent) = target_path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if let Err(e) = fs::write(&target_path, sanitized.as_bytes()) {
+                    eprintln!("Warning: failed to write chapter {:?}: {}", href, e);
                 }
             }
         }
@@ -300,6 +373,7 @@ impl EpubExtractor {
         let spine_data = serde_json::to_string(&spine_hrefs)
             .map_err(|e| format!("Failed to serialize spine: {}", e))?;
         let _ = std::fs::write(&spine_path, &spine_data);
+        put_spine_cache(cache_dir, Arc::new(spine_hrefs.clone()));
 
         // --- Build spine map: filename -> filtered spine index ---
         let mut spine_map: std::collections::HashMap<String, usize> =
@@ -336,15 +410,8 @@ impl EpubExtractor {
         cache_dir: &Path,
         chapter_index: usize,
     ) -> Result<EpubChapterContent, String> {
-        // Read spine paths to find the chapter's original location
-        let spine_path = cache_dir.join("spine.json");
-        if !spine_path.exists() {
-            return Err("EPUB not cached / no spine data".to_string());
-        }
-        let spine_data = fs::read_to_string(&spine_path)
-            .map_err(|e| format!("Failed to read spine cache: {}", e))?;
-        let spine_paths: Vec<String> = serde_json::from_str(&spine_data)
-            .map_err(|e| format!("Failed to parse spine cache: {}", e))?;
+        // Read spine paths from bounded in-memory cache (falls back to disk)
+        let spine_paths = load_spine_paths(cache_dir)?;
 
         let chapter_rel_path = spine_paths
             .get(chapter_index)
@@ -510,14 +577,7 @@ impl EpubExtractor {
 pub fn extract_plain_texts(
     cache_dir: &std::path::Path,
 ) -> Result<Vec<(String, String, i32)>, String> {
-    let spine_path = cache_dir.join("spine.json");
-    if !spine_path.exists() {
-        return Err("EPUB not cached / no spine data".to_string());
-    }
-    let spine_data = std::fs::read_to_string(&spine_path)
-        .map_err(|e| format!("Failed to read spine cache: {}", e))?;
-    let spine_paths: Vec<String> = serde_json::from_str(&spine_data)
-        .map_err(|e| format!("Failed to parse spine cache: {}", e))?;
+    let spine_paths = load_spine_paths(cache_dir)?;
 
     let mut chunks = Vec::new();
     for (index, rel_path) in spine_paths.iter().enumerate() {
@@ -533,8 +593,12 @@ pub fn extract_plain_texts(
                 continue;
             }
         };
-        let sanitized = sanitize_html(&html);
-        let text = strip_html(&sanitized);
+        let text = if html.contains("chrome-extension://") || html.contains("floatBarImgId") {
+            let sanitized = sanitize_html(&html);
+            strip_html(&sanitized)
+        } else {
+            strip_html(&html)
+        };
         if !text.is_empty() {
             chunks.push((format!("chapter:{}", index), text, index as i32));
         }

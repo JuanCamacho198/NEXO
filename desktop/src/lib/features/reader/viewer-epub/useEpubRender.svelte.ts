@@ -103,12 +103,11 @@ export function collectFontFaceAssetUrls(
   chapterPath: string,
   resourcesPath: string,
 ): string[] {
+  if (!/font-face/i.test(html)) return [];
   const urls = new Set<string>();
   const fontExt = /\.(ttf|otf|woff2?|eot)(\?|$|#)/i;
   const urlPattern = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
-
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(html, 'text/html');
+  const styleBlockPattern = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
   const normalizedChapter = chapterPath.replace(/\\/g, '/');
 
   const collectFromCss = (cssText: string): void => {
@@ -132,8 +131,9 @@ export function collectFontFaceAssetUrls(
     }
   };
 
-  for (const styleEl of doc.querySelectorAll('style')) {
-    collectFromCss(styleEl.textContent ?? '');
+  let styleMatch: RegExpExecArray | null;
+  while ((styleMatch = styleBlockPattern.exec(html)) !== null) {
+    collectFromCss(styleMatch[1] ?? '');
   }
   return Array.from(urls);
 }
@@ -422,6 +422,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
   refreshReaderStyles(): void;
   renderChapter(index: number): Promise<void>;
   buildMeasureSrcdoc(index: number): Promise<string | null>;
+  cleanup(): void;
   pageText(): string;
   resolveResourcePath: typeof resolveResourcePath;
   toAssetUrl: typeof toAssetUrl;
@@ -445,6 +446,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
   // Epoch guard — plain vars NOT $state (prevents ping-pong BUILD v4)
   let renderEpoch = 0;
   let detachChapterRuntime: (() => void) | null = null;
+  let markReadyTimer: ReturnType<typeof setTimeout> | null = null;
   const chapterCache = createChapterCache((bookId, chapterIndex) =>
     invoke<EpubChapterContent>('get_epub_chapter', { bookId, chapterIndex }),
   );
@@ -662,7 +664,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
   }
 
   function prefetchChapter(spineIndex: number, resourcesPath: string): void {
-    if (spineIndex >= deps.getSpineHrefs().length) return;
+    if (spineIndex < 0 || spineIndex >= deps.getSpineHrefs().length) return;
     chapterCache
       .get(deps.getBookId(), spineIndex)
       .then((next) =>
@@ -764,6 +766,10 @@ export function createEpubRender(deps: EpubRenderDeps): {
         metadata.language ?? null,
       );
 
+      if (markReadyTimer) {
+        clearTimeout(markReadyTimer);
+        markReadyTimer = null;
+      }
       detachChapterRuntime?.();
       detachChapterRuntime = null;
 
@@ -833,7 +839,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
             return;
           }
           if (attempt++ < maxRetries) {
-            setTimeout(markReady, interval);
+            markReadyTimer = setTimeout(markReady, interval);
           } else {
             logger.warn(
               'epub-hl: onload markReady timed out',
@@ -857,6 +863,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
       };
       iframeEl.srcdoc = srcdoc;
       prefetchChapter(spineIndex + 1, metadata.resourcesPath);
+      prefetchChapter(spineIndex - 1, metadata.resourcesPath);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       deps.setError(msg);
@@ -890,6 +897,20 @@ export function createEpubRender(deps: EpubRenderDeps): {
     await coalescer.idle();
   }
 
+  function cleanup(): void {
+    renderEpoch += 1;
+    if (markReadyTimer) {
+      clearTimeout(markReadyTimer);
+      markReadyTimer = null;
+    }
+    detachChapterRuntime?.();
+    detachChapterRuntime = null;
+    const iframeEl = deps.getIframeEl();
+    if (iframeEl) {
+      iframeEl.onload = null;
+    }
+  }
+
   return {
     get iframeContentHeight(): number {
       return internalHeight;
@@ -906,6 +927,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
     refreshReaderStyles,
     renderChapter,
     buildMeasureSrcdoc,
+    cleanup,
     pageText,
     // Re-export pure helpers for direct testing without composable
     resolveResourcePath,

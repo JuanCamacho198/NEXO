@@ -701,6 +701,7 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
   /** Leave paginated mode: drop the pin, stop observing, restore vertical. */
   function exit(): void {
     observers.detach();
+    scheduler.cancelAll();
     lastKey = '';
     lastContentWidth = 0;
     // Scrolling mode has its own stylesheet; the paginated one is gone, so the
@@ -947,6 +948,7 @@ export function createEpubPagination(deps: EpubPaginationDeps): {
 
   function cleanup(): void {
     observers.detach();
+    scheduler.cancelAll();
   }
 
   return {

@@ -32,10 +32,12 @@ type BookEntry = {
 };
 
 const NO_COUNTS: readonly number[] = Object.freeze([]);
+const MAX_CACHED_BOOKS = 16;
 
 class BookPageCountCache {
   /** bookId → its measured chapters. `$state` so the page field re-derives. */
   entries = $state<Record<string, BookEntry>>({});
+  private order: string[] = [];
 
   /** Measured counts for `bookId`, or an empty list before anything is measured. */
   countsFor(bookId: string): ChapterPageCounts {
@@ -63,7 +65,15 @@ class BookPageCountCache {
     while (counts.length <= at) counts.push(0);
     if (counts[at] === pages) return;
     counts[at] = pages;
-    this.entries = { ...this.entries, [bookId]: { counts } };
+    const next: Record<string, BookEntry> = { ...this.entries, [bookId]: { counts } };
+    const existingIdx = this.order.indexOf(bookId);
+    if (existingIdx !== -1) this.order.splice(existingIdx, 1);
+    this.order.push(bookId);
+    while (this.order.length > MAX_CACHED_BOOKS) {
+      const evicted = this.order.shift();
+      if (evicted !== undefined) delete next[evicted];
+    }
+    this.entries = next;
   }
 
   /** Forget one book — the mode-change reset, and the book-change reset. */
@@ -71,11 +81,14 @@ class BookPageCountCache {
     if (!this.entries[bookId]) return;
     const next = { ...this.entries };
     delete next[bookId];
+    const idx = this.order.indexOf(bookId);
+    if (idx !== -1) this.order.splice(idx, 1);
     this.entries = next;
   }
 
   /** Forget everything. Tests only: production always has a book to name. */
   clearAll(): void {
+    this.order = [];
     this.entries = {};
   }
 }

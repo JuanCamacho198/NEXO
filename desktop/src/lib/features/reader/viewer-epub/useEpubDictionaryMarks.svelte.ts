@@ -22,17 +22,20 @@ const RETRY_INTERVAL_MS = 20;
 
 /** Repaints the chapter's dictionary marks on chapter load, dictionary edits and setting changes. */
 export function createEpubDictionaryMarks(deps: EpubDictionaryMarksDeps): void {
+  const markSource = $derived.by(() => {
+    const mode = dictionaryMarkSetting.mode;
+    if (mode === 'off') return { mode, source: null as string | null };
+    const source = buildDictionaryWordSource(
+      dictionaryState.words.filter((w) => !w.deletedAt).map((w) => w.word ?? ''),
+    );
+    return { mode, source };
+  });
+
   $effect(() => {
     const iframeEl = deps.getIframeEl();
     if (!iframeEl || deps.getIsLoading()) return;
     void deps.getLastRenderedChapter();
-    const mode = dictionaryMarkSetting.mode;
-    const source =
-      mode === 'off'
-        ? null
-        : buildDictionaryWordSource(
-            dictionaryState.words.filter((w) => !w.deletedAt).map((w) => w.word ?? ''),
-          );
+    const { mode, source } = markSource;
 
     let retries = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
