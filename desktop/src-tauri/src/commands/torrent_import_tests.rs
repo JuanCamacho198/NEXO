@@ -918,6 +918,27 @@ mod embedded_handoff {
     use std::time::{Duration, Instant};
     use tokio::time::sleep;
 
+    fn read_request_head(stream: &mut std::net::TcpStream) -> bool {
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 512];
+        loop {
+            match stream.read(&mut buffer) {
+                Ok(0) => return false,
+                Ok(read) => {
+                    request.extend_from_slice(&buffer[..read]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        return true;
+                    }
+                    if request.len() > 8192 {
+                        return false;
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return false,
+            }
+        }
+    }
+
     struct LoopbackServer {
         addr: std::net::SocketAddr,
         stop: Arc<AtomicBool>,
@@ -939,26 +960,13 @@ mod embedded_handoff {
                 while !stop_flag.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            let _ = stream.set_nonblocking(false);
                             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                            let mut request = Vec::new();
-                            let mut buffer = [0u8; 512];
-                            loop {
-                                match stream.read(&mut buffer) {
-                                    Ok(0) => break,
-                                    Ok(read) => {
-                                        request.extend_from_slice(&buffer[..read]);
-                                        if request.windows(4).any(|w| w == b"\r\n\r\n")
-                                            || request.len() > 8192
-                                        {
-                                            break;
-                                        }
-                                    }
-                                    Err(_) => break,
-                                }
+                            if read_request_head(&mut stream) {
+                                let _ = stream.write_all(head.as_bytes());
+                                let _ = stream.write_all(&body);
+                                let _ = stream.flush();
                             }
-                            let _ = stream.write_all(head.as_bytes());
-                            let _ = stream.write_all(&body);
-                            let _ = stream.flush();
                         }
                         Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(5));
