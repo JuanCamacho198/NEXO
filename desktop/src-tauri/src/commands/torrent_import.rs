@@ -151,6 +151,15 @@ pub fn transfer_is_complete_for_import(status: TorrentTransferStatus) -> bool {
     matches!(status, TorrentTransferStatus::Done | TorrentTransferStatus::Seeding)
 }
 
+/// Row-level eligibility. The embedded engine never synthesizes `Done`
+/// (pause == stop), so a finished transfer paused by the seed policy or the
+/// engine reports `Paused` at 100% and is still eligible while its import is
+/// pending.
+pub fn row_is_complete_for_import(row: &TorrentTransferRow) -> bool {
+    transfer_is_complete_for_import(row.last_status)
+        || (row.last_status == TorrentTransferStatus::Paused && row.progress_percent >= 100.0)
+}
+
 pub fn load_torrent_download_dir(repo: &LibraryRepository) -> Option<PathBuf> {
     let settings = repo.get_settings().ok()?;
     let entry = settings.iter().find(|setting| setting.key == TORRENT_DOWNLOAD_DIR_SETTING_KEY)?;
@@ -704,7 +713,7 @@ pub async fn attempt_transfer_imports(
     now: i64,
 ) -> Result<(), TorrentTransferError> {
     for row in rows {
-        if !transfer_is_complete_for_import(row.last_status) {
+        if !row_is_complete_for_import(row) {
             continue;
         }
         let matched =
@@ -794,15 +803,17 @@ pub async fn retry_finished_transfer_import(
                 )
             })?
     };
-    if !transfer_is_complete_for_import(row.last_status) {
+    // Imported is idempotent regardless of the later state (stop-after-import
+    // pauses the embedded transfer, which reports `Paused` at 100%).
+    if row.import_status == TorrentImportStatus::Imported {
+        return Ok(());
+    }
+    if !row_is_complete_for_import(&row) {
         return Err(TorrentTransferError::new(
             ERROR_CODE_NOT_READY,
             "the torrent transfer has not finished downloading",
             true,
         ));
-    }
-    if row.import_status == TorrentImportStatus::Imported {
-        return Ok(());
     }
     let torrents = client.list_torrents().await.map_err(TorrentTransferError::from)?;
     attempt_transfer_imports(

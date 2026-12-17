@@ -901,3 +901,544 @@ fn retry_rejects_unfinished_transfer_without_client_io() {
     assert_eq!(error.code, ERROR_CODE_NOT_READY);
     assert_eq!(client.state.lock().unwrap().list_calls, 0);
 }
+
+// ---- T7: embedded engine end-to-end import handoff (loopback only) ----
+mod embedded_handoff {
+    use super::*;
+    use crate::commands::torrent_transfers::{reconcile_rows_with_torrents, ValidatedStartRequest};
+    use crate::torrent::{EmbeddedTorrentClient, EmbeddedTorrentSettings};
+    use librqbit::dht::Id20;
+    use librqbit::spawn_utils::BlockingSpawner;
+    use librqbit::{create_torrent, CreateTorrentOptions};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
+    use tokio::time::sleep;
+
+    struct LoopbackServer {
+        addr: std::net::SocketAddr,
+        stop: Arc<AtomicBool>,
+        handle: Option<JoinHandle<()>>,
+    }
+
+    impl LoopbackServer {
+        fn start(body: Vec<u8>) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+            let addr = listener.local_addr().expect("local addr");
+            listener.set_nonblocking(true).expect("nonblocking");
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_flag = stop.clone();
+            let handle = thread::spawn(move || {
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/x-bittorrent\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                while !stop_flag.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                            let mut request = Vec::new();
+                            let mut buffer = [0u8; 512];
+                            loop {
+                                match stream.read(&mut buffer) {
+                                    Ok(0) => break,
+                                    Ok(read) => {
+                                        request.extend_from_slice(&buffer[..read]);
+                                        if request.windows(4).any(|w| w == b"\r\n\r\n")
+                                            || request.len() > 8192
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                            let _ = stream.write_all(head.as_bytes());
+                            let _ = stream.write_all(&body);
+                            let _ = stream.flush();
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+            Self { addr, stop, handle: Some(handle) }
+        }
+
+        fn url(&self) -> String {
+            format!("http://{}/book.torrent", self.addr)
+        }
+    }
+
+    impl Drop for LoopbackServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    async fn create_file_torrent(source_file: &Path) -> (Id20, Vec<u8>) {
+        let spawner = BlockingSpawner::new(2);
+        let created = create_torrent(
+            source_file,
+            CreateTorrentOptions { name: None, trackers: vec![], piece_length: Some(16 * 1024) },
+            &spawner,
+        )
+        .await
+        .expect("create file torrent");
+        let bytes = created.as_bytes().expect("serialize torrent").to_vec();
+        (created.info_hash(), bytes)
+    }
+
+    async fn create_dir_torrent(source_dir: &Path) -> (Id20, Vec<u8>) {
+        let spawner = BlockingSpawner::new(2);
+        let created = create_torrent(
+            source_dir,
+            CreateTorrentOptions {
+                name: Some("Shelf"),
+                trackers: vec![],
+                piece_length: Some(16 * 1024),
+            },
+            &spawner,
+        )
+        .await
+        .expect("create dir torrent");
+        let bytes = created.as_bytes().expect("serialize torrent").to_vec();
+        (created.info_hash(), bytes)
+    }
+
+    async fn start_embedded(
+        root: &Path,
+        peers: Vec<std::net::SocketAddr>,
+    ) -> EmbeddedTorrentClient {
+        let mut settings = EmbeddedTorrentSettings::new(root)
+            .with_listen_addr("127.0.0.1:0".parse().expect("loopback addr"))
+            .with_dht(false)
+            .with_trackers(false)
+            .with_metadata_timeout(Duration::from_secs(10));
+        if !peers.is_empty() {
+            settings = settings.with_initial_peers(peers);
+        }
+        EmbeddedTorrentClient::start(settings).await.expect("start embedded engine")
+    }
+
+    async fn wait_for_status(
+        client: &EmbeddedTorrentClient,
+        hash: &str,
+        status: TorrentStatus,
+    ) -> Torrent {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let torrents = client.list_torrents().await.expect("list torrents");
+            if let Some(torrent) = torrents
+                .into_iter()
+                .find(|torrent| torrent.hash == hash && torrent.status == status)
+            {
+                return torrent;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {hash} to reach {status:?}");
+            sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    fn seed_row_request(hash: &str, must_include: Option<&str>) -> ValidatedStartRequest {
+        validate_start_request(StartTorrentTransferInput {
+            addon_id: ADDON.to_string(),
+            book_id: Some(BOOK_ID.to_string()),
+            info_hash: hash.to_string(),
+            name: Some("Moby Dick".to_string()),
+            title: Some("Moby Dick, EPUB".to_string()),
+            format_hint: Some("epub".to_string()),
+            file_idx: None,
+            file_must_include: must_include.map(str::to_string),
+            sources: vec![],
+        })
+        .unwrap()
+    }
+
+    fn seed_registry_row(
+        repo: &Mutex<LibraryRepository>,
+        request: &ValidatedStartRequest,
+    ) -> TorrentTransferRow {
+        let guard = repo.lock().unwrap();
+        persist_started_transfer(guard.connection(), request, 1000).unwrap()
+    }
+
+    async fn import_completed(
+        repo: &Mutex<LibraryRepository>,
+        books_dir: &Path,
+        client: &dyn TorrentClient,
+        row: &TorrentTransferRow,
+        now: i64,
+        policy: TorrentSeedPolicy,
+    ) -> TorrentTransferRow {
+        let torrents = client.list_torrents().await.expect("list");
+        let mut rows = vec![row.clone()];
+        reconcile_rows_with_torrents(&mut rows, &torrents, now - 10);
+        {
+            let guard = repo.lock().unwrap();
+            persist_row_snapshot(guard.connection(), &rows[0]).unwrap();
+        }
+        let pending: Vec<TorrentTransferRow> =
+            rows.iter().filter(|row| row_is_complete_for_import(row)).cloned().collect();
+        assert_eq!(pending.len(), 1, "completed embedded transfer is import-eligible");
+        attempt_transfer_imports(
+            repo, books_dir, None, client, &pending, &torrents, None, policy, now,
+        )
+        .await
+        .unwrap();
+        let guard = repo.lock().unwrap();
+        load_transfer_row(guard.connection(), &row.info_hash).unwrap().unwrap()
+    }
+
+    fn find_file_recursive(root: &Path, wanted: &str) -> Option<PathBuf> {
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.file_name().and_then(|name| name.to_str()) == Some(wanted) {
+                    return Some(path);
+                }
+            }
+        }
+        None
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn embedded_engine_downloads_epub_and_import_handoff_pauses_after_import() {
+        let app_data = tempfile::tempdir().unwrap();
+        let app_data_dir = app_data.path();
+        let download_root = app_data_dir.join("torrents");
+        let books_dir = app_data_dir.join("books");
+        let payload = b"synthetic epub payload ".repeat(800);
+        let source_dir = app_data_dir.join("src");
+        fs::create_dir_all(&source_dir).unwrap();
+        let source_file = source_dir.join("moby-dick.epub");
+        fs::write(&source_file, &payload).unwrap();
+        let (id20, torrent_bytes) = create_file_torrent(&source_file).await;
+        let hash = id20.as_string().to_ascii_uppercase();
+        let server = LoopbackServer::start(torrent_bytes);
+
+        // Seed peer with pre-materialized data in its own output folder.
+        let seed_root = app_data_dir.join("seed-torrents");
+        let seed_folder = seed_root.join(&hash);
+        fs::create_dir_all(&seed_folder).unwrap();
+        fs::write(seed_folder.join("moby-dick.epub"), &payload).unwrap();
+        let seed = start_embedded(&seed_root, vec![]).await;
+        assert_eq!(seed.add_url(&server.url()).await.unwrap(), Some(hash.clone()));
+        wait_for_status(&seed, &hash, TorrentStatus::Seeding).await;
+        let seed_addr = seed.listen_addr().expect("seed listen addr");
+
+        // Downloader completes over loopback only: no trackers, no DHT.
+        let downloader = start_embedded(&download_root, vec![seed_addr]).await;
+        let magnet = format!("magnet:?xt=urn:btih:{}", hash.to_ascii_lowercase());
+        assert_eq!(downloader.add_url(&magnet).await.unwrap(), Some(hash.clone()));
+        let torrent = wait_for_status(&downloader, &hash, TorrentStatus::Seeding).await;
+        assert_eq!(torrent.progress_permille, 1000);
+        let expected_folder = download_root.join(&hash);
+        assert_eq!(torrent.save_path.as_deref(), Some(expected_folder.to_string_lossy().as_ref()));
+        let downloaded = expected_folder.join("moby-dick.epub");
+        assert_eq!(fs::read(&downloaded).unwrap(), payload);
+
+        let repo = test_repo();
+        let request = seed_row_request(&hash, Some("moby-dick.epub"));
+        let row = seed_registry_row(&repo, &request);
+        let stored = import_completed(
+            &repo,
+            &books_dir,
+            &downloader,
+            &row,
+            2000,
+            TorrentSeedPolicy::StopAfterImport,
+        )
+        .await;
+        assert_eq!(stored.import_status, TorrentImportStatus::Imported);
+        assert_eq!(stored.import_error_code, None);
+        assert_eq!(stored.import_file_name.as_deref(), Some("moby-dick.epub"));
+        assert_eq!(stored.import_book_id.as_deref(), Some(BOOK_ID));
+        assert_eq!(stored.last_status, TorrentTransferStatus::Paused, "seed policy paused");
+        {
+            let guard = repo.lock().unwrap();
+            let conn = guard.connection();
+            let (source_addon, source_item, format, file_path): (
+                Option<String>,
+                Option<String>,
+                String,
+                String,
+            ) = conn
+                .query_row(
+                    "SELECT source_addon_id, source_item_id, format, file_path
+                     FROM books WHERE id = ?1",
+                    params![BOOK_ID],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(source_addon.as_deref(), Some(ADDON));
+            assert_eq!(source_item.as_deref(), Some(BOOK_ID));
+            assert_eq!(format, "epub");
+            assert_eq!(fs::read(&file_path).unwrap(), payload);
+            let imports: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM torrent_imports WHERE info_hash = ?1",
+                    params![hash.to_ascii_lowercase()],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(imports, 1);
+        }
+        // No automatic deletion of downloaded data; engine is paused, data kept.
+        assert_eq!(fs::read(&downloaded).unwrap(), payload);
+        let paused = downloader.list_torrents().await.unwrap();
+        assert_eq!(paused[0].status, TorrentStatus::Paused);
+        assert_eq!(downloader.torrent_count(), 1);
+
+        // Manual retry after seed-policy pause is idempotent.
+        retry_finished_transfer_import(
+            &repo,
+            &books_dir,
+            None,
+            &downloader,
+            &hash,
+            None,
+            TorrentSeedPolicy::StopAfterImport,
+            2100,
+        )
+        .await
+        .unwrap();
+        {
+            let guard = repo.lock().unwrap();
+            let conn = guard.connection();
+            let book_count: i64 =
+                conn.query_row("SELECT COUNT(*) FROM books", [], |row| row.get(0)).unwrap();
+            assert_eq!(book_count, 1);
+            let stored = load_transfer_row(conn, &hash.to_ascii_lowercase()).unwrap().unwrap();
+            assert_eq!(stored.import_status, TorrentImportStatus::Imported);
+            assert_eq!(stored.last_status, TorrentTransferStatus::Paused);
+        }
+        assert_eq!(fs::read(&downloaded).unwrap(), payload);
+
+        downloader.shutdown().await;
+        seed.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn embedded_multi_file_torrent_resolves_file_must_include_with_epub_preference() {
+        let app_data = tempfile::tempdir().unwrap();
+        let app_data_dir = app_data.path();
+        let download_root = app_data_dir.join("torrents");
+        let books_dir = app_data_dir.join("books");
+        let epub_bytes = b"multi-file epub ".repeat(900);
+        let pdf_bytes = b"multi-file pdf ".repeat(900);
+        let source_dir = app_data_dir.join("src");
+        fs::create_dir_all(source_dir.join("extras")).unwrap();
+        fs::create_dir_all(source_dir.join("sub")).unwrap();
+        fs::write(source_dir.join("cover.jpg"), b"cover".repeat(200)).unwrap();
+        fs::write(source_dir.join("extras").join("novel.pdf"), &pdf_bytes).unwrap();
+        fs::write(source_dir.join("sub").join("novel.epub"), &epub_bytes).unwrap();
+        let (id20, torrent_bytes) = create_dir_torrent(&source_dir).await;
+        let hash = id20.as_string().to_ascii_uppercase();
+        let server = LoopbackServer::start(torrent_bytes);
+
+        let seed_root = app_data_dir.join("seed-torrents");
+        let seed_folder = seed_root.join(&hash);
+        fs::create_dir_all(seed_folder.join("extras")).unwrap();
+        fs::create_dir_all(seed_folder.join("sub")).unwrap();
+        fs::write(seed_folder.join("cover.jpg"), b"cover".repeat(200)).unwrap();
+        fs::write(seed_folder.join("extras").join("novel.pdf"), &pdf_bytes).unwrap();
+        fs::write(seed_folder.join("sub").join("novel.epub"), &epub_bytes).unwrap();
+        let seed = start_embedded(&seed_root, vec![]).await;
+        assert_eq!(seed.add_url(&server.url()).await.unwrap(), Some(hash.clone()));
+        wait_for_status(&seed, &hash, TorrentStatus::Seeding).await;
+        let seed_addr = seed.listen_addr().expect("seed listen addr");
+
+        let downloader = start_embedded(&download_root, vec![seed_addr]).await;
+        let magnet = format!("magnet:?xt=urn:btih:{}", hash.to_ascii_lowercase());
+        assert_eq!(downloader.add_url(&magnet).await.unwrap(), Some(hash.clone()));
+        wait_for_status(&downloader, &hash, TorrentStatus::Seeding).await;
+
+        let files = downloader.get_files(&hash).await.unwrap();
+        let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+        assert!(names.iter().any(|name| name.ends_with("novel.epub")), "names: {names:?}");
+        let expected_folder = download_root.join(&hash);
+        let downloaded_epub = find_file_recursive(&expected_folder, "novel.epub")
+            .expect("downloaded epub exists under the per-hash output folder");
+        assert_eq!(fs::read(&downloaded_epub).unwrap(), epub_bytes);
+
+        let repo = test_repo();
+        let request = seed_row_request(&hash, Some("novel"));
+        let row = seed_registry_row(&repo, &request);
+        let stored = import_completed(
+            &repo,
+            &books_dir,
+            &downloader,
+            &row,
+            2000,
+            TorrentSeedPolicy::KeepSeeding,
+        )
+        .await;
+        assert_eq!(
+            stored.import_status,
+            TorrentImportStatus::Imported,
+            "{:?}",
+            stored.import_error_code
+        );
+        assert_eq!(stored.import_file_name.as_deref(), Some("novel.epub"));
+        assert_eq!(stored.last_status, TorrentTransferStatus::Seeding);
+        {
+            let guard = repo.lock().unwrap();
+            let conn = guard.connection();
+            let (format, file_path): (String, String) = conn
+                .query_row(
+                    "SELECT format, file_path FROM books WHERE id = ?1",
+                    params![BOOK_ID],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(format, "epub");
+            assert_eq!(fs::read(&file_path).unwrap(), epub_bytes);
+        }
+        // KeepSeeding leaves the engine seeding.
+        assert_eq!(downloader.list_torrents().await.unwrap()[0].status, TorrentStatus::Seeding);
+
+        downloader.shutdown().await;
+        seed.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn embedded_missing_file_and_unsafe_path_map_to_typed_import_codes() {
+        let app_data = tempfile::tempdir().unwrap();
+        let app_data_dir = app_data.path();
+        let download_root = app_data_dir.join("torrents");
+        let books_dir = app_data_dir.join("books");
+        let payload = b"missing epub payload ".repeat(400);
+        let source_dir = app_data_dir.join("src");
+        fs::create_dir_all(&source_dir).unwrap();
+        let source_file = source_dir.join("moby-dick.epub");
+        fs::write(&source_file, &payload).unwrap();
+        let (id20, torrent_bytes) = create_file_torrent(&source_file).await;
+        let hash = id20.as_string().to_ascii_uppercase();
+        let server = LoopbackServer::start(torrent_bytes);
+
+        // Pre-materialized output under an app-data-style root completes through
+        // the engine's own check/seed path (no network needed).
+        let folder = download_root.join(&hash);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("moby-dick.epub"), &payload).unwrap();
+        let client = start_embedded(&download_root, vec![]).await;
+        assert_eq!(client.add_url(&server.url()).await.unwrap(), Some(hash.clone()));
+        wait_for_status(&client, &hash, TorrentStatus::Seeding).await;
+
+        // Missing finished file: T12 typed not-found code on the registry row.
+        let repo = test_repo();
+        let request = seed_row_request(&hash, Some("moby-dick.epub"));
+        let row = seed_registry_row(&repo, &request);
+        fs::remove_file(folder.join("moby-dick.epub")).unwrap();
+        let stored = import_completed(
+            &repo,
+            &books_dir,
+            &client,
+            &row,
+            2000,
+            TorrentSeedPolicy::KeepSeeding,
+        )
+        .await;
+        assert_eq!(stored.import_status, TorrentImportStatus::NotFound);
+        assert_eq!(stored.import_error_code.as_deref(), Some(ERROR_CODE_FILE_NOT_FOUND));
+
+        // Unsafe relative name from the client: traversal outside the embedded
+        // per-hash save root is rejected even though a decoy file exists.
+        fs::write(folder.join("moby-dick.epub"), &payload).unwrap();
+        fs::write(download_root.join("escape.epub"), b"decoy-sibling").unwrap();
+        fs::write(app_data_dir.join("escape.epub"), b"decoy-app-data").unwrap();
+        let repo2 = test_repo();
+        let row2 = seed_registry_row(&repo2, &seed_row_request(&hash, None));
+        struct UnsafeFilesClient {
+            inner: EmbeddedTorrentClient,
+            files: Vec<TorrentFile>,
+        }
+        impl TorrentClient for UnsafeFilesClient {
+            fn test_connection(&self) -> TorrentFuture<'_, ()> {
+                self.inner.test_connection()
+            }
+            fn add_url<'a>(&'a self, source: &'a str) -> TorrentFuture<'a, Option<String>> {
+                self.inner.add_url(source)
+            }
+            fn list_torrents(&self) -> TorrentFuture<'_, Vec<Torrent>> {
+                self.inner.list_torrents()
+            }
+            fn get_files<'a>(&'a self, _hash: &'a str) -> TorrentFuture<'a, Vec<TorrentFile>> {
+                let files = self.files.clone();
+                Box::pin(async move { Ok(files) })
+            }
+            fn get_props<'a>(&'a self, hash: &'a str) -> TorrentFuture<'a, serde_json::Value> {
+                self.inner.get_props(hash)
+            }
+            fn start_torrents<'a>(&'a self, hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                self.inner.start_torrents(hashes)
+            }
+            fn stop_torrents<'a>(&'a self, hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                self.inner.stop_torrents(hashes)
+            }
+            fn pause_torrents<'a>(&'a self, hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                self.inner.pause_torrents(hashes)
+            }
+            fn unpause_torrents<'a>(&'a self, hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                self.inner.unpause_torrents(hashes)
+            }
+            fn remove_torrents<'a>(&'a self, hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                self.inner.remove_torrents(hashes)
+            }
+            fn remove_torrents_and_data<'a>(
+                &'a self,
+                hashes: &'a [String],
+            ) -> TorrentFuture<'a, ()> {
+                self.inner.remove_torrents_and_data(hashes)
+            }
+            fn set_file_priorities<'a>(
+                &'a self,
+                hash: &'a str,
+                priority: FilePriority,
+                file_indices: &'a [usize],
+            ) -> TorrentFuture<'a, ()> {
+                self.inner.set_file_priorities(hash, priority, file_indices)
+            }
+        }
+        let unsafe_client = UnsafeFilesClient {
+            inner: client.clone(),
+            files: vec![torrent_file("../escape.epub")],
+        };
+        let stored = import_completed(
+            &repo2,
+            &books_dir,
+            &unsafe_client,
+            &row2,
+            2000,
+            TorrentSeedPolicy::KeepSeeding,
+        )
+        .await;
+        assert_eq!(stored.import_status, TorrentImportStatus::Error);
+        assert_eq!(stored.import_error_code.as_deref(), Some(ERROR_CODE_UNSAFE_PATH));
+        {
+            let guard = repo2.lock().unwrap();
+            let books: i64 = guard
+                .connection()
+                .query_row("SELECT COUNT(*) FROM books", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(books, 0, "unsafe path must never import");
+        }
+        assert_eq!(fs::read(download_root.join("escape.epub")).unwrap(), b"decoy-sibling");
+        assert_eq!(fs::read(app_data_dir.join("escape.epub")).unwrap(), b"decoy-app-data");
+
+        client.shutdown().await;
+    }
+}

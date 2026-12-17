@@ -27,7 +27,7 @@ use crate::commands::addon_health::{
 };
 use crate::commands::torrent_engine::{client_for_app_state, resolve_torrent_client};
 use crate::commands::torrent_import::{
-    attempt_transfer_imports, load_torrent_download_dir, transfer_is_complete_for_import,
+    attempt_transfer_imports, load_torrent_download_dir, row_is_complete_for_import,
     TorrentImportStatus,
 };
 use crate::commands::torrent_settings::{credential_store_for, load_torrent_settings};
@@ -1040,7 +1040,7 @@ pub fn finished_transfers_for_import(conn: &Connection) -> AppResult<Vec<Torrent
         .collect())
 }
 pub(crate) fn import_pending_for_row(row: &TorrentTransferRow) -> bool {
-    transfer_is_complete_for_import(row.last_status)
+    row_is_complete_for_import(row)
         && row.import_status == TorrentImportStatus::Pending
         && counts_as_registry_row(row)
 }
