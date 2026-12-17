@@ -61,7 +61,10 @@ internal class FanoutTransport(
 ) : AddonHttpTransport {
     val calls = mutableListOf<String>()
 
-    override suspend fun fetch(url: String): AddonResource {
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource {
         calls += url
         val status = statuses[url]
         if (status != null) return AddonResource(status, "application/json", "{}".toByteArray(Charsets.UTF_8))

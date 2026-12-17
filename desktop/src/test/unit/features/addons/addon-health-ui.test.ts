@@ -63,7 +63,8 @@ describe('addon health UI', () => {
       onToggle: vi.fn(),
       onUninstall: vi.fn(),
     });
-    expect(screen.getByRole('status').textContent).toContain('addons.health.torrentReason');
+    const statuses = screen.getAllByRole('status').map((node) => node.textContent ?? '');
+    expect(statuses.some((text) => text.includes('addons.health.torrentReason'))).toBe(true);
     expect(container.textContent).toContain('addons.torrentTransfers.error.connectionRefused');
   });
 

@@ -5,6 +5,10 @@ import {
   AddonRegistry as DefaultAddonRegistry,
   type InstalledAddonRow,
 } from '$lib/shared/services/addons/AddonRegistry';
+import type {
+  AddonRefreshOptions,
+  AddonRefreshSummary,
+} from '$lib/shared/services/addons/addonRefresh';
 import { AddonFetchError, AddonFetchErrorCode } from '@nexo/manifest-validator';
 import { resolveConfigureUrl } from '@nexo/addon-protocol';
 
@@ -15,6 +19,7 @@ export type AddonsDeps = {
     setEnabled(id: string, enabled: boolean): Promise<void>;
     uninstall(id: string): Promise<void>;
     reorderAddon?: (id: string, direction: 'up' | 'down') => Promise<void>;
+    refreshManifests?: (options?: AddonRefreshOptions) => Promise<AddonRefreshSummary>;
     /** Registry-mutation hook: fires after install/enable/disable/uninstall. */
     onChanged?: (listener: (version: number) => void) => () => void;
   };
@@ -35,8 +40,11 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
   url: string;
   installed: InstalledAddonRow[];
   isBusy: boolean;
+  isRefreshingManifests: boolean;
+  lastRefreshSummary: AddonRefreshSummary | null;
   installOutcome: InstallOutcome;
   refresh: () => Promise<void>;
+  refreshManifests: (options?: AddonRefreshOptions) => Promise<AddonRefreshSummary | null>;
   handleInstall: () => Promise<void>;
   handleToggle: (id: string, enabled: boolean) => Promise<void>;
   handleUninstall: (id: string) => Promise<void>;
@@ -58,7 +66,29 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
   let url = $state('');
   let installed = $state<InstalledAddonRow[]>([]);
   let isBusy = $state(false);
+  let isRefreshingManifests = $state(false);
+  let lastRefreshSummary = $state<AddonRefreshSummary | null>(null);
+  let autoRefreshStarted = false;
   let installOutcome = $state<InstallOutcome>({ kind: 'idle' });
+
+  async function refreshManifests(
+    options: AddonRefreshOptions = { force: true },
+  ): Promise<AddonRefreshSummary | null> {
+    if (!registry.refreshManifests) return null;
+    if (isRefreshingManifests) return lastRefreshSummary;
+    isRefreshingManifests = true;
+    try {
+      const summary = await registry.refreshManifests(options);
+      lastRefreshSummary = summary;
+      await refresh();
+      return summary;
+    } catch (e) {
+      notify('error', e instanceof Error ? e.message : translate('settings.addons.installFailed'));
+      return null;
+    } finally {
+      isRefreshingManifests = false;
+    }
+  }
 
   async function refresh(): Promise<void> {
     try {
@@ -67,6 +97,13 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
       // A registry read failure must surface through the existing toast
       // plumbing, never escape as an unhandled rejection from a mount effect.
       notify('error', e instanceof Error ? e.message : translate('settings.addons.installFailed'));
+      return;
+    }
+    if (!autoRefreshStarted && registry.refreshManifests) {
+      autoRefreshStarted = true;
+      // Non-forced: only manifests past the 24h TTL are checked. Fire and
+      // forget so the installed list never waits on the network.
+      void refreshManifests({ force: false });
     }
   }
 
@@ -167,10 +204,17 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
     get isBusy() {
       return isBusy;
     },
+    get isRefreshingManifests() {
+      return isRefreshingManifests;
+    },
+    get lastRefreshSummary() {
+      return lastRefreshSummary;
+    },
     get installOutcome() {
       return installOutcome;
     },
     refresh,
+    refreshManifests,
     handleInstall,
     handleToggle,
     handleUninstall,

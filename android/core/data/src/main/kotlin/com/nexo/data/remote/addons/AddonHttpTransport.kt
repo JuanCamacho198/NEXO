@@ -24,7 +24,10 @@ import java.net.URI
  * handles 301/302/303/307/308 itself so each hop re-enters the guard.
  */
 interface AddonHttpTransport {
-    suspend fun fetch(url: String): AddonResource
+    suspend fun fetch(
+        url: String,
+        ifNoneMatch: String? = null,
+    ): AddonResource
 }
 
 data class AddonResource(
@@ -35,6 +38,8 @@ data class AddonResource(
     val cacheControl: String? = null,
     /** Upstream `Location` header when present (redirects are followed by the transport). */
     val location: String? = null,
+    /** Upstream `ETag` header when present, for conditional manifest refreshes. */
+    val etag: String? = null,
 )
 
 class KtorAddonHttpTransport(
@@ -45,15 +50,21 @@ class KtorAddonHttpTransport(
         withContext(Dispatchers.IO) { InetAddress.getAllByName(host).toList() }
     },
 ) : AddonHttpTransport {
-    override suspend fun fetch(url: String): AddonResource =
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource =
         try {
-            fetchGuarded(url)
+            fetchGuarded(url, ifNoneMatch)
         } catch (err: Throwable) {
             if (err is AddonFetchException) throw err
             throw AddonFetchException(AddonFetchErrorCode.NETWORK, "addon request failed")
         }
 
-    private suspend fun fetchGuarded(initialUrl: String): AddonResource {
+    private suspend fun fetchGuarded(
+        initialUrl: String,
+        ifNoneMatch: String?,
+    ): AddonResource {
         var currentUrl = initialUrl
         var redirectsFollowed = 0
         while (true) {
@@ -62,6 +73,7 @@ class KtorAddonHttpTransport(
                 client.get(currentUrl) {
                     header(HttpHeaders.UserAgent, userAgent)
                     header(HttpHeaders.Accept, "application/json")
+                    if (ifNoneMatch != null) header(HttpHeaders.IfNoneMatch, ifNoneMatch)
                 }
             val status = response.status.value
             if (status in REDIRECT_STATUSES) {
@@ -82,6 +94,7 @@ class KtorAddonHttpTransport(
                 body = response.bodyAsBytes(),
                 cacheControl = response.headers[HttpHeaders.CacheControl],
                 location = response.headers[HttpHeaders.Location],
+                etag = response.headers[HttpHeaders.ETag],
             )
         }
     }
@@ -176,9 +189,15 @@ class FakeAddonHttpTransport(
 ) : AddonHttpTransport {
     var calls = 0
         private set
+    var lastIfNoneMatch: String? = null
+        private set
 
-    override suspend fun fetch(url: String): AddonResource {
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource {
         calls++
+        lastIfNoneMatch = ifNoneMatch
         val failure = error
         if (failure != null) {
             if (failure is AddonFetchException) throw failure

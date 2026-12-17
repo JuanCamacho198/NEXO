@@ -84,6 +84,10 @@ A disallowed destination rejects the request with `ADDON_FETCH_BLOCKED_ADDRESS`.
 `http://` is not available even for loopback or LAN in this revision; self-hosted servers
 without TLS are out of scope here.
 
+Clients may re-fetch a manifest on their own schedule using conditional requests (`ETag` /
+`If-None-Match`, `Last-Modified` / `If-Modified-Since`). A failed refresh keeps the
+previously installed manifest.
+
 ## 3. Manifest v3 fields
 
 ```jsonc
@@ -439,6 +443,28 @@ entries are classified for protocol parity, and torrent options are omitted grac
 The network address policy in section 2 is unchanged for addon traffic: addon hosts stay
 under the HTTPS and address guard, and torrent delivery never relaxes it. The uTorrent
 endpoint uses the separate loopback/LAN opt-in above.
+
+### Response cache hints
+
+Catalog, meta and stream responses may carry two optional top-level numeric fields, in
+seconds, next to the envelope key (`metas`, `meta`, `streams`):
+
+| Field | Meaning | Values |
+|-------|---------|--------|
+| `cacheMaxAge` | fresh lifetime of the response | finite number `>= 0`, clamped to `86400` (24h); `0` means do not cache this response |
+| `staleRevalidate` | stale-while-revalidate window: the client may serve stale while refreshing | finite number `>= 0`, clamped to `86400` (24h) |
+
+```json
+{
+  "metas": [],
+  "cacheMaxAge": 3600,
+  "staleRevalidate": 300
+}
+```
+
+Invalid values (wrong type, strings such as `"60"`, `NaN`, `Infinity`, negative numbers)
+are ignored as if absent. When a hint is absent the client keeps its own default TTL for
+that response kind. Other top-level keys are unaffected by these fields.
 
 ## 8. Extra arguments
 

@@ -113,7 +113,10 @@ class CollectionInstallControllerTest {
                 dao = dao,
                 transport =
                     object : AddonHttpTransport {
-                        override suspend fun fetch(url: String) = throw AddonFetchException(AddonFetchErrorCode.NETWORK, "no fetch expected")
+                        override suspend fun fetch(
+                            url: String,
+                            ifNoneMatch: String?,
+                        ) = throw AddonFetchException(AddonFetchErrorCode.NETWORK, "no fetch expected")
                     },
                 consent = consent,
                 now = { 1_000L },
@@ -132,7 +135,10 @@ class CollectionInstallControllerTest {
                 object : AddonHttpTransport {
                     var calls = 0
 
-                    override suspend fun fetch(url: String): AddonResource {
+                    override suspend fun fetch(
+                        url: String,
+                        ifNoneMatch: String?,
+                    ): AddonResource {
                         calls++
                         return AddonResource(
                             status = 200,
@@ -251,7 +257,10 @@ class CollectionInstallControllerTest {
                 registry = registry,
                 transport =
                     object : AddonHttpTransport {
-                        override suspend fun fetch(url: String): AddonResource {
+                        override suspend fun fetch(
+                            url: String,
+                            ifNoneMatch: String?,
+                        ): AddonResource {
                             fetches++
                             return AddonResource(200, "application/json", "{}".toByteArray())
                         }
@@ -281,7 +290,10 @@ class CollectionInstallControllerTest {
                 registry = registry,
                 transport =
                     object : AddonHttpTransport {
-                        override suspend fun fetch(url: String): AddonResource = throw AddonFetchException(AddonFetchErrorCode.NETWORK, "down")
+                        override suspend fun fetch(
+                            url: String,
+                            ifNoneMatch: String?,
+                        ): AddonResource = throw AddonFetchException(AddonFetchErrorCode.NETWORK, "down")
                     },
                 mainDispatcher = dispatcher,
             )
@@ -300,7 +312,10 @@ class CollectionInstallControllerTest {
                 registry = registry,
                 transport =
                     object : AddonHttpTransport {
-                        override suspend fun fetch(url: String): AddonResource {
+                        override suspend fun fetch(
+                            url: String,
+                            ifNoneMatch: String?,
+                        ): AddonResource {
                             calls++
                             return AddonResource(200, "application/json", fetched.toByteArray())
                         }

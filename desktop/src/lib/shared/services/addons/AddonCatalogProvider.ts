@@ -47,6 +47,7 @@ import {
 } from '@nexo/addon-protocol';
 import { defaultAddonTransport, type AddonTransport } from './AddonRegistry';
 import type { AddonFetchResult } from './AddonRegistry';
+import { addonFailureReasonCode } from './addonHealth';
 
 const EMPTY_PAGE: PagedResult = { results: [], nexoPage: null, totalCount: 0 };
 
@@ -313,6 +314,7 @@ export class AddonCatalogProvider implements CatalogProvider {
     private readonly transport: AddonTransport = defaultAddonTransport(),
     private readonly retryDelayMs: number = backoffDelayMs(0),
     consent: AddonConsentGate = denyAllAddonConsent,
+    private readonly onOutcome?: (ok: boolean, errorCode: string | null) => void,
   ) {
     this.source = {
       sourceId: addonSource(addonId),
@@ -444,6 +446,30 @@ export class AddonCatalogProvider implements CatalogProvider {
   }
 
   private async fetchJson(url: string): Promise<unknown> {
+    try {
+      const payload = await this.fetchJsonUnchecked(url);
+      this.reportOutcome(true, null);
+      return payload;
+    } catch (error) {
+      const code =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        typeof (error as { code?: unknown }).code === 'string'
+          ? (error as { code: string }).code
+          : 'UPSTREAM_ERROR';
+      this.reportOutcome(false, code);
+      throw error;
+    }
+  }
+  private reportOutcome(ok: boolean, errorCode: string | null): void {
+    try {
+      this.onOutcome?.(ok, errorCode);
+    } catch {
+      // Health bookkeeping must never fail a catalog request.
+    }
+  }
+  private async fetchJsonUnchecked(url: string): Promise<unknown> {
     let res = await this.callTransport(url);
     if (shouldRetryStatus(res.status)) {
       await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
@@ -488,6 +514,11 @@ export interface AddonFanoutCatalogOptions {
    * never allowed to fail the search.
    */
   onFailure?: AddonFailureListener;
+  /**
+   * Per-addon local health sink: called once per addon outcome with a stable
+   * error code on failure. Additive, never allowed to fail the request.
+   */
+  onAddonHealth?: (addonId: string, ok: boolean, errorCode: string | null) => void;
   /**
    * Per-addon network-consent gate. Consent governs the `stream` resource
    * alone; `catalog` and `meta` are never gated. Omitted ⇒ every resolve is
@@ -660,8 +691,10 @@ function toCatalogBook(meta: MetaPreview, provider: CatalogSource): CatalogBook 
 }
 
 interface AddonSearchOutcome {
+  addonId: string;
   books: CatalogBook[];
   failure?: AddonFailure;
+  contacted: boolean;
 }
 
 /**
@@ -771,9 +804,16 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
       const addon = candidates[index] as AddonDescriptor;
       if (outcome.status === 'rejected') {
         failures.push({ addonId: addon.id, reason: 'payload' });
+        this.reportHealth(addon.id, false, addonFailureReasonCode('payload'));
         return;
       }
       failures.push(...outcome.value.failures);
+      const failure = outcome.value.failures.find((entry) => entry.addonId === addon.id);
+      if (failure !== undefined) {
+        this.reportHealth(addon.id, false, addonFailureReasonCode(failure.reason));
+      } else {
+        this.reportHealth(addon.id, true, null);
+      }
       const [meta] = outcome.value.items;
       if (book === null && meta !== undefined) {
         book = toCatalogBook(meta, addonSource(addon.id));
@@ -845,9 +885,16 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
       const addon = consented[index] as AddonDescriptor;
       if (outcome.status === 'rejected') {
         failures.push({ addonId: addon.id, reason: 'payload' });
+        this.reportHealth(addon.id, false, addonFailureReasonCode('payload'));
         return;
       }
       failures.push(...outcome.value.failures);
+      const failure = outcome.value.failures.find((entry) => entry.addonId === addon.id);
+      if (failure !== undefined) {
+        this.reportHealth(addon.id, false, addonFailureReasonCode(failure.reason));
+      } else {
+        this.reportHealth(addon.id, true, null);
+      }
       streams.push(...outcome.value.items);
     });
     this.reportFailures(failures);
@@ -896,6 +943,14 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
       // Swallowed on purpose: a broken notice sink is not a broken resolve.
     }
   }
+  /** Local health sink: never allowed to fail the catalog operation. */
+  private reportHealth(addonId: string, ok: boolean, errorCode: string | null): void {
+    try {
+      this.options.onAddonHealth?.(addonId, ok, errorCode);
+    } catch {
+      // Swallowed on purpose: health bookkeeping is best-effort.
+    }
+  }
 
   resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
     return resolveDownloadUrl(formats, preferEpub);
@@ -926,6 +981,13 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
 
     for (const outcome of outcomes) {
       if (outcome.failure !== undefined) failures.set(outcome.failure.addonId, outcome.failure);
+      if (outcome.contacted) {
+        if (outcome.failure !== undefined) {
+          this.reportHealth(outcome.addonId, false, addonFailureReasonCode(outcome.failure.reason));
+        } else {
+          this.reportHealth(outcome.addonId, true, null);
+        }
+      }
       for (const book of outcome.books) {
         if (seenIds.has(book.id)) continue;
         seenIds.add(book.id);
@@ -963,7 +1025,9 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
     page: number,
   ): Promise<AddonSearchOutcome> {
     const catalogs = addon.manifest.catalogs;
-    if (catalogs.length === 0) return { books: [] };
+    if (catalogs.length === 0) {
+      return { addonId: addon.id, books: [], contacted: false };
+    }
 
     const client = this.options.clientFor(addon.id);
     const extra: Record<string, string | number> =
@@ -983,6 +1047,6 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
       failure ??= outcome.value.failures[0];
       for (const item of outcome.value.items) books.push(toCatalogBook(item, provider));
     }
-    return failure === undefined ? { books } : { books, failure };
+    return { addonId: addon.id, books, failure, contacted: true };
   }
 }

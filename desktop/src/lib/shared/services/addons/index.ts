@@ -19,12 +19,35 @@ export {
   getAddonRegistry,
 } from './AddonRegistry';
 export type {
+  AddonFetchOptions,
   AddonFetchResult,
   AddonRegistryStore,
   AddonResourceTransportOptions,
   AddonTransport,
   InstalledAddonRow,
+  RegistryStoreRow,
 } from './AddonRegistry';
+export {
+  ADDON_REFRESH_ERROR_MANIFEST_ID_CHANGED,
+  ADDON_REFRESH_ERROR_NETWORK,
+  ADDON_REFRESH_ERROR_TIMEOUT,
+  MANIFEST_REFRESH_CONCURRENCY,
+  MANIFEST_REFRESH_TTL_MS,
+  isManifestRefreshDue,
+  refreshErrorCode,
+  runWithConcurrency,
+} from './addonRefresh';
+export type { AddonRefreshOptions, AddonRefreshSummary } from './addonRefresh';
+export {
+  ADDON_RESPONSE_DEFAULT_TTL_MS,
+  AddonResponseCache,
+  DEFAULT_ADDON_RESPONSE_TTL_MS,
+  cachePolicyForBody,
+  defaultAddonResponseTtlMs,
+} from './addonResponseCache';
+export type { CachedAddonResponse } from './addonResponseCache';
+export { addonFailureReasonCode, deriveAddonHealth, normalizeAddonHealth } from './addonHealth';
+export type { AddonHealth, AddonHealthFields } from './addonHealth';
 export { addonIdFromUrl } from './addonId';
 export {
   addonConfigureUrl,

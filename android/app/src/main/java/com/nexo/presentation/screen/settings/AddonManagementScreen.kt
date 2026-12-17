@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nexo.data.remote.addons.AddonHealth
 import com.nexo.data.remote.addons.AddonRegistryLike
 import com.nexo.data.remote.addons.InstalledAddonRow
 import com.nexo.feature.settings.R
@@ -59,6 +60,8 @@ import com.nexo.ui.components.molecules.NexoSettingsSection
 import com.nexo.ui.components.molecules.NexoSettingsSubPage
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.nexoColors
+import java.text.DateFormat
+import java.util.Date
 import com.nexo.R as AppR
 
 /**
@@ -130,6 +133,7 @@ fun AddonManagementRoute(
         onConfigureAddon = viewModel::configure,
         onOpenConfigurationRequired = viewModel::openConfigurationRequired,
         onDismissConfigurationRequired = viewModel::dismissConfigurationRequired,
+        onRefresh = viewModel::refreshManifests,
     )
 }
 
@@ -190,6 +194,7 @@ fun AddonManagementScreen(
     onConfigureAddon: (String) -> Unit = {},
     onOpenConfigurationRequired: () -> Unit = {},
     onDismissConfigurationRequired: () -> Unit = {},
+    onRefresh: () -> Unit = {},
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         NexoSettingsSubPage(
@@ -248,6 +253,26 @@ fun AddonManagementScreen(
                         )
                     }
                 } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = onRefresh,
+                            enabled = !uiState.isBusy && !uiState.isRefreshing,
+                        ) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        if (uiState.isRefreshing) {
+                                            R.string.settings_addons_refreshing
+                                        } else {
+                                            R.string.settings_addons_refresh
+                                        },
+                                    ),
+                            )
+                        }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         uiState.installed.forEachIndexed { index, row ->
                             AddonRow(
@@ -378,6 +403,8 @@ fun BuiltInSourcesSection(
     }
 }
 
+private fun formatHealthTime(epochMillis: Long): String = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(epochMillis))
+
 @Composable
 private fun AddonRow(
     row: InstalledAddonRow,
@@ -421,6 +448,25 @@ private fun AddonRow(
                 R.string.addon_library_meta_state_missing
             },
         )
+    val healthLabel =
+        stringResource(
+            when (row.health) {
+                AddonHealth.OK -> R.string.settings_addons_health_active
+                AddonHealth.ERROR -> R.string.settings_addons_health_error
+                AddonHealth.UNKNOWN -> R.string.settings_addons_health_unknown
+            },
+        )
+    val lastErrorCode = row.lastErrorCode
+    val lastErrorText =
+        if (row.health == AddonHealth.ERROR && lastErrorCode != null) {
+            stringResource(
+                R.string.settings_addons_health_last_error,
+                lastErrorCode,
+                formatHealthTime(row.lastErrorAt),
+            )
+        } else {
+            null
+        }
 
     NexoSettingsSection {
         Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
@@ -440,6 +486,25 @@ private fun AddonRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = healthLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color =
+                            when (row.health) {
+                                AddonHealth.OK -> nexoColors.accentGreen
+                                AddonHealth.ERROR -> MaterialTheme.colorScheme.error
+                                AddonHealth.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                    )
+                    if (lastErrorText != null) {
+                        Text(
+                            text = lastErrorText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 Spacer(Modifier.width(12.dp))

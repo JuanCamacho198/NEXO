@@ -237,6 +237,45 @@ describe('useSettingsAddons', () => {
     expect(screenSurface.installed).toHaveLength(1);
     expect(screenSurface.installed[0].url).toBe('https://example.com/manifest.json');
   });
+  it('triggers one non-forced manifest refresh on store initialization/refresh', async () => {
+    const summary = {
+      total: 1,
+      attempted: 1,
+      updated: 0,
+      notModified: 1,
+      failed: 0,
+      skipped: 0,
+    };
+    const refreshManifests = vi.fn(async () => summary);
+    const registry = { ...fakeRegistry(), refreshManifests };
+    registry.setRows([ROW]);
+    const d = createSettingsAddons({ registry });
+    await d.refresh();
+    await vi.waitFor(() => expect(refreshManifests).toHaveBeenCalledTimes(1));
+    expect(refreshManifests).toHaveBeenCalledWith({ force: false });
+    await d.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(refreshManifests).toHaveBeenCalledTimes(1);
+    expect(d.lastRefreshSummary).toEqual(summary);
+  });
+  it('manual refresh forces manifest refresh and exposes the summary', async () => {
+    const summary = {
+      total: 2,
+      attempted: 2,
+      updated: 1,
+      notModified: 1,
+      failed: 0,
+      skipped: 0,
+    };
+    const refreshManifests = vi.fn(async () => summary);
+    const registry = { ...fakeRegistry(), refreshManifests };
+    registry.setRows([ROW]);
+    const d = createSettingsAddons({ registry });
+    const result = await d.refreshManifests();
+    expect(result).toEqual(summary);
+    expect(refreshManifests).toHaveBeenCalledWith({ force: true });
+    expect(d.isRefreshingManifests).toBe(false);
+  });
 });
 
 /** Stub navigator.onLine; returns a restore function. */

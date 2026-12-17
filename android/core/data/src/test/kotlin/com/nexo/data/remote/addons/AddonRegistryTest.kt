@@ -100,7 +100,10 @@ private class ScriptedAddonTransport(
     var calls = 0
         private set
 
-    override suspend fun fetch(url: String): AddonResource {
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource {
         calls += 1
         return if (queue.size > 1) queue.removeAt(0) else queue[0]
     }

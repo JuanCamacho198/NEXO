@@ -8,6 +8,7 @@ import com.nexo.data.remote.addons.AddonMoveDirection
 import com.nexo.data.remote.addons.AddonRegistryLike
 import com.nexo.data.remote.addons.InstalledAddonRow
 import com.nexo.data.remote.addons.protocol.AddonTemplates
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,8 @@ data class AddonSettingsUiState(
     val url: String = "",
     val installed: List<InstalledAddonRow> = emptyList(),
     val isBusy: Boolean = false,
+    /** Manual manifest refresh/retry is in flight. */
+    val isRefreshing: Boolean = false,
     /** U5: addon ids with recorded capability-disclosure consent. */
     val consentedIds: Set<String> = emptySet(),
     /** Addon ids holding the `library_meta` grant (who may see which books are owned). */
@@ -54,16 +57,45 @@ class AddonSettingsViewModel(
 
     fun refresh() {
         viewModelScope.launch {
-            val installed = registry.listInstalled()
-            _uiState.value =
-                _uiState.value.copy(
-                    installed = installed,
-                    consentedIds = installed.map { it.id }.filter(hasConsent).toSet(),
-                    libraryMetaIds = installed.map { it.id }.filter(hasLibraryMetaConsent).toSet(),
-                    allowLocalNetwork = allowLocalNetwork(),
-                    configureUrls = configureUrlsFor(installed),
-                )
+            publishInstalled()
+            try {
+                registry.refreshManifests(force = false)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Auto-refresh is best effort; failures persist as addon health.
+            }
+            publishInstalled()
         }
+    }
+
+    /** Manual refresh/retry: forces a manifest fetch for every installed addon. */
+    fun refreshManifests() {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isRefreshing = true)
+            try {
+                registry.refreshManifests(force = true)
+                publishInstalled()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (err: Exception) {
+                onError(err.message ?: err.javaClass.simpleName)
+            } finally {
+                _uiState.value = _uiState.value.copy(isRefreshing = false)
+            }
+        }
+    }
+
+    private suspend fun publishInstalled() {
+        val installed = registry.listInstalled()
+        _uiState.value =
+            _uiState.value.copy(
+                installed = installed,
+                consentedIds = installed.map { it.id }.filter(hasConsent).toSet(),
+                libraryMetaIds = installed.map { it.id }.filter(hasLibraryMetaConsent).toSet(),
+                allowLocalNetwork = allowLocalNetwork(),
+                configureUrls = configureUrlsFor(installed),
+            )
     }
 
     /**

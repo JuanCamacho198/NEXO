@@ -53,6 +53,7 @@ pub struct AddonResource {
     pub status: u16,
     pub content_type: Option<String>,
     pub body: Vec<u8>,
+    pub etag: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -426,12 +427,62 @@ fn addon_client() -> reqwest::Client {
     CLIENT.get_or_init(|| base_client_builder().build().expect("addon http client build")).clone()
 }
 
+fn same_origin(left: &url::Url, right: &url::Url) -> bool {
+    left.scheme() == right.scheme()
+        && left.host_str() == right.host_str()
+        && left.port_or_known_default() == right.port_or_known_default()
+}
+/// Build the GET request for one hop. The conditional header is only sent when
+/// the caller supplied a non-empty, valid header value; an invalid stored ETag
+/// degrades to an unconditional request rather than failing the fetch.
+fn build_addon_request(
+    client: &reqwest::Client,
+    url: &str,
+    if_none_match: Option<&str>,
+) -> Result<reqwest::Request, AddonFetchError> {
+    let mut builder = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, ADDON_USER_AGENT)
+        .header(reqwest::header::ACCEPT, "application/json");
+    if let Some(tag) = if_none_match.map(str::trim).filter(|tag| !tag.is_empty()) {
+        if let Ok(value) = reqwest::header::HeaderValue::from_str(tag) {
+            builder = builder.header(reqwest::header::IF_NONE_MATCH, value);
+        }
+    }
+    builder.build().map_err(|e| error(ERR_NETWORK, format!("addon request build failed: {e}")))
+}
+fn etag_from_headers(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    headers
+        .get(reqwest::header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_string())
+}
+/// A 304 response carries no body: do not stream it, so it can never trip the
+/// size cap or a later payload parse.
+fn should_read_response_body(status: u16) -> bool {
+    status != 304
+}
 pub async fn fetch_resource(
-    _client: &reqwest::Client,
+    client: &reqwest::Client,
     url: &str,
     max_bytes: u64,
     allow_local: bool,
 ) -> Result<AddonResource, AddonFetchError> {
+    fetch_resource_conditional(client, url, max_bytes, allow_local, None).await
+}
+/// Conditional fetch used by manifest refreshes. `If-None-Match` is sent on
+/// the initial request and carried across same-origin redirect hops only;
+/// a cross-origin redirect drops it so the ETag token is not disclosed to a
+/// different origin.
+pub async fn fetch_resource_conditional(
+    _client: &reqwest::Client,
+    url: &str,
+    max_bytes: u64,
+    allow_local: bool,
+    if_none_match: Option<&str>,
+) -> Result<AddonResource, AddonFetchError> {
+    let initial = url::Url::parse(url)
+        .map_err(|_| error(ERR_HTTPS_REQUIRED, format!("install URL must be https: {url}")))?;
     let mut current = url.to_string();
     let mut redirects_followed: usize = 0;
     loop {
@@ -444,11 +495,10 @@ pub async fn fetch_resource(
             Some((host, addrs)) => pinned_hop_client(&host, &addrs)?,
             None => addon_client(),
         };
+        let conditional = if same_origin(&initial, &parsed) { if_none_match } else { None };
+        let request = build_addon_request(&hop_client, &current, conditional)?;
         let response = hop_client
-            .get(&current)
-            .header(reqwest::header::USER_AGENT, ADDON_USER_AGENT)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
+            .execute(request)
             .await
             .map_err(|e| error(ERR_NETWORK, format!("addon request failed: {e}")))?;
         let status = response.status();
@@ -471,14 +521,17 @@ pub async fn fetch_resource(
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(|s| s.to_string());
+        let etag = etag_from_headers(response.headers());
         let mut body: Vec<u8> = Vec::new();
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = futures_util::StreamExt::next(&mut stream).await {
-            let chunk =
-                chunk.map_err(|e| error(ERR_NETWORK, format!("addon stream failed: {e}")))?;
-            push_chunk(&mut body, max_bytes, &chunk)?;
+        if should_read_response_body(status) {
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = futures_util::StreamExt::next(&mut stream).await {
+                let chunk =
+                    chunk.map_err(|e| error(ERR_NETWORK, format!("addon stream failed: {e}")))?;
+                push_chunk(&mut body, max_bytes, &chunk)?;
+            }
         }
-        return Ok(AddonResource { status, content_type, body });
+        return Ok(AddonResource { status, content_type, body, etag });
     }
 }
 
@@ -512,12 +565,19 @@ pub async fn fetchAddonResource(
     state: tauri::State<'_, AppState>,
     url: String,
     maxBytes: Option<u64>,
+    ifNoneMatch: Option<String>,
 ) -> Result<AddonResource, CommandError> {
     let allow_local = allow_local_from_state(&state);
     let max_bytes = maxBytes.unwrap_or(ADDON_MAX_BYTES).min(ADDON_MAX_BYTES);
-    fetch_resource(&addon_client(), &url, max_bytes, allow_local)
-        .await
-        .map_err(|e| CommandError::coded(&e.code, e.to_string()))
+    fetch_resource_conditional(
+        &addon_client(),
+        &url,
+        max_bytes,
+        allow_local,
+        ifNoneMatch.as_deref(),
+    )
+    .await
+    .map_err(|e| CommandError::coded(&e.code, e.to_string()))
 }
 
 #[cfg(test)]
@@ -755,5 +815,67 @@ mod addon_fetch_tests {
         let mut buf = Vec::new();
         push_chunk(&mut buf, 64 * 1024, &[0u8; 64 * 1024]).unwrap();
         assert_eq!(buf.len(), 64 * 1024);
+    }
+    #[test]
+    fn request_sends_if_none_match_when_present() {
+        let client = reqwest::Client::new();
+        let request = build_addon_request(
+            &client,
+            "https://addons.example/manifest.json",
+            Some("\"etag-v1\""),
+        )
+        .unwrap();
+        let value =
+            request.headers().get(reqwest::header::IF_NONE_MATCH).expect("If-None-Match header");
+        assert_eq!(value.to_str().unwrap(), "\"etag-v1\"");
+        assert_eq!(
+            request.headers().get(reqwest::header::USER_AGENT).unwrap().to_str().unwrap(),
+            ADDON_USER_AGENT
+        );
+    }
+    #[test]
+    fn request_omits_if_none_match_when_absent_blank_or_invalid() {
+        let client = reqwest::Client::new();
+        for tag in [None, Some(""), Some("   "), Some("bad\nvalue")] {
+            let request =
+                build_addon_request(&client, "https://addons.example/manifest.json", tag).unwrap();
+            assert!(request.headers().get(reqwest::header::IF_NONE_MATCH).is_none(), "tag={tag:?}");
+        }
+    }
+    #[test]
+    fn etag_response_header_is_extracted() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(reqwest::header::ETAG, reqwest::header::HeaderValue::from_static("\"v2\""));
+        assert_eq!(etag_from_headers(&headers), Some("\"v2\"".to_string()));
+        assert_eq!(etag_from_headers(&reqwest::header::HeaderMap::new()), None);
+    }
+    #[test]
+    fn not_modified_status_skips_body_streaming() {
+        assert!(!should_read_response_body(304));
+        assert!(should_read_response_body(200));
+        assert!(should_read_response_body(404));
+    }
+    #[test]
+    fn conditional_header_is_carried_only_same_origin() {
+        let initial = url::Url::parse("https://addons.example/a/manifest.json").unwrap();
+        let same = url::Url::parse("https://addons.example/b/manifest.json").unwrap();
+        let other_host = url::Url::parse("https://cdn.example/manifest.json").unwrap();
+        let other_port = url::Url::parse("https://addons.example:8443/manifest.json").unwrap();
+        assert!(same_origin(&initial, &same));
+        assert!(!same_origin(&initial, &other_host));
+        assert!(!same_origin(&initial, &other_port));
+    }
+    #[test]
+    fn conditional_fetch_still_blocks_literal_targets_before_io() {
+        let client = reqwest::Client::new();
+        let err = tauri::async_runtime::block_on(fetch_resource_conditional(
+            &client,
+            "https://169.254.169.254/latest/meta-data",
+            1024,
+            true,
+            Some("\"v1\""),
+        ))
+        .expect_err("metadata address stays blocked");
+        assert_eq!(err.code, ERR_BLOCKED_ADDRESS);
     }
 }

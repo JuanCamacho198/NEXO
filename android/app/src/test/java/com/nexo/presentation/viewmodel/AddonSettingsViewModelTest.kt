@@ -54,9 +54,16 @@ class AddonSettingsViewModelTest {
         val toggles = mutableListOf<Pair<String, Boolean>>()
         val uninstalled = mutableListOf<String>()
         val moves = mutableListOf<Pair<String, AddonMoveDirection>>()
+        val refreshCalls = mutableListOf<Boolean>()
         var installError: Exception? = null
 
         override suspend fun listInstalled(): List<InstalledAddonRow> = rows.toList()
+
+        override suspend fun refreshManifests(force: Boolean): com.nexo.data.remote.addons.AddonRefreshSummary {
+            refreshCalls.add(force)
+            return com.nexo.data.remote.addons
+                .AddonRefreshSummary()
+        }
 
         override suspend fun fetchManifest(url: String): com.nexo.data.remote.addons.AddonManifestPreview = preview
 
@@ -118,6 +125,66 @@ class AddonSettingsViewModelTest {
                     .manifest.name,
             )
             assertFalse(vm.uiState.value.isBusy)
+        }
+
+    @Test
+    fun `refresh triggers non-forced manifest refresh and exposes health state`() =
+        runTest {
+            val registry = FakeAddonRegistry(manifest, preview)
+            registry.rows.add(
+                InstalledAddonRow(
+                    "id-1",
+                    "https://example.com/m.json",
+                    manifest,
+                    true,
+                    1,
+                    lastErrorCode = "ADDON_STATUS",
+                    lastErrorAt = 456L,
+                    lastOkAt = 123L,
+                ),
+            )
+            val vm = AddonSettingsViewModel(registry)
+
+            vm.refresh()
+            advanceUntilIdle()
+
+            assertEquals(listOf(false), registry.refreshCalls)
+            val row =
+                vm.uiState.value.installed
+                    .single()
+            assertEquals("ADDON_STATUS", row.lastErrorCode)
+            assertEquals(456L, row.lastErrorAt)
+            assertEquals(123L, row.lastOkAt)
+            assertEquals(com.nexo.data.remote.addons.AddonHealth.ERROR, row.health)
+            assertFalse(vm.uiState.value.isRefreshing)
+        }
+
+    @Test
+    fun `manual refreshManifests forces refresh and reloads installed state`() =
+        runTest {
+            val registry = FakeAddonRegistry(manifest, preview)
+            registry.rows.add(
+                InstalledAddonRow(
+                    "id-1",
+                    "https://example.com/m.json",
+                    manifest,
+                    true,
+                    1,
+                    lastOkAt = 999L,
+                ),
+            )
+            val vm = AddonSettingsViewModel(registry)
+
+            vm.refreshManifests()
+            advanceUntilIdle()
+
+            assertEquals(listOf(true), registry.refreshCalls)
+            val row =
+                vm.uiState.value.installed
+                    .single()
+            assertTrue(row.isHealthy)
+            assertEquals(999L, row.lastOkAt)
+            assertFalse(vm.uiState.value.isRefreshing)
         }
 
     @Test

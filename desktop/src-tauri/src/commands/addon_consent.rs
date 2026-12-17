@@ -191,6 +191,7 @@ mod addon_consent_tests {
         conn.execute_batch(include_str!("../../migrations/0017_addon_registry.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0018_addon_consent.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0036_addon_sync_fields.sql")).unwrap();
+        conn.execute_batch(include_str!("../../migrations/0037_addon_resilience.sql")).unwrap();
         conn
     }
 
@@ -203,6 +204,12 @@ mod addon_consent_tests {
             added_at: 1,
             position: 0,
             updated_at: 1,
+            manifest_etag: None,
+            manifest_checked_at: 0,
+            last_error_code: None,
+            last_error_at: 0,
+            last_ok_at: 0,
+            health: String::new(),
         }
     }
 

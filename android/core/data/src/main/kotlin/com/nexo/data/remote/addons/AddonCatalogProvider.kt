@@ -8,6 +8,7 @@ import com.nexo.data.remote.addons.protocol.AddonResourceRouter
 import com.nexo.data.remote.addons.protocol.AddonRouteRequest
 import com.nexo.data.remote.addons.protocol.BookStream
 import com.nexo.data.remote.addons.protocol.CatalogRequest
+import com.nexo.data.remote.addons.protocol.FailureReason
 import com.nexo.data.remote.addons.protocol.IdRequest
 import com.nexo.data.remote.addons.protocol.StreamAccessType
 import com.nexo.data.remote.addons.protocol.StreamFormat
@@ -62,6 +63,8 @@ class AddonCatalogProvider(
      * is the only safe default: an unknown item must never hide a download.
      */
     private val isOwned: suspend (sourceItemId: String) -> Boolean = { false },
+    /** Local-only health recorder for actual addon request outcomes. */
+    private val health: AddonHealthRecorder? = null,
 ) : CatalogProvider {
     private val descriptors: List<AddonDescriptorV3> =
         addons
@@ -113,7 +116,17 @@ class AddonCatalogProvider(
         val candidates = candidates("meta", id)
         if (candidates.isEmpty()) throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
         for (addon in candidates) {
-            val item = client.getMeta(listOf(addon), IdRequest(id = id)).items.firstOrNull() ?: continue
+            val result =
+                try {
+                    client.getMeta(listOf(addon), IdRequest(id = id))
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    recordOutcome(addon.id, failed = true, code = AddonHealthCodes.REQUEST_ERROR)
+                    continue
+                }
+            recordFanoutOutcome(addon.id, result.failures.firstOrNull { it.addonId == addon.id }?.reason, result.skipped)
+            val item = result.items.firstOrNull() ?: continue
             return toCatalogBook(item)
         }
         throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
@@ -151,9 +164,20 @@ class AddonCatalogProvider(
         val consented = candidates.filter { consent.hasConsent(it.id) }
         if (consented.isEmpty()) return emptyAccess(book.id)
 
-        val deliveries = client.getStreams(consented, IdRequest(id = book.id)).items
-        val hasUnavailableTorrents = deliveries.any { it is TorrentStream }
-        val streams = uniqueByUrl(deliveries.filterIsInstance<BookStream>())
+        val result =
+            try {
+                client.getStreams(consented, IdRequest(id = book.id))
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                for (addon in consented) recordOutcome(addon.id, failed = true, code = AddonHealthCodes.REQUEST_ERROR)
+                return emptyAccess(book.id)
+            }
+        for (addon in consented) {
+            recordFanoutOutcome(addon.id, result.failures.firstOrNull { it.addonId == addon.id }?.reason, result.skipped)
+        }
+        val hasUnavailableTorrents = result.items.any { it is TorrentStream }
+        val streams = uniqueByUrl(result.items.filterIsInstance<BookStream>())
         if (streams.isEmpty()) {
             return LegalAccess(
                 bookId = book.id,
@@ -247,13 +271,43 @@ class AddonCatalogProvider(
         extra: Map<String, Any?>,
     ): List<AddonMetaItem> =
         try {
-            client.searchCatalog(listOf(addon), CatalogRequest(catalogId = catalogId, extra = extra)).items
+            val result = client.searchCatalog(listOf(addon), CatalogRequest(catalogId = catalogId, extra = extra))
+            recordFanoutOutcome(addon.id, result.failures.firstOrNull { it.addonId == addon.id }?.reason, result.skipped)
+            result.items
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
             // The fan-out's isolation guarantee has to survive an adapter throwing.
+            recordOutcome(addon.id, failed = true, code = AddonHealthCodes.REQUEST_ERROR)
             emptyList()
         }
+
+    private suspend fun recordFanoutOutcome(
+        addonId: String,
+        failure: FailureReason?,
+        skipped: Int,
+    ) {
+        if (failure != null) {
+            recordOutcome(addonId, failed = true, code = AddonHealthCodes.requestFailure(failure.name))
+        } else if (skipped == 0) {
+            recordOutcome(addonId, failed = false, code = "")
+        }
+    }
+
+    private suspend fun recordOutcome(
+        addonId: String,
+        failed: Boolean,
+        code: String,
+    ) {
+        val recorder = health ?: return
+        try {
+            if (failed) recorder.recordFailure(addonId, code) else recorder.recordSuccess(addonId)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // Health is observability; a write failure must never fail the search.
+        }
+    }
 
     /** First occurrence wins, so a duplicate link keeps its better-ranked option. */
     private fun uniqueByUrl(streams: List<BookStream>): List<BookStream> {

@@ -109,6 +109,10 @@
     <string name="settings_addons_disable">Desactivar</string>
     <string name="settings_addons_empty">No hay complementos instalados</string>
     <string name="settings_addons_enable">Activar</string>
+    <string name="settings_addons_health_active">Activo</string>
+    <string name="settings_addons_health_error">Error</string>
+    <string name="settings_addons_health_last_error">Último error: %1$s · %2$s</string>
+    <string name="settings_addons_health_unknown">Sin comprobar</string>
     <string name="settings_addons_install">Instalar</string>
     <string name="settings_addons_installing">Instalando…</string>
     <string name="settings_addons_local_network_label">Permitir acceso a la red local</string>
@@ -116,6 +120,8 @@
     <string name="settings_addons_local_network_warning">Actívalo solo si ejecutas tu propio servidor. Nunca habilita direcciones de metadatos en la nube.</string>
     <string name="settings_addons_move_down">Bajar</string>
     <string name="settings_addons_move_up">Subir</string>
+    <string name="settings_addons_refresh">Actualizar</string>
+    <string name="settings_addons_refreshing">Actualizando…</string>
     <string name="settings_addons_state_disabled">Desactivado</string>
     <string name="settings_addons_state_enabled">Activado</string>
     <string name="settings_addons_title">Complementos de catálogo</string>

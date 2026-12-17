@@ -68,7 +68,10 @@ private class RecordingDao : AddonDao {
 private class SingleAnswerTransport(
     private val json: String,
 ) : AddonHttpTransport {
-    override suspend fun fetch(url: String): AddonResource = AddonResource(200, "application/json", json.toByteArray(Charsets.UTF_8))
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource = AddonResource(200, "application/json", json.toByteArray(Charsets.UTF_8))
 }
 
 class AddonRegistryV3ReadTest {

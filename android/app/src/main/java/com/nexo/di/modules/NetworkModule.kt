@@ -14,6 +14,8 @@ import com.nexo.data.local.dao.SyncFileMappingDao
 import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.remote.addons.AddonCatalogProvider
 import com.nexo.data.remote.addons.AddonGuardedDns
+import com.nexo.data.remote.addons.AddonHealthRecorder
+import com.nexo.data.remote.addons.AddonHealthStore
 import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonOutbox
 import com.nexo.data.remote.addons.AddonProtocolTransport
@@ -618,6 +620,11 @@ object NetworkModule {
             syncOutbox = addonOutbox,
         )
 
+    /** Local-only per-addon health transitions persisted on the registry row. */
+    @Provides
+    @Singleton
+    fun provideAddonHealthRecorder(installedAddonDao: AddonDao): AddonHealthRecorder = AddonHealthStore(installedAddonDao)
+
     /** One response cache for the whole process, shared across catalog rebuilds. */
     @Provides
     @Singleton
@@ -720,6 +727,7 @@ object NetworkModule {
         addonTransport: KtorAddonHttpTransport,
         addonRegistry: AddonRegistry,
         addonClient: AddonClient,
+        addonHealth: AddonHealthRecorder,
         libraryRepository: com.nexo.domain.repository.LibraryRepository,
     ): RebuildingCatalogProvider {
         val provider =
@@ -747,6 +755,7 @@ object NetworkModule {
                         // Shared across rebuilds, so ttl and breaker survive them.
                         addonClient = addonClient,
                         isOwned = { sourceItemId -> libraryRepository.findOwned(sourceItemId) != null },
+                        addonHealth = addonHealth,
                     ),
                     cache = RoomDiscoverCache(discoverCacheDao),
                 )
@@ -771,6 +780,7 @@ object NetworkModule {
     fun provideAddonAccessResolver(
         addonRegistry: AddonRegistry,
         addonClient: AddonClient,
+        addonHealth: AddonHealthRecorder,
         libraryRepository: com.nexo.domain.repository.LibraryRepository,
     ): com.nexo.domain.access.AddonAccessResolver =
         object : com.nexo.domain.access.AddonAccessResolver {
@@ -787,6 +797,7 @@ object NetworkModule {
                         client = addonClient,
                         consent = addonRegistry.consent,
                         isOwned = { sourceItemId -> libraryRepository.findOwned(sourceItemId) != null },
+                        health = addonHealth,
                     ).resolveAccess(book)
                 }
             }

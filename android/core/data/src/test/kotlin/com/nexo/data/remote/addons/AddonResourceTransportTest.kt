@@ -25,7 +25,10 @@ private class GatedTransport : AddonHttpTransport {
 
     fun release() = gate.complete(Unit)
 
-    override suspend fun fetch(url: String): AddonResource {
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource {
         val host = URI(url).host ?: url
         synchronized(active) {
             calls += url
@@ -45,7 +48,10 @@ private class GatedTransport : AddonHttpTransport {
 private class FixedTransport(
     private val resource: AddonResource,
 ) : AddonHttpTransport {
-    override suspend fun fetch(url: String): AddonResource = resource
+    override suspend fun fetch(
+        url: String,
+        ifNoneMatch: String?,
+    ): AddonResource = resource
 }
 
 class AddonResourceTransportTest {
@@ -138,7 +144,10 @@ class AddonResourceTransportTest {
         runTest {
             val slow =
                 object : AddonHttpTransport {
-                    override suspend fun fetch(url: String): AddonResource {
+                    override suspend fun fetch(
+                        url: String,
+                        ifNoneMatch: String?,
+                    ): AddonResource {
                         delay(60_000)
                         return AddonResource(200, "application/json", "{}".toByteArray())
                     }

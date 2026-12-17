@@ -43,4 +43,38 @@ interface AddonDao {
 
     @Query("DELETE FROM installed_addons WHERE id = :id")
     suspend fun delete(id: String)
+
+    /**
+     * Local-only health transition: ok→error writes, steady error of the same
+     * code does nothing. Returns true when a row was persisted.
+     */
+    @Transaction
+    suspend fun applyHealthFailure(
+        id: String,
+        code: String,
+        at: Long,
+    ): Boolean {
+        val row = getById(id) ?: return false
+        val alreadySameError =
+            row.lastErrorAt > 0L &&
+                row.lastErrorAt >= row.lastOkAt &&
+                row.lastErrorCode == code
+        if (alreadySameError) return false
+        // Error history stays until a newer success timestamp supersedes it.
+        upsert(row.copy(lastErrorCode = code, lastErrorAt = at))
+        return true
+    }
+
+    /** Local-only health transition: error→ok writes, steady ok does nothing. */
+    @Transaction
+    suspend fun applyHealthSuccess(
+        id: String,
+        at: Long,
+    ): Boolean {
+        val row = getById(id) ?: return false
+        val alreadyOk = row.lastOkAt > 0L && row.lastOkAt > row.lastErrorAt
+        if (alreadyOk) return false
+        upsert(row.copy(lastOkAt = at))
+        return true
+    }
 }

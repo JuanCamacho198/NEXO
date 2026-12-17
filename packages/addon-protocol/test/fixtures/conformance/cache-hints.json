@@ -1,0 +1,151 @@
+{
+  "cases": [
+    {
+      "name": "both valid",
+      "raw": { "cacheMaxAge": 600, "staleRevalidate": 120 },
+      "cacheMaxAge": 600,
+      "staleRevalidate": 120
+    },
+    {
+      "name": "only cacheMaxAge",
+      "raw": { "cacheMaxAge": 30 },
+      "cacheMaxAge": 30,
+      "staleRevalidate": null
+    },
+    {
+      "name": "only staleRevalidate",
+      "raw": { "staleRevalidate": 45 },
+      "cacheMaxAge": null,
+      "staleRevalidate": 45
+    },
+    {
+      "name": "zero values are valid",
+      "raw": { "cacheMaxAge": 0, "staleRevalidate": 0 },
+      "cacheMaxAge": 0,
+      "staleRevalidate": 0
+    },
+    {
+      "name": "absent hints",
+      "raw": {},
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "numeric strings are invalid",
+      "raw": { "cacheMaxAge": "60", "staleRevalidate": "120" },
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "NaN-like strings are invalid",
+      "raw": { "cacheMaxAge": "NaN", "staleRevalidate": "Infinity" },
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "negative values are invalid",
+      "raw": { "cacheMaxAge": -1, "staleRevalidate": -3600 },
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "objects arrays booleans and null are invalid",
+      "raw": {
+        "cacheMaxAge": { "value": 60 },
+        "staleRevalidate": [120]
+      },
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "boolean and null values are invalid",
+      "raw": { "cacheMaxAge": true, "staleRevalidate": null },
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "huge values clamp to one day",
+      "raw": { "cacheMaxAge": 999999999, "staleRevalidate": 86401 },
+      "cacheMaxAge": 86400,
+      "staleRevalidate": 86400
+    },
+    {
+      "name": "exact max is kept",
+      "raw": { "cacheMaxAge": 86400, "staleRevalidate": 86400 },
+      "cacheMaxAge": 86400,
+      "staleRevalidate": 86400
+    },
+    {
+      "name": "fractional values are kept",
+      "raw": { "cacheMaxAge": 0.5, "staleRevalidate": 1.25 },
+      "cacheMaxAge": 0.5,
+      "staleRevalidate": 1.25
+    },
+    {
+      "name": "non-object raw values",
+      "raw": null,
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "string raw is invalid",
+      "raw": "cacheMaxAge=60",
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "array raw is invalid",
+      "raw": [{ "cacheMaxAge": 60 }],
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "number raw is invalid",
+      "raw": 60,
+      "cacheMaxAge": null,
+      "staleRevalidate": null
+    },
+    {
+      "name": "catalog envelope with hints",
+      "raw": {
+        "metas": [{ "id": "gutenberg:1342", "type": "book", "name": "Pride and Prejudice" }],
+        "cacheMaxAge": 3600,
+        "staleRevalidate": 300
+      },
+      "cacheMaxAge": 3600,
+      "staleRevalidate": 300
+    },
+    {
+      "name": "meta envelope with zero cacheMaxAge",
+      "raw": {
+        "meta": { "id": "gutenberg:1342", "type": "book", "name": "Pride and Prejudice" },
+        "cacheMaxAge": 0,
+        "staleRevalidate": 60
+      },
+      "cacheMaxAge": 0,
+      "staleRevalidate": 60
+    },
+    {
+      "name": "stream envelope with clamped hint",
+      "raw": {
+        "streams": [
+          {
+            "name": "Example Books",
+            "title": "EPUB, public domain",
+            "url": "https://media.example.org/files/pride-and-prejudice.epub"
+          }
+        ],
+        "cacheMaxAge": 200000,
+        "staleRevalidate": 90
+      },
+      "cacheMaxAge": 86400,
+      "staleRevalidate": 90
+    },
+    {
+      "name": "other top-level keys are ignored",
+      "raw": { "metas": [], "cache": 60, "maxAge": 999, "staleRevalidate": 10 },
+      "cacheMaxAge": null,
+      "staleRevalidate": 10
+    }
+  ]
+}

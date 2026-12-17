@@ -132,10 +132,15 @@ async function isOwnedSourceItem(sourceItemId: string): Promise<boolean> {
  */
 async function buildComposite(): Promise<CompositeCatalogProvider> {
   const rows = await registry.listInstalled();
+  const reportHealth = (addonId: string, ok: boolean, errorCode: string | null): void => {
+    if (ok) void registry.markAddonOk(addonId);
+    else void registry.markAddonError(addonId, errorCode ?? 'ADDON_ERROR');
+  };
   const addons = new AddonFanoutCatalogProvider({
     loadAddons: () => registry.listDescriptors(),
     clientFor: (addonId) => registry.addonClient(addonId),
     onFailure: surfaceAddonFailures,
+    onAddonHealth: reportHealth,
     // `stream` is the one consent-gated resource; the same per-addon gate the
     // v2 adapters receive, so a grant covers both paths for one addon.
     consent: addonConsent,
@@ -151,7 +156,13 @@ async function buildComposite(): Promise<CompositeCatalogProvider> {
   // per build; a registry mutation rebuilds the whole composite.
   await addons.ready();
   const providers: CatalogProvider[] = [
-    ...defaultCatalogProviders(rows, undefined, googleBooksKeyFromEnv(), addonConsent),
+    ...defaultCatalogProviders(
+      rows,
+      undefined,
+      googleBooksKeyFromEnv(),
+      addonConsent,
+      reportHealth,
+    ),
     addons,
   ];
   return new CompositeCatalogProvider(providers, { cache: discoverCache });
