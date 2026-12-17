@@ -173,7 +173,10 @@ class GoogleDriveStorageRemoteDataSourceTest {
             assertEquals(SyncFailureKind.Rejected, classifySyncFailure(badRequest))
         }
 
-    private fun failFirstUploadWith401(source: GoogleDriveStorageRemoteDataSource, secondAttemptFails: Boolean) {
+    private fun failFirstUploadWith401(
+        source: GoogleDriveStorageRemoteDataSource,
+        secondAttemptFails: Boolean,
+    ) {
         val unauthorized = HttpResponseException.Builder(401, null, HttpHeaders()).build()
         val create = mockk<Drive.Files.Create>()
         every { create.setFields(any()) } returns create
