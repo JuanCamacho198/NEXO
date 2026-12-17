@@ -15,6 +15,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import coil3.network.HttpException
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -23,6 +24,7 @@ import coil3.request.fallback
 import coil3.request.placeholder
 import com.nexo.debug.DebugLog
 import com.nexo.ui.theme.NexoTheme
+import java.io.IOException
 import com.nexo.ui.R as UiR
 
 /**
@@ -84,7 +86,7 @@ fun CoverThumbnail(
         model = imageRequest,
         onState = { state ->
             if (state is AsyncImagePainter.State.Error) {
-                reportCoverLoadFailure(coverPath)
+                reportCoverLoadFailure(coverPath, state.result.throwable)
             }
             onImageState?.invoke(state)
         },
@@ -107,17 +109,26 @@ private const val TAG = "CoverThumbnail"
  * WARN — visible in Logcat and the in-app log, but never a Sentry error event.
  * Only a real path that fails to decode is an ERROR.
  */
-internal fun reportCoverLoadFailure(coverPath: String?) {
+internal fun reportCoverLoadFailure(
+    coverPath: String?,
+    cause: Throwable? = null,
+) {
     if (coverPath.isNullOrBlank()) {
         DebugLog.warn(
             TAG,
             "CoverThumbnail: no cover to load for null/blank path. " +
                 "This is a book without a cover, not an error.",
         )
+    } else if (isRemoteCover(coverPath) && cause.isExpectedNetworkFailure()) {
+        DebugLog.expected(TAG, "CoverThumbnail: remote cover unavailable for $coverPath (${cause?.javaClass?.simpleName})")
     } else {
         DebugLog.error(TAG, "CoverThumbnail: cover load failed for $coverPath")
     }
 }
+
+private fun isRemoteCover(coverPath: String): Boolean = coverPath.startsWith("http://") || coverPath.startsWith("https://")
+
+private fun Throwable?.isExpectedNetworkFailure(): Boolean = this is HttpException || this is IOException
 
 @Preview(showBackground = true)
 @Composable

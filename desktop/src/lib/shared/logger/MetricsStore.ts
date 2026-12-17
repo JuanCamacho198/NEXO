@@ -15,7 +15,7 @@ class MetricsStoreImpl {
     return this.sessionId;
   }
 
-  /** Subscribe to every recorded metric (used by the SentryMetricsSink). */
+  /** Subscribe to every recorded metric (local consumers only; nothing leaves the device). */
   onRecord(listener: (event: MetricEvent) => void): () => void {
     this.listeners.push(listener);
     return () => {

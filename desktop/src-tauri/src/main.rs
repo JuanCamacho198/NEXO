@@ -208,6 +208,7 @@ fn main() {
         .setup(|app| {
             let state = build_state(app.handle()).map_err(std::io::Error::other)?;
             app.manage(state);
+            nexo_desktop::commands::restore_telemetry_consent(&app.state::<AppState>());
 
             // Native menu bar. Installing it here (not lazily) is what gives
             // macOS its application menu before the first paint.
@@ -324,6 +325,7 @@ fn main() {
             commands::deleteSyncOutboxItem,
             commands::pruneSyncOutbox,
             commands::reportErrorEvent,
+            commands::setTelemetryConsent,
             commands::logEvent,
             commands::logEvents,
             commands::open_devtools,
@@ -395,6 +397,11 @@ fn main() {
             commands::importFinishedTorrentTransfer,
             commands::getAddonHealth
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                sentry_init::flush_on_exit();
+            }
+        });
 }

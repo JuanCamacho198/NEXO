@@ -4,6 +4,7 @@
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
   import { getSentrySettings } from '$lib/shared/logger/sentryConfig';
+  import { syncTelemetryConsent } from '$lib/shared/logger/telemetryConsent';
   import type { MessageKey } from '$lib/shared/i18n';
 
   type Props = { t: (key: MessageKey) => string };
@@ -34,6 +35,7 @@
     const next = !telemetryEnabled;
     telemetryEnabled = next;
     persistEnabled(next);
+    await syncTelemetryConsent(next);
     if (!next) {
       // Stop egress immediately in this session; the sink is not registered on
       // the next launch (and re-checks `enabled` per-emit either way).

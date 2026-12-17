@@ -560,6 +560,7 @@ describe('SyncService — syncBooks persists remote refs for local-only uploads 
     expect(mockCatalogUpsertBook).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'book-9',
+        contentHash: 'sha256:039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
         remoteFileId: 'drive-file-9',
         remoteProvider: 'google_drive',
         protocolVersion: 1,
@@ -612,12 +613,30 @@ describe('SyncService — syncBookCatalog reconciles books missing Drive refs (D
     expect(mockCatalogUpsertBook).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'book-gap',
+        contentHash: 'sha256:039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
         remoteFileId: 'drive-file-gap',
         remoteProvider: 'google_drive',
         protocolVersion: 1,
         recoveryProtocol: 'recovery_protocol_v1',
       }),
     );
+  });
+
+  it('omits contentHash (never sends null) when the file bytes were not read', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+    const localBook = makeLocalBook('book-nb', 'No Bytes', '/tmp/book-nb.epub');
+    mockListBooks.mockResolvedValue([localBook]);
+    mockListLibraryBooks.mockResolvedValue([{ ...localBook, coverPath: null }]);
+    mockGDriveList.mockResolvedValue(['book-nb.epub']);
+    mockCatalogFetchCatalog.mockResolvedValue([]);
+
+    await SyncService.syncMetadata();
+
+    expect(mockGDriveUpload).not.toHaveBeenCalled();
+    expect(mockCatalogUpsertBook).toHaveBeenCalledTimes(1);
+    const sent = mockCatalogUpsertBook.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent.id).toBe('book-nb');
+    expect(sent).not.toHaveProperty('contentHash');
   });
 
   it('skips binary upload when the catalog row already has a remote ref', async () => {

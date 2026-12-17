@@ -10,6 +10,7 @@ use std::process::Command;
 /// decision "Release sha length".
 fn main() {
     tauri_build::build();
+    println!("cargo:rerun-if-env-changed=SENTRY_DSN");
 
     let sha = Command::new("git")
         .args(["rev-parse", "--short=12", "HEAD"])

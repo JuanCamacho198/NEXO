@@ -29,6 +29,7 @@ import {
   parseCanonicalBookName,
 } from '$lib/shared/protocol/DriveCatalogContract';
 import { canonicalName, readableDriveObjectName } from '$lib/shared/sync/driveFilename';
+import { computeContentHash } from '$lib/shared/sync/contentHash';
 import {
   guardedUploadWithRetry,
   recallBase,
@@ -695,9 +696,11 @@ export class SyncService {
           // upload must succeed before refs are written; on failure the error
           // is non-blocking for metadata but no partial refs are persisted.
           let remoteRefs: ReturnType<typeof buildRemoteRefs> | null = null;
+          let contentHash: string | undefined;
           if (book.filePath && missingRemoteRef) {
             try {
               const fileBytes = await this.libraryPort.getFileBytes(book.filePath);
+              contentHash = await computeContentHash(fileBytes);
               const format = book.format || 'epub';
               const expectedName = canonicalBookName(book.id, format);
               // New upload: readable `Title -- id.ext` (see the local-only pass
@@ -738,6 +741,7 @@ export class SyncService {
             importedAt: book.createdAt,
             updatedAt: book.updatedAt,
             ...(remoteRefs ?? {}),
+            ...(contentHash ? { contentHash } : {}),
           });
           recordCatalogSyncSuccess(book.id);
         } catch (e) {
@@ -1111,6 +1115,7 @@ export class SyncService {
           const existsLocally = await this.libraryPort.fileExists(localBook.filePath);
           if (existsLocally) {
             const fileBytes = await this.libraryPort.getFileBytes(localBook.filePath);
+            const contentHash = await computeContentHash(fileBytes);
             const format = localBook.format || 'epub';
             // New uploads use the readable `Title -- id.ext` name so the user can
             // identify the file in Drive. The id stays embedded for stable
@@ -1144,6 +1149,7 @@ export class SyncService {
                 totalPages: null,
                 sourceDevice: 'desktop',
                 ...buildRemoteRefs(localBook.id, localBook.format, guarded.fileId),
+                contentHash,
                 importedAt: localBook.createdAt,
                 updatedAt: new Date().toISOString(),
               });

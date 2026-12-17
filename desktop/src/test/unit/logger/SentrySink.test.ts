@@ -3,9 +3,8 @@
  *
  * Validates the `sentry-cross-platform` spec scenario "Renderer init failure":
  * `Sentry.init` throwing MUST NOT crash the sink — the sink falls back to
- * a no-op. Also verifies the success path wires `browserTracingIntegration`,
- * `browserSessionIntegration` (spec C2 — explicit session tracking), and
- * `replayIntegration` correctly when init succeeds.
+ * a no-op. Also verifies the success path wires `browserSessionIntegration`
+ * (spec C2 — explicit session tracking) and never tracing or replay (errors only).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -103,26 +102,19 @@ describe('SentrySink', () => {
     expect(captureMessage).not.toHaveBeenCalled();
   });
 
-  it('wires browserTracingIntegration + browserSessionIntegration + replayIntegration on the success path', () => {
+  it('wires only browserSessionIntegration: no tracing, no replay (errors only)', () => {
     sentryInit.mockImplementation(() => undefined);
 
     const sink = new SentrySink(FULL_SETTINGS);
 
     expect(sentryInit).toHaveBeenCalledTimes(1);
-    expect(browserTracingIntegration).toHaveBeenCalledTimes(1);
-    // Spec C2 — explicit session tracking. The session integration MUST be
-    // included in the `integrations` array so session health flows to
-    // Sentry's release-health surface (prerequisite for Phase 3 alerting).
+    // Spec C2 — session health flows to the release-health surface.
     expect(browserSessionIntegration).toHaveBeenCalledTimes(1);
-    expect(replayIntegration).toHaveBeenCalledTimes(1);
-
-    // Replay integration MUST receive the masking config (PII policy).
-    expect(replayIntegration).toHaveBeenCalledWith(
-      expect.objectContaining({
-        maskAllText: true,
-        maskAllInputs: true,
-      }),
-    );
+    expect(browserTracingIntegration).not.toHaveBeenCalled();
+    expect(replayIntegration).not.toHaveBeenCalled();
+    const integrations = (sentryInit.mock.calls[0]?.[0] as { integrations: { name: string }[] })
+      .integrations;
+    expect(integrations.map((i) => i.name)).toEqual(['BrowserSession']);
 
     // `defaultIntegrations` MUST NOT be explicitly disabled — see design
     // decision #1 (`@sentry/browser` v10 applies defaults unless set to false).

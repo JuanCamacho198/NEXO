@@ -84,6 +84,31 @@ object LogRedaction {
     /** `~/...` home paths — consumes the tilde so it cannot survive alone. */
     private val HOME_REGEX: Regex = Regex("~(?=/)/[^\\s,'\")}]+")
 
+    private const val UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+
+    /**
+     * Account ids are UUIDs, and book ids can be UUIDs too, so a bare UUID is not
+     * redacted: it may be the book id a developer needs. Only UUIDs in an
+     * account position are: the value of a user/owner/account key
+     * (`user_id=eq.<uuid>`, `"userId":"<uuid>"`) and the owner segment of
+     * `books/<uuid>/<book>.epub` storage paths.
+     */
+    private val ACCOUNT_KEYED_UUID_REGEX: Regex =
+        Regex(
+            "((?:user|owner|account|uid)(?:[_-]?id)?[\"']?\\s*[:=]\\s*[\"']?(?:eq\\.)?)$UUID_PATTERN",
+            RegexOption.IGNORE_CASE,
+        )
+
+    private val ACCOUNT_PATH_UUID_REGEX: Regex =
+        Regex("(?<![A-Za-z0-9])(books/)$UUID_PATTERN(?=/)", RegexOption.IGNORE_CASE)
+
+    fun redactAccountIds(input: String): String {
+        if (input.isEmpty()) return input
+        return ACCOUNT_PATH_UUID_REGEX.replace(
+            ACCOUNT_KEYED_UUID_REGEX.replace(input) { it.groupValues[1] + REDACTED },
+        ) { it.groupValues[1] + REDACTED }
+    }
+
     /** True when [key] contains any denylisted pattern (case-insensitive). */
     fun isSensitiveKey(key: String): Boolean {
         val lower = key.lowercase()
@@ -97,7 +122,7 @@ object LogRedaction {
      */
     fun redactString(input: String): String {
         if (input.isEmpty()) return input
-        var result = input
+        var result = redactAccountIds(input)
         result =
             KEYED_VALUE_REGEX.replace(result) { match ->
                 val colon = match.value.indexOf(':')

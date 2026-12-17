@@ -111,7 +111,7 @@ object SentryPiiScrubber {
 
     /** Port of redactStringMessage: scrub `<pattern>:<value>` occurrences. */
     fun redactStringMessage(input: String): String {
-        var result = input
+        var result = LogRedaction.redactAccountIds(input)
         // Reader rule 1: CFI locators never leave the device, in any form.
         result = Regex("epubcfi[(][^)]*[)]").replace(result, "epubcfi([Redacted])")
         for (pattern in CREDENTIAL_PATTERNS + READER_DENYLIST) {

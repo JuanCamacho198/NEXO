@@ -5,6 +5,7 @@ import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { ValidationError, validateBookImportInput } from '$lib/shared/validation/importSchemas';
 import { logger } from '$lib/shared/logger/Logger';
+import { computeContentHash } from '$lib/shared/sync/contentHash';
 
 export type BookImportInput = {
   sourcePath: string;
@@ -116,10 +117,7 @@ export async function importBook(
     let contentHash: string | undefined;
     try {
       const fileBytes = await getFileBytes(sourcePath);
-      const hashBuffer = await crypto.subtle.digest('SHA-256', new Uint8Array(fileBytes));
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      const hashHex = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-      contentHash = `sha256:${hashHex}`;
+      contentHash = await computeContentHash(fileBytes);
     } catch {
       // Non-blocking — hash failure does not break the import UX.
       // The reconciliation pass still works (just without dedup).

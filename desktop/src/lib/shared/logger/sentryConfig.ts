@@ -11,12 +11,12 @@ export interface SentrySettings {
   maskAllInputs: boolean;
 }
 
-const ENV_DSN_KEY = 'SENTRY_DSN';
-const ENV_RELEASE_KEY = 'SENTRY_RELEASE';
 const SETTINGS_DSN_KEY = 'sentry.dsn';
 
-const DEFAULT_TRACES_SAMPLE_RATE = 0.1;
-const DEFAULT_REPLAYS_ON_ERROR_SAMPLE_RATE = 0.1;
+// Errors only for now: tracing and replay stay off whatever an older build
+// stored, so a stale value can never re-enable them.
+const DEFAULT_TRACES_SAMPLE_RATE = 0;
+const DEFAULT_REPLAYS_SAMPLE_RATE = 0;
 const DEFAULT_RELEASE = '0.0.0+unknown';
 const DEFAULT_ENVIRONMENT: SentrySettings['environment'] = 'development';
 
@@ -36,7 +36,8 @@ const SENSITIVE_STORAGE_KEYS: readonly string[] = [
 type StoredSettings = Partial<Record<(typeof SENSITIVE_STORAGE_KEYS)[number], unknown>>;
 
 export const getSentryDsn = (): string | undefined => {
-  const envDsn = import.meta.env[ENV_DSN_KEY];
+  // Vite only exposes `VITE_*` variables to the bundle.
+  const envDsn = import.meta.env.VITE_SENTRY_DSN as string | undefined;
   if (envDsn && envDsn.length > 0) {
     return envDsn;
   }
@@ -44,16 +45,10 @@ export const getSentryDsn = (): string | undefined => {
 };
 
 const getSentryRelease = (): string => {
-  // The `__SENTRY_RELEASE__` define is set in `vite.config.ts` from
-  // `package.json@<git-sha>`. Falls back to `SENTRY_RELEASE` env var so
-  // tests / non-Vite contexts (e.g. Node scripts) still work.
-  const fromDefine = (import.meta.env as Record<string, string | undefined>)['__SENTRY_RELEASE__'];
-  if (fromDefine && fromDefine.length > 0) {
-    return fromDefine;
-  }
-  const envRelease = import.meta.env[ENV_RELEASE_KEY];
-  if (envRelease && envRelease.length > 0) {
-    return envRelease;
+  // `__SENTRY_RELEASE__` is a bare compile-time `define` from `vite.config.ts`
+  // (`package.json@<git-sha>`); it is not an `import.meta.env` entry.
+  if (typeof __SENTRY_RELEASE__ === 'string' && __SENTRY_RELEASE__.length > 0) {
+    return __SENTRY_RELEASE__;
   }
   return DEFAULT_RELEASE;
 };
@@ -71,8 +66,8 @@ const DEFAULTS: Omit<SentrySettings, 'dsn' | 'enabled'> = {
   release: DEFAULT_RELEASE,
   environment: DEFAULT_ENVIRONMENT,
   sendDefaultPii: false,
-  replaysSessionSampleRate: 0,
-  replaysOnErrorSampleRate: DEFAULT_REPLAYS_ON_ERROR_SAMPLE_RATE,
+  replaysSessionSampleRate: DEFAULT_REPLAYS_SAMPLE_RATE,
+  replaysOnErrorSampleRate: DEFAULT_REPLAYS_SAMPLE_RATE,
   maskAllText: true,
   maskAllInputs: true,
 };
@@ -93,28 +88,23 @@ export const getSentrySettings = async (): Promise<SentrySettings> => {
     // ignore parse errors
   }
 
-  const dsn = (stored.dsn as string | undefined) ?? envDsn ?? '';
-  const enabled = typeof stored.enabled === 'boolean' ? stored.enabled : Boolean(envDsn);
+  // An empty stored DSN (older builds wrote one when the switch was touched)
+  // must not shadow the build DSN.
+  const storedDsn = typeof stored.dsn === 'string' ? stored.dsn : '';
+  const dsn = storedDsn.length > 0 ? storedDsn : (envDsn ?? '');
+  // On by default whenever a DSN exists; an explicit stored choice always wins.
+  const enabled = typeof stored.enabled === 'boolean' ? stored.enabled : dsn.length > 0;
 
   return {
     dsn,
     enabled,
-    tracesSampleRate:
-      typeof stored.tracesSampleRate === 'number'
-        ? stored.tracesSampleRate
-        : DEFAULTS.tracesSampleRate,
+    tracesSampleRate: DEFAULTS.tracesSampleRate,
     release: getSentryRelease(),
     environment: getSentryEnvironment(),
     sendDefaultPii:
       typeof stored.sendDefaultPii === 'boolean' ? stored.sendDefaultPii : DEFAULTS.sendDefaultPii,
-    replaysSessionSampleRate:
-      typeof stored.replaysSessionSampleRate === 'number'
-        ? stored.replaysSessionSampleRate
-        : DEFAULTS.replaysSessionSampleRate,
-    replaysOnErrorSampleRate:
-      typeof stored.replaysOnErrorSampleRate === 'number'
-        ? stored.replaysOnErrorSampleRate
-        : DEFAULTS.replaysOnErrorSampleRate,
+    replaysSessionSampleRate: DEFAULTS.replaysSessionSampleRate,
+    replaysOnErrorSampleRate: DEFAULTS.replaysOnErrorSampleRate,
     maskAllText:
       typeof stored.maskAllText === 'boolean' ? stored.maskAllText : DEFAULTS.maskAllText,
     maskAllInputs:

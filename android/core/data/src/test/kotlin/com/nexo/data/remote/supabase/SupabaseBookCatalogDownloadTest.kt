@@ -263,14 +263,64 @@ class SupabaseBookCatalogDownloadTest {
         }
 
     @Test
-    fun download_requiresNonEmptySha256_beforePersistence() =
+    fun download_missingHash_acceptsPlausibleEpubAndStoresComputedHash() =
         runBlocking {
+            val bytes = "PK-epub-bytes".toByteArray()
             coEvery { mockCatalog.listUserBooks("test-user") } returns listOf(catalogRow("missing-hash", "/missing.epub"))
-            coEvery { mockRemote.download(any()) } returns "bytes".toByteArray()
+            coEvery { mockRemote.download(any()) } returns bytes
+
             val result = newSync().downloadRemoteBook("missing-hash")
-            assertEquals("HASH_REQUIRED", (result.exceptionOrNull() as? AppError)?.code)
-            assertTrue(fakeBookDao.getBookById("missing-hash", TEST_USER_ID) == null)
-            assertTrue(localDir.listFiles()?.none { it.name.contains("missing-hash") } != false)
+
+            assertTrue(result.isSuccess)
+            assertEquals(sha256(bytes), fakeBookDao.getBookById("missing-hash", TEST_USER_ID)?.contentHash)
+        }
+
+    @Test
+    fun download_blankHash_acceptsPlausiblePdf() =
+        runBlocking {
+            val bytes = "%PDF-1.7 body".toByteArray()
+            coEvery { mockCatalog.listUserBooks("test-user") } returns
+                listOf(catalogRow("blank-hash", "/blank.pdf").copy(format = "pdf", contentHash = "  "))
+            coEvery { mockRemote.download(any()) } returns bytes
+
+            assertTrue(newSync().downloadRemoteBook("blank-hash").isSuccess)
+            assertEquals(sha256(bytes), fakeBookDao.getBookById("blank-hash", TEST_USER_ID)?.contentHash)
+        }
+
+    @Test
+    fun download_missingHash_rejectsEmptyOrWrongSignatureBytes() =
+        runBlocking {
+            val cases =
+                listOf(
+                    "empty-epub" to Pair("epub", ByteArray(0)),
+                    "html-epub" to Pair("epub", "<html>Sign in</html>".toByteArray()),
+                    "epub-as-pdf" to Pair("pdf", "PK-zip".toByteArray()),
+                    "empty-pdf" to Pair("pdf", ByteArray(0)),
+                )
+            for ((id, spec) in cases) {
+                coEvery { mockCatalog.listUserBooks("test-user") } returns
+                    listOf(catalogRow(id, "/$id.${spec.first}").copy(format = spec.first))
+                coEvery { mockRemote.download(any()) } returns spec.second
+
+                val result = newSync().downloadRemoteBook(id)
+
+                assertEquals(id, "CONTENT_INVALID", (result.exceptionOrNull() as? AppError)?.code)
+                assertTrue(id, fakeBookDao.getBookById(id, TEST_USER_ID) == null)
+                assertTrue(id, localDir.listFiles()?.none { it.name.contains(id) } != false)
+            }
+        }
+
+    @Test
+    fun download_malformedHash_isStillRejectedEvenWithValidSignature() =
+        runBlocking {
+            coEvery { mockCatalog.listUserBooks("test-user") } returns
+                listOf(catalogRow("malformed", "/malformed.epub").copy(contentHash = "not-a-hash"))
+            coEvery { mockRemote.download(any()) } returns "PK-ok".toByteArray()
+
+            val result = newSync().downloadRemoteBook("malformed")
+
+            assertEquals("HASH_MISMATCH", (result.exceptionOrNull() as? AppError)?.code)
+            assertTrue(fakeBookDao.getBookById("malformed", TEST_USER_ID) == null)
         }
 
     @Test

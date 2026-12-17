@@ -349,6 +349,11 @@ impl Logger {
         *value = logger.redact_value_inner(value);
     }
 
+    /// Redact secrets and filesystem paths from free text (messages, exception values).
+    pub fn redact_text(input: &str) -> String {
+        Self::for_redaction_only().redact_string(input)
+    }
+
     fn redact_string(&self, input: &str) -> String {
         let mut result = input.to_string();
         for (re, replacement) in secret_pattern_regexes() {

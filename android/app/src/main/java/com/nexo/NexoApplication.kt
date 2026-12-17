@@ -17,13 +17,14 @@ import com.nexo.debug.FeedbackCapture
 import com.nexo.debug.FeedbackPersistence
 import com.nexo.debug.LogRedaction
 import com.nexo.debug.MetricAggregateStore
+import com.nexo.debug.SentryCrashLink
+import com.nexo.debug.SentryEnvironment
 import com.nexo.debug.SentryInitGuard
 import com.nexo.debug.SentryMetrics
 import com.nexo.debug.SentryPiiScrubber
 import com.nexo.debug.SentryPrivacyPrefs
 import com.nexo.ui.theme.CoilModule
 import dagger.hilt.android.HiltAndroidApp
-import io.sentry.Sentry
 import io.sentry.SentryLevel
 import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
@@ -164,7 +165,7 @@ class NexoApplication :
                 // (or `unknown` fallback) and is identical to the TS web build for the same
                 // commit. See `sdd/sentry-observability-v2/design` data-flow note C.
                 options.release = "${BuildConfig.SENTRY_RELEASE_PREFIX}@${BuildConfig.VERSION_NAME}+${BuildConfig.GIT_SHA}"
-                options.environment = if (BuildConfig.DEBUG) "development" else "production"
+                options.environment = SentryEnvironment.resolve(BuildConfig.DEBUG, SentryEnvironment.isEmulator())
                 options.tracesSampleRate = TRACES_SAMPLE_RATE
                 // Spec C2 — explicit session tracking (web sets autoSessionTracking=true;
                 // Android must enable it explicitly to prove sessions flow in review).
@@ -183,7 +184,12 @@ class NexoApplication :
                             return@BeforeSendCallback null
                         }
                         val scrubbed = SentryPiiScrubber.scrubEvent(event)
-                        if (scrubbed.level == SentryLevel.DEBUG) null else scrubbed
+                        if (scrubbed.level == SentryLevel.DEBUG) {
+                            null
+                        } else {
+                            SentryCrashLink.recordIfCrash(scrubbed) { id -> runCatching { feedbackStore.recordLastEventId(id) } }
+                            scrubbed
+                        }
                     }
                 options.beforeBreadcrumb =
                     SentryOptions.BeforeBreadcrumbCallback { crumb, _ ->
@@ -283,15 +289,9 @@ class NexoApplication :
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                // Capture to Sentry FIRST so the event has a chance to flush before
-                // the process dies. Sentry.captureException returns the SentryId
-                // which we persist as `feedback_last_event_id` so the next-launch
-                // feedback sheet can link the report back to the crash (spec D3).
-                val sentryId = Sentry.captureException(throwable)
-                runCatching {
-                    feedbackStore.recordLastEventId(sentryryIdString(sentryId))
-                }
-
+                // No manual Sentry capture here: Sentry's own handler is `previous`
+                // and runs last, reporting the crash as fatal/unhandled and marking
+                // the session crashed. Its event id is recorded from beforeSend.
                 val stackTrace = Log.getStackTraceString(throwable)
                 // G1/G3: scrub the crash envelope AT THE SOURCE, before it reaches
                 // prefs, the crash file, the notification, or the detail screen.
@@ -331,7 +331,7 @@ class NexoApplication :
                     }
                 }
 
-                DebugLog.error(TAG, "Captured crash on thread ${thread.name}: ${throwable.message}")
+                DebugLog.warn(TAG, "Captured crash on thread ${thread.name}: ${throwable.message}")
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to capture crash", t)
             }
@@ -339,14 +339,4 @@ class NexoApplication :
         }
         DebugLog.info("CrashHandler", "Installed (Sentry + local)")
     }
-
-    /**
-     * Extract the canonical string id from a [io.sentry.protocol.SentryId].
-     * Falls back to `"unknown"` when Sentry is uninitialized (returns
-     * `SentryId.EMPTY_ID` whose string is `00000000-…`).
-     */
-    private fun sentryryIdString(id: io.sentry.protocol.SentryId): String =
-        runCatching {
-            id.toString()
-        }.getOrDefault("unknown")
 }
