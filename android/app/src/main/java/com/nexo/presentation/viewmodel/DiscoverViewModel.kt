@@ -313,7 +313,12 @@ class DiscoverViewModel(
         _uiState.update { it.copy(sourceFilter = filter) }
     }
 
+    /**
+     * Opens the detail sheet of one book. The details call only enriches: when it
+     * fails for a book already on screen, the sheet shows the card's own data.
+     */
     fun openDetail(id: String) {
+        val card = knownBook(id)
         // Opening a different book supersedes any download in flight for the
         // previous one; reopening the same book keeps its progress/outcome.
         if (downloadingBookId != id) {
@@ -339,26 +344,16 @@ class DiscoverViewModel(
                 )
             }
             try {
-                val detail = catalogProvider.getDetails(id)
-                _uiState.update {
-                    val addonId = CatalogSources.addonIdOf(detail.provider)
-                    it.copy(
-                        detailStatus = DiscoverDetailStatus.LOADED,
-                        detail = detail,
-                        accessState =
-                            mapAccessState(
-                                isOnline = it.isOnline,
-                                consentRequiredAddonId = addonId,
-                                hasConsent = addonId?.let(addonConsent) ?: true,
-                                access = resolveAccess(detail),
-                                failed = false,
-                            ),
-                    )
-                }
+                showDetail(catalogProvider.getDetails(id))
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Throwable) {
                 val code = codeOf(err)
+                if (card != null) {
+                    DebugLog.info(TAG, "details unavailable ($code) for ${card.provider}: showing card data")
+                    showDetail(card)
+                    return@launch
+                }
                 _uiState.update {
                     it.copy(
                         detailStatus =
@@ -379,6 +374,34 @@ class DiscoverViewModel(
                     )
                 }
             }
+        }
+    }
+
+    /** The book behind [id] as the screen already holds it: open sheet, results or a shelf. */
+    private fun knownBook(id: String): CatalogBook? {
+        val state = _uiState.value
+        return state.detail?.takeIf { it.id == id }
+            ?: state.books.firstOrNull { it.id == id }
+            ?: state.rails
+                .filterIsInstance<DiscoverRailState.Loaded>()
+                .firstNotNullOfOrNull { rail -> rail.books.firstOrNull { it.id == id } }
+    }
+
+    private fun showDetail(detail: CatalogBook) {
+        val addonId = CatalogSources.addonIdOf(detail.provider)
+        _uiState.update {
+            it.copy(
+                detailStatus = DiscoverDetailStatus.LOADED,
+                detail = detail,
+                accessState =
+                    mapAccessState(
+                        isOnline = it.isOnline,
+                        consentRequiredAddonId = addonId,
+                        hasConsent = addonId?.let(addonConsent) ?: true,
+                        access = resolveAccess(detail),
+                        failed = false,
+                    ),
+            )
         }
     }
 
@@ -589,6 +612,7 @@ class DiscoverViewModel(
                 SentryMetrics.count("discover_download_complete", mapOf("provider" to provider))
             is DownloadImportState.Failure -> {
                 val code = state.error?.name
+                DebugLog.warn(TAG, "download failed: code=$code provider=$provider hasAccount=${!activeUser.isAnonymous()}")
                 val tags =
                     if (code != null) {
                         mapOf("provider" to provider, "code" to code)
@@ -1334,7 +1358,8 @@ class DiscoverViewModelFactory(
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val debounceMillis: Long = DiscoverViewModel.DEFAULT_DEBOUNCE_MS,
     private val downloadAndImportBookUseCase: DownloadAndImportBookUseCase? = null,
-    private val activeUser: ActiveUserProvider = ActiveUserProvider(),
+    /** No default: a standalone provider has no account, and every download fails without one. */
+    private val activeUser: ActiveUserProvider,
     private val addonNames: (String) -> String? = { null },
     private val registerAddonChangeListener: (((Int) -> Unit) -> Unit)? = null,
     private val addonConsent: (String) -> Boolean = { true },

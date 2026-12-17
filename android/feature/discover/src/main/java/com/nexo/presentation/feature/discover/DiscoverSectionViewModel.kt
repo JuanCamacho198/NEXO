@@ -90,8 +90,13 @@ class DiscoverSectionViewModel(
         if (_uiState.value.activePage <= 1) loadFirstPage() else loadNextPage()
     }
 
-    /** Opens the same base detail sheet as the search grid (existing fields only). */
+    /**
+     * Opens the same base detail sheet as the search grid (existing fields only).
+     * The details call only enriches: when it fails for a listed book, the sheet
+     * shows the card's own data.
+     */
     fun openDetail(id: String) {
+        val card = _uiState.value.books.firstOrNull { it.id == id }
         // Opening a different book supersedes any download in flight for the
         // previous one; reopening the same book keeps its progress/outcome.
         if (downloadingBookId != id) {
@@ -111,6 +116,11 @@ class DiscoverSectionViewModel(
                 throw err
             } catch (err: Throwable) {
                 val code = (err as? CatalogException)?.code ?: CatalogErrorCode.UPSTREAM_ERROR
+                if (card != null) {
+                    DebugLog.info(TAG, "details unavailable ($code) for ${card.provider}: showing card data")
+                    _uiState.update { it.copy(detailStatus = DiscoverDetailStatus.LOADED, detail = card) }
+                    return@launch
+                }
                 _uiState.update {
                     it.copy(
                         detailStatus =
@@ -196,6 +206,7 @@ class DiscoverSectionViewModel(
                 SentryMetrics.count("discover_download_complete", mapOf("provider" to provider))
             is DownloadImportState.Failure -> {
                 val code = state.error?.name
+                DebugLog.warn(TAG, "download failed: code=$code provider=$provider hasAccount=${!activeUser.isAnonymous()}")
                 val tags =
                     if (code != null) {
                         mapOf("provider" to provider, "code" to code)
@@ -296,7 +307,8 @@ class DiscoverSectionViewModelFactory(
     private val topicTerm: String? = null,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val downloadAndImportBookUseCase: DownloadAndImportBookUseCase? = null,
-    private val activeUser: ActiveUserProvider = ActiveUserProvider(),
+    /** No default: a standalone provider has no account, and every download fails without one. */
+    private val activeUser: ActiveUserProvider,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {

@@ -76,10 +76,10 @@ fun AddonCollectionInstallDialogHost(controller: CollectionInstallController) {
                 title = stringResource(R.string.addon_collection_error_title),
                 body = addonInstallErrorMessage(current.code),
                 confirmText = stringResource(R.string.action_ok),
-                dismissText = stringResource(R.string.action_cancel),
+                dismissText = null,
                 onConfirm = controller::dismissError,
                 onDismiss = controller::dismissError,
-                variant = NexoDialogVariant.DESTRUCTIVE,
+                variant = NexoDialogVariant.INFO,
             )
     }
 }

@@ -17,6 +17,7 @@ import com.nexo.data.pdf.PdfParserService
 import com.nexo.data.remote.addons.LibraryMetaSource
 import com.nexo.data.remote.drive.coverFailureError
 import com.nexo.data.storage.CoverStorage
+import com.nexo.debug.DebugLog
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.BookImportRequest
@@ -180,6 +181,11 @@ class LibraryRepositoryImpl(
             val enriched = enrichFromMetadataAddons(book, userId)
             queueBookOutboxEntry(bookId, userId)
             enriched
+        }.onFailure { err ->
+            // Class and origin only: the message can carry the book's path.
+            if (err !is DuplicateBookException && err !is CancellationException) {
+                DebugLog.warn("LibraryImport", "epub import failed: ${err.javaClass.name} at ${err.stackTrace.firstOrNull()}")
+            }
         }
 
     override suspend fun importBookFromPdf(

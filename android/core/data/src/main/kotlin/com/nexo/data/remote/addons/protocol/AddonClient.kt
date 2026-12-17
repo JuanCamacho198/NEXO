@@ -230,6 +230,8 @@ data class CatalogRequest(
 data class IdRequest(
     val id: String,
     val type: String = AddonProtocolConstants.TYPE_BOOK,
+    /** An explicit user action: attempted even while the addon's circuit is open. */
+    val force: Boolean = false,
 )
 
 /** Lowercase scheme and host, no trailing slash, no fragment. */
@@ -350,6 +352,7 @@ class AddonClient(
         /** Per addon, because each addon declares its own allow-list. */
         val extraFor: (AddonManifestV3) -> Map<String, Any?>,
         val read: (Any?, AddonDescriptorV3) -> List<T>,
+        val force: Boolean = false,
     )
 
     private val timeout: Long = timeoutMs
@@ -386,6 +389,7 @@ class AddonClient(
                 id = request.id,
                 extraFor = { emptyMap() },
                 read = ::readMeta,
+                force = request.force,
             ),
         )
 
@@ -402,6 +406,7 @@ class AddonClient(
                     id = request.id,
                     extraFor = { emptyMap() },
                     read = ::readStreams,
+                    force = request.force,
                 ),
             )
         return result.copy(items = AddonPayloads.orderStreams(result.items))
@@ -472,7 +477,8 @@ class AddonClient(
 
             if (!seenUrls.add(normalizeUrl(url))) continue
 
-            if (!circuit.canRequest(addon.id)) {
+            // Asked first even when forced, so a forced request claims the open probe.
+            if (!circuit.canRequest(addon.id) && !spec.force) {
                 skipped += 1
                 continue
             }

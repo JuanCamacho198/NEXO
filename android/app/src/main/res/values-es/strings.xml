@@ -14,7 +14,7 @@
     <string name="addon_configure_action">Configurar</string>
     <string name="addon_configure_required_body">Este complemento necesita configuración antes de instalarse. Abre su página de configuración y luego instala el enlace configurado.</string>
     <string name="addon_configure_required_title">Configuración requerida</string>
-    <string name="addon_capability_detail_body">Lo que este complemento declara que puede hacer con tus consultas del catálogo. Otorgá acceso solo si confiás en esta fuente.</string>
+    <string name="addon_capability_detail_body">Lo que este complemento declara que puede hacer con tus consultas del catálogo. Otorga acceso solo si confías en esta fuente.</string>
     <string name="addon_capability_detail_title">Capacidades de %1$s</string>
     <string name="addon_consent_state_granted">Acceso otorgado: este complemento puede resolver enlaces de lectura.</string>
     <string name="addon_consent_state_missing">Acceso no otorgado: este complemento no va a resolver enlaces de lectura.</string>
@@ -22,8 +22,8 @@
     <!-- U5: addon read sheet -->
     <string name="annotation_modal_close">Cerrar</string>
     <string name="annotation_snippet_label">Texto seleccionado</string>
-    <string name="annotation_textarea_comment_hint">Escribí tu comentario…</string>
-    <string name="annotation_textarea_note_hint">Escribí tu nota…</string>
+    <string name="annotation_textarea_comment_hint">Escribe tu comentario…</string>
+    <string name="annotation_textarea_note_hint">Escribe tu nota…</string>
     <string name="app_name">NEXO</string>
     <!-- Auth snackbars -->
     <string name="auth_error_network">No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.</string>
@@ -48,7 +48,7 @@
     <!-- Navigation errors -->
     <string name="book_not_found">Libro no encontrado</string>
     <string name="cloud_books_loading">Cargando libros de la nube…</string>
-    <string name="color_picker_confirm">Tocá un preset o escribí un hex</string>
+    <string name="color_picker_confirm">Toca un preset o escribe un hex</string>
     <string name="comment_modal_title">Nuevo Comentario</string>
     <string name="context_menu_annotate">Anotar</string>
     <string name="context_menu_color">Color</string>
@@ -149,7 +149,7 @@
     <string name="dictionary_add_confirm">Agregar</string>
     <string name="dictionary_add_definition_hint">Definición (opcional)</string>
     <string name="dictionary_add_word">Agregar palabra</string>
-    <string name="dictionary_add_word_hint">Escribí una palabra</string>
+    <string name="dictionary_add_word_hint">Escribe una palabra</string>
     <string name="dictionary_add_word_label">Palabra</string>
     <string name="dictionary_added">"%1$s" agregado a tu diccionario.</string>
     <string name="dictionary_clear_filters">Limpiar filtros</string>
@@ -161,7 +161,7 @@
     <string name="dictionary_detail_example">Ejemplo personal</string>
     <string name="dictionary_detail_example_hint">Escribe tu propia oración de ejemplo</string>
     <string name="dictionary_detail_part_of_speech">Categoría gramatical</string>
-    <string name="dictionary_detail_part_of_speech_hint">O escribí otra categoría</string>
+    <string name="dictionary_detail_part_of_speech_hint">O escribe otra categoría</string>
     <string name="dictionary_detail_phonetic">Fonética</string>
     <string name="dictionary_detail_phonetic_hint">/eˈfimeɾo/</string>
     <string name="dictionary_detail_quote_format">“%1$s”</string>
@@ -173,7 +173,7 @@
     <string name="dictionary_duplicate">"%1$s" ya está en tu diccionario.</string>
     <string name="dictionary_edit_confirm">Guardar</string>
     <string name="dictionary_empty">Sin palabras</string>
-    <string name="dictionary_empty_subtitle">Seleccioná cualquier palabra mientras leés para guardarla acá, o agregá una manualmente.</string>
+    <string name="dictionary_empty_subtitle">Selecciona cualquier palabra mientras lees para guardarla aquí, o agrega una manualmente.</string>
     <string name="dictionary_filter_missing_definition">Sin definición</string>
     <string name="dictionary_filter_no_results">Todas tus palabras tienen definición</string>
     <string name="dictionary_keep_editing">Seguir editando</string>
@@ -185,7 +185,7 @@
     <string name="dictionary_pos_noun">Sustantivo</string>
     <string name="dictionary_pos_verb">Verbo</string>
     <string name="dictionary_search_no_results">Sin resultados para \"%1$s\"</string>
-    <string name="dictionary_search_no_results_subtitle">Probá con otro término o limpiá los filtros.</string>
+    <string name="dictionary_search_no_results_subtitle">Prueba con otro término o limpia los filtros.</string>
     <string name="dictionary_search_placeholder">Buscar palabras…</string>
     <string name="dictionary_section_last_7_days">Últimos 7 días</string>
     <string name="dictionary_section_today">Hoy</string>
@@ -250,15 +250,15 @@
     <string name="edit_metadata_discard_confirm">Descartar</string>
     <string name="edit_metadata_keep_editing">Seguir editando</string>
     <string name="edit_metadata_saving">Guardando…</string>
-    <string name="error_auth">Error de autenticación. Iniciá sesión de nuevo.</string>
+    <string name="error_auth">Error de autenticación. Inicia sesión de nuevo.</string>
     <string name="error_config">Error de configuración. Algunas funciones pueden no estar disponibles.</string>
     <!-- Global Error Messages -->
-    <string name="error_network">Error de red. Verificá tu conexión e intentá de nuevo.</string>
+    <string name="error_network">Error de red. Verifica tu conexión e intenta de nuevo.</string>
     <string name="error_not_found">No encontrado. El elemento solicitado no se pudo ubicar.</string>
     <string name="error_storage">Error de almacenamiento. No se pudo acceder al almacenamiento del dispositivo.</string>
-    <string name="error_unknown">Error inesperado. Intentá de nuevo.</string>
-    <string name="error_validation">Datos inválidos. Revisá los datos ingresados.</string>
-    <string name="error_wiring">Error interno de configuración. Reiniciá la aplicación.</string>
+    <string name="error_unknown">Error inesperado. Intenta de nuevo.</string>
+    <string name="error_validation">Datos inválidos. Revisa los datos ingresados.</string>
+    <string name="error_wiring">Error interno de configuración. Reinicia la aplicación.</string>
     <string name="feedback_mobile_auto_context_label">Detectamos automáticamente</string>
     <string name="feedback_mobile_close">Cerrar</string>
     <string name="feedback_mobile_context_chapter_only">%1$s</string>
@@ -322,7 +322,7 @@
     <string name="highlights_tab_ideas">Ideas</string>
     <string name="highlights_tab_passages">Pasajes</string>
     <string name="highlights_tab_quotes">Citas</string>
-    <string name="highlights_tag_dialog_hint">Ingresá nombre de etiqueta</string>
+    <string name="highlights_tag_dialog_hint">Ingresa nombre de etiqueta</string>
     <string name="highlights_title">Resaltados</string>
     <string name="home_avatar_content_description">Abrir cuenta</string>
     <string name="home_bookshelf_empty_subtitle">Import\u00e1 un libro para empezar tu biblioteca.</string>
@@ -383,12 +383,12 @@
     <string name="legal_disclaimer_body">NEXO apunta a fuentes externas legales. Las descargas en la app solo se ofrecen para libros de dominio público; lo demás se abre en tu navegador, donde la disponibilidad y los derechos dependen del proveedor.</string>
     <!-- U5: legal disclaimer + policy page -->
     <string name="legal_disclaimer_title">Un aviso antes de explorar</string>
-    <string name="legal_policy_addons_body">Los complementos corren fuera de NEXO. Un complemento solo resuelve enlaces de lectura después de que le otorgues acceso al título, autor e identificadores del libro, y podés revocar ese acceso cuando quieras desde la pantalla de complementos.</string>
+    <string name="legal_policy_addons_body">Los complementos corren fuera de NEXO. Un complemento solo resuelve enlaces de lectura después de que le otorgues acceso al título, autor e identificadores del libro, y puedes revocar ese acceso cuando quieras desde la pantalla de complementos.</string>
     <string name="legal_policy_addons_title">Complementos y consentimiento</string>
     <string name="legal_policy_intro">NEXO es una app de lectura, no una librería: te ayuda a encontrar dónde leer legalmente y mantiene tu biblioteca sincronizada.</string>
     <string name="legal_policy_public_domain_body">La descarga en la app solo se ofrece para libros de dominio público. Cualquier otro título se abre en tu navegador, donde los términos del proveedor y tu región deciden la disponibilidad.</string>
     <string name="legal_policy_public_domain_title">Descargas</string>
-    <string name="legal_policy_sources_body">Los resultados vienen de catálogos públicos (Open Library, Project Gutenberg vía Gutendex, Google Books) y de complementos comunitarios que vos instalás. Cada resultado nombra su fuente.</string>
+    <string name="legal_policy_sources_body">Los resultados vienen de catálogos públicos (Open Library, Project Gutenberg vía Gutendex, Google Books) y de complementos comunitarios que tú instalas. Cada resultado nombra su fuente.</string>
     <string name="legal_policy_sources_title">De dónde viene el catálogo</string>
     <string name="legal_policy_title">Aviso legal</string>
     <string name="legal_policy_updated_note">Este aviso puede cambiar a medida que se agreguen fuentes.</string>
@@ -459,13 +459,13 @@
     <string name="notifications_channel_description">Novedades de importación, sincronización y lectura</string>
     <!-- Notification OS channel -->
     <string name="notifications_channel_name">Notificaciones</string>
-    <string name="notifications_empty">No tenés notificaciones aún</string>
+    <string name="notifications_empty">No tienes notificaciones aún</string>
     <string name="notifications_event_addons_error">El complemento falló</string>
     <string name="notifications_event_addons_success">Complemento instalado</string>
     <string name="notifications_event_goal_error">No alcanzaste tu meta</string>
     <string name="notifications_event_goal_info">Meta de lectura</string>
     <string name="notifications_event_goal_success">Meta diaria alcanzada</string>
-    <string name="notifications_event_goal_warning">Leé para alcanzar tu meta</string>
+    <string name="notifications_event_goal_warning">Lee para alcanzar tu meta</string>
     <string name="notifications_event_import_error">La importación falló: %1$s</string>
     <!-- Mensajes de eventos de notificación (se renderizan desde la clave i18n almacenada) -->
     <string name="notifications_event_import_success">Importación finalizada: %1$s</string>
@@ -514,7 +514,7 @@
     <string name="palette_add_color">Agregar color</string>
     <string name="palette_pick_color">Elegir color</string>
     <string name="palette_reset">Restablecer valores predeterminados</string>
-    <string name="palette_section_subtitle">Personalizá los 5 colores de resaltado</string>
+    <string name="palette_section_subtitle">Personaliza los 5 colores de resaltado</string>
     <!-- U5: read-access ("Dónde leerlo") section -->
     <!-- Reader / Header -->
     <string name="reader_cancel">Cancelar</string>
@@ -527,7 +527,7 @@
     <string name="reader_settings_close">Cerrar</string>
     <string name="reader_sleep_timer_cancel">Cancelar temporizador</string>
     <string name="reader_sleep_timer_change_duration">Cambiar duración</string>
-    <string name="reader_sleep_timer_choose_duration">Elegí una duración</string>
+    <string name="reader_sleep_timer_choose_duration">Elige una duración</string>
     <!-- Reader / Sleep Timer -->
     <string name="reader_sleep_timer_end_of_chapter_desc">Detiene al cambiar de capítulo</string>
     <string name="reader_sleep_timer_finished_title">¡Se acabó el tiempo!</string>
@@ -564,7 +564,7 @@
     <string name="statistics_last_7_days">Últimos 7 días</string>
     <string name="statistics_minutes">min</string>
     <string name="statistics_no_genres">Aún no hay datos de géneros</string>
-    <string name="statistics_no_genres_subtitle">Agregá resaltados y notas para ver qué leés más.</string>
+    <string name="statistics_no_genres_subtitle">Agrega resaltados y notas para ver qué lees más.</string>
     <string name="statistics_reading_activity">Actividad de lectura</string>
     <string name="statistics_subtitle">Tu actividad de lectura</string>
     <string name="statistics_summary">Resumen</string>
@@ -610,7 +610,7 @@
     <string name="translation_same_language">El idioma de origen y el de destino son el mismo, así que no hay nada que traducir. Cambia uno de los dos en la barra de arriba.</string>
     <string name="translation_unknown_source">No pudimos detectar el idioma del texto seleccionado. Elige un idioma de origen en la barra de arriba.</string>
     <string name="addon_capabilities_title">Capacidades</string>
-    <string name="addon_consent_trust_note">Los complementos corren fuera de NEXO. Compartí datos solo con fuentes en las que confíes.</string>
+    <string name="addon_consent_trust_note">Los complementos corren fuera de NEXO. Comparte datos solo con fuentes en las que confíes.</string>
     <string name="discover_back">Volver</string>
     <string name="legal_disclaimer_view_policy">Leer aviso legal</string>
     <string name="home_streak_badge_content_description">Racha de lectura: %1$d días</string>
@@ -628,7 +628,7 @@
     <string name="reader_back">Volver</string>
     <string name="reader_go">Ir</string>
     <string name="reader_go_to_page">Ir a página</string>
-    <string name="reader_go_to_page_input_hint">Ingresá un valor entre 1 y %1$d</string>
+    <string name="reader_go_to_page_input_hint">Ingresa un valor entre 1 y %1$d</string>
     <string name="reader_go_to_page_input_label">Número de página</string>
     <string name="reader_highlights_button">Resaltados</string>
     <string name="reader_loaded_in">Abierto en %1$d ms</string>
@@ -913,10 +913,11 @@
         <item quantity="other">%d catálogos</item>
     </plurals>
     <string name="addon_install_publisher">Publicador: %1$s</string>
+    <string name="addon_install_already_installed">Ya tienes este complemento instalado. Si lo instalas de nuevo, se actualizará.</string>
     <string name="addon_installing_title">Instalando complemento…</string>
     <string name="addon_install_error_title">No se pudo instalar el complemento</string>
     <string name="addon_install_error_https_required">El enlace de instalación debe usar https.</string>
-    <string name="addon_install_error_network">No se pudo descargar el complemento. Comprueba tu conexión e inténtalo de nuevo.</string>
+    <string name="addon_install_error_network">No se pudo descargar el enlace. Revisa el enlace y tu conexión, e inténtalo de nuevo.</string>
     <string name="addon_install_error_too_large">El manifiesto del complemento es demasiado grande.</string>
     <string name="addon_install_error_bad_content_type">El manifiesto del complemento no es un JSON válido.</string>
     <string name="addon_install_error_invalid_manifest">El manifiesto de este complemento no es válido.</string>

@@ -909,10 +909,11 @@
         <item quantity="other">%d catalogs</item>
     </plurals>
     <string name="addon_install_publisher">Publisher: %1$s</string>
+    <string name="addon_install_already_installed">You already have this addon. Installing it again updates it.</string>
     <string name="addon_installing_title">Installing addon…</string>
     <string name="addon_install_error_title">Couldn\'t install addon</string>
     <string name="addon_install_error_https_required">Install links must use https.</string>
-    <string name="addon_install_error_network">Could not download the addon. Check your connection and try again.</string>
+    <string name="addon_install_error_network">The link could not be downloaded. Check the link and your connection, then try again.</string>
     <string name="addon_install_error_too_large">The addon manifest is too large.</string>
     <string name="addon_install_error_bad_content_type">The addon manifest is not valid JSON.</string>
     <string name="addon_install_error_invalid_manifest">This addon manifest is invalid.</string>

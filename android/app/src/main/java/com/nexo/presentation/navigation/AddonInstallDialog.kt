@@ -63,7 +63,8 @@ fun AddonInstallDialogHost(controller: InstallDeepLinkController) {
                             current.manifest.catalogs.size,
                             current.manifest.catalogs.size,
                         ),
-                    ) + "\n" + stringResource(R.string.addon_install_publisher, current.manifest.id) + "\n${current.url}",
+                    ) + "\n" + stringResource(R.string.addon_install_publisher, current.manifest.id) + "\n${current.url}" +
+                        if (current.alreadyInstalled) "\n\n" + stringResource(R.string.addon_install_already_installed) else "",
                 confirmText = stringResource(R.string.addon_install_action),
                 dismissText = stringResource(R.string.action_cancel),
                 onConfirm = controller::confirm,
@@ -87,11 +88,7 @@ fun AddonInstallDialogHost(controller: InstallDeepLinkController) {
                         stringResource(R.string.action_ok)
                     },
                 dismissText =
-                    if (configurationRequired) {
-                        stringResource(R.string.action_cancel)
-                    } else {
-                        stringResource(R.string.action_cancel)
-                    },
+                    if (configurationRequired) stringResource(R.string.action_cancel) else null,
                 onConfirm = {
                     if (configurationRequired) {
                         current.configureUrl?.let { url -> runCatching { uriHandler.openUri(url) } }
@@ -99,12 +96,7 @@ fun AddonInstallDialogHost(controller: InstallDeepLinkController) {
                     controller.dismissError()
                 },
                 onDismiss = controller::dismissError,
-                variant =
-                    if (configurationRequired) {
-                        com.nexo.ui.components.atoms.NexoDialogVariant.INFO
-                    } else {
-                        com.nexo.ui.components.atoms.NexoDialogVariant.DESTRUCTIVE
-                    },
+                variant = com.nexo.ui.components.atoms.NexoDialogVariant.INFO,
             )
         }
     }

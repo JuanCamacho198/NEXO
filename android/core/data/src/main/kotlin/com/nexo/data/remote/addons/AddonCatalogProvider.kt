@@ -2,6 +2,7 @@ package com.nexo.data.remote.addons
 
 import com.nexo.data.remote.addons.protocol.AddonClient
 import com.nexo.data.remote.addons.protocol.AddonDescriptorV3
+import com.nexo.data.remote.addons.protocol.AddonFailure
 import com.nexo.data.remote.addons.protocol.AddonMetaItem
 import com.nexo.data.remote.addons.protocol.AddonProtocolConstants
 import com.nexo.data.remote.addons.protocol.AddonResourceRouter
@@ -26,6 +27,7 @@ import com.nexo.domain.access.AccessOption
 import com.nexo.domain.access.LegalAccess
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
+import com.nexo.domain.model.CatalogException
 import com.nexo.domain.model.catalogError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -148,7 +150,11 @@ class AddonCatalogProvider(
      *   addon is skipped while a consented one still answers.
      * - Every answering addon contributes, in the product order the client
      *   already applied (access type, format, install time, id). One addon
-     *   failing is a dropped contribution, never an error.
+     *   failing is a dropped contribution while another one still answers.
+     * - Opening the options is an explicit user action, so the request is forced
+     *   through an open circuit. With nothing to offer and an addon that failed
+     *   or was not asked, the resolve throws: an empty access means that every
+     *   consented addon answered and had nothing.
      * - `AddonDeliveryGuard.assertDeliverableStream` classifies both direct and
      *   torrent streams; on Android an accepted [TorrentStream] is omitted from the
      *   playable options and only flagged via `hasUnavailableTorrentOptions` (no
@@ -166,12 +172,12 @@ class AddonCatalogProvider(
 
         val result =
             try {
-                client.getStreams(consented, IdRequest(id = book.id))
+                client.getStreams(consented, IdRequest(id = book.id, force = true))
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (_: Exception) {
+            } catch (err: Exception) {
                 for (addon in consented) recordOutcome(addon.id, failed = true, code = AddonHealthCodes.REQUEST_ERROR)
-                return emptyAccess(book.id)
+                throw catalogError(CatalogErrorCode.UPSTREAM_ERROR, "stream request failed", err)
             }
         for (addon in consented) {
             recordFanoutOutcome(addon.id, result.failures.firstOrNull { it.addonId == addon.id }?.reason, result.skipped)
@@ -179,6 +185,9 @@ class AddonCatalogProvider(
         val hasUnavailableTorrents = result.items.any { it is TorrentStream }
         val streams = uniqueByUrl(result.items.filterIsInstance<BookStream>())
         if (streams.isEmpty()) {
+            if (!hasUnavailableTorrents && (result.failures.isNotEmpty() || result.skipped > 0)) {
+                throw streamsUnavailable(result.failures, result.skipped)
+            }
             return LegalAccess(
                 bookId = book.id,
                 canDownloadInApp = false,
@@ -381,6 +390,17 @@ class AddonCatalogProvider(
         }
 
     private companion object {
+        fun streamsUnavailable(
+            failures: List<AddonFailure>,
+            skipped: Int,
+        ): CatalogException {
+            val unreachable = failures.any { it.reason == FailureReason.NETWORK || it.reason == FailureReason.TIMEOUT }
+            return catalogError(
+                if (unreachable) CatalogErrorCode.NETWORK_ERROR else CatalogErrorCode.UPSTREAM_ERROR,
+                "streams unavailable: ${failures.size} failed, $skipped skipped",
+            )
+        }
+
         fun emptyAccess(bookId: String): LegalAccess = LegalAccess(bookId, false, null, emptyList())
     }
 }
