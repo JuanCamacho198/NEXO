@@ -490,9 +490,31 @@ export const messagesEn = {
   'addons.install.description': 'Paste the catalog manifest URL (HTTPS only).',
   'addons.install.title': 'Install from a URL',
   'addons.install.errorInline': 'Could not install the addon. Check the URL and try again.',
-  'addons.install.offline': 'You are offline. Reconnect and try again.',
+  'addons.install.offline':
+    'Could not connect. Check your connection and the link, then try again.',
+  'addons.install.errorNotAddon': 'The link did not return an addon. Check that it is correct.',
+  'addons.install.errorHttps': 'The link must start with https://.',
+  'addons.install.errorUnsupported': 'NEXO does not support this type of addon yet.',
+  'addons.install.errorFailed': 'Could not install. Try again.',
   'addons.install.retry': 'Retry',
   'addons.install.installing': 'Installing…',
+  'addons.installDialog.title': 'Install addon',
+  'addons.installDialog.description':
+    'It will be added to NEXO. You can remove it any time from Addons.',
+  'addons.installDialog.version': 'Version',
+  'addons.installDialog.id': 'ID',
+  'addons.installDialog.alreadyInstalled': 'You already have it: it will be updated.',
+  'addons.installDialog.errorTitle': 'Could not install the addon',
+  'addons.collectionDialog.title': 'Install several addons',
+  'addons.collectionDialog.description':
+    'This link installs every addon listed below. You can remove any of them any time from Addons.',
+  'addons.collectionDialog.installAll': 'Install all',
+  'addons.collectionDialog.streamLabel': 'Asks for network access',
+  'addons.collectionDialog.streamNote':
+    'Installing them does not give them network access: you decide later, one by one.',
+  'addons.collectionDialog.skippedOne': '1 addon in the list cannot be installed.',
+  'addons.collectionDialog.skippedMany': '{{count}} addons in the list cannot be installed.',
+  'addons.collectionDialog.errorTitle': 'Could not install the addons',
   'addons.configure': 'Configure',
   'addons.configureAria': 'Configure {{name}}',
   'addons.enabledAria': 'Enable {{name}}',
@@ -538,11 +560,10 @@ export const messagesEn = {
   'addons.torrent.label': 'Allow torrents for {{name}}',
   'addons.torrent.name': 'Torrent downloads',
   'addons.torrent.granted': 'Torrent downloads allowed',
-  'addons.torrent.description':
-    'Lets this addon offer downloads through your local torrent client.',
+  'addons.torrent.description': 'Lets this addon offer torrent downloads.',
   'addons.torrent.title': 'Allow this addon to offer torrent downloads?',
   'addons.torrent.body':
-    '{{name}} will be able to offer torrent options. NEXO sends only the validated info hash (or rebuilt magnet link), trackers, and file selection metadata to your local torrent client — never your library or your files. You are responsible for downloading only content you have the legal right to download. This is separate from network access and library sharing, and is off by default.',
+    '{{name}} will be able to offer torrent options. NEXO passes the torrent engine only the validated info hash (or rebuilt magnet link), trackers, and file selection metadata — never your library or your files. You are responsible for downloading only content you have the legal right to download. This is separate from network access and library sharing, and is off by default.',
   'addons.torrent.warning': 'Only download content you have the legal right to download.',
   'addons.capabilities.title': 'Capabilities',
   'addons.capabilities.detail': 'What this addon is allowed to do.',
@@ -575,14 +596,14 @@ export const messagesEn = {
   'addons.torrentTransfers.error.invalidInput': 'The torrent option is invalid.',
   'addons.torrentTransfers.error.registryFull':
     'Too many active torrent transfers. Cancel one and try again.',
-  'addons.torrentTransfers.error.notInClient': 'The torrent is no longer in your torrent client.',
-  'addons.torrentTransfers.error.clientReported': 'Your torrent client reported an error.',
+  'addons.torrentTransfers.error.notInClient': 'The torrent is no longer in the torrent engine.',
+  'addons.torrentTransfers.error.clientReported': 'The torrent engine reported an error.',
   'addons.torrentTransfers.error.clientUnavailable':
-    'Could not reach your torrent client. Check that it is running and the endpoint settings are correct.',
+    'Could not use the torrent engine. Check the torrent settings and try again.',
   'addons.torrentTransfers.error.generic': 'The torrent transfer failed.',
   'addons.torrentTransfers.error.connectionRefused':
     'uTorrent is not accepting connections. Check that it is open and the port in Settings is correct.',
-  'addons.torrentTransfers.error.unreachable': 'uTorrent is unreachable.',
+  'addons.torrentTransfers.error.unreachable': 'The torrent engine is not available.',
   'addons.torrentTransfers.error.wrongPort':
     'The configured endpoint did not respond like the classic uTorrent WebUI.',
   'addons.torrentTransfers.error.authFailed': 'uTorrent rejected the username or password.',
@@ -590,23 +611,23 @@ export const messagesEn = {
     'uTorrent rejected the session token after one refresh.',
   'addons.torrentTransfers.error.unexpectedStatus':
     'uTorrent returned an unexpected HTTP response.',
-  'addons.torrentTransfers.error.parseError': 'uTorrent returned a response NEXO could not read.',
-  'addons.torrentTransfers.error.timeout': 'uTorrent did not respond in time.',
+  'addons.torrentTransfers.error.parseError':
+    'The torrent engine returned a response NEXO could not read.',
+  'addons.torrentTransfers.error.timeout': 'The torrent engine did not respond in time.',
   'addons.torrentTransfers.error.responseTooLarge':
     'uTorrent returned a response larger than NEXO accepts.',
-  'addons.torrentTransfers.error.apiError': 'uTorrent reported an API error.',
-  'addons.torrentTransfers.error.invalidConfig': 'The uTorrent settings are invalid.',
+  'addons.torrentTransfers.error.apiError': 'The torrent engine could not complete the operation.',
+  'addons.torrentTransfers.error.invalidConfig': 'The torrent engine settings are invalid.',
   'addons.torrentTransfers.error.endpointNotAllowed':
     'The uTorrent endpoint address is not allowed.',
-  'addons.torrentTransfers.error.diskFull':
-    'uTorrent could not save the download because the disk is full or out of space.',
+  'addons.torrentTransfers.error.diskFull': 'Could not save the download: the disk is full.',
   'addons.torrentTransfers.warning.stalled':
     'No progress has been observed for this transfer recently.',
   'addons.torrentTransfers.refresh': 'Refresh status',
   'addons.torrentTransfers.hint.connectionRefused':
     'Open uTorrent and verify the endpoint port in Settings.',
   'addons.torrentTransfers.hint.unreachable':
-    'Check that uTorrent is open and the endpoint settings are correct.',
+    'Try again in a moment. If you use uTorrent, check that it is open.',
   'addons.torrentTransfers.hint.wrongPort':
     'Check the port and base path in Settings for the classic uTorrent WebUI.',
   'addons.torrentTransfers.hint.authFailed': 'Update the uTorrent credentials in Settings.',
@@ -614,19 +635,20 @@ export const messagesEn = {
     'Check that WebUI access is enabled and the credentials in Settings are correct.',
   'addons.torrentTransfers.hint.unexpectedStatus':
     'Check that the configured endpoint is the classic uTorrent WebUI.',
-  'addons.torrentTransfers.hint.parseError': 'Check the endpoint settings and try again.',
-  'addons.torrentTransfers.hint.timeout': 'Check that uTorrent is running and responsive.',
+  'addons.torrentTransfers.hint.parseError':
+    'Try again. If you use uTorrent, check its address in Settings.',
+  'addons.torrentTransfers.hint.timeout':
+    'Nobody may be sharing the file right now: try again later. If you use uTorrent, check that it is open.',
   'addons.torrentTransfers.hint.responseTooLarge':
     'Check the endpoint; a different service may be answering.',
-  'addons.torrentTransfers.hint.apiError': 'Check uTorrent and try again.',
-  'addons.torrentTransfers.hint.invalidConfig':
-    'Fix the endpoint settings and credentials, then try again.',
+  'addons.torrentTransfers.hint.apiError': 'Try again or pick another torrent option.',
+  'addons.torrentTransfers.hint.invalidConfig': 'Check the torrent settings, then try again.',
   'addons.torrentTransfers.hint.endpointNotAllowed':
     'Use a loopback address or enable LAN access explicitly in Settings.',
   'addons.torrentTransfers.hint.diskFull':
     'Free disk space on the download drive, then resume the transfer.',
   'addons.torrentTransfers.hint.clientReported':
-    'Check uTorrent; it may be out of disk space or unable to write to the download folder.',
+    'Check that the disk has free space and that the download folder is writable.',
   'addons.torrentTransfers.hint.notInClient':
     'Resume or start the torrent again, or remove this transfer from the panel.',
   'addons.torrentTransfers.hint.disabled': 'Turn on torrent support in Settings.',
@@ -637,10 +659,9 @@ export const messagesEn = {
   'addons.torrentTransfers.hint.invalidInput': 'Pick another torrent option.',
   'addons.torrentTransfers.hint.registryFull':
     'Cancel or finish an active transfer, then try again.',
-  'addons.torrentTransfers.hint.generic':
-    'Check uTorrent and the torrent settings, then try again.',
+  'addons.torrentTransfers.hint.generic': 'Check the torrent settings, then try again.',
   'addons.torrentTransfers.hint.stalled':
-    'Check uTorrent; the transfer may be waiting for peers. Refresh status to check again.',
+    'The transfer may be waiting for someone to share the file. Refresh status to check again.',
   'addons.torrentTransfers.hint.importNotFound':
     'Make sure the download finished and the download folder is correct, then retry the import.',
   'addons.torrentTransfers.hint.importFailed':
@@ -654,7 +675,7 @@ export const messagesEn = {
   'addons.health.torrentReason': 'Torrent issue: {{reason}}',
   'addons.readSheet.torrent.degraded': 'Torrent issue',
   'addons.readSheet.torrent.degradedHint':
-    'This addon recently failed in the torrent client; other options are listed first.',
+    "This addon's torrents failed recently; other options are listed first.",
   'addons.torrentTransfers.import.pending': 'Waiting to import into the library',
   'addons.torrentTransfers.import.imported': 'Imported into the library',
   'addons.torrentTransfers.import.notFound':
@@ -672,10 +693,10 @@ export const messagesEn = {
   'settings.torrent.description':
     'Download torrent options from addons with the built-in engine (default) or a local uTorrent WebUI you control. Off by default.',
   'settings.torrent.warning':
-    'Legal responsibility: only download content you have the legal right to download. When torrent support is on and you allow torrents for an addon, NEXO sends your local torrent client only the validated info hash (or rebuilt magnet link), trackers, and file-selection metadata — never your library or your files.',
+    'Legal responsibility: only download content you have the legal right to download. When torrent support is on and you allow torrents for an addon, NEXO passes the torrent engine only the validated info hash (or rebuilt magnet link), trackers, and file-selection metadata — never your library or your files.',
   'settings.torrent.master.label': 'Enable torrent support',
   'settings.torrent.master.description':
-    'Allows NEXO to offer torrent downloads through your local torrent client when an addon also has per-addon torrent consent. Turning this off hides all torrent options and pauses or stops torrents NEXO started.',
+    'Allows NEXO to offer torrent downloads when an addon also has your torrent permission. Turning this off hides all torrent options and pauses or stops torrents NEXO started.',
   'settings.torrent.consentAck.label':
     'I understand I am responsible for downloading only content I have the legal right to download',
   'settings.torrent.consentAck.description': 'Required before torrent support can be turned on.',
@@ -738,7 +759,7 @@ export const messagesEn = {
     'Save a username (and password if set) before testing the connection.',
   'settings.torrent.test.credentialStoreError':
     'The credential store is unavailable, so stored credentials could not be read.',
-  'settings.torrent.test.invalidConfig': 'The torrent client configuration is invalid.',
+  'settings.torrent.test.invalidConfig': 'The torrent engine settings are invalid.',
   'settings.torrent.engine.label': 'Torrent engine',
   'settings.torrent.engine.builtin': 'Built-in engine (recommended)',
   'settings.torrent.engine.builtinDescription':

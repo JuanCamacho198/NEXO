@@ -15,7 +15,7 @@ const CACHE_VERSION: u32 = 4;
 
 fn get_cache_dir(app: &AppHandle, book_id: &str) -> Result<PathBuf, CommandError> {
     let app_data = app.app_data_root().map_err(CommandError::from)?;
-    Ok(crate::layout::cache_dir(&app_data).join("epub").join(book_id))
+    Ok(crate::layout::epub_cache_dir(&app_data, book_id))
 }
 
 /// Names what could not be read or written. The underlying `AppError::Io` keeps
@@ -275,7 +275,7 @@ mod tests {
 
     fn get_cache_dir_for<A: AppDataRoot>(app: &A, book_id: &str) -> Result<PathBuf, CommandError> {
         let app_data = app.app_data_root().map_err(CommandError::from)?;
-        Ok(crate::layout::cache_dir(&app_data).join("epub").join(book_id))
+        Ok(crate::layout::epub_cache_dir(&app_data, book_id))
     }
 
     fn make_meta(total: usize, spine_len: usize) -> EpubMetadataExtract {

@@ -92,9 +92,28 @@ describe('createInstallDeepLink', () => {
     const store = createInstallDeepLink({ registry, transport });
     await store.handleInstallUrl(URL);
     expect(store.state).toBe('error');
-    expect(store.errorCode).toBe(AddonFetchErrorCode.NETWORK);
+    expect(store.errorCode).toBe(AddonFetchErrorCode.INVALID_MANIFEST);
     expect(registry.installManifest).not.toHaveBeenCalled();
     expect(store.dialogOpen).toBe(true);
+  });
+
+  it('a connection failure reported by the Rust command keeps its NETWORK code', async () => {
+    transport.mockRejectedValue(
+      JSON.stringify({ code: 'ADDON_FETCH_NETWORK', message: 'DNS lookup failed' }),
+    );
+    const store = createInstallDeepLink({ registry, transport });
+    await store.handleInstallUrl(URL);
+    expect(store.errorCode).toBe(AddonFetchErrorCode.NETWORK);
+    expect(store.dialogOpen).toBe(true);
+  });
+
+  it('a failed link does not show the addon of an earlier one', async () => {
+    const store = createInstallDeepLink({ registry, transport });
+    await store.handleInstallUrl(URL);
+    transport.mockRejectedValue(new Error('boom'));
+    await store.handleInstallUrl('https://other.example/manifest.json');
+    expect(store.state).toBe('error');
+    expect(store.manifest).toBeNull();
   });
 
   it('invalid manifest → error state with INVALID_MANIFEST code', async () => {

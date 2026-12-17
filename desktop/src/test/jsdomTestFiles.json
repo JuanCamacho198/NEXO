@@ -191,7 +191,9 @@
     "src/test/unit/sync/DriveSection.test.ts",
     "src/test/unit/sync/SyncView.test.ts",
     "src/test/unit/sync/continuityFixture.golden.test.ts",
+    "src/test/unit/styles/labelLayout.test.ts",
     "src/test/unit/ui/AddonInstallConfirmDialog.test.ts",
+    "src/test/unit/ui/AppModalsInstallLink.test.ts",
     "src/test/unit/ui/FeedbackDialog.test.ts"
   ]
 }

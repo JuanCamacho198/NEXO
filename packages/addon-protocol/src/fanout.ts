@@ -69,7 +69,15 @@ export interface CatalogRequest {
   extra?: Extra;
 }
 
-export interface IdRequest {
+/** How one request interacts with the per-addon circuit breaker. */
+export interface RequestPolicy {
+  /** An explicit user action: attempted even while the addon's circuit is open. */
+  force?: boolean;
+  /** Speculative work nobody asked for: its failures never open the circuit. */
+  background?: boolean;
+}
+
+export interface IdRequest extends RequestPolicy {
   id: string;
   type?: string;
 }
@@ -107,6 +115,7 @@ interface FanOutSpec<T> {
   /** Per addon, because each addon declares its own allow-list. */
   extraFor: (manifest: AddonManifestV3) => Extra;
   read: PayloadReader<T>;
+  policy?: RequestPolicy;
 }
 
 interface ClientContext {
@@ -261,7 +270,8 @@ async function collect<T>(
     if (seenUrls.has(normalized)) continue;
     seenUrls.add(normalized);
 
-    if (!ctx.breaker.canRequest(addon.id)) {
+    // Asked first even when forced, so a forced request claims the open probe.
+    if (!ctx.breaker.canRequest(addon.id) && spec.policy?.force !== true) {
       skipped += 1;
       continue;
     }
@@ -286,7 +296,7 @@ async function collect<T>(
       outcome.status === 'rejected' ? { reason: 'payload' } : outcome.value;
 
     if ('reason' in attempt) {
-      ctx.breaker.recordFailure(job.addon.id);
+      ctx.breaker.recordFailure(job.addon.id, { background: spec.policy?.background });
       failures.push({ addonId: job.addon.id, reason: attempt.reason });
       return;
     }
@@ -327,6 +337,7 @@ export function createAddonClient(opts: AddonClientOptions): AddonClient {
         id: req.id,
         extraFor: () => ({}),
         read: readMeta,
+        policy: req,
       });
     },
 
@@ -338,6 +349,7 @@ export function createAddonClient(opts: AddonClientOptions): AddonClient {
         id: req.id,
         extraFor: () => ({}),
         read: readStreams,
+        policy: req,
       });
       return { ...result, items: dedupeStreams(result.items) as StreamItem[] };
     },

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
-use crate::filename::canonical_stem;
+use crate::filename::book_path_segment;
 use crate::models::BookCoverDto;
 
 pub(super) fn upsert_book_cover_from_file(
@@ -37,8 +37,8 @@ pub(super) fn upsert_book_cover_from_file(
         .map(|ext| ext.to_ascii_lowercase())
         .unwrap_or_else(|| "bin".to_string());
     // A catalog id contains `:`, which is an NTFS ADS separator, so the cover
-    // filename uses the same sanitized stem as the book file.
-    let stem = canonical_stem(book_id.trim());
+    // filename uses the same safe segment as the book file.
+    let stem = book_path_segment(book_id.trim());
     let storage_path = covers_dir.join(format!("{stem}.{extension}"));
 
     fs::copy(source_cover_path, &storage_path)?;
@@ -128,8 +128,8 @@ pub(super) fn upsert_book_cover_from_bytes(
 
     let covers_dir = resolve_covers_dir(repo, app)?;
     fs::create_dir_all(&covers_dir)?;
-    // Same sanitized stem as the book file: `:` cannot reach the filesystem.
-    let stem = canonical_stem(book_id.trim());
+    // Same safe segment as the book file: `:` cannot reach the filesystem.
+    let stem = book_path_segment(book_id.trim());
     let storage_path = covers_dir.join(format!("{stem}.{extension}"));
 
     fs::write(&storage_path, data)?;

@@ -11,7 +11,7 @@
  * `detailsUrl` / `resolveUrl` endpoint templates. A v3 manifest handed to it
  * stays browse-only, because those fields do not exist in v3.
  */
-import { catalogError, mapHttpStatusToCode } from '../catalog/errors';
+import { catalogError, mapHttpStatusToCode, type CatalogErrorCode } from '../catalog/errors';
 import { backoffDelayMs, MAX_PAGE_SIZE, shouldRetryStatus } from '../catalog/policy';
 import {
   consentedCandidates,
@@ -24,6 +24,7 @@ import type {
   CatalogProvider,
   CatalogSource,
   CatalogSourceInfo,
+  DetailRequestOptions,
   PagedResult,
 } from '../catalog/CatalogProvider';
 import type { AddonAccessResolution, TorrentAccessOption } from '../catalog/CatalogProvider';
@@ -662,6 +663,13 @@ function uniqueByUrl(streams: StreamDelivery[]): StreamDelivery[] {
   return unique;
 }
 
+/** The error the sheet reports when no addon could say what it offers. */
+function accessFailureCode(failures: readonly AddonFailure[]): CatalogErrorCode {
+  if (failures.some((failure) => failure.reason === 'timeout')) return 'UPSTREAM_TIMEOUT';
+  if (failures.some((failure) => failure.reason === 'network')) return 'NETWORK_ERROR';
+  return 'UPSTREAM_ERROR';
+}
+
 function torrentMasterSwitchOf(value: boolean | (() => boolean) | undefined): boolean {
   if (typeof value === 'function') {
     try {
@@ -786,7 +794,7 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
    * the addon already answered `catalog` for it. Returns `null` - never throws -
    * when no addon can describe the id.
    */
-  async getMeta(id: string): Promise<CatalogBook | null> {
+  async getMeta(id: string, opts: DetailRequestOptions = {}): Promise<CatalogBook | null> {
     await this.ready();
     const candidates = selectAddons(this.enabledAddons(), {
       resource: 'meta',
@@ -796,7 +804,11 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
     if (candidates.length === 0) return null;
 
     const settled = await Promise.allSettled(
-      candidates.map((addon) => this.options.clientFor(addon.id).getMeta([addon], { id })),
+      candidates.map((addon) =>
+        this.options
+          .clientFor(addon.id)
+          .getMeta([addon], { id, ...(opts.background === true ? { background: true } : {}) }),
+      ),
     );
     const failures: AddonFailure[] = [];
     let book: CatalogBook | null = null;
@@ -823,8 +835,8 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
     return book;
   }
 
-  async getDetails(id: string): Promise<CatalogBook> {
-    const book = await this.getMeta(id);
+  async getDetails(id: string, opts?: DetailRequestOptions): Promise<CatalogBook> {
+    const book = await this.getMeta(id, opts);
     if (book === null) {
       throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
     }
@@ -854,6 +866,10 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
    *   affected by either flag.
    * - An owned book (local catalog match on `sourceItemId`) keeps its options
    *   but is never downloaded again.
+   * - Opening the options is an explicit user action, so the request is forced
+   *   through an open circuit. With nothing to offer and at least one addon
+   *   that failed or was not asked, the resolve rejects: "no options" may only
+   *   be said when every addon answered.
    */
   async resolveAddonAccess(book: CatalogBook): Promise<AddonAccessResolution> {
     await this.ready();
@@ -876,11 +892,12 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
     await torrentGate?.ensureLoaded();
     const settled = await Promise.allSettled(
       consented.map((addon) =>
-        this.options.clientFor(addon.id).getStreams([addon], { id: book.id }),
+        this.options.clientFor(addon.id).getStreams([addon], { id: book.id, force: true }),
       ),
     );
     const failures: AddonFailure[] = [];
     const streams: StreamItem[] = [];
+    let skipped = 0;
     settled.forEach((outcome, index) => {
       const addon = consented[index] as AddonDescriptor;
       if (outcome.status === 'rejected') {
@@ -895,6 +912,7 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
       } else {
         this.reportHealth(addon.id, true, null);
       }
+      skipped += outcome.value.skipped;
       streams.push(...outcome.value.items);
     });
     this.reportFailures(failures);
@@ -908,6 +926,12 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
     // `dedupeStreams` re-orders the union by the product rule and collapses
     // torrents by infoHash across addons, keeping contributors.
     const ordered = uniqueByUrl(dedupeStreams(visibleStreams));
+    if (ordered.length === 0 && (failures.length > 0 || skipped > 0)) {
+      throw catalogError(
+        accessFailureCode(failures),
+        `stream unavailable: ${failures.length} failed, ${skipped} skipped`,
+      );
+    }
     const directStreams = ordered.filter(isBookStream);
     const owned = await this.ownedByLocalCatalog(book.id);
     const downloadable = directStreams.find((stream) => stream.source === 'download');

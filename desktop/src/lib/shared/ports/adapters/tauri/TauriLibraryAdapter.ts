@@ -5,6 +5,7 @@ import type {
   CreateCollectionInput,
   BookCollectionInput,
   LibraryBookDto,
+  SaveBookFileMeta,
   UpsertBookCoverInput,
   ScanFolderResult,
 } from '$lib/shared/types';
@@ -87,11 +88,7 @@ export class TauriLibraryAdapter implements LibraryPort {
     return tauriClient.getFileBytes(filePath);
   }
 
-  saveBookFile(
-    id: string,
-    data: number[],
-    meta?: { title?: string; author?: string; format?: string },
-  ): Promise<void> {
+  saveBookFile(id: string, data: number[], meta?: SaveBookFileMeta): Promise<void> {
     return tauriClient.saveBookFile(id, data, meta);
   }
 

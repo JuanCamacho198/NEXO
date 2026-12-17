@@ -19,6 +19,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 
+import { describeError, errorFields } from '$lib/shared/utils/describeError';
 import { addonIdFromUrl } from './addonId';
 import { addonConsent } from './AddonConsent';
 import { enqueueAddonEvent, type AddonSyncEvent } from './AddonSyncQueue';
@@ -243,6 +244,34 @@ export function defaultAddonTransport(): AddonTransport {
       etag: res.etag ?? null,
     };
   };
+}
+
+/**
+ * Fetch what an install link points at. The failure code says whose problem it
+ * is: `NETWORK` only when the request never got an answer, `INVALID_MANIFEST`
+ * when the server answered with something that is not an addon (404, 500…).
+ */
+export async function fetchInstallDocument(
+  transport: AddonTransport,
+  url: string,
+): Promise<AddonFetchResult> {
+  let fetched: AddonFetchResult;
+  try {
+    fetched = await transport(url);
+  } catch (error) {
+    if (error instanceof AddonFetchError) throw error;
+    const code = Object.values(AddonFetchErrorCode).find(
+      (known) => known === errorFields(error)?.code,
+    );
+    throw code === undefined ? error : new AddonFetchError(code, describeError(error));
+  }
+  if (fetched.status < 200 || fetched.status >= 300) {
+    throw new AddonFetchError(
+      AddonFetchErrorCode.INVALID_MANIFEST,
+      `addon fetch status ${fetched.status}`,
+    );
+  }
+  return fetched;
 }
 
 /**
@@ -496,13 +525,7 @@ export class AddonRegistry {
 
   async install(url: string): Promise<AddonManifestV3> {
     assertHttpsInstallUrl(url);
-    const fetched = await this.transport(url);
-    if (fetched.status < 200 || fetched.status >= 300) {
-      throw new AddonFetchError(
-        AddonFetchErrorCode.NETWORK,
-        `addon fetch status ${fetched.status}`,
-      );
-    }
+    const fetched = await fetchInstallDocument(this.transport, url);
     // Cap, content type and shape are all enforced before anything is stored.
     const manifest = loadManifest(fetched.body, fetched.contentType);
     assertInstallable(manifest, url);

@@ -14,6 +14,7 @@ import {
   downloadRemoteBook,
   type DownloadProgressPayload,
 } from '$lib/shared/api/downloadApi';
+import { describeError, errorFields } from '$lib/shared/utils/describeError';
 
 /** Event name emitted by the Rust download command. */
 const DOWNLOAD_PROGRESS_EVENT = 'discover-download-progress';
@@ -62,20 +63,16 @@ const CANCELLED_RE = /BOOK_DOWNLOAD_CANCELLED/;
 /** Stable `BOOK_DOWNLOAD_*` code prefix; upstream bodies are never surfaced. */
 const CODE_ONLY_RE = /^BOOK_DOWNLOAD_[A-Z0-9_]+/;
 
-function messageOf(err: unknown): string {
-  if (typeof err === 'string') return err;
-  if (err instanceof Error) return err.message;
-  return String(err);
-}
-
 /** True when the backend reported the transfer as cancelled. */
 export function isDownloadCancelled(err: unknown): boolean {
-  return err instanceof DownloadCancelledError || CANCELLED_RE.test(messageOf(err));
+  return err instanceof DownloadCancelledError || CANCELLED_RE.test(describeError(err));
 }
 
 /** Reduce a backend error to its deterministic code so no upstream body leaks. */
 export function downloadErrorCode(err: unknown): string {
-  const raw = messageOf(err).trim();
+  const code = errorFields(err)?.code;
+  if (typeof code === 'string' && CODE_ONLY_RE.test(code)) return code;
+  const raw = describeError(err).trim();
   return CODE_ONLY_RE.exec(raw)?.[0] ?? raw;
 }
 

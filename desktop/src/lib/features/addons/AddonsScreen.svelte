@@ -21,7 +21,10 @@
     torrentTransfersStore,
     type StartTorrentTransferInput,
   } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
-  import { addonHealthStore } from '$lib/shared/services/addons/addonHealthStore.svelte';
+  import {
+    addonHealthStore,
+    torrentIssuesToShow,
+  } from '$lib/shared/services/addons/addonHealthStore.svelte';
   import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import type { CatalogBook } from '$lib/shared/services/catalog/CatalogProvider';
@@ -185,7 +188,10 @@
           void addonsState.refreshManifests({ force: true, addonId })}
         showInstallForm={false}
         consentById={consentState.consentById}
-        degradedByAddon={addonHealthStore.reasonByAddon}
+        degradedByAddon={torrentIssuesToShow(
+          addonHealthStore.reasonByAddon,
+          consentState.torrentById,
+        )}
         onUrlChange={(v: string) => (addonsState.url = v)}
         onInstall={() => void addonsState.handleInstall()}
         onToggle={(id: string, enabled: boolean) => void addonsState.handleToggle(id, enabled)}

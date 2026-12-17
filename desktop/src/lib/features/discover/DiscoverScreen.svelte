@@ -15,7 +15,7 @@
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
   import type { ReaderBook } from '$lib/shared/types';
-  import { openableLibraryBook } from './discoverLibraryMatch';
+  import { openableCatalogBook } from './discoverLibraryMatch';
   import { filterBooksBySource } from './discoverSourceFilter';
   import { addonsState } from '$lib/features/addons/addonsStore.svelte';
   import { createDiscoverAddonReadSheet } from './discoverAddonAccess';
@@ -58,17 +58,14 @@
   let selectedChip = $state<string | null>(null);
 
   /**
-   * Library row matching the open catalog detail, if any. Discover imports
-   * reuse the catalog id as the library id, so the match is exact. A row with
-   * no usable file path (the file vanished) does not count, so the Download CTA
-   * stays available instead of offering "Open book" on a missing file. Reacts to
-   * both the open detail and `libraryState.books`, so the CTA flips to the
-   * in-library state as soon as a post-import refresh lands.
+   * Library row holding the open catalog detail, if any. A row with no usable
+   * file path (the file vanished) does not count, so the Download CTA stays
+   * available instead of offering "Open book" on a missing file. Reacts to both
+   * the open detail and `libraryState.books`, so the CTA flips to the in-library
+   * state as soon as a post-import refresh lands.
    */
   const libraryBook = $derived(
-    discoverState.detail
-      ? openableLibraryBook(libraryState.getBookById(discoverState.detail.id))
-      : null,
+    discoverState.detail ? openableCatalogBook(libraryState.books, discoverState.detail.id) : null,
   );
 
   function openLibraryBook(): void {

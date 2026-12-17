@@ -9,7 +9,7 @@ const { pushToast, startDownloadUrl } = vi.hoisted(() => ({
 vi.mock('$lib/shared/stores/ToastQueue.svelte', () => ({ pushToast }));
 vi.mock('$lib/shared/logger/MetricsStore', () => ({ metricsStore: { record: vi.fn() } }));
 vi.mock('$lib/shared/stores/LibraryDomainState.svelte', () => ({
-  libraryState: { getBookById: () => undefined },
+  libraryState: { books: [] },
 }));
 vi.mock('$lib/features/discover/DiscoverDomainState.svelte', () => ({
   discoverState: { startDownloadUrl, downloadState: 'idle' },

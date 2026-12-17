@@ -24,6 +24,7 @@
 //! Kotlin, and TypeScript test runners so a divergence fails a test instead of
 //! staying latent.
 
+use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 /// Windows device names are rejected even when an extension follows the stem
@@ -71,6 +72,25 @@ pub(crate) fn canonical_stem(raw: &str) -> String {
     } else {
         stem
     }
+}
+
+/// Longest readable part of a [`book_path_segment`] that had to be encoded.
+const ENCODED_SEGMENT_STEM_CHARS: usize = 40;
+
+/// Local file or folder name for a book id. Unlike [`canonical_stem`] (the
+/// lossy Drive contract, where `a:b` and `ab` share a name) two ids never share
+/// a segment: an id that is already its own canonical stem (every UUID) is used
+/// as is, any other gets a hash of the raw id after `~`, a character no
+/// canonical stem can contain.
+pub(crate) fn book_path_segment(book_id: &str) -> String {
+    let stem = canonical_stem(book_id);
+    if stem == book_id {
+        return stem;
+    }
+    let readable: String = stem.chars().take(ENCODED_SEGMENT_STEM_CHARS).collect();
+    let digest = Sha256::digest(book_id.as_bytes());
+    let hash: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+    format!("{readable}~{hash}")
 }
 
 /// Canonical Drive object name: the canonical stem plus the canonical extension
@@ -227,6 +247,42 @@ mod tests {
         assert_eq!(canonical_stem(&first), first);
         assert_eq!(canonical_stem("CON"), "con_");
         assert_eq!(canonical_stem("con_"), "con_");
+    }
+
+    #[test]
+    fn book_path_segment_keeps_safe_ids_unchanged() {
+        for id in ["3f2b9c1e-5a77-4c0b-9a53-0f6f7c1d2e3a", "book-1", "gutendex2701"] {
+            assert_eq!(book_path_segment(id), id);
+        }
+    }
+
+    #[test]
+    fn book_path_segment_encodes_unsafe_ids_without_collisions() {
+        let long = format!("archive:{}", "x".repeat(300));
+        let ids = [
+            "archive:xyz",
+            "archivexyz",
+            "archive/xyz",
+            "Archive:xyz",
+            "../archive:xyz",
+            "CON",
+            "con_",
+            "",
+            ":::",
+            "a b.",
+            long.as_str(),
+        ];
+        let segments: std::collections::HashSet<String> =
+            ids.iter().map(|id| book_path_segment(id).to_lowercase()).collect();
+        assert_eq!(segments.len(), ids.len(), "{segments:?}");
+        for segment in &segments {
+            assert!(
+                segment.chars().all(|c| c.is_ascii_alphanumeric() || "-_~".contains(c)),
+                "{segment}"
+            );
+            assert!(!segment.is_empty() && segment.len() <= 64, "{segment}");
+        }
+        assert_eq!(book_path_segment("archive:xyz"), book_path_segment("archive:xyz"));
     }
 
     #[test]

@@ -75,7 +75,7 @@ describe('DiscoverCard intent prefetch (DISC-03)', () => {
     await flush();
 
     expect(getDetails).toHaveBeenCalledTimes(1);
-    expect(getDetails).toHaveBeenCalledWith(book.id);
+    expect(getDetails).toHaveBeenCalledWith(book.id, { background: true });
   });
 
   it('focus prefetches the card id exactly once through to getDetails', async () => {
@@ -90,7 +90,7 @@ describe('DiscoverCard intent prefetch (DISC-03)', () => {
     await flush();
 
     expect(getDetails).toHaveBeenCalledTimes(1);
-    expect(getDetails).toHaveBeenCalledWith(book.id);
+    expect(getDetails).toHaveBeenCalledWith(book.id, { background: true });
   });
 
   it('still opens the detail on click', async () => {

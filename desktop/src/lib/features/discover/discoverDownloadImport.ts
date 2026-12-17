@@ -11,7 +11,7 @@
  * No webview `fetch` remains anywhere in `features/discover/*`.
  */
 import { authState } from '$lib/shared/stores/AuthState.svelte';
-import type { CatalogBook } from '$lib/shared/services/catalog';
+import { addonSourceIdOf, type CatalogBook } from '$lib/shared/services/catalog/CatalogProvider';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { importRecoveredBook, type ImportDeps } from '$lib/shared/recovery/desktopRecoveryImport';
@@ -23,8 +23,10 @@ import {
   type LibraryMetadataBook,
 } from '$lib/shared/services/addons/libraryMetadata';
 import { logger } from '$lib/shared/logger/Logger';
+import { describeError } from '$lib/shared/utils/describeError';
 import type { DownloadTransferPort } from './downloadTransfer';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
+import { isCatalogItem } from '$lib/shared/books/catalogItem';
 
 export type { DiscoverProgressFn } from './downloadTransfer';
 
@@ -63,11 +65,27 @@ async function defaultReadFile(filePath: string): Promise<Uint8Array> {
   return discoverLibraryPort.getFileBytes(filePath);
 }
 
+/**
+ * The local id the download lands under: the row this catalog item already has
+ * (so a repeated download never duplicates the book), else a fresh UUID. The
+ * catalog id itself is never used: its `:` is not valid in a Windows file name.
+ */
+async function localIdFor(book: CatalogBook): Promise<string> {
+  try {
+    const rows = await discoverLibraryPort.listBooks();
+    const existing = rows.find((row) => isCatalogItem(row, book.id));
+    if (existing) return existing.id;
+  } catch {
+    // An unreadable library is treated as "not there yet".
+  }
+  return crypto.randomUUID();
+}
+
 /** Synthetic entry so the verified import pipeline can be reused as-is. */
-function buildDiscoverImportRow(book: CatalogBook, nowIso?: string): SupabaseUserBookRow {
-  const now = nowIso ?? new Date().toISOString();
+function buildDiscoverImportRow(book: CatalogBook, localId: string): SupabaseUserBookRow {
+  const now = new Date().toISOString();
   return {
-    id: book.id,
+    id: localId,
     userId: authState.userId ?? '',
     title: book.title,
     author: book.authors[0] ?? '',
@@ -81,6 +99,8 @@ function buildDiscoverImportRow(book: CatalogBook, nowIso?: string): SupabaseUse
     updatedAt: now,
     lifecycle: 'available',
     catalogVersion: 1,
+    sourceAddonId: addonSourceIdOf(book.provider),
+    sourceItemId: book.id,
   };
 }
 
@@ -96,13 +116,14 @@ async function persistDiscoverCover(bookId: string, sourceFilePath: string): Pro
   } catch (err) {
     logger.error(
       '[Discover] cover extraction failed (non-fatal):',
-      { error: err instanceof Error ? err.message : String(err) },
+      { error: describeError(err) },
       'import',
     );
   }
 }
 
 async function defaultPersist(
+  book: CatalogBook,
   bookId: string,
   bytes: Uint8Array,
   meta: { title: string; author: string; format: string },
@@ -110,7 +131,7 @@ async function defaultPersist(
 ): Promise<void> {
   let { title, author } = meta;
   const format = parseBookFormat(meta.format);
-  if (format === 'epub' && isFallbackTitle(title, bookId)) {
+  if (format === 'epub' && isFallbackTitle(title, book.id)) {
     try {
       const real = await extractEpubMetadataFromBytes(bytes);
       if (real.title) title = real.title;
@@ -123,6 +144,8 @@ async function defaultPersist(
     title,
     author,
     format: meta.format,
+    sourceAddonId: addonSourceIdOf(book.provider) ?? undefined,
+    sourceItemId: book.id,
   });
   if (format === 'epub') {
     await persistDiscoverCover(bookId, sourceFilePath);
@@ -146,7 +169,7 @@ export async function importDiscoverFile(
   filePath: string,
   ports: DiscoverDownloadPorts = {},
 ): Promise<DiscoverImportResult> {
-  const row = buildDiscoverImportRow(book);
+  const row = buildDiscoverImportRow(book, await localIdFor(book));
   const readFile = ports.readFile ?? defaultReadFile;
   const importFn = ports.importFn ?? importRecoveredBook;
   const result = await importFn(row, {
@@ -154,19 +177,30 @@ export async function importDiscoverFile(
     // Bind the downloaded file path so the default persist can extract the
     // cover from it after the book file lands (the port signature stays
     // `(bookId, bytes, meta)`).
-    persist: ports.persist ?? ((id, bytes, meta) => defaultPersist(id, bytes, meta, filePath)),
+    persist:
+      ports.persist ?? ((id, bytes, meta) => defaultPersist(book, id, bytes, meta, filePath)),
     markImported:
       ports.markImported ??
       (async (id, version) => {
         const userId = authState.userId;
         if (!userId) return;
-        await new SupabaseBookCatalogSync(userId).upsertBook({
-          ...row,
-          id,
-          lifecycle: 'imported',
-          catalogVersion: version,
-          updatedAt: new Date().toISOString(),
-        });
+        // The book is already on this device: a cloud failure must not report
+        // the import as failed. The next catalog sync pushes the row again.
+        try {
+          await new SupabaseBookCatalogSync(userId).upsertBook({
+            ...row,
+            id,
+            lifecycle: 'imported',
+            catalogVersion: version,
+            updatedAt: new Date().toISOString(),
+          });
+        } catch (err) {
+          logger.error(
+            '[Discover] cloud catalog update after import failed (non-fatal):',
+            { bookId: id, error: describeError(err) },
+            'import',
+          );
+        }
       }),
   });
   if (result.outcome === 'imported' || result.outcome === 'already_imported') {
@@ -175,7 +209,7 @@ export async function importDiscoverFile(
     // and its silence is the contract (no toast, no dialog, no retry). Only a
     // fresh import asks: `already_imported` means the content hash belongs to a
     // DIFFERENT row, which may not exist locally at all.
-    if (result.outcome === 'imported') enrichMetadataSafely(book, ports.enrichMetadata);
+    if (result.outcome === 'imported') enrichMetadataSafely(row.id, book, ports.enrichMetadata);
     return { ok: true, error: null };
   }
   return { ok: false, error: result.error?.message ?? result.outcome };
@@ -183,16 +217,15 @@ export async function importDiscoverFile(
 
 /** One import-triggered enrichment: never awaited, never allowed to throw. */
 function enrichMetadataSafely(
+  localId: string,
   book: CatalogBook,
   enrich: ((book: LibraryMetadataBook) => void) | undefined,
 ): void {
   const ask = enrich ?? enrichLibraryBookAfterImport;
   try {
     ask({
-      id: book.id,
+      id: localId,
       title: book.title,
-      // The local row is created with the catalog's namespaced id, so the
-      // source item id is the id itself on this path.
       sourceItemId: book.id,
       isbn13: book.isbn13 ?? null,
     });

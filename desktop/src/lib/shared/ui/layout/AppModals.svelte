@@ -130,7 +130,10 @@
   // sdd/addon-deeplink-v1: single shared registry + deep-link install flow.
   // setInstallDeepLinkHandler routes parsed install URLs from main.ts's
   // handleDeepLinkUrls (cold onOpenUrl + warm single-instance event) here.
-  const installDeepLink = createInstallDeepLink({ registry: getAddonRegistry() });
+  const installDeepLink = createInstallDeepLink({
+    registry: getAddonRegistry(),
+    transport: defaultAddonTransport(),
+  });
   setInstallDeepLinkHandler((url) => void installDeepLink.handleInstallUrl(url));
 
   // task 15: one link installs a whole set. Same registry + transport as the
@@ -220,6 +223,7 @@
 
 <!-- sdd/addon-deeplink-v1: confirm-install flow (cold + warm deep link). -->
 <AddonInstallConfirmDialog
+  t={appState.t}
   open={installDeepLink.dialogOpen}
   manifest={installDeepLink.manifest}
   busy={installDeepLink.state === 'installing'}
@@ -235,6 +239,7 @@
 
 <!-- task 15: confirm-install flow for a whole collection link. -->
 <AddonCollectionConfirmDialog
+  t={appState.t}
   open={collectionDeepLink.dialogOpen}
   entries={collectionDeepLink.entries}
   skipped={collectionDeepLink.skipped}

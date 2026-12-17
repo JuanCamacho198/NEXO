@@ -159,11 +159,16 @@ export interface AddonAccessResolution {
  */
 export type CatalogFeaturedSort = 'POPULAR' | 'NEWEST';
 
+export interface DetailRequestOptions {
+  /** Speculative read (card hover): its failure must not cool the source down. */
+  background?: boolean;
+}
+
 export interface CatalogProvider {
   /** `page` is 1-based; `page < 1` rejects with INVALID_PAGE before any I/O. */
   search(query: string, page: number): Promise<PagedResult>;
   /** Unknown id rejects with NOT_FOUND. */
-  getDetails(id: string): Promise<CatalogBook>;
+  getDetails(id: string, opts?: DetailRequestOptions): Promise<CatalogBook>;
   /**
    * Pure function (no I/O): pick a download URL from a Gutendex `formats` map.
    * Throws UNAVAILABLE_DOWNLOAD when no usable URL exists.

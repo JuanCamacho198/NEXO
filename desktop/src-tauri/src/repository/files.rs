@@ -1,6 +1,6 @@
 use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
-use crate::filename::{canonical_extension, canonical_stem};
+use crate::filename::{book_path_segment, canonical_extension, canonical_stem};
 use crate::models::BookFormat;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
@@ -67,6 +67,7 @@ pub fn update_book_progress(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn save_book_file(
     repo: &LibraryRepository,
     app: &tauri::AppHandle,
@@ -75,6 +76,8 @@ pub fn save_book_file(
     title: Option<&str>,
     author: Option<&str>,
     format: Option<&str>,
+    source_addon_id: Option<&str>,
+    source_item_id: Option<&str>,
 ) -> AppResult<()> {
     let book_id = id.trim();
     if book_id.is_empty() {
@@ -83,7 +86,17 @@ pub fn save_book_file(
 
     let root = app.path().app_data_dir()?;
     let books_dir = crate::layout::resolved_books_dir(&root);
-    save_book_file_under(repo, &books_dir, book_id, data, title, author, format)
+    save_book_file_with_provenance_under(
+        repo,
+        &books_dir,
+        book_id,
+        data,
+        title,
+        author,
+        format,
+        source_addon_id,
+        source_item_id,
+    )
 }
 
 /// File-first, then DB: the destination is written (temp `.part` → rename)
@@ -94,6 +107,7 @@ pub fn save_book_file(
 /// never reused: the retry targets the sanitized destination and repairs the
 /// row's `file_path`. Split out from the app-handle lookup so the ordering is
 /// unit-testable with a temp directory.
+#[cfg(test)]
 fn save_book_file_under(
     repo: &LibraryRepository,
     books_dir: &Path,
@@ -108,9 +122,10 @@ fn save_book_file_under(
     )
 }
 
-/// Same pipeline as [`save_book_file_under`], with optional addon provenance
-/// written in the same transaction as the `books` row. Used by the torrent
-/// import handoff; disk and sync imports keep `None` provenance.
+/// Same pipeline as `save_book_file_under`, with optional addon provenance
+/// written in the same transaction as the `books` row. Used by Discover
+/// downloads and the torrent import handoff; disk and sync imports keep `None`
+/// provenance.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn save_book_file_with_provenance_under(
     repo: &LibraryRepository,
@@ -148,11 +163,15 @@ pub(crate) fn save_book_file_with_provenance_under(
     // The catalog id (`gutendex:2701`) is not a valid Windows path segment:
     // `:` starts an NTFS ADS. Sanitize the stem and keep the persisted `format`
     // untouched for the row below.
-    let stem = canonical_stem(book_id);
     let ext = canonical_extension(Some(fmt));
-    let sanitized = books_dir.join(format!("{stem}.{ext}"));
+    let sanitized = books_dir.join(format!("{}.{ext}", book_path_segment(book_id)));
+    // Rows written before `book_path_segment` store the canonical stem, a valid
+    // path that keeps being used: moving it would look like a repair below.
+    let earlier = books_dir.join(format!("{}.{ext}", canonical_stem(book_id)));
     let destination = match existing_path.as_deref() {
-        Some(path) if Path::new(path) == sanitized.as_path() => PathBuf::from(path),
+        Some(path) if Path::new(path) == sanitized || Path::new(path) == earlier => {
+            PathBuf::from(path)
+        }
         _ => sanitized,
     };
 
@@ -399,7 +418,7 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .expect("row");
-        assert!(file_path.ends_with("gutendex2701.epub"), "{file_path}");
+        assert!(file_path.ends_with("gutendex2701~3aaeca3583b05352.epub"), "{file_path}");
         assert_eq!(sync_status, "synced");
         let written = PathBuf::from(&file_path);
         assert!(written.exists(), "the file must exist at its committed path");
@@ -474,7 +493,7 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .expect("row");
-        assert!(file_path.ends_with("gutendex2701.epub"), "{file_path}");
+        assert!(file_path.ends_with("gutendex2701~3aaeca3583b05352.epub"), "{file_path}");
         assert_eq!(sync_status, "synced");
         assert_eq!(hidden_at, None, "a repaired row must become visible again");
         let written = PathBuf::from(&file_path);
@@ -513,13 +532,13 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("row");
-        assert!(file_path.ends_with("gutendex2701.epub"), "{file_path}");
+        assert!(file_path.ends_with("gutendex2701~3aaeca3583b05352.epub"), "{file_path}");
         let mut entries: Vec<String> = fs::read_dir(&books_dir)
             .expect("books dir")
             .map(|entry| entry.expect("entry").file_name().to_string_lossy().to_string())
             .collect();
         entries.sort();
-        assert_eq!(entries, vec!["gutendex2701.epub".to_string()], "{entries:?}");
+        assert_eq!(entries, vec!["gutendex2701~3aaeca3583b05352.epub".to_string()], "{entries:?}");
     }
 
     /// Regression guard: a healthy row already stores exactly the sanitized

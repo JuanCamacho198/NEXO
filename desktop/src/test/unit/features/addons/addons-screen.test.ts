@@ -286,7 +286,7 @@ describe('addons installed list (presentational)', () => {
     );
     // The inline error is present…
     const alert = container.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain('addons.install.errorInline');
+    expect(alert?.textContent).toContain('addons.install.errorNotAddon');
     // …and the installed list stays mounted and usable.
     expect(container.textContent).toContain('Space Books');
     await user.click(screen.getByRole('switch', { name: 'addons.enabledAria' }));

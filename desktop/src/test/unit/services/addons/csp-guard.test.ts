@@ -18,6 +18,7 @@ import { join } from 'node:path';
  * - `gutendex.com`          `GutendexDataSource` default `fetch`
  * - `openlibrary.org`       `OpenLibraryDataSource` default `fetch`
  * - `covers.openlibrary.org` cover images
+ * - `*.ingest.us.sentry.io` `@sentry/browser` error reports
  *
  * Removed because only Rust calls them, or only an `<a target="_blank">` does:
  * standardebooks.org (Rust `fetchCatalogFeed`), *.archive.org and github.com
@@ -34,6 +35,8 @@ const CSP_CONNECT_SRC = [
   'https://*.supabase.co',
   // supabase-js Realtime channels (device presence, progress/catalog sync).
   'wss://*.supabase.co',
+  // Frontend error reports (`@sentry/browser`).
+  'https://*.ingest.us.sentry.io',
   'https://gutendex.com',
   'https://openlibrary.org',
   'https://covers.openlibrary.org',
