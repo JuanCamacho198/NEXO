@@ -22,6 +22,8 @@ const mockOpenUrl = vi.fn();
 
 let memoryGrant: { refreshToken: string; scope: string; obtainedAt: number } | null = null;
 const mockSaveDriveGrant = vi.fn();
+let grantFileOnDisk = false;
+let liveUser: { id: string; app_metadata: { provider?: string; providers?: string[] } } | null;
 
 const mockSignInWithOAuth = vi.fn();
 const mockExchangeCodeForSession = vi.fn();
@@ -43,7 +45,16 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
   openUrl: (...args: unknown[]) => mockOpenUrl(...args),
 }));
 
+vi.mock('$lib/shared/stores/AuthState.svelte', () => ({
+  authState: {
+    get userId(): string | null {
+      return liveUser?.id ?? null;
+    },
+  },
+}));
+
 vi.mock('$lib/shared/stores/drivePersistence', () => ({
+  hasDriveGrantFile: () => Promise.resolve(grantFileOnDisk),
   loadDriveGrant: () => Promise.resolve(memoryGrant),
   saveDriveGrant: (grant: { refreshToken: string; scope: string; obtainedAt: number }) => {
     memoryGrant = grant;
@@ -61,6 +72,7 @@ vi.mock('$lib/shared/logger/Logger', () => ({
 }));
 
 vi.mock('$lib/services/supabase', () => ({
+  getLiveSession: () => (liveUser ? { user: liveUser } : null),
   getSessionClient: () => ({
     auth: {
       signInWithOAuth: (...args: unknown[]) => mockSignInWithOAuth(...args),
@@ -75,6 +87,7 @@ vi.mock('$lib/services/supabase', () => ({
 
 import {
   beginDriveConnect,
+  isDriveReadyForSync,
   consumeDriveAuthResult,
   disconnectDrive,
   DriveOAuthError,
@@ -156,6 +169,18 @@ beforeEach(() => {
   __resetDriveConnectForTests();
   driveState.resetDriveState();
   memoryGrant = null;
+  grantFileOnDisk = false;
+  liveUser = { id: 'user-1', app_metadata: { provider: 'google', providers: ['google'] } };
+  const stored = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    get length() {
+      return stored.size;
+    },
+    key: (index: number) => [...stored.keys()][index] ?? null,
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key),
+  });
   capturedOnUrlHandler = null;
   mockPluginStart.mockReset().mockResolvedValue(42813);
   mockPluginCancel.mockReset().mockResolvedValue(undefined);
@@ -175,7 +200,6 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ data: { session: supabaseSession() }, error: null });
   stubOAuthEnv();
-  vi.unstubAllGlobals();
 });
 
 afterEach(() => {
@@ -537,5 +561,55 @@ describe('disconnectDrive', () => {
 
     expect(memoryGrant).toBeNull();
     expect(driveState.isAuthorized).toBe(false);
+  });
+});
+
+describe('isDriveReadyForSync', () => {
+  async function loseGrant(): Promise<void> {
+    memoryGrant = { refreshToken: 'revoked', scope: 'drive.file', obtainedAt: 1 };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse({ error: 'DRIVE_GRANT_REVOKED' }, false, 401)),
+    );
+    await getDriveAccessToken().catch(() => undefined);
+  }
+
+  it('is quietly false for an account that never connected Drive', async () => {
+    await expect(isDriveReadyForSync()).resolves.toBe(false);
+    expect(driveState.lastError).toBeNull();
+  });
+
+  it('is true with a stored grant', async () => {
+    memoryGrant = { refreshToken: 'ok', scope: 'drive.file', obtainedAt: 1 };
+    await expect(isDriveReadyForSync()).resolves.toBe(true);
+  });
+
+  it('keeps failing after a revoked grant until the account disconnects Drive', async () => {
+    await loseGrant();
+    driveState.resetDriveState();
+
+    await expect(isDriveReadyForSync()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+    expect(driveState.lastError).toBe('AUTH_REQUIRED');
+
+    await disconnectDrive({ revoke: false });
+    expect(driveState.lastError).toBeNull();
+    await expect(isDriveReadyForSync()).resolves.toBe(false);
+  });
+
+  it('does not blame another account for the lost grant', async () => {
+    await loseGrant();
+    liveUser = { id: 'user-2', app_metadata: { provider: 'google', providers: ['google'] } };
+    await expect(isDriveReadyForSync()).resolves.toBe(false);
+  });
+
+  it('fails when the grant is on disk but cannot be read', async () => {
+    grantFileOnDisk = true;
+    await expect(isDriveReadyForSync()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+  });
+
+  it('does not keep asking an email account, which cannot reconnect', async () => {
+    liveUser = { id: 'user-1', app_metadata: { provider: 'email', providers: ['email'] } };
+    await loseGrant();
+    await expect(isDriveReadyForSync()).resolves.toBe(false);
   });
 });

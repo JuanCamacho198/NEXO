@@ -8,7 +8,7 @@ import logoLockup from '$lib/shared/brand/nexo-logo-horizontal.svg?raw';
  * once, so it carries its own styles and the NEXO lockup inline: the browser
  * tab cannot reach the app's assets.
  */
-export type LoopbackPageKind = 'signedIn' | 'driveConnected';
+export type LoopbackPageKind = 'signedIn' | 'driveConnected' | 'passwordReset';
 
 const COPY: Record<LoopbackPageKind, { title: MessageKey; heading: MessageKey; body: MessageKey }> =
   {
@@ -21,6 +21,11 @@ const COPY: Record<LoopbackPageKind, { title: MessageKey; heading: MessageKey; b
       title: 'oauthPage.drive.title',
       heading: 'oauthPage.drive.heading',
       body: 'oauthPage.drive.body',
+    },
+    passwordReset: {
+      title: 'oauthPage.reset.title',
+      heading: 'oauthPage.reset.heading',
+      body: 'oauthPage.reset.body',
     },
   };
 

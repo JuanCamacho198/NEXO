@@ -27,8 +27,8 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
   }),
 }));
 
-function mountTitlebar(): void {
-  render(CustomTitlebar, {});
+function mountTitlebar(props: { floating?: boolean; overArtwork?: boolean } = {}): void {
+  render(CustomTitlebar, { props });
 }
 
 beforeEach(() => {
@@ -89,5 +89,38 @@ describe('CustomTitlebar — window frame semantics', () => {
       expect(region.getAttribute('aria-hidden')).toBe('true');
       expect(region.getAttribute('role')).toBe('presentation');
     }
+  });
+});
+
+describe('CustomTitlebar — branding', () => {
+  it('shows the app icon next to a plain NEXO on the in-flow bar', async () => {
+    mountTitlebar();
+
+    const bar = await screen.findByRole('banner');
+    const icon = bar.querySelector('img');
+    expect(icon?.getAttribute('src')).toBe('./nexo-mark.svg');
+    expect(icon?.getAttribute('alt')).toBe('');
+    const name = screen.getByText('NEXO', { exact: true });
+    expect(name.className).not.toContain('tracking-[0.2em]');
+    expect(name.className).not.toContain('brand');
+  });
+
+  it('leaves the branding to the sidebar on the floating shell', async () => {
+    mountTitlebar({ floating: true });
+
+    const bar = await screen.findByRole('banner');
+    expect(bar.querySelector('img')).toBeNull();
+    expect(bar.textContent).not.toContain('NEXO');
+  });
+
+  it('lies over the welcome artwork with its own light colours and the same controls', async () => {
+    mountTitlebar({ overArtwork: true });
+
+    const bar = await screen.findByRole('banner');
+    expect(bar.className).toContain('fixed');
+    expect(bar.className).toContain('[--color-primary:#0d1d3b]');
+    expect(bar.querySelector('img')).not.toBeNull();
+    expect(bar.querySelectorAll('[data-tauri-drag-region]')).toHaveLength(1);
+    expect(screen.getAllByRole('button')).toHaveLength(3);
   });
 });

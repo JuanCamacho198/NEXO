@@ -1,16 +1,20 @@
 <script lang="ts">
-  import { authState, setLocalUser } from '$lib/shared/stores/AuthState.svelte';
-  import { savePersistedAuth } from '$lib/shared/stores/authPersistence';
-  import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
-  import { GoogleLoginButton } from '$lib/features/library';
+  import './welcome.css';
+  import { onDestroy, tick } from 'svelte';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { fly } from 'svelte/transition';
+  import ArrowLeft from 'lucide-svelte/icons/arrow-left';
   import type { MessageKey } from '$lib/shared/i18n';
-  import { Button } from '$lib/shared/ui';
-  import BookOpen from 'lucide-svelte/icons/book-open';
-  import Cloud from 'lucide-svelte/icons/cloud';
-  import Hand from 'lucide-svelte/icons/hand';
-  import Highlighter from 'lucide-svelte/icons/highlighter';
+  import { abandonPasswordReset } from '$lib/shared/services/EmailAuthService';
+  import { authState, setLocalUser } from '$lib/shared/stores/AuthState.svelte';
+  import { savePersistedAuth, type LocalUserProfile } from '$lib/shared/stores/authPersistence';
+  import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
+  import { passwordRecovery } from '$lib/shared/stores/PasswordRecoveryState.svelte';
+  import EmailAuthPanel, { type EmailView } from './components/EmailAuthPanel.svelte';
   import LocalUserForm from './components/LocalUserForm.svelte';
-  import type { LocalUserProfile } from '$lib/shared/stores/authPersistence';
+  import WelcomeArtwork from './components/WelcomeArtwork.svelte';
+  import WelcomeMain from './components/WelcomeMain.svelte';
+  import WelcomePitch from './components/WelcomePitch.svelte';
 
   type Props = {
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -18,42 +22,68 @@
 
   let { t }: Props = $props();
 
-  // Three promises, one per reason to open the app. Sync is the one a sign-in
-  // buys, so it closes the list; stats are found once inside.
-  const features = [
-    { icon: BookOpen, label: 'welcome.feature1Label', description: 'welcome.feature1Description' },
-    {
-      icon: Highlighter,
-      label: 'welcome.feature2Label',
-      description: 'welcome.feature2Description',
-    },
-    { icon: Cloud, label: 'welcome.feature4Label', description: 'welcome.feature4Description' },
-  ] as const;
+  type View = 'main' | 'local' | EmailView;
 
-  let showLocalForm = $state(false);
-  let localFormError = $state<string | null>(null);
-  let isCreatingLocal = $state(false);
-
-  const DEV_NAME = 'Dev';
-  const DEV_EMAIL = 'dev@local';
+  const DEV_PROFILE = { name: 'Dev', email: 'dev@local' };
 
   /**
    * Dev escape hatch: in `import.meta.env.DEV`, the "Continuar en local"
-   * button immediately seeds a mock local user and routes home. The
-   * inline form is skipped — keeps dev iteration fast.
+   * action immediately seeds a mock local user and routes home. The
+   * form is skipped — keeps dev iteration fast.
    */
   const isDev = import.meta.env.DEV;
 
-  async function handleLocalDev(): Promise<void> {
+  let root: HTMLDivElement | undefined = $state();
+  let card: HTMLDivElement | undefined = $state();
+  let viewHeight = $state(0);
+  let chosen = $state<View>('main');
+  let email = $state('');
+  let busy = $state(false);
+  let isCreatingLocal = $state(false);
+  let localFormError = $state<string | null>(null);
+
+  // The reset link lands outside this screen, so once it does it decides.
+  const view = $derived<View>(
+    passwordRecovery.stage === 'choosePassword'
+      ? 'newPassword'
+      : passwordRecovery.stage === 'linkFailed'
+        ? 'reset'
+        : chosen,
+  );
+
+  function show(next: View): void {
+    if (next !== 'checkEmail') void abandonPasswordReset();
+    localFormError = null;
+    chosen = next;
+  }
+
+  function goBack(): void {
+    if (busy || isCreatingLocal) return;
+    show(view === 'reset' || view === 'checkEmail' || view === 'newPassword' ? 'signIn' : 'main');
+  }
+
+  function handleKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || event.defaultPrevented || view === 'main') return;
+    event.preventDefault();
+    goBack();
+  }
+
+  let shownView: View = 'main';
+  $effect(() => {
+    if (view === shownView) return;
+    shownView = view;
+    void tick().then(() => {
+      const target = card?.querySelector<HTMLElement>('[data-focus-first]') ?? card;
+      target?.focus({ preventScroll: true });
+      if (card) card.scrollTop = 0;
+    });
+  });
+
+  async function enterLocally(name: string, address: string | null): Promise<void> {
     if (isCreatingLocal) return;
     isCreatingLocal = true;
     try {
-      const profile: LocalUserProfile = {
-        name: DEV_NAME,
-        email: DEV_EMAIL,
-        avatarUrl: null,
-        localOnly: true,
-      };
+      const profile: LocalUserProfile = { name, email: address, avatarUrl: null, localOnly: true };
       setLocalUser(profile);
       await savePersistedAuth({ kind: 'local', profile });
       navigationState.navigateToHome();
@@ -62,33 +92,18 @@
     }
   }
 
-  async function handleLocalProdSubmit(name: string, email: string | null): Promise<void> {
-    if (isCreatingLocal) return;
-    const trimmedName = name.trim();
-    if (trimmedName.length === 0) {
+  function handleLocal(): void {
+    if (isDev) void enterLocally(DEV_PROFILE.name, DEV_PROFILE.email);
+    else show('local');
+  }
+
+  function handleLocalSubmit(name: string, address: string | null): void {
+    const trimmed = name.trim();
+    if (!trimmed) {
       localFormError = t('welcome.localNameRequired');
       return;
     }
-
-    isCreatingLocal = true;
-    try {
-      const profile: LocalUserProfile = {
-        name: trimmedName,
-        email: email?.trim() ? email.trim() : null,
-        avatarUrl: null,
-        localOnly: true,
-      };
-      setLocalUser(profile);
-      await savePersistedAuth({ kind: 'local', profile });
-      navigationState.navigateToHome();
-    } finally {
-      isCreatingLocal = false;
-    }
-  }
-
-  function toggleLocalForm(): void {
-    showLocalForm = !showLocalForm;
-    localFormError = null;
+    void enterLocally(trimmed, address);
   }
 
   // ─── Supabase auth → navigate home ───
@@ -101,133 +116,79 @@
       navigationState.navigateToHome();
     }
   });
+
+  // A link nobody is waiting for must not turn a local profile into an account.
+  onDestroy(() => {
+    if (passwordRecovery.stage === 'waiting') void abandonPasswordReset();
+  });
 </script>
 
-<!-- NEXO ember: the navy ground with the brand's warm light rising from the
-  card's side, the same atmosphere as the browser page shown after sign-in. -->
-<div
-  class="flex h-full w-full flex-col overflow-hidden text-(--color-primary)"
-  style="background:
-    radial-gradient(52rem 34rem at 88% 12%, rgba(247, 120, 26, 0.16), transparent 62%),
-    radial-gradient(40rem 30rem at 0% 100%, rgba(255, 166, 32, 0.06), transparent 60%),
-    linear-gradient(180deg, #0a1322 0%, #0d1828 100%)"
->
+<svelte:window onkeydown={handleKeydown} />
+
+<div bind:this={root} class="welcome relative flex h-full w-full overflow-hidden">
+  <WelcomeArtwork host={root} />
   <main
-    class="flex-1 min-h-0 flex flex-col lg:flex-row lg:items-center lg:justify-center gap-10 lg:gap-20 px-5 sm:px-8 lg:px-12 py-6 overflow-hidden"
+    id="main-content"
+    tabindex="-1"
+    class="welcome-shell relative mx-auto grid min-h-0 flex-1 items-center overflow-x-hidden overflow-y-auto pt-11 pb-5 outline-none max-[899px]:content-center min-[900px]:grid-rows-[minmax(0,1fr)] min-[900px]:overflow-hidden"
   >
-    <!-- Left: the brand and what NEXO does, in three lines. -->
-    <section
-      class="flex w-full lg:flex-1 lg:max-w-xl min-w-0 flex-col gap-4 my-auto"
-      aria-labelledby="welcome-headline"
-    >
-      <img src="./nexo-horizontal-dark.svg" alt="NEXO" class="h-12 w-auto mr-auto ml-0" />
-      <p
-        class="m-0 mt-2 text-xs font-semibold uppercase tracking-[0.14em] text-(--color-brand-text)"
-      >
-        {t('welcome.eyebrow')}
-      </p>
-      <h1
-        id="welcome-headline"
-        class="m-0 text-4xl sm:text-5xl font-extrabold leading-[1.08] tracking-[-0.03em] whitespace-pre-line"
-      >
-        {t('welcome.headline')}
-      </h1>
-      <p class="m-0 max-w-lg text-base text-(--color-text-muted) leading-relaxed">
-        {t('welcome.subtitle')}
-      </p>
+    <WelcomePitch {t} />
 
-      <ul id="features" class="m-0 mt-4 p-0 list-none flex flex-col gap-4">
-        {#each features as feature (feature.label)}
-          {@const FeatureIcon = feature.icon}
-          <li class="flex items-center gap-4 min-w-0">
-            <span
-              class="flex size-11 shrink-0 items-center justify-center rounded-full bg-(--color-brand-soft) text-(--color-brand-text)"
-              aria-hidden="true"
-            >
-              <FeatureIcon size={20} strokeWidth={1.8} />
-            </span>
-            <div class="min-w-0">
-              <p class="m-0 text-base font-semibold">{t(feature.label)}</p>
-              <p class="mt-0.5 mb-0 text-sm text-(--color-text-muted) leading-snug">
-                {t(feature.description)}
-              </p>
-            </div>
-          </li>
-        {/each}
-      </ul>
-    </section>
-
-    <!-- Right: the sign-in card. The height chain is unchanged: section
-         max-h-full → card max-h-full overflow-y-auto, so the card becomes the
-         sole scroll container on short windows. -->
+    <!-- The height chain is unchanged: section max-h-full → card max-h-full
+         overflow-y-auto, so the card becomes the sole scroll container on short
+         windows. -->
     <section
-      class="relative flex flex-col min-w-0 min-h-0 max-h-full items-center justify-center w-full max-w-md my-auto mx-auto lg:mx-0"
+      class="relative flex max-h-full min-h-0 min-w-0 flex-col"
       aria-label={t('welcome.signInAria')}
     >
       <div
+        bind:this={card}
         data-testid="welcome-login-card"
-        class="relative z-10 w-full max-h-full overflow-y-auto rounded-(--radius-xl) border border-(--color-edge) bg-(--color-home-card)/80 p-6 lg:p-8 shadow-[0_30px_60px_-30px_rgba(0,0,0,0.7)] backdrop-blur-xl"
+        data-welcome-solid
+        tabindex="-1"
+        class="welcome-card relative max-h-full w-full overflow-y-auto outline-none"
       >
-        <h2
-          class="m-0 mb-1.5 flex items-center justify-center gap-2 text-2xl font-bold tracking-tight"
-        >
-          <span>{t('welcome.cardTitle')}</span>
-          <Hand size={20} strokeWidth={1.8} class="shrink-0 -rotate-6 text-(--color-brand-text)" />
-        </h2>
-        <p class="m-0 mb-7 text-center text-sm text-(--color-text-muted)">
-          {t('welcome.cardSubtitle')}
-        </p>
-
-        <GoogleLoginButton {t} />
-
-        <div class="my-5 flex items-center gap-3" aria-hidden="true">
-          <div class="h-px flex-1 bg-(--color-edge)"></div>
-          <span class="text-xs uppercase tracking-wider text-(--color-text-muted)">
-            {t('welcome.divider')}
-          </span>
-          <div class="h-px flex-1 bg-(--color-edge)"></div>
+        <div class="welcome-card-body" style:height={viewHeight ? `${viewHeight}px` : undefined}>
+          {#key view}
+            <div
+              bind:offsetHeight={viewHeight}
+              class="welcome-view flex flex-col"
+              in:fly={{ y: 10, duration: prefersReducedMotion.current ? 0 : 240 }}
+            >
+              {#if view !== 'main'}
+                <button
+                  type="button"
+                  class="welcome-back welcome-quiet flex cursor-pointer items-center justify-center"
+                  aria-label={t('welcome.back')}
+                  title={t('welcome.back')}
+                  disabled={busy || isCreatingLocal}
+                  onclick={goBack}
+                >
+                  <ArrowLeft class="size-5" strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              {/if}
+              {#if view === 'main'}
+                <WelcomeMain
+                  {t}
+                  {isDev}
+                  {isCreatingLocal}
+                  onEmail={() => show('signIn')}
+                  onRegister={() => show('register')}
+                  onLocal={handleLocal}
+                />
+              {:else if view === 'local'}
+                <LocalUserForm
+                  {t}
+                  error={localFormError}
+                  isSubmitting={isCreatingLocal}
+                  onSubmit={handleLocalSubmit}
+                />
+              {:else}
+                <EmailAuthPanel {t} {view} bind:email bind:busy onView={show} />
+              {/if}
+            </div>
+          {/key}
         </div>
-
-        {#if isDev}
-          <div class="flex flex-col gap-2">
-            <Button
-              onclick={() => void handleLocalDev()}
-              variant="secondary"
-              fullWidth
-              disabled={isCreatingLocal}
-            >
-              {t('welcome.continueLocal')}
-            </Button>
-            <p class="m-0 text-center text-xs text-(--color-text-muted)">
-              {t('welcome.localHint')}
-            </p>
-            <p class="m-0 text-center text-micro text-(--color-text-muted)/70">
-              {t('welcome.devSkipHint')}
-            </p>
-          </div>
-        {:else if !showLocalForm}
-          <div class="flex flex-col gap-2">
-            <Button
-              onclick={toggleLocalForm}
-              variant="secondary"
-              fullWidth
-              disabled={isCreatingLocal}
-            >
-              {t('welcome.continueLocal')}
-            </Button>
-            <p class="m-0 text-center text-xs text-(--color-text-muted)">
-              {t('welcome.localHint')}
-            </p>
-          </div>
-        {:else}
-          <LocalUserForm
-            {t}
-            error={localFormError}
-            isSubmitting={isCreatingLocal}
-            onCancel={toggleLocalForm}
-            onSubmit={(name, email) => handleLocalProdSubmit(name, email)}
-          />
-        {/if}
       </div>
     </section>
   </main>

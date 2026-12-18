@@ -46,6 +46,16 @@ export {
   signInWithGoogle,
   signOut,
 } from './SupabaseAuthService';
+export {
+  abandonPasswordReset,
+  completePasswordReset,
+  isPasswordValid,
+  requestPasswordReset,
+  signInWithEmail,
+  signUpWithEmail,
+  toEmailAuthError,
+  type EmailAuthErrorCode,
+} from './EmailAuthService';
 export { isAnonymousSession } from './anonymousSession';
 export type { SupabaseSessionData } from '$lib/shared/stores/AuthState.svelte';
 export {

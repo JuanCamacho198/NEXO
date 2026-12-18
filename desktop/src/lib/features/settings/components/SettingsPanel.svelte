@@ -20,6 +20,7 @@
   import { settingsState } from '$lib/shared/stores/SettingsDomainState.svelte';
   import { driveState } from '$lib/shared/stores/driveState.svelte';
   import { beginDriveConnect } from '$lib/shared/services/DriveConnectService';
+  import { canConnectDrive } from '$lib/shared/services/driveAccount';
   import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
 
@@ -210,6 +211,7 @@
               dictionaryImportResult={data.dictionaryImportResult}
               dictionaryImportError={data.dictionaryImportError}
               isDriveConnected={driveState.isAuthorized}
+              canConnectDrive={authState.userId !== undefined && canConnectDrive()}
               isConnectingDrive={driveState.isConnecting}
               onConnectDrive={() => void handleConnectDrive()}
               onExportLibrary={() => void data.handleExportLibrary(books)}

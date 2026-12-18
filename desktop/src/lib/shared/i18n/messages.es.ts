@@ -404,6 +404,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.sync.drive.title': 'Google Drive',
   'settings.sync.drive.description':
     'Conecta Google Drive para tener una copia de seguridad en la nube y descargar en otros dispositivos. El inicio de sesión es independiente: desconectar Drive nunca cierra tu sesión.',
+  'settings.sync.drive.googleOnly':
+    'Tu progreso, resaltados y colecciones se sincronizan con tu cuenta. Para copiar los archivos de tus libros entre dispositivos hace falta Google Drive, y solo puedes conectarlo si inicias sesión con Google.',
   'settings.sync.drive.connected': 'Conectado',
   'settings.sync.drive.notConnected': 'No conectado',
   'settings.sync.drive.connect': 'Conectar Drive',
@@ -411,6 +413,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.sync.drive.connecting': 'Conectando...',
   'settings.sync.drive.offline':
     'Sin conexion. Reconectate para vincular Drive e intentalo de nuevo.',
+  'settings.sync.drive.lost': 'Se perdió la conexión con Google Drive.',
   'settings.sync.drive.connectFailed': 'No se pudo conectar Drive',
   'settings.sync.drive.disconnected': 'Drive desconectado',
 
@@ -1549,6 +1552,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.data.coldImport': 'Importar desde Drive',
   'settings.data.importing': 'Importando…',
   'settings.data.driveNotConnected': 'Google Drive no está conectado',
+  'settings.data.driveGoogleOnly':
+    'Esta copia usa Google Drive, que solo puedes conectar si inicias sesión con Google.',
   'settings.data.connectDrive': 'Conectar Drive',
 
   // Settings Data Tab — diccionario. Separado a propósito del respaldo frío de
@@ -1645,7 +1650,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'welcome.eyebrow': 'Sistema de lectura enfocado',
   'welcome.headline': 'Tu biblioteca.\nTu conocimiento.',
   'welcome.subtitle':
-    'Organiza tus libros, sigue tu lectura, resalta ideas y descubre tu progreso — todo en un solo lugar tranquilo.',
+    'Organiza tus libros, sigue tu lectura, resalta ideas y descubre tu progreso — todo en un solo lugar.',
   'welcome.cardTitle': '¡Bienvenido a Nexo!',
   'welcome.cardSubtitle': 'Inicia sesión para continuar con tu lectura.',
   'welcome.divider': 'o',
@@ -1674,15 +1679,10 @@ export const messagesEs: Record<MessageKey, string> = {
   'welcome.nav.features': 'Funciones',
   'welcome.nav.trust': 'Por qué Nexo',
   'welcome.feature1Label': 'Lee sin distracciones',
-  'welcome.feature1Description':
-    'Un lector limpio y personalizable para que te concentres en lo que importa.',
   'welcome.feature2Label': 'Resalta y toma notas',
-  'welcome.feature2Description':
-    'Guarda tus ideas importantes y encuéntralas cuando las necesites.',
   'welcome.feature3Label': 'Estadísticas que inspiran',
   'welcome.feature3Description': 'Conoce tus hábitos de lectura y sigue mejorando cada día.',
-  'welcome.feature4Label': 'Todo sincronizado',
-  'welcome.feature4Description': 'Tu biblioteca, siempre contigo, en cualquier dispositivo.',
+  'welcome.feature4Label': 'Progreso y notas sincronizados',
   'welcome.footer.item1': 'Seguro y privado',
   'welcome.footer.item2': 'Sincroniza tu progreso',
   'welcome.footer.item3': 'Tú tienes el control',
@@ -1692,6 +1692,66 @@ export const messagesEs: Record<MessageKey, string> = {
   'welcome.brandDesktop': 'Desktop',
   'welcome.signInAria': 'Iniciar sesión',
   'welcome.cardCreateAccount': '¿No tienes cuenta? Crear cuenta',
+  'welcome.continueEmail': 'Continuar con correo',
+  'welcome.noAccount': '¿No tienes una cuenta?',
+  'welcome.register': 'Regístrate',
+  'welcome.haveAccount': '¿Ya tienes una cuenta?',
+  'welcome.signInLink': 'Inicia sesión',
+  'welcome.legalPrefix': 'Al continuar, aceptas los',
+  'welcome.legalTerms': 'Términos de uso',
+  'welcome.legalJoin': 'y la',
+  'welcome.legalPrivacy': 'Política de privacidad',
+  'welcome.legalTermsUrl': 'https://trynexo.app/terminos',
+  'welcome.legalPrivacyUrl': 'https://trynexo.app/privacidad',
+  'welcome.back': 'Volver',
+  'welcome.localTitle': 'Continuar en local',
+  'welcome.email.address': 'Correo electrónico',
+  'welcome.email.password': 'Contraseña',
+  'welcome.email.newPassword': 'Contraseña nueva',
+  'welcome.email.name': 'Nombre completo',
+  'welcome.email.passwordHint': 'Mínimo 8 caracteres, con letras y números.',
+  'welcome.email.showPassword': 'Mostrar contraseña',
+  'welcome.email.hidePassword': 'Ocultar contraseña',
+  'welcome.email.signInTitle': 'Inicia sesión',
+  'welcome.email.signInSubtitle': 'Escribe tu correo y tu contraseña.',
+  'welcome.email.signInAction': 'Iniciar sesión',
+  'welcome.email.forgot': '¿Olvidaste tu contraseña?',
+  'welcome.email.registerTitle': 'Crea tu cuenta',
+  'welcome.email.registerSubtitle': 'Guarda tu progreso y tus notas en tu cuenta.',
+  'welcome.email.registerBooksNote':
+    'Para llevar también tus libros a otros dispositivos, entra con Google y conecta Drive.',
+  'welcome.email.registerAction': 'Crear cuenta',
+  'welcome.email.resetTitle': 'Restablecer contraseña',
+  'welcome.email.resetSubtitle': 'Escribe tu correo y te enviaremos un enlace para cambiarla.',
+  'welcome.email.resetAction': 'Enviar enlace',
+  'welcome.email.checkTitle': 'Revisa tu correo',
+  'welcome.email.checkConfirm':
+    'Enviamos un enlace a {{email}}. Ábrelo para activar tu cuenta y luego vuelve aquí para iniciar sesión.',
+  'welcome.email.checkReset':
+    'Si {{email}} tiene una cuenta, recibirás un enlace. Ábrelo en este equipo y deja NEXO abierto: aquí mismo elegirás la contraseña nueva.',
+  'welcome.email.backToSignIn': 'Ir a iniciar sesión',
+  'welcome.email.newPasswordTitle': 'Elige una contraseña nueva',
+  'welcome.email.newPasswordSubtitle': 'Para la cuenta {{email}}.',
+  'welcome.email.newPasswordAction': 'Guardar y entrar',
+  'welcome.email.working': 'Un momento...',
+  'welcome.email.error.nameRequired': 'Escribe tu nombre.',
+  'welcome.email.error.invalidEmail': 'Escribe un correo válido, como ana@correo.com.',
+  'welcome.email.error.passwordRequired': 'Escribe tu contraseña.',
+  'welcome.email.error.passwordRule': 'Usa al menos 8 caracteres, con letras y números.',
+  'welcome.email.error.weakPassword':
+    'Esa contraseña es demasiado débil. Prueba una más larga, con mayúsculas y símbolos.',
+  'welcome.email.error.samePassword': 'Elige una contraseña distinta de la anterior.',
+  'welcome.email.error.invalidCredentials': 'Correo o contraseña incorrectos.',
+  'welcome.email.error.emailNotConfirmed':
+    'Falta confirmar tu correo. Abre el enlace que te enviamos y vuelve a intentarlo.',
+  'welcome.email.error.alreadyRegistered': 'Este correo ya está registrado. Inicia sesión.',
+  'welcome.email.error.alreadyRegisteredOrPending':
+    'Este correo ya está registrado o tiene una confirmación pendiente. Revisa tu bandeja o inicia sesión.',
+  'welcome.email.error.rateLimit': 'Demasiados intentos. Espera un momento e inténtalo de nuevo.',
+  'welcome.email.error.network':
+    'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.',
+  'welcome.email.error.failed': 'Algo salió mal. Inténtalo de nuevo.',
+  'welcome.email.error.linkFailed': 'Ese enlace caducó o ya se usó. Pide uno nuevo.',
 
   // Reader - Nueva rediseño
   'reader.copiar': 'Copiar',
@@ -2021,6 +2081,9 @@ export const messagesEs: Record<MessageKey, string> = {
   'oauthPage.drive.heading': 'Google Drive conectado',
   'oauthPage.drive.body':
     'NEXO ya puede respaldar tu biblioteca en Drive. La app continúa donde lo dejaste.',
+  'oauthPage.reset.title': 'Vuelve a NEXO',
+  'oauthPage.reset.heading': 'Vuelve a NEXO',
+  'oauthPage.reset.body': 'Termina de cambiar tu contraseña en la app.',
   'oauthPage.closeHint': 'Si NEXO no se abre, vuelve a la app; ya puedes cerrar esta pestaña.',
   'oauthPage.openApp': 'Abrir NEXO',
   tour_next: 'Siguiente',

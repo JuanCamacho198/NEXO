@@ -64,12 +64,19 @@ const capturedOutboxHandler = vi.hoisted(() => ({
 // WU2 gate controls (desktop-session-persistence): live-session gate + alert store.
 let mockHasLiveSession = vi.fn<() => boolean>();
 let mockReportAuthError = vi.fn<(error: unknown) => boolean>();
+let mockDriveAuthorized = vi.fn<() => Promise<boolean>>();
+let mockDriveReadyForSync = vi.fn<() => Promise<boolean>>();
 
 // ---- Mock layers (must be hoisted by vitest) ----
 
 vi.mock('$lib/services/supabase', () => ({
   hasLiveSession: () => mockHasLiveSession(),
   recheckLiveSession: async () => mockHasLiveSession(),
+}));
+
+vi.mock('$lib/shared/services/DriveConnectService', () => ({
+  isDriveAuthorized: () => mockDriveAuthorized(),
+  isDriveReadyForSync: () => mockDriveReadyForSync(),
 }));
 
 vi.mock('$lib/shared/stores/syncAlert.svelte', () => ({
@@ -205,6 +212,8 @@ beforeEach(() => {
   mockIsSignedIn.mockReturnValue(false);
   mockHasLiveSession.mockReturnValue(true);
   mockReportAuthError.mockReturnValue(false);
+  mockDriveAuthorized.mockResolvedValue(true);
+  mockDriveReadyForSync.mockResolvedValue(true);
   mockListBooks.mockResolvedValue([]);
   mockListLibraryBooks.mockResolvedValue([]);
   mockGetProgress.mockResolvedValue(null);
@@ -288,11 +297,8 @@ describe('SyncService — auth gate', () => {
     const first = SyncService.syncMetadata();
     const second = SyncService.syncMetadata();
 
-    // The async live-session gate adds microtask hops before syncBooks reaches
-    // gdrive.list — flush them so the shared in-flight memo is exercised.
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    // The async session and Drive gates run before syncBooks reaches gdrive.list.
+    await vi.waitFor(() => expect(mockGDriveList).toHaveBeenCalled());
 
     expect(mockGDriveList).toHaveBeenCalledTimes(1);
     releaseDriveList();
@@ -413,6 +419,71 @@ describe('SyncService — auth gate', () => {
     expect(mockAddonPush).toHaveBeenLastCalledWith(
       expect.objectContaining({ deletedAt: '2026-12-16T11:00:00.000Z' }),
     );
+  });
+});
+
+describe('SyncService — account without Google Drive', () => {
+  const book = makeLocalBook('book-1', 'Email Book', '/tmp/book-1.epub');
+
+  beforeEach(() => {
+    mockIsSignedIn.mockReturnValue(true);
+    mockDriveAuthorized.mockResolvedValue(false);
+    mockDriveReadyForSync.mockResolvedValue(false);
+    mockListBooks.mockResolvedValue([book]);
+    mockListLibraryBooks.mockResolvedValue([{ ...book, coverPath: '/tmp/cover.jpg' }]);
+    clearNotifications();
+    clearCatalogSyncStatus();
+    SyncService.setupOutboxProcessor();
+  });
+
+  it('syncs the catalog, leaves Drive alone and reports no failure', async () => {
+    await SyncService.syncMetadata();
+
+    expect(mockCatalogUpsertBook).toHaveBeenCalledWith(expect.objectContaining({ id: 'book-1' }));
+    expect(mockGDriveList).not.toHaveBeenCalled();
+    expect(mockGDriveUpload).not.toHaveBeenCalled();
+    const keys = notificationCenter.items.map((n) => n.i18nKey);
+    expect(keys).not.toContain('notifications.kind.syncFailure');
+    expect(mockReportAuthError).not.toHaveBeenCalled();
+  });
+
+  it('does not push a catalogued book again just because it has no file in Drive', async () => {
+    mockCatalogFetchCatalog.mockResolvedValue([{ id: 'book-1', remoteProvider: null }]);
+
+    await SyncService.syncMetadata();
+
+    expect(mockCatalogUploadCover).not.toHaveBeenCalled();
+    expect(mockCatalogUpsertBook).not.toHaveBeenCalled();
+  });
+
+  it('sends a queued import to the catalog without its file instead of failing it', async () => {
+    mockGDriveUpload.mockRejectedValue(
+      Object.assign(new Error('not connected'), { code: 'DRIVE_NOT_CONNECTED' }),
+    );
+
+    await capturedOutboxHandler.value!(
+      'BOOK',
+      'book-1',
+      'UPSERT',
+      JSON.stringify({ title: 'Email Book', format: 'epub' }),
+    );
+
+    expect(mockGDriveUpload).not.toHaveBeenCalled();
+    const row = mockCatalogUpsertBook.mock.calls[0][0] as Record<string, unknown>;
+    expect(row).toMatchObject({ id: 'book-1', title: 'Email Book' });
+    expect(row).not.toHaveProperty('remoteProvider');
+  });
+
+  it('still reports a lost Drive connection, and the catalog syncs anyway', async () => {
+    const lost = Object.assign(new Error('reconnect Drive'), { code: 'AUTH_REQUIRED' });
+    mockDriveReadyForSync.mockRejectedValue(lost);
+
+    await SyncService.syncMetadata();
+
+    expect(mockReportAuthError).toHaveBeenCalledWith(lost);
+    const keys = notificationCenter.items.map((n) => n.i18nKey);
+    expect(keys).toContain('notifications.kind.syncFailure');
+    expect(mockCatalogUpsertBook).toHaveBeenCalled();
   });
 });
 

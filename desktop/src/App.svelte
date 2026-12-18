@@ -170,6 +170,7 @@
     <CustomTitlebar
       hidden={readerState.isFullscreen}
       floating={appState.isInitialized && routeShowsShell(navigationState.route)}
+      overArtwork={appState.isInitialized && navigationState.route === 'welcome'}
     />
   {/if}
   <main class="flex flex-1 overflow-hidden">

@@ -62,6 +62,11 @@ export async function loadDriveGrant(): Promise<DriveGrant | null> {
   }
 }
 
+/** Whether a grant is stored at all, even one `loadDriveGrant` could not read. */
+export async function hasDriveGrantFile(): Promise<boolean> {
+  return exists(DRIVE_FILE, { baseDir: BASE_DIR }).catch(() => false);
+}
+
 /**
  * Persist the Drive grant atomically, DPAPI-sealed (tmp file + rename).
  */

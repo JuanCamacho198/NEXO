@@ -25,6 +25,9 @@ vi.mock('$lib/shared/services/DriveConnectService', () => ({
   isDriveAuthorized: (...args: unknown[]) => mockIsDriveAuthorized(...args),
 }));
 
+const mockGetLiveSession = vi.fn();
+vi.mock('$lib/services/supabase', () => ({ getLiveSession: () => mockGetLiveSession() }));
+
 vi.mock('$lib/shared/stores/ToastQueue.svelte', () => ({
   pushToast: vi.fn(),
 }));
@@ -35,6 +38,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   driveState.resetDriveState();
   mockIsDriveAuthorized.mockResolvedValue(false);
+  mockGetLiveSession.mockReturnValue(null);
   mockBeginDriveConnect.mockResolvedValue({ kind: 'canceled' });
   mockDisconnectDrive.mockImplementation(() => {
     driveState.setDriveAuthorized(false);
@@ -48,6 +52,31 @@ describe('DriveSection three states (FR-DD1)', () => {
     expect(await screen.findByText('settings.sync.drive.notConnected')).toBeInTheDocument();
     expect(await screen.findByText('settings.sync.drive.connect')).toBeInTheDocument();
     expect(screen.queryByText('settings.sync.drive.disconnect')).toBeNull();
+  });
+
+  it('tells an email account that book files need Google, and offers no Connect', async () => {
+    mockGetLiveSession.mockReturnValue({ user: { app_metadata: { providers: ['email'] } } });
+    render(DriveSection, { props: { t } });
+    expect(await screen.findByText('settings.sync.drive.googleOnly')).toBeInTheDocument();
+    expect(screen.queryByText('settings.sync.drive.connect')).toBeNull();
+    expect(screen.queryByText('settings.sync.drive.description')).toBeNull();
+  });
+
+  it('still offers Connect to an email account that also signs in with Google', async () => {
+    mockGetLiveSession.mockReturnValue({
+      user: { app_metadata: { provider: 'email', providers: ['email', 'google'] } },
+    });
+    render(DriveSection, { props: { t } });
+    expect(await screen.findByText('settings.sync.drive.connect')).toBeInTheDocument();
+  });
+
+  it('a lost connection says so and can be reconnected or dropped', async () => {
+    driveState.setDriveError('AUTH_REQUIRED');
+    render(DriveSection, { props: { t } });
+    expect(await screen.findByText('settings.sync.drive.lost')).toBeInTheDocument();
+    expect(screen.getByText('settings.sync.drive.connect')).toBeInTheDocument();
+    await fireEvent.click(screen.getByText('settings.sync.drive.disconnect'));
+    expect(mockDisconnectDrive).toHaveBeenCalledTimes(1);
   });
 
   it('connecting shows a spinner state with no action', async () => {

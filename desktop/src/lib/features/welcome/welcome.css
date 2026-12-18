@@ -1,0 +1,410 @@
+/*
+ * Welcome screen only. Everything hangs from `.welcome`, which stays light
+ * whatever the app theme: it redefines the few shared tokens its children read.
+ * Pill, field and glow values come from Android's auth screens.
+ */
+@font-face {
+  font-family: 'Google Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/google-sans-latin-wght-normal.woff2') format('woff2');
+}
+
+.welcome {
+  /* 1u = 1% of a 16:9 window, so the layout keeps its proportions as it scales. */
+  --u: clamp(9px, min(1vw, 1.7778vh), 20px);
+  --welcome-ink: #0d1d3b;
+  --welcome-ink-soft: #4a5b7a;
+  --welcome-link: #bd4a06;
+  --welcome-orange: #f26400;
+  --welcome-hairline: #e8ded6;
+  --welcome-error: #b3261e;
+  --color-primary: var(--welcome-ink);
+  --color-secondary: var(--welcome-ink-soft);
+  --color-error: var(--welcome-error);
+
+  color: var(--welcome-ink);
+  background: #fff3eb;
+  font-family: 'Google Sans', 'Manrope', system-ui, sans-serif;
+  color-scheme: light;
+}
+
+.welcome :focus-visible {
+  outline: 2px solid var(--welcome-link);
+  outline-offset: 3px;
+}
+
+/* Only code moves the focus to these containers, for screen readers. */
+.welcome [tabindex='-1']:focus-visible {
+  outline: none;
+}
+
+.welcome-shell {
+  width: min(100%, calc(var(--u) * 100));
+  padding-inline: calc(var(--u) * 10.5) calc(var(--u) * 7);
+  column-gap: calc(var(--u) * 4);
+  grid-template-columns: minmax(0, 1fr) max(350px, calc(var(--u) * 36.6));
+}
+
+.welcome-lockup {
+  height: calc(var(--u) * 7);
+  margin-left: calc(var(--u) * -0.65);
+}
+
+.welcome-eyebrow {
+  margin-top: calc(var(--u) * 1.5);
+  font-size: max(12px, calc(var(--u) * 1.3));
+  letter-spacing: 0.03em;
+  color: var(--welcome-link);
+}
+
+.welcome-eyebrow::after {
+  content: '';
+  display: block;
+  width: calc(var(--u) * 5.6);
+  height: max(2px, calc(var(--u) * 0.2));
+  margin-top: calc(var(--u) * 0.75);
+  border-radius: 999px;
+  background: var(--welcome-orange);
+}
+
+.welcome-headline {
+  margin-top: calc(var(--u) * 1.3);
+  font-size: calc(var(--u) * 4.15);
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+}
+
+.welcome-subtitle {
+  margin-top: calc(var(--u) * 1.3);
+  max-width: calc(var(--u) * 35);
+  font-size: max(15px, calc(var(--u) * 1.42));
+  line-height: 1.35;
+  color: var(--welcome-ink-soft);
+}
+
+.welcome-features {
+  margin-top: calc(var(--u) * 1.9);
+  row-gap: calc(var(--u) * 1);
+}
+
+.welcome-feature {
+  column-gap: calc(var(--u) * 1.4);
+}
+
+.welcome-feature-icon {
+  width: max(36px, calc(var(--u) * 3.9));
+  height: max(36px, calc(var(--u) * 3.9));
+  border-radius: calc(var(--u) * 1.15);
+  color: #d95400;
+  background: linear-gradient(180deg, #ffe4d3, #ffd8c0);
+  box-shadow: 0 4px 12px -6px rgb(201 138 94 / 0.5);
+}
+
+.welcome-feature-icon svg {
+  width: 52%;
+  height: 52%;
+}
+
+.welcome-feature-label {
+  font-size: max(15px, calc(var(--u) * 1.35));
+  line-height: 1.3;
+}
+
+.welcome-card {
+  border: 1px solid rgb(255 255 255 / 0.9);
+  border-radius: calc(var(--u) * 2.4);
+  background: linear-gradient(180deg, #ffffff, #fffcfa);
+  box-shadow:
+    0 2px 6px rgb(201 138 94 / 0.1),
+    0 24px 60px -18px rgb(201 110 50 / 0.32);
+}
+
+/* Follows the height of the open view, so the card grows and shrinks instead of jumping. */
+.welcome-card-body {
+  overflow: clip;
+  transition: height 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.welcome-view {
+  position: relative;
+  padding: calc(var(--u) * 2.3) max(20px, calc(var(--u) * 2));
+}
+
+/* Shares the title's line, so a form does not spend a whole row on it. */
+.welcome-back {
+  position: absolute;
+  top: calc(var(--u) * 2.3 + max(22px, var(--u) * 2.35) * 0.575 - 18px);
+  left: max(10px, calc(var(--u) * 1.4));
+  width: 36px;
+  height: 36px;
+}
+
+/* Both sides, so the title stays centred; a long one wraps instead of touching the arrow. */
+.welcome-back ~ .welcome-title {
+  padding-inline: calc(max(10px, var(--u) * 1.4) + 46px - max(20px, var(--u) * 2));
+}
+
+.welcome-title {
+  font-size: max(22px, calc(var(--u) * 2.35));
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+
+.welcome-stroke {
+  width: calc(var(--u) * 7.8);
+  color: var(--welcome-orange);
+}
+
+.welcome-text {
+  font-size: max(14.5px, calc(var(--u) * 1.3));
+  line-height: 1.4;
+  color: var(--welcome-ink-soft);
+}
+
+.welcome-small {
+  font-size: max(13px, calc(var(--u) * 1.05));
+  line-height: 1.45;
+  color: var(--welcome-ink-soft);
+}
+
+.welcome-link {
+  border-radius: 6px;
+  font-weight: 500;
+  color: var(--welcome-link);
+  text-underline-offset: 3px;
+}
+
+.welcome-link:hover {
+  text-decoration: underline;
+}
+
+.welcome-quiet {
+  border-radius: 999px;
+  color: var(--welcome-ink-soft);
+  transition:
+    background-color 150ms,
+    color 150ms;
+}
+
+.welcome-quiet:hover {
+  color: var(--welcome-ink);
+  background: rgb(13 29 59 / 0.06);
+}
+
+.welcome-pill {
+  --glow: rgb(255 154 69 / 0.5);
+  --glow-size: 0 9px 18px -2px;
+  position: relative;
+  isolation: isolate;
+  min-height: max(48px, calc(var(--u) * 4.5));
+  border-radius: 999px;
+  font-size: max(15px, calc(var(--u) * 1.22));
+  font-weight: 500;
+  box-shadow: var(--glow-size) var(--glow);
+  transition:
+    transform 110ms ease-out,
+    box-shadow 160ms ease-out,
+    filter 160ms ease-out;
+}
+
+.welcome-pill::before {
+  content: '';
+  position: absolute;
+  inset: 4px 5px;
+  z-index: -1;
+  border-radius: inherit;
+}
+
+.welcome-pill[data-tone='orange'] {
+  color: #ffffff;
+  background:
+    linear-gradient(
+      90deg,
+      rgb(255 197 110 / 0.4),
+      rgb(255 197 110 / 0.1) 45%,
+      transparent 90%,
+      rgb(255 179 90 / 0.3)
+    ),
+    linear-gradient(180deg, #ffa23e, #fe952d 12%, #f97516 55%, #e65301 92%, #e85401);
+}
+
+.welcome-pill[data-tone='orange']::before {
+  background:
+    linear-gradient(90deg, rgb(224 78 0 / 0.35), transparent 60%),
+    linear-gradient(180deg, #f97200, #f06500 34%, #ed5f00 70%, #e85600);
+}
+
+.welcome-pill[data-tone='white'] {
+  --glow: rgb(214 150 104 / 0.32);
+  color: var(--welcome-ink);
+  background: linear-gradient(180deg, #ffffff, #f8f8fa 50%, #e6e6ec 94%, #eae9f0);
+  outline: 1px solid #eae4e6;
+  outline-offset: -1px;
+}
+
+.welcome-pill[data-tone='white']::before {
+  background: linear-gradient(180deg, #fdfdfd, #f8f8f9);
+}
+
+.welcome-pill[data-tone]:focus-visible {
+  outline: 2px solid var(--welcome-link);
+  outline-offset: 3px;
+}
+
+.welcome-pill:hover:not(:disabled) {
+  --glow-size: 0 12px 24px -2px;
+  transform: translateY(-1px);
+  filter: brightness(1.02);
+}
+
+.welcome-pill:active:not(:disabled) {
+  --glow-size: 0 4px 9px -2px;
+  transform: translateY(1.5px);
+  filter: none;
+}
+
+.welcome-pill:disabled {
+  cursor: default;
+}
+
+.welcome-pill[data-tone='orange']:disabled:not([aria-busy='true']) {
+  color: #8a4513;
+  background: linear-gradient(180deg, #ffe7d3, #f3c9a8);
+  box-shadow: none;
+}
+
+.welcome-pill[data-tone='orange']:disabled:not([aria-busy='true'])::before {
+  background: linear-gradient(180deg, #fcddc5, #f9d2b5);
+}
+
+.welcome-pill[data-tone='white']:disabled:not([aria-busy='true']) {
+  color: #59647c;
+  box-shadow: none;
+}
+
+.welcome-field {
+  min-height: max(48px, calc(var(--u) * 4.1));
+  border: 1px solid var(--welcome-hairline);
+  border-radius: 999px;
+  background: #fffdfb;
+  box-shadow: 0 3px 10px rgb(201 138 94 / 0.16);
+  transition: border-color 150ms;
+}
+
+.welcome-field[data-invalid] {
+  border-color: var(--welcome-error);
+}
+
+.welcome-field:focus-within {
+  border-color: var(--welcome-link);
+  box-shadow:
+    0 0 0 1px var(--welcome-link),
+    0 3px 10px rgb(201 138 94 / 0.16);
+}
+
+/* Outranks the app-wide look of text inputs in styles.css. */
+.welcome .welcome-field input {
+  border: none;
+  background: transparent;
+  font-size: max(15px, calc(var(--u) * 1.18));
+  color: var(--welcome-ink);
+}
+
+.welcome-field input:focus-visible {
+  outline: none;
+}
+
+.welcome-field label {
+  transform-origin: left center;
+  font-size: max(15px, calc(var(--u) * 1.18));
+  color: var(--welcome-ink-soft);
+  transition: transform 140ms ease-out;
+}
+
+.welcome-field input:focus + label,
+.welcome-field input:not(:placeholder-shown) + label {
+  transform: translateY(-30%) scale(0.76);
+}
+
+.welcome-error {
+  font-size: max(13px, calc(var(--u) * 1.02));
+  line-height: 1.35;
+  color: var(--welcome-error);
+}
+
+.welcome-book {
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms ease-out;
+}
+
+.welcome-book-parallax {
+  transform: translate(
+    calc(var(--pointer-x, 0) * var(--parallax)),
+    calc(var(--pointer-y, 0) * var(--parallax))
+  );
+  transition: transform 500ms ease-out;
+}
+
+.welcome-book-float {
+  animation:
+    welcome-bob calc(var(--period) / 2) cubic-bezier(0.37, 0, 0.63, 1) var(--bob-delay) infinite
+      alternate,
+    welcome-tilt calc(var(--period) / 2) cubic-bezier(0.37, 0, 0.63, 1) var(--tilt-delay) infinite
+      alternate;
+}
+
+[data-paused] .welcome-book-float {
+  animation-play-state: paused;
+}
+
+@keyframes welcome-bob {
+  from {
+    translate: 0 calc(var(--amplitude) * -1);
+  }
+  to {
+    translate: 0 var(--amplitude);
+  }
+}
+
+@keyframes welcome-tilt {
+  from {
+    rotate: calc(var(--tilt) * -1);
+  }
+  to {
+    rotate: var(--tilt);
+  }
+}
+
+/* One column: the card matters most, so the pitch shrinks to logo and headline. */
+@media (width < 900px) {
+  .welcome-shell {
+    width: 100%;
+    padding-inline: 24px;
+    grid-template-columns: minmax(0, 420px);
+    justify-content: center;
+    row-gap: 20px;
+  }
+
+  .welcome-lockup {
+    height: 48px;
+    margin-left: -4px;
+  }
+
+  .welcome-headline {
+    margin-top: 10px;
+    font-size: 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-book-float {
+    animation: none;
+  }
+
+  .welcome-book-parallax {
+    transform: none;
+  }
+}

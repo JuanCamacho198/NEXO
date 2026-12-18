@@ -34,6 +34,7 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "https://github.com/JuanCamacho198/NEXO*" },
+        { "url": "https://trynexo.app/*" },
         { "url": "https://www.gutenberg.org/*" },
         { "url": "https://la.wikisource.org/*" },
         { "url": "https://accounts.google.com/*" },

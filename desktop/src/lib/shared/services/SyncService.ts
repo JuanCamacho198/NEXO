@@ -12,6 +12,7 @@ import { getSessionClient, hasLiveSession, recheckLiveSession } from '$lib/servi
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { describeError } from '$lib/shared/utils/describeError';
+import { isDriveAuthorized, isDriveReadyForSync } from './DriveConnectService';
 import { GDriveProvider } from './storage/GDriveProvider';
 import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
@@ -358,13 +359,15 @@ export class SyncService {
         // so the outbox marks the row failed with backoff and no partial refs
         // are persisted (DRP-4). On retry, DRP-3 find-by-name updates the same
         // Drive file — no duplicates.
+        // Without Drive the catalog row goes alone; `syncBooks` uploads the file
+        // if the account connects Drive later.
         let remoteRefs: ReturnType<typeof buildRemoteRefs> | null = null;
         try {
           const sourceBooks = await this.libraryPort.listBooks();
           const localSource = sourceBooks.find((b) => b.id === entityId);
           const format = String(metadata.format ?? localSource?.format ?? 'epub');
           const expectedName = canonicalBookName(entityId, format);
-          if (localSource?.filePath) {
+          if (localSource?.filePath && (await isDriveAuthorized())) {
             const fileBytes = await this.libraryPort.getFileBytes(localSource.filePath);
             const guarded = await guardedUploadWithRetry(
               this.gdrive,
@@ -663,6 +666,7 @@ export class SyncService {
       }));
 
       const remoteIds = new Set(remoteBooks.map((b) => b.id));
+      const driveConnected = await isDriveAuthorized();
 
       // 3. Reconcile: push any local book missing from remote catalog, or
       // present in the catalog but without a Drive remote ref (the outbox
@@ -670,7 +674,8 @@ export class SyncService {
       for (const book of localBooks) {
         const remoteBook = remoteBooks.find((rb) => rb.id === book.id);
         const missingFromCatalog = !remoteIds.has(book.id);
-        const missingRemoteRef = Boolean(remoteBook && !remoteBook.remoteProvider);
+        const missingRemoteRef =
+          driveConnected && Boolean(remoteBook && !remoteBook.remoteProvider);
         if (!missingFromCatalog && !missingRemoteRef) continue;
         try {
           // Cover upload: try to read the cover file and upload to Storage
@@ -1033,6 +1038,7 @@ export class SyncService {
     if (!userId) return;
     // D1: re-verify the live session once for silent drops (DA-1.2).
     if (!(await recheckLiveSession())) return;
+    if (!(await isDriveReadyForSync())) return;
 
     // 1. List remote book files from Drive
     const remoteFiles = await this.gdrive.list('');

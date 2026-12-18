@@ -19,7 +19,7 @@
  * session carries no Drive tokens.
  */
 
-import { buildLoopbackPage } from './oauthLoopbackPage';
+import { buildLoopbackPage, type LoopbackPageKind } from './oauthLoopbackPage';
 import { cancel, onUrl } from '@fabianlars/tauri-plugin-oauth';
 import { startLoopbackServer } from './oauthLoopbackServer';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -33,6 +33,7 @@ import {
 } from '$lib/services/supabase';
 import { savePersistedAuth } from '$lib/shared/stores/authPersistence';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
+import { passwordRecovery } from '$lib/shared/stores/PasswordRecoveryState.svelte';
 import { isAnonymousSession } from '$lib/shared/services/anonymousSession';
 import { createErrorEvent } from '$lib/shared/events/ErrorEvent';
 import { logger } from '$lib/shared/logger/Logger';
@@ -75,11 +76,17 @@ export async function registerSupabaseCallbackHandler(): Promise<void> {
               recoverable: true,
             }),
           );
+          if (passwordRecovery.stage === 'waiting') passwordRecovery.linkFailed();
+          return;
+        }
+
+        if (data.session && 'redirectType' in data && data.redirectType === 'recovery') {
+          passwordRecovery.choosePassword(data.session.user.email ?? passwordRecovery.email);
           return;
         }
 
         if (data.session) {
-          await handleSession(data.session);
+          await adoptSession(data.session);
         }
         return;
       }
@@ -112,10 +119,12 @@ export async function registerSupabaseCallbackHandler(): Promise<void> {
         }
 
         if (data.session) {
-          await handleSession(data.session);
+          await adoptSession(data.session);
         }
         return;
       }
+
+      if (passwordRecovery.stage === 'waiting') passwordRecovery.linkFailed();
 
       // No recognizable auth payload in the URL
       logger.warn(
@@ -145,33 +154,40 @@ export async function registerSupabaseCallbackHandler(): Promise<void> {
   });
 }
 
+/** Stops the loopback server, if one is listening. */
+export async function closeCallbackServer(): Promise<void> {
+  if (currentPort === null) return;
+  try {
+    await cancel(currentPort);
+  } catch {
+    /* best-effort */
+  }
+  currentPort = null;
+}
+
+/**
+ * Starts the loopback server the browser returns to and gives its redirect URL.
+ * There is only one, so a newer request replaces whatever was waiting on it.
+ */
+export async function openCallbackServer(page: LoopbackPageKind): Promise<string> {
+  await closeCallbackServer();
+  passwordRecovery.clear();
+  try {
+    currentPort = await startLoopbackServer(buildLoopbackPage(page));
+  } catch (err) {
+    throw new Error(`Failed to start loopback server: ${String(err)}`);
+  }
+  return `http://127.0.0.1:${currentPort}${SIGN_IN_CALLBACK_PATH}`;
+}
+
 /**
  * Start Google sign-in via Supabase Auth.
  * Opens Supabase's hosted Google OAuth page in the system browser.
  * The redirect goes to a loopback URL on 127.0.0.1 where plugin-oauth captures it.
  */
 export async function signInWithGoogle(): Promise<void> {
-  // Cancel any previous loopback
-  if (currentPort !== null) {
-    try {
-      await cancel(currentPort);
-    } catch {
-      /* best-effort */
-    }
-    currentPort = null;
-  }
-
-  // Start loopback server
-  let port: number;
-  try {
-    port = await startLoopbackServer(buildLoopbackPage('signedIn'));
-  } catch (err) {
-    throw new Error(`Failed to start loopback server: ${String(err)}`);
-  }
-  currentPort = port;
-
+  const redirectTo = await openCallbackServer('signedIn');
   const supabase = getSessionClient();
-  const redirectTo = `http://127.0.0.1:${port}${SIGN_IN_CALLBACK_PATH}`;
 
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
@@ -209,7 +225,7 @@ export async function signInWithGoogle(): Promise<void> {
  * refresh — `refreshSession()` rotates the Supabase access/refresh token
  * pair independent of any provider scopes granted at sign-in.
  */
-async function handleSession(session: Session): Promise<void> {
+export async function adoptSession(session: Session): Promise<void> {
   authState.setSupabaseSession({
     accessToken: session.access_token,
     refreshToken: session.refresh_token,
@@ -255,14 +271,7 @@ export async function getIdentityProvider(): Promise<string | null> {
  * connected) — use DriveConnectService.disconnectDrive() to disconnect Drive.
  */
 export async function signOut(): Promise<void> {
-  if (currentPort !== null) {
-    try {
-      await cancel(currentPort);
-    } catch {
-      /* best-effort */
-    }
-    currentPort = null;
-  }
+  await closeCallbackServer();
 
   const supabase = getSessionClient();
   const { error } = await supabase.auth.signOut();

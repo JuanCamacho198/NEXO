@@ -6,7 +6,11 @@
   import X from 'lucide-svelte/icons/x';
   import { onMount } from 'svelte';
 
-  let { hidden = false, floating = false }: { hidden?: boolean; floating?: boolean } = $props();
+  let {
+    hidden = false,
+    floating = false,
+    overArtwork = false,
+  }: { hidden?: boolean; floating?: boolean; overArtwork?: boolean } = $props();
 
   const isMac = titlebarState.isMacLayout;
 
@@ -22,7 +26,19 @@
 
   const controlClass =
     'pointer-events-auto flex h-9 w-12 cursor-pointer items-center justify-center border-none text-(--color-text-muted) transition-colors duration-(--duration-fast) ease-(--ease-smooth) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(--color-accent-nav-bar)';
+
+  // The welcome artwork is light whatever the app theme, so the bar brings the
+  // matching ink with it instead of reading the theme's.
+  const artworkClass =
+    'fixed inset-x-0 top-0 z-40 [--color-accent-nav-bar:#bd4a06] [--color-primary:#0d1d3b] [--color-surface-hover:rgba(13,29,59,0.08)] [--color-text-muted:#33435f]';
 </script>
+
+{#snippet brand()}
+  <img src="./nexo-mark.svg" alt="" aria-hidden="true" draggable="false" class="h-5 w-auto" />
+  <span class="ml-2.5 text-sm leading-none font-medium text-(--color-primary)" aria-hidden="true"
+    >NEXO</span
+  >
+{/snippet}
 
 <!--
   The window is borderless on every platform (`decorations: false`), so this bar
@@ -35,6 +51,9 @@
   only its drag region and controls take it back, so nothing under the band is
   blocked except by those. The reader keeps the in-flow bar, because its own
   chrome sits at the top of the content.
+
+  `overArtwork`: on the welcome screen the bar also leaves the layout so the
+  artwork runs to the top edge, but it keeps its branding: there is no sidebar.
 
   macOS inset: `TrafficLightPosition` in `tauri.conf.json` places the native
   lights at y=20, i.e. their centres sit on the bar's vertical centre. The bar
@@ -50,7 +69,9 @@
 <div
   class="flex h-9 shrink-0 items-center select-none {floating
     ? 'pointer-events-none fixed inset-x-0 top-0 z-40'
-    : ''}"
+    : overArtwork
+      ? artworkClass
+      : ''}"
   class:pl-4={!isMac && !floating}
   class:hidden
   data-platform={isMac ? 'macos' : 'other'}
@@ -62,10 +83,7 @@
     <!-- Reserved for the native traffic lights; never draggable, never occluded. -->
     <div class="h-full w-[78px] shrink-0" aria-hidden="true"></div>
     {#if !floating}
-      <span
-        class="text-sm leading-none font-bold tracking-[0.2em] text-(--color-brand-text)"
-        aria-hidden="true">NEXO</span
-      >
+      {@render brand()}
     {/if}
     <div
       class="pointer-events-auto h-full flex-1"
@@ -76,10 +94,7 @@
   {:else}
     {#if !floating}
       <!-- Left: branding (the sidebar carries the logo when it is shown) -->
-      <span
-        class="text-sm leading-none font-bold tracking-[0.2em] text-(--color-brand-text)"
-        aria-hidden="true">NEXO</span
-      >
+      {@render brand()}
     {/if}
 
     <!-- Center: drag region -->

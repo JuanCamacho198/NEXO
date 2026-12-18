@@ -1,7 +1,9 @@
 <script lang="ts">
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
+  import { authState } from '$lib/shared/stores/AuthState.svelte';
   import { driveState } from '$lib/shared/stores/driveState.svelte';
+  import { canConnectDrive } from '$lib/shared/services/driveAccount';
   import {
     beginDriveConnect,
     disconnectDrive,
@@ -19,11 +21,16 @@
   const isAuthorized = $derived(driveState.isAuthorized);
   const isConnecting = $derived(driveState.isConnecting);
   const lastError = $derived(driveState.lastError);
-  const showError = $derived(!isAuthorized && !isConnecting && lastError !== null);
+  // Read with the user id, so it follows an account change.
+  const canConnect = $derived(authState.userId !== undefined && canConnectDrive());
+  const showError = $derived(!isAuthorized && !isConnecting && lastError !== null && canConnect);
+  const isLost = $derived(lastError === 'AUTH_REQUIRED');
   const errorText = $derived(
     lastError === 'DRIVE_OFFLINE'
       ? t('settings.sync.drive.offline')
-      : t('settings.sync.drive.connectFailed'),
+      : isLost
+        ? t('settings.sync.drive.lost')
+        : t('settings.sync.drive.connectFailed'),
   );
 
   $effect(() => {
@@ -48,7 +55,14 @@
   }
 </script>
 
-<Panel title={t('settings.sync.drive.title')} subtitle={t('settings.sync.drive.description')}>
+<Panel
+  title={t('settings.sync.drive.title')}
+  subtitle={t(
+    isAuthorized || canConnect
+      ? 'settings.sync.drive.description'
+      : 'settings.sync.drive.googleOnly',
+  )}
+>
   {#if isConnecting}
     <div class="flex items-center gap-3">
       <span
@@ -64,8 +78,13 @@
       <span class="h-2.5 w-2.5 shrink-0 rounded-full bg-(--color-error)" aria-hidden="true"></span>
       <span class="flex-1 text-sm text-(--color-error)">{errorText}</span>
       <Button variant="accent" data-testid="drive-retry" onclick={() => void handleConnect()}>
-        <span>{t('error.retry')}</span>
+        <span>{t(isLost ? 'settings.sync.drive.connect' : 'error.retry')}</span>
       </Button>
+      {#if isLost}
+        <Button variant="secondary" onclick={() => void handleDisconnect()}>
+          <span>{t('settings.sync.drive.disconnect')}</span>
+        </Button>
+      {/if}
     </div>
   {:else}
     <div class="flex items-center gap-3">
@@ -86,7 +105,7 @@
         >
           <span>{t('settings.sync.drive.disconnect')}</span>
         </Button>
-      {:else}
+      {:else if canConnect}
         <Button variant="accent" data-testid="drive-connect" onclick={() => void handleConnect()}>
           <span>{t('settings.sync.drive.connect')}</span>
         </Button>

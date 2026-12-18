@@ -39,10 +39,13 @@ import { logger } from '$lib/shared/logger/Logger';
 import { redactLogLine, syncError, DRIVE_SCOPE } from '$lib/shared/protocol/DriveCatalogContract';
 import {
   clearDriveGrant,
+  hasDriveGrantFile,
   loadDriveGrant,
   saveDriveGrant,
 } from '$lib/shared/stores/drivePersistence';
 import { driveState } from '$lib/shared/stores/driveState.svelte';
+import { authState } from '$lib/shared/stores/AuthState.svelte';
+import { canConnectDrive } from '$lib/shared/services/driveAccount';
 import { DRIVE_PROMPT_DECLINE_KEY_PREFIX } from '$lib/shared/services/driveConnectPromptGate';
 import { getSessionClient, getSupabaseUrl, getSupabaseAnonKey } from '$lib/services/supabase';
 
@@ -112,14 +115,33 @@ let pendingConnect: Promise<DriveAuthResult> | null = null;
 let driveTokenRefreshInFlight: Promise<string> | null = null;
 let lastResult: DriveAuthResult | null = null;
 
-function clearDeclineMarkers(): void {
+/**
+ * Remembers, per account, that a working Drive connection died. The dead grant
+ * itself is deleted, so without this the next start could not tell "lost Drive"
+ * from "never connected it".
+ */
+const GRANT_LOST_KEY_PREFIX = 'nexo.driveGrantLost.';
+
+async function dropDeadGrant(): Promise<Error> {
+  await clearDriveGrant();
+  if (authState.userId) localStorage.setItem(GRANT_LOST_KEY_PREFIX + authState.userId, '1');
+  return reportDriveLost();
+}
+
+function reportDriveLost(): Error {
+  driveState.setDriveAuthorized(false);
+  driveState.setDriveError('AUTH_REQUIRED');
+  return driveAuthRequired();
+}
+
+function clearMarkers(prefix: string): void {
   if (typeof localStorage === 'undefined') {
     return;
   }
   const doomed: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
-    if (key !== null && key.startsWith(DRIVE_PROMPT_DECLINE_KEY_PREFIX)) {
+    if (key !== null && key.startsWith(prefix)) {
       doomed.push(key);
     }
   }
@@ -294,12 +316,7 @@ async function doRefreshDriveAccessToken(): Promise<string> {
   const supabase = getSessionClient();
   const { data: sessionData } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token;
-  if (!accessToken) {
-    await clearDriveGrant();
-    driveState.setDriveAuthorized(false);
-    driveState.setDriveError('AUTH_REQUIRED');
-    throw driveAuthRequired();
-  }
+  if (!accessToken) throw await dropDeadGrant();
 
   let response: Response;
   try {
@@ -327,12 +344,7 @@ async function doRefreshDriveAccessToken(): Promise<string> {
     // DRIVE_GRANT_REVOKED (401). Any other failure is transient: the grant
     // stays so a network blip or an upstream 5xx is not mistaken for a
     // disconnect the user has to redo.
-    if (body?.error === 'DRIVE_GRANT_REVOKED') {
-      await clearDriveGrant();
-      driveState.setDriveAuthorized(false);
-      driveState.setDriveError('AUTH_REQUIRED');
-      throw driveAuthRequired();
-    }
+    if (body?.error === 'DRIVE_GRANT_REVOKED') throw await dropDeadGrant();
     throw new Error(redactLogLine(`Drive token refresh failed: ${response.status}`));
   }
 
@@ -363,6 +375,23 @@ export async function isDriveAuthorized(): Promise<boolean> {
     driveState.setDriveAuthorized(authorized);
   }
   return authorized;
+}
+
+/**
+ * Whether a sync run should copy book files. False for an account that never
+ * connected Drive: an ordinary state, not a failure.
+ *
+ * @throws AUTH_REQUIRED when this account had Drive and lost it, so the problem
+ *   stays visible until the user reconnects or disconnects.
+ */
+export async function isDriveReadyForSync(): Promise<boolean> {
+  if (await isDriveAuthorized()) return true;
+  if (!canConnectDrive()) return false;
+  const lost =
+    localStorage.getItem(GRANT_LOST_KEY_PREFIX + authState.userId) !== null ||
+    (await hasDriveGrantFile());
+  if (lost) throw reportDriveLost();
+  return false;
 }
 
 const DRIVE_CALLBACK_PATH = '/';
@@ -458,7 +487,8 @@ async function runDriveConnect(): Promise<DriveAuthResult> {
       obtainedAt: Date.now(),
     });
     driveState.setDriveAuthorized(true);
-    clearDeclineMarkers();
+    clearMarkers(DRIVE_PROMPT_DECLINE_KEY_PREFIX);
+    clearMarkers(GRANT_LOST_KEY_PREFIX);
     const result: DriveAuthResult = { kind: 'success', accessToken: tokens.accessToken };
     lastResult = result;
     return result;
@@ -503,7 +533,9 @@ export async function disconnectDrive(opts: { revoke?: boolean } = {}): Promise<
     }
   }
   await clearDriveGrant();
+  clearMarkers(GRANT_LOST_KEY_PREFIX);
   driveState.setDriveAuthorized(false);
+  driveState.setDriveError(null);
 }
 
 export function __resetDriveConnectForTests(): void {

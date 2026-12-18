@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const t = (key: string) => key;
@@ -59,7 +59,7 @@ describe('WelcomeScreen', () => {
 
     const wordmark = screen.getByAltText('NEXO');
     expect(wordmark).toBeInTheDocument();
-    expect(wordmark.getAttribute('src')).toBe('./nexo-horizontal-dark.svg');
+    expect(wordmark.getAttribute('src')).toBe('./nexo-horizontal-light.svg');
   });
 
   it('renders the eyebrow, headline, subtitle and three feature items', () => {
@@ -72,7 +72,6 @@ describe('WelcomeScreen', () => {
     // which repeated "sync" three times.
     for (const i of [1, 2, 4]) {
       expect(screen.getByText(`welcome.feature${i}Label`)).toBeInTheDocument();
-      expect(screen.getByText(`welcome.feature${i}Description`)).toBeInTheDocument();
     }
     expect(screen.queryByText('welcome.feature3Label')).toBeNull();
     expect(screen.queryByText('welcome.footer.item1')).toBeNull();
@@ -92,5 +91,15 @@ describe('WelcomeScreen', () => {
   it('offers no dead "create account" link', () => {
     render(WelcomeScreen, { props: { t } });
     expect(screen.queryByText('welcome.cardCreateAccount')).toBeNull();
+  });
+
+  it('says on the register form, and only there, that book files need Google Drive', async () => {
+    render(WelcomeScreen, { props: { t } });
+    expect(screen.queryByText('welcome.email.registerBooksNote')).toBeNull();
+
+    await fireEvent.click(screen.getByText('welcome.register'));
+
+    expect(screen.getByText('welcome.email.registerSubtitle')).toBeInTheDocument();
+    expect(screen.getByText('welcome.email.registerBooksNote')).toBeInTheDocument();
   });
 });

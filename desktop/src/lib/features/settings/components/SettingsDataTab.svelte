@@ -28,6 +28,8 @@
     dictionaryImportResult?: string | null;
     dictionaryImportError?: string | null;
     isDriveConnected?: boolean;
+    /** False when the account has no Google identity to connect Drive with. */
+    canConnectDrive?: boolean;
     isConnectingDrive?: boolean;
     onExportLibrary: () => void;
     onExportHighlights: () => void;
@@ -64,6 +66,7 @@
     dictionaryImportResult = null,
     dictionaryImportError = null,
     isDriveConnected = true,
+    canConnectDrive = true,
     isConnectingDrive = false,
     onExportLibrary,
     onExportHighlights,
@@ -79,6 +82,8 @@
     onSelectedExportFormatChange,
     onAnnotationsOnlyWithNoteChange = () => {},
   }: Props = $props();
+
+  const driveUnavailable = $derived(!isDriveConnected && !canConnectDrive);
 
   // Clear cache is destructive, so the first click only arms this inline
   // confirmation (the same role="group" + Cancel pattern as the addon
@@ -409,18 +414,20 @@
       <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p class="m-0 flex items-center gap-2 text-sm text-(--color-secondary)">
           <span class="size-2 shrink-0 rounded-full bg-(--color-warning)" aria-hidden="true"></span>
-          {t('settings.data.driveNotConnected')}
+          {t(canConnectDrive ? 'settings.data.driveNotConnected' : 'settings.data.driveGoogleOnly')}
         </p>
-        <Button
-          variant="accent"
-          size="md"
-          onclick={onConnectDrive}
-          disabled={isConnectingDrive || isExportingColdBackup || isImportingColdBackup}
-        >
-          {isConnectingDrive
-            ? t('settings.sync.drive.connecting')
-            : t('settings.data.connectDrive')}
-        </Button>
+        {#if canConnectDrive}
+          <Button
+            variant="accent"
+            size="md"
+            onclick={onConnectDrive}
+            disabled={isConnectingDrive || isExportingColdBackup || isImportingColdBackup}
+          >
+            {isConnectingDrive
+              ? t('settings.sync.drive.connecting')
+              : t('settings.data.connectDrive')}
+          </Button>
+        {/if}
       </div>
     {/if}
     <div class="flex flex-wrap gap-2">
@@ -428,7 +435,7 @@
         variant={isDriveConnected ? 'accent' : 'secondary'}
         size="md"
         onclick={onExportColdBackup}
-        disabled={isExportingColdBackup || isImportingColdBackup}
+        disabled={driveUnavailable || isExportingColdBackup || isImportingColdBackup}
       >
         {isExportingColdBackup ? t('settings.data.exporting') : t('settings.data.coldExport')}
       </Button>
@@ -436,7 +443,7 @@
         variant="secondary"
         size="md"
         onclick={onImportColdBackup}
-        disabled={isExportingColdBackup || isImportingColdBackup}
+        disabled={driveUnavailable || isExportingColdBackup || isImportingColdBackup}
       >
         {isImportingColdBackup ? t('settings.data.importing') : t('settings.data.coldImport')}
       </Button>
