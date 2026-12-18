@@ -103,6 +103,8 @@ pub struct Torrent {
     pub added_at: Option<i64>,
     pub completed_at: Option<i64>,
     pub save_path: Option<String>,
+    pub peers_connected: Option<u32>,
+    pub peers_seen: Option<u32>,
 }
 
 impl Torrent {
@@ -204,6 +206,8 @@ mod tests {
             added_at: None,
             completed_at: None,
             save_path: None,
+            peers_connected: None,
+            peers_seen: None,
         }
     }
 

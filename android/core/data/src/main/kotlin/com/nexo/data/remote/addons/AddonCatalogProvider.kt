@@ -11,7 +11,9 @@ import com.nexo.data.remote.addons.protocol.BookStream
 import com.nexo.data.remote.addons.protocol.CatalogRequest
 import com.nexo.data.remote.addons.protocol.FailureReason
 import com.nexo.data.remote.addons.protocol.IdRequest
+import com.nexo.data.remote.addons.protocol.MagnetUriBuilder
 import com.nexo.data.remote.addons.protocol.StreamAccessType
+import com.nexo.data.remote.addons.protocol.StreamDelivery
 import com.nexo.data.remote.addons.protocol.StreamFormat
 import com.nexo.data.remote.addons.protocol.StreamSource
 import com.nexo.data.remote.addons.protocol.TorrentStream
@@ -41,6 +43,7 @@ private const val TITLE_OPEN_EXTERNAL = "Open"
 
 private const val TITLE_FORMAT_EPUB = "EPUB"
 private const val TITLE_FORMAT_PDF = "PDF"
+private const val TITLE_MAGNET_BADGE = "Magnet"
 
 /**
  * One [CatalogProvider] for every installed addon: the port stays
@@ -156,12 +159,14 @@ class AddonCatalogProvider(
      *   or was not asked, the resolve throws: an empty access means that every
      *   consented addon answered and had nothing.
      * - `AddonDeliveryGuard.assertDeliverableStream` classifies both direct and
-     *   torrent streams; on Android an accepted [TorrentStream] is omitted from the
-     *   playable options and only flagged via `hasUnavailableTorrentOptions` (no
-     *   torrent engine exists on this device).
+     *   torrent streams; accepted [TorrentStream] deliveries are surfaced as
+     *   external magnet options (`isTorrent = true`) rebuilt via
+     *   [MagnetUriBuilder] so users can hand them off to a torrent app or copy
+     *   the magnet link.
      * - Every direct `url` stream from a consented addon is downloadable in-app
-     *   regardless of its declared `accessType`; `externalUrl` streams stay
-     *   external. The first downloadable stream becomes [LegalAccess.downloadUrl].
+     *   regardless of its declared `accessType`; `externalUrl` and torrent
+     *   streams stay external. The first downloadable stream becomes
+     *   [LegalAccess.downloadUrl].
      * - An owned book keeps its options but is never downloaded again.
      */
     suspend fun resolveAccess(book: CatalogBook): LegalAccess {
@@ -182,9 +187,25 @@ class AddonCatalogProvider(
         for (addon in consented) {
             recordFanoutOutcome(addon.id, result.failures.firstOrNull { it.addonId == addon.id }?.reason, result.skipped)
         }
-        val hasUnavailableTorrents = result.items.any { it is TorrentStream }
-        val streams = uniqueByUrl(result.items.filterIsInstance<BookStream>())
-        if (streams.isEmpty()) {
+
+        val deliveries = uniqueDeliveries(result.items)
+        val owned = ownedByLocalCatalog(book.id)
+        val options = mutableListOf<AccessOption>()
+        var hasUnavailableTorrents = false
+        for (delivery in deliveries) {
+            when (delivery) {
+                is BookStream -> options += toAccessOption(delivery, owned)
+                is TorrentStream -> {
+                    val option = toTorrentAccessOption(delivery, book.title, owned)
+                    if (option != null) {
+                        options += option
+                    } else {
+                        hasUnavailableTorrents = true
+                    }
+                }
+            }
+        }
+        if (options.isEmpty()) {
             if (!hasUnavailableTorrents && (result.failures.isNotEmpty() || result.skipped > 0)) {
                 throw streamsUnavailable(result.failures, result.skipped)
             }
@@ -197,14 +218,16 @@ class AddonCatalogProvider(
             )
         }
 
-        val owned = ownedByLocalCatalog(book.id)
-        val downloadable = streams.firstOrNull { it.source == StreamSource.DOWNLOAD }
+        val downloadable =
+            deliveries
+                .filterIsInstance<BookStream>()
+                .firstOrNull { it.source == StreamSource.DOWNLOAD }
         val canDownloadInApp = downloadable != null && !owned
         return LegalAccess(
             bookId = book.id,
             canDownloadInApp = canDownloadInApp,
             downloadUrl = if (canDownloadInApp) downloadable?.url else null,
-            options = streams.map { toAccessOption(it, owned) },
+            options = options,
             hasUnavailableTorrentOptions = hasUnavailableTorrents,
         )
     }
@@ -318,10 +341,16 @@ class AddonCatalogProvider(
         }
     }
 
-    /** First occurrence wins, so a duplicate link keeps its better-ranked option. */
-    private fun uniqueByUrl(streams: List<BookStream>): List<BookStream> {
-        val seen = HashSet<String>()
-        return streams.filter { seen.add(it.url) }
+    /** First occurrence wins, so a duplicate link or infoHash keeps its better-ranked option. */
+    private fun uniqueDeliveries(streams: List<StreamDelivery>): List<StreamDelivery> {
+        val seenUrls = HashSet<String>()
+        val seenInfoHashes = HashSet<String>()
+        return streams.filter { stream ->
+            when (stream) {
+                is BookStream -> seenUrls.add(stream.url)
+                is TorrentStream -> seenInfoHashes.add(stream.infoHash.lowercase())
+            }
+        }
     }
 
     /** `gutenberg:1342` stays intact: `meta` and `stream` route on this id. */
@@ -351,32 +380,78 @@ class AddonCatalogProvider(
     private fun toAccessOption(
         stream: BookStream,
         owned: Boolean,
-    ): AccessOption {
-        val group =
-            when (stream.accessType) {
-                StreamAccessType.PURCHASE -> AccessGroup.BUY
-                StreamAccessType.BORROW -> AccessGroup.SUBSCRIBE
-                else -> AccessGroup.FREE
-            }
-        return AccessOption(
-            group = group,
+    ): AccessOption =
+        AccessOption(
+            group = accessGroupFor(stream.accessType),
             title = streamTitle(stream),
             url = stream.url,
             opensInApp = false,
             owned = owned,
             downloadable = stream.source == StreamSource.DOWNLOAD,
         )
+
+    private fun toTorrentAccessOption(
+        stream: TorrentStream,
+        fallbackTitle: String,
+        owned: Boolean,
+    ): AccessOption? {
+        val magnetUri = MagnetUriBuilder.buildMagnetUri(stream, fallbackTitle = fallbackTitle) ?: return null
+        val title = torrentTitle(stream)
+        return AccessOption(
+            group = accessGroupFor(stream.accessType),
+            title = title,
+            url = magnetUri,
+            opensInApp = false,
+            owned = owned,
+            downloadable = false,
+            isTorrent = true,
+            subtitle = torrentSubtitle(stream, title),
+        )
     }
+
+    private fun accessGroupFor(accessType: StreamAccessType): AccessGroup =
+        when (accessType) {
+            StreamAccessType.PURCHASE -> AccessGroup.BUY
+            StreamAccessType.BORROW -> AccessGroup.SUBSCRIBE
+            else -> AccessGroup.FREE
+        }
+
+    private fun formatLabel(format: StreamFormat): String =
+        when (format) {
+            StreamFormat.EPUB -> TITLE_FORMAT_EPUB
+            StreamFormat.PDF -> TITLE_FORMAT_PDF
+        }
 
     /** Own title → direct-download format label → generic external label. */
     private fun streamTitle(stream: BookStream): String {
         val ownTitle = stream.title?.trim()?.takeIf { it.isNotEmpty() }
         if (ownTitle != null) return ownTitle
         if (stream.source != StreamSource.DOWNLOAD) return TITLE_OPEN_EXTERNAL
-        return when (stream.format) {
-            StreamFormat.EPUB -> TITLE_FORMAT_EPUB
-            StreamFormat.PDF -> TITLE_FORMAT_PDF
+        return formatLabel(stream.format)
+    }
+
+    /** Torrent title → provider name → format label. */
+    private fun torrentTitle(stream: TorrentStream): String =
+        stream.title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: stream.name?.trim()?.takeIf { it.isNotEmpty() }
+            ?: formatLabel(stream.format)
+
+    /** Concise format + source metadata line for torrent options, avoiding duplicates with [title]. */
+    private fun torrentSubtitle(
+        stream: TorrentStream,
+        title: String,
+    ): String {
+        val parts = mutableListOf<String>()
+        val format = formatLabel(stream.format)
+        if (!title.equals(format, ignoreCase = true)) {
+            parts += format
         }
+        val providerName = stream.name?.trim()?.takeIf { it.isNotEmpty() }
+        if (providerName != null && !providerName.equals(title, ignoreCase = true)) {
+            parts += providerName
+        }
+        parts += TITLE_MAGNET_BADGE
+        return parts.joinToString(" · ")
     }
 
     /** Local catalog match on the provenance item id; a failed lookup owns nothing. */
