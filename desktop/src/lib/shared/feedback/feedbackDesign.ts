@@ -10,25 +10,12 @@
  * dialogs, ES copy verbatim).
  */
 
-/** Modal headline. */
+/** Modal headline after a crash; without one the dialog uses `feedback.neutralTitle`. */
 export const FEEDBACK_TITLE = 'Nexo se cerró de repente';
 
 /** Subhead (subtitle) below the title. */
 export const FEEDBACK_SUBTITLE =
   'Ya guardamos tu última página y tus notas. Si nos cuentas qué estabas haciendo, vamos a poder reproducir el problema.';
-
-/** Context card section header. */
-export const FEEDBACK_CONTEXT_HEADER = 'LO QUE ESTABAS HACIENDO';
-
-/** Pill labels (desktop-only, per design). Order matters — pills are rendered in array order. */
-export const FEEDBACK_PILLS: ReadonlyArray<{
-  label: string;
-  icon: 'clock-3' | 'highlighter' | 'zap';
-}> = [
-  { label: '42 min hoy', icon: 'clock-3' },
-  { label: '3 notas', icon: 'highlighter' },
-  { label: '26% leído', icon: 'zap' },
-];
 
 /** Textarea label. */
 export const FEEDBACK_INPUT_LABEL = '¿Qué estabas haciendo?';
@@ -47,12 +34,3 @@ export const FEEDBACK_SEND_LABEL = 'Enviar reporte';
 
 /** Hard character cap (desktop). Mobile is 240. */
 export const FEEDBACK_MAX_CHARS = 500;
-
-/** Sample context values (HYNft placeholder book). Real values come from active reader state. */
-export const FEEDBACK_SAMPLE_BOOK = {
-  title: 'La Odisea',
-  author: 'Homero',
-  chapter: 'Canto III',
-  page: 32,
-  totalPages: 412,
-};

@@ -867,6 +867,7 @@ export const messagesEn = {
   'discover.imported': 'Added to your library',
   'discover.downloadCancelled': 'Download cancelled',
   'discover.downloadFailed': 'Download failed. Try again.',
+  'discover.torrentStarting': 'Looking for the torrent. You can follow its progress in Addons.',
   'discover.inLibrary': 'Already in your library',
   'discover.openBook': 'Open book',
   'synopsis.title': 'Synopsis',
@@ -1659,6 +1660,8 @@ export const messagesEn = {
   'modal.closeAria': 'Close',
 
   // Crash feedback dialog
+  'feedback.neutralTitle': 'Send us feedback',
+  'feedback.neutralBody': 'Tell us what happened or what you would like to see improved.',
   'feedback.sending': 'Sending…',
   'feedback.attachBundle': 'Attach technical diagnostics',
   'feedback.attachBundleHint': 'Includes app version, recent logs and system status (redacted).',

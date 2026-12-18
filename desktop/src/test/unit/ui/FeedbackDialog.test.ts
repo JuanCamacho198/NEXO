@@ -33,6 +33,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 const invokeMock = vi.mocked(invoke);
 
+import { messagesEs } from '$lib/shared/i18n/messages.es';
 import FeedbackDialog from '$lib/shared/ui/feedback/FeedbackDialog.svelte';
 import {
   enqueueFeedback,
@@ -50,8 +51,6 @@ import {
   FEEDBACK_RESTART_LABEL,
   FEEDBACK_SEND_LABEL,
   FEEDBACK_MAX_CHARS,
-  FEEDBACK_CONTEXT_HEADER,
-  FEEDBACK_PILLS,
 } from '$lib/shared/feedback/feedbackDesign';
 
 function renderDialog(
@@ -116,16 +115,19 @@ describe('FeedbackDialog (sdd/sentry-observability-v2 PR3)', () => {
       expect(screen.getByText(FEEDBACK_SEND_LABEL)).toBeInTheDocument();
     });
 
-    it('renders the LO QUE ESTABAS HACIENDO context header', () => {
-      renderDialog();
-      expect(screen.getByText(FEEDBACK_CONTEXT_HEADER)).toBeInTheDocument();
+    it('without a crash the title is neutral', () => {
+      renderDialog({ eventId: null });
+      expect(screen.queryByText(FEEDBACK_TITLE)).toBeNull();
+      expect(screen.queryByText(FEEDBACK_SUBTITLE)).toBeNull();
+      expect(screen.getByText(messagesEs['feedback.neutralTitle'])).toBeInTheDocument();
+      expect(screen.getByText(messagesEs['feedback.neutralBody'])).toBeInTheDocument();
     });
 
-    it('renders all three desktop-only stat pills (HYNft)', () => {
-      renderDialog();
-      for (const pill of FEEDBACK_PILLS) {
-        expect(screen.getByText(pill.label)).toBeInTheDocument();
-      }
+    it.each([null, 'evt-crash'])('never shows invented reading data (event %s)', (eventId) => {
+      renderDialog({ eventId });
+      expect(screen.getByRole('dialog').textContent).not.toMatch(
+        /La Odisea|Homero|Canto III|42 min|3 notas|LO QUE ESTABAS/,
+      );
     });
 
     it('FEEDBACK_MAX_CHARS equals 500 (desktop contract)', () => {

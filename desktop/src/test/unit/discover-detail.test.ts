@@ -527,6 +527,22 @@ describe('discover in-library derivation (X2)', () => {
     expect(onOpenBook).toHaveBeenCalledOnce();
   });
 
+  it('a download that just finished offers to open the book at once', async () => {
+    render(DiscoverDetail, {
+      props: {
+        detail: fakeBook(),
+        detailStatus: 'loaded',
+        t,
+        onDismiss: vi.fn(),
+        downloadState: 'imported',
+        inLibrary: true,
+      },
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('discover.inLibrary');
+    expect(screen.getByRole('button', { name: 'discover.openBook' })).toBeInTheDocument();
+    expect(screen.queryByText('discover.imported')).toBeNull();
+  });
+
   it('treats a whitespace-only or missing row as not in-library', () => {
     const blank = fakeLibraryBook({ filePath: '   ' });
     expect(openableCatalogBook([blank], blank.id)).toBeNull();

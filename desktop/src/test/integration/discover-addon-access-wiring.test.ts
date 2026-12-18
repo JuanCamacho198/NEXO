@@ -24,6 +24,9 @@ import {
   type CatalogSource,
   type PagedResult,
 } from '$lib/shared/services/catalog';
+import { toastQueue } from '$lib/shared/stores/ToastQueue.svelte';
+import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
+import type { ReaderBook } from '$lib/shared/types';
 import type { MessageKey } from '$lib/shared/i18n';
 import type { AddonManifestV3 } from '@nexo/addon-protocol';
 
@@ -100,6 +103,26 @@ const STREAM_ACCESS: AddonAccessResolution = {
       label: 'Read online',
       downloadable: false,
       externalUrl: EXTERNAL_URL,
+    },
+  ],
+};
+
+const TORRENT_HASH = '8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70';
+const TORRENT_ACCESS: AddonAccessResolution = {
+  canDownloadInApp: false,
+  downloadUrl: null,
+  options: [],
+  torrentOptions: [
+    {
+      source: 'torrent',
+      addonId: ADDON_ID,
+      infoHash: TORRENT_HASH,
+      title: 'An Archived Book, EPUB',
+      accessType: 'public-domain',
+      format: 'epub',
+      formatHint: 'epub',
+      sources: ['https://tracker-a.example/announce'],
+      contributors: [ADDON_ID],
     },
   ],
 };
@@ -234,6 +257,79 @@ describe('Discover addon access wiring', () => {
     discoverState.dismissDetail();
     await vi.waitFor(() => expect(document.querySelector(`a[href="${EXTERNAL_URL}"]`)).toBeNull());
     await vi.waitFor(() => expect(screen.queryByText('addons.readSheet.legalNotice')).toBeNull());
+  });
+
+  it('a finished addon download switches to the in-library state without reopening', async () => {
+    const user = userEvent.setup();
+    await addonConsent.grant(ADDON_ID);
+    const onOpenBook = vi.fn();
+    const row = {
+      id: 'local-1',
+      title: ADDON_BOOK.title,
+      sourceItemId: ADDON_BOOK.id,
+      filePath: 'C:/books/local-1.epub',
+    } as unknown as ReaderBook;
+    vi.spyOn(discoverState, 'startDownloadUrl').mockImplementation(async () => {
+      discoverState.downloadState = 'imported';
+      libraryState.books = [row];
+    });
+    render(DiscoverScreen, { t, onOpenBook });
+    await discoverState.openDetail(ADDON_BOOK);
+    const pdfRow = (await screen.findByText('PDF · 28.2 MB')).closest('li') as HTMLElement;
+    await user.click(within(pdfRow).getByRole('button', { name: 'discover.download' }));
+
+    await user.click(await screen.findByRole('button', { name: 'discover.openBook' }));
+    expect(onOpenBook).toHaveBeenCalledWith(expect.objectContaining({ id: 'local-1' }));
+    expect(screen.getByText('discover.inLibrary')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'discover.download' })).toBeNull();
+    libraryState.books = [];
+  });
+
+  it('starts a torrent transfer only when its button is clicked', async () => {
+    const user = userEvent.setup();
+    await addonConsent.grant(ADDON_ID);
+    resolveSpy.mockResolvedValue(TORRENT_ACCESS);
+    render(DiscoverScreen, { t });
+    await discoverState.openDetail(ADDON_BOOK);
+
+    const start = await screen.findByRole('button', { name: 'addons.readSheet.torrent.start' });
+    const starts = () => invokeLog.filter((entry) => entry.cmd === 'startTorrentTransfer');
+    expect(starts()).toEqual([]);
+    await user.click(start);
+    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+    expect(starts()[0].args).toEqual({
+      input: {
+        addonId: ADDON_ID,
+        bookId: ADDON_BOOK.id,
+        infoHash: TORRENT_HASH,
+        sources: ['https://tracker-a.example/announce'],
+        title: 'An Archived Book, EPUB',
+        formatHint: 'epub',
+      },
+    });
+  });
+
+  it('says why a torrent could not start', async () => {
+    const user = userEvent.setup();
+    await addonConsent.grant(ADDON_ID);
+    resolveSpy.mockResolvedValue(TORRENT_ACCESS);
+    const answer = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === 'startTorrentTransfer') {
+        throw JSON.stringify({ code: 'TORRENT_DISABLED', message: 'off', recoverable: true });
+      }
+      return answer(cmd, args);
+    });
+    render(DiscoverScreen, { t });
+    await discoverState.openDetail(ADDON_BOOK);
+
+    await user.click(await screen.findByRole('button', { name: 'addons.readSheet.torrent.start' }));
+    await vi.waitFor(() =>
+      expect(toastQueue.items.at(-1)).toMatchObject({
+        type: 'error',
+        message: 'addons.torrentTransfers.error.disabled',
+      }),
+    );
   });
 
   it('does not resolve addon access for non-addon books and keeps generic access links', async () => {

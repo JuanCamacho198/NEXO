@@ -329,6 +329,22 @@ describe('read-sheet state machine (real hook, injected ports)', () => {
     expect(calls.downloadUrls).toEqual([DOWNLOAD_URL]);
   });
 
+  it('imported leaves nothing to download again', async () => {
+    const { sheet, finishDownload } = sheetHarness({
+      resolve: () => Promise.resolve(DOWNLOAD_ACCESS),
+    });
+    await sheet.open(BOOK, ADDON_ID);
+    const pending = sheet.downloadOption(DOWNLOAD_URL);
+    await vi.waitFor(() => expect(sheet.state.kind).toBe('Downloading'));
+    finishDownload({ kind: 'imported' });
+    await pending;
+
+    const state = sheet.state;
+    if (state.kind !== 'Loaded') throw new Error(state.kind);
+    expect(state.access).toMatchObject({ owned: true, canDownloadInApp: false, downloadUrl: null });
+    expect(state.access.options.some((option) => option.downloadable === true)).toBe(false);
+  });
+
   it('imported with zero usable options lands on Empty', async () => {
     const { sheet, progress, finishDownload } = sheetHarness({
       resolve: () =>

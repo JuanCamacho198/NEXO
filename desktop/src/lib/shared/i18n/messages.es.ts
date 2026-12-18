@@ -890,6 +890,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'discover.imported': 'Añadido a tu biblioteca',
   'discover.downloadCancelled': 'Descarga cancelada',
   'discover.downloadFailed': 'Descarga fallida. Inténtalo de nuevo.',
+  'discover.torrentStarting': 'Buscando el torrent. Verás el progreso en Addons.',
   'discover.inLibrary': 'Ya está en tu biblioteca',
   'discover.openBook': 'Abrir libro',
   'synopsis.title': 'Sinopsis',
@@ -1494,6 +1495,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'modal.closeAria': 'Cerrar',
 
   // Crash feedback dialog
+  'feedback.neutralTitle': 'Envíanos tus comentarios',
+  'feedback.neutralBody': 'Cuéntanos qué pasó o qué te gustaría mejorar.',
   'feedback.sending': 'Enviando…',
   'feedback.attachBundle': 'Adjuntar diagnóstico técnico',
   'feedback.attachBundleHint':

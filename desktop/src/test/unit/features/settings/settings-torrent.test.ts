@@ -445,6 +445,9 @@ describe('SettingsTorrentSection component', () => {
     // The app's one switch look (SwitchTrack), not a green one of its own.
     expect(master.parentElement?.innerHTML).toContain('bg-(--color-surface-hover)');
     expect(master.parentElement?.innerHTML).not.toContain('--color-success');
+    // Its wrapper is not a flex box, where an inline track has no size at all.
+    const track = master.parentElement?.querySelector('[aria-hidden="true"]');
+    expect(track).toHaveClass('block', 'h-6', 'w-11');
     expect(screen.getByText('settings.torrent.warning')).toBeTruthy();
     expect((screen.getByTestId('torrent-engine-select') as HTMLSelectElement).value).toBe(
       'builtin',

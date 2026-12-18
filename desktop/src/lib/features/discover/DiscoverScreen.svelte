@@ -72,7 +72,7 @@
     if (libraryBook) onOpenBook?.(libraryBook);
   }
 
-  const addonReadSheet = createDiscoverAddonReadSheet();
+  const addonReadSheet = createDiscoverAddonReadSheet((key) => t(key));
   let openedAddonDetailKey: string | null = null;
 
   $effect(() => {
@@ -255,6 +255,7 @@
       onAddonDeny={() => void addonReadSheet.deny()}
       onAddonCancel={() => addonReadSheet.cancelDownload()}
       onAddonDownloadOption={(url) => void addonReadSheet.downloadOption(url)}
+      onAddonStartTorrent={(option) => void addonReadSheet.startTorrent(option)}
     />
   {/if}
 
