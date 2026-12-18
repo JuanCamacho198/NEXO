@@ -277,4 +277,150 @@ describe('TorrentTransfersPanel', () => {
       expect(screen.getByText('addons.torrentTransfers.error.disabled')).toBeTruthy(),
     );
   });
+  it('renders resolving_metadata, telemetry, open-book CTA, retry, delete-files and file picker modal', async () => {
+    const user = userEvent.setup();
+    const onOpenBook = vi.fn();
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'getTorrentTransfers') {
+        return [
+          transferDto({
+            infoHash: HASH,
+            title: 'Active Book',
+            status: 'downloading',
+            progressPercent: 50,
+            downloadedBytes: 1024 * 1024,
+            totalBytes: 2 * 1024 * 1024,
+            downloadSpeedBps: 512 * 1024,
+            uploadSpeedBps: 64 * 1024,
+            etaSeconds: 90,
+            peersConnected: 5,
+            peersSeen: 12,
+          }),
+          transferDto({
+            infoHash: '1111111111111111111111111111111111111111',
+            title: 'Resolving Book',
+            status: 'resolving_metadata',
+            progressPercent: 0,
+          }),
+          transferDto({
+            infoHash: '2222222222222222222222222222222222222222',
+            title: 'Paused Imported Book',
+            status: 'paused',
+            progressPercent: 100,
+            importStatus: 'imported',
+            importBookId: 'book-42',
+          }),
+          transferDto({
+            infoHash: '3333333333333333333333333333333333333333',
+            title: 'Failed Book',
+            status: 'error',
+            errorCode: 'TORRENT_CLIENT_TIMEOUT',
+            errorMessage: 'upstream socket timed out',
+          }),
+        ];
+      }
+      if (command === 'getTorrentFiles') {
+        return [
+          {
+            index: 0,
+            name: 'book.epub',
+            sizeBytes: 1024 * 1024,
+            downloadedBytes: 512 * 1024,
+            selected: true,
+            isReadableBook: true,
+          },
+          {
+            index: 1,
+            name: 'readme.txt',
+            sizeBytes: 1024,
+            downloadedBytes: 0,
+            selected: false,
+            isReadableBook: false,
+          },
+        ];
+      }
+      if (command === 'selectTorrentFiles') {
+        return [
+          {
+            index: 0,
+            name: 'book.epub',
+            sizeBytes: 1024 * 1024,
+            downloadedBytes: 512 * 1024,
+            selected: true,
+            isReadableBook: true,
+          },
+          {
+            index: 1,
+            name: 'readme.txt',
+            sizeBytes: 1024,
+            downloadedBytes: 0,
+            selected: true,
+            isReadableBook: false,
+          },
+        ];
+      }
+      if (command === 'retryTorrentTransfer') {
+        return transferDto({
+          infoHash: String(args?.infoHash ?? ''),
+          title: 'Failed Book',
+          status: 'resolving_metadata',
+        });
+      }
+      if (command === 'removeTorrentTransferWithData') {
+        return [];
+      }
+      return [];
+    });
+    const store = new TorrentTransfersStore({
+      invoke: invoke as unknown as TorrentTransferInvoke,
+      listen: async () => () => undefined,
+    });
+    render(TorrentTransfersPanel, { t, store, onOpenBook });
+
+    await vi.waitFor(() => expect(screen.getByText('Active Book')).toBeTruthy());
+    expect(screen.getByText('addons.torrentTransfers.status.resolving_metadata')).toBeTruthy();
+    expect(screen.getAllByTestId('transfer-bytes')[0]?.textContent).toContain('1 MB / 2 MB');
+    expect(screen.getAllByTestId('transfer-dl-speed')[0]?.textContent).toContain('512 KB/s');
+    expect(screen.getByTestId('transfer-ul-speed').textContent).toContain('64 KB/s');
+    expect(screen.getByTestId('transfer-eta')).toBeTruthy();
+    expect(screen.getByTestId('transfer-peers')).toBeTruthy();
+    expect(screen.getByTestId('transfer-error-message').textContent).toBe(
+      'upstream socket timed out',
+    );
+
+    // Paused at 100% with imported status shows Open book CTA
+    await user.click(screen.getByTestId('transfer-open-book'));
+    expect(onOpenBook).toHaveBeenCalledWith('book-42');
+
+    // Retry button on errored transfer
+    await user.click(screen.getByRole('button', { name: 'addons.torrentTransfers.retry' }));
+    expect(invoke).toHaveBeenCalledWith('retryTorrentTransfer', {
+      infoHash: '3333333333333333333333333333333333333333',
+    });
+
+    // Files modal on active transfer
+    const filesButtons = screen.getAllByRole('button', { name: 'addons.torrentTransfers.files' });
+    await user.click(filesButtons[0]!);
+    await vi.waitFor(() => expect(screen.getByTestId('torrent-files-list')).toBeTruthy());
+    expect(screen.getByTestId('torrent-file-readable-badge-0')).toBeTruthy();
+    await user.click(screen.getByTestId('torrent-file-checkbox-1'));
+    await user.click(
+      screen.getByRole('button', { name: 'addons.torrentTransfers.filesModal.apply' }),
+    );
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('selectTorrentFiles', {
+        infoHash: HASH,
+        fileIndices: [0, 1],
+      }),
+    );
+
+    // Delete files action
+    const deleteButtons = screen.getAllByRole('button', {
+      name: 'addons.torrentTransfers.deleteFiles',
+    });
+    await user.click(deleteButtons[0]!);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('removeTorrentTransferWithData', { infoHash: HASH }),
+    );
+  });
 });

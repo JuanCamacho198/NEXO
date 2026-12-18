@@ -584,6 +584,7 @@ export const messagesEn = {
   'addons.readSheet.torrent.title': 'Torrent options',
   'addons.readSheet.torrent.start': 'Start torrent',
   'addons.torrentTransfers.title': 'Torrent transfers',
+  'addons.torrentTransfers.status.resolving_metadata': 'Resolving metadata…',
   'addons.torrentTransfers.status.queued': 'Queued',
   'addons.torrentTransfers.status.downloading': 'Downloading',
   'addons.torrentTransfers.status.seeding': 'Seeding',
@@ -594,6 +595,28 @@ export const messagesEn = {
   'addons.torrentTransfers.pause': 'Pause',
   'addons.torrentTransfers.resume': 'Resume',
   'addons.torrentTransfers.cancel': 'Cancel',
+  'addons.torrentTransfers.retry': 'Retry',
+  'addons.torrentTransfers.deleteFiles': 'Delete files',
+  'addons.torrentTransfers.openBook': 'Open book',
+  'addons.torrentTransfers.files': 'Files',
+  'addons.torrentTransfers.peers': '{{connected}} / {{seen}} peers',
+  'addons.torrentTransfers.peersConnected': '{{connected}} peers',
+  'addons.torrentTransfers.eta': 'ETA {{eta}}',
+  'addons.torrentTransfers.filesModal.title': 'Torrent files',
+  'addons.torrentTransfers.filesModal.description':
+    'Choose which files to download from this torrent.',
+  'addons.torrentTransfers.filesModal.loading': 'Loading files…',
+  'addons.torrentTransfers.filesModal.empty':
+    'No files available yet. Wait for metadata to resolve.',
+  'addons.torrentTransfers.filesModal.readableBook': 'Book',
+  'addons.torrentTransfers.filesModal.apply': 'Apply selection',
+  'addons.torrentTransfers.filesModal.cancel': 'Cancel',
+  'addons.torrentTransfers.filesModal.saving': 'Applying…',
+  'addons.torrentTransfers.drawer.label': 'Open torrent transfers',
+  'addons.torrentTransfers.drawer.badge':
+    'Open torrent transfers, {{badge}} active ({{count}} total)',
+  'addons.torrentTransfers.drawer.title': 'Torrent transfers',
+  'addons.torrentTransfers.drawer.empty': 'No torrent transfers.',
   'addons.torrentTransfers.error.disabled': 'Torrent support is disabled in Settings.',
   'addons.torrentTransfers.error.consentAck':
     'Torrent support requires the legal responsibility acknowledgement in Settings.',
@@ -714,6 +737,7 @@ export const messagesEn = {
   'settings.torrent.endpoint.title': 'uTorrent endpoint',
   'settings.torrent.endpoint.description':
     'Classic uTorrent WebUI address on this computer (default http://127.0.0.1:8080/gui/). Public addresses are always blocked.',
+  'settings.torrent.endpoint.scheme': 'Scheme',
   'settings.torrent.endpoint.host': 'Host',
   'settings.torrent.endpoint.hostPlaceholder': '127.0.0.1',
   'settings.torrent.endpoint.port': 'Port',
@@ -734,6 +758,8 @@ export const messagesEn = {
     'Off by default. Only turn this on if uTorrent runs on another device in your private local network. Public and cloud metadata addresses stay blocked.',
   'settings.torrent.allowLan.warning':
     'LAN access is a separate opt-in for the torrent client only; it never relaxes the addon network guard.',
+  'settings.torrent.allowLan.httpWarning':
+    'Warning: LAN access over plain HTTP sends uTorrent credentials and commands unencrypted on your local network. Prefer HTTPS when available.',
   'settings.torrent.allowLan.saveFailed': 'Could not save the LAN opt-in',
   'settings.torrent.credentials.title': 'uTorrent credentials',
   'settings.torrent.credentials.description':
@@ -783,6 +809,8 @@ export const messagesEn = {
   'settings.torrent.builtin.downloadDir.placeholder': 'Leave empty to use the default folder',
   'settings.torrent.builtin.downloadDir.hint':
     'Use an absolute folder path. Leave empty to use the default folder above.',
+  'settings.torrent.builtin.downloadDir.browse': 'Browse…',
+  'settings.torrent.builtin.downloadDir.size': 'Current folder size: {{size}}',
   'settings.torrent.builtin.listenPort.label': 'Listen port',
   'settings.torrent.builtin.listenPort.hint': '0 uses a random free port.',
   'settings.torrent.builtin.dht.label': 'Enable DHT',
@@ -797,17 +825,37 @@ export const messagesEn = {
   'settings.torrent.builtin.seedPolicy.label': 'Seed policy',
   'settings.torrent.builtin.seedPolicy.stopAfterImport': 'Stop seeding after import (default)',
   'settings.torrent.builtin.seedPolicy.keepSeeding': 'Keep seeding after import',
+  'settings.torrent.builtin.seedPolicy.removeAndDeleteAfterImport':
+    'Remove torrent and delete downloaded files after import',
   'settings.torrent.builtin.seedPolicy.hint':
-    'Seeding stops once the file is imported unless you keep it running. Downloaded data is never deleted automatically.',
-  'settings.torrent.builtin.downloadRateCap.label': 'Download limit (bytes/s)',
-  'settings.torrent.builtin.uploadRateCap.label': 'Upload limit (bytes/s)',
+    'Controls what happens after a downloaded book is imported into your library.',
+  'settings.torrent.builtin.seedRatioLimit.label': 'Seed ratio limit (optional)',
+  'settings.torrent.builtin.seedRatioLimit.hint': '0 or empty means unlimited (max 100).',
+  'settings.torrent.builtin.seedTimeLimitMinutes.label': 'Seed time limit in minutes (optional)',
+  'settings.torrent.builtin.seedTimeLimitMinutes.hint': '0 or empty means unlimited (max 525600).',
+  'settings.torrent.builtin.downloadRateCap.label': 'Download limit (KB/s)',
+  'settings.torrent.builtin.uploadRateCap.label': 'Upload limit (KB/s)',
   'settings.torrent.builtin.rateCap.hint': '0 means unlimited.',
+  'settings.torrent.builtin.socksProxyUrl.label': 'SOCKS5 proxy URL (optional)',
+  'settings.torrent.builtin.socksProxyUrl.placeholder': 'socks5://127.0.0.1:1080',
+  'settings.torrent.builtin.socksProxyUrl.hint':
+    'Use socks5:// or socks5h:// to route peer traffic through a proxy.',
+  'settings.torrent.builtin.bindIp.label': 'Bind IP address (optional)',
+  'settings.torrent.builtin.bindIp.placeholder': 'Leave empty for any interface',
+  'settings.torrent.builtin.bindIp.hint':
+    'Optional IPv4 or IPv6 address to bind the built-in torrent socket (e.g. a VPN interface).',
   'settings.torrent.builtin.errors.portInvalid':
     'Listen port must be a whole number between 0 and 65535.',
   'settings.torrent.builtin.errors.dirInvalid':
     'Download folder must be an absolute path without ".." segments or control characters.',
   'settings.torrent.builtin.errors.rateCapInvalid':
-    'Rate limits must be whole numbers between 0 and 1000000000 bytes per second.',
+    'Rate limits must be whole numbers between 0 and 976562 KB/s.',
+  'settings.torrent.builtin.errors.seedRatioInvalid': 'Seed ratio limit must be between 0 and 100.',
+  'settings.torrent.builtin.errors.seedTimeInvalid':
+    'Seed time limit must be a whole number between 0 and 525600 minutes.',
+  'settings.torrent.builtin.errors.socksProxyInvalid':
+    'SOCKS5 proxy URL must start with socks5:// or socks5h://.',
+  'settings.torrent.builtin.errors.bindIpInvalid': 'Bind IP must be a valid IPv4 or IPv6 address.',
   'settings.torrent.test.okBuiltin': 'Built-in torrent engine is ready.',
   'settings.data.exportHighlights': 'Export highlights',
   'settings.data.exportHighlightsDescription': 'Highlights and notes · JSON or Markdown',

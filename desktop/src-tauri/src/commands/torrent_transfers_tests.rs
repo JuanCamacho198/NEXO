@@ -31,6 +31,7 @@ fn test_connection() -> Connection {
     conn.execute_batch(include_str!("../../migrations/0038_torrent_import.sql")).unwrap();
     conn.execute_batch(include_str!("../../migrations/0039_torrent_failure_isolation.sql"))
         .unwrap();
+    conn.execute_batch(include_str!("../../migrations/0040_torrent_improvements.sql")).unwrap();
     conn
 }
 fn test_repo() -> LibraryRepository {
@@ -101,6 +102,8 @@ fn live_torrent(
         added_at: Some(1000),
         completed_at: None,
         save_path: Some("/downloads".to_string()),
+        peers_connected: Some(3),
+        peers_seen: Some(12),
     }
 }
 #[derive(Default)]
@@ -247,12 +250,14 @@ fn validates_inputs_and_rebuilds_magnet_from_validated_fields_only() {
     let mut raw = sample_input(ADDON_A, HASH);
     raw.info_hash = format!("magnet:?xt=urn:btih:{HASH}");
     assert_eq!(validate_start_request(raw).unwrap_err().code, "TORRENT_INVALID_INPUT");
-    // Non-http(s) trackers are rejected at the addon boundary.
+    // Non-http(s)/udp trackers and malformed udp trackers are rejected at the addon boundary.
     for bad in [
         "magnet:?xt=urn:btih:0000000000000000000000000000000000000000",
         "javascript:alert(1)",
         "file:///C:/secret",
-        "udp://tracker.example:80/announce",
+        "udp://tracker.example/announce",
+        "udp://user:pass@tracker.example:80/announce",
+        "udp://tracker.example:80/announce#frag",
     ] {
         let mut input = sample_input(ADDON_A, HASH);
         input.sources = vec![bad.to_string()];
@@ -262,8 +267,12 @@ fn validates_inputs_and_rebuilds_magnet_from_validated_fields_only() {
             "source {bad}"
         );
     }
-    // Magnet builder accepts validated http(s)/udp trackers and rejects others.
+    // Validated udp://host:port trackers are accepted at the addon boundary and in the magnet builder.
     let udp = "udp://tracker.example:80/announce".to_string();
+    let mut udp_input = sample_input(ADDON_A, HASH);
+    udp_input.sources = vec![udp.clone()];
+    let validated_udp = validate_start_request(udp_input).unwrap();
+    assert_eq!(validated_udp.sources, vec![udp.clone()]);
     let built = build_magnet(HASH, &[udp.clone()]).unwrap();
     assert!(built.contains("&tr=udp%3A%2F%2Ftracker.example%3A80%2Fannounce"));
     assert!(build_magnet(HASH, &["file:///tmp/x".to_string()]).is_err());
@@ -457,6 +466,7 @@ fn reconcile_matches_registry_by_hash_across_restart_and_ignores_user_torrents()
         conn.execute_batch(include_str!("../../migrations/0038_torrent_import.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0039_torrent_failure_isolation.sql"))
             .unwrap();
+        conn.execute_batch(include_str!("../../migrations/0040_torrent_improvements.sql")).unwrap();
         let repo = LibraryRepository::new(conn);
         enable_all(&repo, ADDON_A);
         let request = sample_request(ADDON_A, HASH);
@@ -518,12 +528,16 @@ fn progress_mapping_covers_every_status_and_keeps_terminal_rows() {
         added_at: 1,
         last_status: TorrentTransferStatus::Queued,
         error_code: None,
+        error_message: None,
         progress_percent: 0.0,
         downloaded_bytes: 0,
         total_bytes: 0,
         download_speed_bps: 0,
         upload_speed_bps: 0,
         eta_seconds: 0,
+        peers_connected: None,
+        peers_seen: None,
+        seeding_started_at: None,
         updated_at: 1,
         last_progress_at: None,
         stalled: false,
@@ -836,12 +850,16 @@ fn base_row(addon_id: &str, hash: &str) -> TorrentTransferRow {
         added_at: 1,
         last_status: TorrentTransferStatus::Queued,
         error_code: None,
+        error_message: None,
         progress_percent: 0.0,
         downloaded_bytes: 0,
         total_bytes: 0,
         download_speed_bps: 0,
         upload_speed_bps: 0,
         eta_seconds: 0,
+        peers_connected: None,
+        peers_seen: None,
+        seeding_started_at: None,
         updated_at: 1,
         last_progress_at: None,
         stalled: false,
@@ -890,9 +908,11 @@ fn stalled_tracking_warns_without_killing_row_and_recovers() {
     assert_eq!(row.last_status, TorrentTransferStatus::Downloading);
     let dto = row_to_dto(row.clone());
     assert_eq!(dto.warning_code.as_deref(), Some(WARNING_CODE_STALLED));
-    assert!(!row_keeps_poller_alive(&row));
+    // Stalled transfers stay on the slow 60s backoff poll instead of shutting down the poller.
+    assert!(row_keeps_poller_alive(&row));
+    assert_eq!(poller_interval_for_rows(&[row.clone()]), Some(TORRENT_STALLED_POLL_INTERVAL));
 
-    // Progress resumes: warning clears and the row keeps polling again.
+    // Progress resumes: warning clears and the row returns to the fast 4s poll interval.
     torrent.downloaded_bytes = 1024;
     torrent.progress_permille = 500;
     torrent.progress_percent = 50.0;
@@ -902,6 +922,7 @@ fn stalled_tracking_warns_without_killing_row_and_recovers() {
     assert_eq!(row.last_progress_at, Some(resumed_at));
     assert_eq!(row.last_status, TorrentTransferStatus::Downloading);
     assert!(row_keeps_poller_alive(&row));
+    assert_eq!(poller_interval_for_rows(&[row]), Some(TORRENT_POLL_INTERVAL));
 }
 #[test]
 fn poll_backoff_bounds_mock_server_hits_over_simulated_window() {
@@ -1111,4 +1132,103 @@ async fn embedded_failures_attribute_and_clear_per_addon_health() {
     assert_eq!(health[0].reason_code, "TORRENT_CLIENT_UNREACHABLE");
     assert!(sync_addon_health_from_rows(conn, &[healthy], 1030).unwrap());
     assert!(load_addon_health(conn, 1031).unwrap().is_empty());
+}
+
+#[test]
+fn resolving_metadata_survives_poll_and_transitions_on_resolve_or_error() {
+    let conn = test_connection();
+    let request = sample_request(ADDON_A, HASH);
+    let mut row = persist_started_transfer_with_status(
+        &conn,
+        &request,
+        TorrentTransferStatus::ResolvingMetadata,
+        1000,
+    )
+    .unwrap();
+    assert_eq!(row.last_status, TorrentTransferStatus::ResolvingMetadata);
+    let dto_json = serde_json::to_value(row_to_dto(row.clone())).unwrap();
+    assert_eq!(dto_json["status"], "resolving_metadata");
+
+    // Absent from client list while resolving must NOT mark it TORRENT_TRANSFER_NOT_IN_CLIENT.
+    apply_torrent_snapshot(&mut row, None, 1005);
+    assert_eq!(row.last_status, TorrentTransferStatus::ResolvingMetadata);
+    assert_eq!(row.error_code, None);
+
+    // Metadata resolution error persists code and human-readable message.
+    apply_metadata_error(&conn, HASH, "TORRENT_CLIENT_TIMEOUT", "metadata timed out", 1010)
+        .unwrap();
+    let errored = load_transfer_row(&conn, HASH).unwrap().unwrap();
+    assert_eq!(errored.last_status, TorrentTransferStatus::Error);
+    assert_eq!(errored.error_code.as_deref(), Some("TORRENT_CLIENT_TIMEOUT"));
+    assert_eq!(errored.error_message.as_deref(), Some("metadata timed out"));
+
+    // Metadata resolved transitions cleanly to queued and clears errors.
+    apply_metadata_resolved(&conn, HASH, 1020).unwrap();
+    let queued = load_transfer_row(&conn, HASH).unwrap().unwrap();
+    assert_eq!(queued.last_status, TorrentTransferStatus::Queued);
+    assert_eq!(queued.error_code, None);
+    assert_eq!(queued.error_message, None);
+}
+
+#[test]
+fn should_stop_seeding_enforces_ratio_and_time_limits() {
+    let mut row = base_row(ADDON_A, HASH);
+    row.last_status = TorrentTransferStatus::Seeding;
+    row.import_status = TorrentImportStatus::Imported;
+    row.seeding_started_at = Some(1000);
+
+    let mut torrent = live_torrent(HASH, TorrentStatus::Seeding, 1, 1000);
+    torrent.ratio_permille = 1500; // ratio 1.5
+
+    let mut settings = TorrentSettingsRecord::default();
+    settings.builtin_seed_policy = TorrentSeedPolicy::KeepSeeding;
+    settings.seed_ratio_limit = Some(2.0);
+    settings.seed_time_limit_minutes = Some(60);
+
+    // Neither ratio nor time cap reached yet.
+    assert!(!should_stop_seeding(&row, &torrent, &settings, 1000 + 30 * 60));
+    // Ratio cap reached.
+    torrent.ratio_permille = 2000;
+    assert!(should_stop_seeding(&row, &torrent, &settings, 1000 + 30 * 60));
+    // Time cap reached even with low ratio.
+    torrent.ratio_permille = 500;
+    assert!(should_stop_seeding(&row, &torrent, &settings, 1000 + 60 * 60));
+    // Never stops before import completes.
+    row.import_status = TorrentImportStatus::Pending;
+    assert!(!should_stop_seeding(&row, &torrent, &settings, 1000 + 120 * 60));
+}
+
+#[test]
+fn map_torrent_files_to_dtos_sets_selection_and_readable_book_flags() {
+    let files = vec![
+        TorrentFile {
+            name: "folder/book.epub".to_string(),
+            size_bytes: 1024,
+            downloaded_bytes: 512,
+            priority: FilePriority::Normal,
+        },
+        TorrentFile {
+            name: "folder/readme.txt".to_string(),
+            size_bytes: 100,
+            downloaded_bytes: 0,
+            priority: FilePriority::Skip,
+        },
+        TorrentFile {
+            name: "comic.cbz".to_string(),
+            size_bytes: 2048,
+            downloaded_bytes: 2048,
+            priority: FilePriority::High,
+        },
+    ];
+    let dtos = map_torrent_files_to_dtos(&files);
+    assert_eq!(dtos.len(), 3);
+    assert_eq!(dtos[0].index, 0);
+    assert!(dtos[0].selected);
+    assert!(dtos[0].is_readable_book);
+    assert_eq!(dtos[1].index, 1);
+    assert!(!dtos[1].selected);
+    assert!(!dtos[1].is_readable_book);
+    assert_eq!(dtos[2].index, 2);
+    assert!(dtos[2].selected);
+    assert!(dtos[2].is_readable_book);
 }

@@ -159,6 +159,7 @@ mod tests {
         conn.execute_batch(include_str!("../../migrations/0037_torrent_transfers.sql")).unwrap();
         conn.execute_batch(include_str!("../../migrations/0039_torrent_failure_isolation.sql"))
             .unwrap();
+        conn.execute_batch(include_str!("../../migrations/0040_torrent_improvements.sql")).unwrap();
         conn
     }
 

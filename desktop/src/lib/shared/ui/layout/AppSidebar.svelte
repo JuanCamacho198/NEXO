@@ -6,9 +6,12 @@
   import StatusChip from '$lib/shared/ui/forms/StatusChip.svelte';
   import NotificationCenter from '$lib/shared/ui/feedback/NotificationCenter.svelte';
   import NotificationArrivalAnnouncer from '$lib/shared/ui/feedback/NotificationArrivalAnnouncer.svelte';
+  import TorrentTransfersDrawer from '$lib/features/addons/components/TorrentTransfersDrawer.svelte';
   import { notificationCenter, markAllRead } from '$lib/shared/stores/notificationCenter.svelte';
+  import { torrentTransfersStore } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
   import { Tooltip } from 'bits-ui';
   import Bell from 'lucide-svelte/icons/bell';
+  import Download from 'lucide-svelte/icons/download';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import PanelLeftClose from 'lucide-svelte/icons/panel-left-close';
   import PanelLeftOpen from 'lucide-svelte/icons/panel-left-open';
@@ -34,6 +37,12 @@
   let collapsed = $state(false);
 
   let notificationOpen = $state(false);
+  let transfersOpen = $state(false);
+
+  $effect(() => {
+    void torrentTransfersStore.init();
+    return () => torrentTransfersStore.dispose();
+  });
 
   /**
    * Collapsing the rail used to remove every label in the first frame while the
@@ -95,6 +104,12 @@
    */
   const unreadBadgeText = $derived(
     notificationCenter.unreadCount > 9 ? '9+' : String(notificationCenter.unreadCount),
+  );
+
+  const torrentBadgeCount = $derived(torrentTransfersStore.badgeCount);
+  const torrentBadgeText = $derived(torrentBadgeCount > 9 ? '9+' : String(torrentBadgeCount));
+  const showTorrentTransfersButton = $derived(
+    torrentTransfersStore.transfers.length > 0 || torrentBadgeCount > 0,
   );
 </script>
 
@@ -285,6 +300,54 @@
       <ThemeToggle {t} />
     {/if}
 
+    {#if showTorrentTransfersButton}
+      <button
+        type="button"
+        onclick={() => (transfersOpen = true)}
+        data-testid="sidebar-torrent-transfers-button"
+        class="relative flex w-full items-center rounded-(--radius-lg) py-2.5 text-sm font-medium text-(--color-secondary) transition-colors hover:bg-(--color-surface-subtle) hover:text-(--color-primary) {focusRing}"
+        class:justify-center={collapsed}
+        class:gap-3={!collapsed}
+        class:px-3.5={!collapsed}
+        aria-label={torrentBadgeCount > 0
+          ? t('addons.torrentTransfers.drawer.badge', {
+              badge: torrentBadgeText,
+              count: torrentTransfersStore.transfers.length,
+            })
+          : t('addons.torrentTransfers.drawer.label')}
+      >
+        <span class="relative shrink-0 text-(--color-text-muted)">
+          <Download size={18} strokeWidth={1.8} aria-hidden="true" />
+          {#if torrentBadgeCount > 0 && collapsed}
+            <span
+              class="absolute -top-1.5 -right-1.5 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-(--color-accent) px-1 text-[10px] font-bold text-(--color-background)"
+              aria-hidden="true"
+            >
+              {torrentBadgeText}
+            </span>
+          {/if}
+        </span>
+        <span
+          class={labelFadeClass}
+          class:max-w-0={collapsed}
+          class:opacity-0={collapsed}
+          class:max-w-full={!collapsed}
+          class:opacity-100={!collapsed}
+          aria-hidden={collapsed ? 'true' : undefined}
+        >
+          {t('addons.torrentTransfers.drawer.title')}
+        </span>
+        {#if torrentBadgeCount > 0 && !collapsed}
+          <span
+            class="ml-auto flex min-h-5 min-w-5 items-center justify-center rounded-full bg-(--color-accent) px-1.5 text-[11px] font-bold tabular-nums text-(--color-background)"
+            aria-hidden="true"
+          >
+            {torrentBadgeText}
+          </span>
+        {/if}
+      </button>
+    {/if}
+
     <button
       type="button"
       onclick={openNotificationCenter}
@@ -381,3 +444,4 @@
 
 <NotificationArrivalAnnouncer {t} />
 <NotificationCenter bind:open={notificationOpen} {t} />
+<TorrentTransfersDrawer bind:open={transfersOpen} {t} />

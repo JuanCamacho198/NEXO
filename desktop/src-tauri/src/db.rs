@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 40] = [
+const MIGRATIONS: [(&str, &str); 41] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -73,6 +73,7 @@ const MIGRATIONS: [(&str, &str); 40] = [
         "0039_torrent_failure_isolation",
         include_str!("../migrations/0039_torrent_failure_isolation.sql"),
     ),
+    ("0040_torrent_improvements", include_str!("../migrations/0040_torrent_improvements.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -134,6 +135,8 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
                         && has_column(&tx, "installed_addons", "updated_at")?)
                     || (name == "0037_addon_resilience"
                         && has_column(&tx, "installed_addons", "last_ok_at")?)
+                    || (name == "0040_torrent_improvements"
+                        && has_column(&tx, "torrent_transfers", "error_message")?)
                     // 0014/0019 are all-or-nothing batches of ADD COLUMN statements, so the
                     // last column is the completion marker: SQLite applies a batch with
                     // execute_batch atomically, so either every column landed or none did.

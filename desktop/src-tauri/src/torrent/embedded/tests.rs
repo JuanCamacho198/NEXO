@@ -679,12 +679,16 @@ async fn failure_paths_map_to_typed_codes_without_crashing_and_never_storm() {
         added_at: 1,
         last_status: TorrentTransferStatus::Downloading,
         error_code: None,
+        error_message: None,
         progress_percent: 0.0,
         downloaded_bytes: 0,
         total_bytes: 0,
         download_speed_bps: 0,
         upload_speed_bps: 0,
         eta_seconds: 0,
+        peers_connected: None,
+        peers_seen: None,
+        seeding_started_at: None,
         updated_at: 1,
         last_progress_at: None,
         stalled: false,
@@ -702,7 +706,11 @@ async fn failure_paths_map_to_typed_codes_without_crashing_and_never_storm() {
     apply_torrent_snapshot(&mut row, Some(&downloading), 1000 + TORRENT_STALL_WINDOW_SECONDS);
     assert!(row.stalled);
     assert_eq!(row.last_status, TorrentTransferStatus::Downloading);
-    assert!(!row_keeps_poller_alive(&row));
+    assert!(row_keeps_poller_alive(&row));
+    assert_eq!(
+        crate::commands::torrent_transfers::poller_interval_for_rows(&[row]),
+        Some(crate::commands::torrent_transfers::TORRENT_STALLED_POLL_INTERVAL)
+    );
 
     // Backoff: repeated identical engine failures log once and bound polling.
     let mut backoff = PollBackoff::new();
@@ -730,4 +738,37 @@ async fn failure_paths_map_to_typed_codes_without_crashing_and_never_storm() {
     let unknown = "C".repeat(40);
     let missing = client.get_files(&unknown).await.unwrap_err();
     assert_eq!(torrent_client_error_code(&missing), ("TORRENT_CLIENT_API_ERROR", true));
+}
+
+#[test]
+fn socks_proxy_url_validation_accepts_socks5_and_rejects_others() {
+    use super::validate_socks_proxy_url;
+    assert!(validate_socks_proxy_url("socks5://127.0.0.1:1080").is_ok());
+    assert!(validate_socks_proxy_url("socks5h://user:pass@proxy.local:1080").is_ok());
+    for bad in [
+        "",
+        "http://127.0.0.1:8080",
+        "https://127.0.0.1:8080",
+        "socks5://127.0.0.1",
+        "socks5://127.0.0.1:1080#frag",
+        "socks5://127.0.0.1:1080 with space",
+    ] {
+        assert!(
+            matches!(validate_socks_proxy_url(bad), Err(TorrentError::InvalidConfig(_))),
+            "expected InvalidConfig for {bad}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn default_dual_stack_listener_starts_cleanly() {
+    let temp = tempdir().expect("tempdir");
+    let settings = EmbeddedTorrentSettings::new(temp.path().join("torrents"))
+        .with_listen_port(0)
+        .with_dht(false)
+        .with_trackers(false);
+    let client = EmbeddedTorrentClient::start(settings).await.expect("start dual-stack engine");
+    assert!(client.listen_addr().is_some());
+    client.test_connection().await.expect("operational");
+    client.shutdown().await;
 }
