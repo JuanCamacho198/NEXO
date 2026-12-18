@@ -23,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -38,6 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
@@ -696,6 +700,22 @@ fun PdfJsReaderContent(
         viewModel = currentViewModel,
         webView = webView,
     )
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, webView) {
+        val currentWebView = webView ?: return@DisposableEffect onDispose {}
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE -> currentWebView.onPause()
+                    Lifecycle.Event.ON_RESUME -> currentWebView.onResume()
+                    else -> Unit
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     Box(modifier = modifier) {
         key(webViewGeneration) {
             AndroidView(
@@ -859,6 +879,11 @@ fun PdfJsReaderContent(
                 onRelease = {
                     webView = null
                     viewportState.value = null
+                    it.stopLoading()
+                    it.onPause()
+                    it.loadUrl("about:blank")
+                    it.clearHistory()
+                    it.removeAllViews()
                     it.destroy()
                 },
             )
