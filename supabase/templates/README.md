@@ -21,7 +21,7 @@ En Supabase: **Authentication > Email Templates**.
 
 1. Publica las imágenes: `nexo-web/public/email/*.png` tiene que estar en `https://trynexo.app/email/`.
    `nexo-web` se despliega con una etiqueta `nexo-web-v*` o con una versión nueva de la app.
-   Comprueba que `https://trynexo.app/email/nexo-logo.png` abre.
+   Comprueba que `https://trynexo.app/email/nexo-mark.png` abre.
 2. Publica primero las apps que piden el código. Las versiones que esperan un enlace dejan de
    poder activar cuentas y cambiar contraseñas en cuanto se pegan estas plantillas.
 3. En Supabase, en el proveedor **Email**, comprueba que el código tiene 6 dígitos
@@ -47,8 +47,12 @@ No edites `compiled/` a mano.
 cd supabase/templates
 bun install
 bun run render       # genera compiled/ y lo comprueba
-bun src/images.ts    # solo si cambian el logo o el libro (necesita `bun install` en nexo-web)
+bun src/images.ts    # solo si cambia el marcador o el libro (necesita `bun install` en nexo-web)
 ```
 
 Dos límites de Supabase: borra los comentarios HTML (los condicionales de Outlook
 `<!--[if mso]>` no sirven) y solo envía la versión HTML, sin texto plano.
+
+El marcador y el libro son fondos CSS y «NEXO» es texto. Así el modo oscuro de Gmail cambia el color
+de las letras, y con las imágenes bloqueadas queda solo «NEXO», sin marcos rotos. Outlook para Windows
+no pinta fondos CSS: ahí siempre se ve solo «NEXO».

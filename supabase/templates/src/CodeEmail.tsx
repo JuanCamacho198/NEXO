@@ -14,12 +14,19 @@ interface TableProps {
   children: ReactNode;
   className?: string;
   style?: CSSProperties;
-  width?: string;
+  width?: string | null;
 }
 
 function Table({ children, width = '100%', ...rest }: TableProps): ReactElement {
   return (
-    <table role="presentation" width={width} cellPadding={0} cellSpacing={0} border={0} {...rest}>
+    <table
+      role="presentation"
+      width={width ?? undefined}
+      cellPadding={0}
+      cellSpacing={0}
+      border={0}
+      {...rest}
+    >
       <tbody>{children}</tbody>
     </table>
   );
@@ -34,47 +41,68 @@ const footerLink: CSSProperties = {
   textDecoration: 'none',
 };
 
+/**
+ * Decorative art goes in a background, not an <img>: blocked images then leave
+ * empty space instead of a broken-image frame. Some Gmail accounts drop
+ * `background-size` but accept it in the shorthand; Yahoo is the opposite.
+ */
+function art(file: string, position: string, width: number, height: number): CSSProperties {
+  const url = `url('${ASSETS_URL}/${file}')`;
+  return {
+    background: `${url} no-repeat ${position} / ${width}px ${height}px`,
+    backgroundImage: url,
+    backgroundRepeat: 'no-repeat',
+    backgroundPosition: position,
+    backgroundSize: `${width}px ${height}px`,
+  };
+}
+
+/** Word (Outlook for Windows) paints no backgrounds: drop the room kept for the mark. */
+const flushInOutlook = { msoPaddingAlt: '0' } as CSSProperties;
+
 function BrandRow(): ReactElement {
   return (
     <Table>
       <tr>
-        <td align="left" valign="middle" style={{ padding: '0 0 10px 8px' }}>
-          <picture>
-            <source
-              srcSet={`${ASSETS_URL}/nexo-logo-dark.png`}
-              media="(prefers-color-scheme: dark)"
-            />
-            <img
-              className="ink"
-              src={`${ASSETS_URL}/nexo-logo.png`}
-              alt="NEXO"
-              width={136}
-              height={64}
-              style={{
-                display: 'block',
-                border: 0,
-                fontFamily: FONT,
-                fontSize: 28,
-                lineHeight: '64px',
-                fontWeight: 700,
-                letterSpacing: 6,
-                color: light.ink,
-              }}
-            />
-          </picture>
+        <td align="left" valign="middle" style={{ padding: '4px 0 14px 24px' }}>
+          <Table width={null}>
+            <tr>
+              <td
+                height={46}
+                valign="middle"
+                style={{
+                  height: 46,
+                  paddingLeft: 42,
+                  ...flushInOutlook,
+                  ...art('nexo-mark.png', 'left center', 32, 46),
+                }}
+              >
+                <span
+                  className="ink"
+                  style={{
+                    fontFamily: FONT,
+                    fontSize: 24,
+                    lineHeight: '46px',
+                    fontWeight: 700,
+                    letterSpacing: 4,
+                    whiteSpace: 'nowrap',
+                    color: light.ink,
+                  }}
+                >
+                  NEXO
+                </span>
+              </td>
+            </tr>
+          </Table>
         </td>
         <td
-          align="right"
-          valign="bottom"
-          style={{ padding: '0 28px 0 0', fontSize: 0, lineHeight: 0 }}
+          width={120}
+          style={{ fontSize: 0, lineHeight: 0, ...art('book.png', 'right bottom', 120, 60) }}
         >
-          <img
-            src={`${ASSETS_URL}/book.png`}
-            alt=""
-            width={120}
-            height={60}
-            style={{ display: 'block', border: 0 }}
-          />
+          {'\u00A0'}
+        </td>
+        <td width={28} style={{ fontSize: 0, lineHeight: 0 }}>
+          {'\u00A0'}
         </td>
       </tr>
     </Table>

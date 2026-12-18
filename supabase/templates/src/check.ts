@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { copy, footer, type EmailKind, type Locale } from './copy';
 import { ASSETS_URL, dark, light } from './theme';
@@ -5,6 +6,8 @@ import { ASSETS_URL, dark, light } from './theme';
 const GMAIL_CLIP_BYTES = 102 * 1024;
 const IF_ENGLISH = '{{ if eq .Data.locale "en" }}';
 const ALLOWED_ACTIONS = [IF_ENGLISH, '{{ else }}', '{{ end }}', '{{ .Token }}', '{{ .Email }}'];
+
+const IMAGES = ['nexo-mark.png', 'book.png'];
 
 let failures = 0;
 function expect(condition: boolean, message: string): void {
@@ -45,13 +48,16 @@ function checkBranch(html: string, kind: EmailKind, locale: Locale): void {
   expect(links.length === allowed.length, `${name}: ${links.length} links`);
   for (const link of links) expect(allowed.includes(link), `${name}: unexpected link ${link}`);
 
-  const images = [...html.matchAll(/(?:src|srcSet|srcset)="([^"]*)"/g)].map((match) => match[1]);
-  for (const image of images) {
-    expect(image.startsWith(`${ASSETS_URL}/`) && image.endsWith('.png'), `${name}: image ${image}`);
-  }
-  for (const [tag] of html.matchAll(/<img[^>]*>/g)) {
-    expect(/ alt="/.test(tag), `${name}: image without alt`);
-  }
+  expect(!/<(img|picture|source)\b/.test(html), `${name}: art must be a background, not an <img>`);
+  expect(/<span[^>]*>NEXO<\/span>/.test(html), `${name}: NEXO as live text`);
+  const images = new Set(
+    [...html.matchAll(/url\((?:&#x27;|')([^)]*?)(?:&#x27;|')\)/g)].map((match) => match[1]),
+  );
+  expect(
+    count(html, 'url(') > 0 && images.size === IMAGES.length,
+    `${name}: ${images.size} images`,
+  );
+  for (const image of IMAGES) expect(images.has(`${ASSETS_URL}/${image}`), `${name}: ${image}`);
 }
 
 function luminance(hex: string): number {
@@ -81,6 +87,11 @@ for (const [mode, theme] of Object.entries({ light, dark })) {
     expect(ratio >= 4.5, `${mode} ${name}: contrast ${ratio.toFixed(2)}`);
     console.log(`${mode} ${name}: ${ratio.toFixed(2)}`);
   }
+}
+
+for (const image of IMAGES) {
+  const file = new URL(`../../../nexo-web/public/email/${image}`, import.meta.url);
+  expect(existsSync(file), `missing ${image} in nexo-web/public/email`);
 }
 
 for (const kind of Object.keys(copy) as EmailKind[]) {
