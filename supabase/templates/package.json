@@ -1,0 +1,14 @@
+{
+  "name": "nexo-email-templates",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render": "bun src/render.tsx && bun src/check.ts",
+    "check": "bun src/check.ts"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "react-email": "6.11.21"
+  }
+}
