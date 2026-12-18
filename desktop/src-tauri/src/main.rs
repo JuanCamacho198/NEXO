@@ -220,6 +220,16 @@ fn main() {
                 eprintln!("[nexo] menu command dispatch failed: {err}");
             }
         })
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(focused) => {
+                nexo_desktop::memory::sync_window_power_state(window, *focused);
+            }
+            tauri::WindowEvent::Resized(_) => {
+                let focused = window.is_focused().unwrap_or(false);
+                nexo_desktop::memory::sync_window_power_state(window, focused);
+            }
+            _ => {}
+        })
         .setup(|app| {
             let state = build_state(app.handle()).map_err(std::io::Error::other)?;
             app.manage(state);

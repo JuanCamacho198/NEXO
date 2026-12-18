@@ -1,8 +1,8 @@
 <script lang="ts">
   import { connectionStatus } from '$lib/stores/connectionStatus.svelte';
   import { tick, untrack } from 'svelte';
-  import PdfViewer from '../viewer-pdf/PdfViewer.svelte';
-  import EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
+  import type PdfViewerType from '../viewer-pdf/PdfViewer.svelte';
+  import type EpubNativeViewerType from '../viewer-epub/EpubNativeViewer.svelte';
   import SearchPanel from '../panels/SearchPanel.svelte';
   import { createEpubLiveSearch } from '../viewer-epub/search/useEpubLiveSearch.svelte';
   import type { BookSearchHit } from '../viewer-epub/search/epubBookSearch';
@@ -177,8 +177,15 @@
   // svelte-ignore state_referenced_locally
   const dictionaryLookupPort = dictionaryLookupPortProp ?? new TauriDictionaryLookupAdapter();
 
-  let pdfRef: PdfViewer | null = $state(null);
-  let epubRef: EpubNativeViewer | null = $state(null);
+  let pdfRef: PdfViewerType | null = $state(null);
+  let epubRef: EpubNativeViewerType | null = $state(null);
+
+  let pdfViewerPromise: Promise<typeof import('../viewer-pdf/PdfViewer.svelte')> | null = null;
+  let epubViewerPromise: Promise<typeof import('../viewer-epub/EpubNativeViewer.svelte')> | null =
+    null;
+  const loadPdfViewer = () => (pdfViewerPromise ??= import('../viewer-pdf/PdfViewer.svelte'));
+  const loadEpubViewer = () =>
+    (epubViewerPromise ??= import('../viewer-epub/EpubNativeViewer.svelte'));
 
   const viewer = $derived(
     createViewerSelection(
@@ -1116,27 +1123,29 @@
           class:rounded-xl={!isFullscreen}
           class:shadow-lg={!isFullscreen}
         >
-          <PdfViewer
-            bind:this={pdfRef}
-            filePath={activeReadingBook.filePath}
-            bookId={activeReadingBook.id}
-            initialPage={Math.max(1, activeReadingBook.currentPage || 1)}
-            searchTargetLocator={jumpTarget}
-            readerSettings={localReaderSettings}
-            onPageChange={nav.handlePdfPageChange}
-            onSessionProgress={onPdfSessionProgress}
-            onselection={handleViewerSelection}
-            onselectionclear={() => dismissToolbar('pdf-onselectionclear')}
-            onHighlightAction={handleHighlightAction}
-            onTocReady={nav.handleTocReady}
-            externalTocNavigate={nav.tocNavigate}
-            {isFullscreen}
-            tocOpen={nav.showTocPanel}
-            persistedHighlights={highlightsState.persistedHighlights}
-            pageBookmarked={bookmarkHere.pageBookmark !== null}
-            bookmarkLabel={t('reader.bookmarkOnPage')}
-            {t}
-          />
+          {#await loadPdfViewer() then { default: PdfViewer }}
+            <PdfViewer
+              bind:this={pdfRef}
+              filePath={activeReadingBook.filePath}
+              bookId={activeReadingBook.id}
+              initialPage={Math.max(1, activeReadingBook.currentPage || 1)}
+              searchTargetLocator={jumpTarget}
+              readerSettings={localReaderSettings}
+              onPageChange={nav.handlePdfPageChange}
+              onSessionProgress={onPdfSessionProgress}
+              onselection={handleViewerSelection}
+              onselectionclear={() => dismissToolbar('pdf-onselectionclear')}
+              onHighlightAction={handleHighlightAction}
+              onTocReady={nav.handleTocReady}
+              externalTocNavigate={nav.tocNavigate}
+              {isFullscreen}
+              tocOpen={nav.showTocPanel}
+              persistedHighlights={highlightsState.persistedHighlights}
+              pageBookmarked={bookmarkHere.pageBookmark !== null}
+              bookmarkLabel={t('reader.bookmarkOnPage')}
+              {t}
+            />
+          {/await}
         </div>
       </div>
     {:else if viewer.kind === 'epub'}
@@ -1163,33 +1172,35 @@
           style:border={!isFullscreen ? `1px solid ${epubStageTheme.cardBorder}` : 'none'}
           style:box-shadow={!isFullscreen ? epubStageTheme.cardShadow : 'none'}
         >
-          <EpubNativeViewer
-            bind:this={epubRef}
-            filePath={activeReadingBook.filePath}
-            bookId={activeReadingBook.id}
-            initialLocation={readerState.cfiLocation}
-            initialPercentage={percentage}
-            searchTargetLocator={jumpTarget}
-            searchHighlight={epubSearchHighlight}
-            readerSettings={localReaderSettings}
-            onLocationContext={onReaderLocationContext}
-            onLocationChange={nav.handleEpubLocationChange}
-            onTocReady={nav.handleTocReady}
-            externalTocNavigate={nav.tocNavigate}
-            onselection={handleViewerSelection}
-            onselectionclear={handleSelectionClear}
-            {isFullscreen}
-            chromeVisible={isFullscreen ? chrome.bottomBarVisible : true}
-            hasSelectionMenu={showToolbar}
-            onSettingsChange={handleTextSettingsChange}
-            persistedHighlights={highlightsState.persistedHighlights}
-            onHighlightAction={handleHighlightAction}
-            onIframeMouseMove={(x, y) => chrome.handleForwardedMouse(x, y)}
-            onIframeMouseLeave={() => chrome.handleWorkspaceMouseLeave()}
-            onIframeClick={(x, isLink) => handleIframeTercileClick(x, isLink)}
-            cursorHidden={chrome.cursorHidden}
-            {t}
-          />
+          {#await loadEpubViewer() then { default: EpubNativeViewer }}
+            <EpubNativeViewer
+              bind:this={epubRef}
+              filePath={activeReadingBook.filePath}
+              bookId={activeReadingBook.id}
+              initialLocation={readerState.cfiLocation}
+              initialPercentage={percentage}
+              searchTargetLocator={jumpTarget}
+              searchHighlight={epubSearchHighlight}
+              readerSettings={localReaderSettings}
+              onLocationContext={onReaderLocationContext}
+              onLocationChange={nav.handleEpubLocationChange}
+              onTocReady={nav.handleTocReady}
+              externalTocNavigate={nav.tocNavigate}
+              onselection={handleViewerSelection}
+              onselectionclear={handleSelectionClear}
+              {isFullscreen}
+              chromeVisible={isFullscreen ? chrome.bottomBarVisible : true}
+              hasSelectionMenu={showToolbar}
+              onSettingsChange={handleTextSettingsChange}
+              persistedHighlights={highlightsState.persistedHighlights}
+              onHighlightAction={handleHighlightAction}
+              onIframeMouseMove={(x, y) => chrome.handleForwardedMouse(x, y)}
+              onIframeMouseLeave={() => chrome.handleWorkspaceMouseLeave()}
+              onIframeClick={(x, isLink) => handleIframeTercileClick(x, isLink)}
+              cursorHidden={chrome.cursorHidden}
+              {t}
+            />
+          {/await}
         </div>
       </div>
     {:else}
