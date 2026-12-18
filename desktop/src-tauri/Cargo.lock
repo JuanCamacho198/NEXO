@@ -3448,6 +3448,8 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
+ "webview2-com",
+ "windows 0.61.3",
  "zip 8.6.0",
 ]
 

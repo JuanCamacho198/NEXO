@@ -45,6 +45,10 @@ unicode-normalization = "0.1"
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
 tokio = { version = "1", features = ["sync", "time"] }
 
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 

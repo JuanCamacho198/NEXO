@@ -60,6 +60,7 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     viewport: pdfjsLib.PageViewport,
     requestId?: number,
   ): Promise<void>;
+  clearRasterCache(): void;
   cleanup(): void;
 } {
   let currentPageObj: pdfjsLib.PDFPageProxy | null = null;
@@ -309,6 +310,11 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     currentPageObj = null;
   }
 
+  function clearRasterCache(): void {
+    clearPrefetchTimer();
+    rasters.clear();
+  }
+
   return {
     get currentPageObj(): pdfjsLib.PDFPageProxy | null {
       return currentPageObj;
@@ -336,6 +342,7 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     renderPage,
     redrawAtScale,
     renderTextLayer,
+    clearRasterCache,
     cleanup,
   };
 }

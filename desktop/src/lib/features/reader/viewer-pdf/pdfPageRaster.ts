@@ -12,7 +12,7 @@ type RenderablePage = Pick<pdfjsLib.PDFPageProxy, 'getViewport' | 'render'>;
 type PageSource = { getPage(n: number): Promise<RenderablePage> };
 
 const MAX_RASTERS = 3;
-export const MAX_CANVAS_PIXELS = 4096 * 4096;
+export const MAX_CANVAS_PIXELS = 2560 * 2560;
 export const MAX_RASTER_DPR = 2;
 
 /**

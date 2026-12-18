@@ -84,7 +84,15 @@ pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
 
 pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
     let mut connection = Connection::open(db_path)?;
-    connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+    // Cap SQLite page cache (~2 MB) and enable WAL so FTS search indexes never
+    // grow unbounded in RSS and concurrent reads/writes don't stall.
+    connection.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -2000;",
+    )?;
 
     connection.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations (

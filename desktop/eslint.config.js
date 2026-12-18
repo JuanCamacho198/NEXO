@@ -144,6 +144,19 @@ export default [
     },
   },
   {
+    // Intentional code-splitting entry points (routes, PDF/EPUB engines, splash
+    // lottie) keep heavy chunks out of the initial V8 bundle while preserving
+    // the dynamic-import ban across services and stores.
+    files: [
+      'src/lib/shared/ui/layout/AppRouter.svelte',
+      'src/lib/features/reader/chrome/ReaderWorkspace.svelte',
+      'src/lib/features/splash/splashAnimation.ts',
+    ],
+    rules: {
+      'no-restricted-syntax': 'off',
+    },
+  },
+  {
     // P6 final: tests are allowed to import tauriClient via vi.mock and use dynamic import for lazy loading
     files: ['src/test/**'],
     rules: {

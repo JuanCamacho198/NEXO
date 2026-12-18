@@ -5,6 +5,7 @@ pub mod error;
 pub mod filename;
 pub mod layout;
 pub mod logger;
+pub mod memory;
 pub mod menu;
 pub mod models;
 pub mod queue;

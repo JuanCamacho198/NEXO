@@ -10,13 +10,13 @@
   faded out toward the text so every book tints the card differently without
   ever sitting under a word. A book without a cover gets the ember glow. -->
 <div
-  class="pointer-events-none absolute inset-y-0 right-0 -z-10 w-1/2 overflow-hidden [mask-image:linear-gradient(to_left,black,transparent)]"
+  class="pointer-events-none absolute inset-y-0 right-0 -z-10 w-1/2 overflow-hidden contain-strict [mask-image:linear-gradient(to_left,black,transparent)]"
   aria-hidden="true"
 >
   <SafeCover
     path={coverPath ?? ''}
     alt=""
-    className="size-full scale-125 object-cover opacity-(--hero-cover-tint) blur-3xl"
+    className="size-full scale-110 object-cover opacity-(--hero-cover-tint) blur-xl"
   >
     {#snippet fallback()}
       <div

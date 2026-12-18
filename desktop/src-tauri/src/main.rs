@@ -24,7 +24,13 @@ fn build_state(app: &AppHandle) -> Result<AppState, String> {
     }
 
     let queue_connection = Connection::open(&db_path).map_err(|err| err.to_string())?;
-    queue_connection.execute_batch("PRAGMA foreign_keys = ON;").map_err(|err| err.to_string())?;
+    queue_connection
+        .execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -1000;",
+        )
+        .map_err(|err| err.to_string())?;
     let repository = LibraryRepository::new(connection);
     let queue_repository = QueueRepository::new(queue_connection);
 
@@ -219,6 +225,16 @@ fn main() {
             if let Err(err) = app.emit(nexo_desktop::menu::MENU_EVENT, command) {
                 eprintln!("[nexo] menu command dispatch failed: {err}");
             }
+        })
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(focused) => {
+                nexo_desktop::memory::sync_window_power_state(window, *focused);
+            }
+            tauri::WindowEvent::Resized(_) => {
+                let focused = window.is_focused().unwrap_or(false);
+                nexo_desktop::memory::sync_window_power_state(window, focused);
+            }
+            _ => {}
         })
         .setup(|app| {
             let state = build_state(app.handle()).map_err(std::io::Error::other)?;

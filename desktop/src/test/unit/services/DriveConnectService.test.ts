@@ -717,7 +717,9 @@ describe('email account linking & account-switch guard', () => {
 
     const pending = beginDriveConnect();
     await waitForConnectStarted();
-    fireCallback('error=server_error&error_code=identity_already_exists&error_description=Identity+is+already+linked+to+another+user');
+    fireCallback(
+      'error=server_error&error_code=identity_already_exists&error_description=Identity+is+already+linked+to+another+user',
+    );
 
     const result = await pending;
     expect(result.kind).toBe('failure');

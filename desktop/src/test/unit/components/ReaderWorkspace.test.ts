@@ -70,10 +70,10 @@ describe('ReaderWorkspace', () => {
       onBackToHome: () => undefined,
     });
 
-    await fireEvent.click(screen.getByTestId('mock-pdfviewer-toggle'));
+    await fireEvent.click(await screen.findByTestId('mock-pdfviewer-toggle'));
     expect(requestFullscreen).toHaveBeenCalled();
   });
-  it('renders a fluid page container instead of the fixed 800px card (U2.1)', () => {
+  it('renders a fluid page container instead of the fixed 800px card (U2.1)', async () => {
     render(ReaderWorkspace, {
       activeReadingBook: makeBook(),
       t,
@@ -81,7 +81,7 @@ describe('ReaderWorkspace', () => {
     });
 
     expect(document.querySelector('.w-200')).toBeNull();
-    const card = screen.getByTestId('mock-pdfviewer-toggle').closest('div.rounded-xl');
+    const card = (await screen.findByTestId('mock-pdfviewer-toggle')).closest('div.rounded-xl');
     expect(card).not.toBeNull();
     expect(card?.className).toContain('w-full');
     expect(card?.className).toContain('shadow-lg');
@@ -94,7 +94,7 @@ describe('ReaderWorkspace', () => {
       onBackToHome: () => undefined,
     });
 
-    await fireEvent.click(screen.getByTestId('mock-pdfviewer-select'));
+    await fireEvent.click(await screen.findByTestId('mock-pdfviewer-select'));
     const toolbar = document.querySelector('.selection-toolbar');
     expect(toolbar).toBeTruthy();
     // The mock emits bounds (20,40)-(180,80) inside a container at (100,200).
@@ -161,14 +161,14 @@ describe('ReaderWorkspace', () => {
 
     expect(container.querySelector('div[aria-hidden="true"].h-16')).toBeNull();
   });
-  it('applies the paper inset to the document wrapper only (U1.5)', () => {
+  it('applies the paper inset to the document wrapper only (U1.5)', async () => {
     const { container } = render(ReaderWorkspace, {
       activeReadingBook: makeBook(),
       t,
       onBackToHome: () => undefined,
     });
 
-    const card = screen.getByTestId('mock-pdfviewer-toggle').closest('div.rounded-xl');
+    const card = (await screen.findByTestId('mock-pdfviewer-toggle')).closest('div.rounded-xl');
     const wrapper = card?.parentElement;
     expect(wrapper?.className).toContain('px-10');
     expect(wrapper?.className).toContain('py-6');

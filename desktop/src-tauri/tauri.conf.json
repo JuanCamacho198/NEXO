@@ -20,6 +20,7 @@
         "decorations": false,
         "titleBarStyle": "Overlay",
         "backgroundColor": "#1A1512",
+        "additionalBrowserArgs": "--disable-features=msSmartScreenProtection,msEdgeTranslate,OptimizationGuideModelDownloading,OptimizationHintsFetching,MediaRouter --disable-background-networking --disable-component-update",
         "trafficLightPosition": {
           "x": 16,
           "y": 20

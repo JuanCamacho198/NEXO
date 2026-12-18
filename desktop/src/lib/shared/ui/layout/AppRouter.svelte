@@ -24,21 +24,58 @@
   import { ContinueReadingSection, AppSidebar } from '$lib/shared/ui';
   import ShelfSection from '$lib/features/library/ShelfSection.svelte';
   import GradientImportButton from '$lib/features/home/components/GradientImportButton.svelte';
-  import { SettingsPanel } from '$lib/features/settings';
   import DeferredSkeleton from '$lib/shared/ui/feedback/DeferredSkeleton.svelte';
   import HomeContinueSkeleton from '$lib/features/home/components/HomeContinueSkeleton.svelte';
   import HomeShelfSkeleton from '$lib/features/home/components/HomeShelfSkeleton.svelte';
   import HomeWelcome from '$lib/features/home/components/HomeWelcome.svelte';
   import { openSampleBook } from '$lib/features/tours/openSampleBook';
   import HomeDesktopView from '$lib/features/home/components/HomeDesktopView.svelte';
-  import LibraryShelfScreen from '$lib/features/library/components/LibraryShelfScreen.svelte';
-  import { ReaderWorkspace } from '$lib/features/reader';
-  import HighlightsView from '$lib/features/highlights/components/HighlightsView.svelte';
-  import { ReadingStatisticsView } from '$lib/features/stats';
-  import WelcomeScreen from '$lib/features/welcome/WelcomeScreen.svelte';
-  import DictionaryView from '$lib/features/dictionary/components/DictionaryView.svelte';
-  import DiscoverScreen from '$lib/features/discover/DiscoverScreen.svelte';
-  import AddonsScreen from '$lib/features/addons/AddonsScreen.svelte';
+
+  // Route-level code splitting: secondary screens and the reader engines stay
+  // out of the initial V8 heap until the user actually navigates to them.
+  type LibraryShelfModule =
+    typeof import('$lib/features/library/components/LibraryShelfScreen.svelte');
+  type ReaderWorkspaceModule = typeof import('$lib/features/reader/chrome/ReaderWorkspace.svelte');
+  type HighlightsViewModule =
+    typeof import('$lib/features/highlights/components/HighlightsView.svelte');
+  type StatsViewModule =
+    typeof import('$lib/features/stats/components/ReadingStatisticsView.svelte');
+  type WelcomeScreenModule = typeof import('$lib/features/welcome/WelcomeScreen.svelte');
+  type DictionaryViewModule =
+    typeof import('$lib/features/dictionary/components/DictionaryView.svelte');
+  type DiscoverScreenModule = typeof import('$lib/features/discover/DiscoverScreen.svelte');
+  type AddonsScreenModule = typeof import('$lib/features/addons/AddonsScreen.svelte');
+  type SettingsPanelModule =
+    typeof import('$lib/features/settings/components/SettingsPanel.svelte');
+
+  let libraryShelfPromise: Promise<LibraryShelfModule> | null = null;
+  let readerWorkspacePromise: Promise<ReaderWorkspaceModule> | null = null;
+  let highlightsViewPromise: Promise<HighlightsViewModule> | null = null;
+  let statsViewPromise: Promise<StatsViewModule> | null = null;
+  let welcomeScreenPromise: Promise<WelcomeScreenModule> | null = null;
+  let dictionaryViewPromise: Promise<DictionaryViewModule> | null = null;
+  let discoverScreenPromise: Promise<DiscoverScreenModule> | null = null;
+  let addonsScreenPromise: Promise<AddonsScreenModule> | null = null;
+  let settingsPanelPromise: Promise<SettingsPanelModule> | null = null;
+
+  const loadLibraryShelf = (): Promise<LibraryShelfModule> =>
+    (libraryShelfPromise ??= import('$lib/features/library/components/LibraryShelfScreen.svelte'));
+  const loadReaderWorkspace = (): Promise<ReaderWorkspaceModule> =>
+    (readerWorkspacePromise ??= import('$lib/features/reader/chrome/ReaderWorkspace.svelte'));
+  const loadHighlightsView = (): Promise<HighlightsViewModule> =>
+    (highlightsViewPromise ??= import('$lib/features/highlights/components/HighlightsView.svelte'));
+  const loadStatsView = (): Promise<StatsViewModule> =>
+    (statsViewPromise ??= import('$lib/features/stats/components/ReadingStatisticsView.svelte'));
+  const loadWelcomeScreen = (): Promise<WelcomeScreenModule> =>
+    (welcomeScreenPromise ??= import('$lib/features/welcome/WelcomeScreen.svelte'));
+  const loadDictionaryView = (): Promise<DictionaryViewModule> =>
+    (dictionaryViewPromise ??= import('$lib/features/dictionary/components/DictionaryView.svelte'));
+  const loadDiscoverScreen = (): Promise<DiscoverScreenModule> =>
+    (discoverScreenPromise ??= import('$lib/features/discover/DiscoverScreen.svelte'));
+  const loadAddonsScreen = (): Promise<AddonsScreenModule> =>
+    (addonsScreenPromise ??= import('$lib/features/addons/AddonsScreen.svelte'));
+  const loadSettingsPanel = (): Promise<SettingsPanelModule> =>
+    (settingsPanelPromise ??= import('$lib/features/settings/components/SettingsPanel.svelte'));
 
   const showSidebar = $derived(routeShowsShell(navigationState.route));
   // The floating titlebar owns the window's top band over the content column;
@@ -128,7 +165,9 @@
     Standalone welcome screen — no sidebar, no main wrapper, no fly
     transition. The screen is itself the entire viewport.
   -->
-  <WelcomeScreen t={appState.t} />
+  {#await loadWelcomeScreen() then { default: WelcomeScreen }}
+    <WelcomeScreen t={appState.t} />
+  {/await}
 {:else if showSidebar}
   <div class="flex h-full min-w-0 flex-1 bg-(--color-shell-ground)">
     <AppSidebar
@@ -259,65 +298,77 @@
             </div>
           {:else if navigationState.route === 'library'}
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
-              <LibraryShelfScreen
-                books={libraryState.books}
-                isImporting={bulkImportState.isImporting}
-                t={appState.t}
-                onOpenSyncStatus={() => navigationState.navigateToSync()}
-                onImportBook={() => bulkImportState.handleImportFile()}
-                onOpenBook={(book: Parameters<typeof appState.startReading>[0]) => {
-                  void appState.startReading(book);
-                }}
-                onContinueReading={(book: Parameters<typeof appState.startReading>[0]) => {
-                  void appState.startReading(book);
-                }}
-                onToggleFavorite={(
-                  book: Parameters<typeof libraryState.handleToggleFavorite>[0],
-                ) => {
-                  void libraryState.handleToggleFavorite(book);
-                }}
-                onStatusChange={(
-                  book: Parameters<typeof libraryState.handleStatusChange>[0],
-                  status: string,
-                ) => {
-                  void libraryState.handleStatusChange(
-                    book,
-                    status as 'to_read' | 'reading' | 'completed',
-                  );
-                }}
-                onViewDetails={(book) => navigationState.openShelfDetails(book.id)}
-                onEdit={(book) => libraryState.handleEditBook(book)}
-                onRemoveBook={(book) => {
-                  libraryState.pendingRemoveBook = book;
-                }}
-                onDownloaded={() => {
-                  void appState.loadLibrary();
-                }}
-              />
+              {#await loadLibraryShelf() then { default: LibraryShelfScreen }}
+                <LibraryShelfScreen
+                  books={libraryState.books}
+                  isImporting={bulkImportState.isImporting}
+                  t={appState.t}
+                  onOpenSyncStatus={() => navigationState.navigateToSync()}
+                  onImportBook={() => bulkImportState.handleImportFile()}
+                  onOpenBook={(book: Parameters<typeof appState.startReading>[0]) => {
+                    void appState.startReading(book);
+                  }}
+                  onContinueReading={(book: Parameters<typeof appState.startReading>[0]) => {
+                    void appState.startReading(book);
+                  }}
+                  onToggleFavorite={(
+                    book: Parameters<typeof libraryState.handleToggleFavorite>[0],
+                  ) => {
+                    void libraryState.handleToggleFavorite(book);
+                  }}
+                  onStatusChange={(
+                    book: Parameters<typeof libraryState.handleStatusChange>[0],
+                    status: string,
+                  ) => {
+                    void libraryState.handleStatusChange(
+                      book,
+                      status as 'to_read' | 'reading' | 'completed',
+                    );
+                  }}
+                  onViewDetails={(book) => navigationState.openShelfDetails(book.id)}
+                  onEdit={(book) => libraryState.handleEditBook(book)}
+                  onRemoveBook={(book) => {
+                    libraryState.pendingRemoveBook = book;
+                  }}
+                  onDownloaded={() => {
+                    void appState.loadLibrary();
+                  }}
+                />
+              {/await}
             </div>
           {:else if navigationState.route === 'discover'}
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
-              <DiscoverScreen
-                t={appState.t}
-                onGoToLibrary={() => navigationState.navigateToLibrary()}
-                onOpenBook={(book) => void appState.startReading(book)}
-              />
+              {#await loadDiscoverScreen() then { default: DiscoverScreen }}
+                <DiscoverScreen
+                  t={appState.t}
+                  onGoToLibrary={() => navigationState.navigateToLibrary()}
+                  onOpenBook={(book) => void appState.startReading(book)}
+                />
+              {/await}
             </div>
           {:else if navigationState.route === 'addons'}
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
-              <AddonsScreen t={appState.t} />
+              {#await loadAddonsScreen() then { default: AddonsScreen }}
+                <AddonsScreen t={appState.t} />
+              {/await}
             </div>
           {:else if navigationState.route === 'stats'}
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
-              <ReadingStatisticsView {appState} t={appState.t} />
+              {#await loadStatsView() then { default: ReadingStatisticsView }}
+                <ReadingStatisticsView {appState} t={appState.t} />
+              {/await}
             </div>
           {:else if navigationState.route === 'highlights'}
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
-              <HighlightsView books={libraryState.books} t={appState.t} />
+              {#await loadHighlightsView() then { default: HighlightsView }}
+                <HighlightsView books={libraryState.books} t={appState.t} />
+              {/await}
             </div>
           {:else if navigationState.route === 'dictionary'}
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
-              <DictionaryView t={appState.t} />
+              {#await loadDictionaryView() then { default: DictionaryView }}
+                <DictionaryView t={appState.t} />
+              {/await}
             </div>
           {:else if navigationState.route === 'storage' || navigationState.route === 'sync'}
             <div
@@ -325,18 +376,20 @@
               class="w-full h-full flex-1 flex flex-col min-h-0"
             >
               <section class="w-full h-full flex-1 flex flex-col min-h-0">
-                <SettingsPanel
-                  isOpen={true}
-                  initialTab={navigationState.route === 'storage'
-                    ? 'almacenamiento'
-                    : 'sincronizacion'}
-                  onRequestClose={() => navigationState.navigateToHome()}
-                  t={appState.t}
-                  locale={settingsState.locale}
-                  onLocaleChange={settingsState.handleLocaleChange}
-                  books={libraryState.books}
-                  collections={libraryState.collections}
-                />
+                {#await loadSettingsPanel() then { default: SettingsPanel }}
+                  <SettingsPanel
+                    isOpen={true}
+                    initialTab={navigationState.route === 'storage'
+                      ? 'almacenamiento'
+                      : 'sincronizacion'}
+                    onRequestClose={() => navigationState.navigateToHome()}
+                    t={appState.t}
+                    locale={settingsState.locale}
+                    onLocaleChange={settingsState.handleLocaleChange}
+                    books={libraryState.books}
+                    collections={libraryState.collections}
+                  />
+                {/await}
               </section>
             </div>
           {:else if navigationState.route === 'settings'}
@@ -345,42 +398,47 @@
               class="w-full h-full flex-1 flex flex-col min-h-0"
             >
               <section class="w-full h-full flex-1 flex flex-col min-h-0">
-                <SettingsPanel
-                  isOpen={true}
-                  initialTab={navigationState.settingsTab ?? undefined}
-                  onRequestClose={() => navigationState.navigateToHome()}
-                  t={appState.t}
-                  locale={settingsState.locale}
-                  onLocaleChange={settingsState.handleLocaleChange}
-                  books={libraryState.books}
-                  collections={libraryState.collections}
-                />
+                {#await loadSettingsPanel() then { default: SettingsPanel }}
+                  <SettingsPanel
+                    isOpen={true}
+                    initialTab={navigationState.settingsTab ?? undefined}
+                    onRequestClose={() => navigationState.navigateToHome()}
+                    t={appState.t}
+                    locale={settingsState.locale}
+                    onLocaleChange={settingsState.handleLocaleChange}
+                    books={libraryState.books}
+                    collections={libraryState.collections}
+                  />
+                {/await}
               </section>
             </div>
           {:else}
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
-              <ReaderWorkspace
-                activeReadingBook={libraryState.getBookById(readerState.activeReadingBookId)}
-                readerSettings={settingsState.readerSettings}
-                onReaderSettingsChange={settingsState.handleReaderSettingsChange}
-                percentage={readerState.percentage}
-                searchResponse={searchState.searchResponse}
-                searchTargetLocator={searchState.searchTargetLocator}
-                isSearching={searchState.isSearching}
-                searchUnavailableReason={searchState.searchUnavailableReason}
-                showDiagnostics={debugState.enabled}
-                t={appState.t}
-                onBackToHome={() => navigationState.backToHome()}
-                onPdfPageChange={appState.handlePdfPageChange}
-                onPdfSessionProgress={appState.handlePdfSessionProgress}
-                onEpubLocationChange={appState.handleEpubLocationChange}
-                onReaderLocationContext={appState.handleReaderLocationContext}
-                onSearch={(query: string, page: number) => void appState.handleSearch(query, page)}
-                onSearchJump={(target: unknown) =>
-                  void searchState.handleSearchJump(
-                    target as Parameters<typeof searchState.handleSearchJump>[0],
-                  )}
-              />
+              {#await loadReaderWorkspace() then { default: ReaderWorkspace }}
+                <ReaderWorkspace
+                  activeReadingBook={libraryState.getBookById(readerState.activeReadingBookId)}
+                  readerSettings={settingsState.readerSettings}
+                  onReaderSettingsChange={settingsState.handleReaderSettingsChange}
+                  percentage={readerState.percentage}
+                  searchResponse={searchState.searchResponse}
+                  searchTargetLocator={searchState.searchTargetLocator}
+                  isSearching={searchState.isSearching}
+                  searchUnavailableReason={searchState.searchUnavailableReason}
+                  showDiagnostics={debugState.enabled}
+                  t={appState.t}
+                  onBackToHome={() => navigationState.backToHome()}
+                  onPdfPageChange={appState.handlePdfPageChange}
+                  onPdfSessionProgress={appState.handlePdfSessionProgress}
+                  onEpubLocationChange={appState.handleEpubLocationChange}
+                  onReaderLocationContext={appState.handleReaderLocationContext}
+                  onSearch={(query: string, page: number) =>
+                    void appState.handleSearch(query, page)}
+                  onSearchJump={(target: unknown) =>
+                    void searchState.handleSearchJump(
+                      target as Parameters<typeof searchState.handleSearchJump>[0],
+                    )}
+                />
+              {/await}
             </div>
           {/if}
         {/key}
@@ -389,27 +447,29 @@
   </div>
 {:else}
   <main id="main-content" tabindex="-1" class="flex-1 overflow-y-auto relative">
-    <ReaderWorkspace
-      activeReadingBook={libraryState.getBookById(readerState.activeReadingBookId)}
-      readerSettings={settingsState.readerSettings}
-      onReaderSettingsChange={settingsState.handleReaderSettingsChange}
-      percentage={readerState.percentage}
-      searchResponse={searchState.searchResponse}
-      searchTargetLocator={searchState.searchTargetLocator}
-      isSearching={searchState.isSearching}
-      searchUnavailableReason={searchState.searchUnavailableReason}
-      showDiagnostics={debugState.enabled}
-      t={appState.t}
-      onBackToHome={() => navigationState.backToHome()}
-      onPdfPageChange={appState.handlePdfPageChange}
-      onPdfSessionProgress={appState.handlePdfSessionProgress}
-      onEpubLocationChange={appState.handleEpubLocationChange}
-      onReaderLocationContext={appState.handleReaderLocationContext}
-      onSearch={(query: string, page: number) => void appState.handleSearch(query, page)}
-      onSearchJump={(target: unknown) =>
-        void searchState.handleSearchJump(
-          target as Parameters<typeof searchState.handleSearchJump>[0],
-        )}
-    />
+    {#await loadReaderWorkspace() then { default: ReaderWorkspace }}
+      <ReaderWorkspace
+        activeReadingBook={libraryState.getBookById(readerState.activeReadingBookId)}
+        readerSettings={settingsState.readerSettings}
+        onReaderSettingsChange={settingsState.handleReaderSettingsChange}
+        percentage={readerState.percentage}
+        searchResponse={searchState.searchResponse}
+        searchTargetLocator={searchState.searchTargetLocator}
+        isSearching={searchState.isSearching}
+        searchUnavailableReason={searchState.searchUnavailableReason}
+        showDiagnostics={debugState.enabled}
+        t={appState.t}
+        onBackToHome={() => navigationState.backToHome()}
+        onPdfPageChange={appState.handlePdfPageChange}
+        onPdfSessionProgress={appState.handlePdfSessionProgress}
+        onEpubLocationChange={appState.handleEpubLocationChange}
+        onReaderLocationContext={appState.handleReaderLocationContext}
+        onSearch={(query: string, page: number) => void appState.handleSearch(query, page)}
+        onSearchJump={(target: unknown) =>
+          void searchState.handleSearchJump(
+            target as Parameters<typeof searchState.handleSearchJump>[0],
+          )}
+      />
+    {/await}
   </main>
 {/if}

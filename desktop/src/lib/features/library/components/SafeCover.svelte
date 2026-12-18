@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { convertFileSrc } from '@tauri-apps/api/core';
   import { readFile } from '@tauri-apps/plugin-fs';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { logger } from '$lib/shared/logger/Logger';
 
   let {
@@ -16,10 +17,29 @@
   } = $props();
 
   let objectUrl = $state<string | null>(null);
+  let assetFailed = $state(false);
   let error = $state(false);
 
+  const trimmedPath = $derived(path?.trim() ?? '');
+
   /** Remote cover references (signed/public URL) bypass Tauri fs and render directly. */
-  const isRemote = $derived(/^https?:\/\//i.test(path.trim()));
+  const isRemote = $derived(/^https?:\/\//i.test(trimmedPath));
+
+  /**
+   * Local covers stream directly via Tauri's `asset://` protocol so WebView2's
+   * native image decoder and HTTP disk cache own the bytes instead of copying
+   * every cover through IPC into JS `Uint8Array` + `Blob` heap memory.
+   */
+  const assetSrc = $derived.by(() => {
+    if (!trimmedPath || isRemote || assetFailed) {
+      return null;
+    }
+    try {
+      return convertFileSrc(trimmedPath);
+    } catch {
+      return null;
+    }
+  });
 
   const releaseObjectUrl = (): void => {
     if (!objectUrl) {
@@ -30,22 +50,9 @@
     objectUrl = null;
   };
 
-  async function loadThumbnail(): Promise<void> {
-    if (!path || path.trim().length === 0) {
-      releaseObjectUrl();
-      error = true;
-      return;
-    }
-
-    // Remote URLs load through the browser HTTP cache; failures fall back below.
-    if (isRemote) {
-      releaseObjectUrl();
-      error = false;
-      return;
-    }
-
+  async function loadBlobFallback(targetPath: string): Promise<void> {
     try {
-      const bytes = await readFile(path);
+      const bytes = await readFile(targetPath);
       if (!bytes || bytes.length === 0) {
         releaseObjectUrl();
         error = true;
@@ -53,15 +60,13 @@
       }
 
       const blob = new Blob([bytes], { type: 'image/png' });
-
       releaseObjectUrl();
-
       objectUrl = URL.createObjectURL(blob);
       error = false;
     } catch (e) {
       logger.error(
         '[SafeCover] Failed to read cover file:',
-        { path, error: e instanceof Error ? e.message : String(e) },
+        { path: targetPath, error: e instanceof Error ? e.message : String(e) },
         'library',
       );
       releaseObjectUrl();
@@ -70,7 +75,14 @@
   }
 
   $effect(() => {
-    loadThumbnail();
+    // Reset state whenever the cover path changes (untrack objectUrl so
+    // populating the blob fallback does not re-run and revoke itself).
+    const nextPath = trimmedPath;
+    untrack(() => {
+      releaseObjectUrl();
+      assetFailed = false;
+      error = nextPath.length === 0;
+    });
   });
 
   onDestroy(() => {
@@ -80,12 +92,25 @@
 
 {#if isRemote && !error}
   <img
-    src={path}
+    src={trimmedPath}
     {alt}
     class={className}
     loading="lazy"
+    decoding="async"
     onerror={() => {
       error = true;
+    }}
+  />
+{:else if assetSrc && !error}
+  <img
+    src={assetSrc}
+    {alt}
+    class={className}
+    loading="lazy"
+    decoding="async"
+    onerror={() => {
+      assetFailed = true;
+      void loadBlobFallback(trimmedPath);
     }}
   />
 {:else if objectUrl && !error}
@@ -93,6 +118,8 @@
     src={objectUrl}
     {alt}
     class={className}
+    loading="lazy"
+    decoding="async"
     onerror={() => {
       releaseObjectUrl();
       error = true;
