@@ -1,6 +1,7 @@
 package com.nexo
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.util.Log
 import androidx.hilt.work.HiltWorkerFactory
@@ -71,10 +72,11 @@ class NexoApplication :
 
         // Sentry capture rates (named constants to keep detekt's MagicNumber rule quiet).
         // - TRACES_SAMPLE_RATE: 10% of transactions are sampled for performance traces.
-        // - ON_ERROR_REPLAY_RATE: 10% of errors get a 30s session replay attached
-        //   (only when DSN is configured; replay is OFF for sessions, ON only on error).
+        // - ON_ERROR_REPLAY_RATE: 0.0 (disabled). A non-zero on-error replay rate keeps
+        //   Sentry's background screenshot/framebuffer recorder running continuously to
+        //   maintain a 30s rolling buffer, burning GPU/CPU/RAM on every screen.
         private const val TRACES_SAMPLE_RATE = 0.1
-        private const val ON_ERROR_REPLAY_RATE = 0.1
+        private const val ON_ERROR_REPLAY_RATE = 0.0
     }
 
     private lateinit var debugLogScope: CoroutineScope
@@ -276,6 +278,19 @@ class NexoApplication :
     }
 
     override fun newImageLoader(context: Context): ImageLoader = CoilModule.imageLoader(context)
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
+    }
 
     /**
      * Public accessor for the feedback persistence — used by

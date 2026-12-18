@@ -23,7 +23,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.nexo.R
 import com.nexo.ui.icons.NexoIcons
@@ -61,7 +60,7 @@ fun StreakStatCard(
     Surface(modifier = modifier, shape = RoundedCornerShape(NexoDimens.spacingSm), color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 1.dp) {
         Column(modifier = Modifier.fillMaxWidth().padding(NexoDimens.spacingMd), horizontalAlignment = Alignment.CenterHorizontally) {
             val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.fire_streak))
-            LottieAnimation(composition = composition, modifier = Modifier.size(24.dp), iterations = LottieConstants.IterateForever)
+            LottieAnimation(composition = composition, modifier = Modifier.size(24.dp), iterations = 2)
             Spacer(modifier = Modifier.height(NexoDimens.spacingXs))
             Text(text = "$streakDays", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = if (isZero) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface)
             Text(text = stringResource(R.string.home_streak_days), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

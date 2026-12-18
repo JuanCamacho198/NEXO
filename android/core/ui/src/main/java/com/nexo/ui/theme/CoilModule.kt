@@ -6,6 +6,7 @@ import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowRgb565
 import coil3.request.crossfade
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -13,7 +14,7 @@ import java.util.concurrent.TimeUnit
 object CoilModule {
     private const val CONNECT_TIMEOUT_SECONDS = 15L
     private const val READ_TIMEOUT_SECONDS = 30L
-    private const val MEMORY_CACHE_SIZE_PERCENT = 0.25
+    private const val MEMORY_CACHE_SIZE_PERCENT = 0.15
     private const val DISK_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
 
     fun imageLoader(context: Context): ImageLoader {
@@ -44,7 +45,8 @@ object CoilModule {
                     .directory(context.cacheDir.resolve("coil-images"))
                     .maxSizeBytes(DISK_CACHE_SIZE_BYTES)
                     .build()
-            }.crossfade(true)
+            }.allowRgb565(true)
+            .crossfade(true)
             .build()
     }
 }
