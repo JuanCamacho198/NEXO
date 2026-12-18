@@ -30,12 +30,17 @@
     onHighlightClick,
     t: _t,
   }: Props = $props();
+
+  const pageHighlights = $derived(
+    persistedHighlights
+      .filter((h) => h.pageNumber === currentPage)
+      .map((hl) => ({ hl, resolvedColor: nearestHighlightHex(hl.color) })),
+  );
 </script>
 
 <div class="absolute inset-0 z-1 pointer-events-none" role="presentation">
-  {#each persistedHighlights.filter((h) => h.pageNumber === currentPage) as hl (hl.id)}
+  {#each pageHighlights as { hl, resolvedColor } (hl.id)}
     {#each hl.rects as rect, index (`${hl.id}-${index}`)}
-      {@const resolvedColor = nearestHighlightHex(hl.color)}
       {@const box = storedRectToViewport(rect, scale)}
       <div
         class="absolute rounded pointer-events-auto cursor-pointer"

@@ -1,9 +1,13 @@
 package com.nexo.data.remote.addons
 
+import com.nexo.data.remote.addons.protocol.AddonClient
+import com.nexo.data.remote.addons.protocol.CircuitBreaker
 import com.nexo.data.remote.catalog.addonSource
 import com.nexo.domain.access.AccessGroup
 import com.nexo.domain.access.LegalAccess
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogErrorCode
+import com.nexo.domain.model.CatalogException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -367,16 +371,83 @@ class AddonStreamResolveTest {
         }
 
     @Test
-    fun `a failed stream fetch stays an empty resolution, never an error`() =
+    fun `a failed stream fetch with nothing else to offer is an error, never an empty resolution`() =
         runTest {
             val consent = InMemoryAddonConsentStore().apply { recordConsent(STREAM_ADDON_A) }
             val url = "https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json"
             val transport = FanoutTransport(statuses = mapOf(url to 500))
             val provider = providerFor(listOf(addonRow(STREAM_ADDON_A, "A", manifest = streamManifest(STREAM_ADDON_A))), transport, consent = consent)
 
-            val access = provider.resolveAccess(book())
+            val failure = runCatching { provider.resolveAccess(book()) }.exceptionOrNull()
 
-            assertEquals(LegalAccess("gutenberg:1342", false, null, emptyList()), access)
+            assertEquals(CatalogErrorCode.UPSTREAM_ERROR, (failure as CatalogException).code)
+            assertEquals(listOf(url), transport.calls)
+        }
+
+    @Test
+    fun `an addon that answers with no streams is still an empty resolution`() =
+        runTest {
+            val consent = InMemoryAddonConsentStore().apply { recordConsent(STREAM_ADDON_A) }
+            val transport =
+                FanoutTransport(mapOf("https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json" to streamsEnvelope()))
+            val provider = providerFor(listOf(addonRow(STREAM_ADDON_A, "A", manifest = streamManifest(STREAM_ADDON_A))), transport, consent = consent)
+
+            assertEquals(LegalAccess("gutenberg:1342", false, null, emptyList()), provider.resolveAccess(book()))
+        }
+
+    @Test
+    fun `one failed addon does not hide the options of another`() =
+        runTest {
+            val consent =
+                InMemoryAddonConsentStore().apply {
+                    recordConsent(STREAM_ADDON_A)
+                    recordConsent(STREAM_ADDON_B)
+                }
+            val transport =
+                FanoutTransport(
+                    answers =
+                        mapOf(
+                            "https://$STREAM_ADDON_B.example/stream/book/gutenberg:1342.json" to
+                                streamsEnvelope("""{"name":"B","url":"https://cdn.example/b.epub","behaviorHints":{"format":"epub"}}"""),
+                        ),
+                    statuses = mapOf("https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json" to 500),
+                )
+            val provider =
+                providerFor(
+                    listOf(
+                        addonRow(STREAM_ADDON_A, "A", addedAt = 1, manifest = streamManifest(STREAM_ADDON_A)),
+                        addonRow(STREAM_ADDON_B, "B", addedAt = 2, manifest = streamManifest(STREAM_ADDON_B)),
+                    ),
+                    transport,
+                    consent = consent,
+                )
+
+            assertEquals(listOf("https://cdn.example/b.epub"), provider.resolveAccess(book()).options.map { it.url })
+        }
+
+    @Test
+    fun `opening the options asks the addon even while its circuit is open`() =
+        runTest {
+            val consent = InMemoryAddonConsentStore().apply { recordConsent(STREAM_ADDON_A) }
+            val url = "https://$STREAM_ADDON_A.example/stream/book/gutenberg:1342.json"
+            val transport =
+                FanoutTransport(
+                    mapOf(url to streamsEnvelope("""{"name":"A","url":"https://cdn.example/a.epub","behaviorHints":{"format":"epub"}}""")),
+                )
+            val breaker = CircuitBreaker()
+            repeat(3) { breaker.recordFailure(STREAM_ADDON_A) }
+            val provider =
+                AddonCatalogProvider(
+                    listOf(addonRow(STREAM_ADDON_A, "A", manifest = streamManifest(STREAM_ADDON_A))),
+                    AddonClient(AddonProtocolTransport(transport), breaker = breaker),
+                    consent,
+                )
+
+            // A search is not an explicit request to this addon: it stays skipped.
+            provider.search("dune", 1)
+            assertTrue(transport.calls.isEmpty())
+
+            assertEquals(listOf("https://cdn.example/a.epub"), provider.resolveAccess(book()).options.map { it.url })
             assertEquals(listOf(url), transport.calls)
         }
 

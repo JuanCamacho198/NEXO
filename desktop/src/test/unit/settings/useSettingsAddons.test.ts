@@ -162,6 +162,31 @@ describe('useSettingsAddons', () => {
     expect(d.isBusy).toBe(false);
   });
 
+  it('an addon installed another way (a link) clears the earlier install error', async () => {
+    const registry = fakeRegistry();
+    let changed: (version: number) => void = () => undefined;
+    const d = createSettingsAddons({
+      registry: {
+        ...registry,
+        onChanged: (listener: (version: number) => void) => {
+          changed = listener;
+          return () => undefined;
+        },
+      },
+      pushToast: vi.fn(),
+    });
+    registry.install.mockRejectedValueOnce(
+      new AddonFetchError(AddonFetchErrorCode.INVALID_MANIFEST, 'addon fetch status 404'),
+    );
+    d.url = 'https://example.com/missing.json';
+    await d.handleInstall();
+    expect(d.installOutcome.kind).toBe('error');
+
+    changed(1);
+
+    expect(d.installOutcome).toEqual({ kind: 'idle' });
+  });
+
   it('maps CONFIGURATION_REQUIRED to an error outcome with the configure URL', async () => {
     const registry = fakeRegistry();
     registry.install.mockRejectedValue(

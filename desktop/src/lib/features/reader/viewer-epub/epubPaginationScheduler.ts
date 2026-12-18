@@ -34,10 +34,13 @@ export interface FrameScheduler {
   coalesce(key: string, fn: () => void): void;
   /** Run `fn` now and on each of the next `frames` animation frames. */
   chain(fn: () => void, frames: number): void;
+  /** Cancel all pending animation frames scheduled through this instance. */
+  cancelAll(): void;
 }
 
 export function createFrameScheduler(): FrameScheduler {
-  const pending = new Set<string>();
+  const pending = new Map<string, number>();
+  const chainIds = new Set<number>();
 
   return {
     coalesce(key: string, fn: () => void): void {
@@ -46,11 +49,11 @@ export function createFrameScheduler(): FrameScheduler {
         return;
       }
       if (pending.has(key)) return;
-      pending.add(key);
-      requestAnimationFrame(() => {
+      const id = requestAnimationFrame(() => {
         pending.delete(key);
         fn();
       });
+      pending.set(key, id);
     },
 
     chain(fn: () => void, frames: number): void {
@@ -59,12 +62,23 @@ export function createFrameScheduler(): FrameScheduler {
         return;
       }
       const step = (framesLeft: number): void => {
-        requestAnimationFrame(() => {
+        const id = requestAnimationFrame(() => {
+          chainIds.delete(id);
           fn();
           if (framesLeft > 0) step(framesLeft - 1);
         });
+        chainIds.add(id);
       };
       step(frames);
+    },
+
+    cancelAll(): void {
+      if (typeof cancelAnimationFrame === 'function') {
+        for (const id of pending.values()) cancelAnimationFrame(id);
+        for (const id of chainIds) cancelAnimationFrame(id);
+      }
+      pending.clear();
+      chainIds.clear();
     },
   };
 }

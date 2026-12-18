@@ -47,12 +47,13 @@ fun dictionaryMarkScript(
           var uniq = Array.from(new Set(words)).sort(function(a, b) { return b.length - a.length; });
           var esc = function(t) { return t.replace(/[.*+?^\x24{}()|[\]\\\/]/g, function(c) { return '\\' + c; }); };
           var re = new RegExp('(?<![\\p{L}\\p{N}])(?:' + uniq.map(esc).join('|') + ')(?![\\p{L}\\p{N}])', 'giu');
-          var nodes = [], starts = [], text = '';
+          var nodes = [], starts = [], parts = [], offset = 0;
           var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
           for (var n = walker.nextNode(); n; n = walker.nextNode()) {
             if (!n.nodeValue) continue;
-            nodes.push(n); starts.push(text.length); text += n.nodeValue;
+            nodes.push(n); starts.push(offset); parts.push(n.nodeValue); offset += n.nodeValue.length;
           }
+          var text = parts.join('');
           var nodeAt = function(pos) {
             var lo = 0, hi = starts.length - 1;
             while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (starts[mid] <= pos) lo = mid; else hi = mid - 1; }
@@ -92,10 +93,14 @@ fun dictionaryMarkScript(
             container.textContent = '';
             container.append(frag);
           };
-          var raf = 0;
+          var timer = 0, raf = 0;
           var schedule = function() {
-            if (raf) return;
-            raf = requestAnimationFrame(function() { raf = 0; paint(); });
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(function() {
+              timer = 0;
+              if (raf) cancelAnimationFrame(raf);
+              raf = requestAnimationFrame(function() { raf = 0; paint(); });
+            }, 100);
           };
           var ro = new ResizeObserver(schedule);
           ro.observe(document.documentElement);
@@ -112,13 +117,14 @@ fun dictionaryMarkScript(
               ro.disconnect(); mo.disconnect();
               window.removeEventListener('resize', schedule);
               window.removeEventListener('load', schedule);
+              if (timer) clearTimeout(timer);
               if (raf) cancelAnimationFrame(raf);
               container.remove();
               window.__nexoDictMarks = null;
             }
           };
           window.__nexoDictMarks = state;
-          paint();
+          schedule();
           return ranges.length;
         })($wordsJson, $cap, $css, $id)
         """.trimIndent()

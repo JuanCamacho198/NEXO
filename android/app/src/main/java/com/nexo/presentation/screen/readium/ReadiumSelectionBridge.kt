@@ -14,11 +14,13 @@ import com.nexo.debug.DebugLog
 import com.nexo.debug.DebugStateHolder
 import com.nexo.domain.model.Highlight
 import com.nexo.presentation.viewmodel.ReaderViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.readium.r2.navigator.DecorableNavigator
 import org.readium.r2.navigator.SelectableNavigator
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -40,9 +42,6 @@ private const val SELECTION_WATCH_MS = 2_000L
 private const val TAP_PROBE_MS = 80L
 private const val ACTION_MODE_RETRIES = 20
 private const val ACTION_MODE_DELAY_MS = 50L
-private const val DECOR_INITIAL_DELAY_MS = 100L
-private const val DECOR_RETRY_COUNT = 10
-private const val DECOR_RETRY_DELAY_MS = 200L
 
 /**
  * Remembers the selection bridge — owns polling, decoration listener with 80ms tap probe,
@@ -80,7 +79,8 @@ fun rememberSelectionBridge(
         }
         Log.d("SelectionDebug", "CAST OK: SelectableNavigator=${selectable.hashCode()}")
         DebugLog.info("Readium", "SelectableNavigator acquired (hash=${selectable.hashCode()})")
-        var lastSelection: Boolean = false
+        var lastSelection = false
+        var lastSelectionKey: Pair<org.readium.r2.shared.publication.Locator, RectF>? = null
         while (isActive) {
             if (!lastSelection) {
                 // A selection only starts from a touch on the page. Polling an idle
@@ -98,10 +98,6 @@ fun rememberSelectionBridge(
                     null
                 }
             if (sel != null) {
-                Log.d(
-                    "SelectionDebug",
-                    "sel.rect=${sel.rect}, sel.locator.locations.totalProgression=${sel.locator.locations.totalProgression}",
-                )
                 val selRect = sel.rect
                 if (selRect == null) {
                     Log.w("SelectionDebug", "sel.rect is null — skipping")
@@ -110,8 +106,18 @@ fun rememberSelectionBridge(
                         viewModel.interactionHolder.onSelectionCleared()
                     }
                     lastSelection = false
+                    lastSelectionKey = null
                     continue
                 }
+                val selectionKey = Pair(sel.locator, RectF(selRect))
+                if (lastSelection && selectionKey == lastSelectionKey) {
+                    continue
+                }
+                lastSelectionKey = selectionKey
+                Log.d(
+                    "SelectionDebug",
+                    "sel.rect=$selRect, sel.locator.locations.totalProgression=${sel.locator.locations.totalProgression}",
+                )
                 val rawText: String =
                     try {
                         val jsResult =
@@ -139,7 +145,6 @@ fun rememberSelectionBridge(
                 }
                 val usableRect = resolveSelectionRect(frag, selRect)
                 Log.d("SelectionDebug", "Resolved rect=$usableRect (readium rect=$selRect)")
-                logRectSpaces(frag, usableRect)
                 Log.d("SelectionDebug", "Calling interactionHolder.onReadiumSelection(len=${text.length}, rect=$usableRect)")
                 try {
                     viewModel.interactionHolder.onReadiumSelection(
@@ -159,6 +164,7 @@ fun rememberSelectionBridge(
                     viewModel.interactionHolder.onSelectionCleared()
                 }
                 lastSelection = false
+                lastSelectionKey = null
             }
         }
     }
@@ -266,34 +272,10 @@ fun rememberSelectionBridge(
         DebugLog.warn("Readium", "WebView not ready for action-mode suppression after 1s")
     }
 
-    // ── Force a re-apply of decorations after the listener is registered ─
-    LaunchedEffect(navigatorFragment, publication) {
-        val frag = navigatorFragment ?: return@LaunchedEffect
-        val decorable = frag as? DecorableNavigator ?: return@LaunchedEffect
-        delay(DECOR_INITIAL_DELAY_MS)
-        repeat(DECOR_RETRY_COUNT) {
-            val currentDecorations = highlightsToDecorations(highlights, readingOrder, publication)
-            if (currentDecorations.isNotEmpty() || highlights.isNotEmpty()) {
-                decorable.applyDecorations(currentDecorations, DECORATION_GROUP)
-                DebugLog.info(
-                    "Readium",
-                    "Post-listener re-apply: pushed ${currentDecorations.size} decorations",
-                )
-                DebugDual.logHighlightApplied(currentDecorations.size)
-                DebugDual.d(DebugDual.TAG_SYNC, "Post-listener re-apply dual log count=${currentDecorations.size}")
-                DebugStateHolder.recordApplied(currentDecorations.size)
-                return@LaunchedEffect
-            }
-            delay(DECOR_RETRY_DELAY_MS)
-        }
-        DebugLog.info("Readium", "Post-listener re-apply: gave up waiting for highlights (still empty)")
-    }
-
     // ── Decoration sync (highlights → decorations) ────────────────
     LaunchedEffect(highlights, navigatorFragment, publication) {
         val frag = navigatorFragment ?: return@LaunchedEffect
         val decorable = frag as? DecorableNavigator ?: return@LaunchedEffect
-        val decorations = highlightsToDecorations(highlights, readingOrder, publication)
         if (highlights.isEmpty()) {
             DebugLog.info("Readium", "Decoration sync: clearing decorations (highlights empty)")
             decorable.applyDecorations(emptyList(), DECORATION_GROUP)
@@ -301,6 +283,10 @@ fun rememberSelectionBridge(
             DebugStateHolder.recordApplied(0)
             return@LaunchedEffect
         }
+        val decorations =
+            withContext(Dispatchers.Default) {
+                highlightsToDecorations(highlights, readingOrder, publication)
+            }
         DebugLog.info("Readium", "Decoration sync: pushing ${decorations.size} decorations")
         DebugDual.d(
             DebugDual.TAG_SYNC,
@@ -354,68 +340,5 @@ private suspend fun resolveSelectionRect(
  * carries Readium's padding defect rather than genuine multi-line extent.
  */
 private const val LINE_HEIGHT_FALLBACK_PX = 96f
-
-/**
- * TEMPORARY diagnostic — prints the candidate content-space origins discussed
- * while locating the overlay translate. Remove once the anchor is settled.
- */
-private fun logRectSpaces(
-    frag: EpubNavigatorFragment,
-    rect: android.graphics.RectF,
-) {
-    val container = frag.view ?: return
-    val containerLoc = IntArray(2)
-    container.getLocationOnScreen(containerLoc)
-    val (vw, vh) = containerLayoutSize(frag, container)
-    val rootLoc = IntArray(2)
-    frag
-        .requireActivity()
-        .window.decorView
-        .getLocationOnScreen(rootLoc)
-    val insets =
-        androidx.core.view.ViewCompat
-            .getRootWindowInsets(container)
-    val (sysTop, sysBottom) = systemBarInsets(insets)
-    val cutoutTop = insets?.displayCutout?.safeInsetTop ?: 0
-    Log.d(
-        "SelectionDebug",
-        "SPACES rect=$rect containerScreen=${containerLoc[0]},${containerLoc[1]} " +
-            "containerLocal=${container.paddingLeft},${container.paddingTop},${container.paddingRight},${container.paddingBottom} " +
-            "containerSize=${vw}x$vh decorScreen=${rootLoc[0]},${rootLoc[1]} " +
-            "sysTop=$sysTop sysBottom=$sysBottom cutout=$cutoutTop",
-    )
-}
-
-private fun containerLayoutSize(
-    frag: EpubNavigatorFragment,
-    container: android.view.View,
-): Pair<Int, Int> {
-    val webView = findWebView(container)
-    if (webView == null) return container.width to container.height
-    // The WebView's viewport is what the CSS coordinate space maps onto.
-    return webView.width to webView.height
-}
-
-private fun findWebView(view: android.view.View): android.webkit.WebView? {
-    if (view is android.webkit.WebView) return view
-    if (view is android.view.ViewGroup) {
-        for (i in 0 until view.childCount) {
-            findWebView(view.getChildAt(i))?.let { return it }
-        }
-    }
-    return null
-}
-
-private fun systemBarInsets(
-    insets: androidx.core.view.WindowInsetsCompat?,
-): Pair<Int, Int> {
-    if (insets == null) return 0 to 0
-    val bars =
-        insets.getInsets(
-            androidx.core.view.WindowInsetsCompat.Type
-                .systemBars(),
-        )
-    return bars.top to bars.bottom
-}
 
 private fun RectF.isSortedFinite(): Boolean = left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite() && bottom > top

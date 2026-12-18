@@ -41,6 +41,22 @@ enum class BookFormat(
     ;
 
     companion object {
+        /** How much of a file [fromHeader] needs: a PDF may carry junk before its marker. */
+        const val HEADER_BYTES = 1024
+
+        private const val ZIP_MARKER = "PK"
+        private const val PDF_MARKER = "%PDF-"
+
+        /** The real format of a file, from its first bytes. */
+        fun fromHeader(header: ByteArray): BookFormat? {
+            val text = String(header, 0, minOf(header.size, HEADER_BYTES), Charsets.ISO_8859_1)
+            return when {
+                text.startsWith(ZIP_MARKER) -> EPUB
+                PDF_MARKER in text -> PDF
+                else -> null
+            }
+        }
+
         fun fromId(id: String?): BookFormat? = entries.firstOrNull { it.id.equals(id, ignoreCase = true) }
 
         fun fromExtension(fileName: String?): BookFormat? {

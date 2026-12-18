@@ -5,6 +5,7 @@
   import Modal from '$lib/shared/ui/layout/Modal.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import { addonSourceIdOf, resolveAccess, type CatalogBook } from '$lib/shared/services/catalog';
+  import type { TorrentAccessOption } from '$lib/shared/services/catalog/CatalogProvider';
   import type { DiscoverDetailStatus, DiscoverDownloadState } from './DiscoverDomainState.svelte';
   import DiscoverAccessSection from './DiscoverAccessSection.svelte';
   import AddonReadSheet from '$lib/features/addons/components/AddonReadSheet.svelte';
@@ -37,6 +38,7 @@
     onAddonDeny = () => {},
     onAddonCancel = () => {},
     onAddonDownloadOption = () => {},
+    onAddonStartTorrent = () => {},
     measureOverflow,
   }: {
     detail: CatalogBook | null;
@@ -63,6 +65,7 @@
     onAddonDeny?: () => void;
     onAddonCancel?: () => void;
     onAddonDownloadOption?: (url: string) => void;
+    onAddonStartTorrent?: (option: TorrentAccessOption) => void;
     /** Overflow probe forwarded to the synopsis clamp (jsdom does not lay out). */
     measureOverflow?: (element: HTMLElement) => boolean;
   } = $props();
@@ -217,15 +220,19 @@
           {/if}
 
           <div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
-            {#if showDownloadCta}
+            <!--
+              An addon book has no in-app download CTA (its options live in the
+              read sheet), but once it is in the library it still says so here.
+            -->
+            {#if showDownloadCta || (isAddonSourced && inLibrary)}
               <div class="min-w-0">
-                {#if downloadState === 'idle'}
+                {#if downloadState === 'idle' || (downloadState === 'imported' && inLibrary)}
                   {#if inLibrary}
                     <!--
-                      The catalog id is the library id for Discover imports, so an
-                      exact match means the transfer is already done. Only the idle
-                      state reaches this branch: an in-flight or terminal transfer
-                      state keeps its own rendering below.
+                      A library row holds this catalog item (see
+                      openableCatalogBook), either from before or because the
+                      download just finished. Any other transfer state keeps
+                      its own rendering below.
                     -->
                     <div class="flex flex-wrap items-center gap-3">
                       <p role="status" class="text-sm font-medium text-(--color-primary)">
@@ -321,6 +328,7 @@
             onDeny={onAddonDeny}
             onCancel={onAddonCancel}
             onDownloadOption={onAddonDownloadOption}
+            onStartTorrent={onAddonStartTorrent}
           />
         </div>
       {/if}

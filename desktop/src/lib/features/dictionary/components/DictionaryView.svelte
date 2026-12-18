@@ -318,17 +318,17 @@
             void handleAdd();
           }}
         >
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             <input
               type="text"
-              class="h-10 min-w-0 flex-1 rounded-full border border-(--color-panel-border) bg-(--color-panel) px-4 text-sm text-(--color-primary) placeholder:text-(--color-text-muted)"
+              class="h-10 w-full rounded-full border border-(--color-panel-border) bg-(--color-panel) px-4 text-sm text-(--color-primary) placeholder:text-(--color-text-muted)"
               placeholder={t('dictionary.wordPlaceholder')}
               bind:value={newWord}
               disabled={isAdding}
             />
             <input
               type="text"
-              class="h-10 w-32 rounded-full border border-(--color-panel-border) bg-(--color-panel) px-3 text-xs text-(--color-primary) placeholder:text-(--color-text-muted)"
+              class="h-10 min-w-0 flex-1 rounded-full border border-(--color-panel-border) bg-(--color-panel) px-3 text-xs text-(--color-primary) placeholder:text-(--color-text-muted)"
               placeholder={t('dictionary.tagsPlaceholder')}
               bind:value={newTags}
               disabled={isAdding}

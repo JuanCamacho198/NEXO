@@ -67,7 +67,8 @@ enum class NexoDialogVariant {
  * @param title Dialog title, `titleLarge` extra-bold, centred.
  * @param body Body text, `bodyMedium` in the secondary text colour, centred.
  * @param confirmText Label of the filled confirm button.
- * @param dismissText Label of the tonal dismiss button.
+ * @param dismissText Label of the tonal dismiss button, or null for a notice
+ *   with a single button.
  * @param onConfirm Invoked when the user taps the confirm button. NOT called on
  *   outside-tap or back-press — those go through [onDismiss].
  * @param onDismiss Invoked on the dismiss button, an outside tap, or back.
@@ -82,7 +83,7 @@ fun NexoDialog(
     title: String,
     body: String,
     confirmText: String,
-    dismissText: String,
+    dismissText: String?,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -160,18 +161,20 @@ fun NexoDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f).height(DialogButtonHeight),
-                    shape = DialogButtonShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = colors.surfaceVariant,
-                            contentColor = colors.textPrimary,
-                        ),
-                    elevation = null,
-                ) {
-                    Text(text = dismissText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                if (dismissText != null) {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f).height(DialogButtonHeight),
+                        shape = DialogButtonShape,
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = colors.surfaceVariant,
+                                contentColor = colors.textPrimary,
+                            ),
+                        elevation = null,
+                    ) {
+                        Text(text = dismissText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
                 }
                 Button(
                     onClick = onConfirm,

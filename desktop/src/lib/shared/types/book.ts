@@ -17,6 +17,14 @@ export type BookDto = {
   isbn13?: string | null;
 };
 
+export type SaveBookFileMeta = {
+  title?: string;
+  author?: string;
+  format?: string;
+  sourceAddonId?: string;
+  sourceItemId?: string;
+};
+
 export type ReadingProgressDto = {
   id: string;
   bookId: string;

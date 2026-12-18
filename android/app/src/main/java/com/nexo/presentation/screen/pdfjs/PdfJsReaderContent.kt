@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -42,6 +42,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.nexo.BuildConfig
 import com.nexo.debug.DebugLog
 import com.nexo.domain.model.PdfFit
 import com.nexo.domain.model.PdfViewSettings
@@ -57,15 +58,16 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.io.SequenceInputStream
-import kotlin.coroutines.resume
 import kotlin.math.hypot
 
 object PdfJsSpike {
@@ -93,8 +95,14 @@ private const val ORIGIN = "https://" + ASSET_HOST
 /** Status the loader reports when the wrapped response carries none. */
 private const val HTTP_OK = 200
 
+/** Status returned for byte-range responses to PDF.js chunk fetches. */
+private const val HTTP_PARTIAL_CONTENT = 206
+
 /** Status returned for a book file that cannot be opened. */
 private const val HTTP_NOT_FOUND = 404
+
+/** Status returned when a Range header cannot be satisfied for the file length. */
+private const val HTTP_RANGE_NOT_SATISFIABLE = 416
 
 /** Long enough to merge a typing burst, short enough that the paint follows the word. */
 private const val SEARCH_QUERY_DEBOUNCE_MS = 300L
@@ -241,24 +249,321 @@ private class NoToolbarWebView(
     ): ActionMode? = super.startActionMode(EmptyToolbarCallback(callback), type)
 }
 
-private class BookPathHandler(
-    private val context: Context,
-    private val bookPath: String,
-) : WebViewAssetLoader.PathHandler {
-    override fun handle(path: String): WebResourceResponse? {
-        val stream: InputStream =
+internal sealed class ParsedByteRange {
+    data object None : ParsedByteRange()
+
+    data class Valid(
+        val start: Long,
+        val endInclusive: Long,
+    ) : ParsedByteRange() {
+        val length: Long
+            get() = endInclusive - start + 1L
+    }
+
+    data object Unsatisfiable : ParsedByteRange()
+}
+
+/**
+ * Parses a single HTTP `Range: bytes=...` header against [totalLength].
+ * Supports `bytes=start-end`, `bytes=start-`, and suffix `bytes=-suffix`.
+ * Unknown units, malformed syntax, or multi-range headers return [ParsedByteRange.None]
+ * so the caller falls back cleanly to a full 200 response.
+ */
+internal fun parseHttpByteRange(
+    header: String?,
+    totalLength: Long,
+): ParsedByteRange {
+    if (header.isNullOrBlank()) return ParsedByteRange.None
+    val trimmed = header.trim()
+    if (!trimmed.startsWith("bytes=", ignoreCase = true)) return ParsedByteRange.None
+    val spec = trimmed.substring(6).trim()
+    if (spec.isEmpty() || spec.contains(',')) return ParsedByteRange.None
+    val dash = spec.indexOf('-')
+    if (dash < 0 || spec.indexOf('-', dash + 1) >= 0) return ParsedByteRange.None
+    if (totalLength <= 0L) return ParsedByteRange.Unsatisfiable
+
+    val startStr = spec.substring(0, dash).trim()
+    val endStr = spec.substring(dash + 1).trim()
+    return when {
+        startStr.isEmpty() -> {
+            val suffix = endStr.toLongOrNull() ?: return ParsedByteRange.None
+            if (suffix <= 0L) return ParsedByteRange.Unsatisfiable
+            val start = maxOf(0L, totalLength - suffix)
+            ParsedByteRange.Valid(start, totalLength - 1L)
+        }
+        endStr.isEmpty() -> {
+            val start = startStr.toLongOrNull() ?: return ParsedByteRange.None
+            if (start < 0L) return ParsedByteRange.None
+            if (start >= totalLength) return ParsedByteRange.Unsatisfiable
+            ParsedByteRange.Valid(start, totalLength - 1L)
+        }
+        else -> {
+            val start = startStr.toLongOrNull() ?: return ParsedByteRange.None
+            val rawEnd = endStr.toLongOrNull() ?: return ParsedByteRange.None
+            if (start < 0L || rawEnd < start) return ParsedByteRange.None
+            if (start >= totalLength) return ParsedByteRange.Unsatisfiable
+            ParsedByteRange.Valid(start, minOf(rawEnd, totalLength - 1L))
+        }
+    }
+}
+
+/**
+ * Bounded [InputStream] over a positioned [RandomAccessFile]. Closes the underlying
+ * file cleanly when [close] is called.
+ */
+internal class BoundedRandomAccessInputStream(
+    private val raf: RandomAccessFile,
+    length: Long,
+) : InputStream() {
+    private var remaining: Long = length.coerceAtLeast(0L)
+    private var closed = false
+
+    override fun read(): Int {
+        if (remaining <= 0L) return -1
+        val value = raf.read()
+        if (value != -1) remaining--
+        return value
+    }
+
+    override fun read(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ): Int {
+        if (len == 0) return 0
+        if (remaining <= 0L) return -1
+        val toRead = minOf(len.toLong(), remaining).toInt()
+        val readCount = raf.read(b, off, toRead)
+        if (readCount > 0) remaining -= readCount
+        return readCount
+    }
+
+    override fun skip(n: Long): Long {
+        if (n <= 0L || remaining <= 0L) return 0L
+        val toSkip = minOf(n, remaining)
+        raf.seek(raf.filePointer + toSkip)
+        remaining -= toSkip
+        return toSkip
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        raf.close()
+    }
+}
+
+private class BoundedDelegateInputStream(
+    private val delegate: InputStream,
+    length: Long,
+    private val extraCloseable: Closeable? = null,
+) : InputStream() {
+    private var remaining: Long = length.coerceAtLeast(0L)
+    private var closed = false
+
+    override fun read(): Int {
+        if (remaining <= 0L) return -1
+        val value = delegate.read()
+        if (value != -1) remaining--
+        return value
+    }
+
+    override fun read(
+        b: ByteArray,
+        off: Int,
+        len: Int,
+    ): Int {
+        if (len == 0) return 0
+        if (remaining <= 0L) return -1
+        val toRead = minOf(len.toLong(), remaining).toInt()
+        val readCount = delegate.read(b, off, toRead)
+        if (readCount > 0) remaining -= readCount
+        return readCount
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        try {
+            delegate.close()
+        } finally {
+            runCatching { extraCloseable?.close() }
+        }
+    }
+}
+
+private fun bookNotFoundResponse(): WebResourceResponse =
+    WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        HTTP_NOT_FOUND,
+        "Not Found",
+        emptyMap(),
+        ByteArrayInputStream(ByteArray(0)),
+    )
+
+private fun rangeNotSatisfiableResponse(totalLength: Long): WebResourceResponse =
+    WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        HTTP_RANGE_NOT_SATISFIABLE,
+        "Range Not Satisfiable",
+        mapOf(
+            "Accept-Ranges" to "bytes",
+            "Content-Range" to "bytes */$totalLength",
+        ),
+        ByteArrayInputStream(ByteArray(0)),
+    )
+
+/**
+ * Serves the active PDF book with HTTP byte-range (`206 Partial Content`) support so
+ * PDF.js can stream only the chunks needed for the active page instead of buffering
+ * the entire document up front.
+ */
+private fun handleBookRequest(
+    context: Context,
+    bookPath: String,
+    request: WebResourceRequest,
+): WebResourceResponse {
+    val rangeHeader =
+        request.requestHeaders
+            ?.entries
+            ?.firstOrNull { it.key.equals("Range", ignoreCase = true) }
+            ?.value
+    return try {
+        if (bookPath.startsWith("content://")) {
+            handleContentBookRequest(context, Uri.parse(bookPath), rangeHeader)
+        } else {
+            handleFileBookRequest(File(bookPath.removePrefix("file://")), rangeHeader)
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Cannot open book: ${e::class.java.simpleName}")
+        DebugLog.warn(TAG, "Cannot open book: ${e::class.java.simpleName}")
+        bookNotFoundResponse()
+    }
+}
+
+private fun handleFileBookRequest(
+    file: File,
+    rangeHeader: String?,
+): WebResourceResponse {
+    if (!file.exists() || !file.isFile) return bookNotFoundResponse()
+    val totalLength = file.length()
+    return when (val range = parseHttpByteRange(rangeHeader, totalLength)) {
+        ParsedByteRange.Unsatisfiable -> rangeNotSatisfiableResponse(totalLength)
+        is ParsedByteRange.Valid -> {
+            val raf = RandomAccessFile(file, "r")
             try {
-                if (bookPath.startsWith("content://")) {
-                    context.contentResolver.openInputStream(Uri.parse(bookPath))
-                } else {
-                    FileInputStream(File(bookPath.removePrefix("file://")))
-                }
+                raf.seek(range.start)
+                WebResourceResponse(
+                    "application/pdf",
+                    null,
+                    HTTP_PARTIAL_CONTENT,
+                    "Partial Content",
+                    mapOf(
+                        "Accept-Ranges" to "bytes",
+                        "Content-Range" to "bytes ${range.start}-${range.endInclusive}/$totalLength",
+                        "Content-Length" to range.length.toString(),
+                    ),
+                    BoundedRandomAccessInputStream(raf, range.length),
+                )
             } catch (e: Exception) {
-                Log.w(TAG, "Cannot open book: ${e::class.java.simpleName}")
-                DebugLog.warn(TAG, "Cannot open book: ${e::class.java.simpleName}")
-                null
-            } ?: return WebResourceResponse("text/plain", "utf-8", HTTP_NOT_FOUND, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-        return WebResourceResponse("application/pdf", null, stream)
+                runCatching { raf.close() }
+                throw e
+            }
+        }
+        ParsedByteRange.None ->
+            WebResourceResponse(
+                "application/pdf",
+                null,
+                HTTP_OK,
+                "OK",
+                mapOf(
+                    "Accept-Ranges" to "bytes",
+                    "Content-Length" to totalLength.toString(),
+                ),
+                FileInputStream(file),
+            )
+    }
+}
+
+private fun handleContentBookRequest(
+    context: Context,
+    uri: Uri,
+    rangeHeader: String?,
+): WebResourceResponse {
+    val afd = context.contentResolver.openAssetFileDescriptor(uri, "r") ?: return bookNotFoundResponse()
+    val totalLength =
+        when {
+            afd.length >= 0L -> afd.length
+            afd.parcelFileDescriptor.statSize >= 0L -> afd.parcelFileDescriptor.statSize
+            else -> -1L
+        }
+    if (totalLength < 0L) {
+        return WebResourceResponse(
+            "application/pdf",
+            null,
+            HTTP_OK,
+            "OK",
+            emptyMap(),
+            afd.createInputStream(),
+        )
+    }
+    return when (val range = parseHttpByteRange(rangeHeader, totalLength)) {
+        ParsedByteRange.Unsatisfiable -> {
+            runCatching { afd.close() }
+            rangeNotSatisfiableResponse(totalLength)
+        }
+        is ParsedByteRange.Valid -> {
+            val fis = FileInputStream(afd.fileDescriptor)
+            try {
+                fis.channel.position(afd.startOffset + range.start)
+                WebResourceResponse(
+                    "application/pdf",
+                    null,
+                    HTTP_PARTIAL_CONTENT,
+                    "Partial Content",
+                    mapOf(
+                        "Accept-Ranges" to "bytes",
+                        "Content-Range" to "bytes ${range.start}-${range.endInclusive}/$totalLength",
+                        "Content-Length" to range.length.toString(),
+                    ),
+                    BoundedDelegateInputStream(fis, range.length, afd),
+                )
+            } catch (_: IOException) {
+                // Non-seekable content stream (e.g. pipe): fall back to a full 200 stream.
+                runCatching { fis.close() }
+                runCatching { afd.close() }
+                val stream = context.contentResolver.openInputStream(uri) ?: return bookNotFoundResponse()
+                WebResourceResponse(
+                    "application/pdf",
+                    null,
+                    HTTP_OK,
+                    "OK",
+                    mapOf(
+                        "Accept-Ranges" to "bytes",
+                        "Content-Length" to totalLength.toString(),
+                    ),
+                    stream,
+                )
+            } catch (e: Exception) {
+                runCatching { fis.close() }
+                runCatching { afd.close() }
+                throw e
+            }
+        }
+        ParsedByteRange.None ->
+            WebResourceResponse(
+                "application/pdf",
+                null,
+                HTTP_OK,
+                "OK",
+                mapOf(
+                    "Accept-Ranges" to "bytes",
+                    "Content-Length" to totalLength.toString(),
+                ),
+                afd.createInputStream(),
+            )
     }
 }
 
@@ -302,6 +607,7 @@ fun PdfJsReaderContent(
     // scroll offset inside the page and nothing else.
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var restorePage by remember { mutableStateOf<Int?>(null) }
+    var viewerLoaded by remember(webViewGeneration) { mutableStateOf(false) }
     // The page's offset and scale inside the WebView, as the last `viewport`
     // message reported them. A plain snapshot of bridge traffic, so it lives in
     // composition state next to `webView` rather than in the ViewModel.
@@ -363,28 +669,33 @@ fun PdfJsReaderContent(
             // viewer that is not up yet can skip it.
             .collect { pdf -> target.evaluateJavascript("window.nexoApplyView && window.nexoApplyView(${pdfViewJson(pdf)})", null) }
     }
-    LaunchedEffect(webView) {
+    LaunchedEffect(webView, viewerLoaded) {
         val target = webView ?: return@LaunchedEffect
+        if (!viewerLoaded) return@LaunchedEffect
         viewModel.dictionaryMarks.collectLatest { marks ->
-            val script = "window.nexoSetDictionaryMarks ? (window.nexoSetDictionaryMarks(${dictionaryMarksJson(marks)}), 1) : 0"
-            repeat(DICTIONARY_MARKS_MAX_ATTEMPTS) {
-                if (target.evaluateScript(script) == "1") return@collectLatest
-                delay(DICTIONARY_MARKS_RETRY_MS)
-            }
+            target.evaluateJavascript(
+                "window.nexoSetDictionaryMarks && window.nexoSetDictionaryMarks(${dictionaryMarksJson(marks)})",
+                null,
+            )
         }
     }
-    // Observed, never read with `.value`: lint rejects a StateFlow read inside composition
-    // (StateFlowValueCalledInComposition). The dim overlay and volume-key hook read from here.
-    val settingsState by viewModel.settingsUiState.collectAsState()
-    val brightnessPercent = settingsState.readerSettings.pdf.brightnessPercent
-    VolumeKeyPagingEffect(
-        enabled = settingsState.readerSettings.volumeKeysTurnPages,
-        paginated = settingsState.readerSettings.pdf.scrollMode == ScrollMode.PAGINATED,
-        active = webView != null,
-    ) { action ->
-        val js = pdfVolumeKeyJs(action) ?: return@VolumeKeyPagingEffect
-        webView?.evaluateJavascript(js, null)
+    LaunchedEffect(webView, viewerLoaded) {
+        val target = webView ?: return@LaunchedEffect
+        if (!viewerLoaded) return@LaunchedEffect
+        viewModel.annotationUiState
+            .map { state -> state.highlights.any { it.page != null && !it.rects.isNullOrEmpty() } }
+            .distinctUntilChanged()
+            .collect { hasHighlights ->
+                target.evaluateJavascript(
+                    "window.nexoSetHasHighlights && window.nexoSetHasHighlights($hasHighlights)",
+                    null,
+                )
+            }
     }
+    PdfVolumeKeyPaging(
+        viewModel = currentViewModel,
+        webView = webView,
+    )
     Box(modifier = modifier) {
         key(webViewGeneration) {
             AndroidView(
@@ -398,7 +709,6 @@ fun PdfJsReaderContent(
                             .Builder()
                             .setDomain(ASSET_HOST)
                             .addPathHandler("/assets/", MjsAwareHandler(WebViewAssetLoader.AssetsPathHandler(context)))
-                            .addPathHandler("/book/", BookPathHandler(context, bookPath))
                             .build()
                     NoToolbarWebView(context).apply {
                         settings.javaScriptEnabled = true
@@ -415,7 +725,7 @@ fun PdfJsReaderContent(
                         @Suppress("DEPRECATION")
                         settings.allowUniversalAccessFromFileURLs = false
                         setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                        WebView.setWebContentsDebuggingEnabled(true)
+                        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
                         webChromeClient =
                             object : WebChromeClient() {
                                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
@@ -428,7 +738,16 @@ fun PdfJsReaderContent(
                                 override fun shouldInterceptRequest(
                                     view: WebView,
                                     request: WebResourceRequest,
-                                ): WebResourceResponse? = loader.shouldInterceptRequest(request.url)?.withContentSecurityPolicy()
+                                ): WebResourceResponse? {
+                                    val url = request.url
+                                    val response =
+                                        if (url.scheme == "https" && url.host == ASSET_HOST && url.path?.startsWith("/book/") == true) {
+                                            handleBookRequest(context, bookPath, request)
+                                        } else {
+                                            loader.shouldInterceptRequest(url)
+                                        }
+                                    return response?.withContentSecurityPolicy()
+                                }
 
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
@@ -468,6 +787,7 @@ fun PdfJsReaderContent(
                                 handleMessage(
                                     raw = message.data,
                                     currentReader = { currentViewModel },
+                                    onLoaded = { viewerLoaded = true },
                                     onViewport = { viewportState.value = it },
                                     onZoom = { percent ->
                                         val settings = currentViewModel.settingsUiState.value.readerSettings
@@ -548,13 +868,7 @@ fun PdfJsReaderContent(
             viewModel = currentViewModel,
             density = LocalDensity.current.density,
         )
-        if (brightnessPercent < PdfViewSettings.BRIGHTNESS_MAX) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = (PdfViewSettings.BRIGHTNESS_MAX - brightnessPercent) / PERCENT)),
-            )
-        }
+        PdfBrightnessOverlay(viewModel = currentViewModel)
     }
 }
 
@@ -568,16 +882,11 @@ private fun ReaderTheme.param() = name.lowercase()
 
 internal fun pdfViewQuery(pdf: PdfViewSettings): String = "fit=${pdf.fit.param()}&zoom=${pdf.zoomPercent}&scroll=${pdf.scrollMode.param()}&theme=${pdf.theme.param()}"
 
-private const val DICTIONARY_MARKS_MAX_ATTEMPTS = 40
-private const val DICTIONARY_MARKS_RETRY_MS = 250L
-
 internal fun dictionaryMarksJson(marks: DictionaryMarks): String =
     JSONObject()
         .put("style", marks.style.name)
         .put("words", JSONArray(marks.words))
         .toString()
-
-private suspend fun WebView.evaluateScript(script: String): String? = suspendCancellableCoroutine { cont -> evaluateJavascript(script) { cont.resume(it) } }
 
 internal fun pdfViewJson(pdf: PdfViewSettings): String =
     JSONObject()
@@ -597,22 +906,68 @@ internal fun pdfVolumeKeyJs(action: VolumeKeyAction): String? =
     }
 
 /**
+ * Isolates volume-key paging settings behind its own composition scope so pinch-zoom
+ * updates to [ReaderViewModel.settingsUiState] never recompose `AndroidView`.
+ */
+@Composable
+private fun PdfVolumeKeyPaging(
+    viewModel: ReaderViewModel,
+    webView: WebView?,
+) {
+    val volumeConfig by remember(viewModel) {
+        viewModel.settingsUiState
+            .map { it.readerSettings.volumeKeysTurnPages to (it.readerSettings.pdf.scrollMode == ScrollMode.PAGINATED) }
+            .distinctUntilChanged()
+    }.collectAsState(initial = false to false)
+    VolumeKeyPagingEffect(
+        enabled = volumeConfig.first,
+        paginated = volumeConfig.second,
+        active = webView != null,
+    ) { action ->
+        val js = pdfVolumeKeyJs(action) ?: return@VolumeKeyPagingEffect
+        webView?.evaluateJavascript(js, null)
+    }
+}
+
+/**
+ * Isolates the PDF brightness dim overlay behind its own composition scope so
+ * unrelated settings changes (e.g. zoom) never recompose `AndroidView`.
+ */
+@Composable
+private fun PdfBrightnessOverlay(viewModel: ReaderViewModel) {
+    val brightnessPercent by remember(viewModel) {
+        viewModel.settingsUiState
+            .map { it.readerSettings.pdf.brightnessPercent }
+            .distinctUntilChanged()
+    }.collectAsState(initial = PdfViewSettings.BRIGHTNESS_MAX)
+    if (brightnessPercent < PdfViewSettings.BRIGHTNESS_MAX) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = (PdfViewSettings.BRIGHTNESS_MAX - brightnessPercent) / PERCENT)),
+        )
+    }
+}
+
+/**
  * The highlight paint layer, isolated behind its own composition scope.
  *
- * Both reads that change while the reader scrolls — the viewport snapshot and the
- * annotation slice — happen here, so a `viewport` message every 100 ms or a
- * selection opening does not recompose [PdfJsReaderContent]'s `AndroidView`.
+ * Collects only the distinct highlights list and passes [viewportState] through
+ * unread so [PdfHighlightOverlay] reads it strictly inside `Canvas` draw — zero
+ * recompositions during scroll.
  */
 @Composable
 private fun PdfHighlightLayer(
-    viewportState: MutableState<PdfJsMessage.Viewport?>,
+    viewportState: State<PdfJsMessage.Viewport?>,
     viewModel: ReaderViewModel,
     density: Float,
 ) {
-    val annotation by viewModel.annotationUiState.collectAsState()
+    val highlights by remember(viewModel) {
+        viewModel.annotationUiState.map { it.highlights }.distinctUntilChanged()
+    }.collectAsState(initial = emptyList())
     PdfHighlightOverlay(
-        viewport = viewportState.value,
-        highlights = annotation.highlights,
+        viewportState = viewportState,
+        highlights = highlights,
         density = density,
     )
 }
@@ -620,6 +975,7 @@ private fun PdfHighlightLayer(
 private fun handleMessage(
     raw: String?,
     currentReader: () -> ReaderViewModel,
+    onLoaded: () -> Unit,
     onViewport: (PdfJsMessage.Viewport) -> Unit,
     onZoom: (Int) -> Unit,
 ) {
@@ -628,6 +984,7 @@ private fun handleMessage(
         when (message) {
             is PdfJsMessage.Loaded -> {
                 currentReader().lifecycleHolder.onPdfDocumentLoaded(message.numPages)
+                onLoaded()
                 "loaded numPages=${message.numPages}"
             }
             is PdfJsMessage.Page -> {

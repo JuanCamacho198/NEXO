@@ -92,4 +92,16 @@ describe('createPdfViewMemory', () => {
       scrollRatio: 0.25,
     });
   });
+
+  it('cancels a pending debounced save on cleanup()', () => {
+    const el = scroller(2000, 1000, 0);
+    const memory = make(el);
+    const view = memory.begin(40);
+    view.restore();
+    el.scrollTop = 500;
+    memory.touch();
+    memory.cleanup();
+    vi.advanceTimersByTime(500);
+    expect(loadPdfView('b1', localStorage)).toBeNull();
+  });
 });

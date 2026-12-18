@@ -8,6 +8,7 @@ import { render, screen } from '@testing-library/svelte';
 import AddonsInstalledList from '$lib/features/addons/components/AddonsInstalledList.svelte';
 import AddonReadSheet from '$lib/features/addons/components/AddonReadSheet.svelte';
 import type { AddonManifest } from '@nexo/manifest-validator';
+import { torrentIssuesToShow } from '$lib/shared/services/addons/addonHealthStore.svelte';
 import type { AddonReadState } from '$lib/features/addons/useAddonReadSheet.svelte';
 import type { TorrentAccessOption } from '$lib/shared/services/catalog/CatalogProvider';
 import type { MessageKey } from '$lib/shared/i18n';
@@ -40,6 +41,14 @@ function option(addonId: string, infoHash: string, title: string): TorrentAccess
 }
 
 describe('addon health UI', () => {
+  it('hides the torrent issue of an addon whose torrents are not allowed', () => {
+    const issues = { [ADDON_BAD]: 'TORRENT_CLIENT_TIMEOUT', [ADDON_GOOD]: '' };
+    expect(torrentIssuesToShow(issues, { [ADDON_BAD]: false, [ADDON_GOOD]: true })).toEqual({
+      [ADDON_GOOD]: '',
+    });
+    expect(torrentIssuesToShow(issues, {})).toEqual({});
+  });
+
   it('shows a degraded torrent reason badge on the installed addon row', () => {
     const { container } = render(AddonsInstalledList, {
       t,

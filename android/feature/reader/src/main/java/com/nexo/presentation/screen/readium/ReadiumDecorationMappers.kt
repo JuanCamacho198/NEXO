@@ -47,10 +47,9 @@ fun highlightsToDecorations(
         }
 
     return highlights
-        .sortedBy { h ->
-            h.locatorJson?.let { CfiMigrator.jsonToLocator(it)?.locations?.progression } ?: 0.0
-        }.mapNotNull { h ->
-            val fromJson = h.locatorJson?.let { CfiMigrator.jsonToLocator(it) }
+        .map { h -> h to h.locatorJson?.let { CfiMigrator.jsonToLocator(it) } }
+        .sortedBy { (_, fromJson) -> fromJson?.locations?.progression ?: 0.0 }
+        .mapNotNull { (h, fromJson) ->
             val viaJson = fromJson != null
             // Chain: canonical json -> precise CFI via provider metrics -> generic fallback
             val baseLocator =
@@ -105,37 +104,6 @@ fun highlightsToDecorations(
                 }
             val viaFallback = !viaJson
             DebugDual.log(DebugEvent.HighlightsApplied(h.id, h.cfiRange, viaFallback))
-            // Detailed debug for visibility verification: href + progression + fragment (fragment via JSON, not direct property)
-            val fragmentForLog =
-                runCatching {
-                    locator
-                        .toJSON()
-                        .optJSONObject(
-                            "locations",
-                        )?.optString("fragment")
-                        ?.take(80)
-                }.getOrNull()?.takeIf { it.isNotBlank() }
-                    ?: h.cfiRange?.take(80)
-                    ?: "null"
-            val fragmentShort =
-                runCatching {
-                    locator
-                        .toJSON()
-                        .optJSONObject(
-                            "locations",
-                        )?.optString("fragment")
-                        ?.take(60)
-                }.getOrNull()?.takeIf { it.isNotBlank() }
-                    ?: h.cfiRange?.take(60)
-                    ?: "null"
-            DebugDual.d(
-                DebugDual.TAG_SYNC,
-                "highlights.applied id=${h.id} href=${locator.href} progression=${locator.locations.progression} fragment=$fragmentForLog viaFallback=$viaFallback color=${h.color}",
-            )
-            DebugLog.info(
-                "Highlights",
-                "applied id=${h.id} href=${locator.href} prog=${locator.locations.progression} frag=$fragmentShort viaFallback=$viaFallback",
-            )
             val opaque =
                 try {
                     android.graphics.Color.parseColor(h.color)

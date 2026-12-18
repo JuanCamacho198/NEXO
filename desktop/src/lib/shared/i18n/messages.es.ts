@@ -497,9 +497,33 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.install.title': 'Instalar desde una URL',
   'addons.install.errorInline':
     'No se pudo instalar el complemento. Revisa la URL e inténtalo de nuevo.',
-  'addons.install.offline': 'No tienes conexión. Reconéctate e inténtalo de nuevo.',
+  'addons.install.offline':
+    'No se pudo conectar. Revisa tu conexión y el enlace, e inténtalo de nuevo.',
+  'addons.install.errorNotAddon':
+    'El enlace no devolvió un complemento. Comprueba que sea correcto.',
+  'addons.install.errorHttps': 'El enlace debe empezar por https://.',
+  'addons.install.errorUnsupported': 'NEXO todavía no admite este tipo de complemento.',
+  'addons.install.errorFailed': 'No se pudo instalar. Inténtalo de nuevo.',
   'addons.install.retry': 'Reintentar',
   'addons.install.installing': 'Instalando…',
+  'addons.installDialog.title': 'Instalar complemento',
+  'addons.installDialog.description':
+    'Se añadirá a NEXO. Puedes quitarlo cuando quieras desde Addons.',
+  'addons.installDialog.version': 'Versión',
+  'addons.installDialog.id': 'ID',
+  'addons.installDialog.alreadyInstalled': 'Ya lo tienes instalado: se actualizará.',
+  'addons.installDialog.errorTitle': 'No se pudo instalar',
+  'addons.collectionDialog.title': 'Instalar varios complementos',
+  'addons.collectionDialog.description':
+    'Este enlace instala todos los complementos de la lista. Puedes quitar cualquiera cuando quieras desde Addons.',
+  'addons.collectionDialog.installAll': 'Instalar todos',
+  'addons.collectionDialog.streamLabel': 'Pide acceso a la red',
+  'addons.collectionDialog.streamNote':
+    'Instalarlos no les da acceso a la red: lo decides tú después, uno por uno.',
+  'addons.collectionDialog.skippedOne': '1 complemento de la lista no se puede instalar.',
+  'addons.collectionDialog.skippedMany':
+    '{{count}} complementos de la lista no se pueden instalar.',
+  'addons.collectionDialog.errorTitle': 'No se pudieron instalar',
   'addons.configure': 'Configurar',
   'addons.configureAria': 'Configurar {{name}}',
   'addons.enabledAria': 'Activar {{name}}',
@@ -546,11 +570,10 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrent.label': 'Permitir torrents para {{name}}',
   'addons.torrent.name': 'Descargas por torrent',
   'addons.torrent.granted': 'Descargas por torrent permitidas',
-  'addons.torrent.description':
-    'Permite que este complemento ofrezca descargas mediante tu cliente de torrent local.',
+  'addons.torrent.description': 'Permite que este complemento ofrezca descargas por torrent.',
   'addons.torrent.title': '¿Permitir que este complemento ofrezca descargas por torrent?',
   'addons.torrent.body':
-    '{{name}} podrá ofrecer opciones de torrent. NEXO envía solo el info hash validado (o un enlace magnet reconstruido), los trackers y los metadatos de selección de archivos a tu cliente de torrent local, nunca tu biblioteca ni tus archivos. Eres responsable de descargar solo contenido que tengas derecho legal a descargar. Esto es independiente del acceso a la red y del uso compartido de la biblioteca, y está desactivado por defecto.',
+    '{{name}} podrá ofrecer opciones de torrent. NEXO pasa al motor de torrents solo el info hash validado (o un enlace magnet reconstruido), los trackers y los metadatos de selección de archivos, nunca tu biblioteca ni tus archivos. Eres responsable de descargar solo contenido que tengas derecho legal a descargar. Esto es independiente del acceso a la red y del uso compartido de la biblioteca, y está desactivado por defecto.',
   'addons.torrent.warning': 'Descarga solo contenido que tengas derecho legal a descargar.',
   'addons.capabilities.title': 'Capacidades',
   'addons.capabilities.detail': 'Lo que este complemento puede hacer.',
@@ -603,14 +626,14 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrentTransfers.error.invalidInput': 'La opción de torrent no es válida.',
   'addons.torrentTransfers.error.registryFull':
     'Demasiadas transferencias activas. Cancela una e inténtalo de nuevo.',
-  'addons.torrentTransfers.error.notInClient': 'El torrent ya no está en tu cliente de torrents.',
-  'addons.torrentTransfers.error.clientReported': 'Tu cliente de torrents informó un error.',
+  'addons.torrentTransfers.error.notInClient': 'El torrent ya no está en el motor de torrents.',
+  'addons.torrentTransfers.error.clientReported': 'El motor de torrents informó un error.',
   'addons.torrentTransfers.error.clientUnavailable':
-    'No se pudo contactar tu cliente de torrents. Verifica que esté activo y que el endpoint sea correcto.',
+    'No se pudo usar el motor de torrents. Revisa los ajustes de torrents e inténtalo de nuevo.',
   'addons.torrentTransfers.error.generic': 'La transferencia por torrent falló.',
   'addons.torrentTransfers.error.connectionRefused':
     'uTorrent no acepta conexiones. Comprueba que esté abierto y que el puerto en Ajustes sea correcto.',
-  'addons.torrentTransfers.error.unreachable': 'No se puede contactar con uTorrent.',
+  'addons.torrentTransfers.error.unreachable': 'El motor de torrents no está disponible.',
   'addons.torrentTransfers.error.wrongPort':
     'El endpoint configurado no respondió como el WebUI clásico de uTorrent.',
   'addons.torrentTransfers.error.authFailed': 'uTorrent rechazó el usuario o la contraseña.',
@@ -619,23 +642,25 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrentTransfers.error.unexpectedStatus':
     'uTorrent devolvió una respuesta HTTP inesperada.',
   'addons.torrentTransfers.error.parseError':
-    'uTorrent devolvió una respuesta que NEXO no pudo leer.',
-  'addons.torrentTransfers.error.timeout': 'uTorrent no respondió a tiempo.',
+    'El motor de torrents devolvió una respuesta que NEXO no pudo leer.',
+  'addons.torrentTransfers.error.timeout': 'El motor de torrents no respondió a tiempo.',
+  'addons.torrentTransfers.error.noPeers':
+    'Nadie está compartiendo este torrent ahora, o no se encontró.',
   'addons.torrentTransfers.error.responseTooLarge':
     'uTorrent devolvió una respuesta más grande de lo que NEXO acepta.',
-  'addons.torrentTransfers.error.apiError': 'uTorrent informó un error de API.',
-  'addons.torrentTransfers.error.invalidConfig': 'La configuración de uTorrent no es válida.',
+  'addons.torrentTransfers.error.apiError': 'El motor de torrents no pudo completar la operación.',
+  'addons.torrentTransfers.error.invalidConfig':
+    'La configuración del motor de torrents no es válida.',
   'addons.torrentTransfers.error.endpointNotAllowed':
     'La dirección del endpoint de uTorrent no está permitida.',
-  'addons.torrentTransfers.error.diskFull':
-    'uTorrent no pudo guardar la descarga porque el disco está lleno o sin espacio.',
+  'addons.torrentTransfers.error.diskFull': 'No se pudo guardar la descarga: el disco está lleno.',
   'addons.torrentTransfers.warning.stalled':
     'No se observó progreso en esta transferencia recientemente.',
   'addons.torrentTransfers.refresh': 'Actualizar estado',
   'addons.torrentTransfers.hint.connectionRefused':
     'Abre uTorrent y verifica el puerto del endpoint en Ajustes.',
   'addons.torrentTransfers.hint.unreachable':
-    'Comprueba que uTorrent esté abierto y que la configuración del endpoint sea correcta.',
+    'Inténtalo de nuevo en un momento. Si usas uTorrent, comprueba que esté abierto.',
   'addons.torrentTransfers.hint.wrongPort':
     'Revisa el puerto y la ruta base en Ajustes para el WebUI clásico de uTorrent.',
   'addons.torrentTransfers.hint.authFailed': 'Actualiza las credenciales de uTorrent en Ajustes.',
@@ -644,19 +669,21 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrentTransfers.hint.unexpectedStatus':
     'Comprueba que el endpoint configurado sea el WebUI clásico de uTorrent.',
   'addons.torrentTransfers.hint.parseError':
-    'Revisa la configuración del endpoint e inténtalo de nuevo.',
-  'addons.torrentTransfers.hint.timeout': 'Comprueba que uTorrent esté activo y responda.',
+    'Inténtalo de nuevo. Si usas uTorrent, revisa su dirección en Ajustes.',
+  'addons.torrentTransfers.hint.noPeers': 'Inténtalo más tarde.',
+  'addons.torrentTransfers.hint.timeout':
+    'Puede que nadie esté compartiendo el archivo ahora: inténtalo más tarde. Si usas uTorrent, comprueba que esté abierto.',
   'addons.torrentTransfers.hint.responseTooLarge':
     'Revisa el endpoint; otro servicio podría estar respondiendo.',
-  'addons.torrentTransfers.hint.apiError': 'Revisa uTorrent e inténtalo de nuevo.',
+  'addons.torrentTransfers.hint.apiError': 'Inténtalo de nuevo o elige otra opción de torrent.',
   'addons.torrentTransfers.hint.invalidConfig':
-    'Corrige la configuración del endpoint y las credenciales, luego inténtalo de nuevo.',
+    'Revisa los ajustes de torrents, luego inténtalo de nuevo.',
   'addons.torrentTransfers.hint.endpointNotAllowed':
     'Usa una dirección de loopback o habilita el acceso a la LAN explícitamente en Ajustes.',
   'addons.torrentTransfers.hint.diskFull':
     'Libera espacio en el disco de descargas y luego reanuda la transferencia.',
   'addons.torrentTransfers.hint.clientReported':
-    'Revisa uTorrent; puede quedarse sin espacio o no poder escribir en la carpeta de descargas.',
+    'Comprueba que haya espacio en el disco y que se pueda escribir en la carpeta de descargas.',
   'addons.torrentTransfers.hint.notInClient':
     'Reanuda o inicia el torrent de nuevo, o quita esta transferencia del panel.',
   'addons.torrentTransfers.hint.disabled': 'Activa el soporte de torrents en Ajustes.',
@@ -669,9 +696,9 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrentTransfers.hint.registryFull':
     'Cancela o termina una transferencia activa, luego inténtalo de nuevo.',
   'addons.torrentTransfers.hint.generic':
-    'Revisa uTorrent y la configuración de torrents, luego inténtalo de nuevo.',
+    'Revisa los ajustes de torrents, luego inténtalo de nuevo.',
   'addons.torrentTransfers.hint.stalled':
-    'Revisa uTorrent; la transferencia podría estar esperando peers. Actualiza el estado para volver a comprobar.',
+    'La transferencia podría estar esperando a que alguien comparta el archivo. Actualiza el estado para volver a comprobar.',
   'addons.torrentTransfers.hint.importNotFound':
     'Asegúrate de que la descarga terminó y de que la carpeta de descargas es correcta, luego reintenta la importación.',
   'addons.torrentTransfers.hint.importFailed':
@@ -685,7 +712,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.health.torrentReason': 'Problema de torrent: {{reason}}',
   'addons.readSheet.torrent.degraded': 'Problema de torrent',
   'addons.readSheet.torrent.degradedHint':
-    'Este complemento falló recientemente en el cliente de torrents; las demás opciones se listan primero.',
+    'Los torrents de este complemento fallaron hace poco; las demás opciones se listan primero.',
   'addons.torrentTransfers.import.pending': 'Esperando para importar a la biblioteca',
   'addons.torrentTransfers.import.imported': 'Importado a la biblioteca',
   'addons.torrentTransfers.import.notFound':
@@ -706,10 +733,10 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.torrent.description':
     'Descarga opciones de torrent de los complementos con el motor integrado (predeterminado) o un WebUI local de uTorrent que tú controlas. Desactivado por defecto.',
   'settings.torrent.warning':
-    'Responsabilidad legal: descarga solo contenido que tengas derecho legal a descargar. Cuando el soporte de torrents está activo y permites torrents para un complemento, NEXO envía a tu cliente de torrent local solo el info hash validado (o el enlace magnet reconstruido), los trackers y los metadatos de selección de archivos; nunca tu biblioteca ni tus archivos.',
+    'Responsabilidad legal: descarga solo contenido que tengas derecho legal a descargar. Cuando el soporte de torrents está activo y permites torrents para un complemento, NEXO pasa al motor de torrents solo el info hash validado (o el enlace magnet reconstruido), los trackers y los metadatos de selección de archivos; nunca tu biblioteca ni tus archivos.',
   'settings.torrent.master.label': 'Activar soporte de torrents',
   'settings.torrent.master.description':
-    'Permite que NEXO ofrezca descargas por torrent a través de tu cliente local cuando un complemento también tiene consentimiento de torrents por complemento. Al desactivarlo se ocultan todas las opciones de torrent y se pausan o detienen los torrents que NEXO inició.',
+    'Permite que NEXO ofrezca descargas por torrent cuando un complemento también tiene tu permiso para torrents. Al desactivarlo se ocultan todas las opciones de torrent y se pausan o detienen los torrents que NEXO inició.',
   'settings.torrent.consentAck.label':
     'Entiendo que soy responsable de descargar solo contenido que tengo derecho legal a descargar',
   'settings.torrent.consentAck.description':
@@ -779,7 +806,7 @@ export const messagesEs: Record<MessageKey, string> = {
     'Guarda un usuario (y la contraseña si existe) antes de probar la conexión.',
   'settings.torrent.test.credentialStoreError':
     'El almacén de credenciales no está disponible, por lo que no se pudieron leer las credenciales guardadas.',
-  'settings.torrent.test.invalidConfig': 'La configuración del cliente de torrents no es válida.',
+  'settings.torrent.test.invalidConfig': 'La configuración del motor de torrents no es válida.',
   'settings.torrent.engine.label': 'Motor de torrents',
   'settings.torrent.engine.builtin': 'Motor integrado (recomendado)',
   'settings.torrent.engine.builtinDescription':
@@ -914,6 +941,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'discover.imported': 'Añadido a tu biblioteca',
   'discover.downloadCancelled': 'Descarga cancelada',
   'discover.downloadFailed': 'Descarga fallida. Inténtalo de nuevo.',
+  'discover.torrentStarting': 'Buscando el torrent. Verás el progreso en Addons.',
   'discover.inLibrary': 'Ya está en tu biblioteca',
   'discover.openBook': 'Abrir libro',
   'synopsis.title': 'Sinopsis',
@@ -1518,6 +1546,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'modal.closeAria': 'Cerrar',
 
   // Crash feedback dialog
+  'feedback.neutralTitle': 'Envíanos tus comentarios',
+  'feedback.neutralBody': 'Cuéntanos qué pasó o qué te gustaría mejorar.',
   'feedback.sending': 'Enviando…',
   'feedback.attachBundle': 'Adjuntar diagnóstico técnico',
   'feedback.attachBundleHint':

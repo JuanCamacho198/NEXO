@@ -173,6 +173,18 @@ describe('handleCollectionDeepLinkUrls', () => {
   });
 });
 
+describe('collection link before the handler', () => {
+  it('is kept and delivered once the handler registers', async () => {
+    resetCollectionDeepLinkHandler();
+    await handleCollectionDeepLinkUrls([`nexo://collection?url=${COLLECTION_URL}`]);
+    const handler = vi.fn();
+    setCollectionDeepLinkHandler(handler);
+    setCollectionDeepLinkHandler(handler);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith(COLLECTION_URL);
+  });
+});
+
 describe('createCollectionDeepLink', () => {
   it('lists every importable addon and marks the ones requesting stream', async () => {
     const flow = createCollectionDeepLink({

@@ -393,7 +393,8 @@ fn automatic_import_on_done_records_provenance_and_never_touches_source() {
     let row = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
     assert_eq!(row.import_status, TorrentImportStatus::Imported);
     assert_eq!(row.import_error_code, None);
-    assert_eq!(row.import_book_id.as_deref(), Some(BOOK_ID));
+    let book_id = row.import_book_id.clone().expect("imported book id");
+    assert!(uuid::Uuid::parse_str(&book_id).is_ok(), "{book_id}");
     assert_eq!(row.import_file_name.as_deref(), Some("moby-dick.epub"));
     assert_eq!(row.imported_at, Some(2000));
     assert_eq!(row.import_attempted_at, Some(2000));
@@ -403,7 +404,7 @@ fn automatic_import_on_done_records_provenance_and_never_touches_source() {
         .query_row(
             "SELECT title, author, format, file_path, source_addon_id, source_item_id
              FROM books WHERE id = ?1",
-            params![BOOK_ID],
+            params![book_id],
             |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
             },
@@ -452,7 +453,7 @@ fn automatic_import_on_done_records_provenance_and_never_touches_source() {
         )
         .unwrap();
     assert_eq!(provenance.0, ADDON);
-    assert_eq!(provenance.1, BOOK_ID);
+    assert_eq!(provenance.1, book_id);
     assert_eq!(provenance.2, format!("torrent://{HASH}"));
     assert_eq!(provenance.3.as_deref(), Some(BOOK_ID));
     assert_eq!(provenance.4.as_deref(), Some("Moby Dick"));
@@ -601,7 +602,9 @@ fn unsafe_path_and_client_errors_are_recorded_as_typed_import_errors() {
         let row = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
         assert_eq!(row.import_status, TorrentImportStatus::Error);
         assert_eq!(row.import_error_code.as_deref(), Some(ERROR_CODE_UNSAFE_PATH));
+        assert_eq!(row.last_status, TorrentTransferStatus::Paused, "a failed import stops sharing");
     }
+    assert_eq!(client.state.lock().unwrap().paused, vec![HASH.to_string()]);
 
     // Client failure while listing files maps onto the existing T11 client code.
     let repo2 = test_repo();
@@ -692,26 +695,76 @@ fn import_uses_configured_download_dir_fallback_and_file_idx() {
     let guard = repo.lock().unwrap();
     let row = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
     assert_eq!(row.import_status, TorrentImportStatus::Imported);
-    assert_eq!(row.import_book_id.as_deref(), Some(format!("torrent:{HASH}").as_str()));
+    let book_id = row.import_book_id.clone().expect("imported book id");
+    assert!(uuid::Uuid::parse_str(&book_id).is_ok(), "{book_id}");
     assert_eq!(row.import_file_name.as_deref(), Some("first.pdf"));
     let format: String = guard
         .connection()
-        .query_row(
-            "SELECT format FROM books WHERE id = ?1",
-            params![format!("torrent:{HASH}")],
-            |row| row.get(0),
-        )
+        .query_row("SELECT format FROM books WHERE id = ?1", params![book_id], |row| row.get(0))
         .unwrap();
     assert_eq!(format, "pdf");
     let source_item: Option<String> = guard
         .connection()
-        .query_row(
-            "SELECT source_item_id FROM books WHERE id = ?1",
-            params![format!("torrent:{HASH}")],
-            |row| row.get(0),
-        )
+        .query_row("SELECT source_item_id FROM books WHERE id = ?1", params![book_id], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(source_item.as_deref(), Some(format!("torrent://{HASH}").as_str()));
+}
+
+#[test]
+fn a_torrent_of_a_book_imported_before_reuses_its_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = dir.path().join("downloads");
+    let books_dir = dir.path().join("books");
+    fs::create_dir_all(&save).unwrap();
+    let source = save.join("moby-dick.epub");
+    fs::write(&source, b"epub-bytes").unwrap();
+    let repo = test_repo();
+    let row = seed_row(&repo, HASH);
+    {
+        let guard = repo.lock().unwrap();
+        guard
+            .connection()
+            .execute(
+                "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page,
+                     total_pages, created_at, updated_at, version, hidden_at)
+                 VALUES (?1, 'Moby Dick', '', '', 'epub', 'local', 0, 0, 'x', 'x', 1, 'x')",
+                params![BOOK_ID],
+            )
+            .unwrap();
+    }
+    let client = FakeClient::new(
+        vec![torrent_entry(HASH, "Moby Dick", Some(&save))],
+        vec![torrent_file("moby-dick.epub")],
+    );
+    let torrents = client.state.lock().unwrap().torrents.clone();
+
+    run(attempt_transfer_imports(
+        &repo,
+        &books_dir,
+        None,
+        &client,
+        &[row],
+        &torrents,
+        None,
+        TorrentSeedPolicy::KeepSeeding,
+        2000,
+    ))
+    .unwrap();
+
+    let guard = repo.lock().unwrap();
+    let stored = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
+    assert_eq!(stored.import_book_id.as_deref(), Some(BOOK_ID));
+    let (count, hidden): (i64, Option<String>) = guard
+        .connection()
+        .query_row(
+            "SELECT COUNT(*), MAX(hidden_at) FROM books WHERE deleted_at IS NULL",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((count, hidden), (1, None), "one visible row, shown again");
 }
 
 #[test]
@@ -1176,7 +1229,8 @@ mod embedded_handoff {
         assert_eq!(stored.import_status, TorrentImportStatus::Imported);
         assert_eq!(stored.import_error_code, None);
         assert_eq!(stored.import_file_name.as_deref(), Some("moby-dick.epub"));
-        assert_eq!(stored.import_book_id.as_deref(), Some(BOOK_ID));
+        let book_id = stored.import_book_id.clone().expect("imported book id");
+        assert!(uuid::Uuid::parse_str(&book_id).is_ok(), "{book_id}");
         assert_eq!(stored.last_status, TorrentTransferStatus::Paused, "seed policy paused");
         {
             let guard = repo.lock().unwrap();
@@ -1190,7 +1244,7 @@ mod embedded_handoff {
                 .query_row(
                     "SELECT source_addon_id, source_item_id, format, file_path
                      FROM books WHERE id = ?1",
-                    params![BOOK_ID],
+                    params![book_id],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .unwrap();
@@ -1311,7 +1365,7 @@ mod embedded_handoff {
             let (format, file_path): (String, String) = conn
                 .query_row(
                     "SELECT format, file_path FROM books WHERE id = ?1",
-                    params![BOOK_ID],
+                    params![stored.import_book_id.as_deref().expect("imported book id")],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .unwrap();

@@ -18,15 +18,21 @@ export interface InstallDeepLinkDeps {
 }
 
 let onInstallUrl: InstallDeepLinkDeps['onInstallUrl'] | null = null;
+/** Links that arrived before the app shell mounted (a cold start from a link). */
+let pending: string[] = [];
 
 /** Register the install-flow handler (production: useInstallDeepLink store). */
 export function setInstallDeepLinkHandler(next: InstallDeepLinkDeps['onInstallUrl']): void {
   onInstallUrl = next;
+  const queued = pending;
+  pending = [];
+  for (const installUrl of queued) next(installUrl);
 }
 
 /** Test seam: clear the handler between tests. */
 export function resetInstallDeepLinkHandler(): void {
   onInstallUrl = null;
+  pending = [];
 }
 
 /**
@@ -51,7 +57,7 @@ export function parseInstallDeepLink(raw: string): { installUrl: string } | null
 /**
  * Single entry point for all deep-link URL batches (cold + warm).
  * Non-install URLs are logged and ignored; install URLs are handed to the
- * registered handler exactly once per URL.
+ * registered handler exactly once per URL, queued until it registers.
  */
 export async function handleDeepLinkUrls(urls: string[]): Promise<void> {
   for (const raw of urls) {
@@ -61,7 +67,7 @@ export async function handleDeepLinkUrls(urls: string[]): Promise<void> {
       continue;
     }
     if (!onInstallUrl) {
-      logger.warn('install deep link received before handler registration', undefined, 'app_shell');
+      pending.push(parsed.installUrl);
       continue;
     }
     onInstallUrl(parsed.installUrl);

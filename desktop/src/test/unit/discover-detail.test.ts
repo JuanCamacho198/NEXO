@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import DiscoverDetail from '$lib/features/discover/DiscoverDetail.svelte';
 import type { AddonReadState } from '$lib/features/addons/useAddonReadSheet.svelte';
-import { openableLibraryBook } from '$lib/features/discover/discoverLibraryMatch';
+import { openableCatalogBook } from '$lib/features/discover/discoverLibraryMatch';
 import {
   DiscoverDomainState,
   type DiscoverDownloadState,
@@ -469,7 +469,7 @@ function fakeLibraryBook(overrides: Partial<ReaderBook> = {}): ReaderBook {
 describe('discover in-library derivation (X2)', () => {
   it('a library row without a usable file path does not produce the in-library state', async () => {
     const orphan = fakeLibraryBook({ filePath: '' });
-    expect(openableLibraryBook(orphan)).toBeNull();
+    expect(openableCatalogBook([orphan], orphan.id)).toBeNull();
 
     render(DiscoverDetail, {
       props: {
@@ -477,7 +477,7 @@ describe('discover in-library derivation (X2)', () => {
         detailStatus: 'loaded',
         t,
         onDismiss: vi.fn(),
-        inLibrary: openableLibraryBook(orphan) !== null,
+        inLibrary: openableCatalogBook([orphan], orphan.id) !== null,
       },
     });
     // The Download CTA must stay available; an "Open book" action would point at
@@ -488,7 +488,7 @@ describe('discover in-library derivation (X2)', () => {
 
   it('a library row with a usable file path still produces the in-library state', async () => {
     const present = fakeLibraryBook();
-    expect(openableLibraryBook(present)).toBe(present);
+    expect(openableCatalogBook([present], present.id)).toBe(present);
 
     render(DiscoverDetail, {
       props: {
@@ -496,7 +496,7 @@ describe('discover in-library derivation (X2)', () => {
         detailStatus: 'loaded',
         t,
         onDismiss: vi.fn(),
-        inLibrary: openableLibraryBook(present) !== null,
+        inLibrary: openableCatalogBook([present], present.id) !== null,
         onOpenBook: vi.fn(),
       },
     });
@@ -504,10 +504,59 @@ describe('discover in-library derivation (X2)', () => {
     expect(screen.queryByText('discover.download')).not.toBeInTheDocument();
   });
 
+  it('an addon book already in the library says so and offers to open it', async () => {
+    const onOpenBook = vi.fn();
+    render(DiscoverDetail, {
+      props: {
+        detail: fakeBook({
+          id: 'archive:xyz',
+          provider: 'addon:0123456789abcdef' as CatalogBook['provider'],
+          isPublicDomain: false,
+          downloadUrl: null,
+          formats: {},
+        }),
+        detailStatus: 'loaded',
+        t,
+        onDismiss: vi.fn(),
+        inLibrary: true,
+        onOpenBook,
+      },
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('discover.inLibrary');
+    await fireEvent.click(screen.getByRole('button', { name: 'discover.openBook' }));
+    expect(onOpenBook).toHaveBeenCalledOnce();
+  });
+
+  it('a download that just finished offers to open the book at once', async () => {
+    render(DiscoverDetail, {
+      props: {
+        detail: fakeBook(),
+        detailStatus: 'loaded',
+        t,
+        onDismiss: vi.fn(),
+        downloadState: 'imported',
+        inLibrary: true,
+      },
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('discover.inLibrary');
+    expect(screen.getByRole('button', { name: 'discover.openBook' })).toBeInTheDocument();
+    expect(screen.queryByText('discover.imported')).toBeNull();
+  });
+
   it('treats a whitespace-only or missing row as not in-library', () => {
-    expect(openableLibraryBook(fakeLibraryBook({ filePath: '   ' }))).toBeNull();
-    expect(openableLibraryBook(null)).toBeNull();
-    expect(openableLibraryBook(undefined)).toBeNull();
+    const blank = fakeLibraryBook({ filePath: '   ' });
+    expect(openableCatalogBook([blank], blank.id)).toBeNull();
+    expect(openableCatalogBook([], blank.id)).toBeNull();
+  });
+
+  it('finds a download by its catalog id, whatever its local id is', () => {
+    const other = fakeLibraryBook({ id: 'gutendex:84' });
+    const download = fakeLibraryBook({
+      id: '6f1c1f0e-8a52-4f0e-9d0b-0c9d9a1c2b3d',
+      sourceItemId: 'gutendex:1342',
+    });
+    expect(openableCatalogBook([other, download], 'gutendex:1342')).toBe(download);
+    expect(openableCatalogBook([other, download], 'gutendex:84')).toBe(other);
   });
 });
 

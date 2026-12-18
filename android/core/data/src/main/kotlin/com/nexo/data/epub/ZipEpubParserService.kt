@@ -23,10 +23,6 @@ class ZipEpubParserService : EpubParserService {
                     ?: throw IllegalArgumentException("Invalid EPUB: missing OPF package document")
 
             val parsed = parsePackageDocument(packageDocument)
-            val title =
-                parsed.title?.takeIf { it.isNotBlank() }
-                    ?: throw IllegalArgumentException("Invalid EPUB: metadata title missing")
-
             val coverBytes =
                 parsed.coverHref
                     ?.let { href ->
@@ -43,7 +39,9 @@ class ZipEpubParserService : EpubParserService {
                 )
 
             EpubMetadata(
-                title = title,
+                // Blank, not an error: Internet Archive EPUBs may ship without dc:title and
+                // the importer falls back to the catalog title or the file name.
+                title = parsed.title.orEmpty(),
                 author = parsed.author?.takeIf { it.isNotBlank() },
                 description = parsed.description?.takeIf { it.isNotBlank() },
                 chapterCount = parsed.spineItemCount,

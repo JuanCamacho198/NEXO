@@ -579,11 +579,16 @@ fn try_import_locked(
         return Ok(());
     }
     let option_book_id = row.book_id.as_deref().map(str::trim).filter(|value| !value.is_empty());
-    let book_id =
-        option_book_id.map(str::to_string).unwrap_or_else(|| format!("torrent:{}", row.info_hash));
     let source_identifier = format!("torrent://{}", row.info_hash);
     let source_item_id =
         option_book_id.map(str::to_string).unwrap_or_else(|| source_identifier.clone());
+    // Same rule as a direct download: the row already holding this item (older
+    // imports used the catalog id or `torrent:<hash>` as the row id and keep
+    // it), or the same bytes, else a new UUID.
+    let book_id =
+        crate::repository::files::find_reusable_book(conn, &source_item_id, Some(&located.path))
+            .map_err(|error| TorrentImportError::pipeline_failed(error.to_string()))?
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     crate::repository::files::save_book_file_with_provenance_under(
         repo,
         books_dir,
@@ -718,6 +723,24 @@ pub async fn apply_seed_policy_after_import(
         }
     }
 }
+/// A finished download whose import failed is not a book in the library, so
+/// it must not keep sharing data: pause it, whatever the seed policy says. A
+/// paused finished row stays eligible for a manual retry.
+async fn stop_seeding_failed_import(
+    repo: &Mutex<LibraryRepository>,
+    client: &dyn TorrentClient,
+    info_hash: &str,
+    now: i64,
+) {
+    let hashes = [info_hash.to_string()];
+    if client.pause_torrents(&hashes).await.is_err() {
+        return;
+    }
+    if let Ok(guard) = repo.lock() {
+        let _ = apply_pause(guard.connection(), info_hash, now);
+    }
+}
+
 /// Attempt imports for the supplied rows. Per-row failures are persisted on the
 /// registry row and never abort the remaining rows.
 #[allow(clippy::too_many_arguments)]
@@ -747,6 +770,7 @@ pub async fn attempt_transfer_imports(
                     &TorrentImportError::from_client(&error),
                     now,
                 );
+                stop_seeding_failed_import(repo, client, &row.info_hash, now).await;
                 continue;
             }
         };
@@ -763,6 +787,7 @@ pub async fn attempt_transfer_imports(
             Ok(located) => located,
             Err(error) => {
                 record_import_failure(repo, &row.info_hash, &error, now);
+                stop_seeding_failed_import(repo, client, &row.info_hash, now).await;
                 continue;
             }
         };
@@ -770,6 +795,7 @@ pub async fn attempt_transfer_imports(
             Ok(bytes) => bytes,
             Err(error) => {
                 record_import_failure(repo, &row.info_hash, &error, now);
+                stop_seeding_failed_import(repo, client, &row.info_hash, now).await;
                 continue;
             }
         };
@@ -789,6 +815,7 @@ pub async fn attempt_transfer_imports(
             }
             Err(error) => {
                 eprintln!("[nexo] torrent import failed for {}: {}", row.info_hash, error.code);
+                stop_seeding_failed_import(repo, client, &row.info_hash, now).await;
             }
         }
     }

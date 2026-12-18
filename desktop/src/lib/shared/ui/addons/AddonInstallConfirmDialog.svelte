@@ -1,7 +1,8 @@
 <!--
   AddonInstallConfirmDialog — sdd/addon-deeplink-v1 Work Unit A.
   Confirmation before installing an addon from a deep-link manifest preview:
-  name, version, id, already-installed note, busy state, error text.
+  name, version, id, already-installed note, busy state, error text. A link that
+  failed before its manifest loaded shows the error alone.
   Modal + Button atoms; primary confirm (install is not destructive).
 -->
 <script lang="ts">
@@ -9,20 +10,12 @@
   import Modal from '../layout/Modal.svelte';
   import type { AddonManifest } from '@nexo/manifest-validator';
   import type { AddonManifestV3 } from '@nexo/addon-protocol';
-  import {
-    ADDON_INSTALL_CONFIRM_TITLE,
-    ADDON_INSTALL_CONFIRM_DESCRIPTION,
-    ADDON_INSTALL_CONFIRM_INSTALL_LABEL,
-    ADDON_INSTALL_CONFIRM_INSTALLING_LABEL,
-    ADDON_INSTALL_CONFIRM_CANCEL_LABEL,
-    ADDON_INSTALL_CONFIRM_VERSION_LABEL,
-    ADDON_INSTALL_CONFIRM_PUBLISHER_LABEL,
-    ADDON_INSTALL_CONFIRM_ALREADY_INSTALLED,
-    ADDON_INSTALL_CONFIRM_CONFIGURE_LABEL,
-    addonInstallConfirmErrorText,
-  } from './addonInstallDialog';
+  import type { MessageKey } from '$lib/shared/i18n';
+  import AddonLinkErrorDialog from './AddonLinkErrorDialog.svelte';
+  import { addonInstallErrorKey } from './addonInstallError';
 
   type Props = {
+    t: (key: MessageKey) => string;
     open: boolean;
     manifest: AddonManifest | AddonManifestV3 | null;
     busy?: boolean;
@@ -35,6 +28,7 @@
   };
 
   let {
+    t,
     open = $bindable(false),
     manifest,
     busy = false,
@@ -49,12 +43,19 @@
   const configurationRequired = $derived(error === 'ADDON_FETCH_CONFIGURATION_REQUIRED');
 </script>
 
-{#if open && manifest}
+{#if open && !manifest && error}
+  <AddonLinkErrorDialog
+    {t}
+    title={t('addons.installDialog.errorTitle')}
+    {error}
+    onclose={oncancel}
+  />
+{:else if open && manifest}
   <Modal
     bind:open
     size="sm"
-    title={ADDON_INSTALL_CONFIRM_TITLE}
-    description={ADDON_INSTALL_CONFIRM_DESCRIPTION}
+    title={t('addons.installDialog.title')}
+    description={t('addons.installDialog.description')}
     onOpenChange={(v) => {
       if (!v) oncancel();
     }}
@@ -64,31 +65,31 @@
         <p class="text-base font-bold text-(--color-text-primary)">{manifest.name}</p>
         <div class="flex flex-col gap-1">
           <div class="flex justify-between gap-4">
-            <span>{ADDON_INSTALL_CONFIRM_VERSION_LABEL}</span>
+            <span>{t('addons.installDialog.version')}</span>
             <span class="font-semibold text-(--color-text-primary)">{manifest.version}</span>
           </div>
           <div class="flex justify-between gap-4">
-            <span>{ADDON_INSTALL_CONFIRM_PUBLISHER_LABEL}</span>
+            <span>{t('addons.installDialog.id')}</span>
             <span class="font-semibold text-(--color-text-primary)">{manifest.id}</span>
           </div>
         </div>
         {#if alreadyInstalled}
-          <p class="text-xs text-(--color-accent)">{ADDON_INSTALL_CONFIRM_ALREADY_INSTALLED}</p>
+          <p class="text-xs text-(--color-accent)">{t('addons.installDialog.alreadyInstalled')}</p>
         {/if}
         {#if error}
           <p class="text-xs text-(--color-error)" role="alert">
-            {addonInstallConfirmErrorText(error)}
+            {t(addonInstallErrorKey(error, true))}
           </p>
         {/if}
       </div>
     {/snippet}
     {#snippet footer()}
       <Button variant="secondary" size="sm" disabled={busy} onclick={oncancel}>
-        {ADDON_INSTALL_CONFIRM_CANCEL_LABEL}
+        {t('addons.uninstall.cancel')}
       </Button>
       {#if configurationRequired && configureUrl}
         <Button variant="primary" size="sm" disabled={busy} onclick={() => onconfigure?.()}>
-          {ADDON_INSTALL_CONFIRM_CONFIGURE_LABEL}
+          {t('addons.configure')}
         </Button>
       {:else}
         <Button variant="primary" size="sm" disabled={busy} onclick={onconfirm}>
@@ -103,9 +104,9 @@
             >
               <path d="M21 12a9 9 0 1 1-6.2-8.56" />
             </svg>
-            {ADDON_INSTALL_CONFIRM_INSTALLING_LABEL}
+            {t('settings.addons.installing')}
           {:else}
-            {ADDON_INSTALL_CONFIRM_INSTALL_LABEL}
+            {t('settings.addons.install')}
           {/if}
         </Button>
       {/if}

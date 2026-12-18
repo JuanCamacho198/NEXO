@@ -18,6 +18,7 @@ import {
   type CatalogProvider,
   type CatalogSource,
   type CatalogSourceInfo,
+  type DetailRequestOptions,
   type PagedResult,
 } from './CatalogProvider';
 import {
@@ -663,14 +664,14 @@ export class CompositeCatalogProvider implements CatalogProvider {
    * they fall through to the provider that answers them itself (the v3
    * fan-out, through `meta`). Unroutable ids reject NOT_FOUND without any I/O.
    */
-  async getDetails(id: string): Promise<CatalogBook> {
+  async getDetails(id: string, opts?: DetailRequestOptions): Promise<CatalogBook> {
     const route = this.routeDetails(id);
     if (!route) {
       const namespaced = this.namespacedIdProvider();
       if (!namespaced) {
         throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
       }
-      return namespaced.getDetails(id);
+      return namespaced.getDetails(id, opts);
     }
     const { provider, source } = route;
     const active = this.activeSourceIds();

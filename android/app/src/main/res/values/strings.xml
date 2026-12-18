@@ -384,13 +384,13 @@
     <string name="import_state_saving">Saving…</string>
     <string name="import_unsupported_format">This file type is not supported. Supported formats: %1$s</string>
     <string name="legal_disclaimer_accept">Understood</string>
-    <string name="legal_disclaimer_body">NEXO points to legal external sources. In-app downloads are only offered for public-domain books; everything else opens in your browser, where availability and rights depend on the provider.</string>
+    <string name="legal_disclaimer_body">NEXO\'s built-in catalogs point to legal external sources and only offer in-app downloads of public-domain books. Addon files come from the addon\'s provider, not from NEXO, and you are responsible for having the right to download them. Everything else opens in your browser, where availability and rights depend on the provider.</string>
     <!-- U5: legal disclaimer + policy page -->
     <string name="legal_disclaimer_title">A note before you browse</string>
     <string name="legal_policy_addons_body">Addons run outside NEXO. An addon only resolves reading links after you grant it access to the book\'s title, author and identifiers, and you can revoke that access anytime from the addons screen.</string>
     <string name="legal_policy_addons_title">Addons and consent</string>
     <string name="legal_policy_intro">NEXO is a reading app, not a bookstore: it helps you find where to read legally and keeps your library in sync.</string>
-    <string name="legal_policy_public_domain_body">The in-app download is only offered for public-domain books. Any other title opens externally in your browser, where the provider\'s terms and your region decide availability.</string>
+    <string name="legal_policy_public_domain_body">Built-in catalogs only offer in-app downloads of public-domain books. Addon files can also be downloaded in the app: they come from the addon\'s provider, not from NEXO, and you are responsible for having the right to download them. Any other title opens externally in your browser, where the provider\'s terms and your region decide availability.</string>
     <string name="legal_policy_public_domain_title">Downloads</string>
     <string name="legal_policy_sources_body">Results come from public catalogs (Open Library, Project Gutenberg via Gutendex, Google Books) and optional community addons you install. Each result names its source.</string>
     <string name="legal_policy_sources_title">Where the catalog comes from</string>
@@ -901,4 +901,33 @@
     <string name="edit_metadata_refresh_failed">Could not refresh metadata</string>
     <string name="addon_library_meta_state_granted">Library metadata on: this addon can see which books you own.</string>
     <string name="addon_library_meta_state_missing">Library metadata off: this addon can\'t see which books you own.</string>
+    <string name="addon_install_title">Install addon?</string>
+    <string name="addon_install_action">Install</string>
+    <string name="addon_install_summary">%1$s v%2$s · %3$s</string>
+    <plurals name="addon_install_catalog_count">
+        <item quantity="one">%d catalog</item>
+        <item quantity="other">%d catalogs</item>
+    </plurals>
+    <string name="addon_install_publisher">Publisher: %1$s</string>
+    <string name="addon_install_already_installed">You already have this addon. Installing it again updates it.</string>
+    <string name="addon_installing_title">Installing addon…</string>
+    <string name="addon_install_error_title">Couldn\'t install addon</string>
+    <string name="addon_install_error_https_required">Install links must use https.</string>
+    <string name="addon_install_error_network">The link could not be downloaded. Check the link and your connection, then try again.</string>
+    <string name="addon_install_error_too_large">The addon manifest is too large.</string>
+    <string name="addon_install_error_bad_content_type">The addon manifest is not valid JSON.</string>
+    <string name="addon_install_error_invalid_manifest">This addon manifest is invalid.</string>
+    <string name="addon_install_error_blocked_address">The addon server address is not allowed.</string>
+    <string name="addon_install_error_unsupported_type">This addon type is not supported yet.</string>
+    <string name="addon_collection_install_title">Install addon collection?</string>
+    <string name="addon_collection_install_action">Install all</string>
+    <string name="addon_collection_installing_title">Installing addon collection…</string>
+    <string name="addon_collection_error_title">Couldn\'t install collection</string>
+    <string name="addon_collection_entry">• %1$s v%2$s</string>
+    <string name="addon_collection_entry_stream">• %1$s v%2$s · stream access — asked separately</string>
+    <string name="addon_collection_stream_note">Addons that offer reading links ask for your permission one by one. Installing this collection does not allow them.</string>
+    <plurals name="addon_collection_skipped_note">
+        <item quantity="one">%d entry in this collection can\'t be imported.</item>
+        <item quantity="other">%d entries in this collection can\'t be imported.</item>
+    </plurals>
 </resources>

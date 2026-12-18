@@ -10,16 +10,22 @@ import androidx.compose.ui.platform.LocalContext
 import com.nexo.domain.model.ReaderSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import java.util.concurrent.ConcurrentHashMap
 
 private const val FONT_INJECT_DEBOUNCE_MS = 150L
-private val bundledFontCssCache = ConcurrentHashMap<String, String>()
+private val bundledFontScriptCache = ConcurrentHashMap<String, String>()
+
+private data class BundledFontInjectKey(
+    val hrefWithoutFragment: String,
+    val fontFamilyName: String?,
+    val scrollMode: Boolean,
+)
 
 private data class BundledFontFaceSpec(
     val assetPath: String,
@@ -65,40 +71,46 @@ fun rememberBundledFontsBridge(navigatorFragment: EpubNavigatorFragment?) {
     val assets = LocalContext.current.applicationContext.assets
     LaunchedEffect(navigatorFragment) {
         val frag = navigatorFragment ?: return@LaunchedEffect
-        merge(frag.currentLocator.map { }, frag.settings.map { })
+        combine(frag.currentLocator, frag.settings) { locator, settings ->
+            BundledFontInjectKey(
+                hrefWithoutFragment = locator.href.toString().substringBefore('#'),
+                fontFamilyName = settings.fontFamily?.name,
+                scrollMode = settings.scroll,
+            )
+        }.distinctUntilChanged()
             .debounce(FONT_INJECT_DEBOUNCE_MS)
-            .collectLatest {
-                val familyName =
-                    frag.settings.value.fontFamily
-                        ?.name ?: return@collectLatest
+            .collectLatest { key ->
+                val familyName = key.fontFamilyName ?: return@collectLatest
                 if (familyName !in BUNDLED_FONT_SPECS) return@collectLatest
-                val css =
-                    withContext(Dispatchers.IO) {
-                        loadBundledFontCss(assets, familyName)
-                    } ?: return@collectLatest
-                val styleId = "nexo-bundled-font-${familyName.lowercase().replace(' ', '-')}"
                 val script =
-                    "(function(){if(document.getElementById(${JSONObject.quote(styleId)}))return;" +
-                        "var s=document.createElement('style');s.id=${JSONObject.quote(styleId)};" +
-                        "s.textContent=${JSONObject.quote(css)};" +
-                        "(document.head||document.documentElement).appendChild(s);})();"
+                    withContext(Dispatchers.IO) {
+                        loadBundledFontInjectScript(assets, familyName)
+                    } ?: return@collectLatest
                 runCatching { frag.evaluateJavascript(script) }
             }
     }
 }
 
-private fun loadBundledFontCss(
+private fun loadBundledFontInjectScript(
     assets: AssetManager,
     familyName: String,
 ): String? {
     val specs = BUNDLED_FONT_SPECS[familyName] ?: return null
-    return bundledFontCssCache.computeIfAbsent(familyName) {
-        specs.joinToString("\n") { spec ->
-            val bytes = assets.open(spec.assetPath).use { it.readBytes() }
-            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            "@font-face{font-family:\"$familyName\";" +
-                "src:url(\"data:font/woff2;base64,$b64\") format(\"woff2\");" +
-                "font-style:${spec.style};font-weight:${spec.weight};font-display:swap;}"
-        }
+    return bundledFontScriptCache.computeIfAbsent(familyName) {
+        val css =
+            specs.joinToString("\n") { spec ->
+                val bytes = assets.open(spec.assetPath).use { it.readBytes() }
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                "@font-face{font-family:\"$familyName\";" +
+                    "src:url(\"data:font/woff2;base64,$b64\") format(\"woff2\");" +
+                    "font-style:${spec.style};font-weight:${spec.weight};font-display:swap;}"
+            }
+        val styleId = "nexo-bundled-font-${familyName.lowercase().replace(' ', '-')}"
+        val quotedId = JSONObject.quote(styleId)
+        val quotedCss = JSONObject.quote(css)
+        "(function(){if(document.getElementById($quotedId))return;" +
+            "var s=document.createElement('style');s.id=$quotedId;" +
+            "s.textContent=$quotedCss;" +
+            "(document.head||document.documentElement).appendChild(s);})();"
     }
 }

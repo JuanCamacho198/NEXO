@@ -6,7 +6,7 @@ const { mark } = vi.hoisted(() => ({ mark: vi.fn(async () => [] as string[]) }))
 vi.mock('$lib/shared/stores/ToastQueue.svelte', () => ({ pushToast: vi.fn() }));
 vi.mock('$lib/shared/logger/MetricsStore', () => ({ metricsStore: { record: vi.fn() } }));
 vi.mock('$lib/shared/stores/LibraryDomainState.svelte', () => ({
-  libraryState: { getBookById: () => undefined },
+  libraryState: { books: [] },
 }));
 vi.mock('$lib/features/discover/DiscoverDomainState.svelte', () => ({
   discoverState: { startDownloadUrl: vi.fn(), downloadState: 'idle' },

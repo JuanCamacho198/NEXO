@@ -26,9 +26,11 @@ import {
   type CatalogProvider,
   type CatalogSource,
   type CatalogSourceInfo,
+  type DetailRequestOptions,
   type PagedResult,
 } from './CatalogProvider';
 import type { AddonAccessResolution } from './CatalogProvider';
+import { isCatalogItem } from '$lib/shared/books/catalogItem';
 import { googleBooksKeyFromEnv } from './BuiltInCatalogProviders';
 import { resolveDownloadUrl } from './mappers';
 import { AddonRegistry, getAddonRegistry } from '../addons/AddonRegistry';
@@ -105,13 +107,14 @@ const library: LibraryPort = new TauriLibraryAdapter();
 
 /**
  * True when a book row already carries this addon item id, so the read sheet
- * flags it instead of downloading it twice. A library read failure is "not
+ * flags it instead of downloading it twice. Older Discover downloads used the
+ * catalog id as the row id, so that counts too. A library read failure is "not
  * owned": the flag is an optimization, never a gate on the resolve.
  */
 async function isOwnedSourceItem(sourceItemId: string): Promise<boolean> {
   try {
     const books = await library.listBooks();
-    return books.some((book) => book.sourceItemId === sourceItemId);
+    return books.some((book) => isCatalogItem(book, sourceItemId));
   } catch {
     return false;
   }
@@ -210,8 +213,8 @@ class LiveCatalogProvider implements CatalogProvider {
     return supplier.current().then((c) => c.search(query, page));
   }
 
-  getDetails(id: string): Promise<CatalogBook> {
-    return supplier.current().then((c) => c.getDetails(id));
+  getDetails(id: string, opts?: DetailRequestOptions): Promise<CatalogBook> {
+    return supplier.current().then((c) => c.getDetails(id, opts));
   }
 
   featured(sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {

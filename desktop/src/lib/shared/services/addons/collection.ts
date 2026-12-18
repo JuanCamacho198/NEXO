@@ -28,7 +28,7 @@ import {
   type ParsedCollection,
 } from '@nexo/addon-protocol';
 
-import type { AddonTransport } from './AddonRegistry';
+import { fetchInstallDocument, type AddonTransport } from './AddonRegistry';
 
 export { MAX_COLLECTION_ENTRIES, parseCollection, serializeCollection };
 export type { CollectionEntry, ParsedCollection };
@@ -69,13 +69,7 @@ export async function fetchCollection(
   url: string,
 ): Promise<ParsedCollection> {
   assertHttpsInstallUrl(url);
-  const fetched = await transport(url);
-  if (fetched.status < 200 || fetched.status >= 300) {
-    throw new AddonFetchError(
-      AddonFetchErrorCode.NETWORK,
-      `collection fetch status ${fetched.status}`,
-    );
-  }
+  const fetched = await fetchInstallDocument(transport, url);
   return parseCollection(decodeBody(fetched.body));
 }
 

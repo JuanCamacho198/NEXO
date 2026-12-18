@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,25 +122,40 @@ fun ReaderScreen(
     // a tap on the page closes the panel instead of bringing the chrome back.
     val appearancePanelOpen = settingsUiState.showSplitSettings
 
-    val onShowChrome: () -> Unit = {
-        if (appearancePanelOpen) {
-            viewModel.settingsManager.onDismissSplitSettings()
-        } else if (!sessionUiState.isLoading && !isSelectionActive) {
-            controlsVisible = true
-            autoHideArmed = false
-            lastInteractionAt = SystemClock.elapsedRealtime()
-        }
-    }
+    val currentAppearancePanelOpen by rememberUpdatedState(appearancePanelOpen)
+    val currentIsLoading by rememberUpdatedState(sessionUiState.isLoading)
+    val currentIsSelectionActive by rememberUpdatedState(isSelectionActive)
 
-    val onToggleChrome: () -> Unit = {
-        if (appearancePanelOpen) {
-            viewModel.settingsManager.onDismissSplitSettings()
-        } else if (!sessionUiState.isLoading && !isSelectionActive) {
-            controlsVisible = !controlsVisible
-            autoHideArmed = false
-            lastInteractionAt = SystemClock.elapsedRealtime()
+    val onShowChrome: () -> Unit =
+        remember(viewModel) {
+            {
+                if (currentAppearancePanelOpen) {
+                    viewModel.settingsManager.onDismissSplitSettings()
+                } else if (!currentIsLoading && !currentIsSelectionActive) {
+                    controlsVisible = true
+                    autoHideArmed = false
+                    lastInteractionAt = SystemClock.elapsedRealtime()
+                }
+            }
         }
-    }
+
+    val onToggleChrome: () -> Unit =
+        remember(viewModel) {
+            {
+                if (currentAppearancePanelOpen) {
+                    viewModel.settingsManager.onDismissSplitSettings()
+                } else if (!currentIsLoading && !currentIsSelectionActive) {
+                    controlsVisible = !controlsVisible
+                    autoHideArmed = false
+                    lastInteractionAt = SystemClock.elapsedRealtime()
+                }
+            }
+        }
+
+    val onRetryLoadBook: () -> Unit =
+        remember(viewModel, selectedBookId, bookFilePath, bookFormat) {
+            { viewModel.loadBookWithFallback(selectedBookId, bookFilePath, bookFormat) }
+        }
 
     // The page being read, reduced to what a bookmark is compared against.
     val readingSpot =
@@ -323,9 +339,7 @@ fun ReaderScreen(
                     onToggleChrome = onToggleChrome,
                     inspectHighlightsHtmlTrigger = inspectHighlightsHtmlTrigger,
                     logWebViewTreeTrigger = logWebViewTreeTrigger,
-                    onRetry = {
-                        viewModel.loadBookWithFallback(selectedBookId, bookFilePath, bookFormat)
-                    },
+                    onRetry = onRetryLoadBook,
                 )
             },
             overlays = {

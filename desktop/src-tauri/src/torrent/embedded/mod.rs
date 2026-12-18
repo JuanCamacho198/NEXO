@@ -244,9 +244,15 @@ impl EmbeddedTorrentClient {
         Ok(folder)
     }
 
-    fn add_options(&self, output_folder: Option<PathBuf>) -> AddTorrentOptions {
+    /// Drops the per-hash output folder when a failed add left it empty; a
+    /// folder holding any file (earlier data) is kept.
+    fn remove_empty_output_folder(&self, normalized_hash: &str) {
+        let _ = std::fs::remove_dir(self.settings.download_root.join(normalized_hash));
+    }
+
+    fn add_options(&self, output_folder: Option<PathBuf>, paused: bool) -> AddTorrentOptions {
         AddTorrentOptions {
-            paused: false,
+            paused,
             // Required by librqbit to resume/seed existing files in this
             // torrent's sandboxed output folder.
             overwrite: true,
@@ -261,7 +267,11 @@ impl EmbeddedTorrentClient {
         }
     }
 
-    async fn add_url_inner(&self, source: &str) -> Result<Option<String>, TorrentError> {
+    async fn add_url_inner(
+        &self,
+        source: &str,
+        paused: bool,
+    ) -> Result<Option<String>, TorrentError> {
         match validate_add_source(source)? {
             AddSourceKind::Magnet { hash, id20 } => {
                 let folder = self.prepare_output_folder(&hash)?;
@@ -269,7 +279,7 @@ impl EmbeddedTorrentClient {
                     self.settings.metadata_timeout,
                     self.session.add_torrent(
                         AddTorrent::from_url(source),
-                        Some(self.add_options(Some(folder))),
+                        Some(self.add_options(Some(folder), paused)),
                     ),
                 )
                 .await;
@@ -277,6 +287,7 @@ impl EmbeddedTorrentClient {
                     Ok(Ok(response)) => finish_added(response, &hash),
                     Ok(Err(err)) => {
                         let _ = self.session.delete(TorrentIdOrHash::Hash(id20), false).await;
+                        self.remove_empty_output_folder(&hash);
                         Err(map_engine_error(err))
                     }
                     Err(_) => {
@@ -284,14 +295,16 @@ impl EmbeddedTorrentClient {
                         // resolution; remove any partial registration while
                         // keeping files on disk (never delete user data here).
                         let _ = self.session.delete(TorrentIdOrHash::Hash(id20), false).await;
-                        Err(TorrentError::Timeout)
+                        self.remove_empty_output_folder(&hash);
+                        Err(TorrentError::MetadataTimeout)
                     }
                 }
             }
             AddSourceKind::HttpUrl => {
                 // Resolve the .torrent bytes and hash first (bounded) so the
                 // output folder can be sandboxed per info hash.
-                let list_options = AddTorrentOptions { list_only: true, ..self.add_options(None) };
+                let list_options =
+                    AddTorrentOptions { list_only: true, ..self.add_options(None, paused) };
                 let listed = timeout(
                     self.settings.metadata_timeout,
                     self.session.add_torrent(AddTorrent::from_url(source), Some(list_options)),
@@ -314,7 +327,7 @@ impl EmbeddedTorrentClient {
                     self.settings.metadata_timeout,
                     self.session.add_torrent(
                         AddTorrent::from_bytes(list.torrent_bytes),
-                        Some(self.add_options(Some(folder))),
+                        Some(self.add_options(Some(folder), paused)),
                     ),
                 )
                 .await;
@@ -322,10 +335,12 @@ impl EmbeddedTorrentClient {
                     Ok(Ok(response)) => finish_added(response, &hash),
                     Ok(Err(err)) => {
                         let _ = self.session.delete(TorrentIdOrHash::Hash(id20), false).await;
+                        self.remove_empty_output_folder(&hash);
                         Err(map_engine_error(err))
                     }
                     Err(_) => {
                         let _ = self.session.delete(TorrentIdOrHash::Hash(id20), false).await;
+                        self.remove_empty_output_folder(&hash);
                         Err(TorrentError::Timeout)
                     }
                 }
@@ -434,7 +449,11 @@ impl TorrentClient for EmbeddedTorrentClient {
     }
 
     fn add_url<'a>(&'a self, source: &'a str) -> TorrentFuture<'a, Option<String>> {
-        Box::pin(async move { self.add_url_inner(source).await })
+        Box::pin(async move { self.add_url_inner(source, false).await })
+    }
+
+    fn add_url_paused<'a>(&'a self, source: &'a str) -> TorrentFuture<'a, Option<String>> {
+        Box::pin(async move { self.add_url_inner(source, true).await })
     }
 
     fn list_torrents(&self) -> TorrentFuture<'_, Vec<Torrent>> {

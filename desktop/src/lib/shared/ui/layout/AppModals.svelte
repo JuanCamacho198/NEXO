@@ -27,6 +27,7 @@
     readLastEventId,
     startAutoFlush,
     flushFeedbackQueue,
+    feedbackBookContext,
     type FlushTransport,
   } from '$lib/shared/feedback/feedbackStore';
   import * as Sentry from '@sentry/browser';
@@ -100,7 +101,8 @@
       send: async (item) => {
         try {
           Sentry.withScope((scope) => {
-            scope.setContext('book', item.contexts.book as unknown as Record<string, unknown>);
+            const book = feedbackBookContext(item);
+            if (book) scope.setContext('book', book as unknown as Record<string, unknown>);
             // Consent-gated diagnostics bundle carried by the queued entry.
             // Oversized bundles were already dropped by flushFeedbackQueue.
             if (item.bundle) {
@@ -130,7 +132,10 @@
   // sdd/addon-deeplink-v1: single shared registry + deep-link install flow.
   // setInstallDeepLinkHandler routes parsed install URLs from main.ts's
   // handleDeepLinkUrls (cold onOpenUrl + warm single-instance event) here.
-  const installDeepLink = createInstallDeepLink({ registry: getAddonRegistry() });
+  const installDeepLink = createInstallDeepLink({
+    registry: getAddonRegistry(),
+    transport: defaultAddonTransport(),
+  });
   setInstallDeepLinkHandler((url) => void installDeepLink.handleInstallUrl(url));
 
   // task 15: one link installs a whole set. Same registry + transport as the
@@ -220,6 +225,7 @@
 
 <!-- sdd/addon-deeplink-v1: confirm-install flow (cold + warm deep link). -->
 <AddonInstallConfirmDialog
+  t={appState.t}
   open={installDeepLink.dialogOpen}
   manifest={installDeepLink.manifest}
   busy={installDeepLink.state === 'installing'}
@@ -235,6 +241,7 @@
 
 <!-- task 15: confirm-install flow for a whole collection link. -->
 <AddonCollectionConfirmDialog
+  t={appState.t}
   open={collectionDeepLink.dialogOpen}
   entries={collectionDeepLink.entries}
   skipped={collectionDeepLink.skipped}

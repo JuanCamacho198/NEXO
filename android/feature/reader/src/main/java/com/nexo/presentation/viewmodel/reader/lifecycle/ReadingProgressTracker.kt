@@ -22,8 +22,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -52,8 +56,17 @@ internal class ReadingProgressTracker(
     private val updateReadingProgressUseCase: UpdateReadingProgressUseCase,
     private val onSelectionCleared: () -> Unit = {},
     private val onErrorEvent: (UiEvent) -> Unit = {},
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : Clearable {
+    private data class PendingReadiumPersist(
+        val bookId: String,
+        val locator: Locator,
+        val progressPercent: Float,
+    )
+
     private var observeProgressJob: Job? = null
+    private var persistJob: Job? = null
+    private var pendingReadiumPersist: PendingReadiumPersist? = null
     private var typographySnapshot: ReadingProgressCalculator.ViewportTypography? = null
     private var densitySnapshot: Float = 3f
 
@@ -76,41 +89,70 @@ internal class ReadingProgressTracker(
     companion object {
         private const val MAX_PROGRESS_PERCENT = 99f
         private const val PDF_FALLBACK_HREF = "publication.pdf"
+        private const val PERSIST_DEBOUNCE_MS = 1_500L
     }
 
     fun onReadiumLocatorChanged(locator: Locator) {
         val currentState = state.value
-        val publication = currentState.readiumPublication
-        val chapters = currentState.chapters
-        val computedListIndex = resolveChapterListIndex(locator, publication, chapters)
-        val newIndex = computedListIndex ?: currentState.currentChapterIndex
         val previousHref = currentState.readiumLocator?.href
         if (previousHref != null && previousHref != locator.href) {
             onSelectionCleared()
         }
         val totalProgression = locator.locations.totalProgression?.toFloat() ?: 0f
         val progressPercent = (totalProgression * 100f).coerceIn(0f, 100f)
-        state.update {
-            it.copy(
-                readiumLocator = locator,
-                currentChapterIndex = newIndex,
-                progressPercent = progressPercent,
-            )
-        }
-        updateProgressDisplay()
+        updateProgressDisplay(overrideLocator = locator)
         if (!mayPersist(locator)) return
         val bookId = state.value.selectedBookId ?: return
-        val locatorJson = CfiMigrator.locatorToJson(locator)
-        scope.launch(mainDispatcher) {
-            updateReadingProgressUseCase(
+        val pending =
+            PendingReadiumPersist(
                 bookId = bookId,
-                userId = activeUser.requireUserId(),
-                cfiLocation = ReadingPosition.ReadiumHref(locator.href.toString()).encode(),
-                percentage = progressPercent,
-                locatorJson = locatorJson,
+                locator = locator,
+                progressPercent = progressPercent,
             )
-        }
+        pendingReadiumPersist = pending
+        persistJob?.cancel()
+        persistJob =
+            scope.launch(mainDispatcher) {
+                delay(PERSIST_DEBOUNCE_MS)
+                if (pendingReadiumPersist === pending) {
+                    pendingReadiumPersist = null
+                }
+                withContext(ioDispatcher) {
+                    writeReadiumProgress(pending)
+                }
+            }
         DebugDual.log(DebugEvent.ProgressEmit(bookId, progressPercent, "locatorChanged"))
+    }
+
+    /**
+     * Immediately persists any debounced reading progress so pausing, backgrounding,
+     * or closing the reader never loses the reader's latest position.
+     */
+    fun flushPendingProgress() {
+        val pending = pendingReadiumPersist ?: return
+        pendingReadiumPersist = null
+        persistJob?.cancel()
+        persistJob = null
+        if (scope.isActive) {
+            scope.launch(ioDispatcher + NonCancellable) {
+                writeReadiumProgress(pending)
+            }
+        } else {
+            CoroutineScope(SupervisorJob() + ioDispatcher).launch {
+                writeReadiumProgress(pending)
+            }
+        }
+    }
+
+    private suspend fun writeReadiumProgress(pending: PendingReadiumPersist) {
+        val locatorJson = CfiMigrator.locatorToJson(pending.locator)
+        updateReadingProgressUseCase(
+            bookId = pending.bookId,
+            userId = activeUser.requireUserId(),
+            cfiLocation = ReadingPosition.ReadiumHref(pending.locator.href.toString()).encode(),
+            percentage = pending.progressPercent,
+            locatorJson = locatorJson,
+        )
     }
 
     /**
@@ -205,6 +247,7 @@ internal class ReadingProgressTracker(
         width: Int = 0,
     ) {
         val hasChanged = state.value.readiumViewportHeight != height || state.value.readiumViewportWidth != width
+        if (!hasChanged) return
         state.update { it.copy(readiumViewportHeight = height, readiumViewportWidth = width) }
         typographySnapshot?.let { snap ->
             typographySnapshot =
@@ -213,7 +256,7 @@ internal class ReadingProgressTracker(
                     viewportH = height.takeIf { it > 0 } ?: snap.viewportH,
                 )
         }
-        if (hasChanged) updateProgressDisplay()
+        updateProgressDisplay()
     }
 
     fun onTypographyConfigChanged(
@@ -334,8 +377,9 @@ internal class ReadingProgressTracker(
         }
     }
 
-    internal fun updateProgressDisplay() {
+    internal fun updateProgressDisplay(overrideLocator: Locator? = null) {
         val snapshot = state.value
+        val activeLocator = overrideLocator ?: snapshot.readiumLocator
         val percent: Float
         val label: String
         var title = ""
@@ -347,8 +391,8 @@ internal class ReadingProgressTracker(
             val total = snapshot.totalPdfPages
             percent = ((current.toFloat() / total) * 100f).coerceIn(0f, 100f)
             label = "$current / $total"
-        } else if (snapshot.readiumLocator != null) {
-            val locator = snapshot.readiumLocator
+        } else if (activeLocator != null) {
+            val locator = activeLocator
             val publication = snapshot.readiumPublication
             val chapters = snapshot.chapters
             val computedIndex: Int? = resolveChapterListIndex(locator, publication, chapters)
@@ -429,6 +473,7 @@ internal class ReadingProgressTracker(
         }
         state.update {
             it.copy(
+                readiumLocator = overrideLocator ?: it.readiumLocator,
                 currentChapterIndex = resolvedChapterIndex,
                 progressPercent = percent,
                 progressLabel = label,
@@ -700,6 +745,7 @@ internal class ReadingProgressTracker(
     }
 
     override fun onCleared() {
+        flushPendingProgress()
         observeProgressJob?.cancel()
         positionsJob?.cancel()
     }

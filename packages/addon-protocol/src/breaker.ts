@@ -44,8 +44,13 @@ export class CircuitBreaker {
     this.states.delete(addonId);
   }
 
-  recordFailure(addonId: string): void {
+  /**
+   * A `background` failure never counts towards opening a closed circuit; on an
+   * open one it still settles the half-open probe it may have claimed.
+   */
+  recordFailure(addonId: string, opts: { background?: boolean } = {}): void {
     const state = this.states.get(addonId) ?? { failures: 0 };
+    if (opts.background === true && state.openedAt === undefined) return;
     state.probed = false;
 
     if (state.openedAt !== undefined) {

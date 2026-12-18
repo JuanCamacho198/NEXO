@@ -56,6 +56,30 @@ fn redact_opt(value: &mut Option<String>) {
     }
 }
 
+fn file_name_only(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
+}
+
+/// Loaded-image paths embed the OS user name (`C:\Users\<name>\...`). Sentry
+/// matches symbols by debug id, so the file name alone is enough.
+fn strip_image_paths(meta: &mut sentry::protocol::DebugMeta) {
+    use sentry::protocol::DebugImage;
+    for image in meta.images.iter_mut() {
+        match image {
+            DebugImage::Apple(img) => img.name = file_name_only(&img.name),
+            DebugImage::Symbolic(img) => {
+                img.name = file_name_only(&img.name);
+                img.debug_file = img.debug_file.as_deref().map(file_name_only);
+            }
+            DebugImage::Wasm(img) => {
+                img.name = file_name_only(&img.name);
+                img.debug_file = img.debug_file.as_deref().map(file_name_only);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Single egress gate: drops the event unless consent was granted, otherwise
 /// scrubs every free-text field before it can leave the device.
 fn scrub_event(
@@ -95,6 +119,7 @@ fn scrub_event(
     if let serde_json::Value::Object(map) = as_value {
         event.extra = map.into_iter().collect();
     }
+    strip_image_paths(event.debug_meta.to_mut());
     Some(event)
 }
 
@@ -360,5 +385,31 @@ mod tests {
             assert!(!flat.contains(leaked), "`{leaked}` leaked: {flat}");
         }
         assert!(flat.contains("[REDACTED"));
+    }
+
+    #[test]
+    fn scrub_event_keeps_debug_images_but_only_their_file_names() {
+        use sentry::protocol::{Addr, DebugImage, SymbolicDebugImage};
+        let mut event = sample_event();
+        event.debug_meta.to_mut().images.push(DebugImage::Symbolic(SymbolicDebugImage {
+            name: "C:\\Users\\jane\\AppData\\Local\\NEXO\\nexo-desktop.exe".to_string(),
+            arch: None,
+            image_addr: Addr(0x1000),
+            image_size: 0x2000,
+            image_vmaddr: Addr(0),
+            id: Default::default(),
+            code_id: None,
+            debug_file: Some("C:\\build\\jane\\nexo_desktop.pdb".to_string()),
+        }));
+        let event = scrub_event(event, true).expect("consent granted");
+        let images = &event.debug_meta.images;
+        assert_eq!(images.len(), 1, "images must survive: Sentry needs them to symbolicate");
+        match &images[0] {
+            DebugImage::Symbolic(img) => {
+                assert_eq!(img.name, "nexo-desktop.exe");
+                assert_eq!(img.debug_file.as_deref(), Some("nexo_desktop.pdb"));
+            }
+            other => panic!("unexpected image kind: {other:?}"),
+        }
     }
 }

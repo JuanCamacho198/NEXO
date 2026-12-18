@@ -107,7 +107,7 @@ jobs:
         # The Tauri crate links against glib, gtk and webkit2gtk. ubuntu-latest
         # does not ship them, and without them the build script for glib-sys
         # fails before a single test runs. Same package set as the
-        # sentry-symbols workflow, which already builds this crate on Linux.
+        # release workflow.
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq \

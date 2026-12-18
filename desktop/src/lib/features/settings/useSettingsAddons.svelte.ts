@@ -60,6 +60,11 @@ export function createSettingsAddons(deps: AddonsDeps = {}): {
     (deps.pushToast ?? defaultPushToast)(kind, message);
   registry.onChanged?.(() => {
     deps.onAddonsChanged?.();
+    // An addon installed or changed elsewhere (a link, the first-party list)
+    // makes the last by-URL failure stale.
+    if (installOutcome.kind === 'error' || installOutcome.kind === 'offline') {
+      installOutcome = { kind: 'idle' };
+    }
     void refresh();
   });
 

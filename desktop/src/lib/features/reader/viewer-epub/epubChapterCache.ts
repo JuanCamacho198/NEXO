@@ -31,6 +31,8 @@ export function createChapterCache<T>(
   };
 }
 
+const MAX_FONT_PROBES = 256;
+
 export function createFontProbeMemo(
   probe: (urls: string[]) => Promise<Set<string>>,
 ): (urls: string[]) => Promise<Set<string>> {
@@ -39,7 +41,12 @@ export function createFontProbeMemo(
     const unknown = urls.filter((url) => !known.has(url));
     if (unknown.length > 0) {
       const missing = await probe(unknown);
-      for (const url of unknown) known.set(url, missing.has(url));
+      for (const url of unknown) {
+        known.set(url, missing.has(url));
+        while (known.size > MAX_FONT_PROBES) {
+          known.delete(known.keys().next().value as string);
+        }
+      }
     }
     return new Set(urls.filter((url) => known.get(url)));
   };

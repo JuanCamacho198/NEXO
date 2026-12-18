@@ -236,6 +236,34 @@ describe('createAddonClient circuit breaker', () => {
     expect(result.failures).toEqual([]);
   });
 
+  it('forces a user-requested stream read through an open circuit and records it', async () => {
+    const breaker = new CircuitBreaker({ now: clock().now });
+    for (let i = 0; i < 3; i += 1) breaker.recordFailure('cooling');
+    const { transport, urls } = spy(() => ({ status: 200, body: { streams: [] } }));
+    const client = createAddonClient({ transport, breaker });
+
+    const background = await client.getStreams([addon('cooling', 1)], { id: 'book-1' });
+    expect(background.skipped).toBe(1);
+    expect(urls).toHaveLength(0);
+
+    const forced = await client.getStreams([addon('cooling', 1)], { id: 'book-1', force: true });
+    expect(forced).toMatchObject({ skipped: 0, failures: [] });
+    expect(urls).toHaveLength(1);
+    expect(breaker.canRequest('cooling')).toBe(true);
+  });
+
+  it('keeps the circuit closed when only background detail reads fail', async () => {
+    const breaker = new CircuitBreaker({ now: clock().now });
+    const { transport } = spy(() => ({ status: 500, body: {} }));
+    const client = createAddonClient({ transport, breaker });
+
+    for (let i = 0; i < 5; i += 1) {
+      const result = await client.getMeta([addon('slow', 1)], { id: 'book-1', background: true });
+      expect(result.failures).toHaveLength(1);
+    }
+    expect(breaker.canRequest('slow')).toBe(true);
+  });
+
   it('closes the circuit again after a successful probe', async () => {
     const time = clock();
     const breaker = new CircuitBreaker({ now: time.now });

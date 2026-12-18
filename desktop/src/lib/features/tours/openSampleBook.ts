@@ -3,7 +3,7 @@ import type { ReaderBook } from '$lib/shared/types';
 import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
 import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
 import { discoverState } from '$lib/features/discover/DiscoverDomainState.svelte';
-import { openableLibraryBook } from '$lib/features/discover/discoverLibraryMatch';
+import { openableCatalogBook } from '$lib/features/discover/discoverLibraryMatch';
 import { sampleBookFor } from './tourSteps';
 
 type Params = {
@@ -14,7 +14,7 @@ type Params = {
 
 export async function openSampleBook({ locale, t, onOpenBook }: Params): Promise<void> {
   const book = sampleBookFor(locale);
-  const existing = openableLibraryBook(libraryState.getBookById(book.id));
+  const existing = openableCatalogBook(libraryState.books, book.id);
   if (existing) {
     onOpenBook(existing);
     return;
@@ -31,7 +31,7 @@ export async function openSampleBook({ locale, t, onOpenBook }: Params): Promise
     offline();
     return;
   }
-  const imported = openableLibraryBook(libraryState.getBookById(book.id));
+  const imported = openableCatalogBook(libraryState.books, book.id);
   if (discoverState.downloadState === 'imported' && imported) onOpenBook(imported);
   else offline();
 }

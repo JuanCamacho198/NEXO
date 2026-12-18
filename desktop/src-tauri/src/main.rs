@@ -84,6 +84,11 @@ fn deep_link_host(url: &str) -> String {
     rest.split(['/', '?']).next().unwrap_or_default().to_string()
 }
 
+/// Deep links forwarded to the open window: the frontend routes both hosts.
+fn is_forwarded_deep_link_host(host: &str) -> bool {
+    matches!(host, "install" | "collection")
+}
+
 #[cfg(test)]
 mod deep_link_tests {
     use super::*;
@@ -135,6 +140,16 @@ mod deep_link_tests {
     }
 
     #[test]
+    fn install_and_collection_links_reach_the_open_window() {
+        assert!(is_forwarded_deep_link_host(&deep_link_host(
+            "nexo://collection?url=https://example.com/c.json"
+        )));
+        assert!(is_forwarded_deep_link_host(&deep_link_host("nexo://install?url=https://x")));
+        assert!(!is_forwarded_deep_link_host(&deep_link_host("nexo://open")));
+        assert!(!is_forwarded_deep_link_host(&deep_link_host("nexo://auth/callback")));
+    }
+
+    #[test]
     fn deep_link_host_parses_install_host() {
         assert_eq!(deep_link_host("nextpage://install?url=https://x"), "install");
         assert_eq!(deep_link_host("nextpage://auth/callback"), "auth");
@@ -162,11 +177,11 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // sdd/addon-deeplink-v1: warm-start forwarding. Must be the FIRST
-            // plugin (Tauri docs). Scan argv for a deep-link URL; only
-            // install URLs are emitted, everything else is logged for QA.
+            // plugin (Tauri docs). Scan argv for a deep-link URL; install and
+            // collection URLs are emitted, everything else is logged for QA.
             if let Some(url) = extract_install_url(&argv) {
                 match deep_link_host(&url).as_str() {
-                    "install" => {
+                    host if is_forwarded_deep_link_host(host) => {
                         use tauri::Emitter;
                         let _ = app.emit("deep-link-install", url);
                     }
@@ -276,6 +291,7 @@ fn main() {
             commands::updateBookProgress,
             commands::fileExists,
             commands::saveBookFile,
+            commands::findLibraryBookForDownload,
             commands::upsertBookCover,
             commands::extractEpubCover,
             commands::deleteBookCover,

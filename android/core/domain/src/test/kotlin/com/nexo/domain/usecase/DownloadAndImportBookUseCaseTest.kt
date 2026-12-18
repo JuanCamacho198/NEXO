@@ -1,6 +1,7 @@
 package com.nexo.domain.usecase
 
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
@@ -13,6 +14,7 @@ import com.nexo.testutil.TEST_USER_ID
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.toList
@@ -21,6 +23,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,7 +64,7 @@ class DownloadAndImportBookUseCaseTest {
         )
 
     private class FakeDownloader(
-        private val payload: ByteArray = ByteArray(16) { it.toByte() },
+        private val payload: ByteArray = "PK\u0003\u0004epub-bytes".toByteArray(),
         private val failAtChunk: Int? = null,
         private val hangAfterFirstChunk: Boolean = false,
     ) : CatalogFileSource {
@@ -271,6 +275,110 @@ class DownloadAndImportBookUseCaseTest {
 
             assertEquals(owned, (states.last() as DownloadImportState.Duplicate).existing)
             assertTrue(libraryFile.exists())
+        }
+
+    private fun repoWithoutTheBook(): LibraryRepository =
+        mockk<LibraryRepository>().also { repo ->
+            coEvery { repo.findBookByTitleAndAuthor(any(), any(), any()) } returns null
+            coEvery { repo.findOwned(any()) } returns null
+        }
+
+    private fun libraryFiles(tempDir: File): List<String> = File(File(tempDir.parentFile, "books"), TEST_USER_ID).listFiles().orEmpty().map { it.name }
+
+    @Test
+    fun pdfBytes_areImportedAsPdf_whateverTheUrlSays() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            val request = slot<BookImportRequest>()
+            val file = slot<File>()
+            coEvery { repo.importBookFromPdf(TEST_USER_ID, capture(request), capture(file)) } returns Result.success(importedBook())
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+            val book = catalogBook("addon:0123456789abcdef:archive:1").copy(provider = "addon:0123456789abcdef", isbn13 = "9780000000002")
+
+            val states =
+                useCase(FakeDownloader("%PDF-1.7 body".toByteArray()), importUseCase, repo, tempDir, dispatcher)(TEST_USER_ID, book).toList()
+
+            assertTrue(states.last() is DownloadImportState.Success)
+            assertEquals(listOf("${DriveFilename.canonicalStem(book.id)}.pdf"), libraryFiles(tempDir))
+            assertEquals(file.captured.path, request.captured.sourcePath)
+            assertEquals("Pride and Prejudice", request.captured.fallbackTitle)
+            assertEquals("0123456789abcdef", request.captured.sourceAddonId)
+            assertEquals(book.id, request.captured.sourceItemId)
+            assertEquals("9780000000002", request.captured.isbn13)
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+            coVerify(exactly = 0) { importUseCase.invoke(any(), any(), any()) }
+        }
+
+    @Test
+    fun epubBytes_areImportedAsEpub_evenFromAPdfUrl() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+            coEvery { importUseCase.invoke(any(), any(), any()) } returns Result.success(importedBook())
+            val book = catalogBook().copy(downloadUrl = "https://example.org/book.pdf")
+
+            val states = useCase(FakeDownloader(), importUseCase, repo, tempDir, dispatcher)(TEST_USER_ID, book).toList()
+
+            assertTrue(states.last() is DownloadImportState.Success)
+            assertEquals(listOf("gutendex1342.epub"), libraryFiles(tempDir))
+            coVerify(exactly = 0) { repo.importBookFromPdf(any(), any(), any()) }
+        }
+
+    @Test
+    fun htmlPageServedAsABook_failsAsUnsupportedFormat_andLeavesNothing() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+
+            val states =
+                useCase(FakeDownloader("<!DOCTYPE html><html></html>".toByteArray()), importUseCase, repo, tempDir, dispatcher)(
+                    TEST_USER_ID,
+                    catalogBook(),
+                ).toList()
+
+            assertEquals(DownloadImportState.Failure(error = null, unsupportedFormat = true), states.last())
+            assertTrue(libraryFiles(tempDir).isEmpty())
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+            coVerify(exactly = 0) { importUseCase.invoke(any(), any(), any()) }
+            coVerify(exactly = 0) { repo.importBookFromPdf(any(), any(), any()) }
+        }
+
+    @Test
+    fun pdfImportFailure_isNotANetworkError_andLeavesNothing() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            coEvery { repo.importBookFromPdf(any(), any(), any()) } returns Result.failure(IllegalStateException("broken"))
+
+            val states =
+                useCase(FakeDownloader("%PDF-1.7".toByteArray()), mockk(), repo, tempDir, dispatcher)(TEST_USER_ID, catalogBook()).toList()
+
+            val failure = states.last() as DownloadImportState.Failure
+            assertNull(failure.error)
+            assertFalse(failure.unsupportedFormat)
+            assertTrue(libraryFiles(tempDir).isEmpty())
+        }
+
+    @Test
+    fun pdfDuplicate_mapsToDuplicate() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            coEvery { repo.importBookFromPdf(any(), any(), any()) } returns Result.failure(DuplicateBookException())
+
+            val states =
+                useCase(FakeDownloader("%PDF-1.7".toByteArray()), mockk(), repo, tempDir, dispatcher)(TEST_USER_ID, catalogBook()).toList()
+
+            assertTrue(states.last() is DownloadImportState.Duplicate)
+            assertTrue(libraryFiles(tempDir).isEmpty())
         }
 
     @Test

@@ -322,6 +322,8 @@ export function torrentTransferErrorMessageKey(code: string): MessageKey {
       return 'addons.torrentTransfers.error.parseError';
     case 'TORRENT_CLIENT_TIMEOUT':
       return 'addons.torrentTransfers.error.timeout';
+    case 'TORRENT_NO_PEERS':
+      return 'addons.torrentTransfers.error.noPeers';
     case 'TORRENT_CLIENT_RESPONSE_TOO_LARGE':
       return 'addons.torrentTransfers.error.responseTooLarge';
     case 'TORRENT_CLIENT_API_ERROR':
@@ -376,6 +378,8 @@ export function torrentTransferErrorHintKey(code: string): MessageKey {
       return 'addons.torrentTransfers.hint.parseError';
     case 'TORRENT_CLIENT_TIMEOUT':
       return 'addons.torrentTransfers.hint.timeout';
+    case 'TORRENT_NO_PEERS':
+      return 'addons.torrentTransfers.hint.noPeers';
     case 'TORRENT_CLIENT_RESPONSE_TOO_LARGE':
       return 'addons.torrentTransfers.hint.responseTooLarge';
     case 'TORRENT_CLIENT_API_ERROR':

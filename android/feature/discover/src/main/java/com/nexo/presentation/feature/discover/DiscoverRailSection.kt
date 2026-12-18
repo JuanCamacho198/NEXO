@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.nexo.domain.discover.DiscoverRailState
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
+import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.feature.discover.R
 import com.nexo.ui.components.atoms.NexoSkeletonBox
 import com.nexo.ui.icons.NexoIcons
@@ -220,4 +221,13 @@ internal fun railErrorCopy(code: CatalogErrorCode): Int =
         CatalogErrorCode.NETWORK_ERROR -> R.string.discover_offline
         CatalogErrorCode.RATE_LIMITED -> R.string.discover_error_rate_limited
         else -> R.string.discover_error_upstream
+    }
+
+/** Download failure copy: a file that arrived but is not a readable book is never a connection problem. */
+@StringRes
+internal fun downloadFailureCopy(failure: DownloadImportState.Failure): Int =
+    when {
+        failure.unsupportedFormat -> R.string.discover_import_unsupported
+        failure.error == null -> R.string.discover_import_failed
+        else -> R.string.discover_download_failed
     }

@@ -12,9 +12,18 @@ import {
   isRenderCancelled,
   presentRaster,
   rasterKey,
+  releaseCanvas,
   startRasterRender,
   type Raster,
 } from '$lib/features/reader/viewer-pdf/pdfPageRaster';
+
+let fontsReadyDone = false;
+
+async function ensureFontsReady(): Promise<void> {
+  if (fontsReadyDone || typeof document === 'undefined' || !document.fonts?.ready) return;
+  await document.fonts.ready;
+  fontsReadyDone = true;
+}
 
 export type PdfRenderDeps = {
   getPdfDoc: () => pdfjsLib.PDFDocumentProxy | null;
@@ -59,6 +68,15 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
   let activeNavigationRequestId = 0;
   const rasters = createRasterCache();
   let rasterDoc: pdfjsLib.PDFDocumentProxy | null = null;
+  let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastRenderedPage: number | null = null;
+
+  function clearPrefetchTimer(): void {
+    if (prefetchTimer !== null) {
+      clearTimeout(prefetchTimer);
+      prefetchTimer = null;
+    }
+  }
 
   const isStaleNavigation = (requestId: number): boolean => requestId !== activeNavigationRequestId;
 
@@ -128,11 +146,7 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
         if (task?.promise) await task.promise;
       }
 
-      // Preserve pdfViewer's letter-spacing handling only; line-height stays
-      // at pdfjs default (1) to avoid rect inflation — see PdfViewer comment.
-      for (const span of textLayer.querySelectorAll('span')) {
-        span.style.pointerEvents = 'auto';
-      }
+      // Span pointer-events are styled via CSS (:global(.pdf-viewer .textLayer span)).
       deps.onTextLayerRendered?.();
     } catch (err) {
       handleError(err, 'reader', {
@@ -170,12 +184,28 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     }
   }
 
-  function prefetchAfter(pageNum: number, scale: number, dpr: number): void {
+  function prefetchAfter(
+    pageNum: number,
+    scale: number,
+    dpr: number,
+    requestId: number,
+    goingBackward: boolean,
+  ): void {
+    clearPrefetchTimer();
     const pdfDoc = deps.getPdfDoc();
-    if (!pdfDoc || pageNum + 1 > pdfDoc.numPages) return;
-    setTimeout(() => {
-      if (deps.getPdfDoc() !== pdfDoc) return;
-      void rasters.prefetch(pdfDoc, pageNum + 1, scale, dpr);
+    if (!pdfDoc) return;
+    const candidates = (
+      goingBackward ? [pageNum - 1, pageNum + 1] : [pageNum + 1, pageNum - 1]
+    ).filter((p) => p >= 1 && p <= pdfDoc.numPages);
+    if (candidates.length === 0) return;
+    prefetchTimer = setTimeout(() => {
+      prefetchTimer = null;
+      void (async () => {
+        for (const candidate of candidates) {
+          if (deps.getPdfDoc() !== pdfDoc || isStaleNavigation(requestId)) return;
+          await rasters.prefetch(pdfDoc, candidate, scale, dpr);
+        }
+      })();
     }, 0);
   }
 
@@ -187,18 +217,23 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     const canvas = deps.getCanvas();
     const textLayer = deps.getTextLayer();
     if (!pdfDoc || !canvas || !textLayer) return;
+    clearPrefetchTimer();
     if (rasterDoc !== pdfDoc) {
       rasters.clear();
       rasterDoc = pdfDoc;
+      lastRenderedPage = null;
     }
 
-    if (typeof document !== 'undefined') await document.fonts.ready;
+    await ensureFontsReady();
 
     const requestId = options.requestId ?? activeNavigationRequestId;
     const renderScale = options.renderScale ?? deps.getScale();
 
     const page = await pdfDoc.getPage(pageNum);
     if (isStaleNavigation(requestId)) return false;
+
+    const goingBackward = lastRenderedPage !== null && pageNum < lastRenderedPage;
+    lastRenderedPage = pageNum;
 
     currentPageObj = page;
     const viewport = page.getViewport({ scale: renderScale });
@@ -215,22 +250,30 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
       };
     }
 
+    // Start text extraction concurrently with page rasterization so text-layer
+    // rendering begins as soon as the bitmap paints instead of waiting serially.
+    const textContentPromise = page.getTextContent().then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+
     const raster = await rasterize(page, pageNum, renderScale, outputScale);
     if (raster === false || isStaleNavigation(requestId)) return false;
     if (!raster) return;
     presentRaster(canvas, raster);
 
-    const textContent = await page.getTextContent();
+    const textResult = await textContentPromise;
     if (isStaleNavigation(requestId)) return false;
+    if (!textResult.ok) throw textResult.error;
 
     await renderTextLayer(
-      textContent as {
+      textResult.value as {
         items: Array<{ str: string; transform: number[]; width: number; height: number }>;
       },
       viewport,
       requestId,
     );
-    prefetchAfter(pageNum, renderScale, outputScale);
+    prefetchAfter(pageNum, renderScale, outputScale, requestId, goingBackward);
     return true;
   }
 
@@ -242,6 +285,7 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     const page = currentPageObj;
     const canvas = deps.getCanvas();
     if (!page || !canvas) return null;
+    clearPrefetchTimer();
     const viewport = page.getViewport({ scale });
     canvas.style.width = `${viewport.width}px`;
     canvas.style.height = `${viewport.height}px`;
@@ -249,16 +293,19 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     const raster = await rasterize(page, deps.getCurrentPage(), scale, outputScale);
     if (!raster || isStaleNavigation(requestId)) return null;
     presentRaster(canvas, raster);
-    prefetchAfter(deps.getCurrentPage(), scale, outputScale);
+    prefetchAfter(deps.getCurrentPage(), scale, outputScale, requestId, false);
     return viewport;
   }
 
   function cleanup(): void {
     activeNavigationRequestId += 1;
+    clearPrefetchTimer();
     rasters.clear();
     rasterDoc = null;
+    lastRenderedPage = null;
     cancelTextLayer();
     void cancelActiveRenderTask();
+    releaseCanvas(deps.getCanvas());
     currentPageObj = null;
   }
 

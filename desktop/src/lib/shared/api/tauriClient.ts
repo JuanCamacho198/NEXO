@@ -29,6 +29,7 @@ import type {
   ReadingStatsSummaryDto,
   SaveHighlightInput,
   SaveProgressInput,
+  SaveBookFileMeta,
   SaveBookmarkInput,
   SearchBookTextInput,
   SearchBookTextResponse,
@@ -1093,7 +1094,7 @@ export const fileExists = async (path: string): Promise<boolean> => {
 export const saveBookFile = async (
   id: string,
   data: number[],
-  meta?: { title?: string; author?: string; format?: string },
+  meta?: SaveBookFileMeta,
 ): Promise<void> => {
   await invoke('saveBookFile', {
     id,
@@ -1101,7 +1102,16 @@ export const saveBookFile = async (
     title: meta?.title,
     author: meta?.author,
     format: meta?.format,
+    sourceAddonId: meta?.sourceAddonId,
+    sourceItemId: meta?.sourceItemId,
   });
+};
+
+export const findLibraryBookForDownload = async (
+  sourceItemId: string,
+  filePath: string,
+): Promise<string | null> => {
+  return invoke<string | null>('findLibraryBookForDownload', { sourceItemId, filePath });
 };
 
 export const upsertBookCover = async (payload: UpsertBookCoverInput): Promise<void> => {

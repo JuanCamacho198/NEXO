@@ -31,13 +31,18 @@ class CatalogException(
     val retryable: Boolean =
         code == CatalogErrorCode.RATE_LIMITED ||
             code == CatalogErrorCode.NETWORK_ERROR,
-) : Exception("$code: $message")
+    cause: Throwable? = null,
+) : Exception("$code: $message", cause)
 
-/** Build a typed catalog error without leaking upstream details. */
+/**
+ * Build a typed catalog error without leaking upstream details in its message.
+ * The original failure travels as [cause], for diagnosis only.
+ */
 fun catalogError(
     code: CatalogErrorCode,
     detail: String? = null,
-): CatalogException = CatalogException(code, detail ?: code.name)
+    cause: Throwable? = null,
+): CatalogException = CatalogException(code, detail ?: code.name, cause = cause)
 
 fun isCatalogError(err: Throwable): Boolean = err is CatalogException
 

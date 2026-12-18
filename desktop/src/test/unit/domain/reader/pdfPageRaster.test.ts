@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  MAX_CANVAS_PIXELS,
+  MAX_RASTER_DPR,
   createRasterCache,
   presentRaster,
   rasterKey,
+  resolveEffectiveDpr,
+  startRasterRender,
   type Raster,
 } from '$lib/features/reader/viewer-pdf/pdfPageRaster';
 
@@ -97,5 +101,49 @@ describe('pdfPageRaster', () => {
     expect([target.width, target.height]).toEqual([300, 450]);
     expect(target.style.width).toBe('150px');
     expect(fakeCtx.drawImage).toHaveBeenCalledWith(source, 0, 0);
+  });
+
+  it('caps DPR at MAX_RASTER_DPR and enforces MAX_CANVAS_PIXELS budget', () => {
+    expect(resolveEffectiveDpr(600, 800, 3)).toBe(MAX_RASTER_DPR);
+
+    // Huge page at 300% zoom: 3000x4000 CSS px * dpr^2 would exceed 4096*4096
+    const effective = resolveEffectiveDpr(3000, 4000, 2);
+    expect(effective).toBeLessThan(2);
+    expect(3000 * effective * (4000 * effective)).toBeLessThanOrEqual(MAX_CANVAS_PIXELS + 1);
+
+    const page = {
+      getViewport: vi.fn(() => ({ width: 3000, height: 4000 })),
+      render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
+    };
+    const started = startRasterRender(page as never, 3, 3);
+    expect(started).not.toBeNull();
+    const renderArg = (page.render.mock.calls[0] as unknown as [{ canvas: HTMLCanvasElement }])[0];
+    expect(renderArg.canvas.width * renderArg.canvas.height).toBeLessThanOrEqual(
+      MAX_CANVAS_PIXELS + 10000,
+    );
+  });
+
+  it('zeros canvas backing stores on eviction and clear()', () => {
+    const cache = createRasterCache();
+    const canvases = [1, 2, 3, 4].map(() => {
+      const c = document.createElement('canvas');
+      c.width = 200;
+      c.height = 300;
+      return c;
+    });
+
+    cache.remember(rasterKey(1, 1, 1), { canvas: canvases[0], cssWidth: 200, cssHeight: 300 });
+    cache.remember(rasterKey(2, 1, 1), { canvas: canvases[1], cssWidth: 200, cssHeight: 300 });
+    cache.remember(rasterKey(3, 1, 1), { canvas: canvases[2], cssWidth: 200, cssHeight: 300 });
+    // Evicts page 1
+    cache.remember(rasterKey(4, 1, 1), { canvas: canvases[3], cssWidth: 200, cssHeight: 300 });
+
+    expect([canvases[0].width, canvases[0].height]).toEqual([0, 0]);
+    expect(canvases[1].width).toBe(200);
+
+    cache.clear();
+    expect([canvases[1].width, canvases[1].height]).toEqual([0, 0]);
+    expect([canvases[2].width, canvases[2].height]).toEqual([0, 0]);
+    expect([canvases[3].width, canvases[3].height]).toEqual([0, 0]);
   });
 });

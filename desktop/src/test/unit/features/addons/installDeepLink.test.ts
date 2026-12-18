@@ -111,6 +111,16 @@ describe('handleDeepLinkUrls', () => {
     log.mockRestore();
   });
 
+  it('keeps a link that arrives before the handler and delivers it once', async () => {
+    resetInstallDeepLinkHandler();
+    await handleDeepLinkUrls(['nexo://install?url=https://early.example/m.json']);
+    const handler = vi.fn();
+    setInstallDeepLinkHandler(handler);
+    setInstallDeepLinkHandler(handler);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith('https://early.example/m.json');
+  });
+
   it('processes every url in the batch', async () => {
     const handler = vi.fn();
     setInstallDeepLinkHandler(handler);

@@ -86,25 +86,35 @@ const viewer = new PDFViewer({
 linkService.setViewer(viewer);
 
 const ROUND_FN = /round\(down,\s*(.+?),\s*var\(--scale-round-[xy]\)\)/g;
+const ROUND_CONTAINER_SELECTOR = '.page, .canvasWrapper, .textLayer, .annotationLayer';
 const unwrapRound = (el) => {
   const s = el.getAttribute('style');
   if (s && s.includes('round(')) el.setAttribute('style', s.replace(ROUND_FN, 'calc($1)'));
 };
-new MutationObserver((records) => {
-  for (const r of records) {
-    if (r.type === 'attributes' && r.target instanceof Element) unwrapRound(r.target);
-    else
-      r.addedNodes.forEach(
-        (n) =>
-          n instanceof Element && (unwrapRound(n), n.querySelectorAll('[style*="round("]').forEach(unwrapRound)),
-      );
-  }
-}).observe(viewerEl, {
-  subtree: true,
-  childList: true,
-  attributes: true,
-  attributeFilter: ['style'],
-});
+// Chromium 125+ supports CSS `round()` natively and needs zero observer overhead.
+if (typeof CSS === 'undefined' || !CSS.supports('width', 'round(down, 10px, 1px)')) {
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === 'attributes') {
+        if (r.target instanceof Element && r.target.matches(ROUND_CONTAINER_SELECTOR)) unwrapRound(r.target);
+      } else {
+        for (const n of r.addedNodes) {
+          if (!(n instanceof Element)) continue;
+          if (n.matches(ROUND_CONTAINER_SELECTOR)) unwrapRound(n);
+          // Skip descending into text-layer spans and dictionary mark divs.
+          if (n.classList.contains('page') || !n.closest('.textLayer, .nexoDictionaryMarks')) {
+            n.querySelectorAll(ROUND_CONTAINER_SELECTOR).forEach(unwrapRound);
+          }
+        }
+      }
+    }
+  }).observe(viewerEl, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['style'],
+  });
+}
 
 const startPage = parseInt(new URLSearchParams(location.search).get('page') ?? '', 10) || 1;
 let reporting = false;
@@ -143,8 +153,12 @@ const visiblePages = () => {
   return pages;
 };
 
+// Only emit viewport geometry when the book has paintable highlights; books with
+// zero highlights skip `getBoundingClientRect()` queries and bridge traffic on scroll.
+let hasHighlights = false;
+
 const postViewport = () => {
-  if (!viewer.pagesCount || !viewer.currentScale) return;
+  if (!hasHighlights || !viewer.pagesCount || !viewer.currentScale) return;
   const el = currentPageDiv();
   if (!el) return;
   const r = el.getBoundingClientRect();
@@ -161,11 +175,25 @@ const postViewport = () => {
 
 let viewportTimer = null;
 const scheduleViewport = () => {
-  if (viewportTimer !== null) return;
+  if (!hasHighlights || viewportTimer !== null) return;
   viewportTimer = setTimeout(() => {
     viewportTimer = null;
     postViewport();
   }, VIEWPORT_THROTTLE_MS);
+};
+
+/** @type {any} */ (window).nexoSetHasHighlights = (enabled) => {
+  const next = Boolean(enabled);
+  if (next === hasHighlights) return;
+  hasHighlights = next;
+  if (!hasHighlights) {
+    if (viewportTimer !== null) {
+      clearTimeout(viewportTimer);
+      viewportTimer = null;
+    }
+    return;
+  }
+  postViewport();
 };
 
 let loadedDoc = null;
@@ -431,23 +459,23 @@ const widthFitOf = async (pageNumber) => {
   return container.clientWidth / page.getViewport({ scale: PDF_TO_CSS }).width;
 };
 
+const samplePageTextExtent = async (pageNumber) => {
+  try {
+    const page = await loadedDoc.getPage(pageNumber);
+    const vp = page.getViewport({ scale: PDF_TO_CSS });
+    const content = await page.getTextContent();
+    return textExtent(content.items, (x, y) => vp.convertToViewportPoint(x, y));
+  } catch (e) {
+    return null;
+  }
+};
+
 const sampleTextUnion = async (centerPage) => {
   const first = Math.max(1, centerPage - FIT_SAMPLE_RADIUS);
   const last = Math.min(loadedDoc.numPages, centerPage + FIT_SAMPLE_RADIUS);
   const pages = [];
   for (let n = first; n <= last; n++) pages.push(n);
-  const extents = await Promise.all(
-    pages.map(async (n) => {
-      try {
-        const page = await loadedDoc.getPage(n);
-        const vp = page.getViewport({ scale: PDF_TO_CSS });
-        const content = await page.getTextContent();
-        return textExtent(content.items, (x, y) => vp.convertToViewportPoint(x, y));
-      } catch (e) {
-        return null;
-      }
-    }),
-  );
+  const extents = await Promise.all(pages.map(samplePageTextExtent));
   return unionExtent(extents);
 };
 
@@ -599,41 +627,105 @@ window.addEventListener('resize', () => {
   }, RESIZE_SETTLE_MS);
 });
 
-eventBus.on('pagesinit', async () => {
+const applyScaleTarget = (fitScale, page, align) => {
+  currentFit = fitScale;
+  const targetScale = (currentFit * view.zoom) / 100;
+  if (Math.abs(viewer.currentScale / targetScale - 1) > SAME_SCALE_RATIO) viewer.currentScale = targetScale;
+  if (viewer.currentPageNumber !== page) viewer.currentPageNumber = page;
+  if (align) alignHorizontal();
+};
+
+eventBus.on('pagesinit', () => {
   performance.mark('nexo:pagesinit');
   const target = Math.min(Math.max(startPage, 1), viewer.pagesCount);
   applyScrollMode();
   viewer.currentPageNumber = target;
   startPageTarget = target;
-  await queueDrawScale(true);
+
+  // Compute initial widthFit synchronously from page 1 (already loaded before
+  // `pagesinit` fires) so PDF.js renders immediately at the right scale instead
+  // of rendering at 1.0 and throwing it away when async fit finishes.
+  const firstPageView = /** @type {any} */ (viewer.getPageView(0));
+  const firstPdfPage = firstPageView && firstPageView.pdfPage;
+  let syncWidthFit = 0;
+  if (firstPdfPage && container.clientWidth > 0) {
+    syncWidthFit = container.clientWidth / firstPdfPage.getViewport({ scale: PDF_TO_CSS }).width;
+    if (Number.isFinite(syncWidthFit) && syncWidthFit > 0) {
+      applyScaleTarget(syncWidthFit, target, false);
+    }
+  }
+
   performance.mark('nexo:fit-applied');
   viewReady = true;
   lastContainerWidth = container.clientWidth;
   performance.mark('nexo:loaded-post');
   post(loadedMessage(viewer.pagesCount));
-  // After `loaded`, never before: the page count in that message is what Kotlin
-  // falls back to when the outline is missing or unusable.
-  postOutline(loadedDoc);
-  // The page divs exist but have no box yet at `pagesinit`; the first
-  // `pagerendered` schedules the viewport that can actually be painted with.
+  // `postOutline(loadedDoc)` is deferred until after the first `pagerendered`
+  // so outline resolution does not compete with page 1 on the single worker thread.
   scheduleViewport();
   setTimeout(() => {
     reporting = true;
     post(pageMessage(target, viewer.pagesCount));
     postViewport();
   }, 250);
-  // `?page=1` and no `?page` are already where the document opens.
-  const pagesPromise = viewer.pagesPromise;
-  if (pagesPromise)
-    pagesPromise.then(() => {
-      if (target > 1) landStartPage(target);
-      alignHorizontal();
-    });
+
+  // Refine fit without blocking startup with 5 pages of `getTextContent()`:
+  // sample only the target page first (1 page instead of 5), and avoid awaiting
+  // `viewer.pagesPromise` which eagerly fetches metadata for all pages 2..N.
+  if (view.fit === 'text') {
+    drawChain = drawChain
+      .then(async () => {
+        if (!loadedDoc || !viewer.pagesCount || view.fit !== 'text') return;
+        const page = viewer.currentPageNumber || target;
+        const widthFit = syncWidthFit > 0 && page === 1 ? syncWidthFit : await widthFitOf(page);
+        performance.mark('nexo:text-fit-start');
+        const extent = await samplePageTextExtent(page);
+        performance.mark('nexo:text-fit-end');
+        if (extent) {
+          textUnion = extent;
+          applyScaleTarget(textFitScale(container.clientWidth, widthFit, textUnion), page, true);
+        } else {
+          applyScaleTarget(widthFit, page, true);
+        }
+      })
+      .catch((e) => post(errorMessage(e && e.message ? e.message : e)));
+  } else if (!(syncWidthFit > 0)) {
+    queueDrawScale(true);
+  }
+
+  if (target > 1 && loadedDoc) {
+    loadedDoc
+      .getPage(target)
+      .then((targetPdfPage) => {
+        if (view.fit === 'width' && container.clientWidth > 0) {
+          const targetWidthFit = container.clientWidth / targetPdfPage.getViewport({ scale: PDF_TO_CSS }).width;
+          if (Number.isFinite(targetWidthFit) && targetWidthFit > 0 && Math.abs(targetWidthFit / (currentFit || 1) - 1) > SAME_SCALE_RATIO) {
+            applyScaleTarget(targetWidthFit, target, false);
+          }
+        }
+        requestAnimationFrame(() => {
+          landStartPage(target);
+          alignHorizontal();
+        });
+      })
+      .catch(() => {
+        requestAnimationFrame(() => {
+          landStartPage(target);
+          alignHorizontal();
+        });
+      });
+  } else {
+    requestAnimationFrame(alignHorizontal);
+  }
 });
 
 let startPageTarget = 0;
 let startPageMarked = false;
 eventBus.on('pagerendered', (event) => {
+  if (!outlinePosted && loadedDoc) {
+    // Defer off the paint callback so the rendered page hits the screen first.
+    setTimeout(() => postOutline(loadedDoc), 0);
+  }
   if (startPageMarked || event.pageNumber !== startPageTarget) return;
   startPageMarked = true;
   performance.mark('nexo:start-page-rendered');
@@ -662,20 +754,58 @@ window.addEventListener('resize', scheduleViewport);
 const MARK_LIMIT_PER_PAGE = 400;
 const MARK_LAYER_CLASS = 'nexoDictionaryMarks';
 const MARK_PILL_PAD_PX = 1;
+const MARK_FRAME_BUDGET_MS = 7;
+const MARK_TOKEN_RE = /[\p{L}\p{N}]+/gu;
 /** @type {NexoDictionaryMarks} */
 let dictionaryMarks = { style: 'OFF', words: [] };
 let dictionaryMarkRegex = null;
+/** @type {Set<string> | null} */
+let dictionaryWordSet = null;
+let dictionaryHasNonWordEntry = false;
+let markPaintGeneration = 0;
+const pageMarkTokens = new WeakMap();
+
+const scheduleMarkChunk = (fn) => {
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(fn, { timeout: 100 });
+  } else {
+    requestAnimationFrame(fn);
+  }
+};
 
 function escapeRegex(text) {
   return text.replace(/[.*+?^${}()|[\]\\/-]/g, '\$&');
 }
 
-function buildMarkRegex(words) {
+function buildMarkMatcher(words) {
   const unique = [...new Set(words.filter((w) => typeof w === 'string' && w.length > 0))];
-  if (unique.length === 0) return null;
+  if (unique.length === 0) return { regex: null, wordSet: null, hasNonWord: false };
   unique.sort((a, b) => b.length - a.length);
+  const wordSet = new Set();
+  let hasNonWord = false;
+  for (const w of unique) {
+    MARK_TOKEN_RE.lastIndex = 0;
+    const firstToken = MARK_TOKEN_RE.exec(w.toLowerCase());
+    if (firstToken) wordSet.add(firstToken[0]);
+    else hasNonWord = true;
+  }
   const body = unique.map(escapeRegex).join('|');
-  return new RegExp('(?<![\\p{L}\\p{N}])(?:' + body + ')(?![\\p{L}\\p{N}])', 'giu');
+  return {
+    regex: new RegExp('(?<![\\p{L}\\p{N}])(?:' + body + ')(?![\\p{L}\\p{N}])', 'giu'),
+    wordSet,
+    hasNonWord,
+  };
+}
+
+function textMayContainMark(text) {
+  if (dictionaryHasNonWordEntry || !dictionaryWordSet) return true;
+  const lower = text.toLowerCase();
+  MARK_TOKEN_RE.lastIndex = 0;
+  let m;
+  while ((m = MARK_TOKEN_RE.exec(lower)) !== null) {
+    if (dictionaryWordSet.has(m[0])) return true;
+  }
+  return false;
 }
 
 function clearMarkLayer(pageEl) {
@@ -689,52 +819,83 @@ function markStyleCss(style) {
 }
 
 function paintMarks(pageEl) {
+  const pageToken = (pageMarkTokens.get(pageEl) || 0) + 1;
+  pageMarkTokens.set(pageEl, pageToken);
   clearMarkLayer(pageEl);
   const textLayer = pageEl.querySelector('.textLayer');
   const active = dictionaryMarks.style === 'BOX' || dictionaryMarks.style === 'UNDERLINE';
   if (!active || !dictionaryMarkRegex || !textLayer) return;
-  const width = pageEl.clientWidth;
-  const height = pageEl.clientHeight;
-  if (!width || !height) return;
-  const origin = pageEl.getBoundingClientRect();
-  const left0 = origin.left + pageEl.clientLeft;
-  const top0 = origin.top + pageEl.clientTop;
+
+  const gen = markPaintGeneration;
+  const regex = dictionaryMarkRegex;
+  const style = dictionaryMarks.style;
+  const css = markStyleCss(style);
+  const pad = style === 'BOX' ? MARK_PILL_PAD_PX : 0;
   const layer = document.createElement('div');
   layer.className = MARK_LAYER_CLASS;
   layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;';
-  const css = markStyleCss(dictionaryMarks.style);
-  const pad = dictionaryMarks.style === 'BOX' ? MARK_PILL_PAD_PX : 0;
   const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
   let count = 0;
-  for (let node = walker.nextNode(); node && count < MARK_LIMIT_PER_PAGE; node = walker.nextNode()) {
-    const text = node.nodeValue;
-    if (!text) continue;
-    dictionaryMarkRegex.lastIndex = 0;
-    let match;
-    while (count < MARK_LIMIT_PER_PAGE && (match = dictionaryMarkRegex.exec(text)) !== null) {
-      if (match[0].length === 0) {
-        dictionaryMarkRegex.lastIndex++;
-        continue;
+
+  const processChunk = () => {
+    if (
+      gen !== markPaintGeneration ||
+      pageMarkTokens.get(pageEl) !== pageToken ||
+      !pageEl.isConnected ||
+      !textLayer.isConnected
+    ) {
+      return;
+    }
+    const width = pageEl.clientWidth;
+    const height = pageEl.clientHeight;
+    if (!width || !height) return;
+    const origin = pageEl.getBoundingClientRect();
+    const left0 = origin.left + pageEl.clientLeft;
+    const top0 = origin.top + pageEl.clientTop;
+    const chunkStart = performance.now();
+
+    while (node && count < MARK_LIMIT_PER_PAGE) {
+      const text = node.nodeValue;
+      if (text && textMayContainMark(text)) {
+        regex.lastIndex = 0;
+        let match;
+        while (count < MARK_LIMIT_PER_PAGE && (match = regex.exec(text)) !== null) {
+          if (match[0].length === 0) {
+            regex.lastIndex++;
+            continue;
+          }
+          const range = document.createRange();
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + match[0].length);
+          for (const r of range.getClientRects()) {
+            if (r.width <= 0 || r.height <= 0 || count >= MARK_LIMIT_PER_PAGE) continue;
+            const mark = document.createElement('div');
+            const x = r.left - left0 - pad;
+            const y = r.top - top0;
+            mark.style.cssText =
+              'position:absolute;pointer-events:none;' +
+              css +
+              'left:' + (x / width) * 100 + '%;top:' + (y / height) * 100 + '%;' +
+              'width:' + ((r.width + 2 * pad) / width) * 100 + '%;height:' + (r.height / height) * 100 + '%;';
+            layer.appendChild(mark);
+            count++;
+          }
+        }
       }
-      const range = document.createRange();
-      range.setStart(node, match.index);
-      range.setEnd(node, match.index + match[0].length);
-      for (const r of range.getClientRects()) {
-        if (r.width <= 0 || r.height <= 0 || count >= MARK_LIMIT_PER_PAGE) continue;
-        const mark = document.createElement('div');
-        const x = r.left - left0 - pad;
-        const y = r.top - top0;
-        mark.style.cssText =
-          'position:absolute;pointer-events:none;' +
-          css +
-          'left:' + (x / width) * 100 + '%;top:' + (y / height) * 100 + '%;' +
-          'width:' + ((r.width + 2 * pad) / width) * 100 + '%;height:' + (r.height / height) * 100 + '%;';
-        layer.appendChild(mark);
-        count++;
+      node = walker.nextNode();
+      if (node && count < MARK_LIMIT_PER_PAGE && performance.now() - chunkStart >= MARK_FRAME_BUDGET_MS) {
+        scheduleMarkChunk(processChunk);
+        return;
       }
     }
-  }
-  if (count > 0) pageEl.appendChild(layer);
+
+    if (count > 0 && pageEl.isConnected && gen === markPaintGeneration && pageMarkTokens.get(pageEl) === pageToken) {
+      pageEl.appendChild(layer);
+    }
+  };
+
+  scheduleMarkChunk(processChunk);
 }
 
 function paintAllMarks() {
@@ -752,7 +913,11 @@ window.nexoSetDictionaryMarks = (input) => {
   const words = input && Array.isArray(input.words) ? input.words : [];
   const style = input && (input.style === 'BOX' || input.style === 'UNDERLINE') ? input.style : 'OFF';
   dictionaryMarks = { style, words };
-  dictionaryMarkRegex = buildMarkRegex(words);
+  const matcher = buildMarkMatcher(words);
+  dictionaryMarkRegex = matcher.regex;
+  dictionaryWordSet = matcher.wordSet;
+  dictionaryHasNonWordEntry = matcher.hasNonWord;
+  markPaintGeneration++;
   paintAllMarks();
 };
 
@@ -764,15 +929,19 @@ window.nexoGoToPage = (n) => {
 
 const bookUrl = new URL('/book/current.pdf', location.origin).href;
 pdfjsLib
-  .getDocument({
-    url: bookUrl,
-    isEvalSupported: false,
-    enableHWA,
-    cMapUrl: base + 'cmaps/',
-    cMapPacked: true,
-    standardFontDataUrl: base + 'standard_fonts/',
-    wasmUrl: base + 'wasm/',
-  })
+  .getDocument(
+    /** @type {any} */ ({
+      url: bookUrl,
+      isEvalSupported: false,
+      enableHWA,
+      disableAutoFetch: true,
+      rangeChunkSize: 262144,
+      cMapUrl: base + 'cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: base + 'standard_fonts/',
+      wasmUrl: base + 'wasm/',
+    }),
+  )
   .promise.then((doc) => {
     performance.mark('nexo:document-loaded');
     loadedDoc = doc;

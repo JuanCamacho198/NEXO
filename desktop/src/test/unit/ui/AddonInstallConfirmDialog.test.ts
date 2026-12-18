@@ -7,19 +7,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
 
 import AddonInstallConfirmDialog from '$lib/shared/ui/addons/AddonInstallConfirmDialog.svelte';
-import {
-  ADDON_INSTALL_CONFIRM_TITLE,
-  ADDON_INSTALL_CONFIRM_DESCRIPTION,
-  ADDON_INSTALL_CONFIRM_INSTALL_LABEL,
-  ADDON_INSTALL_CONFIRM_INSTALLING_LABEL,
-  ADDON_INSTALL_CONFIRM_CANCEL_LABEL,
-  ADDON_INSTALL_CONFIRM_VERSION_LABEL,
-  ADDON_INSTALL_CONFIRM_PUBLISHER_LABEL,
-  ADDON_INSTALL_CONFIRM_ALREADY_INSTALLED,
-  ADDON_INSTALL_CONFIRM_CONFIGURATION_REQUIRED,
-  ADDON_INSTALL_CONFIRM_CONFIGURE_LABEL,
-  addonInstallConfirmErrorText,
-} from '$lib/shared/ui/addons/addonInstallDialog';
+import AddonCollectionConfirmDialog from '$lib/shared/ui/addons/AddonCollectionConfirmDialog.svelte';
+import { i18n, type MessageKey } from '$lib/shared/i18n';
 import { AddonFetchErrorCode, type AddonManifest } from '@nexo/manifest-validator';
 
 const MANIFEST: AddonManifest = {
@@ -29,6 +18,8 @@ const MANIFEST: AddonManifest = {
   catalogs: [{ type: 'book', id: 'main', name: 'Main catalog' }],
   resources: ['catalog'],
 };
+
+const t = (key: MessageKey): string => i18n.t('en', key);
 
 function renderDialog(
   overrides: {
@@ -44,6 +35,7 @@ function renderDialog(
   } = {},
 ) {
   return render(AddonInstallConfirmDialog, {
+    t,
     open: overrides.open ?? true,
     manifest: overrides.manifest !== undefined ? overrides.manifest : MANIFEST,
     busy: overrides.busy ?? false,
@@ -60,7 +52,7 @@ describe('AddonInstallConfirmDialog', () => {
   it('renders the dialog with title and manifest fields', () => {
     renderDialog();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText(ADDON_INSTALL_CONFIRM_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(t('addons.installDialog.title'))).toBeInTheDocument();
     expect(screen.getByText('My Addon')).toBeInTheDocument();
     expect(screen.getByText('1.0.0')).toBeInTheDocument();
     expect(screen.getByText('my-addon')).toBeInTheDocument();
@@ -72,39 +64,33 @@ describe('AddonInstallConfirmDialog', () => {
     const describedBy = content.getAttribute('aria-describedby');
     expect(describedBy).toBeTruthy();
     expect(document.getElementById(describedBy as string)?.textContent).toContain(
-      ADDON_INSTALL_CONFIRM_DESCRIPTION,
+      t('addons.installDialog.description'),
     );
   });
 
   it('labels version and publisher with i18n keys', () => {
     renderDialog();
-    expect(screen.getByText(ADDON_INSTALL_CONFIRM_VERSION_LABEL)).toBeInTheDocument();
-    expect(screen.getByText(ADDON_INSTALL_CONFIRM_PUBLISHER_LABEL)).toBeInTheDocument();
+    expect(screen.getByText(t('addons.installDialog.version'))).toBeInTheDocument();
+    expect(screen.getByText(t('addons.installDialog.id'))).toBeInTheDocument();
   });
 
   it('renders confirm (primary Install) and Cancel buttons', () => {
     renderDialog();
-    expect(
-      screen.getByRole('button', { name: ADDON_INSTALL_CONFIRM_INSTALL_LABEL }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: ADDON_INSTALL_CONFIRM_CANCEL_LABEL }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('settings.addons.install') })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('addons.uninstall.cancel') })).toBeInTheDocument();
   });
 
   it('confirm click invokes onconfirm once', async () => {
     const onconfirm = vi.fn();
     renderDialog({ onconfirm });
-    await fireEvent.click(
-      screen.getByRole('button', { name: ADDON_INSTALL_CONFIRM_INSTALL_LABEL }),
-    );
+    await fireEvent.click(screen.getByRole('button', { name: t('settings.addons.install') }));
     expect(onconfirm).toHaveBeenCalledTimes(1);
   });
 
   it('cancel click invokes oncancel once', async () => {
     const oncancel = vi.fn();
     renderDialog({ oncancel });
-    await fireEvent.click(screen.getByRole('button', { name: ADDON_INSTALL_CONFIRM_CANCEL_LABEL }));
+    await fireEvent.click(screen.getByRole('button', { name: t('addons.uninstall.cancel') }));
     expect(oncancel).toHaveBeenCalledTimes(1);
   });
 
@@ -116,20 +102,20 @@ describe('AddonInstallConfirmDialog', () => {
   it('busy state disables buttons and shows installing label', () => {
     renderDialog({ busy: true });
     const install = screen.getByRole('button', {
-      name: ADDON_INSTALL_CONFIRM_INSTALLING_LABEL,
+      name: t('settings.addons.installing'),
     });
     expect(install).toBeDisabled();
-    expect(screen.getByRole('button', { name: ADDON_INSTALL_CONFIRM_CANCEL_LABEL })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('addons.uninstall.cancel') })).toBeDisabled();
   });
 
   it('error text renders from mapped code', () => {
-    renderDialog({ error: addonInstallConfirmErrorText(AddonFetchErrorCode.NETWORK) });
-    expect(screen.getByText(/ADDON_FETCH_NETWORK/)).toBeInTheDocument();
+    renderDialog({ error: AddonFetchErrorCode.NETWORK });
+    expect(screen.getByRole('alert')).toHaveTextContent(t('addons.install.offline'));
   });
 
   it('shows already-installed note when flagged', () => {
     renderDialog({ alreadyInstalled: true });
-    expect(screen.getByText(ADDON_INSTALL_CONFIRM_ALREADY_INSTALLED)).toBeInTheDocument();
+    expect(screen.getByText(t('addons.installDialog.alreadyInstalled'))).toBeInTheDocument();
   });
 
   it('configuration-required error offers Configure instead of Install', async () => {
@@ -139,11 +125,41 @@ describe('AddonInstallConfirmDialog', () => {
       configureUrl: 'https://example.com/configure',
       onconfigure,
     });
-    expect(screen.getByText(ADDON_INSTALL_CONFIRM_CONFIGURATION_REQUIRED)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: ADDON_INSTALL_CONFIRM_INSTALL_LABEL })).toBeNull();
-    await fireEvent.click(
-      screen.getByRole('button', { name: ADDON_INSTALL_CONFIRM_CONFIGURE_LABEL }),
-    );
+    expect(screen.getByText(t('addons.configureRequired'))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: t('settings.addons.install') })).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: t('addons.configure') }));
     expect(onconfigure).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows an error that came before the manifest, with a single close button', async () => {
+    const oncancel = vi.fn();
+    renderDialog({ manifest: null, error: AddonFetchErrorCode.INVALID_MANIFEST, oncancel });
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(t('addons.install.errorNotAddon'));
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(1);
+    await fireEvent.click(buttons[0]);
+    expect(oncancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AddonCollectionConfirmDialog', () => {
+  it('shows an error that came before any entry, with a single close button', async () => {
+    const oncancel = vi.fn();
+    render(AddonCollectionConfirmDialog, {
+      t,
+      open: true,
+      entries: [],
+      error: AddonFetchErrorCode.NETWORK,
+      onconfirm: vi.fn(),
+      oncancel,
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(t('addons.install.offline'));
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(1);
+    await fireEvent.click(buttons[0]);
+    expect(oncancel).toHaveBeenCalledTimes(1);
   });
 });

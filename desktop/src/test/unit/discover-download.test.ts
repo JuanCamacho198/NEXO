@@ -7,10 +7,11 @@
  * `importRecoveredBook` pipeline. A source-read assertion also proves that no
  * webview `fetch` path survives anywhere in `features/discover/*`.
  */
+import { logger } from '$lib/shared/logger/Logger';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import type { DownloadProgressPayload } from '$lib/shared/api/downloadApi';
 import type { CatalogBook, CatalogProvider } from '$lib/shared/services/catalog/CatalogProvider';
@@ -21,7 +22,14 @@ import {
   DiscoverDomainState,
   type DiscoverDownloadState,
 } from '$lib/features/discover/DiscoverDomainState.svelte';
-import { importDiscoverFile } from '$lib/features/discover/discoverDownloadImport';
+import {
+  importDiscoverFile,
+  setDiscoverLibraryPort,
+} from '$lib/features/discover/discoverDownloadImport';
+import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
+import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
+import { SupabaseBookCatalogSync } from '$lib/shared/sync/SupabaseBookCatalogSync';
+import { authState } from '$lib/shared/stores/AuthState.svelte';
 import {
   createTauriDownloadTransfer,
   downloadErrorCode,
@@ -264,6 +272,9 @@ describe('createTauriDownloadTransfer', () => {
       'BOOK_DOWNLOAD_NETWORK',
     );
     expect(downloadErrorCode(new Error('plain failure'))).toBe('plain failure');
+    const dto = { code: 'BOOK_DOWNLOAD_NETWORK', message: 'url https://example.org' };
+    expect(downloadErrorCode(dto)).toBe('BOOK_DOWNLOAD_NETWORK');
+    expect(downloadErrorCode(JSON.stringify(dto))).toBe('BOOK_DOWNLOAD_NETWORK');
   });
 });
 
@@ -440,6 +451,29 @@ describe('DiscoverDomainState download-to-import through the backend byte source
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  it('refreshes the library even when the detail was closed mid-import', async () => {
+    const book = fakeBook();
+    const transfer = recordingTransfer(async () => ({
+      filePath: '/tmp/downloads/t1.epub',
+      bytes: 3,
+    }));
+    const refresh = vi.fn(async () => undefined);
+    const state: DiscoverDomainState = new DiscoverDomainState(fakeProvider(book), {
+      transfer,
+      importFn: vi.fn(async (row: SupabaseUserBookRow) => {
+        state.dismissDetail();
+        return { bookId: row.id, outcome: 'imported' as const };
+      }),
+    });
+    state.onLibraryRefreshNeeded = refresh;
+    await state.openDetail(book.id);
+
+    await state.startDownload();
+
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(state.downloadState).toBe('idle');
+  });
+
   it('does not refresh the library after a failed import', async () => {
     const book = fakeBook();
     const importFn = vi.fn(async () => ({
@@ -493,6 +527,80 @@ describe('DiscoverDomainState download-to-import through the backend byte source
   });
 });
 
+const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+describe('importDiscoverFile local identity', () => {
+  const saveBookFile = vi.fn(async () => undefined);
+  const findLibraryBookForDownload = vi.fn(async (): Promise<string | null> => null);
+
+  beforeEach(() => {
+    saveBookFile.mockClear();
+    findLibraryBookForDownload.mockReset().mockResolvedValue(null);
+    setDiscoverLibraryPort({
+      saveBookFile,
+      findLibraryBookForDownload,
+      extractEpubCover: async () => true,
+    } as unknown as LibraryPort);
+  });
+  afterEach(() => {
+    setDiscoverLibraryPort(new TauriLibraryAdapter());
+    vi.restoreAllMocks();
+  });
+
+  const importBook = (book: CatalogBook) =>
+    importDiscoverFile(book, '/tmp/x.epub', {
+      readFile: async () => new Uint8Array([1]),
+      enrichMetadata: () => undefined,
+    });
+
+  it('stores an addon book under a UUID with its addon and catalog ids', async () => {
+    const book = fakeBook({ id: 'archive:xyz', provider: 'addon:00112233aabbccdd' });
+
+    expect(await importBook(book)).toEqual({ ok: true, error: null });
+
+    expect(saveBookFile).toHaveBeenCalledWith(
+      expect.stringMatching(UUID_RE),
+      [1],
+      expect.objectContaining({
+        sourceAddonId: '00112233aabbccdd',
+        sourceItemId: 'archive:xyz',
+      }),
+    );
+  });
+
+  it('a repeated download, even of a removed book, reuses the row the library finds', async () => {
+    findLibraryBookForDownload.mockResolvedValue('hidden-row');
+
+    await importBook(fakeBook());
+
+    expect(findLibraryBookForDownload).toHaveBeenCalledWith('gutendex:1342', '/tmp/x.epub');
+    expect(saveBookFile).toHaveBeenCalledWith('hidden-row', expect.anything(), expect.anything());
+  });
+
+  it('a failed lookup still imports, as a new book', async () => {
+    findLibraryBookForDownload.mockRejectedValue(new Error('db busy'));
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+    expect(await importBook(fakeBook())).toEqual({ ok: true, error: null });
+    expect(saveBookFile).toHaveBeenCalledWith(
+      expect.stringMatching(UUID_RE),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('a cloud failure after the book landed does not fail the import', async () => {
+    vi.spyOn(authState, 'userId', 'get').mockReturnValue('user-1');
+    const upsert = vi.spyOn(SupabaseBookCatalogSync.prototype, 'upsertBook').mockRejectedValue({
+      code: 'PGRST204',
+      message: "Could not find the 'source_item_id' column of 'user_books' in the schema cache",
+    });
+
+    expect(await importBook(fakeBook())).toEqual({ ok: true, error: null });
+    expect(upsert).toHaveBeenCalledOnce();
+  });
+});
+
 describe('importDiscoverFile', () => {
   it('reads the local file and reuses importRecoveredBook end to end', async () => {
     const book = fakeBook();
@@ -507,14 +615,14 @@ describe('importDiscoverFile', () => {
         fileBytes: Uint8Array,
         meta: { title: string; author: string; format: string },
       ) => {
-        expect(bookId).toBe(book.id);
+        expect(bookId).toMatch(UUID_RE);
         expect(fileBytes).toBe(bytes);
         expect(meta).toEqual({ title: book.title, author: 'Jane Austen', format: 'epub' });
         return undefined;
       },
     );
     const markImported = vi.fn(async (bookId: string, version: number) => {
-      expect(bookId).toBe(book.id);
+      expect(bookId).toBe(persist.mock.calls[0][0]);
       expect(version).toBe(2);
       return undefined;
     });
@@ -531,7 +639,7 @@ describe('importDiscoverFile', () => {
     expect(markImported).toHaveBeenCalledTimes(1);
   });
 
-  it('builds the unchanged synthetic import row', async () => {
+  it('builds a synthetic import row under a UUID, keeping the catalog identity', async () => {
     const book = fakeBook();
     const importFn = vi.fn(async (row: SupabaseUserBookRow) => ({
       bookId: row.id,
@@ -544,7 +652,9 @@ describe('importDiscoverFile', () => {
     });
 
     expect(importFn.mock.calls[0][0]).toMatchObject({
-      id: book.id,
+      id: expect.stringMatching(UUID_RE),
+      sourceItemId: book.id,
+      sourceAddonId: null,
       title: book.title,
       author: 'Jane Austen',
       format: 'epub',
@@ -552,6 +662,14 @@ describe('importDiscoverFile', () => {
       lifecycle: 'available',
       catalogVersion: 1,
     });
+  });
+
+  it('reports a plain command error as text, not "[object Object]"', async () => {
+    const result = await importDiscoverFile(fakeBook(), '/tmp/x.epub', {
+      readFile: async () => Promise.reject({ code: 'IO', message: 'disk is full' }),
+    });
+
+    expect(result).toEqual({ ok: false, error: 'disk is full (code: IO)' });
   });
 
   it('maps a non-imported outcome to a retryable error result', async () => {
@@ -586,7 +704,7 @@ describe('importDiscoverFile', () => {
 
     expect(result.ok).toBe(true);
     expect(enrichMetadata).toHaveBeenCalledWith({
-      id: 'isbn:9780141439518',
+      id: expect.stringMatching(UUID_RE),
       title: book.title,
       sourceItemId: 'isbn:9780141439518',
       isbn13: '9780141439518',

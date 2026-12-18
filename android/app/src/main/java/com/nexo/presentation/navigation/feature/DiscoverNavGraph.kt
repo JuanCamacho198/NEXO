@@ -12,6 +12,7 @@ import com.nexo.R
 import com.nexo.data.remote.catalog.CatalogFeaturedSort
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.domain.discover.DiscoverRailState
+import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.presentation.feature.discover.DiscoverScreen
 import com.nexo.presentation.feature.discover.DiscoverSectionScreen
@@ -39,6 +40,7 @@ fun NavGraphBuilder.discoverGraph(
     contentPadding: PaddingValues,
     discoverViewModel: DiscoverViewModel,
     catalogProvider: CatalogProvider,
+    activeUser: ActiveUserProvider,
     topBarIdentity: TopBarIdentity = TopBarIdentity(),
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase? = null,
 ) {
@@ -108,6 +110,7 @@ fun NavGraphBuilder.discoverGraph(
                 term = term,
                 topicTerm = topicTerm,
                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+                activeUser = activeUser,
             )
         DiscoverSectionScreen(
             contentPadding = contentPadding,

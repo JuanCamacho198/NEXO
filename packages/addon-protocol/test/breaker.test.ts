@@ -54,6 +54,20 @@ describe('CircuitBreaker', () => {
     expect(breaker.canRequest('a')).toBe(true);
   });
 
+  it('reopens when a background request held the probe and failed', () => {
+    const time = clock();
+    const breaker = new CircuitBreaker({ now: time.now });
+    for (let i = 0; i < 3; i += 1) breaker.recordFailure('a');
+
+    time.advance(300_000);
+    expect(breaker.canRequest('a')).toBe(true);
+    breaker.recordFailure('a', { background: true });
+
+    expect(breaker.canRequest('a')).toBe(false);
+    time.advance(300_000);
+    expect(breaker.canRequest('a')).toBe(true);
+  });
+
   it('reopens for a full cooldown when the probe fails', () => {
     const time = clock();
     const breaker = new CircuitBreaker({ now: time.now });

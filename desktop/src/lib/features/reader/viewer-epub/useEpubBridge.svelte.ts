@@ -25,6 +25,7 @@ import {
 } from '$lib/features/reader/viewer-epub/epubVisiblePosition';
 import { handleError, ReaderError } from '$lib/shared/utils/errors';
 import { logger } from '$lib/shared/logger/Logger';
+import { describeError } from '$lib/shared/utils/describeError';
 
 export interface EpubMetadataExtract {
   title: string;
@@ -376,8 +377,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
     if (!region) return;
     const hit = firstVisibleChar(doc, region, readingAxisOf(doc));
     if (!hit) return;
-    const { nodes, index: visibleIdx, offset } = hit;
-    const chapterChars = nodes.reduce((total, textNode) => total + (textNode.data?.length ?? 0), 0);
+    const { nodes, index: visibleIdx, offset, chapterChars, charOffset } = hit;
     if (chapterChars <= 0) return;
     const visibleNode = nodes[visibleIdx]!;
 
@@ -387,9 +387,6 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
     const preciseCfi = bridge.rangeToCFI(range, chapterHref, doc);
     if (!preciseCfi) return;
 
-    const charOffset =
-      nodes.slice(0, visibleIdx).reduce((total, textNode) => total + textNode.data.length, 0) +
-      offset;
     const locator = locatorFromCfi(deps.getSpineHrefs(), preciseCfi, {
       chapterChars,
       charOffset,
@@ -661,12 +658,14 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
         onTocReady(entries);
       }
 
+      // In-book search is a background extra: a failed index is logged, never
+      // shown, since the book itself opened fine.
       invoke('index_epub_text', { bookId: deps.getBookId() }).catch((err: unknown) => {
-        handleError(err, 'reader', {
-          format: 'epub',
-          bookId: deps.getBookId(),
-          action: 'index_text',
-        });
+        logger.warn(
+          'reader: text index failed',
+          { format: 'epub', bookId: deps.getBookId(), error: describeError(err) },
+          'reader',
+        );
       });
       clearReaderError();
     } catch (err) {
