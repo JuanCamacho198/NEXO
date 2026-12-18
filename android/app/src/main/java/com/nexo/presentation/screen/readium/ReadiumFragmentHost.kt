@@ -26,7 +26,6 @@ import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commit
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.presentation.viewmodel.ReaderViewModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.readium.r2.navigator.HyperlinkNavigator
@@ -42,7 +41,6 @@ import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.util.AbsoluteUrl
 
-private const val FRAGMENT_COMMIT_MS = 200L
 private const val TAG = "ReadiumReaderContent"
 private val LITERATA_WEIGHT_RANGE = 200..900
 
@@ -156,10 +154,10 @@ fun rememberFragmentHost(
                     },
             )
         fragmentManager.fragmentFactory = factory
-        fragmentManager.commit {
+        fragmentManager.commit(allowStateLoss = true) {
             add(containerId, EpubNavigatorFragment::class.java, Bundle(), tag)
         }
-        delay(FRAGMENT_COMMIT_MS)
+        fragmentManager.executePendingTransactions()
         navigatorFragment.value = fragmentManager.findFragmentByTag(tag) as? EpubNavigatorFragment
     }
 

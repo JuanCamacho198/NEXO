@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,8 @@ fun ReaderScreenContentHost(
 ) {
     val currentOnShowChrome by rememberUpdatedState(onShowChrome)
     val currentOnToggleChrome by rememberUpdatedState(onToggleChrome)
+    val stableOnShowChrome = remember { { currentOnShowChrome() } }
+    val stableOnToggleChrome = remember { { currentOnToggleChrome() } }
 
     val error = sessionUiState.error
     val readiumPublication = sessionUiState.readiumPublication
@@ -133,7 +136,7 @@ fun ReaderScreenContentHost(
                                 PdfJsReaderContent(
                                     bookPath = sessionUiState.bookFilePath.orEmpty(),
                                     viewModel = viewModel,
-                                    onToggleChrome = { currentOnToggleChrome() },
+                                    onToggleChrome = stableOnToggleChrome,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 SharedSelectionOverlay()
@@ -146,7 +149,7 @@ fun ReaderScreenContentHost(
                                     highlights = annotationUiState.highlights,
                                     readerSettings = settingsUiState.readerSettings,
                                     viewModel = viewModel,
-                                    onShowChrome = { currentOnShowChrome() },
+                                    onShowChrome = stableOnShowChrome,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 SharedSelectionOverlay()
@@ -168,6 +171,8 @@ fun ReaderScreenContentHost(
                                     settings.columns == ReaderColumns.TWO ||
                                         (settings.columns == ReaderColumns.AUTO && windowWidthDp >= AdaptiveLayout.TWO_COLUMN_MIN_WIDTH_DP)
                                 )
+                        val navigatorConfig = remember { buildNavigatorConfig(settings) }
+                        val initialLocator = remember(readiumPublication) { sessionUiState.readiumLocator }
                         val readerMaxWidth = rememberReaderMaxWidth(allowTwoColumns = allowTwoColumns)
                         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                             Box(
@@ -179,15 +184,15 @@ fun ReaderScreenContentHost(
                             ) {
                                 ReadiumReaderContent(
                                     publication = readiumPublication,
-                                    navigatorConfig = buildNavigatorConfig(settingsUiState.readerSettings),
+                                    navigatorConfig = navigatorConfig,
                                     highlights = annotationUiState.highlights,
-                                    readerSettings = settingsUiState.readerSettings,
+                                    readerSettings = settings,
                                     viewModel = viewModel,
-                                    initialLocator = sessionUiState.readiumLocator,
+                                    initialLocator = initialLocator,
                                     inspectHighlightsHtmlTrigger = inspectHighlightsHtmlTrigger,
                                     logWebViewTreeTrigger = logWebViewTreeTrigger,
-                                    onShowChrome = { currentOnShowChrome() },
-                                    onToggleChrome = { currentOnToggleChrome() },
+                                    onShowChrome = stableOnShowChrome,
+                                    onToggleChrome = stableOnToggleChrome,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 SharedSelectionOverlay()

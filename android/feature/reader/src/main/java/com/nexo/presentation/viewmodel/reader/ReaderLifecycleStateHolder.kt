@@ -69,6 +69,10 @@ class ReaderLifecycleStateHolder(
         private const val READING_TIME_TICK_MS = 60_000L
         private const val MILLIS_PER_MINUTE = 60_000L
         private const val CHAPTER_TEXT_LIMIT = 600
+        private const val CHAPTER_PREVIEW_MAX_BYTES = 8 * 1024
+        private val HTML_TAG_REGEX = Regex("<[^>]*>")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val CFI_CHAPTER_REGEX = Regex("/6/(\\d+)")
     }
 
     data class PaginationInfo(
@@ -240,10 +244,11 @@ class ReaderLifecycleStateHolder(
                 val resource = publication.get(link) ?: return@withContext null
                 val readResult = resource.read()
                 val bytes = readResult.getOrNull() ?: return@withContext null
+                val endIndex = minOf(bytes.size, CHAPTER_PREVIEW_MAX_BYTES)
                 bytes
-                    .decodeToString()
-                    .replace(Regex("<[^>]*>"), "")
-                    .replace(Regex("\\s+"), " ")
+                    .decodeToString(startIndex = 0, endIndex = endIndex)
+                    .replace(HTML_TAG_REGEX, "")
+                    .replace(WHITESPACE_REGEX, " ")
                     .trim()
                     .take(CHAPTER_TEXT_LIMIT)
             } catch (_: Exception) {
@@ -496,7 +501,7 @@ class ReaderLifecycleStateHolder(
                 if (locator != null) {
                     scope.launch(mainDispatcher) { onNavigateToLocator(locator) }
                 } else {
-                    val chapterMatch = Regex("/6/(\\d+)").find(cfi)
+                    val chapterMatch = CFI_CHAPTER_REGEX.find(cfi)
                     val spineIndex =
                         chapterMatch
                             ?.groupValues
@@ -566,11 +571,15 @@ class ReaderLifecycleStateHolder(
     fun onReaderPaused() {
         com.nexo.domain.notification.ReadingActivity
             .setReading(false)
+        progressTracker.flushPendingProgress()
         sessionRecorder.onReaderPaused()
     }
 
     @Deprecated("Delegate to ReadingSessionRecorder — to be removed in PR #2")
-    fun onReaderBackgrounded() = sessionRecorder.onReaderBackgrounded()
+    fun onReaderBackgrounded() {
+        progressTracker.flushPendingProgress()
+        sessionRecorder.onReaderBackgrounded()
+    }
 
     fun onCleared() {
         com.nexo.domain.notification.ReadingActivity

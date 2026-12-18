@@ -45,6 +45,11 @@ function isBefore(rect: NodeRect, region: Region, axis: ReadingAxis): boolean {
   return axis === 'inline' ? rect.right <= region.left : rect.bottom <= region.top;
 }
 
+/** A rect that comes entirely after the region in reading order. */
+function isAfter(rect: NodeRect, region: Region, axis: ReadingAxis): boolean {
+  return axis === 'inline' ? rect.left >= region.right : rect.top >= region.bottom;
+}
+
 /**
  * First character of a text node that is not before the visible region.
  * Characters run before → on screen → after, so a binary search finds it.
@@ -99,29 +104,63 @@ export function visibleRegionOf(
 export const readingAxisOf = (doc: Document): ReadingAxis =>
   isInlineColumnLayout(doc) ? 'inline' : 'vertical';
 
-/** The first character on screen: its text node, that node's index among `nodes`, and the offset. */
+/** The first character on screen: its text node, that node's index among `nodes`, offset, and char totals. */
 export function firstVisibleChar(
   doc: Document,
   region: Region,
   axis: ReadingAxis,
-): { nodes: Text[]; index: number; offset: number } | null {
+): {
+  nodes: Text[];
+  index: number;
+  offset: number;
+  chapterChars: number;
+  charOffset: number;
+} | null {
   const nodes = collectVisibleTextNodes(doc);
+  if (nodes.length === 0) return null;
   const range = doc.createRange();
-  for (let index = 0; index < nodes.length; index += 1) {
+
+  // Binary search for the first text node that is not before the visible region.
+  let lo = 0;
+  let hi = nodes.length - 1;
+  let firstNotBefore = nodes.length;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    range.selectNodeContents(nodes[mid]!);
+    const rect = asRect(range.getBoundingClientRect());
+    if (isBefore(rect, region, axis)) {
+      lo = mid + 1;
+    } else {
+      firstNotBefore = mid;
+      hi = mid - 1;
+    }
+  }
+
+  for (let index = firstNotBefore; index < nodes.length; index += 1) {
     const node = nodes[index]!;
     range.selectNodeContents(node);
-    if (!intersects(asRect(range.getBoundingClientRect()), region)) continue;
-    const offset = firstVisibleCharOffset(
-      node.data.length,
-      (i) => {
-        range.setStart(node, i);
-        range.setEnd(node, Math.min(i + 1, node.data.length));
-        return asRect(range.getBoundingClientRect());
-      },
-      region,
-      axis,
-    );
-    return { nodes, index, offset };
+    const rect = asRect(range.getBoundingClientRect());
+    if (intersects(rect, region)) {
+      const offset = firstVisibleCharOffset(
+        node.data.length,
+        (i) => {
+          range.setStart(node, i);
+          range.setEnd(node, Math.min(i + 1, node.data.length));
+          return asRect(range.getBoundingClientRect());
+        },
+        region,
+        axis,
+      );
+      let chapterChars = 0;
+      let prefixChars = 0;
+      for (let i = 0; i < nodes.length; i += 1) {
+        const len = nodes[i]!.data?.length ?? 0;
+        if (i < index) prefixChars += len;
+        chapterChars += len;
+      }
+      return { nodes, index, offset, chapterChars, charOffset: prefixChars + offset };
+    }
+    if (isAfter(rect, region, axis)) break;
   }
   return null;
 }

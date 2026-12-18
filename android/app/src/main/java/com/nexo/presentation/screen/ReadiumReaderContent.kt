@@ -85,6 +85,8 @@ fun ReadiumReaderContent(
     // A tapped in-book link waits here for the reader's choice (see NoteLinkSheet).
     var pendingLink by remember { mutableStateOf<PendingLink?>(null) }
     val linkScope = rememberCoroutineScope()
+    val epubPreferences = remember(readerSettings) { readerSettings.toEpubPreferences() }
+    var lastSubmittedSettings by remember(publication) { mutableStateOf(readerSettings) }
 
     val hostState =
         rememberFragmentHost(
@@ -94,7 +96,7 @@ fun ReadiumReaderContent(
             containerId = containerId,
             initialLocator = initialLocator,
             viewModel = viewModel,
-            initialPreferences = readerSettings.toEpubPreferences(),
+            initialPreferences = epubPreferences,
             onInternalLink = { link, noteHtml ->
                 val bookNote = noteHtml?.let(::htmlToPlainText)
                 pendingLink = PendingLink(link = link, preview = bookNote, isLoading = bookNote == null)
@@ -132,10 +134,11 @@ fun ReadiumReaderContent(
     // Registered after the selection bridge so the DecorableNavigator
     // listener keeps first claim on taps. See ReadiumTapZones.
     val currentOnToggleChrome by rememberUpdatedState(onToggleChrome)
+    val stableOnToggleChrome = remember { { currentOnToggleChrome?.invoke() ?: Unit } }
     val pageTurner = rememberPageTurner(hostState.navigatorFragment.value, readerSettings)
     rememberTapZonesBridge(
         navigatorFragment = hostState.navigatorFragment.value,
-        onToggleChrome = { currentOnToggleChrome?.invoke() },
+        onToggleChrome = stableOnToggleChrome,
         turnPage = pageTurner?.let { it::turn },
     )
     var lastKeyTurnAt by remember { mutableLongStateOf(0L) }
@@ -152,14 +155,15 @@ fun ReadiumReaderContent(
     )
 
     // ── Settings sync (readerSettings → EpubPreferences) ──────────
-    // Keyed on the fragment too: it is created after this effect first runs,
-    // and settings must reach it even if they do not change afterwards.
+    // Initial settings are already supplied to createFragmentFactory via
+    // initialPreferences; skip submitPreferences until settings actually change.
     LaunchedEffect(readerSettings, hostState.navigatorFragment.value) {
-        delay(300)
         val frag = hostState.navigatorFragment.value ?: return@LaunchedEffect
+        if (readerSettings == lastSubmittedSettings) return@LaunchedEffect
+        delay(300)
         try {
-            val prefs = readerSettings.toEpubPreferences()
-            frag.submitPreferences(prefs)
+            frag.submitPreferences(epubPreferences)
+            lastSubmittedSettings = readerSettings
         } catch (e: Exception) {
             Log.w(TAG, "Failed to submit Readium reader preferences", e)
         }
@@ -314,6 +318,7 @@ fun ReadiumReaderContent(
     }
 
     val currentOnShowChrome by rememberUpdatedState(onShowChrome)
+    val stableOnShowChrome = remember { { currentOnShowChrome?.invoke() ?: Unit } }
 
     pendingLink?.let { pending ->
         NoteLinkSheet(
@@ -351,7 +356,7 @@ fun ReadiumReaderContent(
             hostState.FragmentHostView(viewModel = viewModel, modifier = Modifier.fillMaxSize())
         }
         if (currentOnShowChrome != null) {
-            ChromeEdgeTapZones(onShowChrome = { currentOnShowChrome?.invoke() })
+            ChromeEdgeTapZones(onShowChrome = stableOnShowChrome)
         }
     }
 }

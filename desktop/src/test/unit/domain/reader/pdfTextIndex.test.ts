@@ -79,4 +79,22 @@ describe('indexPdfTextIfNeeded', () => {
     await expect(indexPdfTextIfNeeded(doc, 'scan', p, () => false)).resolves.toBe('no-text');
     expect(p.hasBookTextIndex).toHaveBeenCalledTimes(1);
   });
+
+  it('calls pdfPage.cleanup() on background pages while preserving the active page', async () => {
+    const p = port();
+    const cleanups = [vi.fn(), vi.fn(), vi.fn()];
+    const doc: PdfTextSource = {
+      numPages: 3,
+      getPage: async (n: number) => ({
+        getTextContent: async () => ({ items: [{ str: `page ${n}` }] }),
+        cleanup: cleanups[n - 1],
+      }),
+    };
+    await expect(
+      indexPdfTextIfNeeded(doc, 'book-cleanup', p, () => false, { getCurrentPage: () => 2 }),
+    ).resolves.toBe('indexed');
+    expect(cleanups[0]).toHaveBeenCalledTimes(1);
+    expect(cleanups[1]).not.toHaveBeenCalled();
+    expect(cleanups[2]).toHaveBeenCalledTimes(1);
+  });
 });

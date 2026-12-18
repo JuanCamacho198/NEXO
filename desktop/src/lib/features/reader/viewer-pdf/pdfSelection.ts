@@ -21,19 +21,27 @@ export {
   type HighlightColorId,
 } from '$lib/features/reader/highlight/highlightColors';
 
-export function buildSelectionOverlayRects(
-  range: Range,
-  containerRect: DOMRect,
-): SelectionOverlayRect[] {
+export function readRangeClientRects(range: Range): DOMRect[] {
   const rawRects = Array.from(range.getClientRects()).filter(
     (rect) => rect.width > 0 && rect.height > 0,
   );
   if (rawRects.length === 0) {
     const fallbackRect = range.getBoundingClientRect();
-    if (fallbackRect.width <= 0 || fallbackRect.height <= 0) {
-      return [];
+    if (fallbackRect.width > 0 && fallbackRect.height > 0) {
+      rawRects.push(fallbackRect);
     }
-    rawRects.push(fallbackRect);
+  }
+  return rawRects;
+}
+
+export function buildSelectionOverlayRects(
+  range: Range,
+  containerRect: DOMRect,
+  precomputedRawRects?: DOMRect[],
+): SelectionOverlayRect[] {
+  const rawRects = precomputedRawRects ?? readRangeClientRects(range);
+  if (rawRects.length === 0) {
+    return [];
   }
 
   const unscaledWidth = containerRect.width;

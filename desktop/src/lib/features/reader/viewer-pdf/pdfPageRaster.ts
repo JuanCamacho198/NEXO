@@ -12,6 +12,27 @@ type RenderablePage = Pick<pdfjsLib.PDFPageProxy, 'getViewport' | 'render'>;
 type PageSource = { getPage(n: number): Promise<RenderablePage> };
 
 const MAX_RASTERS = 3;
+export const MAX_CANVAS_PIXELS = 4096 * 4096;
+export const MAX_RASTER_DPR = 2;
+
+/**
+ * Caps effective DPR so HiDPI screens at 300% zoom don't allocate huge
+ * GPU backing stores (e.g. >150 MB canvases) while keeping crisp rendering.
+ */
+export function resolveEffectiveDpr(cssWidth: number, cssHeight: number, dpr: number): number {
+  const capped = Math.min(Math.max(dpr, 1), MAX_RASTER_DPR);
+  const basePixels = cssWidth * cssHeight;
+  if (basePixels <= 0) return capped;
+  if (basePixels * capped * capped <= MAX_CANVAS_PIXELS) return capped;
+  return Math.max(0.5, Math.sqrt(MAX_CANVAS_PIXELS / basePixels));
+}
+
+/** Explicitly releases a canvas's GPU/memory backing store. */
+export function releaseCanvas(canvas: HTMLCanvasElement | undefined | null): void {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
 
 export function isRenderCancelled(err: unknown): boolean {
   return (
@@ -28,12 +49,13 @@ export function startRasterRender(
   dpr: number,
 ): { task: pdfjsLib.RenderTask; promise: Promise<Raster> } | null {
   const viewport = page.getViewport({ scale });
+  const effectiveDpr = resolveEffectiveDpr(viewport.width, viewport.height, dpr);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(viewport.width * dpr);
-  canvas.height = Math.round(viewport.height * dpr);
+  canvas.width = Math.max(1, Math.round(viewport.width * effectiveDpr));
+  canvas.height = Math.max(1, Math.round(viewport.height * effectiveDpr));
   const canvasContext = canvas.getContext('2d');
   if (!canvasContext) return null;
-  const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined;
+  const transform = effectiveDpr !== 1 ? [effectiveDpr, 0, 0, effectiveDpr, 0, 0] : undefined;
   const task = page.render({ canvasContext, viewport, canvas, transform });
   const promise = task.promise.then(() => ({
     canvas,
@@ -69,11 +91,15 @@ export function createRasterCache(): {
   let inFlight: { key: string; cancel: () => void; promise: Promise<Raster | null> } | null = null;
 
   function remember(key: string, raster: Raster): void {
+    const existing = rasters.get(key);
     rasters.delete(key);
+    if (existing && existing !== raster) releaseCanvas(existing.canvas);
     rasters.set(key, raster);
     while (rasters.size > MAX_RASTERS) {
       const oldest = rasters.keys().next().value as string;
+      const evicted = rasters.get(oldest);
       rasters.delete(oldest);
+      if (evicted && evicted !== raster) releaseCanvas(evicted.canvas);
     }
   }
 
@@ -106,6 +132,10 @@ export function createRasterCache(): {
       if (!started) return null;
       task = started.task;
       const raster = await started.promise;
+      if (cancelled) {
+        releaseCanvas(raster.canvas);
+        return null;
+      }
       remember(key, raster);
       return raster;
     })().catch(() => null);
@@ -130,6 +160,9 @@ export function createRasterCache(): {
     cancelPrefetch,
     clear(): void {
       cancelPrefetch();
+      for (const raster of rasters.values()) {
+        releaseCanvas(raster.canvas);
+      }
       rasters.clear();
     },
   };

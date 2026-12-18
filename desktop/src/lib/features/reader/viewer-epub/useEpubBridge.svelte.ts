@@ -377,8 +377,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
     if (!region) return;
     const hit = firstVisibleChar(doc, region, readingAxisOf(doc));
     if (!hit) return;
-    const { nodes, index: visibleIdx, offset } = hit;
-    const chapterChars = nodes.reduce((total, textNode) => total + (textNode.data?.length ?? 0), 0);
+    const { nodes, index: visibleIdx, offset, chapterChars, charOffset } = hit;
     if (chapterChars <= 0) return;
     const visibleNode = nodes[visibleIdx]!;
 
@@ -388,9 +387,6 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
     const preciseCfi = bridge.rangeToCFI(range, chapterHref, doc);
     if (!preciseCfi) return;
 
-    const charOffset =
-      nodes.slice(0, visibleIdx).reduce((total, textNode) => total + textNode.data.length, 0) +
-      offset;
     const locator = locatorFromCfi(deps.getSpineHrefs(), preciseCfi, {
       chapterChars,
       charOffset,

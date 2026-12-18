@@ -11,6 +11,7 @@
   import { resolveReaderArrowIntent } from '$lib/features/reader/viewer-epub/keyboardNav';
   import {
     VERTICAL_SCROLL_STEP_PX,
+    ZOOM_COMMIT_DELAY_MS,
     ZOOM_EPSILON,
     clamp,
   } from '$lib/features/reader/viewer-pdf/pdfState.svelte';
@@ -148,6 +149,20 @@
   // True from the first render until the reader moves: only then may a late
   // `initialPage` (the phone's page, fetched while the PDF loads) still apply.
   let awaitingFirstMove = $state(false);
+  let zoomCommitTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelScheduledTextIndex: (() => void) | null = null;
+
+  function clearZoomCommitTimer(): void {
+    if (zoomCommitTimer !== null) {
+      clearTimeout(zoomCommitTimer);
+      zoomCommitTimer = null;
+    }
+  }
+
+  function clearScheduledTextIndex(): void {
+    cancelScheduledTextIndex?.();
+    cancelScheduledTextIndex = null;
+  }
 
   const docState = createPdfDocumentState({
     getFilePath: () => filePath,
@@ -247,6 +262,8 @@
   }
 
   async function loadPdf(): Promise<void> {
+    clearZoomCommitTimer();
+    clearScheduledTextIndex();
     const navRequestId = renderState.nextNavigationRequestId();
     renderState.cancelTextLayer();
     await renderState.cancelActiveRenderTask();
@@ -280,8 +297,15 @@
     lastPercent = readProgressPercent(targetPage, result.totalPages);
     sessionStartAt = new Date().toISOString();
     clearReaderError();
-    if (bookId)
-      schedulePdfTextIndex(result.pdfDoc, bookId, () => docState.isStaleLoad(result.loadRequestId));
+    if (bookId) {
+      cancelScheduledTextIndex = schedulePdfTextIndex(
+        result.pdfDoc,
+        bookId,
+        () => docState.isStaleLoad(result.loadRequestId),
+        undefined,
+        { getCurrentPage: () => currentPage },
+      );
+    }
   }
 
   export const navigateToPage = async (
@@ -289,6 +313,7 @@
     options?: { flash?: boolean },
   ): Promise<boolean> => {
     if (!docState.pdfDoc || !isPageWithinBounds(targetPage, docState.totalPages)) return false;
+    clearZoomCommitTimer();
     awaitingFirstMove = false;
     selectionState.hideToolbar();
     navigationError = null;
@@ -363,28 +388,22 @@
     }
     if (typeof window !== 'undefined') window.scrollBy({ top: delta, behavior: 'auto' });
   }
-  export async function setScale(newScale: number): Promise<void> {
-    const nextScale = zoomState.clampPdfScale(newScale);
-    if (Math.abs(nextScale - scale) <= ZOOM_EPSILON) return;
-    scale = nextScale;
-    selectionState.hideToolbar();
+  async function commitZoomScale(targetScale: number): Promise<void> {
     if (!docState.pdfDoc || !canvas || !textLayer || !renderState.currentPageObj) return;
     const anchor = captureScrollAnchor(canvasContainer ?? null);
     const navRequestId = renderState.bumpNavigationId();
     try {
       if (renderState.textLayerInstance) {
-        const viewport = await renderState.redrawAtScale(nextScale, navRequestId);
+        const viewport = await renderState.redrawAtScale(targetScale, navRequestId);
         if (!viewport || renderState.isStaleNavigation(navRequestId)) return;
         renderState.textLayerInstance.update({ viewport });
-        for (const span of textLayer.querySelectorAll('span')) span.style.pointerEvents = 'auto';
-        bumpDictionaryMarks();
         if (!renderState.isStaleNavigation(navRequestId))
           restoreScrollAnchor(anchor, canvasContainer ?? null);
         viewMemory.touch();
       } else {
         const rendered = await renderState.renderPage(currentPage, {
           requestId: navRequestId,
-          renderScale: nextScale,
+          renderScale: targetScale,
         });
         if (rendered && !renderState.isStaleNavigation(navRequestId))
           restoreScrollAnchor(anchor, canvasContainer ?? null);
@@ -398,6 +417,29 @@
       );
       navigationError = t('pdf.navigationFailed');
     }
+  }
+
+  export async function setScale(newScale: number): Promise<void> {
+    const nextScale = zoomState.clampPdfScale(newScale);
+    if (Math.abs(nextScale - scale) <= ZOOM_EPSILON) return;
+    scale = nextScale;
+    selectionState.hideToolbar();
+    if (!docState.pdfDoc || !canvas || !textLayer || !renderState.currentPageObj) return;
+
+    // Immediately update visual CSS dimensions and text layer scale so rapid
+    // zoom bursts feel instant, then debounce the expensive raster commit.
+    const anchor = captureScrollAnchor(canvasContainer ?? null);
+    const viewport = renderState.currentPageObj.getViewport({ scale: nextScale });
+    canvas.style.width = `${viewport.width}px`;
+    canvas.style.height = `${viewport.height}px`;
+    renderState.textLayerInstance?.update({ viewport });
+    restoreScrollAnchor(anchor, canvasContainer ?? null);
+
+    clearZoomCommitTimer();
+    zoomCommitTimer = setTimeout(() => {
+      zoomCommitTimer = null;
+      void commitZoomScale(nextScale);
+    }, ZOOM_COMMIT_DELAY_MS);
   }
   export function getCurrentPage(): number {
     return currentPage;
@@ -433,6 +475,10 @@
     };
     document.addEventListener('selectionchange', handleSelectionChange);
     return () => {
+      clearZoomCommitTimer();
+      clearScheduledTextIndex();
+      viewMemory.cleanup();
+      selectionState.cleanup();
       docState.cleanup();
       renderState.cleanup();
       document.removeEventListener('selectionchange', handleSelectionChange);
@@ -497,9 +543,7 @@
     }
     viewerRoot?.focus();
   }}
-  onmouseup={selectionState.handleTextSelection}
   onpointerup={selectionState.handleTextSelection}
-  ontouchend={selectionState.handleTextSelection}
   style={`--pdf-reader-root-bg: ${readerThemePalette.rootBackground}; --pdf-reader-surface-bg: ${readerThemePalette.surfaceBackground}; --pdf-reader-text: ${readerThemePalette.textColor};`}
 >
   <PdfLoadingOverlay
@@ -538,7 +582,7 @@
             <PageBookmarkRibbon visible={pageBookmarked} label={bookmarkLabel} />
           </div>
           <canvas bind:this={canvas} style="filter: {visualFilterStyle};"></canvas>
-          <PdfDictionaryMarks {textLayer} renderTick={dictionaryMarksTick} />
+          <PdfDictionaryMarks {textLayer} renderTick={dictionaryMarksTick} {scale} />
           <PdfSelectionOverlay
             {persistedHighlights}
             {currentPage}
@@ -571,5 +615,8 @@
     outline: 3px solid var(--color-accent-blue);
     outline-offset: 6px;
     border-radius: var(--radius-sm);
+  }
+  :global(.pdf-viewer .textLayer span) {
+    pointer-events: auto;
   }
 </style>

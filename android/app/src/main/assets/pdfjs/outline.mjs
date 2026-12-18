@@ -34,6 +34,26 @@ export const outlinePageOf = async (doc, dest) => {
   }
 };
 
+// Bounded concurrency for resolving outline destinations: keeps large outlines
+// fast without flooding the single PDF.js worker queue.
+const OUTLINE_BATCH_SIZE = 16;
+
+/**
+ * Flattens an outline tree depth-first without resolving destinations yet.
+ *
+ * @param {NexoPdfRawOutlineItem[]} items
+ * @param {number} depth
+ * @param {Array<{ item: NexoPdfRawOutlineItem, depth: number }>} flat
+ */
+const flattenOutline = (items, depth, flat) => {
+  for (const item of items) {
+    flat.push({ item, depth });
+    if (Array.isArray(item.items) && item.items.length) {
+      flattenOutline(item.items, depth + 1, flat);
+    }
+  }
+};
+
 // Depth is the entry's own nesting level in the outline, not how many ancestors
 // survived: a parent whose destination cannot be resolved is skipped alone and its
 // children stay one level deeper than it was.
@@ -45,11 +65,18 @@ export const outlinePageOf = async (doc, dest) => {
  * @returns {Promise<void>}
  */
 export const collectOutline = async (doc, items, depth, out) => {
-  for (const item of items) {
-    const page = await outlinePageOf(doc, item.dest);
-    if (page !== null) out.push({ title: typeof item.title === 'string' ? item.title : '', depth, page });
-    if (Array.isArray(item.items) && item.items.length) {
-      await collectOutline(doc, item.items, depth + 1, out);
+  /** @type {Array<{ item: NexoPdfRawOutlineItem, depth: number }>} */
+  const flat = [];
+  flattenOutline(items, depth, flat);
+  for (let i = 0; i < flat.length; i += OUTLINE_BATCH_SIZE) {
+    const chunk = flat.slice(i, i + OUTLINE_BATCH_SIZE);
+    const pages = await Promise.all(chunk.map(({ item }) => outlinePageOf(doc, item.dest)));
+    for (let j = 0; j < chunk.length; j++) {
+      const page = pages[j];
+      if (page !== null) {
+        const { item, depth: entryDepth } = chunk[j];
+        out.push({ title: typeof item.title === 'string' ? item.title : '', depth: entryDepth, page });
+      }
     }
   }
 };

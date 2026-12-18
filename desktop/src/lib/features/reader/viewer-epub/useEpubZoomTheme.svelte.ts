@@ -44,28 +44,17 @@ export function createEpubZoomTheme(deps: EpubZoomThemeDeps): {
   cleanup(): void;
 } {
   let zoomLevel = $state(100);
-  let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
   function setZoom(percent: number): void {
     const clamped = clampZoomPercent(percent);
+    if (clamped === deps.getFontSize()) return;
+    // `setFontSize` already propagates the updated settings through
+    // `onSettingsChange` in the viewer; firing a second debounced callback
+    // duplicated the settings write on every wheel/keyboard zoom step.
     deps.setFontSize(clamped);
-    if (persistTimer) clearTimeout(persistTimer);
-    persistTimer = setTimeout(() => {
-      const updated: ReaderSettings = {
-        ...deps.getReaderSettings(),
-        epub: { ...deps.getReaderSettings().epub, fontSize: clamped },
-      };
-      deps.onSettingsChange?.(updated);
-      persistTimer = null;
-    }, 500);
   }
 
-  function cleanup(): void {
-    if (persistTimer) {
-      clearTimeout(persistTimer);
-      persistTimer = null;
-    }
-  }
+  function cleanup(): void {}
 
   return {
     get zoomLevel(): number {

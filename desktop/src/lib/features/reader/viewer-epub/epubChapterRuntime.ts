@@ -11,6 +11,7 @@
  * inline `<script>` tags and zero CSP weakening.
  */
 import { createCfiBridge, type CfiBridgeInstance } from './cfiBridge';
+import { isInlineColumnLayout } from './readerPagination';
 import { MAX_QUOTE_LENGTH } from '$lib/shared/dictionary/dictionaryKey';
 import {
   DICTIONARY_MARK_BASE_CSS,
@@ -287,15 +288,23 @@ function locateTextNode(
   nodes: TextNodeSlice[],
   offset: number,
 ): { node: Text; offset: number } | null {
-  for (let k = nodes.length - 1; k >= 0; k--) {
-    const slice = nodes[k]!;
-    if (offset >= slice.start) {
-      let local = offset - slice.start;
-      if (local > slice.len) local = slice.len;
-      return { node: slice.node, offset: local };
+  if (nodes.length === 0 || offset < nodes[0]!.start) return null;
+  let lo = 0;
+  let hi = nodes.length - 1;
+  let found = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (nodes[mid]!.start <= offset) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
     }
   }
-  return null;
+  const slice = nodes[found]!;
+  let local = offset - slice.start;
+  if (local > slice.len) local = slice.len;
+  return { node: slice.node, offset: local };
 }
 
 function normalizeForMatch(str: string): string {
@@ -392,6 +401,7 @@ function buildChapterTextIndex(
 
 function indexOfWithWildcard(haystack: string, needle: string): number {
   if (!haystack || !needle || needle.length > haystack.length) return -1;
+  if (!haystack.includes('?')) return -1;
   const hLen = haystack.length;
   const nLen = needle.length;
   for (let hi = 0; hi <= hLen - nLen; hi++) {
@@ -552,7 +562,7 @@ export function mountHighlightOverlayOnWindow(win: ChapterFrameWindow, doc: Docu
   }
 
   function hitTest(x: number, y: number): { id: string; color: string; text: string } | null {
-    if (!hasCssHighlights) return null;
+    if (!hasCssHighlights || registered.length === 0) return null;
     if (typeof doc.caretRangeFromPoint !== 'function') return null;
     const caret = doc.caretRangeFromPoint(x, y);
     if (!caret) return null;
@@ -735,6 +745,9 @@ export function mountHighlightOverlayOnWindow(win: ChapterFrameWindow, doc: Docu
       );
     }
     registered = sideTable;
+    if (registered.length === 0 && doc.body && doc.body.style.cursor === 'pointer') {
+      doc.body.style.cursor = '';
+    }
   }
 
   function isReady(): boolean {
@@ -762,7 +775,7 @@ export function mountHighlightOverlayOnWindow(win: ChapterFrameWindow, doc: Docu
       : (id: number) => cancelAnimationFrame(id);
 
   const onMouseMove = (ev: MouseEvent): void => {
-    if (!hasCssHighlights) return;
+    if (!hasCssHighlights || registered.length === 0) return;
     if (cursorRaf) return;
     cursorRaf = raf(() => {
       cursorRaf = 0;
@@ -909,10 +922,41 @@ export function mountDictionaryMarksOnWindow(win: ChapterFrameWindow, doc: Docum
 
 // ─── 6. Resize notifier ────────────────────────────────────────
 export function attachResizeNotifier(win: ChapterFrameWindow, doc: Document): () => void {
-  const notifyResize = (): void => {
+  let rafId = 0;
+  let disposed = false;
+  const raf =
+    typeof win.requestAnimationFrame === 'function'
+      ? (cb: FrameRequestCallback) => win.requestAnimationFrame(cb)
+      : typeof requestAnimationFrame === 'function'
+        ? (cb: FrameRequestCallback) => requestAnimationFrame(cb)
+        : null;
+  const cancelRaf =
+    typeof win.cancelAnimationFrame === 'function'
+      ? (id: number) => win.cancelAnimationFrame(id)
+      : typeof cancelAnimationFrame === 'function'
+        ? (id: number) => cancelAnimationFrame(id)
+        : null;
+
+  const emit = (): void => {
+    rafId = 0;
+    if (disposed || isInlineColumnLayout(doc)) return;
     postToParent(win, { type: 'epub-resize' });
   };
-  notifyResize();
+
+  const notifyResize = (): void => {
+    if (disposed || isInlineColumnLayout(doc)) return;
+    if (!raf) {
+      emit();
+      return;
+    }
+    if (rafId) return;
+    rafId = raf(emit);
+  };
+
+  if (!isInlineColumnLayout(doc)) {
+    postToParent(win, { type: 'epub-resize' });
+  }
+
   let observer: ResizeObserver | null = null;
   const ResizeObserverCtor =
     win.ResizeObserver ?? (typeof ResizeObserver !== 'undefined' ? ResizeObserver : null);
@@ -921,6 +965,11 @@ export function attachResizeNotifier(win: ChapterFrameWindow, doc: Document): ()
     observer.observe(doc.body);
   }
   return () => {
+    disposed = true;
+    if (rafId && cancelRaf) {
+      cancelRaf(rafId);
+      rafId = 0;
+    }
     observer?.disconnect();
   };
 }

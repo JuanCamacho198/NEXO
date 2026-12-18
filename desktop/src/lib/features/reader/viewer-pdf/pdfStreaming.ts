@@ -33,15 +33,25 @@ const pendingLoads = new Map<
 const MAX_CACHED_DOCUMENTS = 8;
 
 export function getCachedDocument(filePath: string): PdfCacheEntry | undefined {
-  return documentCache.get(filePath);
+  const entry = documentCache.get(filePath);
+  if (entry) {
+    // Refresh LRU order on cache hits so recently used books stay warm.
+    documentCache.delete(filePath);
+    documentCache.set(filePath, entry);
+  }
+  return entry;
 }
 
 export function setCachedDocument(filePath: string, entry: PdfCacheEntry): void {
-  if (documentCache.size >= MAX_CACHED_DOCUMENTS) {
+  if (documentCache.has(filePath)) {
+    documentCache.delete(filePath);
+    documentCache.set(filePath, entry);
+    return;
+  }
+  while (documentCache.size >= MAX_CACHED_DOCUMENTS) {
     const firstKey = documentCache.keys().next().value;
-    if (firstKey) {
-      removeCachedDocument(firstKey);
-    }
+    if (!firstKey) break;
+    removeCachedDocument(firstKey);
   }
   documentCache.set(filePath, entry);
 }
@@ -74,10 +84,12 @@ export function clearDocumentCache(): void {
 async function loadPdfFromFile(
   filePath: string,
   onProgress?: (loaded: number, total: number) => void,
+  onLoadingTask?: (task: PDFDocumentLoadingTask) => void,
 ): Promise<{ loadingTask: PDFDocumentLoadingTask; document: PDFDocumentProxy }> {
   const fileData = await libraryPort.getFileBytes(filePath);
 
   const loadingTask = openPdfDocument(fileData);
+  onLoadingTask?.(loadingTask);
 
   if (onProgress) {
     loadingTask.onProgress = (progress: { loaded: number; total: number }) => {
@@ -125,17 +137,18 @@ export async function createPdfDocument(
   filePath: string,
   options?: {
     onProgress?: (loaded: number, total: number) => void;
+    onLoadingTask?: (task: PDFDocumentLoadingTask) => void;
   },
 ): Promise<{ document: PDFDocumentProxy; loadingTask: PDFDocumentLoadingTask }> {
-  // Check cache first
-  const cached = documentCache.get(filePath);
+  // Check cache first (refreshes LRU order on hit)
+  const cached = getCachedDocument(filePath);
   if (cached) {
     return { document: cached.document, loadingTask: null as unknown as PDFDocumentLoadingTask };
   }
 
   const pending = pendingLoads.get(filePath);
   if (pending) return pending;
-  const load = loadAndCache(filePath, options?.onProgress);
+  const load = loadAndCache(filePath, options?.onProgress, options?.onLoadingTask);
   pendingLoads.set(filePath, load);
   try {
     return await load;
@@ -147,9 +160,10 @@ export async function createPdfDocument(
 async function loadAndCache(
   filePath: string,
   onProgress?: (loaded: number, total: number) => void,
+  onLoadingTask?: (task: PDFDocumentLoadingTask) => void,
 ): Promise<{ document: PDFDocumentProxy; loadingTask: PDFDocumentLoadingTask }> {
   const openStart = performance.now();
-  const result = await loadPdfFromFile(filePath, onProgress);
+  const result = await loadPdfFromFile(filePath, onProgress, onLoadingTask);
   const openElapsed = performance.now() - openStart;
   metricsStore.record({
     name: METRIC_NAMES.READER_OPEN,
@@ -160,8 +174,8 @@ async function loadAndCache(
     tags: { source: 'reader', engine: 'pdfjs', format: 'pdf', platform: 'desktop' },
   });
 
-  // Cache the document (outline loaded lazily by loadPdfOutline)
-  documentCache.set(filePath, {
+  // Cache the document through setCachedDocument so MAX_CACHED_DOCUMENTS eviction runs
+  setCachedDocument(filePath, {
     document: result.document,
     outline: [],
     outlineLoaded: false,

@@ -46,7 +46,9 @@
   import { resolveReaderArrowIntent } from '$lib/features/reader/viewer-epub/keyboardNav';
   import { attachFrameZoomWheel } from '$lib/features/reader/viewer-epub/epubZoomWheel';
   import {
+    applyImagePlateZoomToDocument,
     contentImageFromEvent,
+    isImageOnlyDocument,
     isSelectionClick,
   } from '$lib/features/reader/viewer-epub/epubImageFit';
   import EpubImageViewer from '$lib/features/reader/viewer-epub/EpubImageViewer.svelte';
@@ -453,6 +455,27 @@
     handleSearchTargetLocator: (t, o) => navigation.handleSearchTargetLocator(t, o),
   });
 
+  function getStylesKey(): string {
+    return [
+      fontSize,
+      zoomTheme.zoomLevel,
+      fontFamily,
+      themeMode,
+      publisherStyles,
+      lineHeight,
+      letterSpacing,
+      paragraphSpacing,
+      textAlign,
+      direction,
+      hyphenation,
+      columns,
+      margins.top,
+      margins.right,
+      margins.bottom,
+      margins.left,
+    ].join('|');
+  }
+
   // Paginated mode. Created after `render`/`bridge` because its deps reach into
   // both; it writes `pageBox`, which `render.getPageBox` reads, so the
   // stylesheet and the pinned iframe height can never disagree.
@@ -462,6 +485,7 @@
     isPaginated: () => paginated,
     refreshReaderStyles: () => render.refreshReaderStyles(),
     getPageBox: () => (paginated ? pageBox : null),
+    getStylesKey,
     // The composable is the only writer of the box; the viewer holds the only
     // reactive copy. A pull (`pageBox = pagination.pageBox` in an $effect) would
     // read and write the same state graph and Svelte aborts with
@@ -595,8 +619,35 @@
     return navigation.resolve(committed).order + 1;
   });
 
+  const SCROLL_LOCATION_DEBOUNCE_MS = 160;
+  let scrollLocationTimer: ReturnType<typeof setTimeout> | null = null;
+
   function emitPreciseLocation(): void {
     bridge.emitPreciseLocation();
+  }
+
+  function scheduleScrollLocationEmit(): void {
+    if (scrollLocationTimer) clearTimeout(scrollLocationTimer);
+    scrollLocationTimer = setTimeout(() => {
+      scrollLocationTimer = null;
+      emitPreciseLocation();
+    }, SCROLL_LOCATION_DEBOUNCE_MS);
+  }
+
+  function cancelScrollLocationEmit(): void {
+    if (scrollLocationTimer) {
+      clearTimeout(scrollLocationTimer);
+      scrollLocationTimer = null;
+    }
+  }
+
+  function hasActiveIframeSelection(): boolean {
+    try {
+      const sel = iframeEl?.contentDocument?.getSelection();
+      return !!sel && !sel.isCollapsed && sel.rangeCount > 0;
+    } catch {
+      return false;
+    }
   }
 
   function handleContainerScroll(): void {
@@ -605,22 +656,14 @@
     // emission has to follow either one so the footer percentage and the
     // highlight anchors do not freeze on a page turn.
     pagination.syncPageFromScroll();
-    emitPreciseLocation();
+    scheduleScrollLocationEmit();
     // U2: scrolling invalidates the selection anchor bounds the menu is
     // pinned to — the menu must not float over the new viewport.
-    //
-    // Contract §2.2 case 3 requires BOTH the menu to close AND the selection to
-    // clear. `onselectionclear` only hides the menu: the parent's
-    // `dismissToolbar` collapses nothing, and the frame's own `scroll` clear is
-    // suppressed while `dragState === 'dragging'` (a scroll can be the tail of a
-    // drag), so the chapter's selection survived a scroll with the toolbar gone.
-    // This is the REAL scroll surface for scrolling mode: the iframe is sized to
-    // the whole chapter (measured `scrollHeight === clientHeight`), so a scroll
-    // never fires inside the frame and `onFrameScroll` never runs for the reader.
-    // Collapse the frame's selection explicitly, exactly as the pointerdown and
-    // colour paths already do.
-    clearIframeSelection();
-    onselectionclear?.('container-scroll');
+    // Guarded so scroll events without an active selection don't thrash DOM/callbacks.
+    if (hasSelectionMenu || hasActiveIframeSelection()) {
+      clearIframeSelection();
+      onselectionclear?.('container-scroll');
+    }
   }
   function refreshReaderStyles(): void {
     render.refreshReaderStyles();
@@ -639,33 +682,14 @@
   function emitLayoutChanged(): void {
     pagination.refresh();
   }
-  // A viewport resize is a layout change even though the page box is re-measured
-  // for it: the observer that used to be the only listener is coalesced onto a
-  // frame, and a coalesced `refresh()` landing mid-reflow would sample a
-  // half-applied layout. Reading the live box first makes this call a no-op when
-  // the observer is about to make the same one.
+  // Fullscreen toggles change the chrome around the reader, moving the box a
+  // page is measured against. Window resizes are already observed by
+  // `ResizeObserver` in `createPaginationObservers` (rAF-coalesced), so raw
+  // `window.resize` listeners are not duplicated here.
   $effect(() => {
-    void viewportWidth;
-    void viewportHeight;
     void isFullscreen;
     if (!metadata || isLoading || !iframeEl) return;
     untrack(emitLayoutChanged);
-  });
-
-  // ── The reader's size, as reactive inputs to the signal above ─────────────
-  // `innerWidth`/`innerHeight` are not reactive, so a resize is published by an
-  // event into `$state`. Fullscreen is read as well, even though it reaches the
-  // `<div>`'s classes and not the iframe: the parent's chrome is hidden while it
-  // is on, so the box a page is measured against moves.
-  let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 0);
-  let viewportHeight = $state(typeof window !== 'undefined' ? window.innerHeight : 0);
-  $effect(() => {
-    const onResize = (): void => {
-      viewportWidth = window.innerWidth;
-      viewportHeight = window.innerHeight;
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
   });
   // The parent's restore path still calls `renderChapter(id)`, and a chapter id
   // names a spine document — so it goes through the order like every other jump.
@@ -1009,10 +1033,29 @@
       },
       'reader',
     );
+    cancelScrollLocationEmit();
+    render.cleanup();
     zoomTheme.cleanup();
     pagination.cleanup();
     pageMeasurer.dispose();
   });
+
+  // Cancel any pending debounced scroll-location emission when the rendered chapter changes.
+  $effect(() => {
+    void lastRenderedChapter;
+    cancelScrollLocationEmit();
+  });
+
+  // Keep `measuredCounts` bounded to the active `layoutKey` so resizes/font edits
+  // do not accumulate stale entries across the session.
+  let lastMeasuredLayoutKey = '';
+  function ensureMeasuredLayoutKey(key: string): void {
+    if (key === lastMeasuredLayoutKey) return;
+    if (lastMeasuredLayoutKey !== '') {
+      measuredCounts.clear();
+    }
+    lastMeasuredLayoutKey = key;
+  }
 
   // The live count of the document on screen is the authority for it: it is
   // what the reader actually sees, after every image and font settled. It is
@@ -1023,6 +1066,7 @@
     const key = layoutKey;
     if (!paginated || position < 0 || count <= 0 || !key) return;
     untrack(() => {
+      ensureMeasuredLayoutKey(key);
       const id = `${key}|${position}`;
       if (measuredCounts.get(id) === count) return;
       measuredCounts.set(id, count);
@@ -1033,42 +1077,66 @@
   // Measure the chapter's other documents off-screen, one at a time. A chapter
   // has a handful; a book whose outline names almost nothing can have dozens, so
   // the run is capped and the rest stay "at least".
+  // Debounced after `layoutKey` settles and yielded via `requestIdleCallback`
+  // between chapters so background measurement never competes with reading/resizing.
   const pageMeasurer = createPageMeasurer();
   const MAX_MEASURED_DOCUMENTS = 12;
+  const MEASURE_DEBOUNCE_MS = 350;
+  function yieldToIdle(): Promise<void> {
+    return new Promise((resolve) => {
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => resolve(), { timeout: 200 });
+      } else {
+        setTimeout(resolve, 16);
+      }
+    });
+  }
   $effect(() => {
     const span = chapterSpan;
     const box = pageBox;
     const key = layoutKey;
     const onScreen = lastRenderedChapter;
     if (!span || !box || !key) return;
+    untrack(() => ensureMeasuredLayoutKey(key));
     const wanted: number[] = [];
     for (let at = span.start; at <= span.end && wanted.length < MAX_MEASURED_DOCUMENTS; at++) {
       if (at !== onScreen) wanted.push(at);
     }
+    if (wanted.length === 0) return;
     let cancelled = false;
-    void (async () => {
-      for (const position of wanted) {
-        const id = `${key}|${position}`;
-        if (cancelled) return;
-        if (measuredCounts.has(id)) continue;
-        let srcdoc: string | null = null;
-        try {
-          srcdoc = await render.buildMeasureSrcdoc(position);
-        } catch {
-          srcdoc = null;
+    let startTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      startTimer = null;
+      if (cancelled) return;
+      void (async () => {
+        for (const position of wanted) {
+          const id = `${key}|${position}`;
+          if (cancelled) return;
+          if (measuredCounts.has(id)) continue;
+          await yieldToIdle();
+          if (cancelled) return;
+          let srcdoc: string | null = null;
+          try {
+            srcdoc = await render.buildMeasureSrcdoc(position);
+          } catch {
+            srcdoc = null;
+          }
+          if (cancelled) return;
+          if (!srcdoc) continue;
+          const count = await pageMeasurer.measure(srcdoc, box);
+          if (cancelled) return;
+          if (count > 0 && !measuredCounts.has(id)) {
+            measuredCounts.set(id, count);
+            measuredVersion += 1;
+          }
         }
-        if (cancelled) return;
-        if (!srcdoc) continue;
-        const count = await pageMeasurer.measure(srcdoc, box);
-        if (cancelled) return;
-        if (count > 0 && !measuredCounts.has(id)) {
-          measuredCounts.set(id, count);
-          measuredVersion += 1;
-        }
-      }
-    })();
+      })();
+    }, MEASURE_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      if (startTimer) {
+        clearTimeout(startTimer);
+        startTimer = null;
+      }
     };
   });
 
@@ -1512,8 +1580,10 @@
       // through the parent container's own listener.
       if (!paginated) return;
       pagination.syncPageFromScroll();
-      emitPreciseLocation();
-      onselectionclear?.('frame-scroll');
+      scheduleScrollLocationEmit();
+      if (hasSelectionMenu || hasActiveIframeSelection()) {
+        onselectionclear?.('frame-scroll');
+      }
     };
     const onClick = (e: MouseEvent): void => {
       const target = e.target as Element | null;
@@ -1579,26 +1649,28 @@
       // The current zoom is read through the viewer, not through a captured
       // prop, so a step taken by the keys or the menu is honoured.
       detachFrameWheel = attachFrameZoomWheel(doc, () => getZoomPercent());
-      // Apply the current zoom to this document's plates.
-      //
-      // `attach` runs here precisely because it is bound to the frame's `load`,
-      // and that is the only signal that a NEW document exists. The viewer's
-      // settings effect cannot cover it: it early-returns when the requested
-      // chapter already matches the rendered one, which is exactly the state a
-      // re-render leaves behind — measured live as a spread that stayed at 729px
-      // while the zoom label said 75%, with no plate marker in the document.
-      refreshReaderStyles();
-      // A plate's size is a multiple of its own `naturalWidth`, which is 0 until
-      // the image decodes — and `load` on the FRAME fires before its images do.
-      // Without this, an image-only chapter opened at 75% would render at
-      // natural size until the reader touched a control.
-      for (const img of Array.from(doc.querySelectorAll('img'))) {
-        if (img.complete && img.naturalWidth > 0) continue;
-        img.addEventListener('load', onPlateLoad);
+      // Styles are already injected by `buildChapterSrcdoc`; avoid rewriting
+      // `#nexo-reader-overrides` on every chapter load. Only fall back to a
+      // full refresh if the style tag is missing, and apply plate zoom +
+      // image load listeners only for image-only documents.
+      if (!doc.getElementById('nexo-reader-overrides')) {
+        refreshReaderStyles();
+      }
+      if (isImageOnlyDocument(doc)) {
+        applyImagePlateZoomToDocument(doc, (fontSize * zoomTheme.zoomLevel) / 100);
+        // A plate's size is a multiple of its own `naturalWidth`, which is 0 until
+        // the image decodes — and `load` on the FRAME fires before its images do.
+        for (const img of Array.from(doc.querySelectorAll('img'))) {
+          if (img.complete && img.naturalWidth > 0) continue;
+          img.addEventListener('load', onPlateLoad);
+        }
       }
     };
     const onPlateLoad = (): void => {
-      refreshReaderStyles();
+      const doc = frame.contentDocument;
+      if (!doc) return;
+      applyImagePlateZoomToDocument(doc, (fontSize * zoomTheme.zoomLevel) / 100);
+      render.syncIframeHeight();
     };
     const detach = (): void => {
       detachFrameWheel?.();

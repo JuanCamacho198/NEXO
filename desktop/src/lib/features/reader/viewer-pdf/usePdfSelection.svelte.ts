@@ -3,7 +3,10 @@
  * Extracts selection geometry, placement and highlight-click handling from
  * PdfViewer. Re-exports `buildSelectionOverlayRects` for unit testing.
  */
-import { buildSelectionOverlayRects as pureBuildSelectionOverlayRects } from '$lib/features/reader/viewer-pdf/pdfSelection';
+import {
+  buildSelectionOverlayRects as pureBuildSelectionOverlayRects,
+  readRangeClientRects,
+} from '$lib/features/reader/viewer-pdf/pdfSelection';
 import type { SelectionOverlayRect } from '$lib/features/reader/viewer-pdf/pdfState.svelte';
 import { viewportRectToStored } from '$lib/features/reader/viewer-pdf/pdfHighlightRects';
 import {
@@ -48,16 +51,26 @@ export function createPdfSelectionState(deps: PdfSelectionDeps): {
   handleHighlightClick(hl: { id: string; color: string; text?: string }, event: MouseEvent): void;
   handleTextSelection(): void;
   updateSelectionState(): void;
+  cleanup(): void;
   buildSelectionOverlayRects: typeof pureBuildSelectionOverlayRects;
 } {
   let selectionPlacement = $state<'above' | 'below'>('above');
   let activeHighlightId = $state<string | null>(null);
+  let selectionTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearSelectionTimer(): void {
+    if (selectionTimer !== null) {
+      clearTimeout(selectionTimer);
+      selectionTimer = null;
+    }
+  }
 
   const clearSelectionUi = (): void => {
     deps.onselectionclear?.();
   };
 
   function hideToolbar(): void {
+    clearSelectionTimer();
     clearSelectionUi();
     window.getSelection()?.removeAllRanges();
   }
@@ -85,7 +98,11 @@ export function createPdfSelectionState(deps: PdfSelectionDeps): {
   }
 
   function handleTextSelection(): void {
-    window.setTimeout(updateSelectionState, 10);
+    clearSelectionTimer();
+    selectionTimer = setTimeout(() => {
+      selectionTimer = null;
+      updateSelectionState();
+    }, 10);
   }
 
   function updateSelectionState(): void {
@@ -114,11 +131,15 @@ export function createPdfSelectionState(deps: PdfSelectionDeps): {
     let nextPosition: { x: number; y: number } | null = null;
     let selectionBounds = { left: 0, top: 0, right: 0, bottom: 0 };
     let overlayRects: SelectionOverlayRect[] = [];
+    let rawRects: DOMRect[] = [];
     const unscaledWidth = containerRect ? containerRect.width : 0;
 
     try {
       const range = selection.getRangeAt(0);
-      if (containerRect) overlayRects = pureBuildSelectionOverlayRects(range, containerRect);
+      if (containerRect) {
+        rawRects = readRangeClientRects(range);
+        overlayRects = pureBuildSelectionOverlayRects(range, containerRect, rawRects);
+      }
 
       if (overlayRects.length > 0 && containerRect) {
         const left = Math.min(...overlayRects.map((r) => r.left));
@@ -148,6 +169,7 @@ export function createPdfSelectionState(deps: PdfSelectionDeps): {
         action: 'selection_state_update',
       });
       overlayRects = [];
+      rawRects = [];
     }
 
     if (!nextPosition && containerRect) {
@@ -161,27 +183,11 @@ export function createPdfSelectionState(deps: PdfSelectionDeps): {
       let viewRight = containerRect.left + selectionBounds.right * scale;
       let viewBottom = containerRect.top + selectionBounds.bottom * scale;
 
-      try {
-        const range = selection.getRangeAt(0);
-        const rawRects = Array.from(range.getClientRects()).filter(
-          (r) => r.width > 0 && r.height > 0,
-        );
-        if (rawRects.length === 0) {
-          const fallbackRect = range.getBoundingClientRect();
-          if (fallbackRect.width > 0 && fallbackRect.height > 0) rawRects.push(fallbackRect);
-        }
-        if (rawRects.length > 0) {
-          viewLeft = Math.min(...rawRects.map((r) => r.left));
-          viewTop = Math.min(...rawRects.map((r) => r.top));
-          viewRight = Math.max(...rawRects.map((r) => r.right));
-          viewBottom = Math.max(...rawRects.map((r) => r.bottom));
-        }
-      } catch (err) {
-        handleError(err, 'reader', {
-          format: 'pdf',
-          pageNumber: deps.getCurrentPage(),
-          action: 'read_client_rects',
-        });
+      if (rawRects.length > 0) {
+        viewLeft = Math.min(...rawRects.map((r) => r.left));
+        viewTop = Math.min(...rawRects.map((r) => r.top));
+        viewRight = Math.max(...rawRects.map((r) => r.right));
+        viewBottom = Math.max(...rawRects.map((r) => r.bottom));
       }
 
       const normalizedRects = overlayRects.map((r) => viewportRectToStored(r, scale));
@@ -224,6 +230,10 @@ export function createPdfSelectionState(deps: PdfSelectionDeps): {
     }
   }
 
+  function cleanup(): void {
+    clearSelectionTimer();
+  }
+
   return {
     get selectionPlacement(): 'above' | 'below' {
       return selectionPlacement;
@@ -243,6 +253,7 @@ export function createPdfSelectionState(deps: PdfSelectionDeps): {
     handleHighlightClick,
     handleTextSelection,
     updateSelectionState,
+    cleanup,
     buildSelectionOverlayRects: pureBuildSelectionOverlayRects,
   };
 }

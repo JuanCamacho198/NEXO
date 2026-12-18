@@ -240,21 +240,21 @@ class EpubBookLoader(
                 _loadTimeMs.value = loadTime
 
                 // Persistence is NOT armed here. The navigator fragment is committed
-                // by Compose only after this coroutine yields (plus its 200 ms
-                // settle delay), so its first emission — the cover — still arrives
-                // after this point; arming now would let it overwrite the saved
-                // row. The tracker opens its own gate from the restored position
-                // instead; see `ReadingProgressTracker.mayPersist`.
+                // by Compose only after this coroutine yields, so its first emission —
+                // the cover — still arrives after this point; arming now would let it
+                // overwrite the saved row. The tracker opens its own gate from the
+                // restored position instead; see `ReadingProgressTracker.mayPersist`.
+                onProgressDisplay()
+                onBookLoaded(bookId)
+
                 if (supabaseProgressSync != null) {
-                    withContext(Dispatchers.IO) {
+                    scope.launch(Dispatchers.IO) {
                         syncProgressForBook(bookId, epoch)
                     }
                 }
-                withContext(Dispatchers.IO) {
+                scope.launch(Dispatchers.IO) {
                     migrateCfiDataForBook(bookId, publication.readingOrder)
                 }
-                onProgressDisplay()
-                onBookLoaded(bookId)
             } catch (e: TimeoutCancellationException) {
                 if (epoch != loadEpoch) {
                     DebugLog.warn(TAG, "loadEpubBook stale timeout ignored bookId=$bookId epoch=$epoch")

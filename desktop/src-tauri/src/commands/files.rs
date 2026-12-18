@@ -27,7 +27,11 @@ pub async fn getFileBytes(
     let path = confined(&app, &file_path)?;
     // A raw body reaches the webview as an ArrayBuffer. Returning `Vec<u8>`
     // serialises one JSON number per byte: a 20 MB PDF became 71 MB of text.
-    let bytes = fs::read(&path).map_err(|err| read_failure("Failed to read file", err))?;
+    // Offload to Tokio's blocking pool so large PDF reads never stall async workers.
+    let bytes = tauri::async_runtime::spawn_blocking(move || fs::read(&path))
+        .await
+        .map_err(|err| read_failure("Failed to read file", std::io::Error::other(err)))?
+        .map_err(|err| read_failure("Failed to read file", err))?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -35,7 +39,9 @@ pub async fn getFileBytes(
 #[tauri::command(rename_all = "camelCase")]
 pub async fn getFileSize(app: tauri::AppHandle, file_path: String) -> Result<u64, CommandError> {
     let path = confined(&app, &file_path)?;
-    let metadata = std::fs::metadata(&path)
+    let metadata = tauri::async_runtime::spawn_blocking(move || std::fs::metadata(&path))
+        .await
+        .map_err(|err| read_failure("Failed to read file metadata", std::io::Error::other(err)))?
         .map_err(|err| read_failure("Failed to read file metadata", err))?;
     Ok(metadata.len())
 }
@@ -48,22 +54,31 @@ pub async fn readFileRange(
     offset: u64,
     length: u64,
 ) -> Result<Vec<u8>, CommandError> {
-    use std::io::{Read, Seek, SeekFrom};
     let path = confined(&app, &file_path)?;
-    let mut file =
-        std::fs::File::open(&path).map_err(|err| read_failure("Failed to open file", err))?;
-    file.seek(SeekFrom::Start(offset))
-        .map_err(|err| read_failure("Failed to seek in file", err))?;
-    let mut buf = vec![0u8; length as usize];
-    let n = file.read(&mut buf).map_err(|err| read_failure("Failed to read file", err))?;
-    buf.truncate(n);
+    let buf = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, CommandError> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file =
+            std::fs::File::open(&path).map_err(|err| read_failure("Failed to open file", err))?;
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|err| read_failure("Failed to seek in file", err))?;
+        let mut buf = vec![0u8; length as usize];
+        let n = file.read(&mut buf).map_err(|err| read_failure("Failed to read file", err))?;
+        buf.truncate(n);
+        Ok(buf)
+    })
+    .await
+    .map_err(|err| read_failure("Failed to read file", std::io::Error::other(err)))??;
     Ok(buf)
 }
 
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
 pub async fn fileExists(app: tauri::AppHandle, path: String) -> Result<bool, CommandError> {
-    Ok(confined(&app, &path)?.exists())
+    let path = confined(&app, &path)?;
+    let exists = tauri::async_runtime::spawn_blocking(move || path.exists())
+        .await
+        .map_err(|err| read_failure("Failed to check file", std::io::Error::other(err)))?;
+    Ok(exists)
 }
 
 #[allow(non_snake_case)]
