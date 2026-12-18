@@ -267,9 +267,8 @@ pub async fn index_epub_text(
                 .collect(),
         };
 
-        let mut repo = repository
-            .lock()
-            .map_err(|_| CommandError::internal("repository lock is poisoned"))?;
+        let mut repo =
+            repository.lock().map_err(|_| CommandError::internal("repository lock is poisoned"))?;
         repo.index_book_text(input).map_err(CommandError::from)
     })
     .await

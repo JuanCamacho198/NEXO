@@ -17,12 +17,7 @@ struct SpineCache {
 
 fn spine_cache() -> &'static Mutex<SpineCache> {
     static CACHE: OnceLock<Mutex<SpineCache>> = OnceLock::new();
-    CACHE.get_or_init(|| {
-        Mutex::new(SpineCache {
-            entries: HashMap::new(),
-            order: VecDeque::new(),
-        })
-    })
+    CACHE.get_or_init(|| Mutex::new(SpineCache { entries: HashMap::new(), order: VecDeque::new() }))
 }
 
 /// Remove a book's cached `spine.json` entry from memory (e.g. on cache purge/clear).
@@ -143,9 +138,8 @@ pub fn sanitize_html(html: &str) -> String {
     let re_chrome_url = RE_CHROME_URL.get_or_init(|| {
         Regex::new(r#"chrome-extension://[^"'\s>]+"#).expect("valid chrome url regex")
     });
-    let re_empty_src = RE_EMPTY_SRC.get_or_init(|| {
-        Regex::new(r#"\s+src\s*=\s*["']\s*["']"#).expect("valid empty src regex")
-    });
+    let re_empty_src = RE_EMPTY_SRC
+        .get_or_init(|| Regex::new(r#"\s+src\s*=\s*["']\s*["']"#).expect("valid empty src regex"));
 
     // Remove whole tags containing floatBarImgId (e.g. <img id="floatBarImgId" ...>)
     let result = re_float.replace_all(html, "");
