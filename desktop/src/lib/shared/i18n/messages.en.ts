@@ -408,6 +408,9 @@ export const messagesEn = {
   'settings.sync.drive.connecting': 'Connecting...',
   'settings.sync.drive.offline': 'You are offline. Reconnect to link Drive and try again.',
   'settings.sync.drive.lost': 'The connection to Google Drive was lost.',
+  'settings.sync.drive.identityAlreadyExists':
+    'That Google account already has its own NEXO account. Choose a different Google account to connect Drive.',
+  'settings.sync.drive.chooseAnotherAccount': 'Choose another account',
   'settings.sync.drive.connectFailed': 'Drive connect failed',
   'settings.sync.drive.disconnected': 'Drive disconnected',
 

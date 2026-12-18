@@ -9,15 +9,15 @@
  * invoked while unauthorized, so the trigger is implied by the call itself.
  *
  * Decision: show the prompt only when ALL hold — Drive is NOT yet authorized,
- * the user is signed in with Google, and this account has not previously
- * declined. Accepting persists nothing here: Drive becoming authorized gates
- * future prompts, and a later Settings disconnect MAY re-offer (the decline
- * marker is cleared on successful authorization).
+ * the user is signed in with a supported account (Google or email), and this
+ * account has not previously declined. Accepting persists nothing here: Drive
+ * becoming authorized gates future prompts, and a later Settings disconnect MAY
+ * re-offer (the decline marker is cleared on successful authorization).
  */
 
 export interface DrivePromptInput {
   driveEnabled: boolean;
-  providerIsGoogle: boolean;
+  hasAccount: boolean;
   declinedForUser: string | null;
   currentUser: string | null;
 }
@@ -26,8 +26,8 @@ export interface DrivePromptInput {
  * Whether the one-time connect prompt should appear for the current state.
  */
 export function shouldShowDrivePrompt(input: DrivePromptInput): boolean {
-  const { driveEnabled, providerIsGoogle, declinedForUser, currentUser } = input;
-  if (driveEnabled || !providerIsGoogle) {
+  const { driveEnabled, hasAccount, declinedForUser, currentUser } = input;
+  if (driveEnabled || !hasAccount) {
     return false;
   }
   if (currentUser === null || currentUser.trim().length === 0) {

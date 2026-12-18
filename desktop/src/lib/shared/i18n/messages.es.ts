@@ -414,6 +414,9 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.sync.drive.offline':
     'Sin conexion. Reconectate para vincular Drive e intentalo de nuevo.',
   'settings.sync.drive.lost': 'Se perdió la conexión con Google Drive.',
+  'settings.sync.drive.identityAlreadyExists':
+    'Esa cuenta de Google ya tiene su propia cuenta de NEXO. Elige otra cuenta de Google para conectar Drive.',
+  'settings.sync.drive.chooseAnotherAccount': 'Elegir otra cuenta',
   'settings.sync.drive.connectFailed': 'No se pudo conectar Drive',
   'settings.sync.drive.disconnected': 'Drive desconectado',
 

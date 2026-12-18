@@ -569,7 +569,22 @@ describe('downloadableCatalog — Drive pre-prompt gate (login-drive-separation)
     expect(downloadableCatalog.error).toMatch(/no está conectado/);
   });
 
-  it('non-Google users are never prompted', async () => {
+  it('offers the one-time connect prompt to email accounts too', async () => {
+    mockIsDriveAuthorized.mockResolvedValue(false);
+    mockGetIdentityProvider.mockResolvedValue('email');
+    await seedBook();
+
+    await downloadBook('book-9');
+
+    expect(downloadableCatalog.drivePromptPending).toBe(true);
+    expect(mockGDriveDownload).not.toHaveBeenCalled();
+
+    downloadableCatalog.declineDrivePrompt();
+    await downloadBook('book-9');
+    expect(downloadableCatalog.drivePromptPending).toBe(false);
+  });
+
+  it('unsupported providers are never prompted', async () => {
     mockIsDriveAuthorized.mockResolvedValue(false);
     mockGetIdentityProvider.mockResolvedValue('github');
     await seedBook();

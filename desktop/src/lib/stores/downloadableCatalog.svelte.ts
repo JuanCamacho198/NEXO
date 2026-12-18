@@ -390,7 +390,7 @@ export async function downloadBook(bookId: string): Promise<void> {
     if (
       shouldShowDrivePrompt({
         driveEnabled: false,
-        providerIsGoogle: provider === 'google',
+        hasAccount: provider === 'google' || provider === 'email',
         declinedForUser: readDriveDeclineMarker(userId),
         currentUser: userId,
       })

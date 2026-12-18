@@ -25,12 +25,15 @@
   const canConnect = $derived(authState.userId !== undefined && canConnectDrive());
   const showError = $derived(!isAuthorized && !isConnecting && lastError !== null && canConnect);
   const isLost = $derived(lastError === 'AUTH_REQUIRED');
+  const isIdentityConflict = $derived(lastError === 'identity_already_exists');
   const errorText = $derived(
     lastError === 'DRIVE_OFFLINE'
       ? t('settings.sync.drive.offline')
-      : isLost
-        ? t('settings.sync.drive.lost')
-        : t('settings.sync.drive.connectFailed'),
+      : isIdentityConflict
+        ? t('settings.sync.drive.identityAlreadyExists')
+        : isLost
+          ? t('settings.sync.drive.lost')
+          : t('settings.sync.drive.connectFailed'),
   );
 
   $effect(() => {
@@ -43,7 +46,12 @@
     // cancel stays silent (Android parity), success flips the section.
     if (result.kind === 'failure') {
       // The technical message is already in the log; the reader gets plain copy.
-      pushToast('error', t('settings.sync.drive.connectFailed'));
+      pushToast(
+        'error',
+        result.code === 'identity_already_exists'
+          ? t('settings.sync.drive.identityAlreadyExists')
+          : t('settings.sync.drive.connectFailed'),
+      );
     } else if (result.kind === 'success') {
       pushToast('success', t('settings.sync.drive.connected'));
     }
@@ -78,7 +86,15 @@
       <span class="h-2.5 w-2.5 shrink-0 rounded-full bg-(--color-error)" aria-hidden="true"></span>
       <span class="flex-1 text-sm text-(--color-error)">{errorText}</span>
       <Button variant="accent" data-testid="drive-retry" onclick={() => void handleConnect()}>
-        <span>{t(isLost ? 'settings.sync.drive.connect' : 'error.retry')}</span>
+        <span
+          >{t(
+            isIdentityConflict
+              ? 'settings.sync.drive.chooseAnotherAccount'
+              : isLost
+                ? 'settings.sync.drive.connect'
+                : 'error.retry',
+          )}</span
+        >
       </Button>
       {#if isLost}
         <Button variant="secondary" onclick={() => void handleDisconnect()}>

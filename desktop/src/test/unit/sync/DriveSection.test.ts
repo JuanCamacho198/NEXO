@@ -54,12 +54,23 @@ describe('DriveSection three states (FR-DD1)', () => {
     expect(screen.queryByText('settings.sync.drive.disconnect')).toBeNull();
   });
 
-  it('tells an email account that book files need Google, and offers no Connect', async () => {
+  it('offers Connect to an email-only account in Settings', async () => {
     mockGetLiveSession.mockReturnValue({ user: { app_metadata: { providers: ['email'] } } });
     render(DriveSection, { props: { t } });
-    expect(await screen.findByText('settings.sync.drive.googleOnly')).toBeInTheDocument();
-    expect(screen.queryByText('settings.sync.drive.connect')).toBeNull();
-    expect(screen.queryByText('settings.sync.drive.description')).toBeNull();
+    expect(await screen.findByText('settings.sync.drive.description')).toBeInTheDocument();
+    expect(await screen.findByText('settings.sync.drive.connect')).toBeInTheDocument();
+    expect(screen.queryByText('settings.sync.drive.googleOnly')).toBeNull();
+  });
+
+  it('explains when the chosen Google account already has its own NEXO account and lets the user pick another', async () => {
+    driveState.setDriveError('identity_already_exists');
+    render(DriveSection, { props: { t } });
+    expect(
+      await screen.findByText('settings.sync.drive.identityAlreadyExists'),
+    ).toBeInTheDocument();
+    const chooseAnother = await screen.findByText('settings.sync.drive.chooseAnotherAccount');
+    await fireEvent.click(chooseAnother.closest('button') ?? chooseAnother);
+    expect(mockBeginDriveConnect).toHaveBeenCalledOnce();
   });
 
   it('still offers Connect to an email account that also signs in with Google', async () => {
