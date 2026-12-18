@@ -2,6 +2,8 @@ package com.nexo.presentation.feature.discover
 
 import com.nexo.data.remote.catalog.BUILTIN_GUTENDEX
 import com.nexo.data.remote.catalog.addonSource
+import com.nexo.domain.access.AccessGroup
+import com.nexo.domain.access.AccessOption
 import com.nexo.domain.access.LegalAccess
 import com.nexo.domain.access.resolveAccess
 import com.nexo.domain.model.CatalogBook
@@ -122,6 +124,35 @@ class AccessResolverStateTest {
                 failed = false,
             )
         assertEquals(AccessResolverState.Empty, state)
+    }
+
+    @Test
+    fun torrentOptionOnly_mapsToLoaded() {
+        val access =
+            LegalAccess(
+                bookId = "addon:$ADDON_ID:1",
+                canDownloadInApp = false,
+                downloadUrl = null,
+                options =
+                    listOf(
+                        AccessOption(
+                            group = AccessGroup.FREE,
+                            title = "Pride and Prejudice",
+                            url = "magnet:?xt=urn:btih:8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+                            isTorrent = true,
+                            subtitle = "EPUB · Torrent Books · Magnet",
+                        ),
+                    ),
+            )
+        val state =
+            mapAccessState(
+                isOnline = true,
+                consentRequiredAddonId = null,
+                hasConsent = true,
+                access = access,
+                failed = false,
+            )
+        assertEquals(AccessResolverState.Loaded(access), state)
     }
 
     @Test

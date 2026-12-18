@@ -1,6 +1,7 @@
 package com.nexo.presentation.feature.discover
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,9 +12,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -83,116 +88,127 @@ fun AddonReadSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val uriHandler = LocalUriHandler.current
     if (state == AddonReadState.Hidden) return
+    val snackbarHostState = remember { SnackbarHostState() }
+    val torrentActions = rememberTorrentActionController(snackbarHostState)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.surface,
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.discover_rail_from, addonName),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textPrimary,
-            )
-            NexoDivider()
-            when (state) {
-                AddonReadState.Resolving -> {
-                    repeat(ADDON_READ_SKELETON_ROWS) {
-                        NexoSkeletonBox(modifier = Modifier.fillMaxWidth())
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.discover_rail_from, addonName),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                )
+                NexoDivider()
+                when (state) {
+                    AddonReadState.Resolving -> {
+                        repeat(ADDON_READ_SKELETON_ROWS) {
+                            NexoSkeletonBox(modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            text = stringResource(R.string.addon_read_resolving),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
                     }
-                    Text(
-                        text = stringResource(R.string.addon_read_resolving),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                }
-                AddonReadState.Downloading -> {
-                    repeat(ADDON_READ_SKELETON_ROWS) {
-                        NexoSkeletonBox(modifier = Modifier.fillMaxWidth())
+                    AddonReadState.Downloading -> {
+                        repeat(ADDON_READ_SKELETON_ROWS) {
+                            NexoSkeletonBox(modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            text = stringResource(R.string.addon_read_downloading),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
                     }
-                    Text(
-                        text = stringResource(R.string.addon_read_downloading),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                }
-                is AddonReadState.Loaded -> {
-                    BookAccessList(
-                        access = state.access,
-                        onOpenExternal = { url ->
-                            onOpenExternal(url)
-                            uriHandler.openUri(url)
-                        },
-                        onDownloadOption = onDownloadOption,
-                    )
-                    AddonLegalNotice()
-                } AddonReadState.Empty -> {
-                    Text(
-                        text = stringResource(R.string.addon_read_empty_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = stringResource(R.string.addon_read_empty_body, addonName),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                    AddonLegalNotice()
-                }
-                AddonReadState.Error -> {
-                    Text(
-                        text = stringResource(R.string.discover_error_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = stringResource(R.string.discover_error_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                    NexoButton(
-                        text = stringResource(R.string.discover_retry),
-                        onClick = onRetry,
-                        variant = NexoButtonVariant.OUTLINED,
-                    )
-                }
-                AddonReadState.Hidden -> Unit
-                AddonReadState.ConsentRequired -> {
-                    Text(
-                        text = stringResource(R.string.addon_consent_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = stringResource(R.string.addon_consent_body, addonName),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                    NexoButton(
-                        text = stringResource(R.string.addon_consent_allow),
-                        onClick = onAllowConsent,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    NexoButton(
-                        text = stringResource(R.string.addon_consent_deny),
-                        onClick = onDenyConsent,
-                        variant = NexoButtonVariant.OUTLINED,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    AddonLegalNotice()
+                    is AddonReadState.Loaded -> {
+                        BookAccessList(
+                            access = state.access,
+                            onOpenExternal = { url ->
+                                onOpenExternal(url)
+                                uriHandler.openUri(url)
+                            },
+                            onDownloadOption = onDownloadOption,
+                            onOpenMagnet = torrentActions.onOpenMagnet,
+                            onCopyMagnet = torrentActions.onCopyMagnet,
+                        )
+                        AddonLegalNotice()
+                    }
+                    AddonReadState.Empty -> {
+                        Text(
+                            text = stringResource(R.string.addon_read_empty_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(R.string.addon_read_empty_body, addonName),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                        AddonLegalNotice()
+                    }
+                    AddonReadState.Error -> {
+                        Text(
+                            text = stringResource(R.string.discover_error_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(R.string.discover_error_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                        NexoButton(
+                            text = stringResource(R.string.discover_retry),
+                            onClick = onRetry,
+                            variant = NexoButtonVariant.OUTLINED,
+                        )
+                    }
+                    AddonReadState.Hidden -> Unit
+                    AddonReadState.ConsentRequired -> {
+                        Text(
+                            text = stringResource(R.string.addon_consent_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(R.string.addon_consent_body, addonName),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                        NexoButton(
+                            text = stringResource(R.string.addon_consent_allow),
+                            onClick = onAllowConsent,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        NexoButton(
+                            text = stringResource(R.string.addon_consent_deny),
+                            onClick = onDenyConsent,
+                            variant = NexoButtonVariant.OUTLINED,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        AddonLegalNotice()
+                    }
                 }
             }
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }

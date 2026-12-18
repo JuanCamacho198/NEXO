@@ -14,6 +14,15 @@
     <string name="addon_read_empty_title">Sin opciones de este complemento</string>
     <string name="addon_read_legal_notice">Fuente externa: los enlaces se abren en tu navegador. La disponibilidad y los derechos dependen del proveedor y de tu región.</string>
     <string name="addon_torrent_unavailable">Las opciones de torrent no están disponibles en este dispositivo.</string>
+    <string name="addon_torrent_open_app">Abrir en app de torrents</string>
+    <string name="addon_torrent_copy_magnet">Copiar magnet</string>
+    <string name="addon_torrent_no_app">No se encontró ninguna app de torrents en este dispositivo.</string>
+    <string name="addon_torrent_magnet_copied">Enlace magnet copiado al portapapeles.</string>
+    <string name="addon_torrent_clipboard_label">Enlace magnet</string>
+    <string name="addon_torrent_consent_title">Enlace torrent externo</string>
+    <string name="addon_torrent_consent_body">NEXO no aloja, indexa ni descarga archivos torrent. Los enlaces magnet se envían a una app de torrents externa o se copian al portapapeles. Sos responsable de verificar que tenés derecho legal para acceder a este contenido en tu región.</string>
+    <string name="addon_torrent_consent_accept">Aceptar</string>
+    <string name="addon_torrent_consent_cancel">Cancelar</string>
     <string name="addon_read_resolving">Consultando al complemento…</string>
     <string name="discover_by_authors">por %1$s</string>
     <string name="discover_clear_content_desc">Borrar búsqueda</string>
