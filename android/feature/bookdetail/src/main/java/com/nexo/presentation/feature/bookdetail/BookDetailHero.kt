@@ -169,7 +169,7 @@ private fun HeroBackdrop(coverPath: String?) {
                 Modifier
                     .matchParentSize()
                     .graphicsLayer { alpha = BackdropAlpha }
-                    .blur(48.dp),
+                    .blur(16.dp),
         )
         Box(
             modifier =

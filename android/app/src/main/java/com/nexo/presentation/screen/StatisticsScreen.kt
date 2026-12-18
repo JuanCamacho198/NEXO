@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.nexo.R
 import com.nexo.domain.model.AuthSession
@@ -291,7 +290,7 @@ private fun StreakTodayHero(
         ) {
             Column(modifier = Modifier.weight(1.1f)) {
                 val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.fire_streak))
-                LottieAnimation(composition = composition, modifier = Modifier.size(44.dp), iterations = LottieConstants.IterateForever)
+                LottieAnimation(composition = composition, modifier = Modifier.size(44.dp), iterations = 2)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(

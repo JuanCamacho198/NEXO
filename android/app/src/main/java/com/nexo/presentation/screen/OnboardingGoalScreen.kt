@@ -60,7 +60,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.nexo.R
 import com.nexo.ui.components.atoms.NexoButton
@@ -250,7 +249,7 @@ private fun GoalHero(
                 LottieAnimation(
                     composition = composition,
                     modifier = Modifier.size(68.dp),
-                    iterations = LottieConstants.IterateForever,
+                    iterations = 2,
                 )
             }
         }
