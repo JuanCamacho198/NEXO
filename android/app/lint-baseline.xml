@@ -513,9 +513,6 @@
     <issue id="LogNotTimber" message="Using 'Log' instead of 'Timber'" errorLine1="        Log.d(&quot;SelectionDebug&quot;, &quot;Repaired Readium rect $readiumRect -&gt; $repaired&quot;)" errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location file="src/main/java/com/nexo/presentation/screen/readium/ReadiumSelectionBridge.kt" line="335" column="9" />
     </issue>
-    <issue id="LogNotTimber" message="Using 'Log' instead of 'Timber'" errorLine1="    Log.d(" errorLine2="    ^">
-        <location file="src/main/java/com/nexo/presentation/screen/readium/ReadiumSelectionBridge.kt" line="369" column="5" />
-    </issue>
     <issue id="PluralsCandidate" message="Formatting %d followed by words (&quot;minutes&quot;): This should probably be a plural rather than a string" errorLine1="    &lt;string name=&quot;home_minutes_read_today&quot;&gt;%1$d minutes read today&lt;/string&gt;" errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location file="src/main/res/values/strings.xml" line="59" column="5" />
     </issue>
