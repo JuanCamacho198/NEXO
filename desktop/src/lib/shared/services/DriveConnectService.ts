@@ -57,11 +57,7 @@ export type DriveAuthResult =
   | { kind: 'failure'; code: string; message: string };
 
 export type DriveCallbackErrorCode =
-  | 'state_mismatch'
-  | 'no_code'
-  | 'user_denied'
-  | 'identity_already_exists'
-  | 'server_failed';
+  'state_mismatch' | 'no_code' | 'user_denied' | 'identity_already_exists' | 'server_failed';
 
 const IDENTITY_ALREADY_EXISTS_RE = /identity.*already.*(linked|exists)/i;
 
@@ -69,10 +65,7 @@ function isIdentityAlreadyExistsError(
   code: string | null | undefined,
   message: string | null | undefined,
 ): boolean {
-  return (
-    code === 'identity_already_exists' ||
-    IDENTITY_ALREADY_EXISTS_RE.test(message ?? '')
-  );
+  return code === 'identity_already_exists' || IDENTITY_ALREADY_EXISTS_RE.test(message ?? '');
 }
 
 export class DriveOAuthError extends Error {

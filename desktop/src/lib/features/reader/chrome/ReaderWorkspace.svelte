@@ -180,11 +180,13 @@
   let pdfRef: PdfViewerType | null = $state(null);
   let epubRef: EpubNativeViewerType | null = $state(null);
 
-  let pdfViewerPromise: Promise<typeof import('../viewer-pdf/PdfViewer.svelte')> | null = null;
-  let epubViewerPromise: Promise<typeof import('../viewer-epub/EpubNativeViewer.svelte')> | null =
-    null;
-  const loadPdfViewer = () => (pdfViewerPromise ??= import('../viewer-pdf/PdfViewer.svelte'));
-  const loadEpubViewer = () =>
+  type PdfViewerModule = typeof import('../viewer-pdf/PdfViewer.svelte');
+  type EpubViewerModule = typeof import('../viewer-epub/EpubNativeViewer.svelte');
+  let pdfViewerPromise: Promise<PdfViewerModule> | null = null;
+  let epubViewerPromise: Promise<EpubViewerModule> | null = null;
+  const loadPdfViewer = (): Promise<PdfViewerModule> =>
+    (pdfViewerPromise ??= import('../viewer-pdf/PdfViewer.svelte'));
+  const loadEpubViewer = (): Promise<EpubViewerModule> =>
     (epubViewerPromise ??= import('../viewer-epub/EpubNativeViewer.svelte'));
 
   const viewer = $derived(

@@ -33,51 +33,48 @@
 
   // Route-level code splitting: secondary screens and the reader engines stay
   // out of the initial V8 heap until the user actually navigates to them.
-  let libraryShelfPromise: Promise<
-    typeof import('$lib/features/library/components/LibraryShelfScreen.svelte')
-  > | null = null;
-  let readerWorkspacePromise: Promise<
-    typeof import('$lib/features/reader/chrome/ReaderWorkspace.svelte')
-  > | null = null;
-  let highlightsViewPromise: Promise<
-    typeof import('$lib/features/highlights/components/HighlightsView.svelte')
-  > | null = null;
-  let statsViewPromise: Promise<
-    typeof import('$lib/features/stats/components/ReadingStatisticsView.svelte')
-  > | null = null;
-  let welcomeScreenPromise: Promise<
-    typeof import('$lib/features/welcome/WelcomeScreen.svelte')
-  > | null = null;
-  let dictionaryViewPromise: Promise<
-    typeof import('$lib/features/dictionary/components/DictionaryView.svelte')
-  > | null = null;
-  let discoverScreenPromise: Promise<
-    typeof import('$lib/features/discover/DiscoverScreen.svelte')
-  > | null = null;
-  let addonsScreenPromise: Promise<
-    typeof import('$lib/features/addons/AddonsScreen.svelte')
-  > | null = null;
-  let settingsPanelPromise: Promise<
-    typeof import('$lib/features/settings/components/SettingsPanel.svelte')
-  > | null = null;
+  type LibraryShelfModule =
+    typeof import('$lib/features/library/components/LibraryShelfScreen.svelte');
+  type ReaderWorkspaceModule = typeof import('$lib/features/reader/chrome/ReaderWorkspace.svelte');
+  type HighlightsViewModule =
+    typeof import('$lib/features/highlights/components/HighlightsView.svelte');
+  type StatsViewModule =
+    typeof import('$lib/features/stats/components/ReadingStatisticsView.svelte');
+  type WelcomeScreenModule = typeof import('$lib/features/welcome/WelcomeScreen.svelte');
+  type DictionaryViewModule =
+    typeof import('$lib/features/dictionary/components/DictionaryView.svelte');
+  type DiscoverScreenModule = typeof import('$lib/features/discover/DiscoverScreen.svelte');
+  type AddonsScreenModule = typeof import('$lib/features/addons/AddonsScreen.svelte');
+  type SettingsPanelModule =
+    typeof import('$lib/features/settings/components/SettingsPanel.svelte');
 
-  const loadLibraryShelf = () =>
+  let libraryShelfPromise: Promise<LibraryShelfModule> | null = null;
+  let readerWorkspacePromise: Promise<ReaderWorkspaceModule> | null = null;
+  let highlightsViewPromise: Promise<HighlightsViewModule> | null = null;
+  let statsViewPromise: Promise<StatsViewModule> | null = null;
+  let welcomeScreenPromise: Promise<WelcomeScreenModule> | null = null;
+  let dictionaryViewPromise: Promise<DictionaryViewModule> | null = null;
+  let discoverScreenPromise: Promise<DiscoverScreenModule> | null = null;
+  let addonsScreenPromise: Promise<AddonsScreenModule> | null = null;
+  let settingsPanelPromise: Promise<SettingsPanelModule> | null = null;
+
+  const loadLibraryShelf = (): Promise<LibraryShelfModule> =>
     (libraryShelfPromise ??= import('$lib/features/library/components/LibraryShelfScreen.svelte'));
-  const loadReaderWorkspace = () =>
+  const loadReaderWorkspace = (): Promise<ReaderWorkspaceModule> =>
     (readerWorkspacePromise ??= import('$lib/features/reader/chrome/ReaderWorkspace.svelte'));
-  const loadHighlightsView = () =>
+  const loadHighlightsView = (): Promise<HighlightsViewModule> =>
     (highlightsViewPromise ??= import('$lib/features/highlights/components/HighlightsView.svelte'));
-  const loadStatsView = () =>
+  const loadStatsView = (): Promise<StatsViewModule> =>
     (statsViewPromise ??= import('$lib/features/stats/components/ReadingStatisticsView.svelte'));
-  const loadWelcomeScreen = () =>
+  const loadWelcomeScreen = (): Promise<WelcomeScreenModule> =>
     (welcomeScreenPromise ??= import('$lib/features/welcome/WelcomeScreen.svelte'));
-  const loadDictionaryView = () =>
+  const loadDictionaryView = (): Promise<DictionaryViewModule> =>
     (dictionaryViewPromise ??= import('$lib/features/dictionary/components/DictionaryView.svelte'));
-  const loadDiscoverScreen = () =>
+  const loadDiscoverScreen = (): Promise<DiscoverScreenModule> =>
     (discoverScreenPromise ??= import('$lib/features/discover/DiscoverScreen.svelte'));
-  const loadAddonsScreen = () =>
+  const loadAddonsScreen = (): Promise<AddonsScreenModule> =>
     (addonsScreenPromise ??= import('$lib/features/addons/AddonsScreen.svelte'));
-  const loadSettingsPanel = () =>
+  const loadSettingsPanel = (): Promise<SettingsPanelModule> =>
     (settingsPanelPromise ??= import('$lib/features/settings/components/SettingsPanel.svelte'));
 
   const showSidebar = $derived(routeShowsShell(navigationState.route));
@@ -434,7 +431,8 @@
                   onPdfSessionProgress={appState.handlePdfSessionProgress}
                   onEpubLocationChange={appState.handleEpubLocationChange}
                   onReaderLocationContext={appState.handleReaderLocationContext}
-                  onSearch={(query: string, page: number) => void appState.handleSearch(query, page)}
+                  onSearch={(query: string, page: number) =>
+                    void appState.handleSearch(query, page)}
                   onSearchJump={(target: unknown) =>
                     void searchState.handleSearchJump(
                       target as Parameters<typeof searchState.handleSearchJump>[0],
