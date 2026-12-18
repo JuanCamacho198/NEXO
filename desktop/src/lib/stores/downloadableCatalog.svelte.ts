@@ -11,10 +11,12 @@
  * refreshes the token when absent), retry with backoff, and error state
  * management.
  */
+import { get } from 'svelte/store';
 import type { SupabaseUserBookRow } from '$lib/shared/sync/SupabaseBookCatalogSync';
 import { SupabaseBookCatalogSync } from '$lib/shared/sync/SupabaseBookCatalogSync';
 import { GDriveProvider } from '$lib/shared/services/storage/GDriveProvider';
 import { isDriveAuthorized } from '$lib/shared/services/DriveConnectService';
+import { canConnectDrive } from '$lib/shared/services/driveAccount';
 import { getIdentityProvider } from '$lib/shared/services/SupabaseAuthService';
 import {
   declineKeyForUser,
@@ -28,6 +30,7 @@ import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { importRecoveredBook } from '$lib/shared/recovery/desktopRecoveryImport';
 import { extractEpubMetadataFromBytes } from '$lib/shared/services/epubImportMetadata';
+import { i18n } from '$lib/shared/i18n';
 import { logger } from '$lib/shared/logger/Logger';
 import { isNetworkFailure } from '$lib/shared/services/networkFailure';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
@@ -111,8 +114,10 @@ function readDriveDeclineMarker(userId: string | null): string | null {
   }
 }
 
-const DRIVE_NOT_CONNECTED_COPY =
-  'Google Drive is not connected. Connect Google Drive in Settings to download books.';
+function driveNotConnectedCopy(): string {
+  const key = canConnectDrive() ? 'shelf.driveNotConnected' : 'shelf.driveGoogleOnly';
+  return i18n.t(get(i18n.locale), key);
+}
 
 const NOT_IN_DRIVE_COPY = 'This book is not in your Google Drive.';
 
@@ -393,7 +398,7 @@ export async function downloadBook(bookId: string): Promise<void> {
       drivePromptPending = true;
       pendingDownloadId = bookId;
     }
-    downloadErrorMsg = DRIVE_NOT_CONNECTED_COPY;
+    downloadErrorMsg = driveNotConnectedCopy();
     return;
   }
 

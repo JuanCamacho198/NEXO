@@ -5,12 +5,12 @@
   import { fly } from 'svelte/transition';
   import ArrowLeft from 'lucide-svelte/icons/arrow-left';
   import type { MessageKey } from '$lib/shared/i18n';
-  import { abandonPasswordReset } from '$lib/shared/services/EmailAuthService';
+  import { abandonCode, type CodeSent } from '$lib/shared/services/EmailAuthService';
   import { authState, setLocalUser } from '$lib/shared/stores/AuthState.svelte';
   import { savePersistedAuth, type LocalUserProfile } from '$lib/shared/stores/authPersistence';
   import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
-  import { passwordRecovery } from '$lib/shared/stores/PasswordRecoveryState.svelte';
   import EmailAuthPanel, { type EmailView } from './components/EmailAuthPanel.svelte';
+  import EmailCodeForm from './components/EmailCodeForm.svelte';
   import LocalUserForm from './components/LocalUserForm.svelte';
   import WelcomeArtwork from './components/WelcomeArtwork.svelte';
   import WelcomeMain from './components/WelcomeMain.svelte';
@@ -22,7 +22,14 @@
 
   let { t }: Props = $props();
 
-  type View = 'main' | 'local' | EmailView;
+  type View = 'main' | 'local' | 'checkEmail' | EmailView;
+  type CodeOrigin = 'signIn' | 'register' | 'reset';
+
+  const CODE_SUBTITLES: Record<CodeOrigin, MessageKey> = {
+    signIn: 'welcome.email.checkUnconfirmed',
+    register: 'welcome.email.checkSignUp',
+    reset: 'welcome.email.checkReset',
+  };
 
   const DEV_PROFILE = { name: 'Dev', email: 'dev@local' };
 
@@ -36,30 +43,32 @@
   let root: HTMLDivElement | undefined = $state();
   let card: HTMLDivElement | undefined = $state();
   let viewHeight = $state(0);
-  let chosen = $state<View>('main');
+  let view = $state<View>('main');
+  let name = $state('');
   let email = $state('');
+  /** The form that asked for the code, and where going back returns to. */
+  let codeOrigin = $state<CodeOrigin>('register');
+  let resendAt = $state(0);
   let busy = $state(false);
   let isCreatingLocal = $state(false);
   let localFormError = $state<string | null>(null);
 
-  // The reset link lands outside this screen, so once it does it decides.
-  const view = $derived<View>(
-    passwordRecovery.stage === 'choosePassword'
-      ? 'newPassword'
-      : passwordRecovery.stage === 'linkFailed'
-        ? 'reset'
-        : chosen,
-  );
-
   function show(next: View): void {
-    if (next !== 'checkEmail') void abandonPasswordReset();
+    if (next !== 'checkEmail' && next !== 'newPassword') void abandonCode();
     localFormError = null;
-    chosen = next;
+    view = next;
+  }
+
+  function askForCode(sent: CodeSent): void {
+    if (view === 'signIn' || view === 'register' || view === 'reset') codeOrigin = view;
+    resendAt = Date.now() + sent.resendIn * 1000;
+    show('checkEmail');
   }
 
   function goBack(): void {
     if (busy || isCreatingLocal) return;
-    show(view === 'reset' || view === 'checkEmail' || view === 'newPassword' ? 'signIn' : 'main');
+    if (view === 'checkEmail') show(codeOrigin);
+    else show(view === 'reset' || view === 'newPassword' ? 'signIn' : 'main');
   }
 
   function handleKeydown(event: KeyboardEvent): void {
@@ -117,10 +126,7 @@
     }
   });
 
-  // A link nobody is waiting for must not turn a local profile into an account.
-  onDestroy(() => {
-    if (passwordRecovery.stage === 'waiting') void abandonPasswordReset();
-  });
+  onDestroy(() => void abandonCode());
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -183,8 +189,29 @@
                   isSubmitting={isCreatingLocal}
                   onSubmit={handleLocalSubmit}
                 />
+              {:else if view === 'checkEmail'}
+                <EmailCodeForm
+                  {t}
+                  purpose={codeOrigin === 'reset' ? 'recovery' : 'signUp'}
+                  subtitle={CODE_SUBTITLES[codeOrigin]}
+                  {email}
+                  bind:resendAt
+                  bind:busy
+                  onVerified={() => {
+                    if (codeOrigin === 'reset') show('newPassword');
+                  }}
+                  onOtherEmail={goBack}
+                />
               {:else}
-                <EmailAuthPanel {t} {view} bind:email bind:busy onView={show} />
+                <EmailAuthPanel
+                  {t}
+                  {view}
+                  bind:name
+                  bind:email
+                  bind:busy
+                  onView={show}
+                  onCodeSent={askForCode}
+                />
               {/if}
             </div>
           {/key}

@@ -262,6 +262,23 @@ export function getSessionClient(): SupabaseClient {
 }
 
 /**
+ * A client for changing a forgotten password, apart from the app's session: its
+ * recovery session lives in memory only, so it never signs anyone in and is
+ * gone when the app closes.
+ */
+export function createRecoveryClient(): SupabaseClient {
+  return createClient(getSupabaseUrl(), getSupabaseAnonKey(), {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      storageKey: 'nexo-password-recovery',
+    },
+    global: { fetch: createClockTrackingFetch() },
+  });
+}
+
+/**
  * Reset the session client (used on sign-out to force fresh state).
  */
 export function resetSessionClient(): void {

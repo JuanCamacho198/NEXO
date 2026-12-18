@@ -1311,6 +1311,10 @@ export const messagesEs: Record<MessageKey, string> = {
   'shelf.downloading': 'Descargando...',
   'shelf.download': 'Descargar',
   'shelf.downloadNeedsConnection': 'Necesitas conexión para descargarlo',
+  'shelf.driveNotConnected':
+    'Google Drive no está conectado. Conéctalo en Ajustes para descargar tus libros.',
+  'shelf.driveGoogleOnly':
+    'Descargar este libro necesita Google Drive, que solo puedes conectar si inicias sesión con Google.',
   'shelf.downloadSuccess': 'Descarga completada',
   'shelf.fromDevice': 'Desde {{device}}',
   'shelf.noCover': 'Sin portada',
@@ -1722,14 +1726,21 @@ export const messagesEs: Record<MessageKey, string> = {
     'Para llevar también tus libros a otros dispositivos, entra con Google y conecta Drive.',
   'welcome.email.registerAction': 'Crear cuenta',
   'welcome.email.resetTitle': 'Restablecer contraseña',
-  'welcome.email.resetSubtitle': 'Escribe tu correo y te enviaremos un enlace para cambiarla.',
-  'welcome.email.resetAction': 'Enviar enlace',
+  'welcome.email.resetSubtitle': 'Escribe tu correo y te enviaremos un código para cambiarla.',
+  'welcome.email.resetAction': 'Enviar código',
   'welcome.email.checkTitle': 'Revisa tu correo',
-  'welcome.email.checkConfirm':
-    'Enviamos un enlace a {{email}}. Ábrelo para activar tu cuenta y luego vuelve aquí para iniciar sesión.',
+  'welcome.email.checkSignUp': 'Escribe el código de {{length}} dígitos que enviamos a {{email}}.',
+  'welcome.email.checkUnconfirmed':
+    'Falta confirmar tu correo. Escribe el código de {{length}} dígitos que enviamos a {{email}}.',
   'welcome.email.checkReset':
-    'Si {{email}} tiene una cuenta, recibirás un enlace. Ábrelo en este equipo y deja NEXO abierto: aquí mismo elegirás la contraseña nueva.',
-  'welcome.email.backToSignIn': 'Ir a iniciar sesión',
+    'Si {{email}} tiene una cuenta, recibirás un código de {{length}} dígitos. Escríbelo aquí.',
+  'welcome.email.codeLabel': 'Código de {{length}} dígitos',
+  'welcome.email.codeAction': 'Confirmar',
+  'welcome.email.resend': 'Reenviar código',
+  'welcome.email.resendIn': 'Reenviar código en {{seconds}} s',
+  'welcome.email.resent': 'Enviamos otro código. Usa el más reciente.',
+  'welcome.email.alreadySent': 'Ya enviamos un código hace menos de un minuto. Usa ese.',
+  'welcome.email.otherEmail': 'Usar otro correo',
   'welcome.email.newPasswordTitle': 'Elige una contraseña nueva',
   'welcome.email.newPasswordSubtitle': 'Para la cuenta {{email}}.',
   'welcome.email.newPasswordAction': 'Guardar y entrar',
@@ -1743,7 +1754,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'welcome.email.error.samePassword': 'Elige una contraseña distinta de la anterior.',
   'welcome.email.error.invalidCredentials': 'Correo o contraseña incorrectos.',
   'welcome.email.error.emailNotConfirmed':
-    'Falta confirmar tu correo. Abre el enlace que te enviamos y vuelve a intentarlo.',
+    'Falta confirmar tu correo. Inicia sesión otra vez para recibir un código.',
   'welcome.email.error.alreadyRegistered': 'Este correo ya está registrado. Inicia sesión.',
   'welcome.email.error.alreadyRegisteredOrPending':
     'Este correo ya está registrado o tiene una confirmación pendiente. Revisa tu bandeja o inicia sesión.',
@@ -1751,7 +1762,10 @@ export const messagesEs: Record<MessageKey, string> = {
   'welcome.email.error.network':
     'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.',
   'welcome.email.error.failed': 'Algo salió mal. Inténtalo de nuevo.',
-  'welcome.email.error.linkFailed': 'Ese enlace caducó o ya se usó. Pide uno nuevo.',
+  'welcome.email.error.wrongCode': 'El código no es correcto o ya caducó. Revísalo o pide otro.',
+  'welcome.email.error.codeIncomplete': 'Escribe los {{length}} dígitos.',
+  'welcome.email.error.emailNotSent':
+    'No pudimos enviar el correo. Inténtalo de nuevo en unos minutos.',
 
   // Reader - Nueva rediseño
   'reader.copiar': 'Copiar',
@@ -2081,9 +2095,6 @@ export const messagesEs: Record<MessageKey, string> = {
   'oauthPage.drive.heading': 'Google Drive conectado',
   'oauthPage.drive.body':
     'NEXO ya puede respaldar tu biblioteca en Drive. La app continúa donde lo dejaste.',
-  'oauthPage.reset.title': 'Vuelve a NEXO',
-  'oauthPage.reset.heading': 'Vuelve a NEXO',
-  'oauthPage.reset.body': 'Termina de cambiar tu contraseña en la app.',
   'oauthPage.closeHint': 'Si NEXO no se abre, vuelve a la app; ya puedes cerrar esta pestaña.',
   'oauthPage.openApp': 'Abrir NEXO',
   tour_next: 'Siguiente',

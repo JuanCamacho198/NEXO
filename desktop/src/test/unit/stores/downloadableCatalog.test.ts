@@ -20,6 +20,9 @@ const mockAuthUserId = vi.hoisted(() => ({ value: null as string | null }));
 const mockExtractEpubMetadata = vi.hoisted(() => vi.fn());
 const mockIsDriveAuthorized = vi.hoisted(() => vi.fn());
 const mockGetIdentityProvider = vi.hoisted(() => vi.fn());
+const mockCanConnectDrive = vi.hoisted(() => vi.fn(() => true));
+
+vi.mock('$lib/shared/services/driveAccount', () => ({ canConnectDrive: mockCanConnectDrive }));
 
 vi.mock('$lib/shared/services/DriveConnectService', () => ({
   isDriveAuthorized: mockIsDriveAuthorized,
@@ -79,6 +82,7 @@ vi.mock('$lib/shared/stores/AuthState.svelte', () => ({
   },
 }));
 
+import { i18n } from '$lib/shared/i18n';
 import {
   downloadableCatalog,
   clearDownloadableBooks,
@@ -544,7 +548,7 @@ describe('downloadableCatalog — Drive pre-prompt gate (login-drive-separation)
 
     expect(downloadableCatalog.drivePromptPending).toBe(true);
     expect(mockGDriveDownload).not.toHaveBeenCalled();
-    expect(downloadableCatalog.error).toMatch(/not connected/i);
+    expect(downloadableCatalog.error).toMatch(/no está conectado/);
     expect(downloadableCatalog.books).toHaveLength(1);
   });
 
@@ -562,7 +566,7 @@ describe('downloadableCatalog — Drive pre-prompt gate (login-drive-separation)
 
     expect(downloadableCatalog.drivePromptPending).toBe(false);
     expect(mockGDriveDownload).not.toHaveBeenCalled();
-    expect(downloadableCatalog.error).toMatch(/not connected/i);
+    expect(downloadableCatalog.error).toMatch(/no está conectado/);
   });
 
   it('non-Google users are never prompted', async () => {
@@ -574,7 +578,33 @@ describe('downloadableCatalog — Drive pre-prompt gate (login-drive-separation)
 
     expect(downloadableCatalog.drivePromptPending).toBe(false);
     expect(mockGDriveDownload).not.toHaveBeenCalled();
-    expect(downloadableCatalog.error).toMatch(/not connected/i);
+    expect(downloadableCatalog.error).toMatch(/no está conectado/);
+  });
+
+  it.each([
+    ['es', true, 'Google Drive no está conectado. Conéctalo en Ajustes para descargar tus libros.'],
+    ['en', true, 'Google Drive is not connected. Connect it in Settings to download your books.'],
+    [
+      'es',
+      false,
+      'Descargar este libro necesita Google Drive, que solo puedes conectar si inicias sesión con Google.',
+    ],
+    [
+      'en',
+      false,
+      'Downloading this book needs Google Drive, which you can only connect if you sign in with Google.',
+    ],
+  ] as const)('explains it in %s when Drive can be connected: %s', async (locale, can, copy) => {
+    i18n.locale.set(locale);
+    mockCanConnectDrive.mockReturnValue(can);
+    mockIsDriveAuthorized.mockResolvedValue(false);
+    await seedBook();
+
+    await downloadBook('book-9');
+
+    expect(downloadableCatalog.error).toBe(copy);
+    i18n.locale.set('es');
+    mockCanConnectDrive.mockReturnValue(true);
   });
 
   it('anonymous users degrade without a prompt', async () => {
@@ -588,7 +618,7 @@ describe('downloadableCatalog — Drive pre-prompt gate (login-drive-separation)
 
     expect(downloadableCatalog.drivePromptPending).toBe(false);
     expect(mockGDriveDownload).not.toHaveBeenCalled();
-    expect(downloadableCatalog.error).toMatch(/not connected/i);
+    expect(downloadableCatalog.error).toMatch(/no está conectado/);
   });
 });
 

@@ -1477,6 +1477,10 @@ export const messagesEn = {
   'shelf.downloading': 'Downloading...',
   'shelf.download': 'Download',
   'shelf.downloadNeedsConnection': 'You need a connection to download it',
+  'shelf.driveNotConnected':
+    'Google Drive is not connected. Connect it in Settings to download your books.',
+  'shelf.driveGoogleOnly':
+    'Downloading this book needs Google Drive, which you can only connect if you sign in with Google.',
   'shelf.downloadSuccess': 'Downloaded successfully',
   'shelf.fromDevice': 'From {{device}}',
   'shelf.noCover': 'No cover',
@@ -1885,14 +1889,21 @@ export const messagesEn = {
     'To take your books to other devices too, continue with Google and connect Drive.',
   'welcome.email.registerAction': 'Create account',
   'welcome.email.resetTitle': 'Reset password',
-  'welcome.email.resetSubtitle': "Enter your email and we'll send you a link to change it.",
-  'welcome.email.resetAction': 'Send link',
+  'welcome.email.resetSubtitle': "Enter your email and we'll send you a code to change it.",
+  'welcome.email.resetAction': 'Send code',
   'welcome.email.checkTitle': 'Check your email',
-  'welcome.email.checkConfirm':
-    'We sent a link to {{email}}. Open it to activate your account, then come back here to sign in.',
+  'welcome.email.checkSignUp': 'Enter the {{length}} digits we sent to {{email}}.',
+  'welcome.email.checkUnconfirmed':
+    'Your email is not confirmed yet. Enter the {{length}} digits we sent to {{email}}.',
   'welcome.email.checkReset':
-    'If {{email}} has an account, you will get a link. Open it on this computer and keep NEXO open: you will choose the new password right here.',
-  'welcome.email.backToSignIn': 'Go to sign in',
+    'If {{email}} has an account, you will get a code with {{length}} digits. Enter it here.',
+  'welcome.email.codeLabel': '{{length}}-digit code',
+  'welcome.email.codeAction': 'Confirm',
+  'welcome.email.resend': 'Resend code',
+  'welcome.email.resendIn': 'Resend code in {{seconds}} s',
+  'welcome.email.resent': 'We sent another code. Use the latest one.',
+  'welcome.email.alreadySent': 'We sent a code less than a minute ago. Use that one.',
+  'welcome.email.otherEmail': 'Use another email',
   'welcome.email.newPasswordTitle': 'Choose a new password',
   'welcome.email.newPasswordSubtitle': 'For the account {{email}}.',
   'welcome.email.newPasswordAction': 'Save and sign in',
@@ -1906,14 +1917,17 @@ export const messagesEn = {
   'welcome.email.error.samePassword': 'Choose a password different from the old one.',
   'welcome.email.error.invalidCredentials': 'Incorrect email or password.',
   'welcome.email.error.emailNotConfirmed':
-    'Your email is not confirmed yet. Open the link we sent you and try again.',
+    'Your email is not confirmed yet. Sign in again to get a code.',
   'welcome.email.error.alreadyRegistered': 'This email is already registered. Sign in instead.',
   'welcome.email.error.alreadyRegisteredOrPending':
     'This email is already registered or has a pending confirmation. Check your inbox or sign in.',
   'welcome.email.error.rateLimit': 'Too many attempts. Wait a moment and try again.',
   'welcome.email.error.network': "Can't reach the server. Check your connection and try again.",
   'welcome.email.error.failed': 'Something went wrong. Try again.',
-  'welcome.email.error.linkFailed': 'That link has expired or was already used. Request a new one.',
+  'welcome.email.error.wrongCode':
+    'That code is wrong or has expired. Check it or request a new one.',
+  'welcome.email.error.codeIncomplete': 'Enter all {{length}} digits.',
+  'welcome.email.error.emailNotSent': "We couldn't send the email. Try again in a few minutes.",
   'settings.privacy.title': 'Privacy & telemetry',
   'settings.privacy.description':
     'We collect crash and error reports, app sessions, and app version/platform info via Sentry. We never collect book content, titles, highlights, or your searches.',
@@ -2049,9 +2063,6 @@ export const messagesEn = {
   'oauthPage.drive.heading': 'Google Drive connected',
   'oauthPage.drive.body':
     'NEXO can now back up your library to Drive. The app picks up where you left off.',
-  'oauthPage.reset.title': 'Go back to NEXO',
-  'oauthPage.reset.heading': 'Go back to NEXO',
-  'oauthPage.reset.body': 'Finish changing your password in the app.',
   'oauthPage.closeHint': 'If NEXO does not open, switch back to the app; you can close this tab.',
   'oauthPage.openApp': 'Open NEXO',
   tour_next: 'Next',

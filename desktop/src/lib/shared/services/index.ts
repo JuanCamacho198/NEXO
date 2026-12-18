@@ -47,13 +47,14 @@ export {
   signOut,
 } from './SupabaseAuthService';
 export {
-  abandonPasswordReset,
+  abandonCode,
   completePasswordReset,
   isPasswordValid,
-  requestPasswordReset,
+  sendCode,
   signInWithEmail,
   signUpWithEmail,
   toEmailAuthError,
+  verifyCode,
   type EmailAuthErrorCode,
 } from './EmailAuthService';
 export { isAnonymousSession } from './anonymousSession';

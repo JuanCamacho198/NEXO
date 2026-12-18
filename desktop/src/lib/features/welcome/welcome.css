@@ -176,7 +176,12 @@
   text-underline-offset: 3px;
 }
 
-.welcome-link:hover {
+.welcome-link:disabled {
+  cursor: default;
+  color: var(--welcome-ink-soft);
+}
+
+.welcome-link:hover:not(:disabled) {
   text-decoration: underline;
 }
 
@@ -328,6 +333,84 @@
   transform: translateY(-30%) scale(0.76);
 }
 
+.welcome-code-box {
+  height: max(52px, calc(var(--u) * 4.6));
+  border: 1px solid var(--welcome-hairline);
+  border-radius: max(14px, calc(var(--u) * 1.2));
+  background: #fffdfb;
+  box-shadow: 0 3px 10px rgb(201 138 94 / 0.16);
+  font-size: max(22px, calc(var(--u) * 2));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color 150ms,
+    box-shadow 150ms;
+}
+
+.welcome-code-box[data-filled] {
+  border-color: #efc9ae;
+}
+
+.welcome-code[data-invalid] .welcome-code-box {
+  border-color: var(--welcome-error);
+}
+
+.welcome-code-box[data-active],
+.welcome-code[data-invalid] .welcome-code-box[data-active] {
+  border-color: var(--welcome-link);
+  box-shadow:
+    0 0 0 1px var(--welcome-link),
+    0 3px 10px rgb(201 138 94 / 0.16);
+}
+
+.welcome-code-caret {
+  width: 2px;
+  height: 1.1em;
+  border-radius: 1px;
+  background: var(--welcome-link);
+  animation: welcome-caret 1.1s steps(1) infinite;
+}
+
+/* Invisible: the boxes below show the digits, the caret and the focus. */
+.welcome .welcome-code input {
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  cursor: text;
+}
+
+.welcome .welcome-code input:focus-visible {
+  outline: none;
+}
+
+.welcome-code input::selection {
+  color: transparent;
+  background: transparent;
+}
+
+.welcome-shake {
+  animation: welcome-shake 320ms ease-in-out;
+}
+
+@keyframes welcome-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes welcome-shake {
+  20%,
+  60% {
+    translate: -6px 0;
+  }
+  40%,
+  80% {
+    translate: 6px 0;
+  }
+}
+
 .welcome-error {
   font-size: max(13px, calc(var(--u) * 1.02));
   line-height: 1.35;
@@ -400,6 +483,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .welcome-shake,
+  .welcome-code-caret {
+    animation: none;
+  }
+
   .welcome-book-float {
     animation: none;
   }

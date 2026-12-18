@@ -8,7 +8,6 @@
  */
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { isAnonymousSession } from '$lib/shared/services/anonymousSession';
-import { passwordRecovery } from '$lib/shared/stores/PasswordRecoveryState.svelte';
 
 // ---- Mock control variables ----
 const mockPluginStart = vi.fn();
@@ -311,45 +310,6 @@ describe('SupabaseAuthService — registerSupabaseCallbackHandler', () => {
 
     expect(mockExchangeCodeForSession).toHaveBeenCalledWith('bad-code');
     expect(mockSetSupabaseSession).not.toHaveBeenCalled();
-  });
-});
-
-describe('SupabaseAuthService — password reset link', () => {
-  beforeEach(async () => {
-    passwordRecovery.clear();
-    await sut.registerSupabaseCallbackHandler();
-  });
-
-  it('asks for the new password instead of signing in', async () => {
-    const { data } = makeMockSessionData(makeMockSession());
-    mockExchangeCodeForSession.mockResolvedValue({
-      data: { ...data, redirectType: 'recovery' },
-      error: null,
-    });
-
-    await capturedOnUrlHandler!('http://127.0.0.1:47321/callback?code=reset-code');
-
-    expect(passwordRecovery.stage).toBe('choosePassword');
-    expect(passwordRecovery.email).toBe('test@example.com');
-    expect(mockSetSupabaseSession).not.toHaveBeenCalled();
-    expect(mockSavePersistedAuth).not.toHaveBeenCalled();
-  });
-
-  it('reports an expired link while a reset is waiting', async () => {
-    passwordRecovery.waitForLink('test@example.com');
-
-    await capturedOnUrlHandler!('http://127.0.0.1:47321/callback?error_code=otp_expired');
-
-    expect(passwordRecovery.stage).toBe('linkFailed');
-  });
-
-  it('drops a waiting reset when Google sign-in takes over the server', async () => {
-    passwordRecovery.waitForLink('test@example.com');
-    mockPluginStart.mockResolvedValue(47321);
-
-    await sut.signInWithGoogle();
-
-    expect(passwordRecovery.stage).toBe('idle');
   });
 });
 

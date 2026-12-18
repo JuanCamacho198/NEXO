@@ -77,6 +77,7 @@
     "src/test/unit/components/SyncAuthBanner.test.ts",
     "src/test/unit/components/TagPopover.test.ts",
     "src/test/unit/components/ThemeToggle.test.ts",
+    "src/test/unit/components/WelcomeEmailCode.test.ts",
     "src/test/unit/components/WelcomeScreen.test.ts",
     "src/test/unit/components/loadingSkeletons.test.ts",
     "src/test/unit/components/useHighlights.test.ts",
