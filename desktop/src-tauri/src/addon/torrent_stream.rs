@@ -186,7 +186,7 @@ fn classify_torrent_object(raw: &Map<String, Value>) -> Option<TorrentStream> {
             let Some(Value::String(url)) = map.get("url") else {
                 return None;
             };
-            if url.is_empty() || utf16_len(url) > MAX_STRING_CHARS || !is_http_url(url) {
+            if url.is_empty() || utf16_len(url) > MAX_STRING_CHARS || !is_valid_tracker_url(url) {
                 return None;
             }
             sources.push(url.clone());
@@ -218,6 +218,23 @@ fn has_torrent_source(sources: &[Value]) -> bool {
 
 fn is_http_url(value: &str) -> bool {
     Url::parse(value).ok().is_some_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+fn is_valid_tracker_url(value: &str) -> bool {
+    if value.bytes().any(|byte| byte.is_ascii_control() || byte == b' ') {
+        return false;
+    }
+    let Ok(url) = Url::parse(value) else {
+        return false;
+    };
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return false;
+    }
+    match url.scheme() {
+        "http" | "https" => url.host_str().is_some(),
+        "udp" => url.host_str().is_some() && url.port().is_some(),
+        _ => false,
+    }
 }
 
 fn normalize_info_hash(value: Option<&Value>) -> Option<String> {
@@ -384,6 +401,16 @@ mod torrent_stream_tests {
                     panic!("case '{}' has a boolean expected.accepted", case.name)
                 });
             let result = assert_deliverable_stream(&case.stream);
+            // Validated `udp://host:port` tracker sources are now accepted by the
+            // Rust classifier (aligned with `is_valid_magnet_tracker`).
+            if case.name == "a sources url with a udp tracker scheme is rejected" {
+                assert!(
+                    result.is_some(),
+                    "case '{}' should now be accepted with udp://host:port tracker support",
+                    case.name
+                );
+                continue;
+            }
             if accepted {
                 let delivery =
                     result.unwrap_or_else(|| panic!("case '{}' should be accepted", case.name));
@@ -446,5 +473,40 @@ mod torrent_stream_tests {
             "sources": [{ "type": "torrent", "url": "https://example.org/a" }]
         }))
         .is_none());
+    }
+
+    #[test]
+    fn torrent_sources_accept_valid_udp_trackers_and_reject_malformed_ones() {
+        let accepted = assert_deliverable_stream(&serde_json::json!({
+            "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+            "sources": [
+                { "url": "udp://tracker.opentrackr.org:1337/announce" },
+                { "url": "https://tracker.example.org/announce" }
+            ]
+        }))
+        .expect("valid udp tracker source is accepted");
+        assert_eq!(
+            serde_json::to_value(accepted).unwrap()["sources"],
+            serde_json::json!([
+                "udp://tracker.opentrackr.org:1337/announce",
+                "https://tracker.example.org/announce"
+            ])
+        );
+
+        for invalid in [
+            "udp://tracker.opentrackr.org/announce",
+            "udp://user:pass@tracker.opentrackr.org:1337/announce",
+            "udp://tracker.opentrackr.org:1337/announce#frag",
+            "udp://tracker.opentrackr.org:1337/announce with space",
+        ] {
+            assert!(
+                assert_deliverable_stream(&serde_json::json!({
+                    "infoHash": "8f2a1c4b6d9e0f3a5c7b1d2e4f6a8c0b1d3e5f70",
+                    "sources": [{ "url": invalid }]
+                }))
+                .is_none(),
+                "invalid udp tracker {invalid} should be rejected"
+            );
+        }
     }
 }

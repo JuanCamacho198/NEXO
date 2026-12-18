@@ -14,7 +14,14 @@ import type { MessageKey } from '$lib/shared/i18n/messages.en';
 export const TORRENT_TRANSFER_EVENT = 'torrent-transfer://update';
 export const TORRENT_TRANSFER_POLL_MS = 4000;
 export type TorrentTransferStatus =
-  'queued' | 'downloading' | 'seeding' | 'error' | 'paused' | 'checking' | 'done';
+  | 'resolving_metadata'
+  | 'queued'
+  | 'downloading'
+  | 'seeding'
+  | 'error'
+  | 'paused'
+  | 'checking'
+  | 'done';
 export type TorrentImportStatus = 'pending' | 'imported' | 'not_found' | 'error';
 const IMPORT_STATUSES: readonly TorrentImportStatus[] = [
   'pending',
@@ -23,6 +30,7 @@ const IMPORT_STATUSES: readonly TorrentImportStatus[] = [
   'error',
 ];
 const STATUSES: readonly TorrentTransferStatus[] = [
+  'resolving_metadata',
   'queued',
   'downloading',
   'seeding',
@@ -31,6 +39,14 @@ const STATUSES: readonly TorrentTransferStatus[] = [
   'checking',
   'done',
 ];
+export interface TorrentFileDto {
+  index: number;
+  name: string;
+  sizeBytes: number;
+  downloadedBytes: number;
+  selected: boolean;
+  isReadableBook: boolean;
+}
 export interface TorrentTransfer {
   infoHash: string;
   addonId: string;
@@ -48,7 +64,10 @@ export interface TorrentTransfer {
   downloadSpeedBps: number;
   uploadSpeedBps: number;
   etaSeconds: number;
+  peersConnected?: number | null;
+  peersSeen?: number | null;
   errorCode?: string;
+  errorMessage?: string | null;
   warningCode?: string;
   importStatus?: TorrentImportStatus;
   importErrorCode?: string;
@@ -87,8 +106,62 @@ export interface TorrentTransfersDeps {
 }
 export function isTorrentTransferActive(status: TorrentTransferStatus): boolean {
   return (
-    status === 'queued' || status === 'downloading' || status === 'checking' || status === 'seeding'
+    status === 'resolving_metadata' ||
+    status === 'queued' ||
+    status === 'downloading' ||
+    status === 'checking' ||
+    status === 'seeding'
   );
+}
+export function isTransferBadgeWorthy(transfer: TorrentTransfer): boolean {
+  return (
+    isTorrentTransferActive(transfer.status) ||
+    transfer.status === 'error' ||
+    transfer.importStatus === 'imported'
+  );
+}
+export function shouldShowImportState(transfer: TorrentTransfer): boolean {
+  if (transfer.importStatus === undefined) return false;
+  return (
+    transfer.status === 'done' ||
+    transfer.status === 'seeding' ||
+    (transfer.status === 'paused' && transfer.progressPercent >= 100) ||
+    transfer.importStatus !== 'pending'
+  );
+}
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unitIdx = 0;
+  while (value >= 1024 && unitIdx < units.length - 1) {
+    value /= 1024;
+    unitIdx += 1;
+  }
+  const formatted =
+    unitIdx === 0
+      ? String(Math.round(value))
+      : value >= 100
+        ? value.toFixed(0)
+        : value.toFixed(1).replace(/\.0$/, '');
+  return `${formatted} ${units[unitIdx]}`;
+}
+export function formatSpeed(bps: number): string {
+  return `${formatBytes(bps)}/s`;
+}
+export function formatEta(seconds: number): string | null {
+  if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 365 * 86400) return null;
+  const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  const remSeconds = total % 60;
+  if (minutes < 60) return remSeconds > 0 ? `${minutes}m ${remSeconds}s` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  if (hours < 24) return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
 }
 function parseStatus(raw: unknown): TorrentTransferStatus {
   return typeof raw === 'string' && (STATUSES as readonly string[]).includes(raw)
@@ -144,8 +217,15 @@ function normalizeTransfer(raw: unknown): TorrentTransfer | null {
   if (fileIdx !== undefined) transfer.fileIdx = fileIdx;
   const fileMustInclude = optionalString(record.fileMustInclude);
   if (fileMustInclude !== undefined) transfer.fileMustInclude = fileMustInclude;
+  const peersConnected = optionalNumber(record.peersConnected);
+  if (peersConnected !== undefined)
+    transfer.peersConnected = Math.max(0, Math.floor(peersConnected));
+  const peersSeen = optionalNumber(record.peersSeen);
+  if (peersSeen !== undefined) transfer.peersSeen = Math.max(0, Math.floor(peersSeen));
   const errorCode = optionalString(record.errorCode);
   if (errorCode !== undefined) transfer.errorCode = errorCode;
+  const errorMessage = optionalString(record.errorMessage);
+  if (errorMessage !== undefined) transfer.errorMessage = errorMessage;
   const warningCode = optionalString(record.warningCode);
   if (warningCode !== undefined) transfer.warningCode = warningCode;
   const importStatus = parseImportStatus(record.importStatus);
@@ -161,6 +241,25 @@ function normalizeTransfer(raw: unknown): TorrentTransfer | null {
 export function normalizeTorrentTransferList(raw: unknown): TorrentTransfer[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(normalizeTransfer).filter((entry): entry is TorrentTransfer => entry !== null);
+}
+function normalizeTorrentFile(raw: unknown): TorrentFileDto | null {
+  if (raw === null || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const index = optionalNumber(record.index);
+  if (index === undefined || index < 0) return null;
+  const name = typeof record.name === 'string' ? record.name : '';
+  return {
+    index: Math.floor(index),
+    name,
+    sizeBytes: Math.max(0, numberOr(record.sizeBytes)),
+    downloadedBytes: Math.max(0, numberOr(record.downloadedBytes)),
+    selected: record.selected === true,
+    isReadableBook: record.isReadableBook === true,
+  };
+}
+export function normalizeTorrentFileList(raw: unknown): TorrentFileDto[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(normalizeTorrentFile).filter((entry): entry is TorrentFileDto => entry !== null);
 }
 export function parseTorrentTransferError(error: unknown): TorrentTransferErrorInfo {
   const fallback: TorrentTransferErrorInfo = {
@@ -341,6 +440,7 @@ export class TorrentTransfersStore {
   busyInfoHash = $state<string | null>(null);
   lastErrorCode = $state<string | null>(null);
   private initialized = false;
+  private refCount = 0;
   private listenerStarted = false;
   private eventsAvailable = false;
   private unlisten: UnlistenFn | null = null;
@@ -354,7 +454,16 @@ export class TorrentTransfersStore {
   get hasActive(): boolean {
     return this.transfers.some((transfer) => isTorrentTransferActive(transfer.status));
   }
+  get activeCount(): number {
+    return this.transfers.filter(
+      (transfer) => isTorrentTransferActive(transfer.status) || transfer.status === 'error',
+    ).length;
+  }
+  get badgeCount(): number {
+    return this.transfers.filter(isTransferBadgeWorthy).length;
+  }
   async init(): Promise<void> {
+    this.refCount += 1;
     if (this.initialized) return;
     this.initialized = true;
     await this.refresh();
@@ -465,6 +574,51 @@ export class TorrentTransfersStore {
   async retryImport(infoHash: string): Promise<boolean> {
     return this.runTransferAction('importFinishedTorrentTransfer', infoHash);
   }
+  async retryTransfer(infoHash: string): Promise<TorrentTransfer | null> {
+    this.lastErrorCode = null;
+    this.busyInfoHash = infoHash;
+    try {
+      const raw = await this.runInvoke<unknown>('retryTorrentTransfer', { infoHash });
+      const transfer = normalizeTransfer(raw);
+      if (transfer === null) {
+        this.lastErrorCode = 'TORRENT_UNKNOWN_ERROR';
+        return null;
+      }
+      this.upsert(transfer);
+      return transfer;
+    } catch (error) {
+      this.lastErrorCode = parseTorrentTransferError(error).code;
+      return null;
+    } finally {
+      this.busyInfoHash = null;
+    }
+  }
+  async removeTransferWithData(infoHash: string): Promise<boolean> {
+    return this.runTransferAction('removeTorrentTransferWithData', infoHash);
+  }
+  async getFiles(infoHash: string): Promise<TorrentFileDto[] | null> {
+    this.lastErrorCode = null;
+    try {
+      const raw = await this.runInvoke<unknown>('getTorrentFiles', { infoHash });
+      return normalizeTorrentFileList(raw);
+    } catch (error) {
+      this.lastErrorCode = parseTorrentTransferError(error).code;
+      return null;
+    }
+  }
+  async selectFiles(infoHash: string, fileIndices: number[]): Promise<TorrentFileDto[] | null> {
+    this.lastErrorCode = null;
+    this.busyInfoHash = infoHash;
+    try {
+      const raw = await this.runInvoke<unknown>('selectTorrentFiles', { infoHash, fileIndices });
+      return normalizeTorrentFileList(raw);
+    } catch (error) {
+      this.lastErrorCode = parseTorrentTransferError(error).code;
+      return null;
+    } finally {
+      this.busyInfoHash = null;
+    }
+  }
   private async runTransferAction(command: string, infoHash: string): Promise<boolean> {
     this.lastErrorCode = null;
     this.busyInfoHash = infoHash;
@@ -480,6 +634,8 @@ export class TorrentTransfersStore {
     }
   }
   dispose(): void {
+    if (this.refCount > 0) this.refCount -= 1;
+    if (this.refCount > 0) return;
     this.stopFallbackPolling();
     this.unlisten?.();
     this.unlisten = null;

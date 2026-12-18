@@ -171,6 +171,10 @@ pub fn load_torrent_download_dir(repo: &LibraryRepository) -> Option<PathBuf> {
     Some(PathBuf::from(trimmed))
 }
 
+pub fn is_readable_book_filename(name: &str) -> bool {
+    extension_of(name).is_some()
+}
+
 fn extension_of(name: &str) -> Option<String> {
     let normalized = name.replace('\\', "/");
     let base = normalized.rsplit('/').next()?;
@@ -674,11 +678,11 @@ fn perform_import_locked(
     result
 }
 
-/// Apply the persisted seed policy after a successful import. `stop-after-import`
-/// pauses the NEXO-started torrent (data kept); `keep-seeding` leaves it
-/// seeding. Never removes torrents or deletes data for either policy, and is
-/// idempotent because pausing an already paused torrent and rewriting the
-/// same registry status are no-ops.
+/// Apply the persisted seed policy after a successful import:
+/// - `stop-after-import`: pauses the NEXO-started torrent (data kept).
+/// - `keep-seeding`: leaves it seeding (subject to ratio/time limits in the poller).
+/// - `remove-and-delete-after-import`: removes the torrent from the client,
+///   deletes its downloaded files on disk, and marks the registry row `done`.
 pub async fn apply_seed_policy_after_import(
     repo: &Mutex<LibraryRepository>,
     client: &dyn TorrentClient,
@@ -686,17 +690,33 @@ pub async fn apply_seed_policy_after_import(
     policy: TorrentSeedPolicy,
     now: i64,
 ) -> bool {
-    if policy != TorrentSeedPolicy::StopAfterImport {
-        return false;
+    match policy {
+        TorrentSeedPolicy::KeepSeeding => false,
+        TorrentSeedPolicy::StopAfterImport => {
+            let hashes = [info_hash.to_string()];
+            if client.pause_torrents(&hashes).await.is_err() {
+                return false;
+            }
+            if let Ok(guard) = repo.lock() {
+                let _ = apply_pause(guard.connection(), info_hash, now);
+            }
+            true
+        }
+        TorrentSeedPolicy::RemoveAndDeleteAfterImport => {
+            let hashes = [info_hash.to_string()];
+            if client.remove_torrents_and_data(&hashes).await.is_err() {
+                return false;
+            }
+            if let Ok(guard) = repo.lock() {
+                let _ = crate::commands::torrent_transfers::apply_done_after_remove(
+                    guard.connection(),
+                    info_hash,
+                    now,
+                );
+            }
+            true
+        }
     }
-    let hashes = [info_hash.to_string()];
-    if client.pause_torrents(&hashes).await.is_err() {
-        return false;
-    }
-    if let Ok(guard) = repo.lock() {
-        let _ = apply_pause(guard.connection(), info_hash, now);
-    }
-    true
 }
 /// Attempt imports for the supplied rows. Per-row failures are persisted on the
 /// registry row and never abort the remaining rows.

@@ -43,6 +43,10 @@ fn parse_torrent_tuple(tuple: &[Value]) -> Option<Torrent> {
     let hash = raw_hash.to_ascii_uppercase();
     let status_bits = u32_at(tuple, 1);
     let progress_permille = u32_at(tuple, 4);
+    let peers_connected =
+        (tuple.len() > 12).then(|| u32_at(tuple, 12).saturating_add(u32_at(tuple, 14)));
+    let peers_seen =
+        (tuple.len() > 13).then(|| u32_at(tuple, 13).saturating_add(u32_at(tuple, 15)));
     Some(Torrent {
         hash,
         status_bits,
@@ -63,6 +67,8 @@ fn parse_torrent_tuple(tuple: &[Value]) -> Option<Torrent> {
         added_at: timestamp_at(tuple, 23),
         completed_at: timestamp_at(tuple, 24),
         save_path: non_empty_string_at(tuple, 26),
+        peers_connected,
+        peers_seen,
     })
 }
 
@@ -188,10 +194,10 @@ mod tests {
             20,
             120,
             "books",
-            0,
-            0,
-            0,
-            0,
+            3,
+            10,
+            2,
+            5,
             0,
             0,
             0,
@@ -234,6 +240,8 @@ mod tests {
         assert_eq!(torrent.added_at, Some(1_700_000_000));
         assert_eq!(torrent.completed_at, None);
         assert_eq!(torrent.save_path.as_deref(), Some("/downloads/books"));
+        assert_eq!(torrent.peers_connected, Some(5));
+        assert_eq!(torrent.peers_seen, Some(15));
     }
 
     #[test]

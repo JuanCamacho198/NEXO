@@ -15,11 +15,14 @@ import {
 import {
   DEFAULT_TORRENT_SETTINGS,
   TORRENT_DEFAULT_ENDPOINT,
+  bpsToKbps,
   buildTorrentEndpoint,
   clearTorrentCredentials,
+  getTorrentDownloadDirSize,
   getTorrentSettings,
   hydrateTorrentMasterSwitch,
   isTorrentMasterEnabled,
+  kbpsToBps,
   normalizeConnectionResult,
   normalizeTorrentSettings,
   resetTorrentMasterSwitchForTests,
@@ -70,6 +73,7 @@ function settingsDto(overrides: Partial<TorrentSettings> = {}): TorrentSettings 
 function settingsInput(overrides: Partial<TorrentSettingsInput> = {}): TorrentSettingsInput {
   return {
     enabled: false,
+    scheme: 'http',
     endpointHost: '127.0.0.1',
     endpointPort: 8080,
     endpointBasePath: '/gui/',
@@ -82,8 +86,12 @@ function settingsInput(overrides: Partial<TorrentSettingsInput> = {}): TorrentSe
     builtinLsd: false,
     builtinUpnp: false,
     builtinSeedPolicy: 'stop-after-import',
+    seedRatioLimit: null,
+    seedTimeLimitMinutes: null,
     builtinDownloadRateCapBps: 0,
     builtinUploadRateCapBps: 0,
+    builtinSocksProxyUrl: null,
+    builtinBindIp: null,
     ...overrides,
   };
 }
@@ -228,7 +236,7 @@ describe('torrent endpoint validation', () => {
     );
   });
 
-  it('builds a normalized endpoint preview', () => {
+  it('builds a normalized endpoint preview respecting scheme', () => {
     expect(
       buildTorrentEndpoint({
         endpointHost: 'localhost',
@@ -236,6 +244,14 @@ describe('torrent endpoint validation', () => {
         endpointBasePath: 'gui',
       }),
     ).toBe('http://localhost:44822/gui/');
+    expect(
+      buildTorrentEndpoint({
+        scheme: 'https',
+        endpointHost: '192.168.1.10',
+        endpointPort: 8443,
+        endpointBasePath: '/gui/',
+      }),
+    ).toBe('https://192.168.1.10:8443/gui/');
   });
 });
 
@@ -436,6 +452,67 @@ describe('builtin engine settings validation and payload', () => {
     expect(runInvoke).toHaveBeenLastCalledWith('saveTorrentSettings', {
       input: settingsInput({ engine: 'utorrent' }),
     });
+  });
+
+  it('converts rate caps between KB/s and B/s and validates seed limits, SOCKS5 proxy and bind IP', async () => {
+    expect(kbpsToBps(0)).toBe(0);
+    expect(kbpsToBps(500)).toBe(512000);
+    expect(kbpsToBps(-1)).toBe(-1);
+    expect(bpsToKbps(512000)).toBe(500);
+    expect(bpsToKbps(0)).toBe(0);
+
+    expect(
+      validateBuiltinSettings({ ...validBuiltin, seedRatioLimit: 2.5, seedTimeLimitMinutes: 60 }),
+    ).toBeNull();
+    expect(validateBuiltinSettings({ ...validBuiltin, seedRatioLimit: 101 })).toBe(
+      'seedRatioInvalid',
+    );
+    expect(validateBuiltinSettings({ ...validBuiltin, seedRatioLimit: -0.5 })).toBe(
+      'seedRatioInvalid',
+    );
+    expect(validateBuiltinSettings({ ...validBuiltin, seedTimeLimitMinutes: 525601 })).toBe(
+      'seedTimeInvalid',
+    );
+    expect(validateBuiltinSettings({ ...validBuiltin, seedTimeLimitMinutes: 1.5 })).toBe(
+      'seedTimeInvalid',
+    );
+    expect(
+      validateBuiltinSettings({
+        ...validBuiltin,
+        builtinSocksProxyUrl: 'socks5h://127.0.0.1:1080',
+      }),
+    ).toBeNull();
+    expect(
+      validateBuiltinSettings({
+        ...validBuiltin,
+        builtinSocksProxyUrl: 'http://127.0.0.1:8080',
+      }),
+    ).toBe('socksProxyInvalid');
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinBindIp: '10.0.0.2' })).toBeNull();
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinBindIp: '::1' })).toBeNull();
+    expect(validateBuiltinSettings({ ...validBuiltin, builtinBindIp: 'not-an-ip' })).toBe(
+      'bindIpInvalid',
+    );
+
+    const normalized = normalizeTorrentSettings({
+      scheme: 'https',
+      builtinSeedPolicy: 'remove-and-delete-after-import',
+      seedRatioLimit: 1.5,
+      seedTimeLimitMinutes: 120,
+      builtinSocksProxyUrl: '  socks5://127.0.0.1:1080  ',
+      builtinBindIp: ' 10.0.0.2 ',
+    });
+    expect(normalized.scheme).toBe('https');
+    expect(normalized.builtinSeedPolicy).toBe('remove-and-delete-after-import');
+    expect(normalized.seedRatioLimit).toBe(1.5);
+    expect(normalized.seedTimeLimitMinutes).toBe(120);
+    expect(normalized.builtinSocksProxyUrl).toBe('socks5://127.0.0.1:1080');
+    expect(normalized.builtinBindIp).toBe('10.0.0.2');
+
+    const dirSize = await getTorrentDownloadDirSize({
+      invoke: vi.fn(async (cmd: string) => (cmd === 'getTorrentDownloadDirSize' ? 4096 : null)),
+    });
+    expect(dirSize).toBe(4096);
   });
 });
 

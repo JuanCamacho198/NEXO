@@ -25,7 +25,7 @@
 //! - `torrent.builtin.downloadRateCapBps`, `torrent.builtin.uploadRateCapBps`:
 //!   bytes per second, `0` = unlimited (default)
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,6 +33,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::commands::torrent_engine::{EmbeddedEngineKey, EmbeddedEngineManager};
 use crate::error::AppResult;
 use crate::layout;
 use crate::repository::LibraryRepository;
@@ -43,6 +44,7 @@ use crate::torrent::{
 };
 
 pub const TORRENT_ENABLED_SETTING_KEY: &str = "torrent.enabled";
+pub const TORRENT_ENDPOINT_SCHEME_SETTING_KEY: &str = "torrent.endpointScheme";
 pub const TORRENT_ENDPOINT_HOST_SETTING_KEY: &str = "torrent.endpointHost";
 pub const TORRENT_ENDPOINT_PORT_SETTING_KEY: &str = "torrent.endpointPort";
 pub const TORRENT_ENDPOINT_BASE_PATH_SETTING_KEY: &str = "torrent.endpointBasePath";
@@ -58,13 +60,20 @@ pub const TORRENT_BUILTIN_SEED_POLICY_SETTING_KEY: &str = "torrent.builtin.seedP
 pub const TORRENT_BUILTIN_DOWNLOAD_RATE_CAP_SETTING_KEY: &str =
     "torrent.builtin.downloadRateCapBps";
 pub const TORRENT_BUILTIN_UPLOAD_RATE_CAP_SETTING_KEY: &str = "torrent.builtin.uploadRateCapBps";
+pub const TORRENT_SEED_RATIO_LIMIT_SETTING_KEY: &str = "torrent.seedRatioLimit";
+pub const TORRENT_SEED_TIME_LIMIT_MINUTES_SETTING_KEY: &str = "torrent.seedTimeLimitMinutes";
+pub const TORRENT_BUILTIN_SOCKS_PROXY_URL_SETTING_KEY: &str = "torrent.builtin.socksProxyUrl";
+pub const TORRENT_BUILTIN_BIND_IP_SETTING_KEY: &str = "torrent.builtin.bindIp";
 
+pub const DEFAULT_TORRENT_SCHEME: &str = "http";
 pub const DEFAULT_TORRENT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_TORRENT_PORT: u16 = 8080;
 pub const DEFAULT_TORRENT_BASE_PATH: &str = "/gui/";
 pub const BUILTIN_TORRENTS_DIR_NAME: &str = "torrents";
 pub const MAX_BUILTIN_DOWNLOAD_DIR_CHARS: usize = 1024;
 pub const MAX_BUILTIN_RATE_CAP_BPS: u32 = 1_000_000_000;
+pub const MAX_SEED_RATIO_LIMIT: f64 = 100.0;
+pub const MAX_SEED_TIME_LIMIT_MINUTES: u32 = 525_600;
 
 pub const UTORRENT_USERNAME_ACCOUNT: &str = "username";
 pub const UTORRENT_PASSWORD_ACCOUNT: &str = "password";
@@ -93,14 +102,16 @@ impl TorrentEngine {
     }
 }
 
-/// `stop-after-import` (default: seed only until the file is imported) or
-/// `keep-seeding`. Downloaded data is never deleted automatically.
+/// `stop-after-import` (default: seed only until the file is imported),
+/// `keep-seeding`, or `remove-and-delete-after-import` (remove torrent and
+/// delete downloaded data after a verified library import).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TorrentSeedPolicy {
     #[default]
     StopAfterImport,
     KeepSeeding,
+    RemoveAndDeleteAfterImport,
 }
 
 fn default_true() -> bool {
@@ -111,9 +122,10 @@ fn default_true() -> bool {
 /// [`load_torrent_settings`], builds the embedded engine with
 /// [`embedded_settings_for`] and the uTorrent client with
 /// [`build_utorrent_client`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TorrentSettingsRecord {
     pub enabled: bool,
+    pub endpoint_scheme: String,
     pub endpoint_host: String,
     pub endpoint_port: u16,
     pub endpoint_base_path: String,
@@ -131,12 +143,21 @@ pub struct TorrentSettingsRecord {
     /// Bytes per second; `0` = unlimited.
     pub builtin_download_rate_cap_bps: u32,
     pub builtin_upload_rate_cap_bps: u32,
+    /// Optional upload ratio cap when `keep-seeding` is active.
+    pub seed_ratio_limit: Option<f64>,
+    /// Optional seeding duration cap in minutes when `keep-seeding` is active.
+    pub seed_time_limit_minutes: Option<u32>,
+    /// Optional SOCKS5/SOCKS5H proxy URL for the embedded engine.
+    pub builtin_socks_proxy_url: Option<String>,
+    /// Optional explicit IP address to bind the embedded engine listener to.
+    pub builtin_bind_ip: Option<String>,
 }
 
 impl Default for TorrentSettingsRecord {
     fn default() -> Self {
         Self {
             enabled: false,
+            endpoint_scheme: DEFAULT_TORRENT_SCHEME.to_string(),
             endpoint_host: DEFAULT_TORRENT_HOST.to_string(),
             endpoint_port: DEFAULT_TORRENT_PORT,
             endpoint_base_path: DEFAULT_TORRENT_BASE_PATH.to_string(),
@@ -151,14 +172,20 @@ impl Default for TorrentSettingsRecord {
             builtin_seed_policy: TorrentSeedPolicy::StopAfterImport,
             builtin_download_rate_cap_bps: 0,
             builtin_upload_rate_cap_bps: 0,
+            seed_ratio_limit: None,
+            seed_time_limit_minutes: None,
+            builtin_socks_proxy_url: None,
+            builtin_bind_ip: None,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentSettingsDto {
     pub enabled: bool,
+    #[serde(default)]
+    pub scheme: Option<String>,
     pub endpoint_host: String,
     pub endpoint_port: u16,
     pub endpoint_base_path: String,
@@ -178,12 +205,22 @@ pub struct TorrentSettingsDto {
     pub builtin_seed_policy: TorrentSeedPolicy,
     pub builtin_download_rate_cap_bps: u32,
     pub builtin_upload_rate_cap_bps: u32,
+    #[serde(default)]
+    pub seed_ratio_limit: Option<f64>,
+    #[serde(default)]
+    pub seed_time_limit_minutes: Option<u32>,
+    #[serde(default)]
+    pub builtin_socks_proxy_url: Option<String>,
+    #[serde(default)]
+    pub builtin_bind_ip: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentSettingsInput {
     pub enabled: bool,
+    #[serde(default)]
+    pub scheme: Option<String>,
     pub endpoint_host: String,
     pub endpoint_port: u16,
     pub endpoint_base_path: String,
@@ -207,6 +244,14 @@ pub struct TorrentSettingsInput {
     pub builtin_download_rate_cap_bps: u32,
     #[serde(default)]
     pub builtin_upload_rate_cap_bps: u32,
+    #[serde(default)]
+    pub seed_ratio_limit: Option<f64>,
+    #[serde(default)]
+    pub seed_time_limit_minutes: Option<u32>,
+    #[serde(default)]
+    pub builtin_socks_proxy_url: Option<String>,
+    #[serde(default)]
+    pub builtin_bind_ip: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,12 +355,40 @@ fn parse_serde_setting<T: DeserializeOwned>(
         .and_then(|setting| serde_json::from_str::<T>(&setting.value_json).ok())
 }
 
+fn parse_f64_setting(settings: &[crate::models::AppSettingDto], key: &str) -> Option<f64> {
+    settings
+        .iter()
+        .find(|setting| setting.key == key)
+        .and_then(|setting| serde_json::from_str::<Option<f64>>(&setting.value_json).ok().flatten())
+}
+
+fn parse_optional_u32_setting(settings: &[crate::models::AppSettingDto], key: &str) -> Option<u32> {
+    settings
+        .iter()
+        .find(|setting| setting.key == key)
+        .and_then(|setting| serde_json::from_str::<Option<u32>>(&setting.value_json).ok().flatten())
+}
+
 pub fn load_torrent_settings(repo: &LibraryRepository) -> AppResult<TorrentSettingsRecord> {
     let settings = repo.get_settings()?;
     let defaults = TorrentSettingsRecord::default();
+    let endpoint_scheme = parse_string_setting(&settings, TORRENT_ENDPOINT_SCHEME_SETTING_KEY)
+        .and_then(|value| validate_endpoint_scheme(Some(&value)).ok())
+        .unwrap_or(defaults.endpoint_scheme);
+    let seed_ratio_limit = parse_f64_setting(&settings, TORRENT_SEED_RATIO_LIMIT_SETTING_KEY)
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= MAX_SEED_RATIO_LIMIT);
+    let seed_time_limit_minutes =
+        parse_optional_u32_setting(&settings, TORRENT_SEED_TIME_LIMIT_MINUTES_SETTING_KEY)
+            .filter(|value| *value > 0 && *value <= MAX_SEED_TIME_LIMIT_MINUTES);
+    let builtin_socks_proxy_url =
+        parse_string_setting(&settings, TORRENT_BUILTIN_SOCKS_PROXY_URL_SETTING_KEY)
+            .and_then(|value| validate_builtin_socks_proxy_url(Some(&value)).ok().flatten());
+    let builtin_bind_ip = parse_string_setting(&settings, TORRENT_BUILTIN_BIND_IP_SETTING_KEY)
+        .and_then(|value| validate_builtin_bind_ip(Some(&value)).ok().flatten());
     Ok(TorrentSettingsRecord {
         enabled: parse_bool_setting(&settings, TORRENT_ENABLED_SETTING_KEY)
             .unwrap_or(defaults.enabled),
+        endpoint_scheme,
         endpoint_host: parse_string_setting(&settings, TORRENT_ENDPOINT_HOST_SETTING_KEY)
             .unwrap_or(defaults.endpoint_host),
         endpoint_port: parse_port_setting(&settings, TORRENT_ENDPOINT_PORT_SETTING_KEY)
@@ -360,6 +433,10 @@ pub fn load_torrent_settings(repo: &LibraryRepository) -> AppResult<TorrentSetti
         )
         .filter(|bps| *bps <= MAX_BUILTIN_RATE_CAP_BPS)
         .unwrap_or(defaults.builtin_upload_rate_cap_bps),
+        seed_ratio_limit,
+        seed_time_limit_minutes,
+        builtin_socks_proxy_url,
+        builtin_bind_ip,
     })
 }
 
@@ -421,7 +498,29 @@ fn normalize_base_path(raw: &str) -> Result<String, TorrentError> {
     Ok(normalized)
 }
 
-pub fn build_endpoint_url(host: &str, port: u16, base_path: &str) -> Result<String, TorrentError> {
+pub fn validate_endpoint_scheme(raw: Option<&str>) -> Result<String, TorrentError> {
+    let Some(raw) = raw else {
+        return Ok(DEFAULT_TORRENT_SCHEME.to_string());
+    };
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return Ok(DEFAULT_TORRENT_SCHEME.to_string());
+    }
+    match trimmed.as_str() {
+        "http" | "https" => Ok(trimmed),
+        _ => Err(TorrentError::InvalidConfig(
+            "endpoint scheme must be \"http\" or \"https\"".to_string(),
+        )),
+    }
+}
+
+pub fn build_endpoint_url_with_scheme(
+    scheme: &str,
+    host: &str,
+    port: u16,
+    base_path: &str,
+) -> Result<String, TorrentError> {
+    let scheme = validate_endpoint_scheme(Some(scheme))?;
     if port == 0 {
         return Err(TorrentError::InvalidConfig(
             "endpoint port must be between 1 and 65535".to_string(),
@@ -429,7 +528,25 @@ pub fn build_endpoint_url(host: &str, port: u16, base_path: &str) -> Result<Stri
     }
     let host = validate_host(host)?;
     let base_path = normalize_base_path(base_path)?;
-    Ok(format!("http://{host}:{port}{base_path}"))
+    Ok(format!("{scheme}://{host}:{port}{base_path}"))
+}
+
+pub fn build_endpoint_url(host: &str, port: u16, base_path: &str) -> Result<String, TorrentError> {
+    build_endpoint_url_with_scheme(DEFAULT_TORRENT_SCHEME, host, port, base_path)
+}
+
+/// Validate scheme/host/port/base path AND run the torrent endpoint guard.
+/// Returns the normalized endpoint URL; callers cannot skip the guard.
+pub fn validate_endpoint_fields_with_scheme(
+    scheme: &str,
+    host: &str,
+    port: u16,
+    base_path: &str,
+    allow_lan: bool,
+) -> Result<String, TorrentError> {
+    let endpoint = build_endpoint_url_with_scheme(scheme, host, port, base_path)?;
+    crate::torrent::validate_endpoint(&endpoint, allow_lan)?;
+    Ok(endpoint)
 }
 
 /// Validate host/port/base path AND run the torrent endpoint guard. Returns the
@@ -440,9 +557,7 @@ pub fn validate_endpoint_fields(
     base_path: &str,
     allow_lan: bool,
 ) -> Result<String, TorrentError> {
-    let endpoint = build_endpoint_url(host, port, base_path)?;
-    crate::torrent::validate_endpoint(&endpoint, allow_lan)?;
-    Ok(endpoint)
+    validate_endpoint_fields_with_scheme(DEFAULT_TORRENT_SCHEME, host, port, base_path, allow_lan)
 }
 
 /// Validate the optional custom builtin download folder. Empty means the
@@ -507,6 +622,64 @@ pub fn validate_builtin_rate_cap(bps: u32) -> Result<u32, TorrentError> {
     Ok(bps)
 }
 
+pub fn validate_seed_ratio_limit(raw: Option<f64>) -> Result<Option<f64>, TorrentError> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    if !value.is_finite() || !(0.0..=MAX_SEED_RATIO_LIMIT).contains(&value) {
+        return Err(TorrentError::InvalidConfig(format!(
+            "seed ratio limit must be between 0 and {MAX_SEED_RATIO_LIMIT}"
+        )));
+    }
+    if value == 0.0 {
+        return Ok(None);
+    }
+    Ok(Some(value))
+}
+
+pub fn validate_seed_time_limit_minutes(raw: Option<u32>) -> Result<Option<u32>, TorrentError> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    if value == 0 {
+        return Ok(None);
+    }
+    if value > MAX_SEED_TIME_LIMIT_MINUTES {
+        return Err(TorrentError::InvalidConfig(format!(
+            "seed time limit must be between 0 and {MAX_SEED_TIME_LIMIT_MINUTES} minutes"
+        )));
+    }
+    Ok(Some(value))
+}
+
+pub fn validate_builtin_socks_proxy_url(raw: Option<&str>) -> Result<Option<String>, TorrentError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    crate::torrent::embedded::validate_socks_proxy_url(trimmed)?;
+    Ok(Some(trimmed.to_string()))
+}
+
+pub fn validate_builtin_bind_ip(raw: Option<&str>) -> Result<Option<String>, TorrentError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let ip: IpAddr = trimmed.parse().map_err(|_| {
+        TorrentError::InvalidConfig(
+            "builtin bind IP must be a valid IPv4 or IPv6 address".to_string(),
+        )
+    })?;
+    Ok(Some(ip.to_string()))
+}
+
 pub fn save_torrent_settings(
     repo: &LibraryRepository,
     input: &TorrentSettingsInput,
@@ -527,7 +700,10 @@ pub fn save_torrent_settings_with_default_dir(
                 .to_string(),
         );
     }
-    validate_endpoint_fields(
+    let scheme =
+        validate_endpoint_scheme(input.scheme.as_deref()).map_err(|error| error.to_string())?;
+    validate_endpoint_fields_with_scheme(
+        &scheme,
         &input.endpoint_host,
         input.endpoint_port,
         &input.endpoint_base_path,
@@ -537,6 +713,15 @@ pub fn save_torrent_settings_with_default_dir(
     validate_builtin_rate_cap(input.builtin_download_rate_cap_bps)
         .map_err(|error| error.to_string())?;
     validate_builtin_rate_cap(input.builtin_upload_rate_cap_bps)
+        .map_err(|error| error.to_string())?;
+    let seed_ratio_limit =
+        validate_seed_ratio_limit(input.seed_ratio_limit).map_err(|error| error.to_string())?;
+    let seed_time_limit_minutes = validate_seed_time_limit_minutes(input.seed_time_limit_minutes)
+        .map_err(|error| error.to_string())?;
+    let builtin_socks_proxy_url =
+        validate_builtin_socks_proxy_url(input.builtin_socks_proxy_url.as_deref())
+            .map_err(|error| error.to_string())?;
+    let builtin_bind_ip = validate_builtin_bind_ip(input.builtin_bind_ip.as_deref())
         .map_err(|error| error.to_string())?;
     let host = validate_host(&input.endpoint_host).map_err(|error| error.to_string())?;
     let base_path =
@@ -549,8 +734,13 @@ pub fn save_torrent_settings_with_default_dir(
         }
     }
     let download_dir_value = download_dir.clone().unwrap_or_default();
+    let seed_ratio_value = seed_ratio_limit.unwrap_or(0.0);
+    let seed_time_value = seed_time_limit_minutes.unwrap_or(0);
+    let socks_proxy_value = builtin_socks_proxy_url.clone().unwrap_or_default();
+    let bind_ip_value = builtin_bind_ip.clone().unwrap_or_default();
     let values = [
         (TORRENT_ENABLED_SETTING_KEY, serde_json::to_string(&input.enabled).unwrap()),
+        (TORRENT_ENDPOINT_SCHEME_SETTING_KEY, serde_json::to_string(&scheme).unwrap()),
         (TORRENT_ENDPOINT_HOST_SETTING_KEY, serde_json::to_string(&host).unwrap()),
         (TORRENT_ENDPOINT_PORT_SETTING_KEY, serde_json::to_string(&input.endpoint_port).unwrap()),
         (TORRENT_ENDPOINT_BASE_PATH_SETTING_KEY, serde_json::to_string(&base_path).unwrap()),
@@ -583,6 +773,16 @@ pub fn save_torrent_settings_with_default_dir(
             TORRENT_BUILTIN_UPLOAD_RATE_CAP_SETTING_KEY,
             serde_json::to_string(&input.builtin_upload_rate_cap_bps).unwrap(),
         ),
+        (TORRENT_SEED_RATIO_LIMIT_SETTING_KEY, serde_json::to_string(&seed_ratio_value).unwrap()),
+        (
+            TORRENT_SEED_TIME_LIMIT_MINUTES_SETTING_KEY,
+            serde_json::to_string(&seed_time_value).unwrap(),
+        ),
+        (
+            TORRENT_BUILTIN_SOCKS_PROXY_URL_SETTING_KEY,
+            serde_json::to_string(&socks_proxy_value).unwrap(),
+        ),
+        (TORRENT_BUILTIN_BIND_IP_SETTING_KEY, serde_json::to_string(&bind_ip_value).unwrap()),
     ];
     let conn = repo.connection();
     let tx = conn.unchecked_transaction().map_err(|error| error.to_string())?;
@@ -599,6 +799,7 @@ pub fn save_torrent_settings_with_default_dir(
     tx.commit().map_err(|error| error.to_string())?;
     Ok(TorrentSettingsRecord {
         enabled: input.enabled,
+        endpoint_scheme: scheme,
         endpoint_host: host,
         endpoint_port: input.endpoint_port,
         endpoint_base_path: base_path,
@@ -613,6 +814,10 @@ pub fn save_torrent_settings_with_default_dir(
         builtin_seed_policy: input.builtin_seed_policy,
         builtin_download_rate_cap_bps: input.builtin_download_rate_cap_bps,
         builtin_upload_rate_cap_bps: input.builtin_upload_rate_cap_bps,
+        seed_ratio_limit,
+        seed_time_limit_minutes,
+        builtin_socks_proxy_url,
+        builtin_bind_ip,
     })
 }
 
@@ -637,18 +842,24 @@ pub fn embedded_settings_for(
     app_data_dir: &Path,
 ) -> EmbeddedTorrentSettings {
     let download_root = effective_builtin_download_dir(settings, app_data_dir);
-    let listen_addr = SocketAddr::from(([0, 0, 0, 0], settings.builtin_listen_port));
     let upload_cap =
         (settings.builtin_upload_rate_cap_bps > 0).then_some(settings.builtin_upload_rate_cap_bps);
     let download_cap = (settings.builtin_download_rate_cap_bps > 0)
         .then_some(settings.builtin_download_rate_cap_bps);
-    EmbeddedTorrentSettings::new(download_root)
-        .with_listen_addr(listen_addr)
+    let mut engine = EmbeddedTorrentSettings::new(download_root)
         .with_dht(settings.builtin_dht)
         .with_trackers(true)
         .with_local_service_discovery(settings.builtin_lsd)
         .with_upnp(settings.builtin_upnp)
         .with_rate_caps(upload_cap, download_cap)
+        .with_socks_proxy_url(settings.builtin_socks_proxy_url.clone());
+    if let Some(ip) = settings.builtin_bind_ip.as_deref().and_then(|raw| raw.parse::<IpAddr>().ok())
+    {
+        engine = engine.with_listen_addr(SocketAddr::new(ip, settings.builtin_listen_port));
+    } else {
+        engine = engine.with_listen_port(settings.builtin_listen_port);
+    }
+    engine
 }
 
 fn credential_status(store: &dyn CredentialStore) -> TorrentCredentialsStatusDto {
@@ -746,6 +957,7 @@ fn torrent_settings_dto(
     let status = credential_status(store);
     TorrentSettingsDto {
         enabled: record.enabled,
+        scheme: Some(record.endpoint_scheme.clone()),
         endpoint_host: record.endpoint_host.clone(),
         endpoint_port: record.endpoint_port,
         endpoint_base_path: record.endpoint_base_path.clone(),
@@ -765,6 +977,10 @@ fn torrent_settings_dto(
         builtin_seed_policy: record.builtin_seed_policy,
         builtin_download_rate_cap_bps: record.builtin_download_rate_cap_bps,
         builtin_upload_rate_cap_bps: record.builtin_upload_rate_cap_bps,
+        seed_ratio_limit: record.seed_ratio_limit,
+        seed_time_limit_minutes: record.seed_time_limit_minutes,
+        builtin_socks_proxy_url: record.builtin_socks_proxy_url.clone(),
+        builtin_bind_ip: record.builtin_bind_ip.clone(),
     }
 }
 
@@ -804,7 +1020,8 @@ fn prepare_utorrent_client_from_settings(
     settings: &TorrentSettingsRecord,
     store: &dyn CredentialStore,
 ) -> Result<UTorrentClient, ClientSetupError> {
-    let endpoint = validate_endpoint_fields(
+    let endpoint = validate_endpoint_fields_with_scheme(
+        &settings.endpoint_scheme,
         &settings.endpoint_host,
         settings.endpoint_port,
         &settings.endpoint_base_path,
@@ -927,15 +1144,28 @@ fn prepare_builtin_download_root(download_root: &Path) -> Result<(), TorrentErro
 }
 
 /// Builtin engine connection test: verify the download folder is creatable and
-/// writable, then start the embedded engine with the current settings, run its
+/// writable, then reuse/probe the running `EmbeddedEngineManager` slot if its
+/// `EmbeddedEngineKey` matches (avoiding a listen-port collision). Otherwise
+/// start a temporary embedded engine with the current settings, run its
 /// operational check and stop it again. Never downloads or deletes anything.
-pub async fn test_builtin_connection_with_settings(
+pub async fn test_builtin_connection_with_manager(
+    manager: Option<&EmbeddedEngineManager>,
     settings: &TorrentSettingsRecord,
     app_data_dir: &Path,
 ) -> TorrentConnectionResultDto {
     let download_root = effective_builtin_download_dir(settings, app_data_dir);
     if let Err(error) = prepare_builtin_download_root(&download_root) {
         return result_from_torrent_error(error);
+    }
+    if let Some(manager) = manager {
+        if let Some(running) = manager.snapshot_if_matches(settings, app_data_dir).await {
+            return match <EmbeddedTorrentClient as TorrentClient>::test_connection(&running).await {
+                Ok(()) => {
+                    TorrentConnectionResultDto { status: TorrentConnectionStatus::Ok, detail: None }
+                }
+                Err(error) => result_from_torrent_error(error),
+            };
+        }
     }
     let engine_settings = embedded_settings_for(settings, app_data_dir);
     match EmbeddedTorrentClient::start(engine_settings).await {
@@ -953,6 +1183,13 @@ pub async fn test_builtin_connection_with_settings(
         }
         Err(error) => result_from_torrent_error(error),
     }
+}
+
+pub async fn test_builtin_connection_with_settings(
+    settings: &TorrentSettingsRecord,
+    app_data_dir: &Path,
+) -> TorrentConnectionResultDto {
+    test_builtin_connection_with_manager(None, settings, app_data_dir).await
 }
 
 pub async fn test_torrent_connection_for_settings(
@@ -1018,6 +1255,16 @@ pub async fn saveTorrentSettings(
     };
     if previous.engine != saved.engine {
         crate::commands::torrent_engine::handle_engine_switch(&app, &previous, &saved).await;
+    } else if saved.engine == TorrentEngine::Builtin {
+        let prev_key = EmbeddedEngineKey::from_settings(&previous, &state.app_data_dir);
+        let next_key = EmbeddedEngineKey::from_settings(&saved, &state.app_data_dir);
+        if prev_key != next_key && state.torrent_engine.is_running().await {
+            if let Err(err) = state.torrent_engine.acquire(&saved, &state.app_data_dir).await {
+                eprintln!(
+                    "[nexo] embedded torrent engine restart after settings save failed: {err}"
+                );
+            }
+        }
     }
     Ok(torrent_settings_dto(&saved, &store, &state.app_data_dir))
 }
@@ -1079,11 +1326,63 @@ pub async fn testTorrentConnection(
     };
     match plan {
         ConnectionPlan::Builtin { settings, app_data_dir } => {
-            Ok(test_builtin_connection_with_settings(&settings, &app_data_dir).await)
+            Ok(test_builtin_connection_with_manager(
+                Some(&state.torrent_engine),
+                &settings,
+                &app_data_dir,
+            )
+            .await)
         }
         ConnectionPlan::UTorrent(Ok(client)) => Ok(run_torrent_connection_test(&client).await),
         ConnectionPlan::UTorrent(Err(error)) => Ok(result_from_setup_error(error)),
     }
+}
+
+/// Recursively compute total bytes of regular files under `root`, without
+/// following symlinks. Returns `0` if `root` does not exist.
+pub fn compute_dir_size(root: &Path) -> u64 {
+    if !root.exists() {
+        return 0;
+    }
+    let mut total: u64 = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(path);
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub async fn getTorrentDownloadDirSize(state: State<'_, AppState>) -> Result<u64, String> {
+    let dir = {
+        let repository = state.repository.lock().map_err(|error| error.to_string())?;
+        let settings = if repository.has_desktop_parity_schema().unwrap_or(false) {
+            load_torrent_settings(&repository).map_err(|error| error.to_string())?
+        } else {
+            TorrentSettingsRecord::default()
+        };
+        effective_builtin_download_dir(&settings, &state.app_data_dir)
+    };
+    tauri::async_runtime::spawn_blocking(move || compute_dir_size(&dir))
+        .await
+        .map_err(|error| format!("failed to compute torrent download directory size: {error}"))
 }
 
 #[cfg(test)]
@@ -1168,6 +1467,7 @@ mod torrent_settings_tests {
     fn input(host: &str, port: u16) -> TorrentSettingsInput {
         TorrentSettingsInput {
             enabled: true,
+            scheme: None,
             endpoint_host: host.to_string(),
             endpoint_port: port,
             endpoint_base_path: "/gui/".to_string(),
@@ -1182,6 +1482,10 @@ mod torrent_settings_tests {
             builtin_seed_policy: TorrentSeedPolicy::StopAfterImport,
             builtin_download_rate_cap_bps: 0,
             builtin_upload_rate_cap_bps: 0,
+            seed_ratio_limit: None,
+            seed_time_limit_minutes: None,
+            builtin_socks_proxy_url: None,
+            builtin_bind_ip: None,
         }
     }
 
@@ -2011,5 +2315,85 @@ mod torrent_settings_tests {
         assert_eq!(result.status, TorrentConnectionStatus::InvalidConfig);
         let detail = result.detail.unwrap_or_default();
         assert!(detail.contains("download folder"), "detail was {detail}");
+    }
+
+    #[test]
+    fn test_connection_builtin_reuses_running_engine_without_port_collision() {
+        let app_data = test_app_data();
+        let manager = EmbeddedEngineManager::new();
+        // Pick an ephemeral free port and bind the running engine to it explicitly.
+        let free_port = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let settings = TorrentSettingsRecord {
+            engine: TorrentEngine::Builtin,
+            enabled: true,
+            consent_acknowledged: true,
+            builtin_listen_port: free_port,
+            builtin_bind_ip: Some("127.0.0.1".to_string()),
+            builtin_dht: false,
+            ..TorrentSettingsRecord::default()
+        };
+        run(async {
+            let _running = manager.acquire(&settings, app_data.path()).await.expect("start engine");
+            let result =
+                test_builtin_connection_with_manager(Some(&manager), &settings, app_data.path())
+                    .await;
+            assert_eq!(result.status, TorrentConnectionStatus::Ok, "detail: {:?}", result.detail);
+            assert!(manager.is_running().await, "connection test must not stop the live engine");
+            manager.shutdown().await;
+        });
+    }
+
+    #[test]
+    fn saves_and_validates_scheme_seed_limits_proxy_and_bind_ip() {
+        let repo = new_repository();
+        let mut draft = builtin_input("");
+        draft.scheme = Some("https".to_string());
+        draft.builtin_seed_policy = TorrentSeedPolicy::RemoveAndDeleteAfterImport;
+        draft.seed_ratio_limit = Some(1.5);
+        draft.seed_time_limit_minutes = Some(90);
+        draft.builtin_socks_proxy_url = Some("socks5h://127.0.0.1:1080".to_string());
+        draft.builtin_bind_ip = Some("127.0.0.1".to_string());
+
+        let saved = save_torrent_settings(&repo, &draft).unwrap();
+        assert_eq!(saved.endpoint_scheme, "https");
+        assert_eq!(saved.builtin_seed_policy, TorrentSeedPolicy::RemoveAndDeleteAfterImport);
+        assert_eq!(saved.seed_ratio_limit, Some(1.5));
+        assert_eq!(saved.seed_time_limit_minutes, Some(90));
+        assert_eq!(saved.builtin_socks_proxy_url.as_deref(), Some("socks5h://127.0.0.1:1080"));
+        assert_eq!(saved.builtin_bind_ip.as_deref(), Some("127.0.0.1"));
+
+        let loaded = load_torrent_settings(&repo).unwrap();
+        assert_eq!(loaded, saved);
+
+        // Invalid scheme, proxy, bind IP, and seed limits are rejected.
+        let mut bad_scheme = draft.clone();
+        bad_scheme.scheme = Some("ftp".to_string());
+        assert!(save_torrent_settings(&repo, &bad_scheme).is_err());
+
+        let mut bad_proxy = draft.clone();
+        bad_proxy.builtin_socks_proxy_url = Some("http://127.0.0.1:8080".to_string());
+        assert!(save_torrent_settings(&repo, &bad_proxy).is_err());
+
+        let mut bad_bind = draft.clone();
+        bad_bind.builtin_bind_ip = Some("not-an-ip".to_string());
+        assert!(save_torrent_settings(&repo, &bad_bind).is_err());
+
+        let mut bad_ratio = draft.clone();
+        bad_ratio.seed_ratio_limit = Some(-1.0);
+        assert!(save_torrent_settings(&repo, &bad_ratio).is_err());
+    }
+
+    #[test]
+    fn compute_dir_size_sums_nested_files_and_handles_missing_dir() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(compute_dir_size(&temp.path().join("nonexistent")), 0);
+        let nested = temp.path().join("a").join("b");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(temp.path().join("one.bin"), vec![0u8; 100]).unwrap();
+        std::fs::write(nested.join("two.bin"), vec![0u8; 250]).unwrap();
+        assert_eq!(compute_dir_size(temp.path()), 350);
     }
 }

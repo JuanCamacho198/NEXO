@@ -428,6 +428,8 @@ describe('SettingsTorrentSection component', () => {
           return { hasStoredUsername: false, hasStoredPassword: false };
         case 'testTorrentConnection':
           return testResult;
+        case 'getTorrentDownloadDirSize':
+          return 15 * 1024 * 1024;
         default:
           throw new Error(`unexpected command ${cmd}`);
       }
@@ -486,7 +488,7 @@ describe('SettingsTorrentSection component', () => {
     await user.selectOptions(screen.getByTestId('torrent-builtin-seed-policy'), 'keep-seeding');
     const downloadCap = screen.getByTestId('torrent-builtin-download-cap') as HTMLInputElement;
     await user.clear(downloadCap);
-    await user.type(downloadCap, '125000');
+    await user.type(downloadCap, '125');
 
     await user.click(screen.getByRole('button', { name: 'settings.torrent.save' }));
     await waitFor(() => expect(backend.current.builtinLsd).toBe(true));
@@ -494,12 +496,52 @@ describe('SettingsTorrentSection component', () => {
     expect(backend.current.builtinDownloadDir).toBe('C:\\Torrents');
     expect(backend.current.builtinListenPort).toBe(51413);
     expect(backend.current.builtinSeedPolicy).toBe('keep-seeding');
-    expect(backend.current.builtinDownloadRateCapBps).toBe(125000);
+    expect(backend.current.builtinDownloadRateCapBps).toBe(125 * 1024);
 
     await user.click(screen.getByRole('button', { name: 'settings.torrent.test.button' }));
     const result = await screen.findByTestId('torrent-test-result');
     expect(result.getAttribute('data-status')).toBe('ok');
     expect(result.textContent).toContain('settings.torrent.test.okBuiltin');
+  });
+
+  it('shows seed limits for keep-seeding, privacy fields, dir size, and LAN HTTP warning', async () => {
+    const user = userEvent.setup();
+    const backend = installBackend();
+    render(SettingsTorrentSection, { t });
+    const master = screen.getByTestId('torrent-master-switch') as HTMLButtonElement;
+    await waitFor(() => expect(master.disabled).toBe(false));
+
+    expect(await screen.findByTestId('torrent-builtin-dir-size')).toBeTruthy();
+    expect(screen.queryByTestId('torrent-seed-limits')).toBeNull();
+
+    await user.selectOptions(screen.getByTestId('torrent-builtin-seed-policy'), 'keep-seeding');
+    expect(screen.getByTestId('torrent-seed-limits')).toBeTruthy();
+
+    await user.type(screen.getByTestId('torrent-builtin-seed-ratio'), '2.5');
+    await user.type(screen.getByTestId('torrent-builtin-seed-time'), '120');
+    await user.type(screen.getByTestId('torrent-builtin-socks-proxy'), 'socks5://127.0.0.1:1080');
+    await user.type(screen.getByTestId('torrent-builtin-bind-ip'), '10.0.0.5');
+
+    await user.click(screen.getByRole('button', { name: 'settings.torrent.save' }));
+    await waitFor(() => expect(backend.current.seedRatioLimit).toBe(2.5));
+    expect(backend.current.seedTimeLimitMinutes).toBe(120);
+    expect(backend.current.builtinSocksProxyUrl).toBe('socks5://127.0.0.1:1080');
+    expect(backend.current.builtinBindIp).toBe('10.0.0.5');
+
+    await user.selectOptions(
+      screen.getByTestId('torrent-builtin-seed-policy'),
+      'remove-and-delete-after-import',
+    );
+    expect(screen.queryByTestId('torrent-seed-limits')).toBeNull();
+
+    await user.selectOptions(screen.getByTestId('torrent-engine-select'), 'utorrent');
+    expect(screen.queryByTestId('torrent-allow-lan-http-warning')).toBeNull();
+    await user.click(screen.getByTestId('torrent-allow-lan-switch'));
+    await waitFor(() => expect(backend.current.allowLan).toBe(true));
+    expect(screen.getByTestId('torrent-allow-lan-http-warning')).toBeTruthy();
+
+    await user.selectOptions(screen.getByTestId('torrent-endpoint-scheme'), 'https');
+    expect(screen.queryByTestId('torrent-allow-lan-http-warning')).toBeNull();
   });
 
   it('switches between builtin and uTorrent sections', async () => {

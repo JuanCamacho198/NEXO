@@ -8,10 +8,15 @@
     endpointValidationMessageKey,
     torrentConnectionMessageKey,
   } from '../useSettingsTorrent.svelte';
-  import type {
-    TorrentEngine,
-    TorrentSeedPolicy,
+  import {
+    TORRENT_MAX_BUILTIN_RATE_CAP_KBPS,
+    TORRENT_MAX_SEED_RATIO_LIMIT,
+    TORRENT_MAX_SEED_TIME_LIMIT_MINUTES,
+    type TorrentEngine,
+    type TorrentScheme,
+    type TorrentSeedPolicy,
   } from '$lib/shared/services/addons/torrentSettings';
+  import { formatBytes } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
 
   type Props = {
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -74,9 +79,23 @@
 
   function onSeedPolicyChange(event: Event): void {
     const value = (event.currentTarget as HTMLSelectElement).value;
-    state.setBuiltinSeedPolicy(
-      value === 'keep-seeding' ? 'keep-seeding' : ('stop-after-import' as TorrentSeedPolicy),
-    );
+    if (value === 'keep-seeding' || value === 'remove-and-delete-after-import') {
+      state.setBuiltinSeedPolicy(value);
+    } else {
+      state.setBuiltinSeedPolicy('stop-after-import' as TorrentSeedPolicy);
+    }
+  }
+
+  function onSchemeChange(event: Event): void {
+    const value = (event.currentTarget as HTMLSelectElement).value;
+    state.setScheme(value === 'https' ? 'https' : ('http' as TorrentScheme));
+  }
+
+  function parseOptionalNumber(raw: string): number | null {
+    const trimmed = raw.trim();
+    if (trimmed === '') return null;
+    const numeric = Number(trimmed);
+    return Number.isFinite(numeric) ? numeric : Number.NaN;
   }
 
   function onBuiltinToggle(event: Event, setter: (value: boolean) => void): void {
@@ -185,24 +204,50 @@
           </p>
         </div>
 
-        <p class="m-0 text-xs text-(--color-text-muted)" data-testid="torrent-builtin-default-dir">
-          {t('settings.torrent.builtin.defaultDir', {
-            dir: state.builtinDefaultDownloadDir || '',
-          })}
-        </p>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p
+            class="m-0 text-xs text-(--color-text-muted)"
+            data-testid="torrent-builtin-default-dir"
+          >
+            {t('settings.torrent.builtin.defaultDir', {
+              dir: state.builtinDefaultDownloadDir || '',
+            })}
+          </p>
+          {#if state.downloadDirSizeBytes !== null}
+            <p
+              class="m-0 text-xs tabular-nums text-(--color-text-muted)"
+              data-testid="torrent-builtin-dir-size"
+            >
+              {t('settings.torrent.builtin.downloadDir.size', {
+                size: formatBytes(state.downloadDirSizeBytes),
+              })}
+            </p>
+          {/if}
+        </div>
 
         <label class="flex flex-col gap-1 text-xs font-medium text-(--color-secondary)">
           {t('settings.torrent.builtin.downloadDir.label')}
-          <input
-            type="text"
-            class="w-full rounded-lg border border-(--color-border) bg-(--color-background) px-3 py-2 text-sm text-(--color-primary) placeholder:text-(--color-text-muted) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
-            placeholder={t('settings.torrent.builtin.downloadDir.placeholder')}
-            value={state.builtinDownloadDir}
-            disabled={isBusy}
-            data-testid="torrent-builtin-download-dir"
-            oninput={(event) =>
-              state.setBuiltinDownloadDir((event.currentTarget as HTMLInputElement).value)}
-          />
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              class="w-full rounded-lg border border-(--color-border) bg-(--color-background) px-3 py-2 text-sm text-(--color-primary) placeholder:text-(--color-text-muted) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+              placeholder={t('settings.torrent.builtin.downloadDir.placeholder')}
+              value={state.builtinDownloadDir}
+              disabled={isBusy}
+              data-testid="torrent-builtin-download-dir"
+              oninput={(event) =>
+                state.setBuiltinDownloadDir((event.currentTarget as HTMLInputElement).value)}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isBusy}
+              onclick={() => void state.handleBrowseDownloadDir()}
+              data-testid="torrent-builtin-browse-dir"
+            >
+              {t('settings.torrent.builtin.downloadDir.browse')}
+            </Button>
+          </div>
           <span class="font-normal text-(--color-text-muted)">
             {t('settings.torrent.builtin.downloadDir.hint')}
           </span>
@@ -293,11 +338,59 @@
             <option value="keep-seeding">
               {t('settings.torrent.builtin.seedPolicy.keepSeeding')}
             </option>
+            <option value="remove-and-delete-after-import">
+              {t('settings.torrent.builtin.seedPolicy.removeAndDeleteAfterImport')}
+            </option>
           </select>
           <span class="font-normal text-(--color-text-muted)">
             {t('settings.torrent.builtin.seedPolicy.hint')}
           </span>
         </label>
+
+        {#if state.builtinSeedPolicy === 'keep-seeding'}
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="torrent-seed-limits">
+            <label class="flex flex-col gap-1 text-xs font-medium text-(--color-secondary)">
+              {t('settings.torrent.builtin.seedRatioLimit.label')}
+              <input
+                type="number"
+                min="0"
+                max={TORRENT_MAX_SEED_RATIO_LIMIT}
+                step="0.1"
+                class="w-full rounded-lg border border-(--color-border) bg-(--color-background) px-3 py-2 text-sm text-(--color-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+                value={state.seedRatioLimit ?? ''}
+                disabled={isBusy}
+                data-testid="torrent-builtin-seed-ratio"
+                oninput={(event) =>
+                  state.setSeedRatioLimit(
+                    parseOptionalNumber((event.currentTarget as HTMLInputElement).value),
+                  )}
+              />
+              <span class="font-normal text-(--color-text-muted)">
+                {t('settings.torrent.builtin.seedRatioLimit.hint')}
+              </span>
+            </label>
+            <label class="flex flex-col gap-1 text-xs font-medium text-(--color-secondary)">
+              {t('settings.torrent.builtin.seedTimeLimitMinutes.label')}
+              <input
+                type="number"
+                min="0"
+                max={TORRENT_MAX_SEED_TIME_LIMIT_MINUTES}
+                step="1"
+                class="w-full rounded-lg border border-(--color-border) bg-(--color-background) px-3 py-2 text-sm text-(--color-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+                value={state.seedTimeLimitMinutes ?? ''}
+                disabled={isBusy}
+                data-testid="torrent-builtin-seed-time"
+                oninput={(event) =>
+                  state.setSeedTimeLimitMinutes(
+                    parseOptionalNumber((event.currentTarget as HTMLInputElement).value),
+                  )}
+              />
+              <span class="font-normal text-(--color-text-muted)">
+                {t('settings.torrent.builtin.seedTimeLimitMinutes.hint')}
+              </span>
+            </label>
+          </div>
+        {/if}
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label class="flex flex-col gap-1 text-xs font-medium text-(--color-secondary)">
@@ -305,14 +398,14 @@
             <input
               type="number"
               min="0"
-              max="1000000000"
+              max={TORRENT_MAX_BUILTIN_RATE_CAP_KBPS}
               step="1"
               class="w-full rounded-lg border border-(--color-border) bg-(--color-background) px-3 py-2 text-sm text-(--color-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
-              value={state.builtinDownloadRateCapBps}
+              value={state.builtinDownloadRateCapKbps}
               disabled={isBusy}
               data-testid="torrent-builtin-download-cap"
               oninput={(event) =>
-                state.setBuiltinDownloadRateCapBps(
+                state.setBuiltinDownloadRateCapKbps(
                   Number((event.currentTarget as HTMLInputElement).value),
                 )}
             />
@@ -322,14 +415,14 @@
             <input
               type="number"
               min="0"
-              max="1000000000"
+              max={TORRENT_MAX_BUILTIN_RATE_CAP_KBPS}
               step="1"
               class="w-full rounded-lg border border-(--color-border) bg-(--color-background) px-3 py-2 text-sm text-(--color-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
-              value={state.builtinUploadRateCapBps}
+              value={state.builtinUploadRateCapKbps}
               disabled={isBusy}
               data-testid="torrent-builtin-upload-cap"
               oninput={(event) =>
-                state.setBuiltinUploadRateCapBps(
+                state.setBuiltinUploadRateCapKbps(
                   Number((event.currentTarget as HTMLInputElement).value),
                 )}
             />
@@ -338,6 +431,41 @@
         <p class="m-0 text-xs text-(--color-text-muted)">
           {t('settings.torrent.builtin.rateCap.hint')}
         </p>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label class="flex flex-col gap-1 text-xs font-medium text-(--color-secondary)">
+            {t('settings.torrent.builtin.socksProxyUrl.label')}
+            <input
+              type="text"
+              class="w-full rounded-lg border border-(--color-border) bg-(--color-background) px-3 py-2 text-sm text-(--color-primary) placeholder:text-(--color-text-muted) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+              placeholder={t('settings.torrent.builtin.socksProxyUrl.placeholder')}
+              value={state.builtinSocksProxyUrl}
+              disabled={isBusy}
+              data-testid="torrent-builtin-socks-proxy"
+              oninput={(event) =>
+                state.setBuiltinSocksProxyUrl((event.currentTarget as HTMLInputElement).value)}
+            />
+            <span class="font-normal text-(--color-text-muted)">
+              {t('settings.torrent.builtin.socksProxyUrl.hint')}
+            </span>
+          </label>
+          <label class="flex flex-col gap-1 text-xs font-medium text-(--color-secondary)">
+            {t('settings.torrent.builtin.bindIp.label')}
+            <input
+              type="text"
+              class="w-full rounded-lg border border-(--color-border) bg-(--color-background) px-3 py-2 text-sm text-(--color-primary) placeholder:text-(--color-text-muted) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+              placeholder={t('settings.torrent.builtin.bindIp.placeholder')}
+              value={state.builtinBindIp}
+              disabled={isBusy}
+              data-testid="torrent-builtin-bind-ip"
+              oninput={(event) =>
+                state.setBuiltinBindIp((event.currentTarget as HTMLInputElement).value)}
+            />
+            <span class="font-normal text-(--color-text-muted)">
+              {t('settings.torrent.builtin.bindIp.hint')}
+            </span>
+          </label>
+        </div>
 
         {#if builtinErrorKey}
           <p role="alert" class="m-0 text-xs text-(--color-danger)">{t(builtinErrorKey)}</p>
@@ -358,7 +486,20 @@
             {t('settings.torrent.endpoint.description')}
           </p>
         </div>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <label class="flex flex-col gap-1 text-xs font-medium text-(--color-secondary)">
+            {t('settings.torrent.endpoint.scheme')}
+            <select
+              class="w-full rounded-lg border border-(--color-border) bg-(--color-background) px-3 py-2 text-sm text-(--color-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+              value={state.scheme}
+              disabled={isBusy}
+              data-testid="torrent-endpoint-scheme"
+              onchange={onSchemeChange}
+            >
+              <option value="http">http</option>
+              <option value="https">https</option>
+            </select>
+          </label>
           <label class="flex flex-col gap-1 text-xs font-medium text-(--color-secondary)">
             {t('settings.torrent.endpoint.host')}
             <input
@@ -452,6 +593,15 @@
         <p id="settings-torrent-allow-lan-warning" class="m-0 text-xs text-(--color-warning)">
           {t('settings.torrent.allowLan.warning')}
         </p>
+        {#if state.allowLan && state.scheme === 'http'}
+          <p
+            role="alert"
+            data-testid="torrent-allow-lan-http-warning"
+            class="m-0 rounded-md border border-(--color-warning)/50 bg-(--color-warning)/10 px-2.5 py-1.5 text-xs text-(--color-warning)"
+          >
+            {t('settings.torrent.allowLan.httpWarning')}
+          </p>
+        {/if}
       </div>
 
       <div
