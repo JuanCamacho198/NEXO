@@ -1,15 +1,9 @@
 package com.nexo.presentation.feature.auth
 
 import android.util.Log
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,10 +15,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -38,8 +32,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingExcept
 import com.nexo.domain.auth.AuthUiState
 import com.nexo.feature.auth.BuildConfig
 import com.nexo.feature.auth.R
-import com.nexo.ui.components.atoms.NexoButton
-import com.nexo.ui.components.atoms.NexoButtonVariant
+import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.tags.AuthTags
 import com.nexo.ui.util.safePainterResource
 import kotlinx.coroutines.launch
@@ -114,11 +107,6 @@ fun GoogleSignInButton(
     // colorScheme.error like onSetError() does.
     var neutralMessageRes by remember { mutableStateOf<Int?>(null) }
 
-    // Google's neutral button: white with dark text and a hairline, the variant
-    // its branding guidelines ask for on a light canvas like the auth screens.
-    val googleContainerColor = Color.White
-    val googleContentColor = Color(0xFF1F1F1F)
-
     val unexpectedCredentialTemplate = stringResource(R.string.auth_google_unexpected_credential)
     val unexpectedErrorTemplate = stringResource(R.string.auth_google_unexpected_error)
 
@@ -127,7 +115,8 @@ fun GoogleSignInButton(
     // catch block only has to pick one by resource id.
     val credentialMessageRes = rememberCredentialMessageResources()
 
-    NexoButton(
+    AuthPillButton(
+        label = stringResource(R.string.auth_continue_with_google),
         onClick = {
             // Drop inline feedback from the previous attempt before starting a new one.
             neutralMessageRes = null
@@ -186,27 +175,10 @@ fun GoogleSignInButton(
             }
         },
         enabled = buttonEnabled,
-        variant = NexoButtonVariant.FILLED,
-        shape = RoundedCornerShape(16.dp),
-        colors =
-            ButtonDefaults.buttonColors(
-                containerColor = googleContainerColor,
-                contentColor = googleContentColor,
-            ),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
-                .testTag(AuthTags.GOOGLE),
-    ) {
-        if (uiState.isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp).testTag(AuthTags.LOADING),
-                strokeWidth = 2.dp,
-                color = googleContentColor,
-            )
-        } else {
+        loading = uiState.isLoading,
+        tone = AuthPillTone.WHITE,
+        leadingIcon = {
+            // The vector carries a margin: 31dp of canvas draws a 26dp G.
             Icon(
                 painter =
                     safePainterResource(
@@ -216,16 +188,12 @@ fun GoogleSignInButton(
                     ),
                 contentDescription = null,
                 tint = Color.Unspecified,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(31.dp).graphicsLayer { alpha = if (buttonEnabled) 1f else 0.5f },
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.auth_continue_with_google),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-    }
+        },
+        trailingIcon = NexoIcons.ChevronRight,
+        modifier = Modifier.testTag(AuthTags.GOOGLE),
+    )
 
     if (!buttonEnabled) {
         Spacer(modifier = Modifier.height(8.dp))

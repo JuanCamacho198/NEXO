@@ -26,8 +26,8 @@
     <string name="auth_login_footer_link">Sign in</string>
     <string name="auth_login_footer_prefix">Already have an account?</string>
     <string name="auth_login_subtitle">Sign in to keep your library in sync.</string>
-    <string name="auth_or_login_with">OR SIGN IN WITH</string>
-    <string name="auth_or_register_with">OR SIGN UP WITH</string>
+    <string name="auth_or_login_with">Or sign in with your email</string>
+    <string name="auth_or_register_with">Or sign up with</string>
     <string name="auth_password_hide">Hide password</string>
     <string name="auth_password_hint">Minimum 8 characters, with letters and numbers.</string>
     <string name="auth_password_label">Password</string>
