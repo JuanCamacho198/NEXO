@@ -80,6 +80,22 @@ class AuthBookPlacementTest {
     }
 
     @Test
+    fun theBookAtTheLeftEdgeStaysWellClearOfTheBookmark() {
+        for (width in listOf(320f, 360f, 411f, 480f, 800f)) {
+            for (logoTop in listOf(60f, 104f, 180f, 270f)) {
+                for (logoWidth in listOf(132f, 156f, 196f, 249f)) {
+                    val scene = scene(width, logoTop, logoWidth, subtitleWidth = width - 48f, back = logoWidth < 180f)
+                    val sizes = sizes(scene)
+                    val book = placeAuthBooks(AuthBooks, sizes, scene)[LEFT_BOOK]
+                    if (book.visibility == 0f) continue
+                    val right = book.topLeft.x + sizes[LEFT_BOOK].width + AuthBooks[LEFT_BOOK].reach(sizes[LEFT_BOOK]).x
+                    assertTrue("$scene", scene.mark.left - right >= LeftBookMarkClearance - 0.01f)
+                }
+            }
+        }
+    }
+
+    @Test
     fun booksFollowTheLogoWithoutJumpsWhileTheFormOpens() {
         val frames =
             (270 downTo 60).map { logoTop ->
@@ -116,12 +132,16 @@ class AuthBookPlacementTest {
     }
 
     @Test
-    fun theBooksBesideTheLogoAreNotCutByTheScreenEdge() {
+    fun theScreenEdgeCropsAThirdOfTheLeftBookAndNoOther() {
         for (width in listOf(360f, 411f, 480f)) {
             val scene = scene(width = width, logoWidth = width * 249f / 411f, subtitleWidth = width - 48f)
             val sizes = sizes(scene)
             placeAuthBooks(AuthBooks, sizes, scene).forEachIndexed { index, book ->
-                assertTrue("$width dp, book $index", book.topLeft.x >= 0f && book.topLeft.x + sizes[index].width <= width)
+                if (index == LEFT_BOOK) {
+                    assertEquals("$width dp", -sizes[index].width / 3, book.topLeft.x, 0.1f)
+                } else {
+                    assertTrue("$width dp, book $index", book.topLeft.x >= 0f && book.topLeft.x + sizes[index].width <= width)
+                }
             }
         }
     }
@@ -145,5 +165,9 @@ class AuthBookPlacementTest {
                 .mapIndexedNotNull { index, book -> if (book.visibility > 0f) Rect(book.topLeft, sizes[index]) else null }
         assertTrue(shown.size < AuthBooks.size)
         shown.forEachIndexed { index, a -> shown.drop(index + 1).forEach { b -> assertTrue(gap(a, b) > 0f) } }
+    }
+
+    private companion object {
+        val LEFT_BOOK = AuthBooks.indexOfFirst { it.anchor == AuthBookAnchor.LEFT_OF_LOGO }
     }
 }

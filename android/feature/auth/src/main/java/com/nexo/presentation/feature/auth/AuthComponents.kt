@@ -62,6 +62,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -101,6 +104,7 @@ fun AuthScreenScaffold(
     showBackArrow: Boolean,
     onNavigateBack: () -> Unit,
     subtitle: String? = null,
+    opensTyping: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     AuthBrandTheme {
@@ -111,6 +115,7 @@ fun AuthScreenScaffold(
             AuthStage(
                 screenHeight = screenHeight,
                 logoWidths = if (showBackArrow) CompactLogoWidths else LogoWidths,
+                opensTyping = opensTyping,
                 modifier =
                     Modifier
                         .fillMaxSize()
@@ -371,7 +376,7 @@ fun AuthErrorText(uiState: AuthUiState) {
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
-            modifier = Modifier.testTag(AuthTags.ERROR),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(AuthTags.ERROR),
         )
     }
 }

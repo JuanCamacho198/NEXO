@@ -19,7 +19,7 @@ plugins {
 //
 // String policy: this module declares its own string resources. A key moved
 // here because every reference to it lived inside this module; `app_name`,
-// `nav_back` and `auth_snackbar_reset_email_sent` stay in :app because
+// `nav_back` and the `auth_snackbar_code_*` ones stay in :app because
 // non-auth code (or AuthViewModel) resolves them.
 //
 // BuildConfig policy: GoogleSignInButton needs GOOGLE_OAUTH_CLIENT_ID and

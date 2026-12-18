@@ -121,6 +121,34 @@ class DriveOAuthSessionTest {
         }
 
     @Test
+    fun accountChangedWhileInTheBrowser_savesNothing() =
+        runBlocking {
+            var owner: String? = "ana"
+            val session = DriveOAuthSession(CLIENT_ID, "redirect", store, api, currentOwner = { owner })
+            val auth = session.beginAuth()
+
+            for (now in listOf(null, "luis")) {
+                owner = now
+                assertEquals(DriveAuthResult.Canceled, session.complete("code-1", auth.state, auth.state, auth.verifier, auth.owner))
+            }
+            coVerify(exactly = 0) { api.exchange(any(), any(), any(), any()) }
+
+            owner = "ana"
+            coEvery { api.exchange(any(), any(), any(), any()) } answers {
+                owner = "luis"
+                Result.success(DriveTokenPair("access", "refresh"))
+            }
+            assertEquals(DriveAuthResult.Canceled, session.complete("code-1", auth.state, auth.state, auth.verifier, auth.owner))
+            verify(exactly = 0) { store.persist(any()) }
+        }
+
+    @Test
+    fun onlyNonGoogleAccountsAreAskedWhichDriveToUse() {
+        assertEquals("consent", drivePrompt(signedInWithGoogle = true))
+        assertEquals("select_account consent", drivePrompt(signedInWithGoogle = false))
+    }
+
+    @Test
     fun beginAuth_returnsVerifierChallengeAndState() {
         val auth = session.beginAuth()
         assertEquals(43, auth.verifier.length)

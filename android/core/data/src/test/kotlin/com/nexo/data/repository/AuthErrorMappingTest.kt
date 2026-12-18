@@ -2,6 +2,7 @@ package com.nexo.data.repository
 
 import com.nexo.domain.error.AppError
 import com.nexo.domain.error.AuthErrorCodes
+import com.nexo.domain.error.EmailSentRecently
 import com.nexo.domain.error.ErrorCategory
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import org.junit.Assert.assertEquals
@@ -34,10 +35,28 @@ class AuthErrorMappingTest {
 
     @Test
     fun toAuthError_mapsSupabaseCodes() {
-        assertEquals(AuthErrorCodes.RATE_LIMIT, toAuthError(Exception("over_email_send_rate_limit")).code)
+        assertEquals(AuthErrorCodes.RATE_LIMIT, toAuthError(Exception("over_request_rate_limit: Request rate limit reached")).code)
+        assertEquals(AuthErrorCodes.EMAIL_NOT_SENT, toAuthError(Exception("over_email_send_rate_limit: email rate limit exceeded")).code)
+        assertEquals(AuthErrorCodes.EMAIL_NOT_SENT, toAuthError(Exception("unexpected_failure: Error sending confirmation email")).code)
+        assertEquals(AuthErrorCodes.EMAIL_NOT_CONFIRMED, toAuthError(Exception("email_not_confirmed: Email not confirmed")).code)
+        assertEquals(AuthErrorCodes.OTP_EXPIRED, toAuthError(Exception("Token has expired or is invalid")).code)
+        assertEquals(
+            AuthErrorCodes.SAME_PASSWORD,
+            toAuthError(Exception("same_password: New password should be different from the old password.")).code,
+        )
+        assertEquals(AuthErrorCodes.WEAK_PASSWORD, toAuthError(Exception("weak_password: Password should be longer")).code)
         assertEquals(AuthErrorCodes.EMAIL_ALREADY_REGISTERED, toAuthError(Exception("User already registered")).code)
         assertEquals(AuthErrorCodes.INVALID_CREDENTIALS, toAuthError(Exception("Invalid login credentials")).code)
         assertEquals(AuthErrorCodes.OTP_EXPIRED, toAuthError(Exception("otp_expired")).code)
+    }
+
+    @Test
+    fun authResult_keepsHowLongToWait_whenAnEmailWentOutMomentsAgo() {
+        val result =
+            authResult<Unit> {
+                throw IllegalStateException("over_email_send_rate_limit: For security purposes, you can only request this after 42 seconds.")
+            }
+        assertEquals(42, (result.exceptionOrNull() as EmailSentRecently).retryInSeconds)
     }
 
     @Test

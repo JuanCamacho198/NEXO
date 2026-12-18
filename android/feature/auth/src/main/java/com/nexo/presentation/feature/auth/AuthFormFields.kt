@@ -42,9 +42,9 @@ import com.nexo.ui.tags.AuthTags
 
 private val FieldMinHeight = 58.dp
 private val FieldIconSize = 22.dp
-private val FieldFill = Color(0xFFFFFDFB)
-private val FieldHairline = Color(0xFFE8DED6)
-private val FieldShadow = Color(0xFFC98A5E)
+internal val AuthFieldFill = Color(0xFFFFFDFB)
+internal val AuthFieldHairline = Color(0xFFE8DED6)
+internal val AuthFieldShadow = Color(0xFFC98A5E)
 
 /**
  * Text field for the auth screens only: an opaque white pill with a hairline,
@@ -74,7 +74,7 @@ internal fun AuthTextField(
         when {
             isError -> MaterialTheme.colorScheme.error
             focused -> AuthOrange
-            else -> FieldHairline
+            else -> AuthFieldHairline
         }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -87,7 +87,7 @@ internal fun AuthTextField(
                     .heightIn(min = FieldMinHeight)
                     .dropShadow(AuthPillShape) {
                         radius = 10.dp.toPx()
-                        color = FieldShadow
+                        color = AuthFieldShadow
                         offset = Offset(0f, 3.dp.toPx())
                         alpha = 0.16f
                     }.border(if (focused || isError) 1.75.dp else 1.dp, borderColor, AuthPillShape)
@@ -114,9 +114,9 @@ internal fun AuthTextField(
             shape = AuthPillShape,
             colors =
                 TextFieldDefaults.colors(
-                    focusedContainerColor = FieldFill,
-                    unfocusedContainerColor = FieldFill,
-                    errorContainerColor = FieldFill,
+                    focusedContainerColor = AuthFieldFill,
+                    unfocusedContainerColor = AuthFieldFill,
+                    errorContainerColor = AuthFieldFill,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                     errorIndicatorColor = Color.Transparent,

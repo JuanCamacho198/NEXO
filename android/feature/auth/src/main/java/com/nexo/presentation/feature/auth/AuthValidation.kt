@@ -20,7 +20,7 @@ internal fun registerFormErrors(
     fieldErrors(
         AuthField.NAME to R.string.auth_field_name_required.takeIf { fullName.isBlank() },
         AuthField.EMAIL to emailError(email),
-        AuthField.PASSWORD to (passwordMissing(password) ?: R.string.auth_field_password_weak.takeIf { !isPasswordValid(password) }),
+        AuthField.PASSWORD to newPasswordError(password),
     )
 
 /** An existing password is not held to [isPasswordValid]: the account may predate it. */
@@ -28,6 +28,8 @@ internal fun loginFormErrors(
     email: String,
     password: String,
 ): Map<AuthField, Int> = fieldErrors(AuthField.EMAIL to emailError(email), AuthField.PASSWORD to passwordMissing(password))
+
+internal fun newPasswordFormErrors(password: String): Map<AuthField, Int> = fieldErrors(AuthField.PASSWORD to newPasswordError(password))
 
 internal fun forgotFormErrors(email: String): Map<AuthField, Int> = fieldErrors(AuthField.EMAIL to emailError(email))
 
@@ -37,6 +39,8 @@ private fun emailError(email: String): Int? =
         !EmailShape.matches(email) -> R.string.auth_field_email_invalid
         else -> null
     }
+
+private fun newPasswordError(password: String): Int? = passwordMissing(password) ?: R.string.auth_field_password_weak.takeIf { !isPasswordValid(password) }
 
 private fun passwordMissing(password: String): Int? = R.string.auth_field_password_required.takeIf { password.isEmpty() }
 

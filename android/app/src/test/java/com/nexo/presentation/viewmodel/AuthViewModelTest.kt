@@ -1,10 +1,12 @@
 package com.nexo.presentation.viewmodel
 
+import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
 import com.nexo.R
 import com.nexo.data.remote.sync.SyncOrchestrator
 import com.nexo.data.remote.sync.SyncState
 import com.nexo.domain.auth.AuthFailureKind
+import com.nexo.domain.auth.EmailCodePurpose
 import com.nexo.domain.error.AppError
 import com.nexo.domain.error.AuthErrorCodes
 import com.nexo.domain.error.ErrorCategory
@@ -13,6 +15,7 @@ import com.nexo.domain.model.AuthSession
 import com.nexo.domain.repository.AuthRepository
 import com.nexo.testutil.FakeStringResolver
 import com.nexo.testutil.MainDispatcherRule
+import io.mockk.mockk
 import io.mockk.unmockkAll
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -45,7 +48,6 @@ class AuthViewModelTest {
         val FAKE_STRINGS =
             FakeStringResolver(
                 mapOf(
-                    R.string.auth_snackbar_reset_email_sent to "Reset email sent",
                     R.string.auth_error_generic to "Couldn't sign in. Try again.",
                     R.string.auth_error_network to "Can't reach the server.",
                     R.string.auth_error_signup_stale_session to "Already registered or pending.",
@@ -76,6 +78,8 @@ class AuthViewModelTest {
                     isAuthConfigured = false,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
 
             advanceUntilIdle()
@@ -99,6 +103,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -130,6 +136,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -155,6 +163,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -189,6 +199,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -213,6 +225,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = true,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -233,6 +247,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -268,6 +284,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -302,6 +320,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -337,6 +357,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -347,7 +369,7 @@ class AuthViewModelTest {
         }
 
     @Test
-    fun resetPassword_sendsEmailAndClearsError_whenSucceeds() =
+    fun resetPassword_opensTheCodeScreen_whenSucceeds() =
         runTest {
             val repository =
                 FakeAuthRepository(
@@ -360,6 +382,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -369,10 +393,10 @@ class AuthViewModelTest {
             assertEquals("user@test.com", repository.lastResetPasswordEmail)
             assertNull(viewModel.uiState.value.errorMessage)
             assertEquals(AuthFailureKind.NONE, viewModel.uiState.value.failureKind)
-            assertEquals("user@test.com", viewModel.uiState.value.resetEmailSentTo)
-
-            viewModel.clearError()
-            assertNull(viewModel.uiState.value.resetEmailSentTo)
+            val request = viewModel.uiState.value.emailCode
+            assertEquals("user@test.com", request?.email)
+            assertEquals(EmailCodePurpose.RECOVERY, request?.purpose)
+            assertNull(viewModel.uiState.value.currentSession)
         }
 
     @Test
@@ -397,6 +421,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -405,40 +431,7 @@ class AuthViewModelTest {
 
             assertEquals("Couldn't sign in. Try again.", viewModel.uiState.value.errorMessage)
             assertEquals(AuthFailureKind.UNKNOWN, viewModel.uiState.value.failureKind)
-            assertNull(viewModel.uiState.value.resetEmailSentTo)
-        }
-
-    // ── resetPassword snackbar copy ──────────────────────────────────────
-    // Pins the exact text emitted through getString. The success path resolves
-    // auth_snackbar_reset_email_sent, which declares no format arguments; the
-    // failure path uses the exception message verbatim. Both are asserted so a
-    // change in the string seam cannot silently alter display copy.
-
-    @Test
-    fun resetPassword_emitsResetEmailSentSnackbar_whenSucceeds() =
-        runTest {
-            val repository =
-                FakeAuthRepository(
-                    resetPasswordResult = Result.success(Unit),
-                )
-            val viewModel =
-                AuthViewModel(
-                    authRepository = repository,
-                    syncOrchestrator = FakeSyncOrchestrator(),
-                    isAuthConfigured = true,
-                    hasAuthWiringIssue = false,
-                    stringResolver = FAKE_STRINGS,
-                )
-            advanceUntilIdle()
-
-            viewModel.uiEvent.test {
-                viewModel.resetPassword("user@test.com")
-
-                val event = awaitItem()
-                assertTrue("Expected snackbar, got ${event::class.simpleName}", event is UiEvent.ShowSnackbar)
-                assertEquals("Reset email sent", (event as UiEvent.ShowSnackbar).message)
-                cancelAndIgnoreRemainingEvents()
-            }
+            assertNull(viewModel.uiState.value.emailCode)
         }
 
     @Test
@@ -463,6 +456,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -497,6 +492,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -527,6 +524,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -556,6 +555,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -588,6 +589,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -626,6 +629,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 
@@ -656,6 +661,8 @@ class AuthViewModelTest {
                     isAuthConfigured = true,
                     hasAuthWiringIssue = false,
                     stringResolver = FAKE_STRINGS,
+                    emailCodeAuth = mockk(relaxed = true),
+                    savedState = SavedStateHandle(),
                 )
             advanceUntilIdle()
 

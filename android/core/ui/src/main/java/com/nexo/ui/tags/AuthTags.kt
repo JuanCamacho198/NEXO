@@ -8,6 +8,11 @@ object AuthTags {
     const val SIGNIN = "auth_signin_button"
     const val SIGNUP = "auth_signup_button"
     const val SEND_RESET = "auth_send_reset_button"
+    const val CODE = "auth_code_field"
+    const val CONFIRM_CODE = "auth_confirm_code_button"
+    const val RESEND_CODE = "auth_resend_code_link"
+    const val OTHER_EMAIL = "auth_other_email_link"
+    const val SAVE_PASSWORD = "auth_save_password_button"
     const val GOOGLE = "auth_google_button"
 
     /** Toggles the inline email/password form on the login screen. */

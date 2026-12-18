@@ -18,6 +18,9 @@ sealed class NexoDestination(
 
     data object AuthForgot : NexoDestination("auth/forgot")
 
+    /** Waits for an emailed code; only meaningful while the auth state has one pending. */
+    data object AuthCode : NexoDestination("auth/code")
+
     data object OnboardingGoal : NexoDestination("onboarding/goal")
 
     /**
