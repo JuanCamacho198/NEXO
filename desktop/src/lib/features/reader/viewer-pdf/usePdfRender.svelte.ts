@@ -194,8 +194,9 @@ export function createPdfRenderState(deps: PdfRenderDeps): {
     clearPrefetchTimer();
     const pdfDoc = deps.getPdfDoc();
     if (!pdfDoc) return;
-    const candidates = (goingBackward ? [pageNum - 1, pageNum + 1] : [pageNum + 1, pageNum - 1])
-      .filter((p) => p >= 1 && p <= pdfDoc.numPages);
+    const candidates = (
+      goingBackward ? [pageNum - 1, pageNum + 1] : [pageNum + 1, pageNum - 1]
+    ).filter((p) => p >= 1 && p <= pdfDoc.numPages);
     if (candidates.length === 0) return;
     prefetchTimer = setTimeout(() => {
       prefetchTimer = null;

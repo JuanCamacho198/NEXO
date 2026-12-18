@@ -66,7 +66,8 @@ export async function indexPdfTextIfNeeded(
       if (isCancelled()) return 'cancelled';
       const content = await pdfPage.getTextContent();
       const textContent = pageTextFromItems(content.items);
-      if (textContent) chunks.push({ locator: pdfPageLocator(page), chunkIndex: page, textContent });
+      if (textContent)
+        chunks.push({ locator: pdfPageLocator(page), chunkIndex: page, textContent });
     } finally {
       // Release per-page font/operator/text caches so background indexing doesn't
       // retain every PDFPageProxy in memory, while leaving the visible page intact.
