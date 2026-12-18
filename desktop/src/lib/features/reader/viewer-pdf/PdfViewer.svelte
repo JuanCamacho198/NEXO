@@ -219,6 +219,16 @@
     if (textLayer) textLayer.style.letterSpacing = `${readerSettings.letterSpacing}px`;
   });
   $effect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') {
+        renderState.clearRasterCache();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  });
+  $effect(() => {
     if (flatOutline.length > 0)
       onTocReady?.(
         flatOutline.map((e) => ({ id: e.item.id, title: e.item.title, depth: e.depth })),
