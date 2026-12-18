@@ -20,7 +20,7 @@ const userId = 'user-google-1';
 function show(overrides: Partial<Parameters<typeof shouldShowDrivePrompt>[0]> = {}): boolean {
   return shouldShowDrivePrompt({
     driveEnabled: false,
-    providerIsGoogle: true,
+    hasAccount: true,
     declinedForUser: null,
     currentUser: userId,
     ...overrides,
@@ -40,8 +40,8 @@ describe('shouldShowDrivePrompt', () => {
     expect(show({ driveEnabled: true })).toBe(false);
   });
 
-  it('never shows for non-Google providers', () => {
-    expect(show({ providerIsGoogle: false })).toBe(false);
+  it('never shows for anonymous or unsupported accounts', () => {
+    expect(show({ hasAccount: false })).toBe(false);
   });
 
   it('never shows without a signed-in user', () => {

@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +41,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.nexo.domain.auth.AuthFailureKind
 import com.nexo.domain.auth.AuthUiState
 import com.nexo.feature.auth.R
 import com.nexo.ui.icons.NexoIcons
@@ -55,14 +55,15 @@ fun LoginScreenContent(
     onContinueLocal: () -> Unit,
     onNavigateToRegister: () -> Unit,
     onNavigateToForgot: () -> Unit,
+    onCodeRequested: () -> Unit,
     onGoogleIdToken: (String) -> Unit,
     onSetError: (String) -> Unit,
     onSignIn: (email: String, password: String) -> Unit,
 ) {
     val buttonDisabledReason = resolveGoogleButtonDisabledReason(uiState)
-    var email by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var emailFormExpanded by remember { mutableStateOf(false) }
+    var emailFormExpanded by rememberSaveable { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val form = rememberAuthFormState()
     val submit = {
@@ -80,6 +81,7 @@ fun LoginScreenContent(
     LaunchedEffect(uiState.currentSession) {
         if (uiState.currentSession != null) onAuthenticated()
     }
+    OnCodeRequested(uiState, onCodeRequested)
     LaunchedEffect(buttonDisabledReason, uiState.failureKind) {
         Log.d(AUTH_SCREEN_TAG, "Google diagnostics: $buttonDisabledReason, configured=${uiState.isConfigured}, wiring=${uiState.hasWiringIssue}, loading=${uiState.isLoading}, failure=${uiState.failureKind}")
     }
@@ -157,12 +159,13 @@ fun RegisterScreenContent(
     uiState: AuthUiState,
     onAuthenticated: () -> Unit,
     onNavigateBack: () -> Unit,
+    onCodeRequested: () -> Unit,
     onGoogleIdToken: (String) -> Unit,
     onSetError: (String) -> Unit,
     onSignUp: (email: String, password: String, fullName: String) -> Unit,
 ) {
-    var fullName by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
+    var fullName by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
     val form = rememberAuthFormState()
@@ -175,7 +178,7 @@ fun RegisterScreenContent(
         }
     }
     LaunchedEffect(uiState.currentSession) { if (uiState.currentSession != null) onAuthenticated() }
-    LaunchedEffect(uiState.failureKind) { if (uiState.failureKind == AuthFailureKind.CONFIRMATION_PENDING) onNavigateBack() }
+    OnCodeRequested(uiState, onCodeRequested)
     AuthScreenScaffold(title = stringResource(R.string.auth_register_title), subtitle = stringResource(R.string.auth_register_subtitle), showBackArrow = true, onNavigateBack = onNavigateBack) {
         Spacer(modifier = Modifier.height(4.dp))
         Text(text = stringResource(R.string.auth_register_books_note), style = AuthText.Legal, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -237,49 +240,51 @@ fun ForgotScreenContent(
     uiState: AuthUiState,
     onAuthenticated: () -> Unit,
     onNavigateBack: () -> Unit,
-    onResetPassword: (email: String) -> Unit,
-    onTryAgain: () -> Unit,
+    onCodeRequested: () -> Unit,
+    onSendCode: (email: String) -> Unit,
 ) {
-    var email by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
     val form = rememberAuthFormState()
     val submit = {
         if (!uiState.isLoading) {
             form.submit(forgotFormErrors(email)) {
                 focusManager.clearFocus()
-                onResetPassword(email)
+                onSendCode(email)
             }
         }
     }
-    val sentTo = uiState.resetEmailSentTo
     LaunchedEffect(uiState.currentSession) { if (uiState.currentSession != null) onAuthenticated() }
+    OnCodeRequested(uiState, onCodeRequested)
     AuthScreenScaffold(
-        title = stringResource(if (sentTo == null) R.string.auth_forgot_title else R.string.auth_forgot_sent_title),
-        subtitle = if (sentTo == null) stringResource(R.string.auth_forgot_subtitle) else stringResource(R.string.auth_forgot_sent_subtitle, sentTo),
+        title = stringResource(R.string.auth_forgot_title),
+        subtitle = stringResource(R.string.auth_forgot_subtitle),
         showBackArrow = true,
         onNavigateBack = onNavigateBack,
     ) {
         Spacer(modifier = Modifier.height(AuthContentTopGap))
-        if (sentTo == null) {
-            EmailTextField(
-                value = email,
-                onValueChange = {
-                    email = it
-                    form.clear(AuthField.EMAIL)
-                },
-                contentType = ContentType.Username + ContentType.EmailAddress,
-                imeAction = ImeAction.Done,
-                onDone = submit,
-                errorMessage = form.errorFor(AuthField.EMAIL)?.let { stringResource(it) },
-                modifier = Modifier.focusRequester(form.focusRequester(AuthField.EMAIL)),
-            )
-            Spacer(modifier = Modifier.height(AuthButtonGap))
-            AuthPillButton(label = stringResource(R.string.auth_send_reset_email), onClick = submit, enabled = !uiState.isLoading, loading = uiState.isLoading, trailingIcon = NexoIcons.ChevronRight, modifier = Modifier.testTag(AuthTags.SEND_RESET))
-            AuthErrorText(uiState)
-        } else {
-            AuthPillButton(label = stringResource(R.string.auth_back_to_login), onClick = onNavigateBack, trailingIcon = NexoIcons.ChevronRight, modifier = Modifier.testTag(AuthTags.LOGIN_LINK))
-            Spacer(modifier = Modifier.height(11.dp))
-            AuthFooterLink(prefix = stringResource(R.string.auth_forgot_retry_prefix), link = stringResource(R.string.auth_forgot_retry_link), onClick = onTryAgain)
-        }
+        EmailTextField(
+            value = email,
+            onValueChange = {
+                email = it
+                form.clear(AuthField.EMAIL)
+            },
+            contentType = ContentType.Username + ContentType.EmailAddress,
+            imeAction = ImeAction.Done,
+            onDone = submit,
+            errorMessage = form.errorFor(AuthField.EMAIL)?.let { stringResource(it) },
+            modifier = Modifier.focusRequester(form.focusRequester(AuthField.EMAIL)),
+        )
+        Spacer(modifier = Modifier.height(AuthButtonGap))
+        AuthPillButton(label = stringResource(R.string.auth_send_reset_email), onClick = submit, enabled = !uiState.isLoading, loading = uiState.isLoading, trailingIcon = NexoIcons.ChevronRight, modifier = Modifier.testTag(AuthTags.SEND_RESET))
+        AuthErrorText(uiState)
     }
+}
+
+@Composable
+private fun OnCodeRequested(
+    uiState: AuthUiState,
+    onCodeRequested: () -> Unit,
+) {
+    LaunchedEffect(uiState.emailCode != null) { if (uiState.emailCode != null) onCodeRequested() }
 }

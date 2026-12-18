@@ -69,6 +69,9 @@ internal data class AuthBookPlacement(
 /** Closest a book may get to the logo, the text or the form, at any point of its float. */
 internal const val HeroClearance = 12f
 
+/** Closest the cropped book at the left edge may get to the bookmark of the logo. */
+internal const val LeftBookMarkClearance = 28f
+
 /** The logo bobs too, by this much each way. */
 internal const val HeroFloatDistance = 3f
 
@@ -77,8 +80,13 @@ private const val FadeRange = 10f
 private const val BookSpacing = 4f
 private const val ExitTravelFraction = 0.5f
 private const val RightBookInset = 0.22f
-private const val LeftBookInset = 0.18f
-private const val LeftBookMarkFraction = 0.85f
+private const val LeftBookMarkFraction = 0.35f
+
+/** Share of the left book that shows at rest; the screen edge crops the rest. */
+private const val LeftBookShown = 2f / 3f
+
+/** With less than this showing it would read as a scrap, so it fades out first. */
+private const val LeftBookMinShown = 0.35f
 
 private class Obstacle(
     val bounds: Rect,
@@ -128,7 +136,8 @@ internal fun placeAuthBooks(
                 taken.map { Obstacle(it, reach + Offset(BookSpacing, BookSpacing)) }
         val room = obstacles.minOfOrNull { bounds.separationFrom(it) } ?: FadeRange
         val belowStatusBar = bounds.top - scene.skyTop + FadeRange
-        val visibility = (min(room, belowStatusBar) / FadeRange).coerceIn(0f, 1f)
+        val enoughShown = if (spec.anchor == AuthBookAnchor.LEFT_OF_LOGO) bounds.right - bounds.width * LeftBookMinShown else FadeRange
+        val visibility = (minOf(room, belowStatusBar, enoughShown) / FadeRange).coerceIn(0f, 1f)
         // Counted even once faded out, so the books behind it do not pop as it goes.
         // With a back button the logo holds still, and the room is free for good.
         if (visibility > 0f || scene.backButton == null) taken += bounds
@@ -177,7 +186,7 @@ private fun restPosition(
             if (scene.backButton == null) above else besideSmallLogo(above, size, scene, clearance)
         }
         AuthBookAnchor.LEFT_OF_LOGO -> {
-            val right = min(scene.bookUnit * LeftBookInset, scene.mark.left - clearance.x)
+            val right = min(size.width * LeftBookShown, scene.mark.left - clearance.x - (LeftBookMarkClearance - HeroClearance))
             val lowestBottom =
                 listOfNotNull(scene.title, scene.subtitle, scene.content)
                     .filter { it.left - clearance.x < right }

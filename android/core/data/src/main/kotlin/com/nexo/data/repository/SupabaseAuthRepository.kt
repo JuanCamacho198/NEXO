@@ -11,6 +11,7 @@ import com.nexo.domain.error.AuthErrorCodes
 import com.nexo.domain.error.ErrorCategory
 import com.nexo.domain.model.AuthSession
 import com.nexo.domain.repository.AuthRepository
+import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.Google
 import io.github.jan.supabase.auth.providers.builtin.Email
@@ -28,11 +29,15 @@ import kotlinx.serialization.json.put
  * 2. The token is passed to [signInWithGoogleIdToken], which sends it to Supabase
  *    Auth via [IDToken] provider — no browser needed.
  * 3. Session is persisted automatically by supabase-kt's Auth plugin.
+ *
+ * @param emailLanguage Language tag the app is shown in, for the emails it triggers.
  */
 class SupabaseAuthRepository(
     private val sessionManager: SessionManager = SupabaseSessionManager(),
+    private val emailLanguage: () -> String = { DEFAULT_EMAIL_LOCALE },
+    private val appClient: () -> SupabaseClient = { SupabaseClientProvider.client },
 ) : AuthRepository {
-    private val supabase get() = SupabaseClientProvider.client
+    private val supabase get() = appClient()
 
     override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthSession> =
         authResult {
@@ -76,20 +81,28 @@ class SupabaseAuthRepository(
     ): Result<AuthSession> =
         authResult {
             val prior = supabase.auth.currentSessionOrNull()
-            supabase.auth.signUpWith(Email) {
-                this.email = email
-                this.password = password
-                // Extra user metadata on signup; surfaced back via
-                // `userMetadata["full_name"]` (see mapToAuthSession).
-                data = buildJsonObject { put("full_name", fullName) }
-            }
+            val created =
+                supabase.auth.signUpWith(Email) {
+                    this.email = email
+                    this.password = password
+                    // `full_name` is surfaced back via `userMetadata` (see
+                    // mapToAuthSession); the email templates pick their language
+                    // from `locale`.
+                    data =
+                        buildJsonObject {
+                            put("full_name", fullName)
+                            put("locale", emailLocale(emailLanguage()))
+                        }
+                }
             val fresh = supabase.auth.currentSessionOrNull()
             if (fresh == null) {
                 // No session after signUpWith: the project has "Confirm email"
                 // enabled, so the account was created but needs inbox
                 // confirmation. That is a normal first step for a NEW address,
-                // not a failure — surface it as an actionable message.
-                if (prior == null) {
+                // not a failure: the caller asks for the emailed code.
+                // Supabase hides that an address is taken behind a user with no
+                // identities: no code goes out, so the code screen would be a dead end.
+                if (prior == null && created?.identities?.isEmpty() != true) {
                     throw AppError(
                         category = ErrorCategory.AUTH,
                         code = AuthErrorCodes.SIGNUP_CONFIRMATION_PENDING,
@@ -170,24 +183,6 @@ class SupabaseAuthRepository(
             supabase.auth.currentSessionOrNull()?.providerToken
         }
 
-    // ── Helpers ────────────────────────────────────────────────────
-
-    private fun mapToAuthSession(user: UserInfo?): AuthSession? =
-        user?.let {
-            AuthSession(
-                userId = it.id,
-                email = it.email,
-                displayName =
-                    it.userMetadata?.get("full_name").asMetadataString()
-                        ?: it.userMetadata?.get("name").asMetadataString(),
-                photoUrl =
-                    it.userMetadata?.get("avatar_url").asMetadataString()
-                        ?: it.userMetadata?.get("picture").asMetadataString(),
-                provider = it.userMetadata?.get("provider").asMetadataString(),
-                createdAt = it.createdAt?.toString(),
-            )
-        }
-
     companion object {
         const val COMPONENT = "SupabaseAuthRepository"
 
@@ -203,7 +198,6 @@ class SupabaseAuthRepository(
          */
         const val RESET_PASSWORD_REDIRECT_URL = "nextpage://auth/reset-password"
         const val SIGNUP_STALE_SESSION_CODE = AuthErrorCodes.SIGNUP_STALE_SESSION
-        const val SIGNUP_CONFIRMATION_PENDING_CODE = AuthErrorCodes.SIGNUP_CONFIRMATION_PENDING
 
         /**
          * Unified failure message for sign-up when no fresh session is created
@@ -224,6 +218,12 @@ class SupabaseAuthRepository(
     }
 }
 
+private const val DEFAULT_EMAIL_LOCALE = "es"
+private const val ENGLISH_EMAIL_LOCALE = "en"
+
+/** The email templates exist in Spanish and English; anything else gets Spanish. */
+internal fun emailLocale(languageTag: String): String = if (languageTag.substringBefore('-').lowercase() == ENGLISH_EMAIL_LOCALE) ENGLISH_EMAIL_LOCALE else DEFAULT_EMAIL_LOCALE
+
 /**
  * Decides whether [signUpWith] produced a NEW account session.
  *
@@ -242,3 +242,19 @@ internal fun isSignUpNewSession(
     priorUserId: String?,
     freshUserId: String?,
 ): Boolean = freshUserId != null && (priorUserId == null || priorUserId != freshUserId)
+
+internal fun mapToAuthSession(user: UserInfo?): AuthSession? =
+    user?.let {
+        AuthSession(
+            userId = it.id,
+            email = it.email,
+            displayName =
+                it.userMetadata?.get("full_name").asMetadataString()
+                    ?: it.userMetadata?.get("name").asMetadataString(),
+            photoUrl =
+                it.userMetadata?.get("avatar_url").asMetadataString()
+                    ?: it.userMetadata?.get("picture").asMetadataString(),
+            provider = it.userMetadata?.get("provider").asMetadataString(),
+            createdAt = it.createdAt?.toString(),
+        )
+    }

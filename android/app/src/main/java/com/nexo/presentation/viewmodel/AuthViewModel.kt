@@ -1,20 +1,24 @@
 package com.nexo.presentation.viewmodel
 
 import android.util.Log
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nexo.BuildConfig
 import com.nexo.R
 import com.nexo.data.remote.sync.SyncOrchestrator
-import com.nexo.data.repository.SupabaseAuthRepository
 import com.nexo.domain.auth.AuthFailureKind
 import com.nexo.domain.auth.AuthUiState
+import com.nexo.domain.auth.EmailCodePurpose
 import com.nexo.domain.error.AppError
+import com.nexo.domain.error.AuthErrorCodes
+import com.nexo.domain.error.EmailSentRecently
 import com.nexo.domain.error.ErrorCategory
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.AuthSession
 import com.nexo.domain.repository.AuthRepository
+import com.nexo.domain.repository.EmailCodeAuth
 import com.nexo.domain.sync.OutboxDrainScheduler
 import com.nexo.presentation.util.StringResolver
 import com.nexo.presentation.util.authErrorMessageRes
@@ -52,6 +56,7 @@ import javax.inject.Named
  * @param isAuthConfigured Build-time flag indicating auth keys are wired in.
  * @param hasAuthWiringIssue Build-time flag indicating a DI wiring problem.
  * @param stringResolver Resolves user-facing copy without an Android Context.
+ * @param emailCodeAuth Checks emailed codes; driven by [emailCodes].
  */
 @HiltViewModel
 class AuthViewModel
@@ -62,6 +67,8 @@ class AuthViewModel
         @Named("isAuthConfigured") private val isAuthConfigured: Boolean,
         @Named("hasAuthWiringIssue") private val hasAuthWiringIssue: Boolean,
         private val stringResolver: StringResolver,
+        emailCodeAuth: EmailCodeAuth,
+        savedState: SavedStateHandle,
         /**
          * S6: schedules an outbox drain at app start for a restored session.
          * Defaults to a no-op so direct VM tests stay free of WorkManager.
@@ -104,6 +111,29 @@ class AuthViewModel
          * **Backpressure**: SharedFlow with default buffer; no replay for past events.
          */
         val uiEvent: SharedFlow<UiEvent> = _uiEvent.asSharedFlow()
+
+        /** The code screen's actions: confirm, resend, save the new password, leave. */
+        val emailCodes =
+            EmailCodeFlow(
+                state = _uiState,
+                scope = viewModelScope,
+                auth = emailCodeAuth,
+                saved = savedState,
+                host =
+                    object : EmailCodeHost {
+                        override suspend fun sendRecoveryCode(email: String) = authRepository.resetPassword(email)
+
+                        override suspend fun notifyCodeSent(alreadySent: Boolean) {
+                            val message = if (alreadySent) R.string.auth_snackbar_code_already_sent else R.string.auth_snackbar_code_sent
+                            _uiEvent.emit(UiEvent.ShowSnackbar(stringResolver.get(message)))
+                        }
+
+                        override fun failed(
+                            state: AuthUiState,
+                            error: Throwable?,
+                        ) = state.copy(errorMessage = userMessage(error), failureKind = classifyFailure(error))
+                    },
+            )
 
         init {
             _uiState.update {
@@ -235,10 +265,12 @@ class AuthViewModel
          * 1. Sets `isLoading = true`, clears `errorMessage`/`failureKind`.
          * 2. Calls [AuthRepository.signUp] with the full name (persisted as
          *    `full_name` metadata).
-         * 3. On result: clears loading, sets `currentSession` (or leaves null on
-         *    failure) and classifies `failureKind` (stale-session fix: a previous
+         * 3. When the address has to be confirmed first, opens the code screen
+         *    ([EmailCodeFlow.codeSent]) and stops there.
+         * 4. On any other result: clears loading, sets `currentSession` (or leaves null
+         *    on failure) and classifies `failureKind` (stale-session fix: a previous
          *    failure must never leak its kind into this call's result).
-         * 4. On failure: emits a `ShowSnackbar` event with the error message.
+         * 5. On failure: emits a `ShowSnackbar` event with the error message.
          *
          * @param email User email address.
          * @param password Account password.
@@ -259,17 +291,15 @@ class AuthViewModel
                 }
                 val result = authRepository.signUp(email, password, fullName)
                 val exception = result.exceptionOrNull()
-                // Confirmation-pending is not an error: the account was created and
-                // the user just needs to confirm by email. Keep the red error text
-                // clear and surface only the snackbar, then navigate to sign-in.
-                val isConfirmationPending =
-                    exception is AppError &&
-                        exception.code == SupabaseAuthRepository.SIGNUP_CONFIRMATION_PENDING_CODE
+                if (exception is EmailSentRecently || exception.hasCode(AuthErrorCodes.SIGNUP_CONFIRMATION_PENDING)) {
+                    emailCodes.codeSent(email, EmailCodePurpose.SIGN_UP, exception as? EmailSentRecently, signUpPassword = password)
+                    return@launch
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         currentSession = result.getOrNull(),
-                        errorMessage = if (isConfirmationPending) null else userMessage(exception),
+                        errorMessage = userMessage(exception),
                         failureKind = classifyFailure(exception),
                     )
                 }
@@ -285,10 +315,12 @@ class AuthViewModel
          * Side effects:
          * 1. Sets `isLoading = true`, clears `errorMessage`/`failureKind`.
          * 2. Calls [AuthRepository.signIn].
-         * 3. On result: clears loading, sets `currentSession` (or leaves null on
-         *    failure) and classifies `failureKind` (stale-session fix — same as
+         * 3. When the address was never confirmed, emails a new code and opens the code
+         *    screen ([EmailCodeFlow.confirmBeforeSignIn]) instead.
+         * 4. On any other result: clears loading, sets `currentSession` (or leaves null
+         *    on failure) and classifies `failureKind` (stale-session fix — same as
          *    [signUp]).
-         * 4. On failure: emits a `ShowSnackbar` event with the error message.
+         * 5. On failure: emits a `ShowSnackbar` event with the error message.
          *
          * @param email User email address.
          * @param password Account password.
@@ -306,6 +338,10 @@ class AuthViewModel
                     )
                 }
                 val result = authRepository.signIn(email, password)
+                if (result.exceptionOrNull().hasCode(AuthErrorCodes.EMAIL_NOT_CONFIRMED)) {
+                    emailCodes.confirmBeforeSignIn(email)
+                    return@launch
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -321,13 +357,13 @@ class AuthViewModel
         }
 
         /**
-         * Sends a password-reset email for [email].
+         * Emails a password-recovery code to [email].
          *
          * Side effects:
          * 1. Sets `isLoading = true`, clears `errorMessage`/`failureKind`.
          * 2. Calls [AuthRepository.resetPassword].
-         * 3. On success: clears any error, sets `resetEmailSentTo` and emits a
-         *    `ShowSnackbar` confirming the reset email was sent.
+         * 3. On success, or when a code went out less than a minute ago: opens the
+         *    code screen ([EmailCodeFlow.codeSent]).
          * 4. On failure: sets `errorMessage`/`failureKind` and emits a
          *    `ShowSnackbar` event.
          *
@@ -340,26 +376,15 @@ class AuthViewModel
                         isLoading = true,
                         errorMessage = null,
                         failureKind = AuthFailureKind.NONE,
-                        resetEmailSentTo = null,
                     )
                 }
-                val result = authRepository.resetPassword(email)
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = userMessage(result.exceptionOrNull()),
-                        failureKind = classifyFailure(result.exceptionOrNull()),
-                    )
+                val error = authRepository.resetPassword(email).exceptionOrNull()
+                if (error == null || error is EmailSentRecently) {
+                    emailCodes.codeSent(email, EmailCodePurpose.RECOVERY, error as? EmailSentRecently)
+                    return@launch
                 }
-                result.fold(
-                    onSuccess = {
-                        _uiState.update { it.copy(errorMessage = null, failureKind = AuthFailureKind.NONE, resetEmailSentTo = email) }
-                        _uiEvent.emit(UiEvent.ShowSnackbar(stringResolver.get(R.string.auth_snackbar_reset_email_sent)))
-                    },
-                    onFailure = { error ->
-                        _uiEvent.emit(UiEvent.ShowSnackbar(userMessage(error).orEmpty()))
-                    },
-                )
+                _uiState.update { it.copy(isLoading = false, errorMessage = userMessage(error), failureKind = classifyFailure(error)) }
+                _uiEvent.emit(UiEvent.ShowSnackbar(userMessage(error).orEmpty()))
             }
         }
 
@@ -452,8 +477,13 @@ class AuthViewModel
         }
 
         fun clearError() {
-            _uiState.update { it.copy(errorMessage = null, failureKind = AuthFailureKind.NONE, resetEmailSentTo = null) }
+            _uiState.update { it.copy(errorMessage = null, failureKind = AuthFailureKind.NONE) }
         }
+
+        /** A recovery code that was accepted must not outlive the screen that asked for it. */
+        override fun onCleared() = emailCodes.leave()
+
+        private fun Throwable?.hasCode(code: String) = this is AppError && this.code == code
 
         private fun logDiagnostics(context: String) {
             val state = _uiState.value
@@ -487,8 +517,7 @@ class AuthViewModel
 
         private fun classifyFailure(error: Throwable?): AuthFailureKind =
             when {
-                error is AppError && error.code == SupabaseAuthRepository.SIGNUP_CONFIRMATION_PENDING_CODE ->
-                    AuthFailureKind.CONFIRMATION_PENDING
+                error.hasCode(AuthErrorCodes.OTP_EXPIRED) -> AuthFailureKind.WRONG_CODE
                 (error as? AppError)?.category == ErrorCategory.CONFIG_ERROR -> AuthFailureKind.CONFIG_ERROR
                 (error as? AppError)?.category == ErrorCategory.WIRING_ERROR -> AuthFailureKind.WIRING_ERROR
                 error == null -> AuthFailureKind.NONE
@@ -525,6 +554,7 @@ class AuthViewModel
             private val isAuthConfigured: Boolean,
             private val hasAuthWiringIssue: Boolean,
             private val stringResolver: StringResolver,
+            private val emailCodeAuth: EmailCodeAuth,
             private val outboxDrainScheduler: OutboxDrainScheduler = OutboxDrainScheduler.NoOp,
         ) : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -535,6 +565,8 @@ class AuthViewModel
                     isAuthConfigured = isAuthConfigured,
                     hasAuthWiringIssue = hasAuthWiringIssue,
                     stringResolver = stringResolver,
+                    emailCodeAuth = emailCodeAuth,
+                    savedState = SavedStateHandle(),
                     outboxDrainScheduler = outboxDrainScheduler,
                 ) as T
         }

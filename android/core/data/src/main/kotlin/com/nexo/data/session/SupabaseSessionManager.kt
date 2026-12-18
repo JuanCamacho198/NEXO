@@ -11,7 +11,9 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.user.UserSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -203,6 +205,8 @@ class SupabaseSessionManager(
 
         private const val TAG = COMPONENT
 
+        private const val GOOGLE_PROVIDER = "google"
+
         /** Refresh an access token this many seconds before it actually expires. */
         private const val REFRESH_WINDOW_SECONDS = 60L
 
@@ -236,6 +240,24 @@ class SupabaseSessionManager(
                     ?.jsonPrimitive
                     ?.longOrNull
             }.getOrNull()
+
+        /**
+         * Whether the signed-in account can sign in with Google. Read from
+         * `app_metadata`, which the server owns; `user_metadata` carries no provider.
+         */
+        fun isGoogleAccount(): Boolean =
+            hasGoogleProvider(
+                runCatching {
+                    SupabaseClientProvider.client.auth
+                        .currentUserOrNull()
+                        ?.appMetadata
+                }.getOrNull(),
+            )
+
+        internal fun hasGoogleProvider(appMetadata: JsonObject?): Boolean {
+            val all = (appMetadata?.get("providers") as? JsonArray)?.map { it.asMetadataString() }.orEmpty()
+            return GOOGLE_PROVIDER in all + appMetadata?.get("provider").asMetadataString()
+        }
 
         /**
          * Forces one refresh after the server rejected the access token (401 /

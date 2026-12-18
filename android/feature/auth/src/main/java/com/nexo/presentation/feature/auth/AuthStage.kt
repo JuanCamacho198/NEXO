@@ -41,6 +41,9 @@ private val ForegroundBookReserve = 104.dp
 
 /** Share of the screen height the logo is centred at while the content leaves room for it. */
 private const val HeroCentreFraction = 0.355f
+
+/** The same for screens that open with the keyboard up, so what follows the field stays above it. */
+private const val TypingHeroCentreFraction = 0.17f
 private const val BooksClockMs = 24_000
 
 /**
@@ -83,6 +86,7 @@ internal fun AuthStage(
     subtitle: @Composable () -> Unit,
     content: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    opensTyping: Boolean = false,
 ) {
     val animate = rememberSystemAnimationsEnabled()
     val clock =
@@ -124,7 +128,7 @@ internal fun AuthStage(
         val fit =
             fitAuthHero(
                 room = screenHeight.toPx() - aroundLogo,
-                restingAir = screenHeight.toPx() * HeroCentreFraction - maxLogoHeight / 2 - logoBase,
+                restingAir = screenHeight.toPx() * (if (opensTyping) TypingHeroCentreFraction else HeroCentreFraction) - maxLogoHeight / 2 - logoBase,
                 minLogoHeight = logoWidths.start.dp.toPx() * logoRatio,
                 maxLogoHeight = maxLogoHeight,
             )

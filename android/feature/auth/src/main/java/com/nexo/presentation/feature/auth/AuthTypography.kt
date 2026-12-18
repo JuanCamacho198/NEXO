@@ -39,6 +39,7 @@ internal fun Typography.withAuthFont(): Typography =
 internal object AuthText {
     val Title = style(FontWeight.Bold, size = 31f, lineHeight = 39f)
     val Subtitle = style(FontWeight.Normal, size = 13.5f, lineHeight = 20f)
+    val Code = style(FontWeight.SemiBold, size = 24f, lineHeight = 30f)
     val Button = style(FontWeight.SemiBold, size = 16f, lineHeight = 21f)
     val Footer = style(FontWeight.Normal, size = 13.75f, lineHeight = 20f)
     val Divider = style(FontWeight.Normal, size = 13f, lineHeight = 18f)

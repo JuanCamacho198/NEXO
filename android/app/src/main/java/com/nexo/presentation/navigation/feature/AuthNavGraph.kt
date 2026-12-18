@@ -13,6 +13,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.nexo.data.repository.ReadingGoalRepository
 import com.nexo.presentation.feature.auth.AuthScreen
+import com.nexo.presentation.feature.auth.EmailCodeScreen
 import com.nexo.presentation.feature.auth.ForgotScreen
 import com.nexo.presentation.feature.auth.RegisterScreen
 import com.nexo.presentation.navigation.NexoDestination
@@ -24,7 +25,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * Feature NavGraph for auth: 3 routes (auth, auth/register, auth/forgot).
+ * Feature NavGraph for auth: 4 routes (auth, auth/register, auth/forgot, auth/code).
  *
  * Receives the host-scoped [authViewModel] and the [readingGoalRepository] the
  * landing-route decision reads.
@@ -42,6 +43,8 @@ fun NavGraphBuilder.authGraph(
         val scope = rememberCoroutineScope()
         return { scope.launch { navigateAfterAuthentication(navController, readingGoalRepository, authViewModel) } }
     }
+
+    val onCodeRequested: () -> Unit = { navController.navigate(NexoDestination.AuthCode.route) { launchSingleTop = true } }
 
     composable(
         route = NexoDestination.Auth.route,
@@ -73,6 +76,7 @@ fun NavGraphBuilder.authGraph(
                     launchSingleTop = true
                 }
             },
+            onCodeRequested = onCodeRequested,
         )
     }
 
@@ -90,6 +94,7 @@ fun NavGraphBuilder.authGraph(
                 authViewModel.clearError()
                 navController.popBackStack()
             },
+            onCodeRequested = onCodeRequested,
         )
     }
 
@@ -107,11 +112,25 @@ fun NavGraphBuilder.authGraph(
                 authViewModel.clearError()
                 navController.popBackStack()
             },
+            onCodeRequested = onCodeRequested,
+        )
+    }
+
+    composable(
+        route = NexoDestination.AuthCode.route,
+        enterTransition = { fadeIn() },
+        exitTransition = { fadeOut() },
+        popExitTransition = { fadeOut() },
+    ) {
+        EmailCodeScreen(
+            viewModel = authViewModel,
+            onAuthenticated = onAuthenticated(),
+            onClosed = { navController.popBackStack(NexoDestination.AuthCode.route, inclusive = true) },
         )
     }
 }
 
-private val authRoutes = setOf(NexoDestination.Auth.route, NexoDestination.AuthRegister.route, NexoDestination.AuthForgot.route)
+private val authRoutes = setOf(NexoDestination.Auth.route, NexoDestination.AuthRegister.route, NexoDestination.AuthForgot.route, NexoDestination.AuthCode.route)
 
 /**
  * The auth screens share their backdrop. Between them only the screen on top

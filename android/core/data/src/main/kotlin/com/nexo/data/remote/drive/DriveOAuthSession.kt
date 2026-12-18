@@ -28,11 +28,13 @@ fun driveOAuthRedirectUri(clientId: String): String {
  * @property challenge S256 code_challenge of [verifier] — sent in the authorize URL.
  * @property state Random CSRF token echoed through the redirect to prove the response
  *   belongs to this attempt (prevents login-CSRF).
+ * @property owner NEXO account the attempt belongs to. The browser step can outlast it.
  */
 data class AuthStart(
     val verifier: String,
     val challenge: String,
     val state: String,
+    val owner: String? = null,
 )
 
 /**
@@ -74,12 +76,14 @@ sealed interface DriveAuthResult {
  *   URL and, critically, in the token exchange — Google rejects mismatched redirect URIs).
  * @param tokenStore Persisted token sink; written exclusively on [DriveAuthResult.Success].
  * @param tokenApi Token-endpoint boundary (mocked in unit tests).
+ * @param currentOwner The signed-in NEXO account, which [tokenStore] saves tokens under.
  */
 class DriveOAuthSession(
     val clientId: String,
     val redirectUri: String,
     private val tokenStore: DriveTokenStore,
     private val tokenApi: DriveTokenApi,
+    private val currentOwner: () -> String? = { null },
 ) {
     /**
      * Start a fresh authorization attempt. The caller keeps the returned [AuthStart]
@@ -91,6 +95,7 @@ class DriveOAuthSession(
             verifier = verifier,
             challenge = Pkce.challenge(verifier),
             state = Pkce.generateVerifier(),
+            owner = currentOwner(),
         )
     }
 
@@ -103,12 +108,16 @@ class DriveOAuthSession(
      * @param returnedState The state echoed back in the redirect query.
      * @param verifier The verifier issued by [beginAuth]; a mismatch with the challenge
      *   sent at authorize time makes Google reject the exchange (nothing persists).
+     * @param owner The account that started the attempt. If another one (or none) is
+     *   signed in by now, the result is [DriveAuthResult.Canceled]: the tokens would
+     *   otherwise be saved under the wrong account.
      */
     suspend fun complete(
         code: String?,
         expectedState: String,
         returnedState: String?,
         verifier: String,
+        owner: String? = currentOwner(),
     ): DriveAuthResult {
         if (returnedState != expectedState) {
             return DriveAuthResult.Failure(
@@ -120,11 +129,12 @@ class DriveOAuthSession(
                 ),
             )
         }
-        if (code.isNullOrBlank()) {
+        if (code.isNullOrBlank() || owner != currentOwner()) {
             return DriveAuthResult.Canceled
         }
         return tokenApi.exchange(clientId, code, redirectUri, verifier).fold(
             onSuccess = { pair ->
+                if (owner != currentOwner()) return DriveAuthResult.Canceled
                 tokenStore.persist(pair)
                 DriveAuthResult.Success(pair.accessToken)
             },

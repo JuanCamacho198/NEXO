@@ -16,7 +16,9 @@ class AuthErrorMessagesTest {
                 AuthErrorCodes.INVALID_CREDENTIALS to R.string.auth_error_invalid_credentials,
                 AuthErrorCodes.OTP_EXPIRED to R.string.auth_error_otp_expired,
                 AuthErrorCodes.SIGNUP_STALE_SESSION to R.string.auth_error_signup_stale_session,
-                AuthErrorCodes.SIGNUP_CONFIRMATION_PENDING to R.string.auth_error_signup_confirmation_pending,
+                AuthErrorCodes.EMAIL_NOT_SENT to R.string.auth_error_email_not_sent,
+                AuthErrorCodes.WEAK_PASSWORD to R.string.auth_error_weak_password,
+                AuthErrorCodes.SAME_PASSWORD to R.string.auth_error_same_password,
                 AuthErrorCodes.FAILED to R.string.auth_error_generic,
             )
         expected.forEach { (code, res) -> assertEquals(code, res, authErrorMessageRes(code)) }

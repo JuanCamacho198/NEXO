@@ -26,9 +26,11 @@ let grantFileOnDisk = false;
 let liveUser: { id: string; app_metadata: { provider?: string; providers?: string[] } } | null;
 
 const mockSignInWithOAuth = vi.fn();
+const mockLinkIdentity = vi.fn();
 const mockExchangeCodeForSession = vi.fn();
 const mockRefreshSession = vi.fn();
 const mockGetSession = vi.fn();
+const mockSetSession = vi.fn();
 
 vi.mock('@fabianlars/tauri-plugin-oauth', () => ({
   start: (...args: unknown[]) => mockPluginStart(...args),
@@ -76,9 +78,11 @@ vi.mock('$lib/services/supabase', () => ({
   getSessionClient: () => ({
     auth: {
       signInWithOAuth: (...args: unknown[]) => mockSignInWithOAuth(...args),
+      linkIdentity: (...args: unknown[]) => mockLinkIdentity(...args),
       exchangeCodeForSession: (...args: unknown[]) => mockExchangeCodeForSession(...args),
       refreshSession: (...args: unknown[]) => mockRefreshSession(...args),
       getSession: (...args: unknown[]) => mockGetSession(...args),
+      setSession: (...args: unknown[]) => mockSetSession(...args),
     },
   }),
   getSupabaseUrl: () => 'https://supabase.test',
@@ -190,6 +194,11 @@ beforeEach(() => {
     data: { url: AUTHORIZE_URL, provider: 'google' },
     error: null,
   });
+  mockLinkIdentity.mockReset().mockResolvedValue({
+    data: { url: AUTHORIZE_URL, provider: 'google' },
+    error: null,
+  });
+  mockSetSession.mockReset().mockResolvedValue({ data: { session: null }, error: null });
   mockExchangeCodeForSession
     .mockReset()
     .mockResolvedValue({ data: { session: supabaseSession() }, error: null });
@@ -607,9 +616,115 @@ describe('isDriveReadyForSync', () => {
     await expect(isDriveReadyForSync()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
   });
 
-  it('does not keep asking an email account, which cannot reconnect', async () => {
+  it('surfaces AUTH_REQUIRED for an email account that lost its Drive grant (it can reconnect)', async () => {
     liveUser = { id: 'user-1', app_metadata: { provider: 'email', providers: ['email'] } };
     await loseGrant();
-    await expect(isDriveReadyForSync()).resolves.toBe(false);
+    await expect(isDriveReadyForSync()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+  });
+});
+
+describe('email account linking & account-switch guard', () => {
+  it('uses linkIdentity with select_account consent for email-only accounts', async () => {
+    liveUser = { id: 'user-email-1', app_metadata: { provider: 'email', providers: ['email'] } };
+    mockGetSession.mockResolvedValue({
+      data: {
+        session: supabaseSession({ user: { id: 'user-email-1' } }),
+      },
+      error: null,
+    });
+    mockExchangeCodeForSession.mockResolvedValue({
+      data: {
+        session: supabaseSession({ user: { id: 'user-email-1' } }),
+      },
+      error: null,
+    });
+
+    const pending = beginDriveConnect();
+    await waitForConnectStarted();
+    expect(mockLinkIdentity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'google',
+        options: expect.objectContaining({
+          queryParams: { access_type: 'offline', prompt: 'select_account consent' },
+        }),
+      }),
+    );
+    expect(mockSignInWithOAuth).not.toHaveBeenCalled();
+
+    fireCallback(`code=ok&state=${authorizeStateFromOpenUrl()}`);
+    const result = await pending;
+    expect(result).toEqual({ kind: 'success', accessToken: 'access-1' });
+    expect(mockSaveDriveGrant).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels, rolls back session, and persists nothing if exchange switches NEXO accounts', async () => {
+    liveUser = { id: 'user-email-1', app_metadata: { provider: 'email', providers: ['email'] } };
+    mockGetSession.mockResolvedValue({
+      data: {
+        session: supabaseSession({
+          access_token: 'orig-access',
+          refresh_token: 'orig-refresh',
+          user: { id: 'user-email-1' },
+        }),
+      },
+      error: null,
+    });
+    mockExchangeCodeForSession.mockResolvedValue({
+      data: {
+        session: supabaseSession({ user: { id: 'different-user-2' } }),
+      },
+      error: null,
+    });
+
+    const pending = beginDriveConnect();
+    await waitForConnectStarted();
+    fireCallback(`code=switched&state=${authorizeStateFromOpenUrl()}`);
+
+    const result = await pending;
+    expect(result).toEqual({ kind: 'canceled' });
+    expect(mockSetSession).toHaveBeenCalledWith({
+      access_token: 'orig-access',
+      refresh_token: 'orig-refresh',
+    });
+    expect(mockSaveDriveGrant).not.toHaveBeenCalled();
+    expect(driveState.isAuthorized).toBe(false);
+  });
+
+  it('cancels and persists nothing if the signed-in account changes while the browser is open', async () => {
+    liveUser = { id: 'user-email-1', app_metadata: { provider: 'email', providers: ['email'] } };
+    mockGetSession.mockResolvedValue({
+      data: { session: supabaseSession({ user: { id: 'user-email-1' } }) },
+      error: null,
+    });
+
+    const pending = beginDriveConnect();
+    await waitForConnectStarted();
+    liveUser = { id: 'user-other', app_metadata: { provider: 'email', providers: ['email'] } };
+    fireCallback(`code=late&state=${authorizeStateFromOpenUrl()}`);
+
+    const result = await pending;
+    expect(result).toEqual({ kind: 'canceled' });
+    expect(mockExchangeCodeForSession).not.toHaveBeenCalled();
+    expect(mockSaveDriveGrant).not.toHaveBeenCalled();
+  });
+
+  it('reports identity_already_exists when Google account already has its own NEXO account', async () => {
+    liveUser = { id: 'user-email-1', app_metadata: { provider: 'email', providers: ['email'] } };
+    mockGetSession.mockResolvedValue({
+      data: { session: supabaseSession({ user: { id: 'user-email-1' } }) },
+      error: null,
+    });
+
+    const pending = beginDriveConnect();
+    await waitForConnectStarted();
+    fireCallback('error=server_error&error_code=identity_already_exists&error_description=Identity+is+already+linked+to+another+user');
+
+    const result = await pending;
+    expect(result.kind).toBe('failure');
+    if (result.kind === 'failure') {
+      expect(result.code).toBe('identity_already_exists');
+    }
+    expect(mockSaveDriveGrant).not.toHaveBeenCalled();
+    expect(driveState.lastError).toBe('identity_already_exists');
   });
 });

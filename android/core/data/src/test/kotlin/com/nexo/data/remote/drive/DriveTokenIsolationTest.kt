@@ -80,6 +80,20 @@ class DriveTokenIsolationTest {
     }
 
     @Test
+    fun `the in-memory fallback keeps accounts apart too`() {
+        val provider = providerFor(TEST_USER_ID)
+        val store = InMemoryDriveTokenStore(provider::currentUserId)
+        store.persist(DriveTokenPair(accessToken = "a-access", refreshToken = "a-refresh"))
+
+        provider.set(OTHER_USER_ID)
+        assertFalse(store.isAuthorized())
+        provider.clear()
+        assertFalse(store.isAuthorized())
+        provider.set(TEST_USER_ID)
+        assertEquals("a-access", store.accessToken())
+    }
+
+    @Test
     fun `clear removes only the active account's tokens`() {
         val accountA = storeFor(providerFor(TEST_USER_ID))
         val accountB = storeFor(providerFor(OTHER_USER_ID))

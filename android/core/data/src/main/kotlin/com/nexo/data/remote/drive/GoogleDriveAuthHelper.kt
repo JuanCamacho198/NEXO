@@ -35,10 +35,14 @@ import kotlinx.coroutines.launch
  * client ID would require `client_secret` and must NOT be used here.
  *
  * This is a separate, independent OAuth flow from Supabase auth.
+ *
+ * @param signedInWithGoogle Whether the NEXO account is a Google one. Any other account
+ *   says nothing about whose Drive to use, so Google then asks which one.
  */
 class GoogleDriveAuthHelper(
     private val context: Context,
     private val session: DriveOAuthSession,
+    private val signedInWithGoogle: () -> Boolean = { true },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -105,7 +109,7 @@ class GoogleDriveAuthHelper(
         val code = uri.getQueryParameter("code")
         val returnedState = uri.getQueryParameter("state")
         scope.launch {
-            _authResult.value = session.complete(code, pending.state, returnedState, pending.verifier)
+            _authResult.value = session.complete(code, pending.state, returnedState, pending.verifier, pending.owner)
         }
     }
 
@@ -126,7 +130,7 @@ class GoogleDriveAuthHelper(
             .appendQueryParameter("code_challenge_method", "S256")
             .appendQueryParameter("state", auth.state)
             .appendQueryParameter("access_type", "offline")
-            .appendQueryParameter("prompt", "consent")
+            .appendQueryParameter("prompt", drivePrompt(signedInWithGoogle()))
             .build()
             .toString()
 
@@ -149,28 +153,31 @@ class GoogleDriveAuthHelper(
     }
 }
 
+/** `consent` is what makes Google return a refresh token; `select_account` shows the account list. */
+internal fun drivePrompt(signedInWithGoogle: Boolean): String = if (signedInWithGoogle) "consent" else "select_account consent"
+
 /**
  * Purely in-memory [DriveTokenStore] fallback used when EncryptedSharedPreferences
- * cannot be built (e.g., key corruption). Not used in production; kept for symmetry
- * and trivial testability.
+ * cannot be built (e.g., key corruption). Scoped by [owner] like the encrypted one.
  */
-class InMemoryDriveTokenStore : DriveTokenStore {
-    private var access: String? = null
-    private var refresh: String? = null
+class InMemoryDriveTokenStore(
+    private val owner: () -> String? = { "" },
+) : DriveTokenStore {
+    private val pairs = mutableMapOf<String, DriveTokenPair>()
 
-    override fun accessToken(): String? = access
+    private fun pair(): DriveTokenPair? = owner()?.let { pairs[it] }
 
-    override fun refreshToken(): String? = refresh
+    override fun accessToken(): String? = pair()?.accessToken
 
-    override fun isAuthorized(): Boolean = !access.isNullOrBlank()
+    override fun refreshToken(): String? = pair()?.refreshToken
+
+    override fun isAuthorized(): Boolean = !accessToken().isNullOrBlank()
 
     override fun persist(pair: DriveTokenPair) {
-        access = pair.accessToken
-        refresh = pair.refreshToken
+        owner()?.let { pairs[it] = pair }
     }
 
     override fun clear() {
-        refresh = null
-        access = null
+        owner()?.let { pairs.remove(it) }
     }
 }

@@ -27,7 +27,7 @@ class DriveConnectPromptGateTest {
             gate.shouldShow(
                 importSucceeded = true,
                 driveEnabled = false,
-                providerIsGoogle = true,
+                accountEmail = EMAIL,
                 declinedForUser = null,
                 currentUser = userId,
             ),
@@ -42,7 +42,7 @@ class DriveConnectPromptGateTest {
             gate.shouldShow(
                 importSucceeded = true,
                 driveEnabled = false,
-                providerIsGoogle = true,
+                accountEmail = EMAIL,
                 declinedForUser = declinedForUser,
                 currentUser = userId,
             ),
@@ -57,7 +57,7 @@ class DriveConnectPromptGateTest {
             gate.shouldShow(
                 importSucceeded = true,
                 driveEnabled = true,
-                providerIsGoogle = true,
+                accountEmail = EMAIL,
                 declinedForUser = null,
                 currentUser = userId,
             ),
@@ -72,26 +72,28 @@ class DriveConnectPromptGateTest {
             gate.shouldShow(
                 importSucceeded = false,
                 driveEnabled = false,
-                providerIsGoogle = true,
+                accountEmail = EMAIL,
                 declinedForUser = null,
                 currentUser = userId,
             ),
         )
     }
 
-    // ── Spec scenario: no Google sign-in → never ──
+    // ── Anonymous sessions have a user id but no address → never ──
 
     @Test
-    fun nonGoogleProvider_neverShows() {
-        assertFalse(
-            gate.shouldShow(
-                importSucceeded = true,
-                driveEnabled = false,
-                providerIsGoogle = false,
-                declinedForUser = null,
-                currentUser = userId,
-            ),
-        )
+    fun anonymousAccount_neverShows() {
+        for (none in listOf(null, "")) {
+            assertFalse(
+                gate.shouldShow(
+                    importSucceeded = true,
+                    driveEnabled = false,
+                    accountEmail = none,
+                    declinedForUser = null,
+                    currentUser = userId,
+                ),
+            )
+        }
     }
 
     @Test
@@ -100,7 +102,7 @@ class DriveConnectPromptGateTest {
             gate.shouldShow(
                 importSucceeded = true,
                 driveEnabled = false,
-                providerIsGoogle = true,
+                accountEmail = EMAIL,
                 declinedForUser = null,
                 currentUser = null,
             ),
@@ -117,7 +119,7 @@ class DriveConnectPromptGateTest {
             gate.shouldShow(
                 importSucceeded = true,
                 driveEnabled = false,
-                providerIsGoogle = true,
+                accountEmail = EMAIL,
                 declinedForUser = declinedForUser,
                 currentUser = "user-B",
             ),
@@ -135,7 +137,7 @@ class DriveConnectPromptGateTest {
             gate.shouldShow(
                 importSucceeded = true,
                 driveEnabled = true,
-                providerIsGoogle = true,
+                accountEmail = EMAIL,
                 declinedForUser = declinedForUser,
                 currentUser = userId,
             ),
@@ -147,7 +149,7 @@ class DriveConnectPromptGateTest {
             gate.shouldShow(
                 importSucceeded = true,
                 driveEnabled = false,
-                providerIsGoogle = true,
+                accountEmail = EMAIL,
                 declinedForUser = null,
                 currentUser = userId,
             ),
@@ -166,5 +168,9 @@ class DriveConnectPromptGateTest {
         assertNull(gate.markDeclined(null))
         assertNull(gate.markDeclined(""))
         assertNull(gate.markDeclined("   "))
+    }
+
+    private companion object {
+        const val EMAIL = "ana@correo.com"
     }
 }

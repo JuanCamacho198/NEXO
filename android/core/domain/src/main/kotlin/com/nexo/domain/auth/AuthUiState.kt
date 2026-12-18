@@ -15,8 +15,8 @@ enum class AuthFailureKind {
     /** Failure caused by a wiring/dependency problem in the auth chain. */
     WIRING_ERROR,
 
-    /** Sign-up created the account but email confirmation is pending. */
-    CONFIRMATION_PENDING,
+    /** The emailed code is wrong or no longer valid; the server does not say which. */
+    WRONG_CODE,
 
     /** Failure that does not match the known categories. */
     UNKNOWN,
@@ -37,7 +37,7 @@ enum class AuthFailureKind {
  * @property isLoading `true` while an auth call is in flight.
  * @property errorMessage Human-readable error string from the last failed call (or `null`).
  * @property failureKind Coarse classification of [errorMessage] (see [AuthFailureKind]).
- * @property resetEmailSentTo Address the last password-reset email went to, until the next attempt or [AuthViewModel.clearError].
+ * @property emailCode The emailed code being waited for (sign-up confirmation or password recovery), or `null`.
  */
 data class AuthUiState(
     val currentSession: AuthSession? = null,
@@ -47,5 +47,5 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val failureKind: AuthFailureKind = AuthFailureKind.NONE,
-    val resetEmailSentTo: String? = null,
+    val emailCode: EmailCodeRequest? = null,
 )

@@ -1,6 +1,7 @@
 package com.nexo.di.modules
 
 import android.content.Context
+import androidx.appcompat.app.AppCompatDelegate
 import com.nexo.BuildConfig
 import com.nexo.data.local.dao.AddonDao
 import com.nexo.data.local.dao.BookDao
@@ -73,6 +74,7 @@ import com.nexo.data.remote.sync.SharedPreferencesDiscardedChangesStore
 import com.nexo.data.remote.sync.StorageSyncRemoteDataSource
 import com.nexo.data.remote.sync.SyncService
 import com.nexo.data.repository.SupabaseAuthRepository
+import com.nexo.data.repository.SupabaseEmailCodeAuth
 import com.nexo.data.session.EncryptedSessionSettings
 import com.nexo.data.session.InMemorySessionStore
 import com.nexo.data.session.PreferencesSessionStore
@@ -91,6 +93,7 @@ import com.nexo.domain.error.ErrorCategory
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogFileSource
 import com.nexo.domain.repository.AuthRepository
+import com.nexo.domain.repository.EmailCodeAuth
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.sync.OutboxDrainScheduler
 import com.nexo.presentation.navigation.CollectionInstallController
@@ -113,6 +116,7 @@ import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import java.util.Locale
 import javax.inject.Named
 import javax.inject.Singleton
 import io.github.jan.supabase.auth.SessionManager as SupabaseAuthSessionManager
@@ -152,7 +156,7 @@ object NetworkModule {
         activeUserProvider: ActiveUserProvider,
     ): DriveTokenStore =
         runCatching { EncryptedDriveTokenStore(context, activeUserProvider) }
-            .getOrElse { InMemoryDriveTokenStore() }
+            .getOrElse { InMemoryDriveTokenStore(activeUserProvider::currentUserId) }
 
     @Provides
     @Singleton
@@ -198,12 +202,14 @@ object NetworkModule {
     fun provideDriveOAuthSession(
         tokenStore: DriveTokenStore,
         tokenApi: DriveTokenApi,
+        activeUserProvider: ActiveUserProvider,
     ): DriveOAuthSession =
         DriveOAuthSession(
             clientId = BuildConfig.GOOGLE_OAUTH_ANDROID_CLIENT_ID,
             redirectUri = driveOAuthRedirectUri(BuildConfig.GOOGLE_OAUTH_ANDROID_CLIENT_ID),
             tokenStore = tokenStore,
             tokenApi = tokenApi,
+            currentOwner = activeUserProvider::currentUserId,
         )
 
     /**
@@ -217,7 +223,12 @@ object NetworkModule {
     fun provideGoogleDriveAuthHelper(
         @ApplicationContext context: Context,
         session: DriveOAuthSession,
-    ): GoogleDriveAuthHelper = GoogleDriveAuthHelper(context = context, session = session)
+    ): GoogleDriveAuthHelper =
+        GoogleDriveAuthHelper(
+            context = context,
+            session = session,
+            signedInWithGoogle = SupabaseSessionManager::isGoogleAccount,
+        )
 
     @Provides
     @Singleton
@@ -281,7 +292,17 @@ object NetworkModule {
     @Singleton
     fun provideAuthRepository(
         sessionManager: SessionManager,
-    ): AuthRepository = SupabaseAuthRepository(sessionManager = sessionManager)
+    ): AuthRepository =
+        SupabaseAuthRepository(
+            sessionManager = sessionManager,
+            emailLanguage = { (AppCompatDelegate.getApplicationLocales()[0] ?: Locale.getDefault()).language },
+        )
+
+    @Provides
+    @Singleton
+    fun provideEmailCodeAuth(
+        sessionManager: SessionManager,
+    ): EmailCodeAuth = SupabaseEmailCodeAuth(sessionManager = sessionManager)
 
     // ── Sync ────────────────────────────────────────────────────────────
 

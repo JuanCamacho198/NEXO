@@ -20,6 +20,9 @@ interface AuthRepository {
     /**
      * Registers a new account with email and password.
      *
+     * Fails with `AuthErrorCodes.SIGNUP_CONFIRMATION_PENDING` when the account was
+     * created and waits for the emailed code ([EmailCodeAuth.confirmSignUp]).
+     *
      * @param email User email address.
      * @param password Account password.
      * @param fullName User's full name, persisted as `full_name` metadata.
@@ -31,7 +34,9 @@ interface AuthRepository {
     ): Result<AuthSession>
 
     /**
-     * Sends a password-reset email for [email].
+     * Emails a password-recovery code to [email], for
+     * [EmailCodeAuth.verifyRecoveryCode]. The server answers the same
+     * whether or not the address has an account.
      *
      * Default implementation returns [UnsupportedOperationException] so existing
      * fakes/stubs keep compiling; only the Supabase-backed repository implements it.

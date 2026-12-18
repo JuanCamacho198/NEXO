@@ -21,36 +21,56 @@
   // path (X, backdrop, Escape) clears the request without persisting a
   // decline — only "Not now" records the per-user decline marker.
   let dialogOpen = $state(false);
+  let conflictMessage = $state<string | null>(null);
 
   $effect(() => {
-    dialogOpen = downloadableCatalog.drivePromptPending;
+    if (downloadableCatalog.drivePromptPending) {
+      dialogOpen = true;
+      conflictMessage = null;
+    } else if (!conflictMessage) {
+      dialogOpen = false;
+    }
   });
 
   $effect(() => {
-    if (!dialogOpen) clearDrivePrompt();
+    if (!dialogOpen) {
+      conflictMessage = null;
+      clearDrivePrompt();
+    }
   });
 
   async function handleConnect(): Promise<void> {
+    conflictMessage = null;
     clearDrivePrompt();
     const result = await beginDriveConnect();
-    if (result.kind === 'success') await resumePendingDownload();
+    if (result.kind === 'success') {
+      dialogOpen = false;
+      await resumePendingDownload();
+    } else if (result.kind === 'failure' && result.code === 'identity_already_exists') {
+      conflictMessage = t('settings.sync.drive.identityAlreadyExists');
+      dialogOpen = true;
+    }
   }
 
   function handleDecline(): void {
+    conflictMessage = null;
+    dialogOpen = false;
     declineDrivePrompt();
   }
 </script>
 
 <Modal bind:open={dialogOpen} size="sm" title={t('drive.prompt.title')}>
   {#snippet children()}
-    <p class="text-sm text-(--color-text-muted)">{t('drive.prompt.body')}</p>
+    <p class="text-sm text-(--color-text-muted)">
+      {conflictMessage ?? t('drive.prompt.body')}
+    </p>
   {/snippet}
   {#snippet footer()}
     <Button variant="secondary" onclick={handleDecline}>
       {t('drive.prompt.notNow')}
     </Button>
     <Button variant="primary" onclick={() => void handleConnect()}>
-      {t('drive.prompt.connect')}
+      {conflictMessage ? t('settings.sync.drive.chooseAnotherAccount') : t('drive.prompt.connect')}
     </Button>
   {/snippet}
 </Modal>

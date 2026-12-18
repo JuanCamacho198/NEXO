@@ -90,7 +90,12 @@
   async function handleConnectDrive(): Promise<void> {
     const result = await beginDriveConnect();
     if (result.kind === 'failure') {
-      pushToast('error', result.message || t('settings.sync.drive.connectFailed'));
+      pushToast(
+        'error',
+        result.code === 'identity_already_exists'
+          ? t('settings.sync.drive.identityAlreadyExists')
+          : result.message || t('settings.sync.drive.connectFailed'),
+      );
     } else if (result.kind === 'success') {
       pushToast('success', t('settings.sync.drive.connected'));
     }

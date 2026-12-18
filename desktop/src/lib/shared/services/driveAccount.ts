@@ -1,17 +1,35 @@
 import { getLiveSession } from '$lib/services/supabase';
 
+type SessionUserLike = {
+  is_anonymous?: boolean;
+  app_metadata?: { provider?: string; providers?: string[] };
+  identities?: Array<{ provider?: string }>;
+};
+
+/**
+ * Whether the signed-in account already has a Google identity linked.
+ *
+ * Accounts with a Google identity authorize Drive via `signInWithOAuth`;
+ * email-only accounts link any Google account to their existing NEXO user via
+ * `linkIdentity` so they stay on the same NEXO account.
+ */
+export function hasGoogleIdentity(): boolean {
+  const user = getLiveSession()?.user as SessionUserLike | undefined;
+  if (!user) return false;
+  const provider = user.app_metadata?.provider;
+  const providers = user.app_metadata?.providers;
+  if (provider === 'google' || (providers?.includes('google') ?? false)) return true;
+  return user.identities?.some((identity) => identity.provider === 'google') ?? false;
+}
+
 /**
  * Whether the signed-in account may connect Google Drive.
  *
- * Connecting Drive is a full Google sign-in on the app's own session
- * (`DriveConnectService.exchangeCodeForGrant`). On an account without a Google
- * identity, picking a Google address other than the account's would leave the
- * user signed in to a different account, so Drive is not offered there. Same
- * outcome as Android's `DriveConnectPromptGate`.
+ * Both Google and email accounts can connect Drive: email accounts link a
+ * Google identity via Supabase manual linking while keeping their NEXO user.
  */
 export function canConnectDrive(): boolean {
-  const user = getLiveSession()?.user;
+  const user = getLiveSession()?.user as SessionUserLike | undefined;
   if (!user || user.is_anonymous) return true;
-  const { provider, providers } = user.app_metadata;
-  return provider === 'google' || (providers?.includes('google') ?? false);
+  return true;
 }

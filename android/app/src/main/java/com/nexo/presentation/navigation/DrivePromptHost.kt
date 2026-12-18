@@ -77,7 +77,7 @@ fun DrivePromptHost(
                         DriveConnectPromptGate.shouldShow(
                             importSucceeded = true,
                             driveEnabled = driveAuthHelper.isAuthorized(),
-                            providerIsGoogle = authSession?.provider == "google",
+                            accountEmail = authSession?.email,
                             declinedForUser = prefs.declinedForUser(),
                             currentUser = authSession?.userId,
                         )

@@ -4,6 +4,7 @@ import com.nexo.data.BuildConfig
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.annotations.SupabaseInternal
 import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.minimalConfig
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.realtime.Realtime
@@ -113,6 +114,17 @@ object SupabaseClientProvider {
                 )
         }
     }
+
+    /**
+     * A throwaway client for checking an emailed code. Its session lives in memory
+     * only, so a recovery in progress is never the app's session: [client] does not
+     * see it, nothing is written to disk, and it dies with the process.
+     */
+    fun createEmailCodeClient(): SupabaseClient =
+        createSupabaseClient(supabaseUrl = BuildConfig.SUPABASE_URL, supabaseKey = BuildConfig.SUPABASE_ANON_KEY) {
+            requestTimeout = REQUEST_TIMEOUT
+            install(Auth) { minimalConfig() }
+        }
 
     /**
      * Reset the client (used after sign-out).
