@@ -16,6 +16,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { stopAllTorrents as defaultStopAllTorrents } from './torrentTransfers';
 
+export const TORRENT_DEFAULT_SCHEME: TorrentScheme = 'http';
 export const TORRENT_DEFAULT_HOST = '127.0.0.1';
 export const TORRENT_DEFAULT_PORT = 8080;
 export const TORRENT_DEFAULT_BASE_PATH = '/gui/';
@@ -25,12 +26,30 @@ export const TORRENT_DEFAULT_BUILTIN_LISTEN_PORT = 0;
 export const TORRENT_DEFAULT_SEED_POLICY: TorrentSeedPolicy = 'stop-after-import';
 export const TORRENT_MAX_BUILTIN_DOWNLOAD_DIR_CHARS = 1024;
 export const TORRENT_MAX_BUILTIN_RATE_CAP_BPS = 1_000_000_000;
+export const TORRENT_MAX_BUILTIN_RATE_CAP_KBPS = Math.floor(
+  TORRENT_MAX_BUILTIN_RATE_CAP_BPS / 1024,
+);
+export const TORRENT_MAX_SEED_RATIO_LIMIT = 100;
+export const TORRENT_MAX_SEED_TIME_LIMIT_MINUTES = 525_600;
 
+export type TorrentScheme = 'http' | 'https';
 export type TorrentEngine = 'builtin' | 'utorrent';
-export type TorrentSeedPolicy = 'stop-after-import' | 'keep-seeding';
+export type TorrentSeedPolicy =
+  'stop-after-import' | 'keep-seeding' | 'remove-and-delete-after-import';
+
+export function kbpsToBps(kbps: number): number {
+  if (!Number.isFinite(kbps) || kbps < 0) return -1;
+  return Math.round(kbps * 1024);
+}
+
+export function bpsToKbps(bps: number): number {
+  if (!Number.isFinite(bps) || bps <= 0) return 0;
+  return Math.round(bps / 1024);
+}
 
 export type TorrentSettings = {
   enabled: boolean;
+  scheme: TorrentScheme;
   endpointHost: string;
   endpointPort: number;
   endpointBasePath: string;
@@ -48,12 +67,17 @@ export type TorrentSettings = {
   builtinLsd: boolean;
   builtinUpnp: boolean;
   builtinSeedPolicy: TorrentSeedPolicy;
+  seedRatioLimit: number | null;
+  seedTimeLimitMinutes: number | null;
   builtinDownloadRateCapBps: number;
   builtinUploadRateCapBps: number;
+  builtinSocksProxyUrl: string | null;
+  builtinBindIp: string | null;
 };
 
 export type TorrentSettingsInput = {
   enabled: boolean;
+  scheme?: TorrentScheme | null;
   endpointHost: string;
   endpointPort: number;
   endpointBasePath: string;
@@ -66,8 +90,12 @@ export type TorrentSettingsInput = {
   builtinLsd: boolean;
   builtinUpnp: boolean;
   builtinSeedPolicy: TorrentSeedPolicy;
+  seedRatioLimit?: number | null;
+  seedTimeLimitMinutes?: number | null;
   builtinDownloadRateCapBps: number;
   builtinUploadRateCapBps: number;
+  builtinSocksProxyUrl?: string | null;
+  builtinBindIp?: string | null;
 };
 
 export type TorrentCredentialsInput = {
@@ -108,10 +136,18 @@ export type TorrentConnectionResult = {
 export type TorrentEndpointValidationError =
   'hostRequired' | 'hostInvalid' | 'portInvalid' | 'basePathInvalid';
 
-export type TorrentBuiltinValidationError = 'portInvalid' | 'dirInvalid' | 'rateCapInvalid';
+export type TorrentBuiltinValidationError =
+  | 'portInvalid'
+  | 'dirInvalid'
+  | 'rateCapInvalid'
+  | 'seedRatioInvalid'
+  | 'seedTimeInvalid'
+  | 'socksProxyInvalid'
+  | 'bindIpInvalid';
 
 export const DEFAULT_TORRENT_SETTINGS: TorrentSettings = {
   enabled: false,
+  scheme: TORRENT_DEFAULT_SCHEME,
   endpointHost: TORRENT_DEFAULT_HOST,
   endpointPort: TORRENT_DEFAULT_PORT,
   endpointBasePath: TORRENT_DEFAULT_BASE_PATH,
@@ -127,8 +163,12 @@ export const DEFAULT_TORRENT_SETTINGS: TorrentSettings = {
   builtinLsd: false,
   builtinUpnp: false,
   builtinSeedPolicy: TORRENT_DEFAULT_SEED_POLICY,
+  seedRatioLimit: null,
+  seedTimeLimitMinutes: null,
   builtinDownloadRateCapBps: 0,
   builtinUploadRateCapBps: 0,
+  builtinSocksProxyUrl: null,
+  builtinBindIp: null,
 };
 
 export type TorrentInvoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -175,6 +215,71 @@ function validRateCap(raw: unknown): raw is number {
   );
 }
 
+function parseScheme(raw: unknown): TorrentScheme {
+  return raw === 'https' ? 'https' : 'http';
+}
+
+function parseSeedPolicy(raw: unknown): TorrentSeedPolicy {
+  if (raw === 'keep-seeding') return 'keep-seeding';
+  if (raw === 'remove-and-delete-after-import') return 'remove-and-delete-after-import';
+  return 'stop-after-import';
+}
+
+function validSeedRatio(raw: unknown): raw is number {
+  return (
+    typeof raw === 'number' &&
+    Number.isFinite(raw) &&
+    raw >= 0 &&
+    raw <= TORRENT_MAX_SEED_RATIO_LIMIT
+  );
+}
+
+function validSeedTime(raw: unknown): raw is number {
+  return (
+    typeof raw === 'number' &&
+    Number.isInteger(raw) &&
+    raw >= 0 &&
+    raw <= TORRENT_MAX_SEED_TIME_LIMIT_MINUTES
+  );
+}
+
+function isValidIpv4(ip: string): boolean {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((part) => {
+    if (!/^\d{1,3}$/.test(part)) return false;
+    const value = Number(part);
+    return value >= 0 && value <= 255;
+  });
+}
+
+function isValidIpv6(ip: string): boolean {
+  if (!ip.includes(':')) return false;
+  if (/[^0-9a-fA-F:]/.test(ip)) return false;
+  const doubleColons = ip.split('::');
+  if (doubleColons.length > 2) return false;
+  const left = doubleColons[0] === '' ? [] : doubleColons[0].split(':');
+  const right =
+    doubleColons.length === 2 && doubleColons[1] !== '' ? doubleColons[1].split(':') : [];
+  const allGroups = [...left, ...right];
+  if (allGroups.some((g) => !/^[0-9a-fA-F]{1,4}$/.test(g))) return false;
+  if (doubleColons.length === 2) {
+    return allGroups.length < 8;
+  }
+  return allGroups.length === 8;
+}
+
+function isValidIp(ip: string): boolean {
+  return isValidIpv4(ip) || isValidIpv6(ip);
+}
+
+function isValidSocksProxyUrl(url: string): boolean {
+  if (/[\s\u0000-\u001f\u007f]/.test(url)) return false;
+  if (!url.startsWith('socks5://') && !url.startsWith('socks5h://')) return false;
+  const rest = url.slice(url.indexOf('://') + 3);
+  return rest.length > 0 && !rest.startsWith('/');
+}
+
 /** Defensive parse of backend DTOs; any unexpected shape fails closed to off. */
 export function normalizeTorrentSettings(raw: unknown): TorrentSettings {
   const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -187,8 +292,25 @@ export function normalizeTorrentSettings(raw: unknown): TorrentSettings {
     typeof source.endpointBasePath === 'string' && source.endpointBasePath.trim() !== ''
       ? source.endpointBasePath.trim()
       : TORRENT_DEFAULT_BASE_PATH;
+  const socksProxy =
+    typeof source.builtinSocksProxyUrl === 'string' && source.builtinSocksProxyUrl.trim() !== ''
+      ? source.builtinSocksProxyUrl.trim()
+      : null;
+  const bindIp =
+    typeof source.builtinBindIp === 'string' && source.builtinBindIp.trim() !== ''
+      ? source.builtinBindIp.trim()
+      : null;
+  const seedRatioLimit =
+    validSeedRatio(source.seedRatioLimit) && source.seedRatioLimit > 0
+      ? source.seedRatioLimit
+      : null;
+  const seedTimeLimitMinutes =
+    validSeedTime(source.seedTimeLimitMinutes) && source.seedTimeLimitMinutes > 0
+      ? source.seedTimeLimitMinutes
+      : null;
   return {
     enabled: source.enabled === true && consentAcknowledged,
+    scheme: parseScheme(source.scheme),
     endpointHost: host,
     endpointPort: validPort(source.endpointPort) ? source.endpointPort : TORRENT_DEFAULT_PORT,
     endpointBasePath: basePath,
@@ -209,14 +331,17 @@ export function normalizeTorrentSettings(raw: unknown): TorrentSettings {
     builtinDht: source.builtinDht !== false,
     builtinLsd: source.builtinLsd === true,
     builtinUpnp: source.builtinUpnp === true,
-    builtinSeedPolicy:
-      source.builtinSeedPolicy === 'keep-seeding' ? 'keep-seeding' : 'stop-after-import',
+    builtinSeedPolicy: parseSeedPolicy(source.builtinSeedPolicy),
+    seedRatioLimit,
+    seedTimeLimitMinutes,
     builtinDownloadRateCapBps: validRateCap(source.builtinDownloadRateCapBps)
       ? source.builtinDownloadRateCapBps
       : 0,
     builtinUploadRateCapBps: validRateCap(source.builtinUploadRateCapBps)
       ? source.builtinUploadRateCapBps
       : 0,
+    builtinSocksProxyUrl: socksProxy,
+    builtinBindIp: bindIp,
   };
 }
 
@@ -295,6 +420,10 @@ export function validateBuiltinSettings(input: {
   builtinListenPort: number;
   builtinDownloadRateCapBps: number;
   builtinUploadRateCapBps: number;
+  seedRatioLimit?: number | null;
+  seedTimeLimitMinutes?: number | null;
+  builtinSocksProxyUrl?: string | null;
+  builtinBindIp?: string | null;
 }): TorrentBuiltinValidationError | null {
   if (!validBuiltinPort(input.builtinListenPort)) return 'portInvalid';
   if (
@@ -302,6 +431,20 @@ export function validateBuiltinSettings(input: {
     !validRateCap(input.builtinUploadRateCapBps)
   ) {
     return 'rateCapInvalid';
+  }
+  if (input.seedRatioLimit != null && !validSeedRatio(input.seedRatioLimit)) {
+    return 'seedRatioInvalid';
+  }
+  if (input.seedTimeLimitMinutes != null && !validSeedTime(input.seedTimeLimitMinutes)) {
+    return 'seedTimeInvalid';
+  }
+  const socks = (input.builtinSocksProxyUrl ?? '').trim();
+  if (socks !== '' && !isValidSocksProxyUrl(socks)) {
+    return 'socksProxyInvalid';
+  }
+  const bindIp = (input.builtinBindIp ?? '').trim();
+  if (bindIp !== '' && !isValidIp(bindIp)) {
+    return 'bindIpInvalid';
   }
   const dir = input.builtinDownloadDir.trim();
   if (dir === '') return null;
@@ -322,13 +465,15 @@ export function validateBuiltinSettings(input: {
 }
 
 export function buildTorrentEndpoint(input: {
+  scheme?: TorrentScheme | null;
   endpointHost: string;
   endpointPort: number;
   endpointBasePath: string;
 }): string {
+  const scheme = parseScheme(input.scheme);
   const host = input.endpointHost.trim();
   const path = normalizeBasePath(input.endpointBasePath);
-  return `http://${host}:${input.endpointPort}${path}`;
+  return `${scheme}://${host}:${input.endpointPort}${path}`;
 }
 
 export async function getTorrentSettings(deps: TorrentSettingsDeps = {}): Promise<TorrentSettings> {
@@ -375,8 +520,11 @@ export async function saveTorrentSettings(
   }
   const runInvoke = deps.invoke ?? defaultInvoke;
   const previousEnabled = liveMasterEnabled;
+  const trimmedSocks = (input.builtinSocksProxyUrl ?? '').trim();
+  const trimmedBindIp = (input.builtinBindIp ?? '').trim();
   const payload: TorrentSettingsInput = {
     enabled: input.enabled,
+    scheme: parseScheme(input.scheme),
     endpointHost: input.endpointHost.trim(),
     endpointPort: input.endpointPort,
     endpointBasePath: input.endpointBasePath.trim(),
@@ -388,10 +536,17 @@ export async function saveTorrentSettings(
     builtinDht: input.builtinDht,
     builtinLsd: input.builtinLsd,
     builtinUpnp: input.builtinUpnp,
-    builtinSeedPolicy:
-      input.builtinSeedPolicy === 'keep-seeding' ? 'keep-seeding' : 'stop-after-import',
+    builtinSeedPolicy: parseSeedPolicy(input.builtinSeedPolicy),
+    seedRatioLimit:
+      input.seedRatioLimit != null && input.seedRatioLimit > 0 ? input.seedRatioLimit : null,
+    seedTimeLimitMinutes:
+      input.seedTimeLimitMinutes != null && input.seedTimeLimitMinutes > 0
+        ? input.seedTimeLimitMinutes
+        : null,
     builtinDownloadRateCapBps: input.builtinDownloadRateCapBps,
     builtinUploadRateCapBps: input.builtinUploadRateCapBps,
+    builtinSocksProxyUrl: trimmedSocks === '' ? null : trimmedSocks,
+    builtinBindIp: trimmedBindIp === '' ? null : trimmedBindIp,
   };
   const raw = await runInvoke('saveTorrentSettings', { input: payload });
   const saved = normalizeTorrentSettings(raw);
@@ -427,4 +582,16 @@ export async function testTorrentConnection(
   const runInvoke = deps.invoke ?? defaultInvoke;
   const raw = await runInvoke('testTorrentConnection');
   return normalizeConnectionResult(raw);
+}
+
+export async function getTorrentDownloadDirSize(
+  deps: TorrentSettingsDeps = {},
+): Promise<number | null> {
+  const runInvoke = deps.invoke ?? defaultInvoke;
+  try {
+    const raw = await runInvoke('getTorrentDownloadDirSize');
+    return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null;
+  } catch {
+    return null;
+  }
 }

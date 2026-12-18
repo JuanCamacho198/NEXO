@@ -15,10 +15,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -59,21 +62,31 @@ fun ReadAccessSheet(
 ) {
     val colors = nexoColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val snackbarHostState = remember { SnackbarHostState() }
+    val torrentActions = rememberTorrentActionController(snackbarHostState)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.surface,
     ) {
-        ReadAccessContent(
-            state = state,
-            download = download,
-            onDownloadInApp = onDownloadInApp,
-            onCancelDownload = onCancelDownload,
-            onRetry = onRetry,
-            onAllowConsent = onAllowConsent,
-            onDenyConsent = onDenyConsent,
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            ReadAccessContent(
+                state = state,
+                download = download,
+                onDownloadInApp = onDownloadInApp,
+                onCancelDownload = onCancelDownload,
+                onRetry = onRetry,
+                onAllowConsent = onAllowConsent,
+                onDenyConsent = onDenyConsent,
+                onOpenMagnet = torrentActions.onOpenMagnet,
+                onCopyMagnet = torrentActions.onCopyMagnet,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 }
 
@@ -95,6 +108,8 @@ fun ReadAccessScreen(
     onBack: () -> Unit,
     backContentDescription: String = "",
 ) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val torrentActions = rememberTorrentActionController(snackbarHostState)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -109,6 +124,7 @@ fun ReadAccessScreen(
                 },
             )
         },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     ) { padding ->
         ReadAccessContent(
             state = state,
@@ -118,6 +134,8 @@ fun ReadAccessScreen(
             onRetry = onRetry,
             onAllowConsent = onAllowConsent,
             onDenyConsent = onDenyConsent,
+            onOpenMagnet = torrentActions.onOpenMagnet,
+            onCopyMagnet = torrentActions.onCopyMagnet,
             modifier =
                 Modifier
                     .padding(padding)
@@ -136,6 +154,8 @@ internal fun ReadAccessContent(
     onRetry: () -> Unit,
     onAllowConsent: () -> Unit = {},
     onDenyConsent: () -> Unit = {},
+    onOpenMagnet: ((String) -> Unit)? = null,
+    onCopyMagnet: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
@@ -166,6 +186,8 @@ internal fun ReadAccessContent(
                     download = download,
                     onDownloadInApp = onDownloadInApp,
                     onCancelDownload = onCancelDownload,
+                    onOpenMagnet = onOpenMagnet,
+                    onCopyMagnet = onCopyMagnet,
                 )
             AccessResolverState.Empty ->
                 ReadAccessMessage(
@@ -214,6 +236,8 @@ private fun ReadAccessLoaded(
     download: DownloadImportState,
     onDownloadInApp: () -> Unit,
     onCancelDownload: () -> Unit,
+    onOpenMagnet: ((String) -> Unit)? = null,
+    onCopyMagnet: ((String) -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     if (access.canDownloadInApp) {
@@ -227,6 +251,8 @@ private fun ReadAccessLoaded(
     BookAccessList(
         access = access,
         onOpenExternal = { url -> uriHandler.openUri(url) },
+        onOpenMagnet = onOpenMagnet,
+        onCopyMagnet = onCopyMagnet,
     )
 }
 

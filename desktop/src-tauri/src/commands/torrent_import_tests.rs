@@ -28,6 +28,7 @@ fn test_connection() -> Connection {
     conn.execute_batch(include_str!("../../migrations/0038_torrent_import.sql")).unwrap();
     conn.execute_batch(include_str!("../../migrations/0039_torrent_failure_isolation.sql"))
         .unwrap();
+    conn.execute_batch(include_str!("../../migrations/0040_torrent_improvements.sql")).unwrap();
     conn
 }
 
@@ -65,6 +66,8 @@ fn torrent_entry(hash: &str, name: &str, save_path: Option<&Path>) -> Torrent {
         added_at: Some(1000),
         completed_at: Some(1500),
         save_path: save_path.map(|path| path.to_string_lossy().to_string()),
+        peers_connected: None,
+        peers_seen: None,
     }
 }
 
@@ -1502,5 +1505,99 @@ mod embedded_handoff {
         assert_eq!(fs::read(app_data_dir.join("escape.epub")).unwrap(), b"decoy-app-data");
 
         client.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn remove_and_delete_after_import_removes_torrent_and_deletes_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let save_dir = temp.path().join("save");
+        let books_dir = temp.path().join("books");
+        fs::create_dir_all(&save_dir).unwrap();
+        fs::create_dir_all(&books_dir).unwrap();
+        let book_file = save_dir.join("moby-dick.epub");
+        fs::write(&book_file, b"PK\x03\x04fake-epub-bytes").unwrap();
+
+        let repo = test_repo();
+        let row = seed_row(&repo, HASH);
+
+        struct RemoveRecordingClient {
+            save_dir: PathBuf,
+            removed_with_data: Mutex<Vec<String>>,
+        }
+        impl TorrentClient for RemoveRecordingClient {
+            fn test_connection(&self) -> TorrentFuture<'_, ()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn add_url<'a>(&'a self, _source: &'a str) -> TorrentFuture<'a, Option<String>> {
+                Box::pin(async { Ok(None) })
+            }
+            fn list_torrents(&self) -> TorrentFuture<'_, Vec<Torrent>> {
+                let save_dir = self.save_dir.clone();
+                Box::pin(async move { Ok(vec![torrent_entry(HASH, "Moby Dick", Some(&save_dir))]) })
+            }
+            fn get_files<'a>(&'a self, _hash: &'a str) -> TorrentFuture<'a, Vec<TorrentFile>> {
+                Box::pin(async { Ok(vec![torrent_file("moby-dick.epub")]) })
+            }
+            fn get_props<'a>(&'a self, _hash: &'a str) -> TorrentFuture<'a, serde_json::Value> {
+                Box::pin(async { Ok(serde_json::json!({})) })
+            }
+            fn start_torrents<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn stop_torrents<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn pause_torrents<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn unpause_torrents<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn remove_torrents<'a>(&'a self, _hashes: &'a [String]) -> TorrentFuture<'a, ()> {
+                Box::pin(async { Ok(()) })
+            }
+            fn remove_torrents_and_data<'a>(
+                &'a self,
+                hashes: &'a [String],
+            ) -> TorrentFuture<'a, ()> {
+                Box::pin(async move {
+                    self.removed_with_data.lock().unwrap().extend_from_slice(hashes);
+                    Ok(())
+                })
+            }
+            fn set_file_priorities<'a>(
+                &'a self,
+                _hash: &'a str,
+                _priority: FilePriority,
+                _file_indices: &'a [usize],
+            ) -> TorrentFuture<'a, ()> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let client = RemoveRecordingClient {
+            save_dir: save_dir.clone(),
+            removed_with_data: Mutex::new(Vec::new()),
+        };
+        let torrents = client.list_torrents().await.unwrap();
+        attempt_transfer_imports(
+            &repo,
+            &books_dir,
+            None,
+            &client,
+            &[row],
+            &torrents,
+            None,
+            TorrentSeedPolicy::RemoveAndDeleteAfterImport,
+            2000,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(*client.removed_with_data.lock().unwrap(), vec![HASH.to_string()]);
+        let guard = repo.lock().unwrap();
+        let stored = load_transfer_row(guard.connection(), HASH).unwrap().unwrap();
+        assert_eq!(stored.import_status, TorrentImportStatus::Imported);
+        assert_eq!(stored.last_status, TorrentTransferStatus::Done);
     }
 }

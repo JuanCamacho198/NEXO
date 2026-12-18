@@ -25,6 +25,13 @@ enum class AccessGroup {
  * downloadable file (an addon `url` stream); the built-in resolver leaves it
  * false and keeps its [LegalAccess.canDownloadInApp] contract.
  *
+ * [isTorrent] is true when the option represents a validated BitTorrent stream
+ * whose [url] is a reconstructed `magnet:` URI intended for external torrent
+ * app handoff or clipboard copy.
+ *
+ * [subtitle] carries optional secondary metadata (such as format and source
+ * name) displayed beneath [title].
+ *
  * [owned] is true when the shelf already holds this item (a
  * `books.source_item_id` match): flagged, never hidden — the link stays, the
  * re-download does not.
@@ -36,13 +43,15 @@ data class AccessOption(
     val opensInApp: Boolean = false,
     val owned: Boolean = false,
     val downloadable: Boolean = false,
+    val isTorrent: Boolean = false,
+    val subtitle: String? = null,
 )
 
 /**
  * Resolved access for [bookId]. [downloadUrl] is non-null only when
  * [canDownloadInApp] is true (public-domain `https` download).
- * [hasUnavailableTorrentOptions] flags accepted torrent deliveries that are
- * omitted from [options] because this device has no torrent engine.
+ * [hasUnavailableTorrentOptions] flags accepted torrent deliveries that could
+ * not be surfaced as actionable options on this device.
  */
 data class LegalAccess(
     val bookId: String,

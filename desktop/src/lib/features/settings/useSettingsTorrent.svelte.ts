@@ -8,6 +8,7 @@
  * invariants); the global withdrawal seam fires inside the settings service
  * when the master switch transitions from on to off.
  */
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { pushToast as defaultPushToast } from '$lib/shared/stores/ToastQueue.svelte';
 import type { MessageKey } from '$lib/shared/i18n';
 import {
@@ -17,10 +18,14 @@ import {
   TORRENT_DEFAULT_ENGINE,
   TORRENT_DEFAULT_HOST,
   TORRENT_DEFAULT_PORT,
+  TORRENT_DEFAULT_SCHEME,
   TORRENT_DEFAULT_SEED_POLICY,
+  bpsToKbps,
   buildTorrentEndpoint,
   clearTorrentCredentials as defaultClearCredentials,
+  getTorrentDownloadDirSize as defaultGetDownloadDirSize,
   getTorrentSettings as defaultGetSettings,
+  kbpsToBps,
   normalizeConnectionResult,
   normalizeCredentialStatus,
   normalizeTorrentSettings,
@@ -36,6 +41,7 @@ import {
   type TorrentCredentialsStatus,
   type TorrentEndpointValidationError,
   type TorrentEngine,
+  type TorrentScheme,
   type TorrentSeedPolicy,
   type TorrentSettings,
   type TorrentSettingsInput,
@@ -47,6 +53,8 @@ export type SettingsTorrentDeps = {
   saveCredentials?: (input: TorrentCredentialsInput) => Promise<TorrentCredentialsStatus>;
   clearCredentials?: () => Promise<TorrentCredentialsStatus>;
   testConnection?: () => Promise<TorrentConnectionResult>;
+  getDownloadDirSize?: () => Promise<number | null>;
+  pickDownloadDir?: () => Promise<string | null>;
   pushToast?: typeof defaultPushToast;
   t?: (key: MessageKey, params?: Record<string, string | number>) => string;
 };
@@ -72,6 +80,14 @@ export function builtinValidationMessageKey(code: TorrentBuiltinValidationError)
       return 'settings.torrent.builtin.errors.dirInvalid';
     case 'rateCapInvalid':
       return 'settings.torrent.builtin.errors.rateCapInvalid';
+    case 'seedRatioInvalid':
+      return 'settings.torrent.builtin.errors.seedRatioInvalid';
+    case 'seedTimeInvalid':
+      return 'settings.torrent.builtin.errors.seedTimeInvalid';
+    case 'socksProxyInvalid':
+      return 'settings.torrent.builtin.errors.socksProxyInvalid';
+    case 'bindIpInvalid':
+      return 'settings.torrent.builtin.errors.bindIpInvalid';
   }
 }
 
@@ -119,6 +135,7 @@ export interface SettingsTorrentState {
   readonly enabled: boolean;
   readonly consentAcknowledged: boolean;
   readonly allowLan: boolean;
+  readonly scheme: TorrentScheme;
   readonly endpointHost: string;
   readonly endpointPort: number;
   readonly endpointBasePath: string;
@@ -127,13 +144,20 @@ export interface SettingsTorrentState {
   readonly engine: TorrentEngine;
   readonly builtinDownloadDir: string;
   readonly builtinDefaultDownloadDir: string;
+  readonly downloadDirSizeBytes: number | null;
   readonly builtinListenPort: number;
   readonly builtinDht: boolean;
   readonly builtinLsd: boolean;
   readonly builtinUpnp: boolean;
   readonly builtinSeedPolicy: TorrentSeedPolicy;
+  readonly seedRatioLimit: number | null;
+  readonly seedTimeLimitMinutes: number | null;
   readonly builtinDownloadRateCapBps: number;
   readonly builtinUploadRateCapBps: number;
+  readonly builtinDownloadRateCapKbps: number;
+  readonly builtinUploadRateCapKbps: number;
+  readonly builtinSocksProxyUrl: string;
+  readonly builtinBindIp: string;
   readonly builtinValidationError: TorrentBuiltinValidationError | null;
   readonly username: string;
   readonly password: string;
@@ -154,20 +178,37 @@ export interface SettingsTorrentState {
   handleSaveCredentials: () => Promise<void>;
   handleClearCredentials: () => Promise<void>;
   handleTestConnection: () => Promise<void>;
+  handleBrowseDownloadDir: () => Promise<void>;
   setEngine: (value: TorrentEngine) => void;
+  setScheme: (value: TorrentScheme) => void;
   setBuiltinDownloadDir: (value: string) => void;
   setBuiltinListenPort: (value: number) => void;
   setBuiltinDht: (value: boolean) => void;
   setBuiltinLsd: (value: boolean) => void;
   setBuiltinUpnp: (value: boolean) => void;
   setBuiltinSeedPolicy: (value: TorrentSeedPolicy) => void;
+  setSeedRatioLimit: (value: number | null) => void;
+  setSeedTimeLimitMinutes: (value: number | null) => void;
   setBuiltinDownloadRateCapBps: (value: number) => void;
   setBuiltinUploadRateCapBps: (value: number) => void;
+  setBuiltinDownloadRateCapKbps: (value: number) => void;
+  setBuiltinUploadRateCapKbps: (value: number) => void;
+  setBuiltinSocksProxyUrl: (value: string) => void;
+  setBuiltinBindIp: (value: string) => void;
   setEndpointHost: (value: string) => void;
   setEndpointPort: (value: number) => void;
   setEndpointBasePath: (value: string) => void;
   setUsername: (value: string) => void;
   setPassword: (value: string) => void;
+}
+
+async function defaultPickDownloadDir(): Promise<string | null> {
+  try {
+    const selected = await openDialog({ directory: true, multiple: false });
+    return typeof selected === 'string' && selected.trim() !== '' ? selected : null;
+  } catch {
+    return null;
+  }
 }
 
 export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): SettingsTorrentState {
@@ -177,6 +218,8 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     deps.saveCredentials ?? ((input: TorrentCredentialsInput) => defaultSaveCredentials(input));
   const removeCredentials = deps.clearCredentials ?? (() => defaultClearCredentials());
   const runTest = deps.testConnection ?? (() => defaultTestConnection());
+  const readDirSize = deps.getDownloadDirSize ?? (() => defaultGetDownloadDirSize());
+  const pickDir = deps.pickDownloadDir ?? defaultPickDownloadDir;
   const translate = (key: MessageKey, params?: Record<string, string | number>): string =>
     (deps.t ?? ((k: MessageKey) => k))(key, params);
   const notify = (kind: 'success' | 'error', message: string): void =>
@@ -185,19 +228,25 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
   let enabled = $state(false);
   let consentAcknowledged = $state(false);
   let allowLan = $state(false);
+  let scheme = $state<TorrentScheme>(TORRENT_DEFAULT_SCHEME);
   let endpointHost = $state(TORRENT_DEFAULT_HOST);
   let endpointPort = $state(TORRENT_DEFAULT_PORT);
   let endpointBasePath = $state(TORRENT_DEFAULT_BASE_PATH);
   let engine = $state<TorrentEngine>(TORRENT_DEFAULT_ENGINE);
   let builtinDownloadDir = $state('');
   let builtinDefaultDownloadDir = $state('');
+  let downloadDirSizeBytes = $state<number | null>(null);
   let builtinListenPort = $state(TORRENT_DEFAULT_BUILTIN_LISTEN_PORT);
   let builtinDht = $state(true);
   let builtinLsd = $state(false);
   let builtinUpnp = $state(false);
   let builtinSeedPolicy = $state<TorrentSeedPolicy>(TORRENT_DEFAULT_SEED_POLICY);
+  let seedRatioLimit = $state<number | null>(null);
+  let seedTimeLimitMinutes = $state<number | null>(null);
   let builtinDownloadRateCapBps = $state(0);
   let builtinUploadRateCapBps = $state(0);
+  let builtinSocksProxyUrl = $state('');
+  let builtinBindIp = $state('');
   let username = $state('');
   let password = $state('');
   let hasStoredUsername = $state(false);
@@ -218,9 +267,15 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     | 'builtinLsd'
     | 'builtinUpnp'
     | 'builtinSeedPolicy'
+    | 'seedRatioLimit'
+    | 'seedTimeLimitMinutes'
     | 'builtinDownloadRateCapBps'
     | 'builtinUploadRateCapBps'
+    | 'builtinSocksProxyUrl'
+    | 'builtinBindIp'
   > {
+    const trimmedSocks = builtinSocksProxyUrl.trim();
+    const trimmedBindIp = builtinBindIp.trim();
     return {
       builtinDownloadDir: builtinDownloadDir.trim(),
       builtinListenPort,
@@ -228,8 +283,12 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
       builtinLsd,
       builtinUpnp,
       builtinSeedPolicy,
+      seedRatioLimit,
+      seedTimeLimitMinutes,
       builtinDownloadRateCapBps,
       builtinUploadRateCapBps,
+      builtinSocksProxyUrl: trimmedSocks === '' ? null : trimmedSocks,
+      builtinBindIp: trimmedBindIp === '' ? null : trimmedBindIp,
     };
   }
 
@@ -238,6 +297,7 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     enabled = settings.enabled;
     consentAcknowledged = settings.consentAcknowledged;
     allowLan = settings.allowLan;
+    scheme = settings.scheme;
     endpointHost = settings.endpointHost;
     endpointPort = settings.endpointPort;
     endpointBasePath = settings.endpointBasePath;
@@ -249,8 +309,12 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     builtinLsd = settings.builtinLsd;
     builtinUpnp = settings.builtinUpnp;
     builtinSeedPolicy = settings.builtinSeedPolicy;
+    seedRatioLimit = settings.seedRatioLimit;
+    seedTimeLimitMinutes = settings.seedTimeLimitMinutes;
     builtinDownloadRateCapBps = settings.builtinDownloadRateCapBps;
     builtinUploadRateCapBps = settings.builtinUploadRateCapBps;
+    builtinSocksProxyUrl = settings.builtinSocksProxyUrl ?? '';
+    builtinBindIp = settings.builtinBindIp ?? '';
     hasStoredUsername = settings.hasStoredUsername;
     hasStoredPassword = settings.hasStoredPassword;
     if (resetCredentialInputs) {
@@ -262,6 +326,7 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
   function currentInput(overrides: Partial<TorrentSettingsInput> = {}): TorrentSettingsInput {
     return {
       enabled,
+      scheme,
       endpointHost: endpointHost.trim(),
       endpointPort,
       endpointBasePath: endpointBasePath.trim(),
@@ -271,6 +336,14 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
       ...builtinInputSnapshot(),
       ...overrides,
     };
+  }
+
+  async function refreshDownloadDirSize(): Promise<void> {
+    try {
+      downloadDirSizeBytes = await readDirSize();
+    } catch {
+      downloadDirSizeBytes = null;
+    }
   }
 
   async function persist(
@@ -283,6 +356,7 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     if ((invalid !== null || builtinInvalid !== null) && fallbackToSavedEndpoint) {
       input = {
         ...input,
+        scheme: lastSaved.scheme,
         endpointHost: lastSaved.endpointHost,
         endpointPort: lastSaved.endpointPort,
         endpointBasePath: lastSaved.endpointBasePath,
@@ -292,8 +366,12 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
         builtinLsd: lastSaved.builtinLsd,
         builtinUpnp: lastSaved.builtinUpnp,
         builtinSeedPolicy: lastSaved.builtinSeedPolicy,
+        seedRatioLimit: lastSaved.seedRatioLimit,
+        seedTimeLimitMinutes: lastSaved.seedTimeLimitMinutes,
         builtinDownloadRateCapBps: lastSaved.builtinDownloadRateCapBps,
         builtinUploadRateCapBps: lastSaved.builtinUploadRateCapBps,
+        builtinSocksProxyUrl: lastSaved.builtinSocksProxyUrl,
+        builtinBindIp: lastSaved.builtinBindIp,
       };
       invalid = validateTorrentEndpoint(input);
       builtinInvalid = validateBuiltinSettings(input);
@@ -318,6 +396,7 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
       const saved = normalizeTorrentSettings(await write(input));
       applyLoaded(saved);
       lastErrorKey = null;
+      void refreshDownloadDirSize();
       return saved;
     } catch (e) {
       lastErrorKey = 'settings.torrent.saveFailed';
@@ -367,6 +446,7 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     } finally {
       isLoading = false;
     }
+    void refreshDownloadDirSize();
   }
 
   async function handleToggleEnabled(next: boolean): Promise<void> {
@@ -474,10 +554,24 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     }
   }
 
+  async function handleBrowseDownloadDir(): Promise<void> {
+    if (isLoading || isSavingSettings || isTesting) return;
+    const picked = await pickDir();
+    if (picked !== null) {
+      builtinDownloadDir = picked;
+      lastErrorKey = null;
+    }
+  }
+
   function setEngine(value: TorrentEngine): void {
     engine = value === 'utorrent' ? 'utorrent' : 'builtin';
     lastErrorKey = null;
     testResult = null;
+  }
+
+  function setScheme(value: TorrentScheme): void {
+    scheme = value === 'https' ? 'https' : 'http';
+    lastErrorKey = null;
   }
 
   function setBuiltinDownloadDir(value: string): void {
@@ -506,7 +600,21 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
   }
 
   function setBuiltinSeedPolicy(value: TorrentSeedPolicy): void {
-    builtinSeedPolicy = value === 'keep-seeding' ? 'keep-seeding' : 'stop-after-import';
+    if (value === 'keep-seeding' || value === 'remove-and-delete-after-import') {
+      builtinSeedPolicy = value;
+    } else {
+      builtinSeedPolicy = 'stop-after-import';
+    }
+    lastErrorKey = null;
+  }
+
+  function setSeedRatioLimit(value: number | null): void {
+    seedRatioLimit = value;
+    lastErrorKey = null;
+  }
+
+  function setSeedTimeLimitMinutes(value: number | null): void {
+    seedTimeLimitMinutes = value;
     lastErrorKey = null;
   }
 
@@ -517,6 +625,26 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
 
   function setBuiltinUploadRateCapBps(value: number): void {
     builtinUploadRateCapBps = value;
+    lastErrorKey = null;
+  }
+
+  function setBuiltinDownloadRateCapKbps(value: number): void {
+    builtinDownloadRateCapBps = kbpsToBps(value);
+    lastErrorKey = null;
+  }
+
+  function setBuiltinUploadRateCapKbps(value: number): void {
+    builtinUploadRateCapBps = kbpsToBps(value);
+    lastErrorKey = null;
+  }
+
+  function setBuiltinSocksProxyUrl(value: string): void {
+    builtinSocksProxyUrl = value;
+    lastErrorKey = null;
+  }
+
+  function setBuiltinBindIp(value: string): void {
+    builtinBindIp = value;
     lastErrorKey = null;
   }
 
@@ -555,6 +683,9 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     get allowLan() {
       return allowLan;
     },
+    get scheme() {
+      return scheme;
+    },
     get endpointHost() {
       return endpointHost;
     },
@@ -565,7 +696,7 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
       return endpointBasePath;
     },
     get endpointPreview() {
-      return buildTorrentEndpoint({ endpointHost, endpointPort, endpointBasePath });
+      return buildTorrentEndpoint({ scheme, endpointHost, endpointPort, endpointBasePath });
     },
     get endpointValidationError() {
       return validateTorrentEndpoint({ endpointHost, endpointPort, endpointBasePath });
@@ -578,6 +709,9 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     },
     get builtinDefaultDownloadDir() {
       return builtinDefaultDownloadDir;
+    },
+    get downloadDirSizeBytes() {
+      return downloadDirSizeBytes;
     },
     get builtinListenPort() {
       return builtinListenPort;
@@ -594,11 +728,29 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     get builtinSeedPolicy() {
       return builtinSeedPolicy;
     },
+    get seedRatioLimit() {
+      return seedRatioLimit;
+    },
+    get seedTimeLimitMinutes() {
+      return seedTimeLimitMinutes;
+    },
     get builtinDownloadRateCapBps() {
       return builtinDownloadRateCapBps;
     },
     get builtinUploadRateCapBps() {
       return builtinUploadRateCapBps;
+    },
+    get builtinDownloadRateCapKbps() {
+      return bpsToKbps(builtinDownloadRateCapBps);
+    },
+    get builtinUploadRateCapKbps() {
+      return bpsToKbps(builtinUploadRateCapBps);
+    },
+    get builtinSocksProxyUrl() {
+      return builtinSocksProxyUrl;
+    },
+    get builtinBindIp() {
+      return builtinBindIp;
     },
     get builtinValidationError() {
       return validateBuiltinSettings({
@@ -606,6 +758,10 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
         builtinListenPort,
         builtinDownloadRateCapBps,
         builtinUploadRateCapBps,
+        seedRatioLimit,
+        seedTimeLimitMinutes,
+        builtinSocksProxyUrl,
+        builtinBindIp,
       });
     },
     get username() {
@@ -651,15 +807,23 @@ export function createSettingsTorrentState(deps: SettingsTorrentDeps = {}): Sett
     handleSaveCredentials,
     handleClearCredentials,
     handleTestConnection,
+    handleBrowseDownloadDir,
     setEngine,
+    setScheme,
     setBuiltinDownloadDir,
     setBuiltinListenPort,
     setBuiltinDht,
     setBuiltinLsd,
     setBuiltinUpnp,
     setBuiltinSeedPolicy,
+    setSeedRatioLimit,
+    setSeedTimeLimitMinutes,
     setBuiltinDownloadRateCapBps,
     setBuiltinUploadRateCapBps,
+    setBuiltinDownloadRateCapKbps,
+    setBuiltinUploadRateCapKbps,
+    setBuiltinSocksProxyUrl,
+    setBuiltinBindIp,
     setEndpointHost,
     setEndpointPort,
     setEndpointBasePath,

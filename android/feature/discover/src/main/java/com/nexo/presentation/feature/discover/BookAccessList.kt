@@ -5,6 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +36,9 @@ import com.nexo.domain.access.LegalAccess
 import com.nexo.domain.access.resolveAccess
 import com.nexo.domain.model.CatalogBook
 import com.nexo.feature.discover.R
+import com.nexo.ui.components.atoms.NexoButton
+import com.nexo.ui.components.atoms.NexoButtonVariant
+import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.nexoColors
 
 /** Group header order for the access section: free first, paid last. */
@@ -215,10 +221,100 @@ fun AccessCtaButton(
 }
 
 /**
+ * Torrent access card: displays the provider tile, title, optional format and
+ * source metadata, and explicit actions to hand the magnet URI off to an
+ * external torrent app or copy it to the clipboard.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TorrentAccessRow(
+    option: AccessOption,
+    onOpenMagnet: (String) -> Unit,
+    onCopyMagnet: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = nexoColors
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.surfaceVariant.copy(alpha = 0.45f))
+                .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProviderLogo(label = option.title)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = option.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.textPrimary,
+                )
+                option.subtitle?.takeIf { it.isNotBlank() }?.let { meta ->
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            NexoButton(
+                onClick = { onOpenMagnet(option.url) },
+                variant = NexoButtonVariant.TONAL,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.addon_torrent_open_app),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            NexoButton(
+                onClick = { onCopyMagnet(option.url) },
+                variant = NexoButtonVariant.OUTLINED,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    imageVector = NexoIcons.Copy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.addon_torrent_copy_magnet),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+/**
  * Grouped access rows: FREE / BUY / SUBSCRIBE sections in that order, each
  * with its localized header and access rows. Groups without options are
  * skipped (no empty headers). [onDownloadOption] enables the in-app download
- * action for downloadable addon stream options.
+ * action for downloadable addon stream options; [onOpenMagnet] and
+ * [onCopyMagnet] handle validated torrent magnet options.
  */
 @Composable
 fun BookAccessList(
@@ -226,6 +322,8 @@ fun BookAccessList(
     onOpenExternal: (String) -> Unit,
     modifier: Modifier = Modifier,
     onDownloadOption: ((String) -> Unit)? = null,
+    onOpenMagnet: ((String) -> Unit)? = null,
+    onCopyMagnet: ((String) -> Unit)? = null,
 ) {
     val colors = nexoColors
     Column(
@@ -242,11 +340,19 @@ fun BookAccessList(
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 rows.forEach { option ->
-                    AccessCtaButton(
-                        option = option,
-                        onOpenExternal = onOpenExternal,
-                        onDownloadOption = onDownloadOption,
-                    )
+                    if (option.isTorrent) {
+                        TorrentAccessRow(
+                            option = option,
+                            onOpenMagnet = onOpenMagnet ?: onOpenExternal,
+                            onCopyMagnet = onCopyMagnet ?: {},
+                        )
+                    } else {
+                        AccessCtaButton(
+                            option = option,
+                            onOpenExternal = onOpenExternal,
+                            onDownloadOption = onDownloadOption,
+                        )
+                    }
                 }
             }
         }
