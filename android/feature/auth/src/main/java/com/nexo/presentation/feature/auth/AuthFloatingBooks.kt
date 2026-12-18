@@ -34,14 +34,14 @@ internal data class AuthBookSpec(
 /** Painted in order, far to near: distant books are smaller, move less and bob slower. */
 internal val AuthBooks =
     listOf(
-        AuthBookSpec(R.drawable.auth_book_far_shelf, 0.095f, 2f, 0.8f, cycles = 1, phase = 2.6f, xFraction = 0.045f, skyFraction = 0.5f),
-        AuthBookSpec(R.drawable.auth_book_far_sky, 0.07f, 1.8f, -0.9f, cycles = 1, phase = 4.4f, xFraction = 0.505f, skyFraction = 0.1f),
-        AuthBookSpec(R.drawable.auth_book_far_center, 0.075f, 1.8f, 0.8f, cycles = 1, phase = 0.7f, xFraction = 0.3f, skyFraction = 0.7f),
-        AuthBookSpec(R.drawable.auth_book_center_small, 0.14f, 3f, -1.4f, cycles = 1, phase = 1.9f, xFraction = 0.445f, skyFraction = 0.46f),
-        AuthBookSpec(R.drawable.auth_book_top_left, 0.185f, 5f, 1.8f, cycles = 2, phase = 0f, xFraction = 0.195f, skyFraction = 0.11f),
-        AuthBookSpec(R.drawable.auth_book_mid_left, 0.27f, 5f, -1.4f, cycles = 2, phase = 0.9f, anchor = AuthBookAnchor.LEFT_OF_LOGO),
-        AuthBookSpec(R.drawable.auth_book_top_right, 0.31f, 6f, -2f, cycles = 2, phase = 3.5f, xFraction = 0.645f, skyFraction = 0f),
-        AuthBookSpec(R.drawable.auth_book_mid_right, 0.3f, 5f, 1.3f, cycles = 2, phase = 5f, anchor = AuthBookAnchor.RIGHT_OF_LOGO),
+        AuthBookSpec(R.drawable.auth_book_far_shelf, 0.08f, 2f, 0.8f, cycles = 1, phase = 2.6f, xFraction = 0.05f, skyFraction = 0.52f),
+        AuthBookSpec(R.drawable.auth_book_far_sky, 0.058f, 1.8f, -0.9f, cycles = 1, phase = 4.4f, xFraction = 0.44f, skyFraction = 0.05f),
+        AuthBookSpec(R.drawable.auth_book_far_center, 0.062f, 1.8f, 0.8f, cycles = 1, phase = 0.7f, xFraction = 0.3f, skyFraction = 0.74f),
+        AuthBookSpec(R.drawable.auth_book_center_small, 0.1f, 3f, -1.4f, cycles = 1, phase = 1.9f, xFraction = 0.55f, skyFraction = 0.48f),
+        AuthBookSpec(R.drawable.auth_book_top_left, 0.12f, 4f, 1.8f, cycles = 2, phase = 0f, xFraction = 0.17f, skyFraction = 0.15f),
+        AuthBookSpec(R.drawable.auth_book_mid_left, 0.165f, 4f, -1.4f, cycles = 2, phase = 0.9f, anchor = AuthBookAnchor.LEFT_OF_LOGO),
+        AuthBookSpec(R.drawable.auth_book_top_right, 0.2f, 5f, -2f, cycles = 2, phase = 3.5f, xFraction = 0.7f, skyFraction = 0.06f),
+        AuthBookSpec(R.drawable.auth_book_mid_right, 0.19f, 4f, 1.3f, cycles = 2, phase = 5f, anchor = AuthBookAnchor.RIGHT_OF_LOGO),
     )
 
 /** Everything the placement depends on, in dp. */
@@ -76,8 +76,8 @@ private const val MaxBookUnit = 480f
 private const val FadeRange = 10f
 private const val BookSpacing = 4f
 private const val ExitTravelFraction = 0.5f
-private const val RightBookVisibleFraction = 0.275f
-private const val LeftBookVisibleFraction = 0.14f
+private const val RightBookInset = 0.22f
+private const val LeftBookInset = 0.18f
 private const val LeftBookMarkFraction = 0.85f
 
 private class Obstacle(
@@ -130,7 +130,8 @@ internal fun placeAuthBooks(
         val belowStatusBar = bounds.top - scene.skyTop + FadeRange
         val visibility = (min(room, belowStatusBar) / FadeRange).coerceIn(0f, 1f)
         // Counted even once faded out, so the books behind it do not pop as it goes.
-        taken += bounds
+        // With a back button the logo holds still, and the room is free for good.
+        if (visibility > 0f || scene.backButton == null) taken += bounds
         placements[index] = AuthBookPlacement(rest + spec.exitOffset(visibility, sizes[index]), visibility)
     }
     return placements.map { checkNotNull(it) }
@@ -156,7 +157,7 @@ private fun heroObstacles(
 ): List<Rect> =
     when (anchor) {
         AuthBookAnchor.SKY -> listOfNotNull(scene.mark, scene.wordmark, scene.title, scene.subtitle, scene.content)
-        AuthBookAnchor.RIGHT_OF_LOGO -> listOfNotNull(scene.mark, scene.title, scene.subtitle, scene.content)
+        AuthBookAnchor.RIGHT_OF_LOGO -> listOfNotNull(scene.mark, scene.title.takeIf { scene.backButton == null }, scene.subtitle, scene.content)
         AuthBookAnchor.LEFT_OF_LOGO -> listOf(scene.wordmark)
     }
 
@@ -167,18 +168,16 @@ private fun restPosition(
     clearance: Offset,
 ): Offset =
     when (spec.anchor) {
-        AuthBookAnchor.SKY ->
-            Offset(
-                x = scene.width * spec.xFraction,
-                y = scene.skyTop + (scene.mark.top - scene.skyTop) * spec.skyFraction,
-            )
-        AuthBookAnchor.RIGHT_OF_LOGO ->
-            Offset(
-                x = scene.width - scene.bookUnit * RightBookVisibleFraction,
-                y = scene.wordmark.top - clearance.y - size.height,
-            )
+        AuthBookAnchor.SKY -> {
+            val sky = Offset(x = scene.width * spec.xFraction, y = scene.skyTop + (scene.mark.top - scene.skyTop) * spec.skyFraction)
+            if (scene.backButton == null || sky.x > scene.backButton.right) sky else underBackButton(sky, spec, size, scene, clearance)
+        }
+        AuthBookAnchor.RIGHT_OF_LOGO -> {
+            val above = Offset(x = scene.width - scene.bookUnit * RightBookInset, y = scene.wordmark.top - clearance.y - size.height)
+            if (scene.backButton == null) above else besideSmallLogo(above, size, scene, clearance)
+        }
         AuthBookAnchor.LEFT_OF_LOGO -> {
-            val right = min(scene.bookUnit * LeftBookVisibleFraction, scene.mark.left - clearance.x)
+            val right = min(scene.bookUnit * LeftBookInset, scene.mark.left - clearance.x)
             val lowestBottom =
                 listOfNotNull(scene.title, scene.subtitle, scene.content)
                     .filter { it.left - clearance.x < right }
@@ -187,6 +186,31 @@ private fun restPosition(
             Offset(x = right - size.width, y = min(centreY + size.height / 2, lowestBottom) - size.height)
         }
     }
+
+/** The screens with a back button wear a small logo high up: little sky above it, but room to its right. */
+private fun besideSmallLogo(
+    above: Offset,
+    size: Size,
+    scene: AuthBookScene,
+    clearance: Offset,
+): Offset {
+    val y = max(above.y, scene.skyTop)
+    val title = scene.title?.takeIf { y + size.height + clearance.y > it.top }
+    return Offset(x = max(above.x, max(scene.wordmark.right, title?.right ?: 0f) + clearance.x), y = y)
+}
+
+/** Sits between the back button and the text, with [FadeRange] to spare so it shows in full. */
+private fun underBackButton(
+    sky: Offset,
+    spec: AuthBookSpec,
+    size: Size,
+    scene: AuthBookScene,
+    clearance: Offset,
+): Offset {
+    val y = max(sky.y, (scene.backButton?.bottom ?: scene.skyTop) + spec.reach(size).y + FadeRange)
+    val title = scene.title?.takeIf { y + size.height + clearance.y + FadeRange > it.top } ?: return Offset(sky.x, y)
+    return Offset(x = min(sky.x, title.left - clearance.x - FadeRange - size.width), y = y)
+}
 
 /** Room left on the freer axis once the obstacle's clearance is honoured; negative when too close. */
 private fun Rect.separationFrom(obstacle: Obstacle): Float {

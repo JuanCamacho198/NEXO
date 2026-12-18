@@ -117,7 +117,7 @@ fun AuthScreenScaffold(
                         .windowInsetsPadding(keyboardInsets())
                         .verticalScroll(rememberScrollState()),
                 backButton = { if (showBackArrow) AuthTopBar(onNavigateBack = onNavigateBack) },
-                logo = { AuthHero(modifier = Modifier.staggeredEnter(entrance, 0)) },
+                logo = { AuthHero(modifier = if (showBackArrow) Modifier else Modifier.staggeredEnter(entrance, 0)) },
                 title = {
                     Text(
                         text = title,
@@ -214,11 +214,17 @@ private fun LightStatusBarIcons() {
     DisposableEffect(view) {
         val window = view.context.findActivity()?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        val previous = controller?.isAppearanceLightStatusBars
-        controller?.isAppearanceLightStatusBars = true
-        onDispose { if (previous != null) controller.isAppearanceLightStatusBars = previous }
+        if (controller == null) return@DisposableEffect onDispose {}
+        if (authScreensShown++ == 0) statusBarsBeforeAuth = controller.isAppearanceLightStatusBars
+        controller.isAppearanceLightStatusBars = true
+        onDispose { if (--authScreensShown == 0) controller.isAppearanceLightStatusBars = statusBarsBeforeAuth }
     }
 }
+
+// Two auth screens overlap during a transition; only the last one to leave may
+// hand the status bar back, or the incoming screen ends up with white icons.
+private var authScreensShown = 0
+private var statusBarsBeforeAuth = false
 
 private tailrec fun Context.findActivity(): Activity? =
     when (this) {
@@ -283,7 +289,7 @@ private fun AuthHero(modifier: Modifier = Modifier) {
     val float by rememberInfiniteTransition(label = "authHero").animateFloat(
         initialValue = -1f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(HeroFloatMs, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        animationSpec = remember { infiniteRepeatable(tween(HeroFloatMs, easing = FastOutSlowInEasing), RepeatMode.Reverse, sharedClockOffset(2 * HeroFloatMs)) },
         label = "heroFloat",
     )
     AuthLogo(modifier = modifier.graphicsLayer { translationY = if (animate) float * HeroFloatDistance.dp.toPx() else 0f })

@@ -25,7 +25,7 @@
     <string name="auth_login_action">Iniciar sesión</string>
     <string name="auth_login_footer_link">Inicia sesión</string>
     <string name="auth_login_footer_prefix">¿Ya tienes cuenta?</string>
-    <string name="auth_login_subtitle">Inicia sesión para mantener tu biblioteca sincronizada.</string>
+    <string name="auth_login_subtitle">Inicia sesión para sincronizar tu progreso y tus notas.</string>
     <string name="auth_or_login_with">O inicia sesión con tu correo</string>
     <string name="auth_or_register_with">O regístrate con</string>
     <string name="auth_password_hide">Ocultar contraseña</string>
@@ -46,4 +46,16 @@
     <string name="auth_legal_privacy">Política de privacidad</string>
     <string name="auth_legal_terms_url">https://trynexo.app/terminos</string>
     <string name="auth_legal_privacy_url">https://trynexo.app/privacidad</string>
+    <string name="auth_register_subtitle">Guarda tu progreso y tus notas en tu cuenta.</string>
+    <string name="auth_register_books_note">Para sincronizar también tus libros, conecta Google Drive después.</string>
+    <string name="auth_forgot_sent_title">Revisa tu correo</string>
+    <string name="auth_forgot_sent_subtitle">Si hay una cuenta con %1$s, recibirás un enlace para elegir una contraseña nueva. Puede tardar unos minutos; mira también en spam.</string>
+    <string name="auth_back_to_login">Volver a iniciar sesión</string>
+    <string name="auth_forgot_retry_prefix">¿No te llegó?</string>
+    <string name="auth_forgot_retry_link">Intentar de nuevo</string>
+    <string name="auth_field_name_required">Escribe tu nombre.</string>
+    <string name="auth_field_email_required">Escribe tu correo.</string>
+    <string name="auth_field_email_invalid">Revisa el correo. Debe ser como ana@correo.com.</string>
+    <string name="auth_field_password_required">Escribe tu contraseña.</string>
+    <string name="auth_field_password_weak">Usa al menos 8 caracteres, con letras y números.</string>
 </resources>

@@ -65,5 +65,6 @@ fun ForgotScreen(
         onAuthenticated = onAuthenticated,
         onNavigateBack = onNavigateBack,
         onResetPassword = viewModel::resetPassword,
+        onTryAgain = viewModel::clearError,
     )
 }

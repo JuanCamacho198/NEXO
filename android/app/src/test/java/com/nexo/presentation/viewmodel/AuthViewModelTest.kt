@@ -369,6 +369,10 @@ class AuthViewModelTest {
             assertEquals("user@test.com", repository.lastResetPasswordEmail)
             assertNull(viewModel.uiState.value.errorMessage)
             assertEquals(AuthFailureKind.NONE, viewModel.uiState.value.failureKind)
+            assertEquals("user@test.com", viewModel.uiState.value.resetEmailSentTo)
+
+            viewModel.clearError()
+            assertNull(viewModel.uiState.value.resetEmailSentTo)
         }
 
     @Test
@@ -401,6 +405,7 @@ class AuthViewModelTest {
 
             assertEquals("Couldn't sign in. Try again.", viewModel.uiState.value.errorMessage)
             assertEquals(AuthFailureKind.UNKNOWN, viewModel.uiState.value.failureKind)
+            assertNull(viewModel.uiState.value.resetEmailSentTo)
         }
 
     // ── resetPassword snackbar copy ──────────────────────────────────────

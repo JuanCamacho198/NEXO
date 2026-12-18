@@ -1,7 +1,10 @@
 package com.nexo.presentation.feature.auth
 
+import android.os.SystemClock
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.StartOffsetType
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -38,6 +42,12 @@ private val ForegroundBookReserve = 104.dp
 /** Share of the screen height the logo is centred at while the content leaves room for it. */
 private const val HeroCentreFraction = 0.355f
 private const val BooksClockMs = 24_000
+
+/**
+ * Starts a loop where it would be had it run since boot, so each auth screen
+ * picks the motion up where the one before it left off.
+ */
+internal fun sharedClockOffset(periodMs: Int): StartOffset = StartOffset((SystemClock.uptimeMillis() % periodMs).toInt(), StartOffsetType.FastForward)
 
 /** Air above the logo and logo height, for a given [room] left by everything else. */
 internal data class AuthHeroFit(
@@ -79,7 +89,7 @@ internal fun AuthStage(
         rememberInfiniteTransition(label = "authFloatingBooks").animateFloat(
             initialValue = 0f,
             targetValue = (2 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(BooksClockMs, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = remember { infiniteRepeatable(tween(BooksClockMs, easing = LinearEasing), RepeatMode.Restart, sharedClockOffset(BooksClockMs)) },
             label = "authFloatingBooksClock",
         )
     val statusBars = WindowInsets.statusBars
@@ -102,7 +112,9 @@ internal fun AuthStage(
         val contentPlaceable = slots[6].first().measure(Constraints(minWidth = width - 2 * sideBar, maxWidth = width - 2 * sideBar))
 
         val skyTop = statusBars.getTop(this)
-        val barHeight = backPlaceable?.height ?: 0
+        // A centred small logo clears the back button, so both share the same row.
+        val logoClearsBar = backPlaceable == null || (width - logoWidths.endInclusive.dp.toPx()) / 2 > backPlaceable.width
+        val barHeight = if (logoClearsBar) 0 else backPlaceable.height
         val aroundLogo =
             skyTop + barHeight + HeroTopGap.roundToPx() + HeroBottomGap.roundToPx() + titlePlaceable.height +
                 (subtitlePlaceable?.let { it.height + SubtitleGap.roundToPx() } ?: 0) +

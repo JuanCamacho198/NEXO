@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -21,15 +22,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -53,8 +57,10 @@ internal fun AuthTextField(
     onValueChange: (String) -> Unit,
     label: String,
     leadingIcon: ImageVector,
-    imeAction: ImeAction,
+    keyboardOptions: KeyboardOptions,
+    contentType: ContentType,
     modifier: Modifier = Modifier,
+    onDone: () -> Unit = {},
     placeholder: String? = null,
     hint: String? = null,
     errorMessage: String? = null,
@@ -85,7 +91,10 @@ internal fun AuthTextField(
                         offset = Offset(0f, 3.dp.toPx())
                         alpha = 0.16f
                     }.border(if (focused || isError) 1.75.dp else 1.dp, borderColor, AuthPillShape)
-                    .semantics { if (isError) error(errorMessage.orEmpty()) },
+                    .semantics {
+                        this.contentType = contentType
+                        if (isError) error(errorMessage.orEmpty())
+                    },
             label = { Text(label) },
             placeholder = placeholder?.let { { Text(it) } },
             leadingIcon = {
@@ -98,7 +107,8 @@ internal fun AuthTextField(
             trailingIcon = trailingIcon,
             isError = isError,
             visualTransformation = visualTransformation,
-            keyboardOptions = KeyboardOptions(imeAction = imeAction),
+            keyboardOptions = keyboardOptions,
+            keyboardActions = KeyboardActions(onDone = { onDone() }),
             singleLine = true,
             interactionSource = interactionSource,
             shape = AuthPillShape,
@@ -136,11 +146,38 @@ internal fun AuthTextField(
     }
 }
 
+/** Email field shared by the three auth forms. Typed or suggested spaces are dropped: no address has them. */
 @Composable
-fun PasswordTextField(
+internal fun EmailTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    contentType: ContentType,
+    modifier: Modifier = Modifier,
+    imeAction: ImeAction = ImeAction.Next,
+    onDone: () -> Unit = {},
+    errorMessage: String? = null,
+) {
+    AuthTextField(
+        value = value,
+        onValueChange = { onValueChange(it.filterNot(Char::isWhitespace)) },
+        label = stringResource(R.string.auth_email_label),
+        leadingIcon = AuthFieldIcons.Mail,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = imeAction),
+        contentType = contentType,
+        onDone = onDone,
+        errorMessage = errorMessage,
+        modifier = modifier.testTag(AuthTags.EMAIL),
+    )
+}
+
+@Composable
+internal fun PasswordTextField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
+    contentType: ContentType,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
     hint: String? = null,
     errorMessage: String? = null,
 ) {
@@ -152,7 +189,9 @@ fun PasswordTextField(
         hint = hint,
         errorMessage = errorMessage,
         leadingIcon = AuthFieldIcons.Lock,
-        imeAction = ImeAction.Done,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+        contentType = contentType,
+        onDone = onDone,
         trailingIcon = {
             IconButton(onClick = { passwordVisible = !passwordVisible }, modifier = Modifier.padding(end = 4.dp).size(48.dp)) {
                 Icon(
@@ -171,6 +210,6 @@ fun PasswordTextField(
             } else {
                 PasswordVisualTransformation()
             },
-        modifier = Modifier.testTag(AuthTags.PASSWORD),
+        modifier = modifier.testTag(AuthTags.PASSWORD),
     )
 }

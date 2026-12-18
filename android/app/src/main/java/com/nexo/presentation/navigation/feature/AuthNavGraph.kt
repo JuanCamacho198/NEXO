@@ -1,9 +1,13 @@
 package com.nexo.presentation.navigation.feature
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
@@ -25,7 +29,7 @@ import kotlinx.coroutines.launch
  * Receives the host-scoped [authViewModel] and the [readingGoalRepository] the
  * landing-route decision reads.
  * Never calls viewModel() inside composable — VM scoping stays host-owned.
- * Preserves NexoDestination strings, fade transitions, and popUpTo(Auth){inclusive=true}
+ * Preserves NexoDestination strings and popUpTo(Auth){inclusive=true}
  * verbatim from the monolith.
  */
 fun NavGraphBuilder.authGraph(
@@ -42,8 +46,8 @@ fun NavGraphBuilder.authGraph(
     composable(
         route = NexoDestination.Auth.route,
         enterTransition = { fadeIn() },
-        exitTransition = { fadeOut() },
-        popEnterTransition = { fadeIn() },
+        exitTransition = { if (staysInAuth()) ExitTransition.KeepUntilTransitionsFinished else fadeOut() },
+        popEnterTransition = { if (staysInAuth()) EnterTransition.None else fadeIn() },
         popExitTransition = { fadeOut() },
     ) {
         AuthScreen(
@@ -58,11 +62,13 @@ fun NavGraphBuilder.authGraph(
                 }
             },
             onNavigateToRegister = {
+                authViewModel.clearError()
                 navController.navigate(NexoDestination.AuthRegister.route) {
                     launchSingleTop = true
                 }
             },
             onNavigateToForgot = {
+                authViewModel.clearError()
                 navController.navigate(NexoDestination.AuthForgot.route) {
                     launchSingleTop = true
                 }
@@ -73,31 +79,45 @@ fun NavGraphBuilder.authGraph(
     composable(
         route = NexoDestination.AuthRegister.route,
         enterTransition = { fadeIn() },
-        exitTransition = { fadeOut() },
-        popEnterTransition = { fadeIn() },
+        exitTransition = { if (staysInAuth()) ExitTransition.KeepUntilTransitionsFinished else fadeOut() },
+        popEnterTransition = { if (staysInAuth()) EnterTransition.None else fadeIn() },
         popExitTransition = { fadeOut() },
     ) {
         RegisterScreen(
             viewModel = authViewModel,
             onAuthenticated = onAuthenticated(),
-            onNavigateBack = { navController.popBackStack() },
+            onNavigateBack = {
+                authViewModel.clearError()
+                navController.popBackStack()
+            },
         )
     }
 
     composable(
         route = NexoDestination.AuthForgot.route,
         enterTransition = { fadeIn() },
-        exitTransition = { fadeOut() },
-        popEnterTransition = { fadeIn() },
+        exitTransition = { if (staysInAuth()) ExitTransition.KeepUntilTransitionsFinished else fadeOut() },
+        popEnterTransition = { if (staysInAuth()) EnterTransition.None else fadeIn() },
         popExitTransition = { fadeOut() },
     ) {
         ForgotScreen(
             viewModel = authViewModel,
             onAuthenticated = onAuthenticated(),
-            onNavigateBack = { navController.popBackStack() },
+            onNavigateBack = {
+                authViewModel.clearError()
+                navController.popBackStack()
+            },
         )
     }
 }
+
+private val authRoutes = setOf(NexoDestination.Auth.route, NexoDestination.AuthRegister.route, NexoDestination.AuthForgot.route)
+
+/**
+ * The auth screens share their backdrop. Between them only the screen on top
+ * fades, over the other one still opaque, so the backdrop holds steady.
+ */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.staysInAuth() = initialState.destination.route in authRoutes && targetState.destination.route in authRoutes
 
 /**
  * Navigates a freshly authenticated account to its landing route: onboarding

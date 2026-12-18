@@ -69,7 +69,7 @@ class AuthBookPlacementTest {
     fun visibleBooksKeepTheirDistanceFromTheHeroOnEveryScreen() {
         for (width in listOf(320f, 360f, 411f, 480f, 800f, 1280f)) {
             for (logoTop in listOf(60f, 104f, 140f, 180f, 220f, 270f, 340f)) {
-                for (logoWidth in listOf(156f, 249f)) {
+                for (logoWidth in listOf(132f, 156f, 249f)) {
                     for (titleWidth in listOf(120f, 181f, min(350f, width - 48f))) {
                         val scene = scene(width, logoTop, logoWidth, titleWidth, min(325f, width - 48f), back = logoWidth < 200f)
                         assertTrue("$scene", closestApproach(scene) >= HeroClearance - 0.01f)
@@ -113,6 +113,27 @@ class AuthBookPlacementTest {
         val scene = scene()
         val partlyHidden = placeAuthBooks(AuthBooks, sizes(scene), scene).map { it.visibility }.filter { it < 1f }
         assertEquals(emptyList<Float>(), partlyHidden)
+    }
+
+    @Test
+    fun theBooksBesideTheLogoAreNotCutByTheScreenEdge() {
+        for (width in listOf(360f, 411f, 480f)) {
+            val scene = scene(width = width, logoWidth = width * 249f / 411f, subtitleWidth = width - 48f)
+            val sizes = sizes(scene)
+            placeAuthBooks(AuthBooks, sizes, scene).forEachIndexed { index, book ->
+                assertTrue("$width dp, book $index", book.topLeft.x >= 0f && book.topLeft.x + sizes[index].width <= width)
+            }
+        }
+    }
+
+    @Test
+    fun theRegisterScreenKeepsBooksOnBothSidesOfItsSmallLogo() {
+        for (titleWidth in listOf(216f, 290f)) {
+            val scene = scene(logoTop = 60f, logoWidth = 132f, titleWidth = titleWidth, subtitleWidth = 354f, back = true)
+            val visible = placeAuthBooks(AuthBooks, sizes(scene), scene).filter { it.visibility > 0.99f }
+            assertTrue("left", visible.any { it.topLeft.x < scene.mark.left })
+            assertTrue("right", visible.any { it.topLeft.x > scene.wordmark.right })
+        }
     }
 
     @Test

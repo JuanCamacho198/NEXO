@@ -54,3 +54,15 @@ private fun RegisterScreenPreview() {
         )
     }
 }
+
+@Preview(showBackground = true)
+@Composable
+internal fun ForgotSentPreview() {
+    ForgotScreenContent(
+        uiState = AuthUiState(isCheckingSession = false, resetEmailSentTo = "ana@mail.com"),
+        onAuthenticated = {},
+        onNavigateBack = {},
+        onResetPassword = {},
+        onTryAgain = {},
+    )
+}

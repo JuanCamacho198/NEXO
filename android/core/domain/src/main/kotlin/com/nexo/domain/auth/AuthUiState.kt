@@ -37,6 +37,7 @@ enum class AuthFailureKind {
  * @property isLoading `true` while an auth call is in flight.
  * @property errorMessage Human-readable error string from the last failed call (or `null`).
  * @property failureKind Coarse classification of [errorMessage] (see [AuthFailureKind]).
+ * @property resetEmailSentTo Address the last password-reset email went to, until the next attempt or [AuthViewModel.clearError].
  */
 data class AuthUiState(
     val currentSession: AuthSession? = null,
@@ -46,4 +47,5 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val failureKind: AuthFailureKind = AuthFailureKind.NONE,
+    val resetEmailSentTo: String? = null,
 )

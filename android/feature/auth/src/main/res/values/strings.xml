@@ -25,7 +25,7 @@
     <string name="auth_login_action">Sign In</string>
     <string name="auth_login_footer_link">Sign in</string>
     <string name="auth_login_footer_prefix">Already have an account?</string>
-    <string name="auth_login_subtitle">Sign in to keep your library in sync.</string>
+    <string name="auth_login_subtitle">Sign in to sync your progress and notes.</string>
     <string name="auth_or_login_with">Or sign in with your email</string>
     <string name="auth_or_register_with">Or sign up with</string>
     <string name="auth_password_hide">Hide password</string>
@@ -48,4 +48,16 @@
     <!-- Public policy pages on the NEXO site, per locale (Spanish has no prefix). -->
     <string name="auth_legal_terms_url">https://trynexo.app/en/terminos</string>
     <string name="auth_legal_privacy_url">https://trynexo.app/en/privacidad</string>
+    <string name="auth_register_subtitle">Keep your progress and notes in your account.</string>
+    <string name="auth_register_books_note">To sync your books too, connect Google Drive later.</string>
+    <string name="auth_forgot_sent_title">Check your inbox</string>
+    <string name="auth_forgot_sent_subtitle">If there\'s an account for %1$s, you\'ll get a link to choose a new password. It can take a few minutes; check your spam folder too.</string>
+    <string name="auth_back_to_login">Back to sign in</string>
+    <string name="auth_forgot_retry_prefix">Didn\'t get it?</string>
+    <string name="auth_forgot_retry_link">Try again</string>
+    <string name="auth_field_name_required">Enter your name.</string>
+    <string name="auth_field_email_required">Enter your email.</string>
+    <string name="auth_field_email_invalid">Check the email. It should look like ana@mail.com.</string>
+    <string name="auth_field_password_required">Enter your password.</string>
+    <string name="auth_field_password_weak">Use at least 8 characters, with letters and numbers.</string>
 </resources>

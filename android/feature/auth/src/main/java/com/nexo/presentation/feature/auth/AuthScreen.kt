@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,11 +30,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nexo.domain.auth.AuthFailureKind
 import com.nexo.domain.auth.AuthUiState
@@ -58,6 +64,15 @@ fun LoginScreenContent(
     var password by remember { mutableStateOf("") }
     var emailFormExpanded by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    val form = rememberAuthFormState()
+    val submit = {
+        if (!uiState.isLoading) {
+            form.submit(loginFormErrors(email, password)) {
+                focusManager.clearFocus()
+                onSignIn(email, password)
+            }
+        }
+    }
     BackHandler(enabled = emailFormExpanded) {
         focusManager.clearFocus()
         emailFormExpanded = false
@@ -88,9 +103,29 @@ fun LoginScreenContent(
             Column(modifier = Modifier.fillMaxWidth().glowBleedPadding()) {
                 AuthOrDivider(text = stringResource(R.string.auth_or_login_with))
                 Spacer(modifier = Modifier.height(16.dp))
-                AuthTextField(value = email, onValueChange = { email = it }, label = stringResource(R.string.auth_email_label), leadingIcon = AuthFieldIcons.Mail, imeAction = ImeAction.Next, modifier = Modifier.testTag(AuthTags.EMAIL))
+                EmailTextField(
+                    value = email,
+                    onValueChange = {
+                        email = it
+                        form.clear(AuthField.EMAIL)
+                    },
+                    contentType = ContentType.Username + ContentType.EmailAddress,
+                    errorMessage = form.errorFor(AuthField.EMAIL)?.let { stringResource(it) },
+                    modifier = Modifier.focusRequester(form.focusRequester(AuthField.EMAIL)),
+                )
                 Spacer(modifier = Modifier.height(AuthFieldGap))
-                PasswordTextField(value = password, onValueChange = { password = it }, label = stringResource(R.string.auth_password_label))
+                PasswordTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        form.clear(AuthField.PASSWORD)
+                    },
+                    label = stringResource(R.string.auth_password_label),
+                    contentType = ContentType.Password,
+                    onDone = submit,
+                    errorMessage = form.errorFor(AuthField.PASSWORD)?.let { stringResource(it) },
+                    modifier = Modifier.focusRequester(form.focusRequester(AuthField.PASSWORD)),
+                )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(
                         onClick = onNavigateToForgot,
@@ -101,7 +136,7 @@ fun LoginScreenContent(
                         Text(text = stringResource(R.string.auth_forgot_password), style = AuthText.Footer, fontWeight = FontWeight.Medium, color = AuthLinkOrange)
                     }
                 }
-                AuthPillButton(label = stringResource(R.string.auth_login_action), onClick = { onSignIn(email, password) }, enabled = !uiState.isLoading, trailingIcon = NexoIcons.ChevronRight, modifier = Modifier.testTag(AuthTags.SIGNIN))
+                AuthPillButton(label = stringResource(R.string.auth_login_action), onClick = submit, enabled = !uiState.isLoading, trailingIcon = NexoIcons.ChevronRight, modifier = Modifier.testTag(AuthTags.SIGNIN))
             }
         }
         AuthDevBypass(onContinueLocal)
@@ -113,6 +148,7 @@ fun LoginScreenContent(
     }
 }
 
+private val AuthContentTopGap = 33.dp
 private val AuthButtonGap = 15.dp
 private val AuthFieldGap = 12.dp
 
@@ -128,24 +164,71 @@ fun RegisterScreenContent(
     var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    val form = rememberAuthFormState()
+    val submit = {
+        if (!uiState.isLoading) {
+            form.submit(registerFormErrors(fullName, email, password)) {
+                focusManager.clearFocus()
+                onSignUp(email, password, fullName)
+            }
+        }
+    }
     LaunchedEffect(uiState.currentSession) { if (uiState.currentSession != null) onAuthenticated() }
     LaunchedEffect(uiState.failureKind) { if (uiState.failureKind == AuthFailureKind.CONFIRMATION_PENDING) onNavigateBack() }
-    AuthScreenScaffold(title = stringResource(R.string.auth_register_title), showBackArrow = true, onNavigateBack = onNavigateBack) {
-        Spacer(modifier = Modifier.height(24.dp))
-        AuthTextField(value = fullName, onValueChange = { fullName = it }, label = stringResource(R.string.auth_full_name_label), placeholder = stringResource(R.string.auth_full_name_placeholder), leadingIcon = AuthFieldIcons.Person, imeAction = ImeAction.Next, modifier = Modifier.testTag(AuthTags.FULLNAME))
+    AuthScreenScaffold(title = stringResource(R.string.auth_register_title), subtitle = stringResource(R.string.auth_register_subtitle), showBackArrow = true, onNavigateBack = onNavigateBack) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(text = stringResource(R.string.auth_register_books_note), style = AuthText.Legal, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Spacer(modifier = Modifier.height(18.dp))
+        AuthTextField(
+            value = fullName,
+            onValueChange = {
+                fullName = it
+                form.clear(AuthField.NAME)
+            },
+            label = stringResource(R.string.auth_full_name_label),
+            placeholder = stringResource(R.string.auth_full_name_placeholder),
+            leadingIcon = AuthFieldIcons.Person,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+            contentType = ContentType.PersonFullName,
+            errorMessage = form.errorFor(AuthField.NAME)?.let { stringResource(it) },
+            modifier = Modifier.focusRequester(form.focusRequester(AuthField.NAME)).testTag(AuthTags.FULLNAME),
+        )
         Spacer(modifier = Modifier.height(AuthFieldGap))
-        AuthTextField(value = email, onValueChange = { email = it }, label = stringResource(R.string.auth_email_label), leadingIcon = AuthFieldIcons.Mail, imeAction = ImeAction.Next, modifier = Modifier.testTag(AuthTags.EMAIL))
+        EmailTextField(
+            value = email,
+            onValueChange = {
+                email = it
+                form.clear(AuthField.EMAIL)
+            },
+            contentType = ContentType.NewUsername + ContentType.EmailAddress,
+            errorMessage = form.errorFor(AuthField.EMAIL)?.let { stringResource(it) },
+            modifier = Modifier.focusRequester(form.focusRequester(AuthField.EMAIL)),
+        )
         Spacer(modifier = Modifier.height(AuthFieldGap))
-        PasswordTextField(value = password, onValueChange = { password = it }, label = stringResource(R.string.auth_password_label), hint = stringResource(R.string.auth_password_hint))
+        PasswordTextField(
+            value = password,
+            onValueChange = {
+                password = it
+                form.clear(AuthField.PASSWORD)
+            },
+            label = stringResource(R.string.auth_password_label),
+            hint = stringResource(R.string.auth_password_hint),
+            contentType = ContentType.NewPassword,
+            onDone = submit,
+            errorMessage = form.errorFor(AuthField.PASSWORD)?.let { stringResource(it) },
+            modifier = Modifier.focusRequester(form.focusRequester(AuthField.PASSWORD)),
+        )
+        Spacer(modifier = Modifier.height(AuthButtonGap))
+        AuthPillButton(label = stringResource(R.string.auth_register_action), onClick = submit, enabled = !uiState.isLoading, trailingIcon = NexoIcons.ChevronRight, modifier = Modifier.testTag(AuthTags.SIGNUP))
         Spacer(modifier = Modifier.height(16.dp))
-        AuthPillButton(label = stringResource(R.string.auth_register_action), onClick = { if (isPasswordValid(password)) onSignUp(email, password, fullName) }, enabled = !uiState.isLoading, modifier = Modifier.testTag(AuthTags.SIGNUP))
-        Spacer(modifier = Modifier.height(24.dp))
         AuthOrDivider(text = stringResource(R.string.auth_or_register_with))
         Spacer(modifier = Modifier.height(16.dp))
         GoogleSignInButton(uiState = uiState, onGoogleIdToken = onGoogleIdToken, onSetError = onSetError)
         AuthErrorText(uiState)
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(11.dp))
         AuthFooterLink(prefix = stringResource(R.string.auth_login_footer_prefix), link = stringResource(R.string.auth_login_footer_link), onClick = onNavigateBack, modifier = Modifier.testTag(AuthTags.LOGIN_LINK))
+        AuthLegalNotice()
     }
 }
 
@@ -155,14 +238,48 @@ fun ForgotScreenContent(
     onAuthenticated: () -> Unit,
     onNavigateBack: () -> Unit,
     onResetPassword: (email: String) -> Unit,
+    onTryAgain: () -> Unit,
 ) {
     var email by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    val form = rememberAuthFormState()
+    val submit = {
+        if (!uiState.isLoading) {
+            form.submit(forgotFormErrors(email)) {
+                focusManager.clearFocus()
+                onResetPassword(email)
+            }
+        }
+    }
+    val sentTo = uiState.resetEmailSentTo
     LaunchedEffect(uiState.currentSession) { if (uiState.currentSession != null) onAuthenticated() }
-    AuthScreenScaffold(title = stringResource(R.string.auth_forgot_title), subtitle = stringResource(R.string.auth_forgot_subtitle), showBackArrow = true, onNavigateBack = onNavigateBack) {
-        Spacer(modifier = Modifier.height(24.dp))
-        AuthTextField(value = email, onValueChange = { email = it }, label = stringResource(R.string.auth_email_label), leadingIcon = AuthFieldIcons.Mail, imeAction = ImeAction.Done, modifier = Modifier.testTag(AuthTags.EMAIL))
-        Spacer(modifier = Modifier.height(16.dp))
-        AuthPillButton(label = stringResource(R.string.auth_send_reset_email), onClick = { onResetPassword(email) }, enabled = !uiState.isLoading, modifier = Modifier.testTag(AuthTags.SEND_RESET))
-        AuthErrorText(uiState)
+    AuthScreenScaffold(
+        title = stringResource(if (sentTo == null) R.string.auth_forgot_title else R.string.auth_forgot_sent_title),
+        subtitle = if (sentTo == null) stringResource(R.string.auth_forgot_subtitle) else stringResource(R.string.auth_forgot_sent_subtitle, sentTo),
+        showBackArrow = true,
+        onNavigateBack = onNavigateBack,
+    ) {
+        Spacer(modifier = Modifier.height(AuthContentTopGap))
+        if (sentTo == null) {
+            EmailTextField(
+                value = email,
+                onValueChange = {
+                    email = it
+                    form.clear(AuthField.EMAIL)
+                },
+                contentType = ContentType.Username + ContentType.EmailAddress,
+                imeAction = ImeAction.Done,
+                onDone = submit,
+                errorMessage = form.errorFor(AuthField.EMAIL)?.let { stringResource(it) },
+                modifier = Modifier.focusRequester(form.focusRequester(AuthField.EMAIL)),
+            )
+            Spacer(modifier = Modifier.height(AuthButtonGap))
+            AuthPillButton(label = stringResource(R.string.auth_send_reset_email), onClick = submit, enabled = !uiState.isLoading, loading = uiState.isLoading, trailingIcon = NexoIcons.ChevronRight, modifier = Modifier.testTag(AuthTags.SEND_RESET))
+            AuthErrorText(uiState)
+        } else {
+            AuthPillButton(label = stringResource(R.string.auth_back_to_login), onClick = onNavigateBack, trailingIcon = NexoIcons.ChevronRight, modifier = Modifier.testTag(AuthTags.LOGIN_LINK))
+            Spacer(modifier = Modifier.height(11.dp))
+            AuthFooterLink(prefix = stringResource(R.string.auth_forgot_retry_prefix), link = stringResource(R.string.auth_forgot_retry_link), onClick = onTryAgain)
+        }
     }
 }

@@ -326,8 +326,8 @@ class AuthViewModel
          * Side effects:
          * 1. Sets `isLoading = true`, clears `errorMessage`/`failureKind`.
          * 2. Calls [AuthRepository.resetPassword].
-         * 3. On success: clears any error and emits a `ShowSnackbar` confirming
-         *    the reset email was sent.
+         * 3. On success: clears any error, sets `resetEmailSentTo` and emits a
+         *    `ShowSnackbar` confirming the reset email was sent.
          * 4. On failure: sets `errorMessage`/`failureKind` and emits a
          *    `ShowSnackbar` event.
          *
@@ -340,6 +340,7 @@ class AuthViewModel
                         isLoading = true,
                         errorMessage = null,
                         failureKind = AuthFailureKind.NONE,
+                        resetEmailSentTo = null,
                     )
                 }
                 val result = authRepository.resetPassword(email)
@@ -352,7 +353,7 @@ class AuthViewModel
                 }
                 result.fold(
                     onSuccess = {
-                        _uiState.update { it.copy(errorMessage = null, failureKind = AuthFailureKind.NONE) }
+                        _uiState.update { it.copy(errorMessage = null, failureKind = AuthFailureKind.NONE, resetEmailSentTo = email) }
                         _uiEvent.emit(UiEvent.ShowSnackbar(stringResolver.get(R.string.auth_snackbar_reset_email_sent)))
                     },
                     onFailure = { error ->
@@ -451,7 +452,7 @@ class AuthViewModel
         }
 
         fun clearError() {
-            _uiState.update { it.copy(errorMessage = null, failureKind = AuthFailureKind.NONE) }
+            _uiState.update { it.copy(errorMessage = null, failureKind = AuthFailureKind.NONE, resetEmailSentTo = null) }
         }
 
         private fun logDiagnostics(context: String) {
