@@ -16,7 +16,7 @@
     readIntroSeen,
     shouldDismiss,
   } from '$lib/features/splash/launchSplash';
-  import { splashAnimationData, splashPlayer } from '$lib/features/splash/splashAnimation';
+  import { loadSplashAnimationData, loadSplashPlayer } from '$lib/features/splash/splashAnimation';
 
   interface Props {
     appReady: boolean;
@@ -63,26 +63,37 @@
 
   onMount(() => {
     const reduced = prefersReducedMotion();
+    let disposed = false;
     window.addEventListener('keydown', handleKeydown, true);
 
-    try {
-      if (container) {
-        animation = splashPlayer.loadAnimation({
+    void (async () => {
+      try {
+        if (!container) {
+          finish();
+          return;
+        }
+        const [player, animationData] = await Promise.all([
+          loadSplashPlayer(),
+          loadSplashAnimationData(variant),
+        ]);
+        if (disposed || !container) return;
+        animation = player.loadAnimation({
           container,
           renderer: 'svg',
           loop: false,
           autoplay: !reduced,
-          animationData: splashAnimationData(variant),
+          animationData,
           rendererSettings: { preserveAspectRatio: 'xMidYMid meet' },
         });
         animation.addEventListener('complete', finish);
-        if (reduced) skip();
-      } else finish();
-    } catch {
-      finish();
-    }
+        if (reduced || animationDone) skip();
+      } catch {
+        if (!disposed) finish();
+      }
+    })();
 
     return () => {
+      disposed = true;
       window.removeEventListener('keydown', handleKeydown, true);
       releaseAnimation();
     };

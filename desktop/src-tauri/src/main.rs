@@ -24,7 +24,13 @@ fn build_state(app: &AppHandle) -> Result<AppState, String> {
     }
 
     let queue_connection = Connection::open(&db_path).map_err(|err| err.to_string())?;
-    queue_connection.execute_batch("PRAGMA foreign_keys = ON;").map_err(|err| err.to_string())?;
+    queue_connection
+        .execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -1000;",
+        )
+        .map_err(|err| err.to_string())?;
     let repository = LibraryRepository::new(connection);
     let queue_repository = QueueRepository::new(queue_connection);
 
