@@ -420,7 +420,60 @@ async fn embedded_lifecycle_with_synthetic_torrent() {
     client.remove_torrents_and_data(std::slice::from_ref(&hash)).await.expect("remove with data");
     assert!(client.list_torrents().await.expect("list").is_empty());
     assert!(!marker.exists(), "remove_and_data must delete tracked files");
+    assert!(!expected_folder.exists(), "remove_and_data must not leave an empty folder");
 
+    client.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejected_paused_torrent_leaves_no_folder() {
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source");
+    std::fs::create_dir_all(source.join("extras")).expect("create source dir");
+    std::fs::write(source.join("movie.mkv"), b"MKV-".repeat(2000)).expect("write video");
+    std::fs::write(source.join("extras").join("trailer.mkv"), b"MKV-".repeat(500))
+        .expect("write trailer");
+    let (id20, bytes) = create_dir_torrent(&source).await;
+    let hash = id20.as_string().to_ascii_uppercase();
+    let server = LoopbackTorrentServer::start(bytes, "200 OK", "application/x-bittorrent");
+    let settings = test_settings(temp.path());
+    let folder = settings.download_root.join(&hash);
+    let client = EmbeddedTorrentClient::start(settings).await.expect("start");
+
+    client.add_url_paused(&server.url()).await.expect("add paused");
+    wait_for_torrent(&client, &hash, |t| t.status == TorrentStatus::Paused).await;
+    client.remove_torrents_and_data(std::slice::from_ref(&hash)).await.expect("remove");
+
+    assert!(!folder.exists(), "the rejected torrent's folder must be gone");
+    client.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_add_lists_files_without_downloading_until_unpaused() {
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("source");
+    std::fs::create_dir_all(&source).expect("create source dir");
+    std::fs::write(source.join("book.epub"), b"EPUB-".repeat(2000)).expect("write epub");
+    std::fs::write(source.join("movie.mkv"), b"MKV-".repeat(500)).expect("write video");
+    let (id20, bytes) = create_dir_torrent(&source).await;
+    let hash = id20.as_string().to_ascii_uppercase();
+    let server = LoopbackTorrentServer::start(bytes, "200 OK", "application/x-bittorrent");
+    let client = EmbeddedTorrentClient::start(test_settings(temp.path())).await.expect("start");
+
+    assert_eq!(client.add_url_paused(&server.url()).await.unwrap(), Some(hash.clone()));
+    let paused = wait_for_torrent(&client, &hash, |t| t.status != TorrentStatus::Checking).await;
+    assert_eq!(paused.status, TorrentStatus::Paused);
+    let files = client.get_files(&hash).await.expect("files known while paused");
+    assert_eq!(files.len(), 2);
+    let book = files.iter().position(|file| file.name == "book.epub").expect("book idx");
+
+    client.select_files(&hash, 2, &[book]).await.expect("select while paused");
+    client.unpause_torrents(std::slice::from_ref(&hash)).await.expect("unpause");
+    wait_for_torrent(&client, &hash, |t| t.status == TorrentStatus::Downloading).await;
+    let files = client.get_files(&hash).await.expect("files after unpause");
+    let skipped: Vec<_> = files.iter().filter(|f| f.priority == FilePriority::Skip).collect();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].name, "movie.mkv");
     client.shutdown().await;
 }
 
@@ -494,10 +547,15 @@ async fn magnet_without_metadata_times_out_and_cleans_up() {
     let started = Instant::now();
     let result = client.add_url(&magnet).await;
     let elapsed = started.elapsed();
-    assert!(matches!(result, Err(TorrentError::Timeout)), "expected timeout, got {result:?}");
+    assert!(
+        matches!(result, Err(TorrentError::MetadataTimeout)),
+        "expected metadata timeout, got {result:?}"
+    );
     assert!(elapsed < Duration::from_secs(5), "timeout must be bounded, took {elapsed:?}");
     assert!(client.list_torrents().await.expect("list").is_empty());
     assert_eq!(client.torrent_count(), 0);
+    let folder = temp.path().join("torrents").join("A".repeat(40));
+    assert!(!folder.exists(), "a magnet that never resolved leaves no empty folder");
 
     assert!(matches!(
         client.add_url("file:///etc/passwd").await,

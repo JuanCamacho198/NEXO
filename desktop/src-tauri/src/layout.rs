@@ -120,6 +120,11 @@ pub fn cache_dir(root: &Path) -> PathBuf {
     root.join(CACHE_DIR)
 }
 
+/// Extracted chapters and resources of one EPUB.
+pub fn epub_cache_dir(root: &Path, book_id: &str) -> PathBuf {
+    cache_dir(root).join("epub").join(crate::filename::book_path_segment(book_id))
+}
+
 /// Stored book files resolve under `data/books/` only after the migration has
 /// bumped the marker; before that they stay on the legacy `books/` root.
 pub fn resolved_books_dir(root: &Path) -> PathBuf {

@@ -142,13 +142,24 @@ describe('AddonRegistry.install', () => {
     expect(store.rows[0].enabled).toBe(false);
   });
 
-  it('rejects non-2xx fetch status as network error', async () => {
+  it('a connection failure reported by the Rust command keeps its NETWORK code', async () => {
+    const registry = new AddonRegistry({
+      store: fakeStore(),
+      transport: async () =>
+        Promise.reject(JSON.stringify({ code: 'ADDON_FETCH_NETWORK', message: 'no route' })),
+    });
+    await expect(registry.install('https://example.com/manifest.json')).rejects.toMatchObject({
+      code: AddonFetchErrorCode.NETWORK,
+    });
+  });
+
+  it('a 404 is a link that returned no addon, not a lost connection', async () => {
     const registry = new AddonRegistry({
       store: fakeStore(),
       transport: okTransport(VALID_MANIFEST, 404),
     });
     await expect(registry.install('https://example.com/manifest.json')).rejects.toMatchObject({
-      code: AddonFetchErrorCode.NETWORK,
+      code: AddonFetchErrorCode.INVALID_MANIFEST,
     });
   });
 

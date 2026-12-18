@@ -212,6 +212,11 @@ describe('torrent transfers store', () => {
         'addons.torrentTransfers.hint.timeout',
       ],
       [
+        'TORRENT_NO_PEERS',
+        'addons.torrentTransfers.error.noPeers',
+        'addons.torrentTransfers.hint.noPeers',
+      ],
+      [
         'TORRENT_CLIENT_RESPONSE_TOO_LARGE',
         'addons.torrentTransfers.error.responseTooLarge',
         'addons.torrentTransfers.hint.responseTooLarge',

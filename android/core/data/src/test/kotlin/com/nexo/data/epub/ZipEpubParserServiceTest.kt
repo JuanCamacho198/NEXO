@@ -224,6 +224,31 @@ class ZipEpubParserServiceTest {
         }
 
     @Test
+    fun extractMetadata_withoutTitle_returnsBlankTitleForTheCallersFallback() =
+        runBlocking {
+            val epubBytes =
+                buildEpub(
+                    entries =
+                        mapOf(
+                            "META-INF/container.xml" to CONTAINER_XML.toByteArray(),
+                            "OEBPS/content.opf" to
+                                """
+                                <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                                    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                                        <dc:identifier>5cc1b6a0</dc:identifier>
+                                    </metadata>
+                                    <manifest/>
+                                </package>
+                                """.trimIndent().toByteArray(),
+                        ),
+                )
+
+            val result = parser.extractMetadata(ByteArrayInputStream(epubBytes))
+
+            assertEquals("", result.getOrThrow().title)
+        }
+
+    @Test
     fun extractMetadata_returnsLanguagePublisherSubjectsAndDate() =
         runBlocking {
             val epubBytes =

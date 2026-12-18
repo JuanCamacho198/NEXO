@@ -13,15 +13,12 @@
   import {
     FEEDBACK_TITLE,
     FEEDBACK_SUBTITLE,
-    FEEDBACK_CONTEXT_HEADER,
-    FEEDBACK_PILLS,
     FEEDBACK_INPUT_LABEL,
     FEEDBACK_INPUT_HINT,
     FEEDBACK_PRIVACY,
     FEEDBACK_RESTART_LABEL,
     FEEDBACK_SEND_LABEL,
     FEEDBACK_MAX_CHARS,
-    FEEDBACK_SAMPLE_BOOK,
   } from '$lib/shared/feedback/feedbackDesign';
   import {
     enqueueFeedback,
@@ -29,8 +26,6 @@
     isDismissed,
     markDismissed,
     truncateMessage,
-    buildBookContext,
-    type BookContext,
     type QueuedFeedback,
   } from '$lib/shared/feedback/feedbackStore';
   import * as Sentry from '@sentry/browser';
@@ -65,15 +60,6 @@
   // Opt-in diagnostics attachment. Never persisted: reset to false on every
   // dialog open so consent is strictly per-submission (spec feedback delta).
   let attachBundle = $state(false);
-  let context: BookContext = $state(
-    buildBookContext({
-      bookId: 'sample',
-      chapterIndex: 0,
-      page: FEEDBACK_SAMPLE_BOOK.page,
-      title: FEEDBACK_SAMPLE_BOOK.title,
-      chapterLabel: FEEDBACK_SAMPLE_BOOK.chapter,
-    }),
-  );
 
   $effect(() => {
     if (!open) return;
@@ -87,6 +73,7 @@
     attachBundle = false;
   });
 
+  const crashed = $derived(eventId !== null);
   const counter = $derived(`${message.length} / ${FEEDBACK_MAX_CHARS}`);
   const canSend = $derived(message.length > 0 && message.length <= FEEDBACK_MAX_CHARS);
 
@@ -105,7 +92,6 @@
     const entry: QueuedFeedback = {
       eventId,
       message,
-      contexts: { book: context },
       enqueuedAt: Date.now(),
       ...(attachBundle ? await consentBundle() : {}),
     };
@@ -116,12 +102,12 @@
     }
     try {
       // The browser Sentry SDK does not accept `contexts` on captureFeedback,
-      // so the book context is attached via withScope → setContext (same
-      // pattern AppModals transport uses). The opt-in diagnostics bundle is
-      // attached the same way, only for this submission. captureFeedback only
-      // supports message + associatedEventId at the call site.
+      // so the opt-in diagnostics bundle is attached via withScope →
+      // setContext (same pattern AppModals transport uses), only for this
+      // submission. No book context: the dialog has no real book to report.
+      // captureFeedback only supports message + associatedEventId at the call
+      // site.
       Sentry.withScope((scope) => {
-        scope.setContext('book', entry.contexts.book as unknown as Record<string, unknown>);
         if (entry.bundle) {
           scope.setContext('diagnostics', { bundle: entry.bundle });
         }
@@ -187,7 +173,7 @@
 {#if open}
   <Modal
     bind:open
-    title={FEEDBACK_TITLE}
+    title={crashed ? FEEDBACK_TITLE : tFn('feedback.neutralTitle')}
     size="md"
     onOpenChange={(v) => {
       if (!v) handleFacadeClose();
@@ -195,51 +181,9 @@
   >
     {#snippet children()}
       <div class="flex flex-col gap-5">
-        <p class="text-sm leading-relaxed text-(--color-secondary)">{FEEDBACK_SUBTITLE}</p>
-
-        <!-- Context block -->
-        <div class="flex flex-col gap-3 rounded-xl bg-(--color-surface-dim) p-4">
-          <p
-            class="flex items-center gap-1.5 text-micro font-bold tracking-[0.15em] text-(--color-accent) uppercase"
-          >
-            <svg
-              class="h-3 w-3"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <line x1="12" y1="16" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12.01" y2="8" />
-            </svg>
-            {FEEDBACK_CONTEXT_HEADER}
-          </p>
-          <div class="flex items-center gap-3">
-            <div
-              class="h-14 w-10 rounded bg-gradient-to-br from-(--color-primary)/20 to-(--color-primary)/5"
-              aria-hidden="true"
-            ></div>
-            <div class="flex flex-1 flex-col">
-              <p class="text-sm font-bold">{context.title}</p>
-              <p class="text-micro text-(--color-text-muted)">
-                {FEEDBACK_SAMPLE_BOOK.author} · {context.chapterLabel} · p. {context.page} /
-                {FEEDBACK_SAMPLE_BOOK.totalPages}
-              </p>
-            </div>
-          </div>
-          <!-- Stat pills (desktop-only per HYNft) -->
-          <div class="flex flex-wrap gap-2">
-            {#each FEEDBACK_PILLS as pill (pill.label)}
-              <span
-                class="flex items-center gap-1 rounded-full border border-(--color-border) bg-(--color-surface) px-2 py-0.5 text-xs font-semibold text-(--color-secondary)"
-              >
-                {pill.label}
-              </span>
-            {/each}
-          </div>
-        </div>
+        <p class="text-sm leading-relaxed text-(--color-secondary)">
+          {crashed ? FEEDBACK_SUBTITLE : tFn('feedback.neutralBody')}
+        </p>
 
         <!-- Input section -->
         <div class="flex flex-col gap-2">
@@ -308,17 +252,19 @@
         </p>
         <div class="flex items-center gap-2">
           <Button variant="secondary" size="sm" onclick={handleRestart}>
-            <svg
-              class="h-3.5 w-3.5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              aria-hidden="true"
-            >
-              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-              <path d="M3 3v5h5" />
-            </svg>
+            {#snippet leadingIcon()}
+              <svg
+                class="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                aria-hidden="true"
+              >
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+            {/snippet}
             {FEEDBACK_RESTART_LABEL}
           </Button>
           <Button
@@ -328,7 +274,7 @@
           >
             {dialogState === 'sending' ? tFn('feedback.sending') : FEEDBACK_SEND_LABEL}
             <svg
-              class="h-3.5 w-3.5"
+              class="ml-1.5 h-3.5 w-3.5"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"

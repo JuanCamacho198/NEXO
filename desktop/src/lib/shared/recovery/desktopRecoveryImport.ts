@@ -1,6 +1,7 @@
 /** PR4 Desktop recovery import: lifecycle-safe catalog classification and verified selected import. */
 import { canonicalBookName, type SyncError } from '$lib/shared/protocol/DriveCatalogContract';
 import type { SupabaseUserBookRow } from '$lib/shared/sync/SupabaseBookCatalogSync';
+import { describeError } from '$lib/shared/utils/describeError';
 export type ImportOutcome = 'imported' | 'already_imported' | 'unavailable' | 'failed';
 export interface ImportResult {
   bookId: string;
@@ -39,7 +40,7 @@ export function resolveRemoteRef(row: SupabaseUserBookRow): string {
   return row.remoteFileId ?? canonicalBookName(row.id, row.format);
 }
 export function toSyncError(err: unknown, bookId?: string): SyncError {
-  const message = err instanceof Error ? err.message : String(err);
+  const message = describeError(err);
   const lower = message.toLowerCase();
   const code = /401|unauthorized|token|sign in|authentication required/i.test(lower)
     ? 'AUTH_REQUIRED'

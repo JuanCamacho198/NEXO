@@ -32,6 +32,10 @@ pub enum TorrentError {
     #[error("the torrent client request timed out")]
     Timeout,
 
+    /// A magnet's details never arrived: nobody shared them in time.
+    #[error("no peer shared the torrent's details in time")]
+    MetadataTimeout,
+
     #[error("the torrent client response exceeded the size limit")]
     ResponseTooLarge,
 

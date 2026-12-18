@@ -3,6 +3,7 @@ package com.nexo.presentation.navigation
 import android.net.Uri
 import com.nexo.data.remote.addons.AddonFetchErrorCode
 import com.nexo.data.remote.addons.AddonFetchException
+import com.nexo.data.remote.addons.AddonId
 import com.nexo.data.remote.addons.AddonManifestPreview
 import com.nexo.data.remote.addons.AddonRegistryLike
 import com.nexo.data.remote.addons.InstalledAddonRow
@@ -77,7 +78,9 @@ private class RecordingRegistry : AddonRegistryLike {
         return installManifest(url, preview)
     }
 
-    override suspend fun listInstalled(): List<InstalledAddonRow> = emptyList()
+    var installed: List<InstalledAddonRow> = emptyList()
+
+    override suspend fun listInstalled(): List<InstalledAddonRow> = installed
 
     override suspend fun setEnabled(
         id: String,
@@ -124,6 +127,30 @@ class InstallDeepLinkControllerTest {
         assertEquals("Deep Link Addon", state.manifest.name)
         assertEquals(1, registry.fetchCount)
         assertTrue(registry.confirmed.isEmpty())
+    }
+
+    @Test
+    fun `confirming tells when this very link is already installed`() {
+        val registry = RecordingRegistry()
+        val controller = InstallDeepLinkController(registry, dispatcher)
+
+        fun rowFor(url: String) =
+            InstalledAddonRow(
+                id = AddonId.fromUrl(url),
+                url = url,
+                manifest = previewManifest().manifest,
+                enabled = true,
+                addedAt = 1L,
+            )
+
+        registry.installed = listOf(rowFor("https://other.test/m.json"))
+        controller.onInstallUri(installUri())
+        assertEquals(false, (controller.state.value as InstallUiState.Confirming).alreadyInstalled)
+        controller.cancel()
+
+        registry.installed = listOf(rowFor("https://x.test/m.json"))
+        controller.onInstallUri(installUri())
+        assertEquals(true, (controller.state.value as InstallUiState.Confirming).alreadyInstalled)
     }
 
     @Test
@@ -240,7 +267,7 @@ class InstallDeepLinkControllerTest {
     @Test
     fun `confirm while installing is a no-op - single install`() {
         val registry = RecordingRegistry()
-        val controller = InstallDeepLinkController(registry, dispatcher, installedManifest = previewManifest().manifest)
+        val controller = InstallDeepLinkController(registry, dispatcher)
         controller.onInstallUri(installUri())
         controller.confirm()
         // First confirm completed synchronously (unconfined); a repeat must not re-install.

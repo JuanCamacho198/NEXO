@@ -111,6 +111,16 @@
                     android:scheme="nextpage"
                     android:host="auth"
                     android:pathPrefix="/confirm" />
+            </intent-filter>
+
+            <!-- Addon deep links live in their OWN filter: Android merges every
+                 <data> of one filter, so sharing the auth filter would require its
+                 pathPrefix on these links too, and they carry no path. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
 
                 <!-- Addon install deep link (addon-deeplink-v1): routed by
                      MainActivity BEFORE supabase handleDeeplinks. Custom scheme -

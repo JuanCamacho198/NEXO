@@ -5,8 +5,8 @@ use tauri::{AppHandle, State};
 use crate::commands::confine::{resolve_within, resolve_within_app_data, AppDataRoot};
 use crate::models::IndexBookTextInput;
 use crate::services::epub_extractor::{
-    extract_plain_texts, invalidate_spine_cache, EpubChapterContent, EpubExtractor,
-    EpubMetadataExtract,
+    book_cache_lock, extract_plain_texts, invalidate_spine_cache, write_atomic, EpubChapterContent,
+    EpubExtractor, EpubMetadataExtract,
 };
 use crate::state::AppState;
 
@@ -16,7 +16,7 @@ const CACHE_VERSION: u32 = 4;
 
 fn get_cache_dir(app: &AppHandle, book_id: &str) -> Result<PathBuf, CommandError> {
     let app_data = app.app_data_root().map_err(CommandError::from)?;
-    Ok(crate::layout::cache_dir(&app_data).join("epub").join(book_id))
+    Ok(crate::layout::epub_cache_dir(&app_data, book_id))
 }
 
 /// Names what could not be read or written. The underlying `AppError::Io` keeps
@@ -98,6 +98,8 @@ pub async fn parse_epub(
     let source_path = resolve_within_app_data(&app, &file_path).map_err(CommandError::from)?;
 
     tauri::async_runtime::spawn_blocking(move || -> Result<EpubMetadataExtract, CommandError> {
+        let lock = book_cache_lock(&cache_dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         // Check if already cached
         let metadata_path = cache_dir.join("metadata.json");
         if metadata_path.exists() {
@@ -142,19 +144,19 @@ pub async fn parse_epub(
             .map_err(|e| io_failure("Failed to create cache dir", e))?;
         let data = serde_json::to_string(&meta)
             .map_err(|e| io_failure("Failed to serialize metadata", e))?;
-        std::fs::write(&metadata_path, &data)
+        write_atomic(&metadata_path, data.as_bytes())
             .map_err(|e| io_failure("Failed to write metadata cache", e))?;
 
         // Write cache version (bumped 2→3)
         let version_path = cache_version_path(&cache_dir);
-        let _ = std::fs::write(&version_path, CACHE_VERSION.to_string());
+        let _ = write_atomic(&version_path, CACHE_VERSION.to_string().as_bytes());
 
         // Ensure spine.json is written (extractor already does, but verify)
         let spine_path = cache_dir.join("spine.json");
         if !spine_path.exists() {
             let spine_data = serde_json::to_string(&meta.spine_hrefs)
                 .map_err(|e| io_failure("Failed to serialize spine", e))?;
-            let _ = std::fs::write(&spine_path, &spine_data);
+            let _ = write_atomic(&spine_path, spine_data.as_bytes());
         }
 
         Ok(meta)
@@ -172,6 +174,8 @@ pub async fn get_epub_chapter(
 ) -> Result<EpubChapterContent, CommandError> {
     let cache_dir = get_cache_dir(&app, &book_id)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let lock = book_cache_lock(&cache_dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         EpubExtractor::get_chapter(&cache_dir, chapter_index).map_err(extractor_failure)
     })
     .await
@@ -213,6 +217,8 @@ pub async fn is_epub_cached(app: AppHandle, book_id: String) -> Result<bool, Com
 pub async fn clear_epub_cache(app: AppHandle, book_id: String) -> Result<(), CommandError> {
     let cache_dir = get_cache_dir(&app, &book_id)?;
     tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
+        let lock = book_cache_lock(&cache_dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         invalidate_spine_cache(&cache_dir);
         if cache_dir.exists() {
             std::fs::remove_dir_all(&cache_dir)
@@ -252,7 +258,11 @@ pub async fn index_epub_text(
             }
         }
 
-        let chunks = extract_plain_texts(&cache_dir).map_err(extractor_failure)?;
+        let chunks = {
+            let lock = book_cache_lock(&cache_dir);
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            extract_plain_texts(&cache_dir).map_err(extractor_failure)?
+        };
         if chunks.is_empty() {
             return Ok(()); // Nothing to index
         }
@@ -307,7 +317,7 @@ mod tests {
 
     fn get_cache_dir_for<A: AppDataRoot>(app: &A, book_id: &str) -> Result<PathBuf, CommandError> {
         let app_data = app.app_data_root().map_err(CommandError::from)?;
-        Ok(crate::layout::cache_dir(&app_data).join("epub").join(book_id))
+        Ok(crate::layout::epub_cache_dir(&app_data, book_id))
     }
 
     fn make_meta(total: usize, spine_len: usize) -> EpubMetadataExtract {

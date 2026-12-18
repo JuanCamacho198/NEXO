@@ -462,6 +462,7 @@ impl LibraryRepository {
         files::update_book_progress(self, book_id, current_page)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn save_book_file(
         &self,
         app: &tauri::AppHandle,
@@ -470,8 +471,20 @@ impl LibraryRepository {
         title: Option<&str>,
         author: Option<&str>,
         format: Option<&str>,
+        source_addon_id: Option<&str>,
+        source_item_id: Option<&str>,
     ) -> AppResult<()> {
-        files::save_book_file(self, app, id, data, title, author, format)
+        files::save_book_file(
+            self,
+            app,
+            id,
+            data,
+            title,
+            author,
+            format,
+            source_addon_id,
+            source_item_id,
+        )
     }
     pub fn hide_book_from_library(&self, book_id: &str) -> AppResult<()> {
         files::hide_book_from_library(self, book_id)

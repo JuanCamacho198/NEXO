@@ -8,7 +8,7 @@
 </script>
 
 <span
-  class="relative h-6 w-11 shrink-0 rounded-full border transition-colors duration-(--duration-normal) ease-(--ease-smooth) {checked
+  class="relative block h-6 w-11 shrink-0 rounded-full border transition-colors duration-(--duration-normal) ease-(--ease-smooth) {checked
     ? 'border-transparent bg-(--color-brand)'
     : 'border-(--color-edge-strong) bg-(--color-surface-hover)'}"
   aria-hidden="true"

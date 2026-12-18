@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import type { MessageKey } from '$lib/shared/i18n';
@@ -119,11 +120,9 @@
           onchange={(event) => void onMasterChange(event)}
         />
         <span
-          class={`relative h-5 w-9 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-(--color-accent) peer-disabled:cursor-not-allowed peer-disabled:opacity-60 ${state.enabled ? 'bg-(--color-success)' : 'bg-(--color-border)'}`}
+          class="rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-(--color-accent) peer-disabled:cursor-not-allowed peer-disabled:opacity-60"
         >
-          <span
-            class={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${state.enabled ? 'left-4.5' : 'left-0.5'}`}
-          ></span>
+          <SwitchTrack checked={state.enabled} />
         </span>
       </label>
     </div>
@@ -441,11 +440,9 @@
               onchange={(event) => void onAllowLanChange(event)}
             />
             <span
-              class={`relative h-5 w-9 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-(--color-accent) peer-disabled:cursor-not-allowed peer-disabled:opacity-60 ${state.allowLan ? 'bg-(--color-success)' : 'bg-(--color-border)'}`}
+              class="rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-(--color-accent) peer-disabled:cursor-not-allowed peer-disabled:opacity-60"
             >
-              <span
-                class={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${state.allowLan ? 'left-4.5' : 'left-0.5'}`}
-              ></span>
+              <SwitchTrack checked={state.allowLan} />
             </span>
           </label>
         </div>

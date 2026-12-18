@@ -3,6 +3,7 @@ package com.nexo.presentation.navigation
 import android.net.Uri
 import com.nexo.data.remote.addons.AddonFetchErrorCode
 import com.nexo.data.remote.addons.AddonFetchException
+import com.nexo.data.remote.addons.AddonId
 import com.nexo.data.remote.addons.AddonManifestPreview
 import com.nexo.data.remote.addons.AddonRegistryLike
 import com.nexo.data.remote.addons.protocol.AddonManifestV3
@@ -25,6 +26,8 @@ sealed class InstallUiState {
     data class Confirming(
         val url: String,
         val preview: AddonManifestPreview,
+        /** This very link is already installed: confirming updates it in place. */
+        val alreadyInstalled: Boolean = false,
     ) : InstallUiState() {
         /** What the dialog renders; the bytes ride along on [preview]. */
         val manifest: AddonManifestV3
@@ -52,7 +55,6 @@ sealed class InstallUiState {
 class InstallDeepLinkController(
     private val registry: AddonRegistryLike,
     private val mainDispatcher: CoroutineDispatcher,
-    installedManifest: AddonManifestV3? = null,
 ) {
     constructor(registry: AddonRegistryLike) : this(registry, kotlinx.coroutines.Dispatchers.Main)
 
@@ -62,13 +64,6 @@ class InstallDeepLinkController(
 
     private var pendingConfirming: InstallUiState.Confirming? = null
     private var confirmJob: Job? = null
-
-    init {
-        // Unused seam kept for future already-installed detection; mirrors
-        // desktop preview behavior without adding dialog copy yet.
-        @Suppress("UNUSED_EXPRESSION")
-        installedManifest
-    }
 
     fun onInstallUri(uri: Uri?) {
         val url = InstallDeepLinkParser.parse(uri)
@@ -91,7 +86,8 @@ class InstallDeepLinkController(
             _state.value =
                 try {
                     val preview = registry.fetchManifest(url)
-                    val confirming = InstallUiState.Confirming(url, preview)
+                    val alreadyInstalled = registry.listInstalled().any { it.id == AddonId.fromUrl(url) }
+                    val confirming = InstallUiState.Confirming(url, preview, alreadyInstalled)
                     pendingConfirming = confirming
                     confirming
                 } catch (err: AddonFetchException) {

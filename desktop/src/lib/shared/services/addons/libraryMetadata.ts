@@ -110,8 +110,7 @@ type CachedMeta = MetaPreview | null;
 /**
  * The ids this book can be asked about.
  *
- * Desktop imports an addon catalog item under the namespaced catalog id as the
- * LOCAL book id (see `enrichMetadataSafely`, which passes `sourceItemId: book.id`),
+ * Older Discover downloads used the namespaced catalog id as the LOCAL book id,
  * so a row whose `source_item_id` never landed still carries the identity the
  * addon minted in its `id`. Only a frozen `ID_PREFIXES` namespace is accepted —
  * anything else stays a guess and is dropped by `candidateIds`.

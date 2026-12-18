@@ -164,6 +164,7 @@ internal fun rememberNavHostViewModels(
                     catalogProvider = catalogProvider,
                     connectivityObserver = connectivityObserver,
                     downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+                    activeUser = activeUserProvider,
                     registerAddonChangeListener = { listener ->
                         addonRegistry.addOnChangedListener(listener)
                     },
@@ -210,6 +211,7 @@ internal fun rememberDiscoverSectionViewModel(
     term: String = "",
     topicTerm: String? = null,
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase?,
+    activeUser: ActiveUserProvider,
 ): DiscoverSectionViewModel =
     viewModel(
         factory =
@@ -221,6 +223,7 @@ internal fun rememberDiscoverSectionViewModel(
                 term = term,
                 topicTerm = topicTerm,
                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+                activeUser = activeUser,
             ),
     )
 

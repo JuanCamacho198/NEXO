@@ -5,12 +5,19 @@ import com.nexo.data.remote.catalog.CatalogFeaturedSort
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.CatalogSourceInfo
 import com.nexo.data.remote.catalog.PagedResult
+import com.nexo.domain.discover.DiscoverDetailStatus
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
+import com.nexo.domain.session.ActiveUserProvider
+import com.nexo.domain.usecase.DownloadAndImportBookUseCase
+import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.testutil.MainDispatcherRule
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -128,6 +135,49 @@ class DiscoverSectionViewModelTest {
             vm.loadNextPage()
             vm.loadNextPage()
             assertEquals(2, provider.featuredCalls.size)
+        }
+
+    @Test
+    fun failedDetailOfAListedBook_showsTheCardData_andAnUnknownIdStaysNotFound() =
+        runTest {
+            val card = book("openlibrary:/works/OL11W", "Middlemarch")
+            val vm =
+                DiscoverSectionViewModel(
+                    catalogProvider = FakeSectionProvider(firstPage = PagedResult(listOf(card), null, 1)),
+                    sectionTitle = "Open Library",
+                    sort = null,
+                    sourceId = "builtin:openlibrary",
+                )
+
+            vm.openDetail(card.id)
+            assertEquals(DiscoverDetailStatus.LOADED, vm.uiState.value.detailStatus)
+            assertEquals(card, vm.uiState.value.detail)
+
+            vm.openDetail("openlibrary:/works/OL99W")
+            assertEquals(DiscoverDetailStatus.NOT_FOUND, vm.uiState.value.detailStatus)
+            assertNull(vm.uiState.value.detail)
+        }
+
+    @Test
+    fun factoryBuiltViewModel_downloadsForTheActiveAccount() =
+        runTest {
+            val card = book("gutendex:1", "One").copy(downloadUrl = "https://www.gutenberg.org/ebooks/1.epub3.images")
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            coEvery { useCase.invoke("account-1", card) } returns flowOf(DownloadImportState.Importing)
+            val vm =
+                DiscoverSectionViewModelFactory(
+                    catalogProvider = FakeSectionProvider(firstPage = PagedResult(listOf(card), null, 1)),
+                    sectionTitle = "Gutendex",
+                    sort = null,
+                    sourceId = "builtin:gutendex",
+                    downloadAndImportBookUseCase = useCase,
+                    activeUser = ActiveUserProvider().apply { set("account-1") },
+                ).create(DiscoverSectionViewModel::class.java)
+
+            vm.openDetail(card.id)
+            vm.startDownload()
+
+            assertEquals(DownloadImportState.Importing, vm.uiState.value.download)
         }
 
     @Test

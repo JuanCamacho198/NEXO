@@ -447,6 +447,68 @@ describe('option order is the product rule', () => {
   });
 });
 
+describe('a resolve that could not be answered', () => {
+  it('rejects when nothing was offered and an addon failed', async () => {
+    const { client } = addonClient((url) =>
+      url.includes('a.example') ? { status: 200, body: { streams: [] } } : { status: 503 },
+    );
+    const provider = providerWith([ADDON_A_DESCRIPTOR, ADDON_B_DESCRIPTOR], client, {
+      consent: await consentFor([ADDON_A, ADDON_B]),
+    });
+
+    const err = await errOf(provider.resolveAddonAccess(BOOK));
+
+    expect(err).toBeInstanceOf(CatalogError);
+    expect(err.code).toBe('UPSTREAM_ERROR');
+  });
+
+  it('rejects when an addon was skipped without being asked', async () => {
+    const skipping: AddonClient = {
+      ...addonClient(() => ({ status: 200, body: A_STREAMS })).client,
+      getStreams: async () => ({ items: [], failures: [], skipped: 1 }),
+    };
+    const provider = providerWith([ADDON_A_DESCRIPTOR], skipping, {
+      consent: await consentFor([ADDON_A]),
+    });
+
+    const err = await errOf(provider.resolveAddonAccess(BOOK));
+    expect(err).toBeInstanceOf(CatalogError);
+  });
+
+  it('says "no options" only when every addon answered', async () => {
+    const { client } = addonClient(() => ({ status: 200, body: { streams: [] } }));
+    const provider = providerWith([ADDON_A_DESCRIPTOR], client, {
+      consent: await consentFor([ADDON_A]),
+    });
+
+    const resolution = await provider.resolveAddonAccess(BOOK);
+    expect(resolution.options).toEqual([]);
+  });
+
+  it('still asks the addon after failed detail reads opened its circuit', async () => {
+    const { client, urls } = addonClient((url) =>
+      url.includes('/meta/') ? { status: 504 } : { status: 200, body: A_STREAMS },
+    );
+    const provider = providerWith([ADDON_A_DESCRIPTOR], client, {
+      consent: await consentFor([ADDON_A]),
+    });
+    for (let i = 0; i < 4; i += 1) await provider.getMeta(BOOK_ID);
+    expect(urls.filter((url) => url === META_URL)).toHaveLength(3);
+
+    const resolution = await provider.resolveAddonAccess(BOOK);
+    expect(resolution.options).toHaveLength(2);
+  });
+
+  it('background detail reads never open the circuit', async () => {
+    const { client, urls } = addonClient(() => ({ status: 504 }));
+    const provider = providerWith([ADDON_A_DESCRIPTOR], client);
+    for (let i = 0; i < 5; i += 1) {
+      await errOf(provider.getDetails(BOOK_ID, { background: true }));
+    }
+    expect(urls).toHaveLength(5);
+  });
+});
+
 describe('owned books', () => {
   it('flags an owned item by source item id and never offers a re-download', async () => {
     const { client } = addonClient(() => ({ status: 200, body: A_STREAMS }));

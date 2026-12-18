@@ -63,7 +63,8 @@ describe('Discover import cover wiring', () => {
 
     expect(result).toEqual({ ok: true, error: null });
     expect(saveBookFile).toHaveBeenCalledTimes(1);
-    expect(extractEpubCover).toHaveBeenCalledWith('gutendex:2701', DOWNLOADED_PATH);
+    const [localId] = saveBookFile.mock.calls[0] as unknown as [string];
+    expect(extractEpubCover).toHaveBeenCalledWith(localId, DOWNLOADED_PATH);
     // The book must be persisted before its cover is extracted from the file.
     expect(saveBookFile.mock.invocationCallOrder[0]).toBeLessThan(
       extractEpubCover.mock.invocationCallOrder[0],

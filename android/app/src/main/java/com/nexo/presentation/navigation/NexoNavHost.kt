@@ -614,6 +614,7 @@ fun NexoNavHost(
                                 contentPadding = innerPadding,
                                 discoverViewModel = discoverViewModel,
                                 catalogProvider = catalogProvider,
+                                activeUser = activeUserProvider,
                                 topBarIdentity = topBarIdentity,
                                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                             )

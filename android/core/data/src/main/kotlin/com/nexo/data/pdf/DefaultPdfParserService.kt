@@ -20,7 +20,9 @@ class DefaultPdfParserService(
                 val renderer = PdfRenderer(fileDescriptor)
 
                 try {
-                    val title = file.nameWithoutExtension
+                    // PdfRenderer exposes no document title; the importer knows a better
+                    // name than this file's (the catalog title or the picked file name).
+                    val title: String? = null
                     val author: String? = null
                     val pageCount = renderer.pageCount
                     val fileSizeBytes = file.length()

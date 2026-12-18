@@ -28,7 +28,7 @@ use crate::commands::addon_health::{
 use crate::commands::torrent_engine::{client_for_app_state, resolve_torrent_client};
 use crate::commands::torrent_import::{
     attempt_transfer_imports, load_torrent_download_dir, row_is_complete_for_import,
-    TorrentImportStatus,
+    select_torrent_file, TorrentImportStatus,
 };
 use crate::commands::torrent_settings::{credential_store_for, load_torrent_settings};
 use crate::error::AppResult;
@@ -194,6 +194,7 @@ pub fn torrent_client_error_code(error: &TorrentError) -> (&'static str, bool) {
         TorrentError::UnexpectedStatus(_) => ("TORRENT_CLIENT_UNEXPECTED_STATUS", true),
         TorrentError::ParseError(_) => ("TORRENT_CLIENT_PARSE_ERROR", true),
         TorrentError::Timeout => ("TORRENT_CLIENT_TIMEOUT", true),
+        TorrentError::MetadataTimeout => ("TORRENT_NO_PEERS", true),
         TorrentError::ResponseTooLarge => ("TORRENT_CLIENT_RESPONSE_TOO_LARGE", true),
         TorrentError::ApiError(message) => {
             // Engine-level failures (add, start, stats) surface as API errors;
@@ -282,11 +283,6 @@ pub struct ValidatedStartRequest {
     pub file_idx: Option<u32>,
     pub file_must_include: Option<String>,
     pub sources: Vec<String>,
-}
-impl ValidatedStartRequest {
-    pub fn needs_file_selection(&self) -> bool {
-        self.file_idx.is_some() || self.file_must_include.is_some()
-    }
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct TorrentTransferRow {
@@ -580,16 +576,18 @@ pub fn compute_wanted_indices(
     }
     Ok(Vec::new())
 }
-/// Network-only start step: add the rebuilt magnet and apply the file
-/// selection when requested. If selection fails, the just-added torrent is
-/// removed keeping its data (reversible) so no orphan exists without a
-/// registry row.
+/// Network-only start step: add the rebuilt magnet paused, pick the one book
+/// file as soon as the file list is known, and only then let it download. A
+/// torrent with no EPUB, PDF or CBZ fails here, before any data arrives, and is
+/// removed with whatever it created. If the hints fail to match, the
+/// just-added torrent is removed keeping its data (reversible) so no orphan
+/// exists without a registry row.
 pub async fn add_transfer_to_client(
     client: &dyn TorrentClient,
     request: &ValidatedStartRequest,
 ) -> Result<(), TorrentTransferError> {
     let magnet = build_magnet(&request.info_hash, &request.sources)?;
-    let returned = client.add_url(&magnet).await.map_err(TorrentTransferError::from)?;
+    let returned = client.add_url_paused(&magnet).await.map_err(TorrentTransferError::from)?;
     if let Some(returned) = returned {
         let normalized = normalize_info_hash(&returned).map_err(|_| {
             TorrentTransferError::new(
@@ -607,32 +605,52 @@ pub async fn add_transfer_to_client(
             ));
         }
     }
-    if !request.needs_file_selection() {
-        return Ok(());
-    }
+    let hashes = std::slice::from_ref(&request.info_hash);
     match select_transfer_files(client, request).await {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            let _ = client.remove_torrents(std::slice::from_ref(&request.info_hash)).await;
+        Ok(()) => client.unpause_torrents(hashes).await.map_err(TorrentTransferError::from),
+        Err(SelectionFailure::NoBook(error)) => {
+            let _ = client.remove_torrents_and_data(hashes).await;
+            Err(error)
+        }
+        Err(SelectionFailure::Other(error)) => {
+            let _ = client.remove_torrents(hashes).await;
             Err(error)
         }
     }
 }
+enum SelectionFailure {
+    NoBook(TorrentTransferError),
+    Other(TorrentTransferError),
+}
+/// Selects only the file the import will read (`select_torrent_file`, the same
+/// choice the import makes once the download finishes).
 async fn select_transfer_files(
     client: &dyn TorrentClient,
     request: &ValidatedStartRequest,
-) -> Result<(), TorrentTransferError> {
-    let files = client.get_files(&request.info_hash).await.map_err(TorrentTransferError::from)?;
-    if files.is_empty() {
-        return Err(TorrentTransferError::invalid_input("torrent has no files to select"));
-    }
-    let wanted =
-        compute_wanted_indices(&files, request.file_idx, request.file_must_include.as_deref())?;
-    let file_count = files.len();
-    client
-        .select_files(&request.info_hash, file_count, &wanted)
+) -> Result<(), SelectionFailure> {
+    let files = client
+        .get_files(&request.info_hash)
         .await
-        .map_err(TorrentTransferError::from)
+        .map_err(|error| SelectionFailure::Other(error.into()))?;
+    if files.is_empty() {
+        return Err(SelectionFailure::Other(TorrentTransferError::invalid_input(
+            "torrent has no files to select",
+        )));
+    }
+    compute_wanted_indices(&files, request.file_idx, request.file_must_include.as_deref())
+        .map_err(SelectionFailure::Other)?;
+    let book = select_torrent_file(&files, request.file_idx, request.file_must_include.as_deref())
+        .map_err(|error| {
+            SelectionFailure::NoBook(TorrentTransferError::new(
+                &error.code,
+                error.message,
+                error.recoverable,
+            ))
+        })?;
+    client
+        .select_files(&request.info_hash, files.len(), &[book])
+        .await
+        .map_err(|error| SelectionFailure::Other(error.into()))
 }
 fn row_from_db(row: &rusqlite::Row<'_>) -> rusqlite::Result<TorrentTransferRow> {
     let status_text: String = row.get(10)?;

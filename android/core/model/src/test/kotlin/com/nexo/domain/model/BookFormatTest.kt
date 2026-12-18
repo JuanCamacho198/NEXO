@@ -28,6 +28,20 @@ class BookFormatTest {
     }
 
     @Test
+    fun `fromHeader trusts the bytes, not the name`() {
+        assertEquals(BookFormat.EPUB, BookFormat.fromHeader("PK\u0003\u0004mimetype".toByteArray()))
+        assertEquals(BookFormat.PDF, BookFormat.fromHeader("%PDF-1.7".toByteArray()))
+        assertEquals(BookFormat.PDF, BookFormat.fromHeader(ByteArray(BookFormat.HEADER_BYTES - 5) + "%PDF-".toByteArray()))
+    }
+
+    @Test
+    fun `fromHeader returns null for anything else`() {
+        assertNull(BookFormat.fromHeader(ByteArray(0)))
+        assertNull(BookFormat.fromHeader("<!DOCTYPE html><html>".toByteArray()))
+        assertNull(BookFormat.fromHeader(ByteArray(BookFormat.HEADER_BYTES) + "%PDF-".toByteArray()))
+    }
+
+    @Test
     fun `fromExtension reads the file name's last extension case-insensitively`() {
         assertEquals(BookFormat.EPUB, BookFormat.fromExtension("book.epub"))
         assertEquals(BookFormat.EPUB, BookFormat.fromExtension("My.Book.EPUB"))

@@ -209,7 +209,8 @@ class AddonHealthTest {
             assertEquals(1_000L, stored.lastErrorAt)
 
             clock = 2_000L
-            assertTrue(subject.resolveAccess(book()).options.isEmpty())
+            val failure = runCatching { subject.resolveAccess(book()) }.exceptionOrNull()
+            assertEquals(CatalogErrorCode.UPSTREAM_ERROR, (failure as CatalogException).code)
             stored = db.addonDao().getById(id)!!
             assertEquals(AddonHealthCodes.REQUEST_STATUS, stored.lastErrorCode)
         }

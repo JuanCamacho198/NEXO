@@ -17,11 +17,11 @@
   import AddonCapabilityBadges from './components/AddonCapabilityBadges.svelte';
   import AddonReadSheet from './components/AddonReadSheet.svelte';
   import TorrentTransfersPanel from './components/TorrentTransfersPanel.svelte';
+  import { startTorrentOption } from './startTorrentOption';
   import {
-    torrentTransfersStore,
-    type StartTorrentTransferInput,
-  } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
-  import { addonHealthStore } from '$lib/shared/services/addons/addonHealthStore.svelte';
+    addonHealthStore,
+    torrentIssuesToShow,
+  } from '$lib/shared/services/addons/addonHealthStore.svelte';
   import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import type { CatalogBook } from '$lib/shared/services/catalog/CatalogProvider';
@@ -129,21 +129,7 @@
     // Explicit user click on a torrent option only; never auto-started. The
     // backend re-checks master switch + per-addon consent before any I/O.
     startTorrent: async (book, option) => {
-      const addonId = option.addonId ?? addonSourceIdOf(book.provider) ?? '';
-      const input: StartTorrentTransferInput = {
-        addonId,
-        bookId: book.id,
-        infoHash: option.infoHash,
-        sources: [...option.sources],
-        ...(option.name !== undefined ? { name: option.name } : {}),
-        ...(option.title !== undefined ? { title: option.title } : {}),
-        ...(option.formatHint !== undefined ? { formatHint: option.formatHint } : {}),
-        ...(option.fileIdx !== undefined ? { fileIdx: option.fileIdx } : {}),
-        ...(option.fileMustInclude !== undefined
-          ? { fileMustInclude: option.fileMustInclude }
-          : {}),
-      };
-      await torrentTransfersStore.start(input);
+      await startTorrentOption(book, option);
     },
   });
 </script>
@@ -185,7 +171,10 @@
           void addonsState.refreshManifests({ force: true, addonId })}
         showInstallForm={false}
         consentById={consentState.consentById}
-        degradedByAddon={addonHealthStore.reasonByAddon}
+        degradedByAddon={torrentIssuesToShow(
+          addonHealthStore.reasonByAddon,
+          consentState.torrentById,
+        )}
         onUrlChange={(v: string) => (addonsState.url = v)}
         onInstall={() => void addonsState.handleInstall()}
         onToggle={(id: string, enabled: boolean) => void addonsState.handleToggle(id, enabled)}

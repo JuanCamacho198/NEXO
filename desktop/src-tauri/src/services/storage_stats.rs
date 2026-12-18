@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::OptionalExtension;
 
 use crate::error::{AppError, AppResult};
+use crate::filename::book_path_segment;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -145,6 +146,36 @@ fn remove_dir_contents_freed(path: &Path) -> AppResult<u64> {
     Ok(size)
 }
 
+/// Removes every book's reader cache under `base`, each while holding that
+/// book's cache lock, so a book being opened or indexed is never cut mid-way.
+fn remove_book_caches_freed(base: &Path) -> AppResult<u64> {
+    let Ok(entries) = fs::read_dir(base) else { return Ok(0) };
+    let mut freed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            freed += remove_book_cache_dir(&path).unwrap_or(0);
+        } else if let Ok(meta) = entry.metadata() {
+            if fs::remove_file(&path).is_ok() {
+                freed += meta.len();
+            }
+        }
+    }
+    Ok(freed)
+}
+
+fn remove_book_cache_dir(path: &Path) -> AppResult<u64> {
+    let lock = crate::services::epub_extractor::book_cache_lock(path);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if !path.exists() {
+        return Ok(0);
+    }
+    let size = dir_size_recursive(path)?;
+    fs::remove_dir_all(path)
+        .map_err(|e| map_io_error(e, &format!("remove_dir_all {}", path.display())))?;
+    Ok(size)
+}
+
 pub fn clear_cache(
     app_data_dir: &Path,
     kind: &str,
@@ -169,7 +200,10 @@ pub fn clear_cache(
             for dir in &covers_tmp_dirs {
                 freed += remove_dir_contents_freed(dir)?;
             }
-            for dir in epub_cache_dirs.iter().chain(tmp_dirs.iter()).chain(parsed_tmp_dirs.iter()) {
+            for dir in &epub_cache_dirs {
+                freed += remove_book_caches_freed(dir)?;
+            }
+            for dir in tmp_dirs.iter().chain(parsed_tmp_dirs.iter()) {
                 freed += remove_dir_contents_freed(dir)?;
             }
         }
@@ -177,7 +211,10 @@ pub fn clear_cache(
             for dir in &covers_dirs {
                 freed += remove_dir_contents_freed(dir)?;
             }
-            for dir in epub_cache_dirs.iter().chain(tmp_dirs.iter()).chain(parsed_tmp_dirs.iter()) {
+            for dir in &epub_cache_dirs {
+                freed += remove_book_caches_freed(dir)?;
+            }
+            for dir in tmp_dirs.iter().chain(parsed_tmp_dirs.iter()) {
                 freed += remove_dir_contents_freed(dir)?;
             }
         }
@@ -244,12 +281,10 @@ pub fn delete_book_data(
             let _ = fs::remove_file(PathBuf::from(cp));
         }
         for cache_dir in [
-            crate::layout::cache_dir(app_data_dir).join("epub").join(book_id),
-            app_data_dir.join("epub_cache").join(book_id),
+            crate::layout::epub_cache_dir(app_data_dir, book_id),
+            app_data_dir.join("epub_cache").join(book_path_segment(book_id)),
         ] {
-            if cache_dir.exists() {
-                let _ = fs::remove_dir_all(cache_dir);
-            }
+            let _ = remove_book_cache_dir(&cache_dir);
         }
     }
     Ok(())
@@ -311,14 +346,14 @@ pub fn cleanup_orphans(conn: &rusqlite::Connection, app_data_dir: &Path) -> AppR
             .map_err(AppError::Database)?;
         removed += 1;
     }
-    let book_ids: std::collections::HashSet<String> = {
+    let known_cache_names: std::collections::HashSet<String> = {
         let mut s = std::collections::HashSet::new();
         let mut stmt3 = conn
             .prepare("SELECT id FROM books WHERE deleted_at IS NULL")
             .map_err(AppError::Database)?;
         let rows3 =
             stmt3.query_map([], |row| row.get::<_, String>(0)).map_err(AppError::Database)?;
-        s.extend(rows3.flatten());
+        s.extend(rows3.flatten().map(|id| book_path_segment(&id)));
         s
     };
     let epub_cache_bases =
@@ -332,12 +367,8 @@ pub fn cleanup_orphans(conn: &rusqlite::Connection, app_data_dir: &Path) -> AppR
                 let p = entry.path();
                 if p.is_dir() {
                     if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                        if !book_ids.contains(name) {
-                            if let Ok(sz) = dir_size_recursive(&p) {
-                                if fs::remove_dir_all(&p).is_ok() {
-                                    removed += sz;
-                                }
-                            }
+                        if !known_cache_names.contains(name) {
+                            removed += remove_book_cache_dir(&p).unwrap_or(0);
                         }
                     }
                 }
@@ -353,6 +384,30 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn clearing_the_cache_waits_for_a_book_being_read() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().to_path_buf();
+        let book = crate::layout::cache_dir(&root).join("epub").join("book-in-use");
+        fs::create_dir_all(&book).unwrap();
+        fs::write(book.join("spine.json"), b"[]").unwrap();
+        let lock = crate::services::epub_extractor::book_cache_lock(&book);
+        let guard = lock.lock().unwrap();
+
+        let worker_root = root.clone();
+        let clearing = std::thread::spawn(move || {
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            clear_cache(&worker_root, "temp", false, &conn).unwrap()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(book.join("spine.json").exists(), "cleared while the book was in use");
+        drop(guard);
+
+        let result = clearing.join().unwrap();
+        assert!(!book.exists());
+        assert_eq!(result.freed_bytes, 2);
+    }
 
     #[test]
     fn dir_size_empty_returns_zero() {
@@ -399,5 +454,28 @@ mod tests {
         assert_eq!(stats.db_bytes, 1024);
         assert_eq!(stats.covers_bytes, 512);
         assert!(stats.total_bytes >= 1536);
+    }
+
+    #[test]
+    fn epub_cache_of_a_catalog_id_is_kept_by_cleanup_and_removed_with_the_book() {
+        let tmp = TempDir::new().unwrap();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE books (id TEXT, title TEXT, file_path TEXT, deleted_at TEXT);
+             CREATE TABLE book_covers (id TEXT, book_id TEXT, storage_path TEXT);
+             INSERT INTO books VALUES ('archive:xyz', 'T', 'missing.epub', NULL);",
+        )
+        .unwrap();
+        let cache = crate::layout::epub_cache_dir(tmp.path(), "archive:xyz");
+        let orphan = crate::layout::epub_cache_dir(tmp.path(), "archivexyz");
+        fs::create_dir_all(&cache).expect("a catalog id must be a valid folder name");
+        fs::create_dir_all(&orphan).unwrap();
+
+        cleanup_orphans(&conn, tmp.path()).unwrap();
+        assert!(cache.exists());
+        assert!(!orphan.exists());
+
+        delete_book_data(&conn, tmp.path(), "archive:xyz").unwrap();
+        assert!(!cache.exists());
     }
 }

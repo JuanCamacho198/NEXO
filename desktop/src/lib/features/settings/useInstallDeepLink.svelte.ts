@@ -13,6 +13,7 @@ import {
 } from '@nexo/manifest-validator';
 import {
   AddonConfigurationRequiredError,
+  fetchInstallDocument,
   type AddonTransport,
 } from '$lib/shared/services/addons/AddonRegistry';
 import { loadManifest, resolveConfigureUrl, type AddonManifestV3 } from '@nexo/addon-protocol';
@@ -28,7 +29,7 @@ export interface InstallDeepLinkRegistry {
 
 export interface InstallDeepLinkDeps {
   registry: InstallDeepLinkRegistry;
-  transport?: AddonTransport;
+  transport: AddonTransport;
 }
 
 export type InstallDeepLinkState =
@@ -45,12 +46,7 @@ export function createInstallDeepLink(deps: InstallDeepLinkDeps): {
   confirm: () => Promise<void>;
   cancel: () => void;
 } {
-  const registry = deps.registry;
-  const transport =
-    deps.transport ??
-    (async () => {
-      throw new AddonFetchError(AddonFetchErrorCode.NETWORK, 'no transport');
-    });
+  const { registry, transport } = deps;
   let state = $state<InstallDeepLinkState>('idle');
   let manifest = $state<AddonManifestV3 | AddonManifest | null>(null);
   let errorCode = $state<AddonFetchErrorCode | null>(null);
@@ -64,19 +60,14 @@ export function createInstallDeepLink(deps: InstallDeepLinkDeps): {
     if (busy) return;
     busy = true;
     state = 'parsing';
+    manifest = null;
     errorCode = null;
     configureUrl = null;
     try {
       assertHttpsInstallUrl(url);
       pendingUrl = url;
       state = 'fetching';
-      const fetched = await transport(url);
-      if (fetched.status < 200 || fetched.status >= 300) {
-        throw new AddonFetchError(
-          AddonFetchErrorCode.NETWORK,
-          `addon fetch status ${fetched.status}`,
-        );
-      }
+      const fetched = await fetchInstallDocument(transport, url);
       const loaded = loadManifest(fetched.body, fetched.contentType);
       manifest = loaded;
       if (loaded.behaviorHints?.configurationRequired === true) {

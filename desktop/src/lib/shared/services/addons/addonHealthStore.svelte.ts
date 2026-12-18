@@ -71,6 +71,16 @@ export function degradedReasonByAddon(
   return byAddon;
 }
 
+/** A torrent issue says nothing to a reader who has not allowed that addon's torrents. */
+export function torrentIssuesToShow(
+  reasonByAddon: Record<string, string>,
+  torrentAllowedById: Record<string, boolean>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(reasonByAddon).filter(([addonId]) => torrentAllowedById[addonId] === true),
+  );
+}
+
 export class AddonHealthStore {
   entries = $state<AddonHealthEntry[]>([]);
   private started = false;

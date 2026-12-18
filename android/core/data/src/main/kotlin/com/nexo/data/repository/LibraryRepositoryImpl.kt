@@ -17,6 +17,7 @@ import com.nexo.data.pdf.PdfParserService
 import com.nexo.data.remote.addons.LibraryMetaSource
 import com.nexo.data.remote.drive.coverFailureError
 import com.nexo.data.storage.CoverStorage
+import com.nexo.debug.DebugLog
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.BookImportRequest
@@ -170,17 +171,13 @@ class LibraryRepositoryImpl(
                 )
 
             val contentHash = computeSha256(request.sourcePath)
-            // Duplicate rule: identical bytes already imported are not imported
-            // twice. Surfaced as DuplicateBookException so the caller can render a
-            // neutral "already in library" outcome instead of a failure.
-            val existing = contentHash?.let { hash -> bookDao.observeAllBooks(userId).first().firstOrNull { it.contentHash == hash } }
-            if (existing != null) throw DuplicateBookException(existingBookId = existing.id)
+            throwIfAlreadyImported(contentHash, userId)
             bookDao.upsert(book.toEntity(userId).copy(contentHash = contentHash))
             // The row exists now, so the metadata addons can be asked about it.
             val enriched = enrichFromMetadataAddons(book, userId)
             queueBookOutboxEntry(bookId, userId)
             enriched
-        }
+        }.onFailure { logImportFailure(BookFormat.EPUB, it) }
 
     override suspend fun importBookFromPdf(
         userId: String,
@@ -213,12 +210,35 @@ class LibraryRepositoryImpl(
                     updatedAtEpochMillis = now,
                 )
 
-            val contentHash = computeSha256(file.absolutePath)
+            val contentHash = withContext(Dispatchers.IO) { computeSha256(file.absolutePath) }
+            throwIfAlreadyImported(contentHash, userId)
             bookDao.upsert(book.toEntity(userId).copy(contentHash = contentHash))
             val enriched = enrichFromMetadataAddons(book, userId)
             queueBookOutboxEntry(bookId, userId)
             enriched
-        }
+        }.onFailure { logImportFailure(BookFormat.PDF, it) }
+
+    /**
+     * Duplicate rule: identical bytes already imported are not imported
+     * twice. Surfaced as DuplicateBookException so the caller can render a
+     * neutral "already in library" outcome instead of a failure.
+     */
+    private suspend fun throwIfAlreadyImported(
+        contentHash: String?,
+        userId: String,
+    ) {
+        val existing = contentHash?.let { hash -> bookDao.observeAllBooks(userId).first().firstOrNull { it.contentHash == hash } }
+        if (existing != null) throw DuplicateBookException(existingBookId = existing.id)
+    }
+
+    /** Class and origin only: the message can carry the book's path. */
+    private fun logImportFailure(
+        format: BookFormat,
+        err: Throwable,
+    ) {
+        if (err is DuplicateBookException || err is CancellationException) return
+        DebugLog.warn("LibraryImport", "${format.id} import failed: ${err.javaClass.name} at ${err.stackTrace.firstOrNull()}")
+    }
 
     override suspend fun getBookById(
         bookId: String,

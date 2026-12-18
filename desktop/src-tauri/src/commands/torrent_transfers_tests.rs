@@ -114,6 +114,7 @@ struct FakeState {
     torrents: Vec<Torrent>,
     files: Vec<TorrentFile>,
     add_error: Option<TorrentError>,
+    paused_adds: usize,
 }
 #[derive(Default)]
 struct FakeTorrentClient {
@@ -145,6 +146,13 @@ impl TorrentClient for FakeTorrentClient {
             }
             Ok(info_hash_from_magnet(source))
         })
+    }
+    fn add_url_paused<'a>(
+        &'a self,
+        source: &'a str,
+    ) -> crate::torrent::TorrentFuture<'a, Option<String>> {
+        self.state.lock().unwrap().paused_adds += 1;
+        self.add_url(source)
     }
     fn list_torrents(&self) -> crate::torrent::TorrentFuture<'_, Vec<Torrent>> {
         Box::pin(async move { Ok(self.state.lock().unwrap().torrents.clone()) })
@@ -391,6 +399,49 @@ fn start_selection_honors_file_idx_and_cleans_up_when_selection_fails() {
     assert_eq!(empty_client.snapshot().removed, vec![vec![HASH2.to_uppercase()]]);
     assert!(empty_client.snapshot().removed_with_data.is_empty());
     assert!(load_transfer_row(repo.connection(), HASH2).unwrap().is_none());
+}
+#[test]
+fn a_torrent_without_a_book_fails_before_downloading_and_leaves_nothing() {
+    let repo = test_repo();
+    enable_all(&repo, ADDON_A);
+    let client = FakeTorrentClient::with_files(vec![file("movie.mkv"), file("sample.txt")]);
+    let mut input = sample_input(ADDON_A, HASH);
+    input.file_must_include = None;
+    let PreparedStart::New(request) = prepare_start(&repo, input).unwrap() else {
+        panic!("expected new");
+    };
+
+    let error = run(add_transfer_to_client(&client, &request)).unwrap_err();
+
+    assert_eq!(error.code, "TORRENT_IMPORT_UNSUPPORTED_FORMAT");
+    let state = client.snapshot();
+    assert_eq!(state.paused_adds, 1, "added paused, so no data was fetched");
+    assert!(state.unpaused.is_empty());
+    assert_eq!(state.removed_with_data, vec![vec![HASH.to_uppercase()]]);
+}
+#[test]
+fn a_torrent_with_a_book_downloads_only_that_file() {
+    let repo = test_repo();
+    enable_all(&repo, ADDON_A);
+    let client =
+        FakeTorrentClient::with_files(vec![file("movie.mkv"), file("book.pdf"), file("book.epub")]);
+    let mut input = sample_input(ADDON_A, HASH);
+    input.file_must_include = None;
+    let PreparedStart::New(request) = prepare_start(&repo, input).unwrap() else {
+        panic!("expected new");
+    };
+
+    run(add_transfer_to_client(&client, &request)).unwrap();
+
+    let state = client.snapshot();
+    assert_eq!(
+        state.priorities,
+        vec![
+            (HASH.to_uppercase(), FilePriority::Skip, vec![0, 1, 2]),
+            (HASH.to_uppercase(), FilePriority::Normal, vec![2]),
+        ]
+    );
+    assert_eq!(state.unpaused, vec![vec![HASH.to_uppercase()]]);
 }
 #[test]
 fn reconcile_matches_registry_by_hash_across_restart_and_ignores_user_torrents() {

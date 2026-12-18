@@ -11,6 +11,7 @@ import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { getSessionClient, hasLiveSession, recheckLiveSession } from '$lib/services/supabase';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { logger } from '$lib/shared/logger/Logger';
+import { describeError } from '$lib/shared/utils/describeError';
 import { GDriveProvider } from './storage/GDriveProvider';
 import { SupabaseProgressSync } from '../sync/SupabaseProgressSync';
 import { SupabaseDictionarySync } from '../sync/SupabaseDictionarySync';
@@ -402,11 +403,7 @@ export class SyncService {
         try {
           await this.flushManifest();
         } catch (e) {
-          logger.error(
-            'Failed to persist Drive manifest:',
-            { error: e instanceof Error ? e.message : String(e) },
-            'sync',
-          );
+          logger.error('Failed to persist Drive manifest:', { error: describeError(e) }, 'sync');
         }
       } else if (entityType === 'BOOK' && operation === 'DELETE') {
         const bookSync = new SupabaseBookCatalogSync(userId);
@@ -548,7 +545,7 @@ export class SyncService {
         this.retryTimer = null;
       }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = describeError(e);
       this.lastError = msg;
       this.scheduleRetry();
     }
@@ -719,7 +716,7 @@ export class SyncService {
             } catch (e) {
               logger.error(
                 'Failed to upload book file',
-                { bookId: book.id, error: e instanceof Error ? e.message : String(e) },
+                { bookId: book.id, error: describeError(e) },
                 'sync',
               );
             }
@@ -738,6 +735,8 @@ export class SyncService {
             tags: book.tags ?? [],
             totalPages: book.totalPages > 0 ? book.totalPages : null,
             sourceDevice: 'desktop',
+            sourceAddonId: book.sourceAddonId,
+            sourceItemId: book.sourceItemId,
             importedAt: book.createdAt,
             updatedAt: book.updatedAt,
             ...(remoteRefs ?? {}),
@@ -750,7 +749,7 @@ export class SyncService {
           recordCatalogSyncFailure(book.id, toSyncError(e, book.id).code);
           logger.error(
             'Failed to push local book to catalog',
-            { bookId: book.id, error: e instanceof Error ? e.message : String(e) },
+            { bookId: book.id, error: describeError(e) },
             'sync',
           );
         }
@@ -758,11 +757,7 @@ export class SyncService {
     } catch (e) {
       // SR-3: typed AUTH_REQUIRED/AUTH_EXPIRED must surface, never console.error-only.
       reportAuthError(e);
-      logger.error(
-        'Failed to sync book catalog:',
-        { error: e instanceof Error ? e.message : String(e) },
-        'sync',
-      );
+      logger.error('Failed to sync book catalog:', { error: describeError(e) }, 'sync');
     }
   }
 
@@ -789,7 +784,7 @@ export class SyncService {
           // Offline is a state, not a failure: no toast and no tray entry per run.
           logger.warn(
             'Startup metadata sync skipped: offline',
-            { error: error instanceof Error ? error.message : String(error) },
+            { error: describeError(error) },
             'sync',
           );
           return;
@@ -802,11 +797,7 @@ export class SyncService {
           target: { kind: 'route', route: 'sync' },
         });
         reportAuthError(error);
-        logger.error(
-          'Failed to sync startup metadata:',
-          { error: error instanceof Error ? error.message : String(error) },
-          'sync',
-        );
+        logger.error('Failed to sync startup metadata:', { error: describeError(error) }, 'sync');
       })
       .finally(() => {
         if (this.metadataSyncPromise === syncPromise) {
@@ -969,11 +960,7 @@ export class SyncService {
       this.supabaseImportDone = true;
       localStorage.setItem(importDoneKey, '1');
     } catch (e) {
-      logger.error(
-        'Failed to import data to Supabase:',
-        { error: e instanceof Error ? e.message : String(e) },
-        'sync',
-      );
+      logger.error('Failed to import data to Supabase:', { error: describeError(e) }, 'sync');
       // Non-blocking — retry on next sync
     }
   }
@@ -1030,7 +1017,7 @@ export class SyncService {
         reportAuthError(e);
         logger.error(
           'Drive reconcile failed',
-          { sourceName: action.sourceName, error: e instanceof Error ? e.message : String(e) },
+          { sourceName: action.sourceName, error: describeError(e) },
           'sync',
         );
       }
@@ -1091,7 +1078,7 @@ export class SyncService {
             reportAuthError(e);
             logger.error(
               'Failed to sync book file',
-              { bookId: localBook.id, error: e instanceof Error ? e.message : String(e) },
+              { bookId: localBook.id, error: describeError(e) },
               'sync',
             );
           }
@@ -1148,6 +1135,8 @@ export class SyncService {
                 description: null,
                 totalPages: null,
                 sourceDevice: 'desktop',
+                sourceAddonId: localBook.sourceAddonId,
+                sourceItemId: localBook.sourceItemId,
                 ...buildRemoteRefs(localBook.id, localBook.format, guarded.fileId),
                 contentHash,
                 importedAt: localBook.createdAt,
@@ -1158,8 +1147,7 @@ export class SyncService {
                 'Failed to persist Drive refs for book',
                 {
                   bookId: localBook.id,
-                  error:
-                    persistError instanceof Error ? persistError.message : String(persistError),
+                  error: describeError(persistError),
                 },
                 'sync',
               );
@@ -1169,7 +1157,7 @@ export class SyncService {
           reportAuthError(e);
           logger.error(
             'Failed to upload book file',
-            { bookId: localBook.id, error: e instanceof Error ? e.message : String(e) },
+            { bookId: localBook.id, error: describeError(e) },
             'sync',
           );
         }
@@ -1179,11 +1167,7 @@ export class SyncService {
     try {
       await this.flushManifest();
     } catch (e) {
-      logger.error(
-        'Failed to persist Drive manifest:',
-        { error: e instanceof Error ? e.message : String(e) },
-        'sync',
-      );
+      logger.error('Failed to persist Drive manifest:', { error: describeError(e) }, 'sync');
     }
   }
 

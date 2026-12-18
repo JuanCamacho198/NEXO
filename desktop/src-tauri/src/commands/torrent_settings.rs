@@ -860,7 +860,7 @@ pub fn torrent_error_status(error: &TorrentError) -> TorrentConnectionStatus {
         TorrentError::TokenFailed(_) => TorrentConnectionStatus::BadToken,
         TorrentError::UnexpectedStatus(_) => TorrentConnectionStatus::UnexpectedStatus,
         TorrentError::ParseError(_) => TorrentConnectionStatus::ParseError,
-        TorrentError::Timeout => TorrentConnectionStatus::Timeout,
+        TorrentError::Timeout | TorrentError::MetadataTimeout => TorrentConnectionStatus::Timeout,
         TorrentError::ResponseTooLarge => TorrentConnectionStatus::ResponseTooLarge,
         TorrentError::ApiError(_) => TorrentConnectionStatus::ApiError,
         TorrentError::InvalidConfig(_) => TorrentConnectionStatus::InvalidConfig,

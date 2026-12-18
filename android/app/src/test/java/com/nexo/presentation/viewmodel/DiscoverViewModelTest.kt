@@ -384,6 +384,31 @@ class DiscoverViewModelTest {
         }
 
     @Test
+    fun failedDetailOfAListedBook_showsTheCardDataWithItsAccessOptions() =
+        runTest {
+            val provider = FakeCatalogProvider()
+            val card =
+                FakeCatalogProvider
+                    .book("openlibrary:/works/OL11W", "Middlemarch")
+                    .copy(openLibraryWorkId = "/works/OL11W", internetArchiveId = "middlemarch00elio")
+            provider.page1Results = listOf(card)
+            val vm = DiscoverViewModel(provider)
+            vm.onQueryChange("middlemarch")
+            vm.searchFirstPage()
+
+            for (error in listOf(CatalogErrorCode.NOT_FOUND, CatalogErrorCode.NETWORK_ERROR)) {
+                provider.detailError = error
+                vm.openDetail(card.id)
+
+                assertEquals(DiscoverDetailStatus.LOADED, vm.uiState.value.detailStatus)
+                assertEquals(card, vm.uiState.value.detail)
+                val access = vm.uiState.value.accessState as AccessResolverState.Loaded
+                assertTrue(access.access.options.any { it.url == "https://openlibrary.org/works/OL11W" })
+                vm.dismissDetail()
+            }
+        }
+
+    @Test
     fun upstreamErrorAndRateLimitedStayErrorWhileOnline() =
         runTest {
             val provider = FakeCatalogProvider()
@@ -1485,6 +1510,23 @@ class DiscoverViewModelTest {
         }
 
     @Test
+    fun factoryBuiltViewModel_downloadsForTheActiveAccount() =
+        runTest {
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            coEvery { useCase.invoke("account-1", any()) } returns flowOf(DownloadImportState.Success(importedBook()))
+            val vm =
+                DiscoverViewModelFactory(
+                    catalogProvider = FakeCatalogProvider(),
+                    downloadAndImportBookUseCase = useCase,
+                    activeUser = ActiveUserProvider().apply { set("account-1") },
+                ).create(DiscoverViewModel::class.java)
+            vm.openDetail("gutendex:1342")
+            vm.startDownload()
+
+            assertTrue(vm.uiState.value.download is DownloadImportState.Success)
+        }
+
+    @Test
     fun downloadDuplicate_rendersNonErrorState() =
         runTest {
             val useCase = mockk<DownloadAndImportBookUseCase>()
@@ -2336,6 +2378,29 @@ class DiscoverViewModelTest {
             vm.downloadAddonStream(ADDON_DOWNLOAD_URL)
 
             assertEquals(AddonReadState.Error, vm.uiState.value.addonRead)
+        }
+
+    @Test
+    fun downloadAddonStream_importFailure_isNotShownAsAConnectionError() =
+        runTest {
+            val failure = DownloadImportState.Failure(error = null, unsupportedFormat = true)
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            coEvery { useCase.invoke(any(), any()) } returns flowOf(failure)
+            val vm =
+                consentViewModel(
+                    DetailConsentProvider(consentAddonBook()),
+                    ConsentBackend().apply { consented.add("abcdef1234567890") },
+                    resolve = { _, _ -> addonStreamAccess() },
+                    downloadAndImportBookUseCase = useCase,
+                )
+            vm.openDetail("addon:abcdef1234567890:1")
+            advanceUntilIdle()
+            vm.openAddonRead("abcdef1234567890", "Test Addon")
+            advanceUntilIdle()
+
+            vm.downloadAddonStream(ADDON_DOWNLOAD_URL)
+
+            assertEquals(AddonReadState.DownloadFailed(failure), vm.uiState.value.addonRead)
         }
 
     @Test

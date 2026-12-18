@@ -126,6 +126,42 @@ class LibraryRepositoryImplTest {
         }
 
     @Test
+    fun importBookFromPdf_usesFallbackTitle_andRejectsTheSameBytesTwice() =
+        runBlocking {
+            val fakeDao = FakeBookDao()
+            val repository =
+                LibraryRepositoryImpl(
+                    appContext = mockk(),
+                    bookDao = fakeDao,
+                    readingProgressDao = FakeReadingProgressDao(),
+                    readingStatsDao = FakeReadingStatsDao(),
+                    epubParserService = FakeEpubParserService(Result.failure(IllegalStateException("Should not be called"))),
+                    pdfParserService =
+                        FakePdfParserService(Result.success(PdfMetadata(title = null, author = null, pageCount = 3, fileSizeBytes = 9L))),
+                    coverStorage = FakeCoverStorage(),
+                    outboxDao = mockk(),
+                )
+            val pdf =
+                java.io.File
+                    .createTempFile("archive53591faf", ".pdf")
+                    .apply { writeText("%PDF-1.7 body") }
+            val request =
+                com.nexo.domain.model
+                    .BookImportRequest(sourcePath = pdf.path, fallbackTitle = "Catalog title")
+
+            try {
+                val first = repository.importBookFromPdf(TEST_USER_ID, request, pdf)
+                val second = repository.importBookFromPdf(TEST_USER_ID, request, pdf)
+
+                assertEquals("Catalog title", first.getOrThrow().title)
+                val duplicate = second.exceptionOrNull() as com.nexo.domain.model.DuplicateBookException
+                assertEquals(first.getOrThrow().id, duplicate.existingBookId)
+            } finally {
+                pdf.delete()
+            }
+        }
+
+    @Test
     fun importBookFromPdf_succeedsEvenWhenCoverSaveFails() =
         runBlocking {
             // REQ-07: cover save failure is mapped to COVER_FAILED and never blocks import.

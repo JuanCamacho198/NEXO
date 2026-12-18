@@ -35,7 +35,8 @@
  * so SupabaseProgressSync or any future sync target can register without
  * coupling this service to Supabase.
  */
-import { SyncOutboxDao, describeOutboxError, isAuthClassError } from './SyncOutboxDao';
+import { SyncOutboxDao, isAuthClassError } from './SyncOutboxDao';
+import { describeError } from '$lib/shared/utils/describeError';
 import { OutboxDeferError } from './OutboxDeferError';
 import { recheckLiveSession } from '$lib/services/supabase';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
@@ -276,7 +277,7 @@ export class SyncOutboxService {
           // SR-3: typed AUTH_REQUIRED/AUTH_EXPIRED must surface to the banner,
           // never be console.error-only. Non-auth failures are left untouched.
           reportAuthError(err);
-          await this.dao.markFailed(item.id, describeOutboxError(err));
+          await this.dao.markFailed(item.id, describeError(err));
 
           // D4/SR-2.1: auth-class failures (RLS-400/401, AUTH_REQUIRED/EXPIRED)
           // arm the breaker. Rows are NEVER dropped — the failing row keeps its

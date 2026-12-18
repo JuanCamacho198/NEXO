@@ -37,8 +37,11 @@ export interface BookContext {
 export interface QueuedFeedback {
   eventId: string | null;
   message: string;
-  /** Book context; this is the only channel through which bookTitle/chapterLabel are allowed egress. */
-  contexts: { book: BookContext };
+  /**
+   * Book context; this is the only channel through which bookTitle/chapterLabel are allowed
+   * egress. Absent when the feedback is not about a real book.
+   */
+  contexts?: { book: BookContext };
   enqueuedAt: number; // epoch ms
   /**
    * Optional, consent-gated diagnostics bundle text (from
@@ -46,6 +49,12 @@ export interface QueuedFeedback {
    * sent in full or dropped in full — never truncated.
    */
   bundle?: string;
+}
+
+/** The book context to send, or `null`: none, or the sample book older versions queued. */
+export function feedbackBookContext(entry: QueuedFeedback): BookContext | null {
+  const book = entry.contexts?.book;
+  return book && book.bookId !== 'sample' ? book : null;
 }
 
 export interface FlushTransport {
@@ -63,7 +72,8 @@ const defaultTransport: FlushTransport = {
   send: async (entry) => {
     try {
       Sentry.withScope((scope) => {
-        scope.setContext('book', entry.contexts.book as unknown as Record<string, unknown>);
+        const book = feedbackBookContext(entry);
+        if (book) scope.setContext('book', book as unknown as Record<string, unknown>);
         if (entry.bundle) {
           scope.setContext('diagnostics', { bundle: entry.bundle });
         }

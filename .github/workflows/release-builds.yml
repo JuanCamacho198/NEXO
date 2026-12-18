@@ -286,8 +286,7 @@ jobs:
       - name: Setup Rust toolchain
         # The crate dir pins 1.95.0 via rust-toolchain.toml; rustup installs
         # that channel on demand wherever a different default is active.
-        # Same approach as sentry-symbols.yml, which already builds this
-        # crate outside desktop-ci.
+        # Same toolchain handling as desktop-ci.yml.
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
@@ -324,7 +323,7 @@ jobs:
           rustup target list --toolchain "${toolchain}" --installed
 
       - name: Install Linux system deps (Tauri)
-        # Same package set as sentry-symbols.yml / desktop-ci.yml — glib-sys
+        # Same package set as desktop-ci.yml — glib-sys
         # and webkit2gtk fail their build scripts without them.
         if: runner.os == 'Linux'
         run: |
@@ -389,6 +388,12 @@ jobs:
             echo "::error::Sentry DSN missing from the built JS: fail. It was not inlined, so the shipped app would report nothing."
             exit 1
           fi
+
+      - name: Produce a .dSYM for the macOS build
+        # Read by cargo (profile.release.split-debuginfo). strip = true keeps
+        # the shipped binary clean; the .dSYM is what Sentry symbolicates with.
+        if: runner.os == 'macOS'
+        run: echo "CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed" >> "$GITHUB_ENV"
 
       - name: Build Tauri bundles and attach to release
         # Pinned to a released tag: this is the release path, and the v0.2.0
@@ -480,6 +485,52 @@ jobs:
           # the patch on Linux/macOS too (as `{}`), so the path always resolves
           # and the override is empty off Windows.
           args: ${{ matrix.platform.args }} --config ../signing-config.json
+
+      - name: Upload Sentry debug files
+        # Symbols must never block a release, hence continue-on-error.
+        # Windows (.pdb) and macOS (.dSYM) only: the Linux binary is stripped
+        # and has no separate symbol file, so it is not symbolicated.
+        if: runner.os != 'Linux'
+        continue-on-error: true
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT || 'nexo-desktop' }}
+          SENTRY_CLI_VERSION: '3.8.4'
+        run: |
+          set -euo pipefail
+          if [ -z "${SENTRY_AUTH_TOKEN:-}" ]; then
+            echo "::notice::SENTRY_AUTH_TOKEN is empty - skipping debug-files upload."
+            exit 0
+          fi
+
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            files=(desktop/src-tauri/target/release/nexo_desktop.pdb)
+          else
+            files=(
+              desktop/src-tauri/target/aarch64-apple-darwin/release/nexo-desktop.dSYM
+              desktop/src-tauri/target/x86_64-apple-darwin/release/nexo-desktop.dSYM
+            )
+          fi
+          found=()
+          for f in "${files[@]}"; do
+            if [ -e "$f" ]; then
+              found+=("$f")
+            else
+              echo "::warning::Debug file not found: $f"
+            fi
+          done
+          if [ "${#found[@]}" -eq 0 ]; then
+            echo "::warning::No debug files to upload."
+            exit 0
+          fi
+
+          npm install --global "@sentry/cli@${SENTRY_CLI_VERSION}"
+          sentry-cli debug-files upload \
+            --org "${SENTRY_ORG}" \
+            --project "${SENTRY_PROJECT}" \
+            --include-sources \
+            "${found[@]}"
 
   desktop-checksums:
     name: Desktop checksums (SHA256SUMS.txt)

@@ -5,37 +5,37 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nexo.R
 import com.nexo.ui.components.atoms.NexoDialog
 import com.nexo.ui.components.atoms.NexoDialogVariant
 
-/**
- * Plain-string copy, following the [AddonInstallDialogText] precedent: the
- * dialog constants are the copy, instead of growing the i18n MessageKey registry.
- */
-internal object AddonCollectionInstallDialogText {
-    const val TITLE = "Install add-on collection?"
-    const val STREAM_MARKER = "stream access — asked separately"
-    const val STREAM_NOTE =
-        "Add-ons that offer reading links ask for your permission one by one. Installing this collection does not allow them."
-    const val INSTALL = "Install all"
-    const val CANCEL = "Cancel"
-    const val INSTALLING_TITLE = "Installing add-on collection…"
-    const val ERROR_TITLE = "Couldn't install collection"
-    const val OK = "OK"
-
-    fun skippedNote(skipped: Int): String = if (skipped == 1) "1 entry in this collection can't be imported." else "$skipped entries in this collection can't be imported."
-
-    fun body(state: CollectionInstallUiState.Confirming): String {
-        val addons =
-            state.entries.joinToString("\n") { entry ->
-                val stream = if (entry.requestsStream) " · $STREAM_MARKER" else ""
-                "• ${entry.manifest.name} v${entry.manifest.version}$stream"
-            }
-        val skipped = if (state.skipped > 0) "\n${skippedNote(state.skipped)}" else ""
-        val streamNote = if (state.entries.any { it.requestsStream }) "\n$STREAM_NOTE" else ""
-        return "$addons$skipped$streamNote"
-    }
+@Composable
+private fun collectionConfirmBody(state: CollectionInstallUiState.Confirming): String {
+    val addons =
+        state.entries
+            .map { entry ->
+                stringResource(
+                    if (entry.requestsStream) R.string.addon_collection_entry_stream else R.string.addon_collection_entry,
+                    entry.manifest.name,
+                    entry.manifest.version,
+                )
+            }.joinToString("\n")
+    val skipped =
+        if (state.skipped > 0) {
+            "\n" + pluralStringResource(R.plurals.addon_collection_skipped_note, state.skipped, state.skipped)
+        } else {
+            ""
+        }
+    val streamNote =
+        if (state.entries.any { it.requestsStream }) {
+            "\n" + stringResource(R.string.addon_collection_stream_note)
+        } else {
+            ""
+        }
+    return "$addons$skipped$streamNote"
 }
 
 /**
@@ -55,7 +55,7 @@ fun AddonCollectionInstallDialogHost(controller: CollectionInstallController) {
         -> {
             AlertDialog(
                 onDismissRequest = {},
-                title = { Text(AddonCollectionInstallDialogText.INSTALLING_TITLE) },
+                title = { Text(stringResource(R.string.addon_collection_installing_title)) },
                 text = { CircularProgressIndicator() },
                 confirmButton = {},
                 dismissButton = {},
@@ -63,23 +63,23 @@ fun AddonCollectionInstallDialogHost(controller: CollectionInstallController) {
         }
         is CollectionInstallUiState.Confirming ->
             NexoDialog(
-                title = AddonCollectionInstallDialogText.TITLE,
-                body = AddonCollectionInstallDialogText.body(current),
-                confirmText = AddonCollectionInstallDialogText.INSTALL,
-                dismissText = AddonCollectionInstallDialogText.CANCEL,
+                title = stringResource(R.string.addon_collection_install_title),
+                body = collectionConfirmBody(current),
+                confirmText = stringResource(R.string.addon_collection_install_action),
+                dismissText = stringResource(R.string.action_cancel),
                 onConfirm = controller::confirm,
                 onDismiss = controller::cancel,
                 variant = NexoDialogVariant.INFO,
             )
         is CollectionInstallUiState.Error ->
             NexoDialog(
-                title = AddonCollectionInstallDialogText.ERROR_TITLE,
-                body = AddonInstallDialogText.errorBody(current.code),
-                confirmText = AddonCollectionInstallDialogText.OK,
-                dismissText = AddonCollectionInstallDialogText.CANCEL,
+                title = stringResource(R.string.addon_collection_error_title),
+                body = addonInstallErrorMessage(current.code),
+                confirmText = stringResource(R.string.action_ok),
+                dismissText = null,
                 onConfirm = controller::dismissError,
                 onDismiss = controller::dismissError,
-                variant = NexoDialogVariant.DESTRUCTIVE,
+                variant = NexoDialogVariant.INFO,
             )
     }
 }

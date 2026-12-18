@@ -4,6 +4,7 @@
   import type { MessageKey } from '$lib/shared/i18n';
   import type { InstallOutcome } from '$lib/features/settings/useSettingsAddons.svelte';
   import { AddonFetchErrorCode } from '@nexo/manifest-validator';
+  import { addonInstallErrorKey } from '$lib/shared/ui/addons/addonInstallError';
   import { openConfigurePage } from '$lib/shared/services/addons/addonConfigure';
 
   type Props = {
@@ -93,9 +94,9 @@
         </div>
       {:else}
         <p class="m-0">
-          {installOutcome.kind === 'offline'
-            ? t('addons.install.offline')
-            : t('addons.install.errorInline')}
+          {installOutcome.kind === 'error'
+            ? t(addonInstallErrorKey(installOutcome.code))
+            : t('addons.install.offline')}
         </p>
         <Button variant="secondary" size="sm" disabled={isBusy} onclick={onInstall}>
           {t('addons.install.retry')}

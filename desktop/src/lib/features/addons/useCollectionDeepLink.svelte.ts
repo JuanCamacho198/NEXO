@@ -33,7 +33,7 @@ export interface CollectionPreviewEntry {
 
 export interface CollectionDeepLinkDeps {
   registry: CollectionInstallRegistry;
-  transport?: AddonTransport;
+  transport: AddonTransport;
 }
 
 export type CollectionDeepLinkState =
@@ -50,12 +50,7 @@ export function createCollectionDeepLink(deps: CollectionDeepLinkDeps): {
   confirm: () => Promise<void>;
   cancel: () => void;
 } {
-  const registry = deps.registry;
-  const transport =
-    deps.transport ??
-    (async () => {
-      throw new AddonFetchError(AddonFetchErrorCode.NETWORK, 'no transport');
-    });
+  const { registry, transport } = deps;
 
   let state = $state<CollectionDeepLinkState>('idle');
   let entries = $state<CollectionPreviewEntry[]>([]);

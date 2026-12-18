@@ -4,6 +4,7 @@ import type {
   CreateCollectionInput,
   BookCollectionInput,
   LibraryBookDto,
+  SaveBookFileMeta,
   UpsertBookCoverInput,
   ScanFolderResult,
 } from '$lib/shared/types';
@@ -52,11 +53,12 @@ export interface LibraryPort {
   extractEpubCover(bookId: string, filePath: string): Promise<boolean>;
   getPerBookSizes(): Promise<PerBookSize[]>;
   getFileBytes(filePath: string): Promise<Uint8Array>;
-  saveBookFile(
-    id: string,
-    data: number[],
-    meta?: { title?: string; author?: string; format?: string },
-  ): Promise<void>;
+  saveBookFile(id: string, data: number[], meta?: SaveBookFileMeta): Promise<void>;
+  /**
+   * The row a finished catalog download belongs in, hidden rows included: the
+   * one holding `sourceItemId`, else one with the same bytes as `filePath`.
+   */
+  findLibraryBookForDownload(sourceItemId: string, filePath: string): Promise<string | null>;
   fileExists(path: string): Promise<boolean>;
   getFileSize(filePath: string): Promise<number>;
   updateBookProgress(bookId: string, currentPage: number): Promise<void>;

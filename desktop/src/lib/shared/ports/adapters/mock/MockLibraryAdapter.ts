@@ -131,6 +131,9 @@ export class MockLibraryAdapter implements LibraryPort {
     return new Uint8Array();
   }
   async saveBookFile(): Promise<void> {}
+  async findLibraryBookForDownload(): Promise<string | null> {
+    return null;
+  }
   async fileExists(): Promise<boolean> {
     return false;
   }

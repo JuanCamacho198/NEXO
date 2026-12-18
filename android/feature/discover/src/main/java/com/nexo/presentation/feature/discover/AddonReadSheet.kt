@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nexo.domain.access.LegalAccess
+import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.feature.discover.R
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
@@ -51,6 +52,11 @@ sealed interface AddonReadState {
     data object Empty : AddonReadState
 
     data object Error : AddonReadState
+
+    /** The chosen file was reached but did not become a book. */
+    data class DownloadFailed(
+        val failure: DownloadImportState.Failure,
+    ) : AddonReadState
 
     data object ConsentRequired : AddonReadState
 }
@@ -148,15 +154,16 @@ fun AddonReadSheet(
                     )
                     AddonLegalNotice()
                 }
-                AddonReadState.Error -> {
+                AddonReadState.Error, is AddonReadState.DownloadFailed -> {
+                    val failure = (state as? AddonReadState.DownloadFailed)?.failure
                     Text(
-                        text = stringResource(R.string.discover_error_title),
+                        text = stringResource(if (failure == null) R.string.discover_error_title else R.string.addon_read_download_failed_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textPrimary,
                     )
                     Text(
-                        text = stringResource(R.string.discover_error_body),
+                        text = stringResource(failure?.let(::downloadFailureCopy) ?: R.string.discover_error_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )

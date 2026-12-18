@@ -25,6 +25,7 @@ import {
 } from '$lib/features/reader/viewer-epub/epubVisiblePosition';
 import { handleError, ReaderError } from '$lib/shared/utils/errors';
 import { logger } from '$lib/shared/logger/Logger';
+import { describeError } from '$lib/shared/utils/describeError';
 
 export interface EpubMetadataExtract {
   title: string;
@@ -657,12 +658,14 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
         onTocReady(entries);
       }
 
+      // In-book search is a background extra: a failed index is logged, never
+      // shown, since the book itself opened fine.
       invoke('index_epub_text', { bookId: deps.getBookId() }).catch((err: unknown) => {
-        handleError(err, 'reader', {
-          format: 'epub',
-          bookId: deps.getBookId(),
-          action: 'index_text',
-        });
+        logger.warn(
+          'reader: text index failed',
+          { format: 'epub', bookId: deps.getBookId(), error: describeError(err) },
+          'reader',
+        );
       });
       clearReaderError();
     } catch (err) {

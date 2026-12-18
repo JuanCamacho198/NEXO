@@ -84,6 +84,17 @@ function isDownloadable(access: AddonAccessResolution, url: string): boolean {
   return access.canDownloadInApp && access.downloadUrl === url;
 }
 
+/** The same options once the book is in the library: nothing left to download. */
+function ownedAccess(access: AddonAccessResolution): AddonAccessResolution {
+  return {
+    ...access,
+    owned: true,
+    canDownloadInApp: false,
+    downloadUrl: null,
+    options: access.options.map((option) => ({ ...option, downloadable: false })),
+  };
+}
+
 export function createAddonReadSheet(deps: AddonReadSheetDeps): {
   readonly state: AddonReadState;
   open: (book: CatalogBook, addonId: string) => Promise<void>;
@@ -124,7 +135,7 @@ export function createAddonReadSheet(deps: AddonReadSheetDeps): {
     task = null;
     if (outcome.kind === 'imported') {
       state = hasOptions(access)
-        ? { kind: 'Loaded', addonName, access }
+        ? { kind: 'Loaded', addonName, access: ownedAccess(access) }
         : { kind: 'Empty', addonName };
     } else if (outcome.kind === 'cancelled') {
       state = { kind: 'Hidden' };

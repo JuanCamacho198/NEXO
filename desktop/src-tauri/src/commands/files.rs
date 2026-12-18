@@ -94,6 +94,7 @@ pub async fn updateBookProgress(
 
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
+#[allow(clippy::too_many_arguments)]
 pub async fn saveBookFile(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -102,6 +103,8 @@ pub async fn saveBookFile(
     title: Option<String>,
     author: Option<String>,
     format: Option<String>,
+    source_addon_id: Option<String>,
+    source_item_id: Option<String>,
 ) -> Result<(), CommandError> {
     // No caller-supplied path here: the destination is derived from `id` inside
     // the repository, which already resolves it under `app_data_dir` (see
@@ -120,8 +123,39 @@ pub async fn saveBookFile(
         .map(|_| ())?;
     let repository = lock_repository(&state)?;
     repository
-        .save_book_file(&app, &id, &data, title.as_deref(), author.as_deref(), format.as_deref())
+        .save_book_file(
+            &app,
+            &id,
+            &data,
+            title.as_deref(),
+            author.as_deref(),
+            format.as_deref(),
+            source_addon_id.as_deref(),
+            source_item_id.as_deref(),
+        )
         .map_err(CommandError::from)
+}
+
+/// The library row a finished catalog download (`file_path`, still in the
+/// downloads folder) should land in, hidden rows included, so downloading a
+/// removed book again brings back that row instead of adding a second one.
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub async fn findLibraryBookForDownload(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    source_item_id: String,
+    file_path: Option<String>,
+) -> Result<Option<String>, CommandError> {
+    // A file outside app data is never read; the lookup then goes by item only.
+    let file = file_path.and_then(|path| confined(&app, &path).ok());
+    let repository = lock_repository(&state)?;
+    crate::repository::files::find_reusable_book(
+        repository.connection(),
+        source_item_id.trim(),
+        file.as_deref(),
+    )
+    .map_err(CommandError::from)
 }
 
 #[cfg(test)]

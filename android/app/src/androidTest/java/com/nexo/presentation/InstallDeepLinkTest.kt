@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nexo.MainActivity
+import com.nexo.R
 import com.nexo.testutil.NotificationPermissionRule
 import org.junit.Rule
 import org.junit.Test
@@ -119,14 +120,18 @@ class InstallDeepLinkTest {
         // The install flow reaches either the confirm dialog (preview succeeded)
         // or the error dialog (fetch failed, the expected CI outcome) — both
         // prove the intent routed to the install controller and not to supabase.
-        waitUntilEither("Install addon?", "Couldn't install addon", INSTALL_DIALOG_TIMEOUT_MS)
+        waitUntilEither(
+            string(R.string.addon_install_title),
+            string(R.string.addon_install_error_title),
+            INSTALL_DIALOG_TIMEOUT_MS,
+        )
 
         // Cancel (confirming) or OK (error) dismisses: nothing installed, no crash.
         composeRule
             .runCatching {
-                composeRule.onNodeWithText("Cancel").performClick()
+                composeRule.onNodeWithText(string(R.string.action_cancel)).performClick()
             }.recoverCatching {
-                composeRule.onNodeWithText("OK").performClick()
+                composeRule.onNodeWithText(string(R.string.action_ok)).performClick()
             }
     }
 
@@ -148,6 +153,8 @@ class InstallDeepLinkTest {
             }.getOrDefault(false)
         }
     }
+
+    private fun string(id: Int): String = composeRule.activity.getString(id)
 
     /** Waits until either dialog title is present. */
     private fun waitUntilEither(

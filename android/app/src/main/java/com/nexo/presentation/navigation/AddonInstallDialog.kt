@@ -6,38 +6,27 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.R
 import com.nexo.data.remote.addons.AddonFetchErrorCode
 import com.nexo.ui.components.atoms.NexoDialog
 
-/**
- * Plain-string copy (desktop addon-deeplink-v1 precedent: plain-string dialog
- * constants instead of growing the i18n MessageKey registry).
- */
-internal object AddonInstallDialogText {
-    const val TITLE = "Install addon?"
-    const val PUBLISHER_LABEL = "Publisher"
-    const val INSTALL = "Install"
-    const val CANCEL = "Cancel"
-    const val INSTALLING_TITLE = "Installing addon…"
-    const val ERROR_TITLE = "Couldn't install addon"
-    const val OK = "OK"
-
-    @Composable
-    fun errorBody(code: AddonFetchErrorCode): String =
+@Composable
+internal fun addonInstallErrorMessage(code: AddonFetchErrorCode): String =
+    stringResource(
         when (code) {
-            AddonFetchErrorCode.HTTPS_REQUIRED -> "Install links must use https."
-            AddonFetchErrorCode.NETWORK -> "Could not download the addon. Check your connection and try again."
-            AddonFetchErrorCode.TOO_LARGE -> "The addon manifest is too large."
-            AddonFetchErrorCode.BAD_CONTENT_TYPE -> "The addon manifest is not valid JSON."
-            AddonFetchErrorCode.INVALID_MANIFEST -> "This addon manifest is invalid."
-            AddonFetchErrorCode.BLOCKED_ADDRESS -> "The addon server address is not allowed."
-            AddonFetchErrorCode.UNSUPPORTED_TYPE -> "This addon type is not supported yet."
-            AddonFetchErrorCode.CONFIGURATION_REQUIRED -> stringResource(R.string.addon_configure_required_body)
-        }
-}
+            AddonFetchErrorCode.HTTPS_REQUIRED -> R.string.addon_install_error_https_required
+            AddonFetchErrorCode.NETWORK -> R.string.addon_install_error_network
+            AddonFetchErrorCode.TOO_LARGE -> R.string.addon_install_error_too_large
+            AddonFetchErrorCode.BAD_CONTENT_TYPE -> R.string.addon_install_error_bad_content_type
+            AddonFetchErrorCode.INVALID_MANIFEST -> R.string.addon_install_error_invalid_manifest
+            AddonFetchErrorCode.BLOCKED_ADDRESS -> R.string.addon_install_error_blocked_address
+            AddonFetchErrorCode.UNSUPPORTED_TYPE -> R.string.addon_install_error_unsupported_type
+            AddonFetchErrorCode.CONFIGURATION_REQUIRED -> R.string.addon_configure_required_body
+        },
+    )
 
 /**
  * Confirmation dialog for `nextpage://install` deep links, hosted at the
@@ -55,7 +44,7 @@ fun AddonInstallDialogHost(controller: InstallDeepLinkController) {
         InstallUiState.Fetching -> {
             AlertDialog(
                 onDismissRequest = {},
-                title = { Text(AddonInstallDialogText.INSTALLING_TITLE) },
+                title = { Text(stringResource(R.string.addon_installing_title)) },
                 text = { CircularProgressIndicator() },
                 confirmButton = {},
                 dismissButton = {},
@@ -63,13 +52,21 @@ fun AddonInstallDialogHost(controller: InstallDeepLinkController) {
         }
         is InstallUiState.Confirming ->
             NexoDialog(
-                title = AddonInstallDialogText.TITLE,
+                title = stringResource(R.string.addon_install_title),
                 body =
-                    "${current.manifest.name} v${current.manifest.version} · " +
-                        "${current.manifest.catalogs.size} catalog(s)\n" +
-                        "${AddonInstallDialogText.PUBLISHER_LABEL}: ${current.manifest.id}\n${current.url}",
-                confirmText = AddonInstallDialogText.INSTALL,
-                dismissText = AddonInstallDialogText.CANCEL,
+                    stringResource(
+                        R.string.addon_install_summary,
+                        current.manifest.name,
+                        current.manifest.version,
+                        pluralStringResource(
+                            R.plurals.addon_install_catalog_count,
+                            current.manifest.catalogs.size,
+                            current.manifest.catalogs.size,
+                        ),
+                    ) + "\n" + stringResource(R.string.addon_install_publisher, current.manifest.id) + "\n${current.url}" +
+                        if (current.alreadyInstalled) "\n\n" + stringResource(R.string.addon_install_already_installed) else "",
+                confirmText = stringResource(R.string.addon_install_action),
+                dismissText = stringResource(R.string.action_cancel),
                 onConfirm = controller::confirm,
                 onDismiss = controller::cancel,
                 variant = com.nexo.ui.components.atoms.NexoDialogVariant.INFO,
@@ -81,21 +78,17 @@ fun AddonInstallDialogHost(controller: InstallDeepLinkController) {
                     if (configurationRequired) {
                         stringResource(R.string.addon_configure_required_title)
                     } else {
-                        AddonInstallDialogText.ERROR_TITLE
+                        stringResource(R.string.addon_install_error_title)
                     },
-                body = AddonInstallDialogText.errorBody(current.code),
+                body = addonInstallErrorMessage(current.code),
                 confirmText =
                     if (configurationRequired) {
                         stringResource(R.string.addon_configure_action)
                     } else {
-                        AddonInstallDialogText.OK
+                        stringResource(R.string.action_ok)
                     },
                 dismissText =
-                    if (configurationRequired) {
-                        stringResource(R.string.action_cancel)
-                    } else {
-                        AddonInstallDialogText.CANCEL
-                    },
+                    if (configurationRequired) stringResource(R.string.action_cancel) else null,
                 onConfirm = {
                     if (configurationRequired) {
                         current.configureUrl?.let { url -> runCatching { uriHandler.openUri(url) } }
@@ -103,12 +96,7 @@ fun AddonInstallDialogHost(controller: InstallDeepLinkController) {
                     controller.dismissError()
                 },
                 onDismiss = controller::dismissError,
-                variant =
-                    if (configurationRequired) {
-                        com.nexo.ui.components.atoms.NexoDialogVariant.INFO
-                    } else {
-                        com.nexo.ui.components.atoms.NexoDialogVariant.DESTRUCTIVE
-                    },
+                variant = com.nexo.ui.components.atoms.NexoDialogVariant.INFO,
             )
         }
     }

@@ -28,6 +28,7 @@ import {
 } from './DiscoverRailsDomainState.svelte';
 import type { DiscoverRailSource } from './railPlan';
 import { logger } from '$lib/shared/logger/Logger';
+import { describeError } from '$lib/shared/utils/describeError';
 
 export type DiscoverStatus =
   'idle' | 'loading' | 'loadingMore' | 'loaded' | 'empty' | 'error' | 'offline';
@@ -63,12 +64,6 @@ const defaultDownloadTransfer: DownloadTransferPort = createTauriDownloadTransfe
  * (a user pausing on a card or two) while extra intent is dropped, never queued.
  */
 export const DISCOVER_PREFETCH_CONCURRENCY = 3;
-
-function messageOf(err: unknown): string {
-  if (typeof err === 'string') return err;
-  if (err instanceof Error) return err.message;
-  return String(err);
-}
 
 class DiscoverDomainState {
   query = $state('');
@@ -264,7 +259,7 @@ class DiscoverDomainState {
     if (this.prefetchInFlight.size >= DISCOVER_PREFETCH_CONCURRENCY) return;
     this.prefetchInFlight.add(id);
     void this.provider
-      .getDetails(id)
+      .getDetails(id, { background: true })
       .catch(() => undefined)
       .finally(() => {
         this.prefetchInFlight.delete(id);
@@ -344,7 +339,12 @@ class DiscoverDomainState {
       }
       this.downloadState = 'importing';
       const result = await importDiscoverFile(book, filePath, this.downloadPorts);
-      if (this.transferGeneration !== generation) return;
+      if (this.transferGeneration !== generation) {
+        // The detail was closed mid-import, but the book still landed.
+        this.discardDownloadedFile(filePath);
+        if (result.ok) await this.refreshLibraryAfterImport();
+        return;
+      }
       if (result.ok) {
         this.downloadState = 'imported';
         this.downloadError = null;
@@ -367,7 +367,7 @@ class DiscoverDomainState {
         this.downloadError = null;
       } else {
         this.downloadState = 'error';
-        this.downloadError = messageOf(err);
+        this.downloadError = describeError(err);
       }
     } finally {
       if (this.transferGeneration === generation) this.activeTransferId = null;
@@ -517,7 +517,7 @@ class DiscoverDomainState {
     } catch (err) {
       logger.error(
         '[Discover] library refresh after import failed (non-fatal):',
-        { error: err instanceof Error ? err.message : String(err) },
+        { error: describeError(err) },
         'import',
       );
     }
