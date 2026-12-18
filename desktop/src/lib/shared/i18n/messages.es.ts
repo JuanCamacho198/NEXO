@@ -592,6 +592,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.readSheet.torrent.title': 'Opciones de torrent',
   'addons.readSheet.torrent.start': 'Iniciar torrent',
   'addons.torrentTransfers.title': 'Transferencias por torrent',
+  'addons.torrentTransfers.status.resolving_metadata': 'Resolviendo metadatos…',
   'addons.torrentTransfers.status.queued': 'En cola',
   'addons.torrentTransfers.status.downloading': 'Descargando',
   'addons.torrentTransfers.status.seeding': 'Compartiendo',
@@ -602,6 +603,27 @@ export const messagesEs: Record<MessageKey, string> = {
   'addons.torrentTransfers.pause': 'Pausar',
   'addons.torrentTransfers.resume': 'Reanudar',
   'addons.torrentTransfers.cancel': 'Cancelar',
+  'addons.torrentTransfers.retry': 'Reintentar',
+  'addons.torrentTransfers.deleteFiles': 'Eliminar archivos',
+  'addons.torrentTransfers.openBook': 'Abrir libro',
+  'addons.torrentTransfers.files': 'Archivos',
+  'addons.torrentTransfers.peers': '{{connected}} / {{seen}} pares',
+  'addons.torrentTransfers.peersConnected': '{{connected}} pares',
+  'addons.torrentTransfers.eta': 'Restante {{eta}}',
+  'addons.torrentTransfers.filesModal.title': 'Archivos del torrent',
+  'addons.torrentTransfers.filesModal.description': 'Elige qué archivos descargar de este torrent.',
+  'addons.torrentTransfers.filesModal.loading': 'Cargando archivos…',
+  'addons.torrentTransfers.filesModal.empty':
+    'Aún no hay archivos disponibles. Espera a que se resuelvan los metadatos.',
+  'addons.torrentTransfers.filesModal.readableBook': 'Libro',
+  'addons.torrentTransfers.filesModal.apply': 'Aplicar selección',
+  'addons.torrentTransfers.filesModal.cancel': 'Cancelar',
+  'addons.torrentTransfers.filesModal.saving': 'Aplicando…',
+  'addons.torrentTransfers.drawer.label': 'Abrir transferencias por torrent',
+  'addons.torrentTransfers.drawer.badge':
+    'Abrir transferencias por torrent, {{badge}} activas ({{count}} en total)',
+  'addons.torrentTransfers.drawer.title': 'Transferencias por torrent',
+  'addons.torrentTransfers.drawer.empty': 'No hay transferencias por torrent.',
   'addons.torrentTransfers.error.disabled': 'El soporte de torrents está desactivado en Ajustes.',
   'addons.torrentTransfers.error.consentAck':
     'El soporte de torrents requiere el acuse de responsabilidad legal en Ajustes.',
@@ -730,6 +752,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.torrent.endpoint.title': 'Endpoint de uTorrent',
   'settings.torrent.endpoint.description':
     'Dirección del WebUI clásico de uTorrent en este equipo (por defecto http://127.0.0.1:8080/gui/). Las direcciones públicas siempre se bloquean.',
+  'settings.torrent.endpoint.scheme': 'Esquema',
   'settings.torrent.endpoint.host': 'Host',
   'settings.torrent.endpoint.hostPlaceholder': '127.0.0.1',
   'settings.torrent.endpoint.port': 'Puerto',
@@ -750,6 +773,8 @@ export const messagesEs: Record<MessageKey, string> = {
     'Desactivado por defecto. Actívalo solo si uTorrent se ejecuta en otro dispositivo de tu red local privada. Las direcciones públicas y de metadatos de la nube siguen bloqueadas.',
   'settings.torrent.allowLan.warning':
     'El acceso a la red local es una opción separada solo para el cliente de torrent; nunca relaja el guard de red de los complementos.',
+  'settings.torrent.allowLan.httpWarning':
+    'Aviso: el acceso LAN por HTTP sin cifrar envía las credenciales y comandos de uTorrent sin cifrado por tu red local. Prefiere HTTPS cuando esté disponible.',
   'settings.torrent.allowLan.saveFailed': 'No se pudo guardar la opción de acceso a la red local',
   'settings.torrent.credentials.title': 'Credenciales de uTorrent',
   'settings.torrent.credentials.description':
@@ -804,6 +829,8 @@ export const messagesEs: Record<MessageKey, string> = {
     'Déjala vacía para usar la carpeta predeterminada',
   'settings.torrent.builtin.downloadDir.hint':
     'Usa una ruta absoluta. Déjala vacía para usar la carpeta predeterminada de arriba.',
+  'settings.torrent.builtin.downloadDir.browse': 'Examinar…',
+  'settings.torrent.builtin.downloadDir.size': 'Tamaño actual de la carpeta: {{size}}',
   'settings.torrent.builtin.listenPort.label': 'Puerto de escucha',
   'settings.torrent.builtin.listenPort.hint': '0 usa un puerto libre aleatorio.',
   'settings.torrent.builtin.dht.label': 'Activar DHT',
@@ -819,17 +846,41 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.torrent.builtin.seedPolicy.stopAfterImport':
     'Detener la siembra tras importar (predeterminado)',
   'settings.torrent.builtin.seedPolicy.keepSeeding': 'Seguir sembrando tras importar',
+  'settings.torrent.builtin.seedPolicy.removeAndDeleteAfterImport':
+    'Quitar torrent y eliminar archivos descargados tras importar',
   'settings.torrent.builtin.seedPolicy.hint':
-    'La siembra se detiene cuando el archivo se importa, salvo que elijas mantenerla. Los datos descargados nunca se eliminan automáticamente.',
-  'settings.torrent.builtin.downloadRateCap.label': 'Límite de descarga (bytes/s)',
-  'settings.torrent.builtin.uploadRateCap.label': 'Límite de subida (bytes/s)',
+    'Controla qué sucede después de importar un libro descargado a tu biblioteca.',
+  'settings.torrent.builtin.seedRatioLimit.label': 'Límite de ratio de siembra (opcional)',
+  'settings.torrent.builtin.seedRatioLimit.hint': '0 o vacío significa sin límite (máx. 100).',
+  'settings.torrent.builtin.seedTimeLimitMinutes.label':
+    'Tiempo límite de siembra en minutos (opcional)',
+  'settings.torrent.builtin.seedTimeLimitMinutes.hint':
+    '0 o vacío significa sin límite (máx. 525600).',
+  'settings.torrent.builtin.downloadRateCap.label': 'Límite de descarga (KB/s)',
+  'settings.torrent.builtin.uploadRateCap.label': 'Límite de subida (KB/s)',
   'settings.torrent.builtin.rateCap.hint': '0 significa sin límite.',
+  'settings.torrent.builtin.socksProxyUrl.label': 'URL de proxy SOCKS5 (opcional)',
+  'settings.torrent.builtin.socksProxyUrl.placeholder': 'socks5://127.0.0.1:1080',
+  'settings.torrent.builtin.socksProxyUrl.hint':
+    'Usa socks5:// o socks5h:// para enrutar el tráfico de pares por un proxy.',
+  'settings.torrent.builtin.bindIp.label': 'Dirección IP de enlace (opcional)',
+  'settings.torrent.builtin.bindIp.placeholder': 'Déjala vacía para cualquier interfaz',
+  'settings.torrent.builtin.bindIp.hint':
+    'Dirección IPv4 o IPv6 opcional para enlazar el socket del motor integrado (p. ej., una interfaz VPN).',
   'settings.torrent.builtin.errors.portInvalid':
     'El puerto de escucha debe ser un número entero entre 0 y 65535.',
   'settings.torrent.builtin.errors.dirInvalid':
     'La carpeta de descargas debe ser una ruta absoluta sin segmentos ".." ni caracteres de control.',
   'settings.torrent.builtin.errors.rateCapInvalid':
-    'Los límites de velocidad deben ser números enteros entre 0 y 1000000000 bytes por segundo.',
+    'Los límites de velocidad deben ser números enteros entre 0 y 976562 KB/s.',
+  'settings.torrent.builtin.errors.seedRatioInvalid':
+    'El límite de ratio de siembra debe estar entre 0 y 100.',
+  'settings.torrent.builtin.errors.seedTimeInvalid':
+    'El tiempo límite de siembra debe ser un número entero entre 0 y 525600 minutos.',
+  'settings.torrent.builtin.errors.socksProxyInvalid':
+    'La URL del proxy SOCKS5 debe empezar por socks5:// o socks5h://.',
+  'settings.torrent.builtin.errors.bindIpInvalid':
+    'La IP de enlace debe ser una dirección IPv4 o IPv6 válida.',
   'settings.torrent.test.okBuiltin': 'El motor de torrents integrado está listo.',
   'settings.data.exportHighlights': 'Exportar resaltados',
   'settings.data.exportHighlightsDescription': 'Resaltados y notas · JSON o Markdown',

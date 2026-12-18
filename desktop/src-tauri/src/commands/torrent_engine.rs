@@ -45,6 +45,8 @@ pub struct EmbeddedEngineKey {
     upnp: bool,
     download_rate_cap_bps: u32,
     upload_rate_cap_bps: u32,
+    socks_proxy_url: Option<String>,
+    bind_ip: Option<String>,
 }
 
 impl EmbeddedEngineKey {
@@ -61,6 +63,8 @@ impl EmbeddedEngineKey {
             upnp: settings.builtin_upnp,
             download_rate_cap_bps: settings.builtin_download_rate_cap_bps,
             upload_rate_cap_bps: settings.builtin_upload_rate_cap_bps,
+            socks_proxy_url: settings.builtin_socks_proxy_url.clone(),
+            bind_ip: settings.builtin_bind_ip.clone(),
         }
     }
 }
@@ -108,6 +112,19 @@ impl EmbeddedEngineManager {
 
     pub async fn snapshot(&self) -> Option<EmbeddedTorrentClient> {
         self.slot.lock().await.as_ref().map(|slot| slot.client.clone())
+    }
+
+    /// Return the running client only if its `EmbeddedEngineKey` matches the
+    /// given settings. Used by the connection test to probe the live engine
+    /// without binding a second colliding listener on the same port.
+    pub async fn snapshot_if_matches(
+        &self,
+        settings: &TorrentSettingsRecord,
+        app_data_dir: &Path,
+    ) -> Option<EmbeddedTorrentClient> {
+        let key = EmbeddedEngineKey::from_settings(settings, app_data_dir);
+        let slot = self.slot.lock().await;
+        slot.as_ref().filter(|existing| existing.key == key).map(|existing| existing.client.clone())
     }
 
     pub async fn is_running(&self) -> bool {
@@ -502,5 +519,13 @@ mod tests {
         assert_eq!(EmbeddedEngineKey::from_settings(&other, temp.path()), key);
         other.builtin_listen_port = 6881;
         assert_ne!(EmbeddedEngineKey::from_settings(&other, temp.path()), key);
+
+        let mut proxy_changed = base.clone();
+        proxy_changed.builtin_socks_proxy_url = Some("socks5h://127.0.0.1:1080".to_string());
+        assert_ne!(EmbeddedEngineKey::from_settings(&proxy_changed, temp.path()), key);
+
+        let mut bind_changed = base.clone();
+        bind_changed.builtin_bind_ip = Some("127.0.0.1".to_string());
+        assert_ne!(EmbeddedEngineKey::from_settings(&bind_changed, temp.path()), key);
     }
 }

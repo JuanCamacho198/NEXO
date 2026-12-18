@@ -863,6 +863,9 @@ pub(crate) mod tests {
         connection
             .execute_batch(include_str!("../../migrations/0039_torrent_failure_isolation.sql"))
             .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0040_torrent_improvements.sql"))
+            .unwrap();
     }
 
     /// Every migration before addon provenance, so a new migration can be applied

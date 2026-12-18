@@ -11,9 +11,15 @@ import {
   TORRENT_TRANSFER_EVENT,
   TORRENT_TRANSFER_POLL_MS,
   TorrentTransfersStore,
+  formatBytes,
+  formatEta,
+  formatSpeed,
+  isTorrentTransferActive,
   normalizeTorrentTransferList,
   parseTorrentTransferError,
+  shouldShowImportState,
   torrentTransferErrorMessageKey,
+  type TorrentTransfer,
   type TorrentTransferInvoke,
   type TorrentTransferListen,
 } from '$lib/shared/services/addons/torrentTransfersStore.svelte';
@@ -333,6 +339,105 @@ describe('torrent transfers store', () => {
     expect(list[0]?.sources).toEqual([]);
     expect(list[0]?.progressPercent).toBe(100);
     expect(list[1]?.status).toBe('downloading');
+  });
+  it('supports resolving_metadata, peers, errorMessage, formatting helpers and showImportState', () => {
+    expect(isTorrentTransferActive('resolving_metadata')).toBe(true);
+    const list = normalizeTorrentTransferList([
+      dto({
+        status: 'resolving_metadata',
+        peersConnected: 4,
+        peersSeen: 18,
+        errorMessage: 'tracker timeout',
+      }),
+    ]);
+    expect(list[0]?.status).toBe('resolving_metadata');
+    expect(list[0]?.peersConnected).toBe(4);
+    expect(list[0]?.peersSeen).toBe(18);
+    expect(list[0]?.errorMessage).toBe('tracker timeout');
+
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(1536)).toBe('1.5 KB');
+    expect(formatBytes(10 * 1024 * 1024)).toBe('10 MB');
+    expect(formatSpeed(2048)).toBe('2 KB/s');
+    expect(formatEta(0)).toBeNull();
+    expect(formatEta(45)).toBe('45s');
+    expect(formatEta(135)).toBe('2m 15s');
+    expect(formatEta(3660)).toBe('1h 1m');
+
+    const base = normalizeTorrentTransferList([dto()])[0] as TorrentTransfer;
+    expect(shouldShowImportState({ ...base, status: 'downloading', importStatus: 'pending' })).toBe(
+      false,
+    );
+    expect(
+      shouldShowImportState({
+        ...base,
+        status: 'paused',
+        progressPercent: 100,
+        importStatus: 'pending',
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowImportState({
+        ...base,
+        status: 'paused',
+        progressPercent: 50,
+        importStatus: 'imported',
+      }),
+    ).toBe(true);
+  });
+  it('supports retryTransfer, removeTransferWithData, getFiles and selectFiles', async () => {
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'getTorrentTransfers') return [dto({ status: 'error' })];
+      if (command === 'retryTorrentTransfer') return dto({ status: 'resolving_metadata' });
+      if (command === 'removeTorrentTransferWithData') return [];
+      if (command === 'getTorrentFiles') {
+        return [
+          {
+            index: 0,
+            name: 'moby-dick.epub',
+            sizeBytes: 2048,
+            downloadedBytes: 1024,
+            selected: true,
+            isReadableBook: true,
+          },
+        ];
+      }
+      if (command === 'selectTorrentFiles') {
+        expect(args).toEqual({ infoHash: HASH, fileIndices: [0] });
+        return [
+          {
+            index: 0,
+            name: 'moby-dick.epub',
+            sizeBytes: 2048,
+            downloadedBytes: 1024,
+            selected: true,
+            isReadableBook: true,
+          },
+        ];
+      }
+      return [];
+    });
+    const { listenImpl } = makeListen();
+    const store = new TorrentTransfersStore({
+      invoke: invoke as unknown as TorrentTransferInvoke,
+      listen: listenImpl,
+    });
+    await store.init();
+    const retried = await store.retryTransfer(HASH);
+    expect(retried?.status).toBe('resolving_metadata');
+    expect(store.transfers[0]?.status).toBe('resolving_metadata');
+
+    const files = await store.getFiles(HASH);
+    expect(files).toHaveLength(1);
+    expect(files?.[0]?.isReadableBook).toBe(true);
+
+    const updatedFiles = await store.selectFiles(HASH, [0]);
+    expect(updatedFiles?.[0]?.selected).toBe(true);
+
+    expect(await store.removeTransferWithData(HASH)).toBe(true);
+    expect(invoke).toHaveBeenCalledWith('removeTorrentTransferWithData', { infoHash: HASH });
+    expect(store.transfers).toEqual([]);
+    store.dispose();
   });
 });
 describe('torrent transfer withdrawal controller', () => {

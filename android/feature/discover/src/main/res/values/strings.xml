@@ -15,6 +15,15 @@
     <string name="addon_read_empty_title">No options from this addon</string>
     <string name="addon_read_legal_notice">External source: files and links come from the addon\'s provider, not from NEXO. They download into the app or open in your browser. Availability and rights depend on the provider and your region.</string>
     <string name="addon_torrent_unavailable">Torrent options are not available on this device.</string>
+    <string name="addon_torrent_open_app">Open in torrent app</string>
+    <string name="addon_torrent_copy_magnet">Copy magnet</string>
+    <string name="addon_torrent_no_app">No torrent app found on this device.</string>
+    <string name="addon_torrent_magnet_copied">Magnet link copied to clipboard.</string>
+    <string name="addon_torrent_clipboard_label">Magnet link</string>
+    <string name="addon_torrent_consent_title">External torrent link</string>
+    <string name="addon_torrent_consent_body">NEXO does not host, index, or download torrent files. Magnet links are handed off to an external torrent app or copied to your clipboard. You are responsible for verifying your legal right to access this content in your region.</string>
+    <string name="addon_torrent_consent_accept">Accept</string>
+    <string name="addon_torrent_consent_cancel">Cancel</string>
     <string name="addon_read_resolving">Asking the addon…</string>
     <string name="discover_by_authors">by %1$s</string>
     <string name="discover_clear_content_desc">Clear search</string>
