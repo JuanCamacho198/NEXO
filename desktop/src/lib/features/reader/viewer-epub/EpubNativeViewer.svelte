@@ -1426,8 +1426,11 @@
     });
   });
 
+  // The parent swaps the book object (same id) on every progress save; a derived
+  // only notifies on a changed id, so jump history survives those saves.
+  const currentBookId = $derived(bookId);
   $effect(() => {
-    void bookId;
+    void currentBookId;
     untrack(() => {
       jumpHistory.clear();
       lastEmittedCfi = null;

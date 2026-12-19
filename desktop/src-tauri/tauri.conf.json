@@ -85,7 +85,15 @@
     "windows": {
       "digestAlgorithm": "sha256",
       "timestampUrl": "http://timestamp.digicert.com",
-      "tsp": true
+      "tsp": true,
+      "nsis": {
+        "languages": ["English", "Spanish"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "icons/installer/header.bmp",
+        "sidebarImage": "icons/installer/sidebar.bmp"
+      }
     },
     "macOS": {
       "signingIdentity": "-",
