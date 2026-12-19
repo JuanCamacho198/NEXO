@@ -66,6 +66,17 @@ The `.epub` association is a **file** association, not a URL scheme, so it does 
 
 `role: "Viewer"` and `rank: "Owner"` are honest: NEXO does not edit EPUB files, and as the only app in this product family it should be the default handler.
 
+### Windows NSIS installer language and branding
+
+```json
+"nsis": { "languages": ["English", "Spanish"], "displayLanguageSelector": false, ... }
+```
+
+- The `.exe` installer ships English and Spanish and picks the Windows display language automatically (no selector shown).
+- English is listed first on purpose: Tauri falls back to the first entry when the Windows language is neither.
+- Header and sidebar bitmaps come from `scripts/brand/New-DesktopInstallerBitmaps.ps1`; installer and uninstaller use `icons/icon.ico`.
+- Applies to the NSIS `.exe` only. The `.msi` (WiX) is not affected.
+
 ### Linux `.deb` / `.rpm` dependencies
 
 Derived from what the crate actually links (`desktop/src-tauri/Cargo.toml`: `tauri` with `protocol-asset`, `tauri-plugin-*` including `notification` and `opener`), which pulls `webkit2gtk-4.1`, `gtk-3`, `libsoup-3.0` and the appindicator tray library:
