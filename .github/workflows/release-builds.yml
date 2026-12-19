@@ -641,7 +641,10 @@ jobs:
       - name: Verify the stable desktop updater feed
         # One plain GET plus a few jq checks: the feed must exist, report THIS
         # release's version, cover all three platform families, and carry only
-        # browser download URLs.
+        # browser download URLs. `verify-published-asset.sh` reads through the
+        # GitHub API first (`gh api`), which requires GH_TOKEN.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/release/check-desktop-updater-feed.sh "${GITHUB_REF_NAME#desktop-v}"
 
       - name: Prepend the forward-only note to the desktop release notes
