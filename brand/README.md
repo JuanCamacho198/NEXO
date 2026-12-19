@@ -48,6 +48,7 @@ their own canvas, so they scale freely.
 | Desktop icon set (`desktop/src-tauri/icons`) | `nexo-mark-only.svg` | from `desktop/`: `bunx tauri icon ../brand/nexo-mark-only.svg`, then delete the `icons/android` and `icons/ios` folders it also writes |
 | Desktop in-app lockup (`desktop/public`) | both exports | copy `nexo-logo-horizontal.svg` (dark) and its navy-ink variant (light) |
 | Desktop favicon (`desktop/public/favicon.svg`) | `nexo-logo-inverso.svg` | hand-built wrapper, one branch per `prefers-color-scheme` |
+| Desktop installer bitmaps (`desktop/src-tauri/icons/installer`) | `nexo-mark-only.svg`, `desktop/public/nexo-logo-horizontal-light.svg` | `pwsh scripts/brand/New-DesktopInstallerBitmaps.ps1` (needs Microsoft Edge) |
 | Android launcher/splash/monochrome | `nexo-logo-inverso.svg` | `scripts/brand/Sync-AndroidBrandDrawables.ps1` |
 | Android in-app lockup (`NexoBrandLockup.kt`) | both horizontal exports | `svg-vectordrawable --format compose` |
 
