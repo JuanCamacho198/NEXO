@@ -25,6 +25,7 @@ import com.nexo.presentation.viewmodel.HighlightsViewModel
 import com.nexo.ui.components.molecules.NexoSelector
 import com.nexo.ui.components.molecules.SelectorOption
 import com.nexo.ui.components.molecules.TopBarIdentity
+import com.nexo.ui.layout.withoutBottom
 import com.nexo.ui.theme.NexoDimens
 
 @Composable
@@ -154,7 +155,7 @@ internal fun HighlightsScreenContent(
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(contentPadding),
+                .padding(contentPadding.withoutBottom()),
     ) {
         PullToRefreshBox(
             isRefreshing = isManualSyncing,
@@ -166,7 +167,7 @@ internal fun HighlightsScreenContent(
                 modifier = Modifier.fillMaxSize(),
                 // No horizontal padding here: the top bar is full-bleed and every
                 // section below applies HighlightsHorizontalInset itself.
-                contentPadding = PaddingValues(bottom = NexoDimens.spacingMd),
+                contentPadding = PaddingValues(bottom = NexoDimens.spacingMd + contentPadding.calculateBottomPadding()),
                 verticalArrangement = Arrangement.spacedBy(NexoDimens.spacingMd),
             ) {
                 item {

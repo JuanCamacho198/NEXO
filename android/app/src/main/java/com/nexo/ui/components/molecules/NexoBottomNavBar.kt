@@ -2,18 +2,21 @@ package com.nexo.ui.components.molecules
 
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -21,26 +24,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nexo.R
@@ -60,15 +71,19 @@ data class BottomNavItem(
 )
 
 /**
- * Bottom navigation bar with icon+label tabs and a Material 3 active-tab pill.
+ * Floating capsule navigation bar: icon+label tabs under ONE sliding selection pill.
  *
- * Equal-width tabs spread across the available width. The active tab shows a
- * 56×32 primary-tinted pill behind its icon that grows out from the centre, and
- * a primary icon + label; inactive tabs use the secondary tint.
+ * The capsule is an opaque `surfaceContainer` with a `borderSubtle` outline and a soft
+ * shadow, inset from the screen sides and lifted off the system navigation inset. Opaque
+ * on purpose: Compose shadows show through translucent surfaces. The margins around the
+ * capsule are transparent and let touches through to the content behind.
  *
- * **Theme**: the bar is `surfaceContainer` with a 1dp `borderSubtle` hairline
- * on top. Tonal contrast alone separated it in light mode, but in dark mode the
- * bar and the page are close enough that the bar dissolved into the content.
+ * Tabs have equal weight, so a single float index drives the pill: it slides (with a
+ * little overshoot, clipped to the capsule) from the old tab to the new one and is only
+ * read while drawing. The selected tab uses the brand orange for its pill and icon, with
+ * `onSurface` for the label (the light orange alone is too faint for small text). The
+ * icon cross-fades outline to filled and bounces when its tab becomes selected, never on
+ * first composition, and tapping a different tab gives a light haptic tick.
  *
  * **Behavior**: tap a tab → [onTabSelected] with its `route`. Each tab is
  * [selectable] with `Role.Tab`; the icon carries no content description so
@@ -77,7 +92,7 @@ data class BottomNavItem(
  * @param destinations Ordered list of tabs to render.
  * @param currentRoute Currently active route, or `null` if no tab is active.
  * @param onTabSelected Invoked with the selected tab's `route`.
- * @param modifier Modifier applied to the outer `Surface`.
+ * @param modifier Modifier applied to the outer container (margins and inset included).
  */
 @Composable
 fun NexoBottomNavBar(
@@ -87,24 +102,46 @@ fun NexoBottomNavBar(
     modifier: Modifier = Modifier,
     tabModifier: (route: String) -> Modifier = { Modifier },
 ) {
-    val hairline = nexoColors.borderSubtle
-    Surface(
+    val haptics = LocalHapticFeedback.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val pillColor = nexoColors.accentOrange.copy(alpha = PillAlpha)
+    val selectedIndex = destinations.indexOfFirst { it.route == currentRoute }
+    val lastIndex = remember { floatArrayOf(0f) }
+    if (selectedIndex >= 0) lastIndex[0] = selectedIndex.toFloat()
+    val pillIndex by animateFloatAsState(
+        targetValue = lastIndex[0],
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow),
+        label = "navPillIndex",
+    )
+    Box(
         modifier =
             modifier
                 .fillMaxWidth()
-                .drawWithContent {
-                    drawContent()
-                    drawLine(hairline, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.dp.toPx())
-                }.navigationBarsPadding(),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+                .navigationBarsPadding()
+                .padding(start = BarSideMargin, end = BarSideMargin, bottom = BarBottomGap),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(68.dp)
-                    .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                    .height(BarHeight)
+                    .shadow(8.dp, CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+                    .border(1.dp, nexoColors.borderSubtle, CircleShape)
+                    .clip(CircleShape)
+                    .drawBehind {
+                        if (selectedIndex < 0 || destinations.isEmpty()) return@drawBehind
+                        val slot = size.width / destinations.size
+                        val inset = PillInset.toPx()
+                        val left = if (isRtl) size.width - (pillIndex + 1f) * slot else pillIndex * slot
+                        val pillHeight = size.height - 2 * inset
+                        drawRoundRect(
+                            color = pillColor,
+                            topLeft = Offset(left + inset, inset),
+                            size = Size(slot - 2 * inset, pillHeight),
+                            cornerRadius = CornerRadius(pillHeight / 2f),
+                        )
+                    },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             destinations.forEach { dest ->
@@ -121,7 +158,10 @@ fun NexoBottomNavBar(
                     item = dest,
                     isSelected = isSelected,
                     modifier = Modifier.weight(1f).testTag(navTag).then(tabModifier(dest.route)),
-                    onClick = { onTabSelected(dest.route) },
+                    onClick = {
+                        if (!isSelected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTabSelected(dest.route)
+                    },
                 )
             }
         }
@@ -129,9 +169,8 @@ fun NexoBottomNavBar(
 }
 
 /**
- * A single selectable tab. The pill has a fixed 56×32 slot and only its scale
- * and alpha animate, so switching tabs never shifts the icon or the label; the
- * icon itself no longer scales up, which used to make it jump.
+ * A single selectable tab. The selection pill lives in the bar, so a tab only
+ * animates its own icon and colours; nothing here changes the tab's size.
  */
 @Composable
 private fun NexoBottomNavTab(
@@ -141,70 +180,104 @@ private fun NexoBottomNavTab(
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val activeTint = MaterialTheme.colorScheme.primary
+    val activeTint = nexoColors.accentOrange
     val inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant
+    val activeLabel = MaterialTheme.colorScheme.onSurface
 
-    val tint by animateColorAsState(
+    val iconTint by animateColorAsState(
         targetValue = if (isSelected) activeTint else inactiveTint,
         animationSpec = tween(200),
-        label = "navTint",
+        label = "navIconTint",
     )
-    val pill by animateFloatAsState(
+    val labelTint by animateColorAsState(
+        targetValue = if (isSelected) activeLabel else inactiveTint,
+        animationSpec = tween(200),
+        label = "navLabelTint",
+    )
+    val filled by animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
-        label = "navPill",
+        animationSpec = tween(200),
+        label = "navIconFill",
     )
+    val bounce = remember { Animatable(1f) }
+    val isFirstComposition = remember { booleanArrayOf(true) }
+    LaunchedEffect(isSelected) {
+        if (isFirstComposition[0]) {
+            isFirstComposition[0] = false
+            return@LaunchedEffect
+        }
+        if (isSelected) {
+            bounce.snapTo(BounceStart)
+            bounce.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
+        }
+    }
 
     Column(
         modifier =
             modifier
-                .clip(RoundedCornerShape(16.dp))
+                .fillMaxHeight()
+                .clip(CircleShape)
                 .selectable(
                     selected = isSelected,
                     role = Role.Tab,
                     interactionSource = interactionSource,
                     indication = LocalIndication.current,
                     onClick = onClick,
-                ).padding(vertical = 6.dp),
+                ).padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(modifier = Modifier.size(PillWidth, PillHeight), contentAlignment = Alignment.Center) {
-            Box(
-                modifier =
-                    Modifier
-                        .matchParentSize()
-                        .graphicsLayer {
-                            scaleX = 0.5f + 0.5f * pill
-                            alpha = pill
-                        }.clip(CircleShape)
-                        .background(activeTint.copy(alpha = PillAlpha)),
-            )
-            Icon(
-                imageVector = if (isSelected) item.selectedIcon else item.icon,
-                // The label below already names the tab; describing the icon too
-                // made TalkBack announce every tab twice.
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(NexoDimens.iconNavBar),
-            )
+        Box(
+            modifier =
+                Modifier
+                    .size(NexoDimens.iconNavBar)
+                    .graphicsLayer {
+                        scaleX = bounce.value
+                        scaleY = bounce.value
+                    },
+        ) {
+            // The label below already names the tab; describing the icon too
+            // made TalkBack announce every tab twice.
+            if (item.selectedIcon === item.icon) {
+                Icon(item.icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(NexoDimens.iconNavBar))
+            } else {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(NexoDimens.iconNavBar).graphicsLayer { alpha = 1f - filled },
+                )
+                Icon(
+                    imageVector = item.selectedIcon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(NexoDimens.iconNavBar).graphicsLayer { alpha = filled },
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(3.dp))
 
         Text(
             text = stringResource(id = item.labelRes),
-            fontSize = 12.sp,
-            color = tint,
+            autoSize = TextAutoSize.StepBased(minFontSize = LabelMinSize, maxFontSize = LabelMaxSize),
+            color = labelTint,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            textAlign = TextAlign.Center,
             maxLines = 1,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
 
-private val PillWidth = 56.dp
-private val PillHeight = 32.dp
+private val BarHeight = 64.dp
+private val BarSideMargin = 16.dp
+private val BarBottomGap = 8.dp
+private val PillInset = 4.dp
+private val LabelMaxSize = 11.sp
+private val LabelMinSize = 9.sp
 private const val PillAlpha = 0.16f
+private const val BounceStart = 0.85f
 
 private val previewDestinations =
     listOf(
@@ -219,6 +292,12 @@ private val previewDestinations =
             labelRes = R.string.nav_library,
             icon = NexoIcons.LibraryOutline,
             selectedIcon = NexoIcons.Library,
+        ),
+        BottomNavItem(
+            route = NexoDestination.Discover.route,
+            labelRes = R.string.nav_discover,
+            icon = NexoIcons.DiscoverOutline,
+            selectedIcon = NexoIcons.Discover,
         ),
         BottomNavItem(
             route = NexoDestination.Highlights.route,

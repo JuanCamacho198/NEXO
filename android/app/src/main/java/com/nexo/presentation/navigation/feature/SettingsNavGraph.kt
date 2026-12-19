@@ -87,6 +87,7 @@ fun NavGraphBuilder.settingsGraph(
     onAppThemeModeChanged: (ThemeMode) -> Unit,
     contentPadding: PaddingValues,
     updateViewModel: UpdateViewModel,
+    onSubPageOpenChange: (Boolean) -> Unit = {},
 ) {
     composable(
         route = NexoDestination.Settings.route,
@@ -97,6 +98,7 @@ fun NavGraphBuilder.settingsGraph(
     ) {
         SettingsScreen(
             contentPadding = contentPadding,
+            onSubPageOpenChange = onSubPageOpenChange,
             authSession = currentSession,
             initialRoute = settingsInitialRoute(),
             onInitialRouteConsumed = onSettingsInitialRouteConsumed,

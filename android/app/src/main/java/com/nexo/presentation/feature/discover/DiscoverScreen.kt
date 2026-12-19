@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,6 +37,7 @@ import com.nexo.presentation.viewmodel.DiscoverUiState
 import com.nexo.presentation.viewmodel.DiscoverViewModel
 import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.layout.withoutBottom
 import com.nexo.ui.motion.rememberEntranceProgress
 import com.nexo.ui.motion.staggeredEnter
 import com.nexo.ui.theme.NexoDimens
@@ -81,7 +83,7 @@ fun DiscoverScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(contentPadding),
+                .padding(contentPadding.withoutBottom()),
     ) {
         DiscoverHeader(
             title = stringResource(FeatureR.string.discover_title),
@@ -103,7 +105,7 @@ fun DiscoverScreen(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(horizontal = NexoDimens.spacingMd, vertical = NexoDimens.spacingMd),
+                    .padding(start = NexoDimens.spacingMd, top = NexoDimens.spacingMd, end = NexoDimens.spacingMd),
             verticalArrangement = Arrangement.spacedBy(NexoDimens.spacingMd),
         ) {
             DiscoverSearchField(
@@ -133,6 +135,7 @@ fun DiscoverScreen(
             ) {
                 // LOADED and LOADING_MORE share one bucket so paging never crossfades
                 // (and never resets the scroll of) the results grid.
+                val bodyBottomInset = contentPadding.calculateBottomPadding() + NexoDimens.spacingMd
                 val bodyState = if (uiState.status == DiscoverStatus.LOADING_MORE) DiscoverStatus.LOADED else uiState.status
                 Crossfade(targetState = bodyState, animationSpec = tween(BodyCrossfadeMs), label = "discoverBody") { status ->
                     when (status) {
@@ -147,8 +150,9 @@ fun DiscoverScreen(
                                 onRetryGroup = viewModel::retryRailGroup,
                                 onDismissGroup = viewModel::dismissRailGroup,
                                 onRetryRail = viewModel::retryRail,
+                                bottomInset = bodyBottomInset,
                             )
-                        DiscoverStatus.LOADING -> DiscoverSkeletonState()
+                        DiscoverStatus.LOADING -> DiscoverSkeletonState(bottomInset = bodyBottomInset)
                         DiscoverStatus.EMPTY ->
                             DiscoverEmptyState(
                                 query = uiState.query,
@@ -158,9 +162,10 @@ fun DiscoverScreen(
                                 },
                                 legalEmpty = isLegalEmpty(uiState),
                                 sourceName = legalEmptySourceName(uiState),
+                                modifier = Modifier.padding(bottom = bodyBottomInset),
                             )
-                        DiscoverStatus.ERROR -> DiscoverErrorState(onRetry = viewModel::retry)
-                        DiscoverStatus.OFFLINE -> DiscoverOfflineState(onRetry = viewModel::retry, onGoToLibrary = onGoToLibrary)
+                        DiscoverStatus.ERROR -> DiscoverErrorState(onRetry = viewModel::retry, modifier = Modifier.padding(bottom = bodyBottomInset))
+                        DiscoverStatus.OFFLINE -> DiscoverOfflineState(onRetry = viewModel::retry, onGoToLibrary = onGoToLibrary, modifier = Modifier.padding(bottom = bodyBottomInset))
                         DiscoverStatus.LOADED, DiscoverStatus.LOADING_MORE ->
                             DiscoverResultsGrid(
                                 books = uiState.visibleBooks,
@@ -169,6 +174,7 @@ fun DiscoverScreen(
                                 onOpen = viewModel::openDetail,
                                 onLoadNext = viewModel::loadNextPage,
                                 attributionNames = uiState.attributionNames,
+                                bottomInset = bodyBottomInset,
                             )
                     }
                 }
@@ -236,6 +242,7 @@ private fun DiscoverIdleRails(
     onRetryGroup: (DiscoverRailGroup) -> Unit = {},
     onDismissGroup: (DiscoverRailGroup) -> Unit = {},
     onRetryRail: (Int) -> Unit = {},
+    bottomInset: Dp = 0.dp,
 ) {
     val colors = nexoColors
     // The cascade starts when the first shelf resolves, and only loaded shelves
@@ -245,7 +252,8 @@ private fun DiscoverIdleRails(
         modifier =
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         rails.forEachIndexed { index, rail ->
