@@ -533,7 +533,22 @@ describe('EpubNativeViewer', () => {
 
   // ─── U2: scroll dismisses the selection menu ──────────────
   describe('Selection menu dismissal (U2)', () => {
-    it('calls onselectionclear when the chapter container scrolls', async () => {
+    it('calls onselectionclear when the chapter container scrolls with an open menu', async () => {
+      const onselectionclear = vi.fn();
+      render(EpubNativeViewer, {
+        filePath: '/test/book.epub',
+        bookId: 'test-book',
+        t,
+        onselectionclear,
+        hasSelectionMenu: true,
+      });
+
+      await screen.findByTitle('chapter');
+      await fireEvent.scroll(screen.getByTestId('epub-scroll-container'));
+      expect(onselectionclear).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores scroll without an open menu or active selection', async () => {
       const onselectionclear = vi.fn();
       render(EpubNativeViewer, {
         filePath: '/test/book.epub',
@@ -544,7 +559,7 @@ describe('EpubNativeViewer', () => {
 
       await screen.findByTitle('chapter');
       await fireEvent.scroll(screen.getByTestId('epub-scroll-container'));
-      expect(onselectionclear).toHaveBeenCalled();
+      expect(onselectionclear).not.toHaveBeenCalled();
     });
   });
 
