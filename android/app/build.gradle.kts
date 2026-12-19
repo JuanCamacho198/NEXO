@@ -363,6 +363,16 @@ listOf("main", "release").forEach { sourceSetName ->
     }
 }
 
+// Phones are ARM. Excluded per variant, not via `ndk.abiFilters` on the build type: that would
+// be inherited by the nonMinifiedRelease/benchmarkRelease variants the baselineprofile plugin
+// derives from release, which run on the x86_64 emulator.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes
+            .addAll("/lib/x86/**", "/lib/x86_64/**")
+    }
+}
+
 // Sentry Android Gradle Plugin extension. Out-of-android block per plugin docs.
 // - autoInstallation: enabled → plugin auto-adds the Sentry Android SDK + a
 //   Sentry OkHttp interceptor to the application.
