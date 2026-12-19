@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/JuanCamacho198/NEXO/compare/desktop-v0.8.5...desktop-v0.9.0) (2026-12-19)
+
+
+### Features
+
+* **desktop:** brand the Windows installer and add Spanish ([25e8b0e](https://github.com/JuanCamacho198/NEXO/commit/25e8b0e4ba5de863e8be20b8a18d20304f3148ab))
+* **desktop:** brand the Windows installer and add Spanish ([904e8b1](https://github.com/JuanCamacho198/NEXO/commit/904e8b1264b475237d71dbc9082e7f94342e7eeb))
+
+
+### Bug Fixes
+
+* **desktop:** keep the jump-back pill after a progress save ([761c5f3](https://github.com/JuanCamacho198/NEXO/commit/761c5f37e63cdd4a399b6a9f04748487a7b3c8ae))
+
 ## [0.3.0](https://github.com/JuanCamacho198/NEXTPAGE/compare/desktop-v0.2.0...desktop-v0.3.0) (2026-09-17)
 
 
