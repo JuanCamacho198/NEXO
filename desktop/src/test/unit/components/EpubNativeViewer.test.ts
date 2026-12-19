@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { get } from 'svelte/store';
 import { errorState } from '$lib/shared/stores/ErrorState';
 import EpubNativeViewer from '$lib/features/reader/viewer-epub/EpubNativeViewer.svelte';
+import EpubViewerBookHost from '../../stubs/EpubViewerBookHost.svelte';
 import {
   createEpubViewerHandle,
   type EpubViewerApi,
@@ -623,7 +624,7 @@ describe('EpubNativeViewer', () => {
   });
 
   describe('EPUB link & cross-chapter footnote interception', () => {
-    it('intercepts cross-chapter footnote clicks, prevents navigation, and shows note popover', async () => {
+    function mockCrossChapterBook(): void {
       mockInvoke.mockImplementation((cmd: string, args?: { chapterIndex?: number }) => {
         if (cmd === 'parse_epub') {
           return Promise.resolve({
@@ -661,13 +662,9 @@ describe('EpubNativeViewer', () => {
         if (cmd === 'index_epub_text') return Promise.resolve();
         return Promise.reject(new Error(`Unknown command: ${cmd}`));
       });
+    }
 
-      render(EpubNativeViewer, {
-        filePath: '/test/el-gen.epub',
-        bookId: 'el-gen-book',
-        t,
-      });
-
+    async function goToCrossChapterNote(): Promise<void> {
       const iframe = (await screen.findByTitle('chapter')) as HTMLIFrameElement;
       const doc = iframe.contentDocument!;
       doc.open();
@@ -704,6 +701,32 @@ describe('EpubNativeViewer', () => {
       // Clicking "Go to note" closes the popover and navigates to target chapter (index 1)
       await fireEvent.click(goToBtn);
       expect(screen.queryByTestId('epub-link-popover')).toBeNull();
+    }
+
+    it('intercepts cross-chapter footnote clicks, prevents navigation, and shows note popover', async () => {
+      mockCrossChapterBook();
+      render(EpubNativeViewer, {
+        filePath: '/test/el-gen.epub',
+        bookId: 'el-gen-book',
+        t,
+      });
+      await goToCrossChapterNote();
+    });
+
+    it('keeps the jump-back pill when the book object is replaced with the same id, clears it for another id', async () => {
+      mockCrossChapterBook();
+      const book = { id: 'el-gen-book', filePath: '/test/el-gen.epub' };
+      const { rerender } = render(EpubViewerBookHost, { book, t });
+
+      await goToCrossChapterNote();
+      expect(await screen.findByTestId('reader-jump-back-pill')).toBeInTheDocument();
+
+      await rerender({ book: { ...book }, t });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.getByTestId('reader-jump-back-pill')).toBeInTheDocument();
+
+      await rerender({ book: { ...book, id: 'other-book' }, t });
+      await vi.waitFor(() => expect(screen.queryByTestId('reader-jump-back-pill')).toBeNull());
     });
 
     it('intercepts external links and opens them via plugin-opener on confirmation', async () => {
