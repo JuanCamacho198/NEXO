@@ -288,11 +288,31 @@ fun NexoNavHost(
     var showDebugSheet by remember { mutableStateOf(false) }
 
     if (showStreakSheet) {
+        val currentBook = homeUiState.currentBooks.firstOrNull()
+        val streakUserId by activeUserProvider.userId.collectAsStateWithLifecycle()
         StreakSheet(
             streak = homeUiState.streak,
+            userId = streakUserId.orEmpty(),
+            currentBookTitle = currentBook?.title,
             onOpenStatistics = {
                 showStreakSheet = false
                 navController.navigate(NexoDestination.Statistics.route) { launchSingleTop = true }
+            },
+            onOpenGoal = {
+                showStreakSheet = false
+                settingsInitialRoute = NexoDestination.SettingsDailyGoal.route
+                navController.navigateToSettingsTab(homeRoute = NexoDestination.Home.route)
+            },
+            onPrimaryAction = {
+                showStreakSheet = false
+                if (currentBook != null) {
+                    openBookInReader(currentBook)
+                } else {
+                    navController.navigateToBottomTab(
+                        route = NexoDestination.Library.route,
+                        homeRoute = NexoDestination.Home.route,
+                    )
+                }
             },
             onDismiss = { showStreakSheet = false },
         )
