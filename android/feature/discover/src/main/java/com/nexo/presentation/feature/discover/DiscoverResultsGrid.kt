@@ -1,6 +1,7 @@
 package com.nexo.presentation.feature.discover
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -13,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nexo.domain.model.CatalogBook
 import com.nexo.feature.discover.R
@@ -45,6 +47,7 @@ fun DiscoverResultsGrid(
     onLoadNext: () -> Unit,
     modifier: Modifier = Modifier,
     attributionNames: Map<String, String> = emptyMap(),
+    bottomInset: Dp = 0.dp,
 ) {
     val colors = nexoColors
     LazyVerticalGrid(
@@ -52,6 +55,7 @@ fun DiscoverResultsGrid(
         // columns rather than on stretching each DiscoverCard.
         columns = GridCells.Fixed(rememberGridColumnCount()),
         modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = bottomInset),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {

@@ -2,6 +2,7 @@ package com.nexo.presentation.feature.discover
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -21,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nexo.feature.discover.R
 import com.nexo.ui.components.atoms.NexoSkeletonBox
@@ -35,13 +37,17 @@ private const val SKELETON_CARD_COUNT = 6
  * row. Replaces stale results while the first page loads.
  */
 @Composable
-fun DiscoverSkeletonState(modifier: Modifier = Modifier) {
+fun DiscoverSkeletonState(
+    modifier: Modifier = Modifier,
+    bottomInset: Dp = 0.dp,
+) {
     val colors = nexoColors
     LazyVerticalGrid(
         // Matches DiscoverResultsGrid so the skeletons do not reflow when the
         // real results land on a wide window.
         columns = GridCells.Fixed(rememberGridColumnCount()),
         modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = bottomInset),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

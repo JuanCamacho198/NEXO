@@ -32,6 +32,7 @@ import com.nexo.ui.components.molecules.ContinueReadingSkeleton
 import com.nexo.ui.components.molecules.ContinueReadingSkeletonHeight
 import com.nexo.ui.components.molecules.NotificationSheet
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.layout.withoutBottom
 import com.nexo.ui.motion.rememberEntranceProgress
 import com.nexo.ui.motion.staggeredEnter
 import com.nexo.ui.theme.NexoDimens
@@ -158,8 +159,9 @@ fun HomeScreenContent(
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(contentPadding)
+                .padding(contentPadding.withoutBottom())
                 .testTag(HomeTags.SCREEN_ROOT),
+        contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
         verticalArrangement =
             androidx.compose.foundation.layout.Arrangement
                 .spacedBy(NexoDimens.spacingLg),

@@ -25,7 +25,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -504,6 +507,23 @@ fun NexoNavHost(
         remember(tourRepository, activeUserId, toursEnabled, isAuthenticated) {
             tourRepository?.let { ReaderTourEnvironment(it, activeUserId, toursEnabled && isAuthenticated) }
         }
+    val density = LocalDensity.current
+    val barScroll =
+        remember(density) {
+            BottomBarScrollState(
+                hideThresholdPx = with(density) { BottomBarHideThreshold.toPx() },
+                showThresholdPx = with(density) { BottomBarShowThreshold.toPx() },
+            )
+        }
+    var tourOnScreen by remember { mutableStateOf(false) }
+    var settingsSubPageOpen by remember { mutableStateOf(false) }
+    val touchExploration = rememberTouchExplorationEnabled()
+    LaunchedEffect(barScroll, tourOnScreen, settingsSubPageOpen, touchExploration) {
+        barScroll.setForcedVisible(tourOnScreen || settingsSubPageOpen || touchExploration)
+    }
+    LaunchedEffect(navController, barScroll) {
+        navController.currentBackStackEntryFlow.collect { barScroll.onRouteChanged(it.destination.route) }
+    }
     CompositionLocalProvider(LocalReaderTourEnvironment provides readerTourEnvironment) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (isCheckingSession || startDestination == null) {
@@ -536,7 +556,13 @@ fun NexoNavHost(
                                     bottomNavDestinations.map { dest ->
                                         BottomNavItem(dest.route, dest.labelRes, checkNotNull(dest.icon), dest.selectedIcon ?: checkNotNull(dest.icon))
                                     }
+                                val hideProgress = rememberBottomBarHideProgress(barScroll)
+                                val hideExtraPx = with(density) { BottomBarHideExtra.toPx() }
                                 NexoBottomNavBar(
+                                    modifier =
+                                        Modifier.graphicsLayer {
+                                            translationY = hideProgress() * (size.height + hideExtraPx)
+                                        },
                                     destinations = bottomNavItems,
                                     currentRoute = currentRoute,
                                     onTabSelected = { route ->
@@ -553,7 +579,7 @@ fun NexoNavHost(
                         }
                     },
                 ) { innerPadding ->
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize().nestedScroll(barScroll.connection)) {
                         NavHost(
                             navController = navController,
                             startDestination = startDestination,
@@ -724,6 +750,7 @@ fun NexoNavHost(
                                 onAppThemeModeChanged = onAppThemeModeChanged,
                                 contentPadding = innerPadding,
                                 updateViewModel = updateViewModel,
+                                onSubPageOpenChange = { settingsSubPageOpen = it },
                             )
                         }
 
@@ -803,9 +830,14 @@ fun NexoNavHost(
                         targets = tourTargets,
                         sampleBooks = sampleBookLauncher,
                         onOpenBook = openBookInReader,
+                        onActiveChange = { tourOnScreen = it },
                     )
                 }
             }
         }
     }
 }
+
+private val BottomBarHideThreshold = 24.dp
+private val BottomBarShowThreshold = 12.dp
+private val BottomBarHideExtra = 16.dp

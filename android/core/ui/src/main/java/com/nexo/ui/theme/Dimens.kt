@@ -24,8 +24,8 @@ object NexoDimens {
     /** Extra-large spacing — top-level section separation, hero spacing. */
     val spacingXl = 32.dp
 
-    /** Size of icons inside the bottom navigation bar (20dp). */
-    val iconNavBar = 20.dp
+    /** Size of icons inside the bottom navigation bar (22dp, 20/24 optical grid). */
+    val iconNavBar = 22.dp
 
     /** Default corner radius for cards, sheets, and elevated surfaces. */
     val cardCornerRadius = 12.dp

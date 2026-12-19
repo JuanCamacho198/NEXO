@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nexo.domain.model.Book
 import com.nexo.ui.components.molecules.AddBookCard
@@ -39,6 +40,7 @@ fun BookList(
     emptyContent: (@Composable () -> Unit)? = null,
     footerContent: (@Composable () -> Unit)? = null,
     entrance: () -> Float = { 1f },
+    bottomInset: Dp = 0.dp,
 ) {
     val listState = rememberLazyListState()
     if (books.isNotEmpty()) {
@@ -55,7 +57,7 @@ fun BookList(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 16.dp),
+        contentPadding = PaddingValues(bottom = 16.dp + bottomInset),
     ) {
         if (books.isEmpty() && emptyContent != null) {
             item(key = "empty_state", contentType = { "empty" }) {

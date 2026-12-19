@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.Book
@@ -61,10 +62,11 @@ internal fun CollectionsPane(
     onRequestRename: (BookCollection) -> Unit,
     onRequestDelete: (BookCollection) -> Unit,
     booksContent: @Composable (List<Book>, @Composable () -> Unit) -> Unit,
+    bottomInset: Dp = 0.dp,
 ) {
     var showCreate by remember { mutableStateOf(false) }
     if (openCollection == null) {
-        CollectionList(collections = collections, onOpen = onOpen, onNew = { showCreate = true })
+        CollectionList(collections = collections, onOpen = onOpen, onNew = { showCreate = true }, bottomInset = bottomInset)
     } else {
         Column(modifier = Modifier.fillMaxSize()) {
             OpenCollectionHeader(
@@ -95,13 +97,14 @@ private fun CollectionList(
     collections: List<BookCollection>,
     onOpen: (BookCollection) -> Unit,
     onNew: () -> Unit,
+    bottomInset: Dp = 0.dp,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding =
             androidx.compose.foundation.layout
-                .PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                .PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 4.dp + bottomInset),
     ) {
         item {
             Row(

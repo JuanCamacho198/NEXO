@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nexo.domain.model.Book
 import com.nexo.ui.components.molecules.AddBookCard
@@ -40,6 +41,7 @@ fun BookGridSection(
     onAddToCollection: ((Book) -> Unit)? = null,
     emptyContent: (@Composable () -> Unit)? = null,
     footerContent: (@Composable () -> Unit)? = null,
+    bottomInset: Dp = 0.dp,
 ) {
     // One entrance for the shelf, started once the first books arrive, so the
     // cascade plays on real covers rather than on the loading skeleton.
@@ -61,6 +63,7 @@ fun BookGridSection(
                 emptyContent = emptyContent,
                 footerContent = footerContent,
                 entrance = entrance,
+                bottomInset = bottomInset,
             )
         } else {
             BookList(
@@ -78,6 +81,7 @@ fun BookGridSection(
                 emptyContent = emptyContent,
                 footerContent = footerContent,
                 entrance = entrance,
+                bottomInset = bottomInset,
             )
         }
     }
@@ -110,6 +114,7 @@ fun BookGrid(
     emptyContent: (@Composable () -> Unit)? = null,
     footerContent: (@Composable () -> Unit)? = null,
     entrance: () -> Float = { 1f },
+    bottomInset: Dp = 0.dp,
 ) {
     val gridState = rememberLazyStaggeredGridState()
     if (books.isNotEmpty()) {
@@ -130,7 +135,7 @@ fun BookGrid(
                 .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalItemSpacing = 22.dp,
-        contentPadding = PaddingValues(bottom = 16.dp),
+        contentPadding = PaddingValues(bottom = 16.dp + bottomInset),
     ) {
         if (books.isEmpty() && emptyContent != null) {
             item(span = StaggeredGridItemSpan.FullLine, key = "empty_state", contentType = { "empty" }) {

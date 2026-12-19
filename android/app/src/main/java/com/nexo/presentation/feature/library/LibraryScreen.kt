@@ -46,6 +46,7 @@ import com.nexo.ui.components.molecules.BookListSkeleton
 import com.nexo.ui.components.molecules.BookListSkeletonHeight
 import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.layout.withoutBottom
 
 /**
  * Content the Library shelf grid/list renders when there are no visible books.
@@ -202,6 +203,7 @@ fun LibraryScreenContent(
             showDriveConnectDialog = true
         }, onConfirmDownload = onDownload)
     }
+    val bottomInset = contentPadding.calculateBottomPadding()
     val shelf: @Composable (List<Book>, (@Composable () -> Unit)?, (@Composable () -> Unit)?) -> Unit = { books, empty, footer ->
         BookGridSection(
             books = books,
@@ -218,11 +220,12 @@ fun LibraryScreenContent(
             onAddToCollection = collectionActions.onRequestAddBook,
             emptyContent = empty,
             footerContent = footer,
+            bottomInset = bottomInset,
         )
     }
     Box(modifier = Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = uiState.isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize().padding(contentPadding)) {
+            Column(modifier = Modifier.fillMaxSize().padding(contentPadding.withoutBottom())) {
                 LibraryToolbar(showSearch = uiState.showSearch, onSearchToggle = onSearchToggle, searchQuery = uiState.searchQuery, onSearchQueryChange = onSearchQueryChange, onFilterToggle = onFilterToggle, statusFilter = uiState.statusFilter, onStatusFilterChanged = onStatusFilterChanged, sortBy = uiState.sortBy, onSortByChanged = onSortByChanged, isGridView = uiState.isGridView, onViewToggle = onViewToggle, identity = identity, syncError = uiState.syncError, isSyncing = uiState.isSyncing, syncChip = syncChip, onSyncChipClick = onSyncChipClick)
                 if (uiState.statusFilter == COLLECTIONS_TAB_ID) {
                     CollectionsPane(
@@ -234,6 +237,7 @@ fun LibraryScreenContent(
                         onCreate = collectionActions.onCreate,
                         onRequestRename = collectionActions.onRequestRename,
                         onRequestDelete = collectionActions.onRequestDelete,
+                        bottomInset = bottomInset,
                         booksContent = { books, empty -> shelf(books, if (books.isEmpty()) empty else null, null) },
                     )
                 } else {

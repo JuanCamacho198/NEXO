@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,18 +16,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.nexo.BuildConfig
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
@@ -72,6 +77,7 @@ import com.nexo.presentation.viewmodel.StatisticsViewModel
 import com.nexo.presentation.viewmodel.UpdateViewModel
 import com.nexo.ui.components.molecules.DEFINITION_LANGUAGE_OPTIONS
 import com.nexo.ui.components.molecules.definitionLanguageName
+import com.nexo.ui.layout.withoutBottom
 import com.nexo.ui.theme.NexoTheme
 import com.nexo.ui.tour.LocalShowToursAgain
 import kotlinx.coroutines.launch
@@ -109,6 +115,7 @@ fun SettingsScreen(
     translationHistoryRepository: com.nexo.domain.repository.TranslationHistoryRepository? = null,
     definitionPreferences: com.nexo.data.session.DefinitionPreferences? = null,
     definitionHistoryRepository: com.nexo.domain.repository.DefinitionHistoryRepository? = null,
+    onSubPageOpenChange: (Boolean) -> Unit = {},
 ) {
     SettingsScreenContent(
         contentPadding = contentPadding,
@@ -142,10 +149,19 @@ fun SettingsScreen(
         translationHistoryRepository = translationHistoryRepository,
         definitionPreferences = definitionPreferences,
         definitionHistoryRepository = definitionHistoryRepository,
+        onSubPageOpenChange = onSubPageOpenChange,
     )
 }
 
 private const val SettingsNavMs = 260
+
+private fun NavGraphBuilder.settingsSubPage(
+    bottomInset: Dp,
+    route: String,
+    content: @Composable () -> Unit,
+) = composable(route = route) {
+    Box(modifier = Modifier.fillMaxSize().padding(bottom = bottomInset), propagateMinConstraints = true) { content() }
+}
 
 @Composable
 private fun SettingsScreenContent(
@@ -180,8 +196,22 @@ private fun SettingsScreenContent(
     translationHistoryRepository: com.nexo.domain.repository.TranslationHistoryRepository? = null,
     definitionPreferences: com.nexo.data.session.DefinitionPreferences? = null,
     definitionHistoryRepository: com.nexo.domain.repository.DefinitionHistoryRepository? = null,
+    onSubPageOpenChange: (Boolean) -> Unit = {},
 ) {
     val nestedNavController = rememberNavController()
+    val bottomInset = contentPadding.calculateBottomPadding()
+    val nestedRoute =
+        nestedNavController
+            .currentBackStackEntryAsState()
+            .value
+            ?.destination
+            ?.route
+    val subPageOpen = nestedRoute != null && nestedRoute != NexoDestination.SettingsList.route
+    val reportSubPageOpen by rememberUpdatedState(onSubPageOpenChange)
+    DisposableEffect(subPageOpen) {
+        reportSubPageOpen(subPageOpen)
+        onDispose { reportSubPageOpen(false) }
+    }
     // Contact opens outside the app, so the nested NavHost needs a context to
     // start the intent from.
     val context = LocalContext.current
@@ -207,7 +237,7 @@ private fun SettingsScreenContent(
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(contentPadding),
+                .padding(contentPadding.withoutBottom()),
     ) {
         // Sub-pages slide in from the right over a slight fade and slide back out
         // on return, so drilling into Settings reads as moving deeper, not as a
@@ -223,6 +253,7 @@ private fun SettingsScreenContent(
         ) {
             composable(route = NexoDestination.SettingsList.route) {
                 SettingsListScreen(
+                    bottomInset = bottomInset,
                     authSession = accountSession,
                     appThemeMode = appThemeMode,
                     readingGoalPreferences = readingGoalPreferences,
@@ -277,7 +308,7 @@ private fun SettingsScreenContent(
                 )
             }
 
-            composable(route = NexoDestination.SettingsAccount.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsAccount.route) {
                 SettingsAccountScreen(
                     authSession = accountSession,
                     onLogout = {
@@ -299,7 +330,7 @@ private fun SettingsScreenContent(
                 )
             }
 
-            composable(route = NexoDestination.SettingsTheme.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsTheme.route) {
                 SettingsThemeScreen(
                     appThemeMode = appThemeMode,
                     onAppThemeModeChanged = onAppThemeModeChanged,
@@ -307,13 +338,13 @@ private fun SettingsScreenContent(
                 )
             }
 
-            composable(route = NexoDestination.SettingsLanguage.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsLanguage.route) {
                 SettingsLanguageScreen(
                     onBack = { nestedNavController.popBackStack() },
                 )
             }
 
-            composable(route = NexoDestination.SettingsTranslation.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsTranslation.route) {
                 SettingsTranslationScreen(
                     onBack = { nestedNavController.popBackStack() },
                     preferencesStore = translationPreferences,
@@ -321,7 +352,7 @@ private fun SettingsScreenContent(
                 )
             }
 
-            composable(route = NexoDestination.SettingsDefinition.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsDefinition.route) {
                 SettingsDefinitionScreen(
                     onBack = { nestedNavController.popBackStack() },
                     preferencesStore = definitionPreferences,
@@ -335,7 +366,7 @@ private fun SettingsScreenContent(
                 )
             }
 
-            composable(route = NexoDestination.SettingsPalette.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsPalette.route) {
                 SettingsPaletteScreen(
                     customHighlightColors = customHighlightColors,
                     onUpdateCustomHighlightColor = onUpdateCustomHighlightColor,
@@ -350,9 +381,9 @@ private fun SettingsScreenContent(
                 )
             }
 
-            composable(route = NexoDestination.SettingsDataStorage.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsDataStorage.route) {
                 SettingsDataStorageScreen(
-                    driveAuthHelper = driveAuthHelper ?: return@composable,
+                    driveAuthHelper = driveAuthHelper ?: return@settingsSubPage,
                     onNavigateToStatistics = {
                         nestedNavController.navigate(NexoDestination.SettingsStatistics.route)
                     },
@@ -365,14 +396,14 @@ private fun SettingsScreenContent(
                 )
             }
 
-            composable(route = NexoDestination.SettingsNotifications.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsNotifications.route) {
                 SettingsNotificationsScreen(
                     preferencesStore = notificationPreferencesStore,
                     onBack = { nestedNavController.popBackStack() },
                 )
             }
 
-            composable(route = NexoDestination.SettingsStorage.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsStorage.route) {
                 val vm = storageViewModel
                 if (vm != null) {
                     val storageState by vm.uiState.collectAsStateWithLifecycle()
@@ -389,7 +420,7 @@ private fun SettingsScreenContent(
                 }
             }
 
-            composable(route = NexoDestination.SettingsSync.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsSync.route) {
                 val syncStatus by rememberSyncStatusViewModel().uiState.collectAsStateWithLifecycle()
                 SyncScreen(
                     onBack = { nestedNavController.popBackStack() },
@@ -408,25 +439,25 @@ private fun SettingsScreenContent(
 
             // The nested NavHost owns privacy/terms so the About screen can push
             // them onto the stack it was itself pushed onto.
-            composable(route = NexoDestination.SettingsPrivacy.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsPrivacy.route) {
                 PrivacyPolicyScreen(
                     onBack = { nestedNavController.popBackStack() },
                 )
             }
 
-            composable(route = NexoDestination.SettingsTerms.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsTerms.route) {
                 TermsScreen(
                     onBack = { nestedNavController.popBackStack() },
                 )
             }
 
-            composable(route = NexoDestination.SettingsLicenses.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsLicenses.route) {
                 LicensesScreen(
                     onBack = { nestedNavController.popBackStack() },
                 )
             }
 
-            composable(route = NexoDestination.SettingsAbout.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsAbout.route) {
                 val vm = updateViewModel
                 // Only rows with a destination get a handler. A null handler
                 // renders an inert row with no chevron, so About never promises
@@ -470,7 +501,7 @@ private fun SettingsScreenContent(
                 }
             }
 
-            composable(route = NexoDestination.SettingsStatistics.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsStatistics.route) {
                 statisticsViewModel?.let { vm ->
                     SettingsStatisticsScreen(
                         viewModel = vm,
@@ -479,7 +510,7 @@ private fun SettingsScreenContent(
                 }
             }
 
-            composable(route = NexoDestination.SettingsDictionary.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsDictionary.route) {
                 dictionaryViewModel?.let { vm ->
                     DictionaryScreen(
                         viewModel = vm,
@@ -488,7 +519,7 @@ private fun SettingsScreenContent(
                 }
             }
 
-            composable(route = NexoDestination.SettingsDevices.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsDevices.route) {
                 val viewModel = rememberSettingsDevicesViewModel(authSession?.userId)
 
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -520,7 +551,7 @@ private fun SettingsScreenContent(
                 }
             }
 
-            composable(route = NexoDestination.SettingsDailyGoal.route) {
+            settingsSubPage(bottomInset, NexoDestination.SettingsDailyGoal.route) {
                 val prefs = readingGoalPreferences
                 if (prefs != null) {
                     val current = prefs.load() ?: 30
@@ -547,7 +578,7 @@ private fun SettingsScreenContent(
 
             // PP-1: destination registered only in debug builds.
             if (BuildConfig.DEBUG) {
-                composable(route = NexoDestination.SettingsPerformance.route) {
+                settingsSubPage(bottomInset, NexoDestination.SettingsPerformance.route) {
                     PerformanceScreen(
                         onBack = { nestedNavController.popBackStack() },
                         viewModel = rememberPerformanceViewModel(),

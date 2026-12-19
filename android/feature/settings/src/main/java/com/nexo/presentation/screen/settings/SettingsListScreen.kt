@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nexo.data.session.AppLanguagePreferences
@@ -94,6 +95,7 @@ fun SettingsListScreen(
     onNavigateToSync: () -> Unit = {},
     onNavigateToAddons: () -> Unit = {},
     onShowToursAgain: (() -> Unit)? = null,
+    bottomInset: Dp = 0.dp,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val toursResetText = stringResource(R.string.settings_tours_reset_done)
@@ -265,7 +267,8 @@ fun SettingsListScreen(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 20.dp)
+                .padding(bottom = bottomInset),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         Spacer(modifier = Modifier.height(4.dp))

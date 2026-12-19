@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +119,7 @@ fun LibraryTourHost(
     targets: TourTargets,
     sampleBooks: SampleBookLauncher,
     onOpenBook: (Book) -> Unit,
+    onActiveChange: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var synced by remember(userId) { mutableStateOf(false) }
@@ -139,6 +141,12 @@ fun LibraryTourHost(
     }
 
     val current = state?.takeUnless { it.finished }
+    val activeChange by rememberUpdatedState(onActiveChange)
+    val tourActive = current != null && enabled
+    DisposableEffect(tourActive) {
+        activeChange(tourActive)
+        onDispose { activeChange(false) }
+    }
     val visible = current != null && enabled && LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(visible, current?.stepIndex) {
         if (visible && current != null) current.viewedMetric().let { SentryMetrics.count(it.name, it.tags) }
