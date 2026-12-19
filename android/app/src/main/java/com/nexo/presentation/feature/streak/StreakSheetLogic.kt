@@ -15,8 +15,7 @@ internal fun ringFraction(
     }
 
 /** For each day, whether a streak bar joins it to the next day. */
-internal fun connectsToNext(recentDays: List<Boolean>): List<Boolean> =
-    recentDays.mapIndexed { index, met -> met && recentDays.getOrNull(index + 1) == true }
+internal fun connectsToNext(recentDays: List<Boolean>): List<Boolean> = recentDays.mapIndexed { index, met -> met && recentDays.getOrNull(index + 1) == true }
 
 internal fun shouldCelebrate(
     status: StreakStatus,

@@ -1,11 +1,11 @@
 package com.nexo.presentation.feature.streak
 
 import com.nexo.domain.streak.StreakStatus
-import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class StreakSheetLogicTest {
     private val today = LocalDate.of(2026, 12, 19)

@@ -139,8 +139,7 @@ fun StreakSheet(
     }
 }
 
-private fun areAnimationsEnabled(context: Context): Boolean =
-    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+private fun areAnimationsEnabled(context: Context): Boolean = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 
 @Composable
 private fun StreakSheetContent(
