@@ -1,18 +1,34 @@
 package com.nexo.presentation.feature.streak
 
+import android.content.Context
+import android.provider.Settings
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -20,104 +36,259 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.animateLottieCompositionAsState
+import com.airbnb.lottie.compose.rememberLottieComposition
 import com.nexo.R
+import com.nexo.data.session.StreakCelebrationPreferences
 import com.nexo.domain.streak.ReadingStreak
 import com.nexo.domain.streak.StreakStatus
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.theme.NexoTheme
 import com.nexo.ui.theme.nexoColors
 import java.time.LocalDate
 import java.time.format.TextStyle
 
+private val RingSize = 112.dp
+private val DayMarkerSize = 32.dp
+private val MissedMarkerSize = 20.dp
+private val ButtonMinHeight = 52.dp
+
 /**
- * What the flame opens: the run, what today still asks for, the last seven
- * days, the best run and the goal a day must reach. Statistics is one tap away
- * instead of the flame jumping straight there.
+ * What the flame opens: today's progress, the run, the last seven days, the
+ * best run and the goal, then a way to start reading. [currentBookTitle] null
+ * means there is no book to resume, so the main action sends the reader to
+ * the library.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StreakSheet(
     streak: ReadingStreak,
+    userId: String,
+    currentBookTitle: String?,
     onOpenStatistics: () -> Unit,
+    onOpenGoal: () -> Unit,
+    onPrimaryAction: () -> Unit,
     onDismiss: () -> Unit,
     today: LocalDate = LocalDate.now(),
 ) {
-    val colors = nexoColors
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val preferences = remember(context) { StreakCelebrationPreferences(context) }
+    val animationsEnabled = remember(context) { areAnimationsEnabled(context) }
+    var celebrate by remember { mutableStateOf(false) }
+    val eligible =
+        animationsEnabled &&
+            userId.isNotBlank() &&
+            shouldCelebrate(streak.status, preferences.lastCelebratedDay(userId), today)
+    LaunchedEffect(eligible) {
+        if (shouldStartCelebration(eligible, alreadyStarted = celebrate)) {
+            celebrate = true
+            preferences.markCelebrated(userId, today.toString())
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        StreakSheetContent(
+            streak = streak,
+            today = today,
+            currentBookTitle = currentBookTitle,
+            celebrate = celebrate,
+            animationsEnabled = animationsEnabled,
+            onOpenStatistics = onOpenStatistics,
+            onOpenGoal = onOpenGoal,
+            onPrimaryAction = onPrimaryAction,
+        )
+    }
+}
+
+private fun areAnimationsEnabled(context: Context): Boolean =
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+
+@Composable
+private fun StreakSheetContent(
+    streak: ReadingStreak,
+    today: LocalDate,
+    currentBookTitle: String?,
+    celebrate: Boolean,
+    animationsEnabled: Boolean,
+    onOpenStatistics: () -> Unit,
+    onOpenGoal: () -> Unit,
+    onPrimaryAction: () -> Unit,
+) {
+    val colors = nexoColors
+    val fraction = ringFraction(streak.todayMinutes, streak.goalMinutes)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(R.string.streak_sheet_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.textSecondary,
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        TodayRing(fraction = fraction, celebrate = celebrate, animationsEnabled = animationsEnabled)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text =
+                if (showsGoalInProgress(streak.goalMinutes)) {
+                    stringResource(R.string.streak_sheet_progress, streak.todayMinutes, streak.goalMinutes)
+                } else {
+                    stringResource(R.string.streak_sheet_progress_no_goal, streak.todayMinutes)
+                },
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.textSecondary,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text =
+                if (streak.status == StreakStatus.NONE) {
+                    stringResource(R.string.streak_sheet_headline_none)
+                } else {
+                    pluralStringResource(R.plurals.streak_sheet_days, streak.days, streak.days)
+                },
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+            color = colors.textPrimary,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text =
+                when (streak.status) {
+                    StreakStatus.DONE_TODAY -> stringResource(R.string.streak_sheet_done)
+                    StreakStatus.AT_RISK -> stringResource(R.string.streak_sheet_at_risk, streak.minutesLeftToday)
+                    StreakStatus.NONE -> stringResource(R.string.streak_sheet_none, streak.minutesLeftToday)
+                },
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        RecentDays(recentDays = streak.recentDays, today = today, todayFraction = fraction)
+        Spacer(modifier = Modifier.height(24.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val done = streak.status == StreakStatus.DONE_TODAY
-            Text(
-                text = stringResource(R.string.streak_sheet_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textSecondary,
+            StatCell(
+                label = stringResource(R.string.streak_sheet_best),
+                value = pluralStringResource(R.plurals.streak_sheet_days, streak.best, streak.best),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            StatCell(
+                label = stringResource(R.string.streak_sheet_goal),
+                value = stringResource(R.string.streak_sheet_minutes, streak.goalMinutes),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                onClick = onOpenGoal,
+                actionDescription = stringResource(R.string.streak_sheet_goal_description, streak.goalMinutes),
+            )
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        ActionButtons(
+            currentBookTitle = currentBookTitle,
+            onOpenStatistics = onOpenStatistics,
+            onPrimaryAction = onPrimaryAction,
+        )
+    }
+}
+
+@Composable
+private fun TodayRing(
+    fraction: Float,
+    celebrate: Boolean,
+    animationsEnabled: Boolean,
+) {
+    val colors = nexoColors
+    val progress = remember { Animatable(if (animationsEnabled) 0f else fraction) }
+    LaunchedEffect(fraction, animationsEnabled) {
+        if (animationsEnabled) {
+            progress.animateTo(fraction, tween(durationMillis = 900, easing = FastOutSlowInEasing))
+        } else {
+            progress.snapTo(fraction)
+        }
+    }
+    val track = colors.surfaceVariant
+    val arc = colors.streak
+    Box(
+        modifier = Modifier.size(RingSize).clearAndSetSemantics { },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val stroke = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
+            val inset = stroke.width / 2
+            val arcSize = Size(size.width - stroke.width, size.height - stroke.width)
+            drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = stroke)
+            if (progress.value > 0f) {
+                drawArc(arc, -90f, 360f * progress.value, false, Offset(inset, inset), arcSize, style = stroke)
+            }
+        }
+        val staticFlame: @Composable () -> Unit = {
             Icon(
                 imageVector = NexoIcons.Flame,
                 contentDescription = null,
-                tint = if (done) colors.streak else colors.textSecondary,
-                modifier = Modifier.size(56.dp),
+                tint = lerp(colors.textSecondary, colors.streak, progress.value),
+                modifier = Modifier.size(48.dp),
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = pluralStringResource(R.plurals.streak_sheet_days, streak.days, streak.days),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text =
-                    when (streak.status) {
-                        StreakStatus.DONE_TODAY -> stringResource(R.string.streak_sheet_done)
-                        StreakStatus.AT_RISK -> stringResource(R.string.streak_sheet_at_risk, streak.minutesLeftToday)
-                        StreakStatus.NONE -> stringResource(R.string.streak_sheet_none, streak.minutesLeftToday)
-                    },
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            RecentDays(recentDays = streak.recentDays, today = today)
-            Spacer(modifier = Modifier.height(24.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCell(
-                    label = stringResource(R.string.streak_sheet_best),
-                    value = pluralStringResource(R.plurals.streak_sheet_days, streak.best, streak.best),
-                    modifier = Modifier.weight(1f),
-                )
-                StatCell(
-                    label = stringResource(R.string.streak_sheet_goal),
-                    value = stringResource(R.string.streak_sheet_minutes, streak.goalMinutes),
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-            NexoButton(
-                text = stringResource(R.string.streak_sheet_open_statistics),
-                onClick = onOpenStatistics,
-                variant = NexoButtonVariant.TONAL,
-                modifier = Modifier.fillMaxWidth(),
-            )
+        }
+        if (celebrate) CelebrationFlame(staticFlame) else staticFlame()
+    }
+}
+
+@Composable
+private fun CelebrationFlame(staticFlame: @Composable () -> Unit) {
+    val result = rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.fire_streak))
+    val composition = result.value
+    val playback by animateLottieCompositionAsState(composition, iterations = 1)
+    val playing = composition != null && !result.isFailure && playback < 1f
+    Crossfade(targetState = playing, animationSpec = tween(durationMillis = 250), label = "streakFlame") { isPlaying ->
+        if (isPlaying) {
+            LottieAnimation(composition = composition, progress = { playback }, modifier = Modifier.size(64.dp))
+        } else {
+            staticFlame()
         }
     }
 }
@@ -126,10 +297,12 @@ fun StreakSheet(
 private fun RecentDays(
     recentDays: List<Boolean>,
     today: LocalDate,
+    todayFraction: Float,
 ) {
     val colors = nexoColors
     // Observable, so the day names follow a change of system language.
     val locale = LocalConfiguration.current.locales[0]
+    val joins = connectsToNext(recentDays)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = stringResource(R.string.streak_sheet_week),
@@ -137,42 +310,51 @@ private fun RecentDays(
             color = colors.textSecondary,
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(modifier = Modifier.fillMaxWidth()) {
             recentDays.forEachIndexed { index, met ->
+                val isToday = index == recentDays.lastIndex
                 val day = today.minusDays((recentDays.size - 1 - index).toLong())
                 val name = day.dayOfWeek.getDisplayName(TextStyle.FULL, locale)
-                val label =
+                val description =
                     if (met) {
                         stringResource(R.string.streak_sheet_day_met, name)
                     } else {
                         stringResource(R.string.streak_sheet_day_missed, name)
                     }
+                val missedPast = !met && !isToday
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clearAndSetSemantics { contentDescription = label },
+                    modifier = Modifier.weight(1f).clearAndSetSemantics { contentDescription = description },
                 ) {
                     Box(
-                        modifier =
-                            Modifier
-                                .size(32.dp)
-                                .background(if (met) colors.streak else colors.surfaceVariant, CircleShape)
-                                .then(if (day == today && !met) Modifier.border(1.5.dp, colors.streak, CircleShape) else Modifier),
+                        modifier = Modifier.fillMaxWidth().height(DayMarkerSize),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (met) {
-                            Icon(
-                                imageVector = NexoIcons.Flame,
-                                contentDescription = null,
-                                tint = colors.surface,
-                                modifier = Modifier.size(16.dp),
-                            )
+                        if (joins[index]) {
+                            StreakConnector(Modifier.align(Alignment.CenterEnd))
                         }
+                        if (index > 0 && joins[index - 1]) {
+                            StreakConnector(Modifier.align(Alignment.CenterStart))
+                        }
+                        DayMarker(met = met, isToday = isToday, todayFraction = todayFraction)
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = day.dayOfWeek.getDisplayName(TextStyle.NARROW, locale),
+                        text =
+                            if (isToday) {
+                                stringResource(R.string.streak_sheet_today)
+                            } else {
+                                day.dayOfWeek.getDisplayName(TextStyle.NARROW, locale)
+                            },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (day == today) colors.textPrimary else colors.textSecondary,
+                        fontWeight = if (isToday) FontWeight.Bold else null,
+                        color =
+                            when {
+                                isToday -> colors.textPrimary
+                                missedPast -> colors.textSecondary.copy(alpha = 0.5f)
+                                else -> colors.textSecondary
+                            },
+                        maxLines = 1,
                     )
                 }
             }
@@ -181,20 +363,216 @@ private fun RecentDays(
 }
 
 @Composable
+private fun StreakConnector(modifier: Modifier) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth(0.5f)
+                .height(4.dp)
+                .background(nexoColors.streak),
+    )
+}
+
+@Composable
+private fun DayMarker(
+    met: Boolean,
+    isToday: Boolean,
+    todayFraction: Float,
+) {
+    val colors = nexoColors
+    when {
+        met ->
+            Box(
+                modifier = Modifier.size(DayMarkerSize).background(colors.streak, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = NexoIcons.Flame,
+                    contentDescription = null,
+                    tint = colors.surface,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        isToday -> {
+            val track: Color = colors.streak.copy(alpha = 0.3f)
+            val arc: Color = colors.streak
+            Canvas(modifier = Modifier.size(DayMarkerSize)) {
+                val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                val inset = stroke.width / 2
+                val arcSize = Size(size.width - stroke.width, size.height - stroke.width)
+                drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = stroke)
+                if (todayFraction > 0f) {
+                    drawArc(arc, -90f, 360f * todayFraction, false, Offset(inset, inset), arcSize, style = stroke)
+                }
+            }
+        }
+        else ->
+            Box(
+                modifier = Modifier.size(MissedMarkerSize).background(colors.surfaceVariant.copy(alpha = 0.5f), CircleShape),
+            )
+    }
+}
+
+@Composable
 private fun StatCell(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    actionDescription: String? = null,
 ) {
     val colors = nexoColors
-    Column(
+    val shape = RoundedCornerShape(12.dp)
+    Row(
         modifier =
             modifier
-                .background(colors.surfaceVariant, RoundedCornerShape(12.dp))
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .clip(shape)
+                .background(colors.surfaceVariant, shape)
+                .then(
+                    if (onClick != null) {
+                        Modifier
+                            .clickable(role = Role.Button, onClick = onClick)
+                            .semantics { actionDescription?.let { contentDescription = it } }
+                    } else {
+                        Modifier
+                    },
+                ).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = label, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(text = value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(text = value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+        }
+        if (onClick != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = NexoIcons.Pencil,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
+
+@Composable
+private fun ActionButtons(
+    currentBookTitle: String?,
+    onOpenStatistics: () -> Unit,
+    onPrimaryAction: () -> Unit,
+) {
+    val colors = nexoColors
+    val padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+    val primaryLabel =
+        stringResource(if (currentBookTitle != null) R.string.streak_sheet_continue else R.string.streak_sheet_choose_book)
+    val primaryDescription =
+        if (currentBookTitle != null) {
+            stringResource(R.string.streak_sheet_continue_description, currentBookTitle)
+        } else {
+            primaryLabel
+        }
+    Row(
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        NexoButton(
+            onClick = onOpenStatistics,
+            modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = ButtonMinHeight),
+            variant = NexoButtonVariant.TONAL,
+            contentPadding = padding,
+        ) {
+            Text(text = stringResource(R.string.streak_sheet_open_statistics), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        NexoButton(
+            onClick = onPrimaryAction,
+            modifier =
+                Modifier
+                    .weight(1.3f)
+                    .fillMaxHeight()
+                    .heightIn(min = ButtonMinHeight)
+                    .semantics { contentDescription = primaryDescription },
+            variant = NexoButtonVariant.FILLED,
+            contentPadding = padding,
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = colors.accentOrange,
+                    contentColor = colors.onAccentOrange,
+                ),
+        ) {
+            Icon(
+                imageVector = if (currentBookTitle != null) NexoIcons.Play else NexoIcons.BookOpen,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun StreakSheetPreview(
+    streak: ReadingStreak,
+    dark: Boolean,
+    bookTitle: String? = "Dune",
+) {
+    NexoTheme(darkTheme = dark) {
+        Box(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
+            StreakSheetContent(
+                streak = streak,
+                today = LocalDate.of(2026, 12, 19),
+                currentBookTitle = bookTitle,
+                celebrate = false,
+                animationsEnabled = false,
+                onOpenStatistics = {},
+                onOpenGoal = {},
+                onPrimaryAction = {},
+            )
+        }
+    }
+}
+
+private val PreviewNone = ReadingStreak.NONE.copy(goalMinutes = 20)
+private val PreviewAtRisk =
+    ReadingStreak(
+        days = 5,
+        status = StreakStatus.AT_RISK,
+        best = 12,
+        todayMinutes = 8,
+        goalMinutes = 20,
+        recentDays = listOf(false, true, true, true, true, true, false),
+    )
+private val PreviewDone =
+    ReadingStreak(
+        days = 6,
+        status = StreakStatus.DONE_TODAY,
+        best = 12,
+        todayMinutes = 25,
+        goalMinutes = 20,
+        recentDays = listOf(true, true, false, true, true, true, true),
+    )
+
+@Preview(name = "None dark", showBackground = true, widthDp = 360)
+@Composable
+private fun StreakSheetNoneDarkPreview() = StreakSheetPreview(PreviewNone, dark = true, bookTitle = null)
+
+@Preview(name = "None light", showBackground = true, widthDp = 360)
+@Composable
+private fun StreakSheetNoneLightPreview() = StreakSheetPreview(PreviewNone, dark = false, bookTitle = null)
+
+@Preview(name = "At risk dark", showBackground = true, widthDp = 360)
+@Composable
+private fun StreakSheetAtRiskDarkPreview() = StreakSheetPreview(PreviewAtRisk, dark = true)
+
+@Preview(name = "At risk light", showBackground = true, widthDp = 360)
+@Composable
+private fun StreakSheetAtRiskLightPreview() = StreakSheetPreview(PreviewAtRisk, dark = false)
+
+@Preview(name = "Done dark", showBackground = true, widthDp = 360)
+@Composable
+private fun StreakSheetDoneDarkPreview() = StreakSheetPreview(PreviewDone, dark = true)
+
+@Preview(name = "Done light", showBackground = true, widthDp = 360)
+@Composable
+private fun StreakSheetDoneLightPreview() = StreakSheetPreview(PreviewDone, dark = false)
