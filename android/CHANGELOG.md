@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.0](https://github.com/JuanCamacho198/NEXO/compare/android-v0.8.1...android-v0.9.0) (2026-12-19)
+
+
+### Features
+
+* **android:** drop x86 libraries from the release build ([c3d9579](https://github.com/JuanCamacho198/NEXO/commit/c3d9579bff796828c78ba4170b18aebee73fb0a9))
+* **android:** drop x86 libraries from the release build ([2675406](https://github.com/JuanCamacho198/NEXO/commit/2675406561ca5398e78b6da07831375caef11923))
+
 ## [0.3.0](https://github.com/JuanCamacho198/NEXO/compare/android-v0.2.0...android-v0.3.0) (2026-09-17)
 
 
