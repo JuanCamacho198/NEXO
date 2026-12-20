@@ -46,6 +46,7 @@ import com.nexo.domain.model.ThemeMode
 import com.nexo.domain.repository.CacheRepository
 import com.nexo.domain.repository.DictionaryRepository
 import com.nexo.domain.repository.LibraryRepository
+import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.StorageRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.navigation.NexoDestination
@@ -107,6 +108,7 @@ fun SettingsScreen(
     driveColdBackupService: DriveColdBackupService? = null,
     cacheRepository: CacheRepository? = null,
     libraryRepository: LibraryRepository? = null,
+    readerRepository: ReaderRepository? = null,
     updateViewModel: UpdateViewModel? = null,
     onNavigateToAddons: () -> Unit = {},
     onNavigateToUpdates: () -> Unit = {},
@@ -141,6 +143,7 @@ fun SettingsScreen(
         driveColdBackupService = driveColdBackupService,
         cacheRepository = cacheRepository,
         libraryRepository = libraryRepository,
+        readerRepository = readerRepository,
         updateViewModel = updateViewModel,
         onNavigateToAddons = onNavigateToAddons,
         onNavigateToUpdates = onNavigateToUpdates,
@@ -188,6 +191,7 @@ private fun SettingsScreenContent(
     driveColdBackupService: DriveColdBackupService? = null,
     cacheRepository: CacheRepository? = null,
     libraryRepository: LibraryRepository? = null,
+    readerRepository: ReaderRepository? = null,
     updateViewModel: UpdateViewModel? = null,
     onNavigateToAddons: () -> Unit = {},
     onNavigateToUpdates: () -> Unit = {},
@@ -382,6 +386,7 @@ private fun SettingsScreenContent(
             }
 
             settingsSubPage(bottomInset, NexoDestination.SettingsDataStorage.route) {
+                val activeUserId by activeUser.userId.collectAsStateWithLifecycle()
                 SettingsDataStorageScreen(
                     driveAuthHelper = driveAuthHelper ?: return@settingsSubPage,
                     onNavigateToStatistics = {
@@ -393,6 +398,9 @@ private fun SettingsScreenContent(
                     },
                     driveColdBackupService = driveColdBackupService,
                     userId = authSession?.userId,
+                    readerRepository = readerRepository,
+                    libraryRepository = libraryRepository,
+                    exportUserId = activeUserId ?: authSession?.userId,
                 )
             }
 

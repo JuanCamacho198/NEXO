@@ -12,6 +12,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import com.nexo.R
 import com.nexo.domain.model.BookLayout
@@ -92,11 +97,30 @@ fun ReaderScreenOverlaysHost(
     }
 
     if (annotationUiState.showHighlightsSheet) {
+        var resolvedTitle by remember(sessionUiState.selectedBookId) { mutableStateOf("") }
+        var resolvedAuthor by remember(sessionUiState.selectedBookId) { mutableStateOf<String?>(null) }
+        LaunchedEffect(sessionUiState.selectedBookId, sessionUiState.readiumPublication) {
+            val book = viewModel.loadQuoteBook()
+            val pubMeta = sessionUiState.readiumPublication?.metadata
+            resolvedTitle =
+                book?.title?.takeIf { it.isNotBlank() }
+                    ?: pubMeta?.title?.takeIf { it.isNotBlank() }
+                    ?: ""
+            resolvedAuthor =
+                book?.author?.takeIf { it.isNotBlank() }
+                    ?: pubMeta
+                        ?.authors
+                        ?.mapNotNull { it.name.takeIf { name -> name.isNotBlank() } }
+                        ?.joinToString(", ")
+                        ?.takeIf { it.isNotBlank() }
+        }
         HighlightsSheet(
             highlights = annotationUiState.highlights,
             onHighlightSelected = { viewModel.onHighlightSelected(it) },
             onDismiss = { viewModel.interactionHolder.onToggleHighlightsPanel() },
             chapters = sessionUiState.chapters.map { ChapterLocation(it.index, it.title, it.href) },
+            bookTitle = resolvedTitle,
+            bookAuthor = resolvedAuthor,
         )
     }
 

@@ -61,14 +61,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.domain.model.ExportableBookHighlights
+import com.nexo.domain.model.ExportableHighlightItem
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightColor
 import com.nexo.presentation.feature.highlights.utils.ChapterLocation
 import com.nexo.presentation.feature.highlights.utils.matchesHighlightFilter
 import com.nexo.presentation.screen.reader.chapterLabel
+import com.nexo.ui.components.atoms.NexoIconButton
+import com.nexo.ui.components.molecules.ExportHighlightsBottomSheet
+import com.nexo.ui.components.molecules.ExportSheetColors
 import com.nexo.ui.components.molecules.reader.ReaderSheetColors
 import com.nexo.ui.components.molecules.reader.ReaderSheetHandle
 import com.nexo.ui.components.molecules.reader.ReaderSheetShape
+import com.nexo.ui.components.molecules.rememberExportColorLabels
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
 import kotlinx.coroutines.launch
@@ -87,10 +93,13 @@ fun HighlightsSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     chapters: List<ChapterLocation> = emptyList(),
+    bookTitle: String = "",
+    bookAuthor: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var selectedColorFilter by remember { mutableStateOf<String?>(null) }
+    var showExportSheet by remember { mutableStateOf(false) }
 
     val colorCounts =
         remember(highlights) {
@@ -119,19 +128,34 @@ fun HighlightsSheet(
                     .fillMaxWidth()
                     .then(if (highlights.isEmpty()) Modifier else Modifier.fillMaxHeight(0.8f)),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-                Text(
-                    text = stringResource(R.string.highlights_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ReaderSheetColors.TextPrimary,
-                )
-                if (highlights.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = pluralStringResource(R.plurals.reader_highlights_count, highlights.size, highlights.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ReaderSheetColors.TextSecondary,
+                        text = stringResource(R.string.highlights_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ReaderSheetColors.TextPrimary,
+                    )
+                    if (highlights.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = pluralStringResource(R.plurals.reader_highlights_count, highlights.size, highlights.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ReaderSheetColors.TextSecondary,
+                        )
+                    }
+                }
+                if (filtered.isNotEmpty()) {
+                    NexoIconButton(
+                        icon = NexoIcons.Share,
+                        contentDescription = stringResource(R.string.highlights_export_action),
+                        onClick = { showExportSheet = true },
+                        containerColor = ReaderSheetColors.SurfaceRaised,
+                        iconTint = ReaderSheetColors.TextSecondary,
                     )
                 }
             }
@@ -187,6 +211,59 @@ fun HighlightsSheet(
                 }
             }
         }
+    }
+
+    if (showExportSheet && filtered.isNotEmpty()) {
+        val exportColorLabels = rememberExportColorLabels()
+        val exportChapterFormat = stringResource(R.string.reader_chapter_short_label)
+        val exportPageTemplate = stringResource(com.nexo.ui.R.string.export_highlights_page_label)
+        val fallbackTitle = stringResource(com.nexo.ui.R.string.export_highlights_default_title)
+        val exportableBook =
+            remember(groups, bookTitle, bookAuthor, exportColorLabels, exportChapterFormat, exportPageTemplate, fallbackTitle) {
+                var order = 0
+                val items =
+                    groups.flatMap { group ->
+                        val chapterLoc = group.chapterTitle?.let { chapterLabel(it, exportChapterFormat) }
+                        group.highlights.map { highlight ->
+                            val color = HighlightColor.fromHex(highlight.color)
+                            val location =
+                                chapterLoc
+                                    ?: highlight.page?.let { page ->
+                                        String.format(java.util.Locale.getDefault(), exportPageTemplate, page)
+                                    }
+                            ExportableHighlightItem(
+                                text = highlight.textContent,
+                                note = highlight.note,
+                                colorLabel = color?.let { exportColorLabels[it] },
+                                tag = highlight.tag,
+                                locationLabel = location,
+                                sortOrder = order++,
+                                updatedAtEpochMillis = highlight.updatedAtEpochMillis,
+                            )
+                        }
+                    }
+                ExportableBookHighlights(
+                    bookTitle = bookTitle.takeIf { it.isNotBlank() } ?: fallbackTitle,
+                    author = bookAuthor?.takeIf { it.isNotBlank() },
+                    highlights = items,
+                )
+            }
+        ExportHighlightsBottomSheet(
+            books = listOf(exportableBook),
+            colors =
+                ExportSheetColors(
+                    container = ReaderSheetColors.Surface,
+                    textPrimary = ReaderSheetColors.TextPrimary,
+                    textSecondary = ReaderSheetColors.TextSecondary,
+                    outline = ReaderSheetColors.Outline,
+                    accent = ReaderSheetColors.Accent,
+                    chipSelectedContainer = ReaderSheetColors.SurfaceSelected,
+                    useCustomButtonAccent = true,
+                ),
+            sheetShape = ReaderSheetShape,
+            dragHandle = { ReaderSheetHandle() },
+            onDismiss = { showExportSheet = false },
+        )
     }
 }
 

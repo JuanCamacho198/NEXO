@@ -392,4 +392,6 @@
     <string name="updates_all_releases">See all releases</string>
     <string name="addon_library_meta_state_granted">Library metadata on: this addon can see which books you own.</string>
     <string name="addon_library_meta_state_missing">Library metadata off: this addon cannot see which books you own.</string>
+    <string name="settings_export_highlights_title">Export highlights &amp; notes</string>
+    <string name="settings_export_highlights_empty">You have no highlights to export yet</string>
 </resources>
