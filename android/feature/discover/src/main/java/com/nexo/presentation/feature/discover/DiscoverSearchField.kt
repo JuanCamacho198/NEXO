@@ -65,7 +65,7 @@ fun DiscoverSearchField(
                 imageVector = NexoIcons.Search,
                 contentDescription = stringResource(R.string.discover_search_hint),
                 modifier = Modifier.size(20.dp),
-                tint = if (isSearching) colors.primary else colors.textSecondary,
+                tint = if (isSearching) colors.accentOrange else colors.textSecondary,
             )
         },
         trailingIcon = {
@@ -74,7 +74,7 @@ fun DiscoverSearchField(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = colors.primary,
+                        color = colors.accentOrange,
                     )
                 query.isNotEmpty() ->
                     IconButton(
@@ -96,9 +96,9 @@ fun DiscoverSearchField(
             OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = colors.surface,
                 unfocusedContainerColor = colors.surface,
-                focusedBorderColor = colors.primary,
+                focusedBorderColor = colors.accentOrange,
                 unfocusedBorderColor = colors.borderSubtle,
-                cursorColor = colors.primary,
+                cursorColor = colors.accentOrange,
             ),
     )
 }

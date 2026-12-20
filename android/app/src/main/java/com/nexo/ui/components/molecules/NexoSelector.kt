@@ -131,7 +131,7 @@ private fun SelectorRow(
 ) {
     val colors = nexoColors
     val container by animateColorAsState(
-        targetValue = if (selected) colors.primary.copy(alpha = 0.14f) else Color.Transparent,
+        targetValue = if (selected) colors.accentOrange.copy(alpha = 0.14f) else Color.Transparent,
         animationSpec = tween(SelectAnimMs),
         label = "selectorRow",
     )
@@ -158,7 +158,7 @@ private fun SelectorRow(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (selected) colors.primary else colors.textSecondary,
+                        tint = if (selected) colors.accentOrange else colors.textSecondary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -168,7 +168,7 @@ private fun SelectorRow(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) colors.primary else colors.textPrimary,
+            color = if (selected) colors.accentOrange else colors.textPrimary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -181,14 +181,14 @@ private fun SelectorRow(
                         scaleX = checkScale
                         scaleY = checkScale
                     }.clip(CircleShape)
-                    .background(colors.primary),
+                    .background(colors.accentOrange),
             contentAlignment = Alignment.Center,
         ) {
             if (selected) {
                 Icon(
                     imageVector = NexoIcons.Check,
                     contentDescription = stringResource(com.nexo.R.string.a11y_selected),
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = colors.onAccentOrange,
                     modifier = Modifier.size(14.dp),
                 )
             }

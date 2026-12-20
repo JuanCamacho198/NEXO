@@ -20,6 +20,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.theme.nexoColors
 import kotlin.math.roundToInt
 
 /**
@@ -47,7 +48,7 @@ fun NexoProgressBar(
     height: Dp = 4.dp,
     showPercentage: Boolean = true,
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
-    indicatorColor: Color = MaterialTheme.colorScheme.primary,
+    indicatorColor: Color = nexoColors.accentOrange,
 ) {
     val clamped = progress.coerceIn(0f, 1f)
     val shape = RoundedCornerShape(height / 2)

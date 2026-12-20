@@ -87,7 +87,12 @@ private fun SourceMenuItem(
         onClick = onClick,
         trailingIcon = {
             if (checked) {
-                Icon(imageVector = NexoIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(
+                    imageVector = NexoIcons.Check,
+                    contentDescription = null,
+                    tint = nexoColors.accentOrange,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         },
     )

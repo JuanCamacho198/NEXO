@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.theme.nexoColors
 
 /**
  * Material 3 `OutlinedTextField` preconfigured with the NEXO color
@@ -162,9 +163,10 @@ fun NexoTextField(
         shape = shape ?: OutlinedTextFieldDefaults.shape,
         colors =
             OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                focusedBorderColor = nexoColors.accentOrange,
                 unfocusedBorderColor = unfocusedBorderColor,
                 errorBorderColor = MaterialTheme.colorScheme.error,
+                cursorColor = nexoColors.accentOrange,
             ),
     )
 }

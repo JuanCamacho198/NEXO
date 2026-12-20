@@ -40,6 +40,7 @@
     <string name="auth_snackbar_code_already_sent">Ya enviamos un código hace menos de un minuto. Usa ese.</string>
     <!-- Download from other devices -->
     <string name="book_available_from_other_device">Disponibles desde otros dispositivos</string>
+    <string name="downloadable_see_all">Ver todos (%1$d)</string>
     <string name="book_card_edit_metadata">Editar metadatos</string>
     <!-- Book card -->
     <string name="book_card_options">Opciones</string>

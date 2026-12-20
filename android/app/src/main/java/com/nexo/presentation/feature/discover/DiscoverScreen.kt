@@ -322,7 +322,7 @@ private fun DiscoverRailGroupNotice(
                 Text(
                     text = stringResource(FeatureR.string.discover_retry),
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp),
-                    color = colors.textAccent,
+                    color = colors.accentOrange,
                 )
             }
             TextButton(onClick = onDismiss) {

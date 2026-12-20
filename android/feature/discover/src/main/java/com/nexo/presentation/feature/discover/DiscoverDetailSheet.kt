@@ -490,7 +490,10 @@ private fun DiscoverDownloadCta(
                         color = colors.textSecondary,
                     )
                 } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = colors.accentOrange,
+                    )
                     Text(
                         text = formatBytes(download.bytesSoFar),
                         style = MaterialTheme.typography.labelSmall,
@@ -509,7 +512,10 @@ private fun DiscoverDownloadCta(
                 }
             }
             is DownloadImportState.Importing -> {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.accentOrange,
+                )
                 NexoButton(
                     onClick = onCancelDownload,
                     variant = NexoButtonVariant.OUTLINED,
@@ -583,7 +589,7 @@ private fun DiscoverDetailHead(detail: CatalogBook) {
                     text = bookInitial(detail.title),
                     style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp),
                     fontWeight = FontWeight.Bold,
-                    color = colors.primary,
+                    color = colors.accentOrange,
                 )
             }
         } else {

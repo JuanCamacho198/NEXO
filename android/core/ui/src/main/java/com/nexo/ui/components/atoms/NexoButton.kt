@@ -22,6 +22,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.theme.nexoColors
 
 enum class NexoButtonVariant {
     FILLED,
@@ -80,6 +81,7 @@ fun NexoButton(
     border: BorderStroke? = null,
     content: @Composable () -> Unit,
 ) {
+    val themeColors = nexoColors
     when (variant) {
         NexoButtonVariant.FILLED -> {
             Button(
@@ -89,8 +91,8 @@ fun NexoButton(
                 shape = shape,
                 colors =
                     colors ?: ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        containerColor = themeColors.accentOrange,
+                        contentColor = themeColors.onAccentOrange,
                     ),
                 contentPadding = contentPadding,
             ) {
@@ -105,7 +107,7 @@ fun NexoButton(
                 shape = shape,
                 colors =
                     colors ?: ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.primary,
+                        contentColor = themeColors.accentOrange,
                     ),
                 border = border,
                 contentPadding = contentPadding,
@@ -118,6 +120,10 @@ fun NexoButton(
                 onClick = onClick,
                 modifier = modifier,
                 enabled = enabled,
+                colors =
+                    colors ?: ButtonDefaults.textButtonColors(
+                        contentColor = themeColors.accentOrange,
+                    ),
                 contentPadding = contentPadding,
             ) {
                 RowScopeContent(content = content)

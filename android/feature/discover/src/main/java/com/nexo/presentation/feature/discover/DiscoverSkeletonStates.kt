@@ -66,7 +66,7 @@ fun DiscoverSkeletonState(
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
-                    color = colors.primary,
+                    color = colors.accentOrange,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(

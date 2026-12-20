@@ -159,16 +159,16 @@ private fun FilterPill(
 ) {
     val colors = nexoColors
     val container by animateColorAsState(
-        targetValue = if (active) colors.primary.copy(alpha = 0.16f) else colors.surface,
+        targetValue = if (active) colors.accentOrange.copy(alpha = 0.16f) else colors.surface,
         animationSpec = tween(ColorAnimMs),
         label = "filterPillContainer",
     )
     val stroke by animateColorAsState(
-        targetValue = if (active) colors.primary else colors.borderSubtle,
+        targetValue = if (active) colors.accentOrange else colors.borderSubtle,
         animationSpec = tween(ColorAnimMs),
         label = "filterPillStroke",
     )
-    val content = if (active) colors.primary else colors.textPrimary
+    val content = if (active) colors.accentOrange else colors.textPrimary
     Row(
         modifier =
             modifier
@@ -181,7 +181,7 @@ private fun FilterPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = if (active) colors.primary else colors.textSecondary, modifier = Modifier.size(16.dp))
+        Icon(imageVector = icon, contentDescription = null, tint = if (active) colors.accentOrange else colors.textSecondary, modifier = Modifier.size(16.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
@@ -215,7 +215,7 @@ private fun ColorSwatchRow(
             // "All colours": a dashed ring when idle, a solid primary ring when no
             // colour filter is active, so the reset state is visible, not implied.
             val ringColor by animateColorAsState(
-                targetValue = if (allSelected) colors.primary else colors.textSecondary,
+                targetValue = if (allSelected) colors.accentOrange else colors.textSecondary,
                 animationSpec = tween(ColorAnimMs),
                 label = "allSwatchRing",
             )

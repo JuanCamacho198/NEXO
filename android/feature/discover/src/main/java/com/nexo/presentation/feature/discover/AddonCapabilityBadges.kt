@@ -70,7 +70,7 @@ fun AddonTrustNote(
         Text(
             text = stringResource(strings.viewPolicyLabel),
             style = MaterialTheme.typography.labelMedium,
-            color = colors.textAccent,
+            color = colors.accentOrange,
             modifier =
                 Modifier
                     .padding(top = 2.dp)

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.theme.nexoColors
 import com.nexo.ui.tour.TourTargetIds
 import com.nexo.ui.tour.tourTarget
 
@@ -51,6 +52,7 @@ fun AddBookCard(
     modifier: Modifier = Modifier,
     isGridView: Boolean = true,
 ) {
+    val colors = nexoColors
     val label = stringResource(R.string.library_import_book)
     val shape = RoundedCornerShape(if (isGridView) 12.dp else 16.dp)
     val base =
@@ -61,9 +63,9 @@ fun AddBookCard(
             // more book; a slim row in the list view.
             .then(if (isGridView) Modifier.aspectRatio(2f / 3f) else Modifier.height(ListRowHeight))
             .clip(shape)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = FillAlpha))
+            .background(colors.accentOrange.copy(alpha = FillAlpha))
             .dashedBorder(
-                color = MaterialTheme.colorScheme.primary.copy(alpha = StrokeAlpha),
+                color = colors.accentOrange.copy(alpha = StrokeAlpha),
                 strokeWidth = 1.5.dp,
                 cornerRadius = if (isGridView) 12.dp else 16.dp,
                 dashLength = 8.dp,
@@ -80,7 +82,7 @@ fun AddBookCard(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
+                color = colors.accentOrange,
                 textAlign = TextAlign.Center,
             )
             Text(
@@ -102,7 +104,7 @@ fun AddBookCard(
                     text = label,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = colors.accentOrange,
                 )
                 Text(
                     text = stringResource(R.string.library_import_formats),
@@ -116,15 +118,16 @@ fun AddBookCard(
 
 @Composable
 private fun AddGlyph() {
+    val colors = nexoColors
     Box(
-        modifier = Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = GlyphAlpha)),
+        modifier = Modifier.size(44.dp).clip(CircleShape).background(colors.accentOrange.copy(alpha = GlyphAlpha)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = NexoIcons.Add,
             contentDescription = null,
             modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.primary,
+            tint = colors.accentOrange,
         )
     }
 }

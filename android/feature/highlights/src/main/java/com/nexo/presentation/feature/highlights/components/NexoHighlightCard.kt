@@ -39,6 +39,7 @@ import com.nexo.ui.components.molecules.NexoDropdownMenuDivider
 import com.nexo.ui.components.molecules.NexoDropdownMenuItem
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.theme.nexoColors
 
 /**
  * Card showing a single saved highlight: the highlight text, an
@@ -142,12 +143,13 @@ fun NexoHighlightCard(
                 if (tag != null) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val colors = nexoColors
                         val clickable = onTagClick != null
                         Box(
                             modifier =
                                 Modifier
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .background(colors.accentOrange.copy(alpha = 0.14f))
                                     .then(
                                         if (clickable) {
                                             Modifier.clickable { onTagClick.invoke(tag) }
@@ -159,7 +161,7 @@ fun NexoHighlightCard(
                             Text(
                                 text = tag,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                color = colors.accentOrange,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }

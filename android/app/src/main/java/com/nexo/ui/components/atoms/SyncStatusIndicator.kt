@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.data.remote.sync.DriveSyncState
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.theme.nexoColors
 
 /**
  * Compact pill that surfaces the current cloud-sync state. Used in
@@ -55,7 +56,7 @@ fun SyncStatusIndicator(
         when (syncState) {
             is DriveSyncState.Idle -> Color(0xFF4ADE80) to R.string.sync_status_synced
             is DriveSyncState.Disabled -> Color(0xFF9CA3AF) to R.string.sync_status_off
-            is DriveSyncState.Running -> Color(0xFF60A5FA) to R.string.sync_status_syncing
+            is DriveSyncState.Running -> nexoColors.accentOrange to R.string.sync_status_syncing
             is DriveSyncState.Error -> Color(0xFFF87171) to R.string.sync_status_error
             is DriveSyncState.AuthorizationNeeded -> Color(0xFFFBBF24) to R.string.sync_status_authorization_needed
         }
