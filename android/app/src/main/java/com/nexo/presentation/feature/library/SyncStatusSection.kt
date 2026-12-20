@@ -13,9 +13,9 @@ import com.nexo.R
 import com.nexo.data.remote.sync.DriveSyncState
 import com.nexo.ui.components.atoms.SyncStatusIndicator
 import com.nexo.ui.components.atoms.SyncStatusPill
+import com.nexo.ui.theme.nexoColors
 
 private val OFFLINE_DOT = Color(0xFF9CA3AF)
-private val SYNCING_DOT = Color(0xFF60A5FA)
 
 /**
  * Inline sync pill for the Library toolbar.
@@ -60,7 +60,7 @@ private fun SyncChipPill(
             SyncChipState.Offline -> OFFLINE_DOT to stringResource(R.string.sync_chip_offline)
             is SyncChipState.OfflinePending ->
                 OFFLINE_DOT to pluralStringResource(R.plurals.sync_chip_offline_pending, chip.count, chip.count)
-            SyncChipState.Syncing -> SYNCING_DOT to stringResource(R.string.sync_status_syncing)
+            SyncChipState.Syncing -> nexoColors.accentOrange to stringResource(R.string.sync_status_syncing)
         }
     SyncStatusPill(
         dotColor = dotColor,

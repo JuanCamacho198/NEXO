@@ -190,12 +190,12 @@ private fun ViewSegment(
 ) {
     val colors = nexoColors
     val container by animateColorAsState(
-        targetValue = if (selected) colors.primary else colors.surface,
+        targetValue = if (selected) colors.accentOrange else colors.surface,
         animationSpec = tween(SegmentColorMs),
         label = "segmentContainer",
     )
     val tint by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else colors.textSecondary,
+        targetValue = if (selected) colors.onAccentOrange else colors.textSecondary,
         animationSpec = tween(SegmentColorMs),
         label = "segmentTint",
     )

@@ -140,7 +140,7 @@ fun ProviderLogo(
             text = initial,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = colors.primary,
+            color = colors.accentOrange,
         )
     }
 }

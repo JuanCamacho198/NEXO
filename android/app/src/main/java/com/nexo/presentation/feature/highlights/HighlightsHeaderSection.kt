@@ -101,7 +101,7 @@ private fun SyncPill(isSyncing: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (isSyncing) {
-            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = colors.accentOrange)
             Text(text = stringResource(R.string.highlights_syncing), style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
         } else {
             Icon(imageVector = NexoIcons.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.accentGreen)

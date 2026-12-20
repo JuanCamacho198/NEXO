@@ -121,7 +121,7 @@ fun NexoSettingsDivider(inset: Boolean = true) {
 @Composable
 fun NexoSettingsIcon(
     icon: ImageVector,
-    accent: Color = nexoColors.primary,
+    accent: Color = nexoColors.accentOrange,
 ) {
     Box(
         modifier =
@@ -177,11 +177,11 @@ fun NexoSettingsOptionRow(
     onClick: () -> Unit,
     icon: ImageVector? = null,
     supporting: String? = null,
-    accent: Color = nexoColors.primary,
+    accent: Color = nexoColors.accentOrange,
 ) {
     val colors = nexoColors
     val container by animateColorAsState(
-        targetValue = if (selected) colors.primary.copy(alpha = 0.10f) else Color.Transparent,
+        targetValue = if (selected) colors.accentOrange.copy(alpha = 0.10f) else Color.Transparent,
         animationSpec = tween(SelectAnimMs),
         label = "optionRow",
     )
@@ -201,7 +201,7 @@ fun NexoSettingsOptionRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (icon != null) NexoSettingsIcon(icon = icon, accent = accent)
-        RowLabels(label = label, supporting = supporting, labelColor = if (selected) colors.primary else colors.textPrimary, bold = selected)
+        RowLabels(label = label, supporting = supporting, labelColor = if (selected) colors.accentOrange else colors.textPrimary, bold = selected)
         Box(
             modifier =
                 Modifier
@@ -210,10 +210,10 @@ fun NexoSettingsOptionRow(
                         scaleX = checkScale
                         scaleY = checkScale
                     }.clip(CircleShape)
-                    .background(colors.primary),
+                    .background(colors.accentOrange),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(imageVector = NexoIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
+            Icon(imageVector = NexoIcons.Check, contentDescription = null, tint = colors.onAccentOrange, modifier = Modifier.size(14.dp))
         }
     }
 }
@@ -227,7 +227,7 @@ fun NexoSettingsSwitchRow(
     icon: ImageVector? = null,
     supporting: String? = null,
     enabled: Boolean = true,
-    accent: Color = nexoColors.primary,
+    accent: Color = nexoColors.accentOrange,
 ) {
     val colors = nexoColors
     Row(
@@ -258,7 +258,7 @@ fun NexoSettingsNavRow(
     value: String? = null,
     supporting: String? = null,
     destructive: Boolean = false,
-    accent: Color = nexoColors.primary,
+    accent: Color = nexoColors.accentOrange,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = nexoColors

@@ -207,7 +207,7 @@ val BgBlueTransparent = Color(0xFF1E3A8A)
  * Pairs with: BgSurface (navbar background)
  * Contrast: 9.5:1 against BgSurface (AAA)
  */
-val NavBarActive = Color(0xFFADC6FF)
+val NavBarActive = AccentOrange
 
 /**
  * NavBarInactive — Foreground color for unselected bottom-nav items.
@@ -225,7 +225,7 @@ val NavBarInactive = Color(0xFFC2C6D6)
  * Pairs with: BgSurface
  * Alpha: ~4% — pure visual layer, not for text/foreground content
  */
-val NavBarOverlay = Color(0x0A4D8EFF)
+val NavBarOverlay = Color(0x14F59E0B)
 
 // ─── Legacy aliases (backward compat) ─────────────────────────────────
 // The following aliases exist for code that predates the [NexoColors] semantic
@@ -326,27 +326,27 @@ val BgPurpleTransparentLight = Color(0xFFF3E8FF)
 /** BgBlueTransparentLight — Blue chip/badge tint in light mode. Alias source: `$bg_blue_transparent`. */
 val BgBlueTransparentLight = Color(0xFFDBEAFE)
 
-/** NavBarActiveLight — Selected bottom-nav foreground in light mode. Inferred from `primary`. */
-val NavBarActiveLight = Color(0xFF3B82F6)
-
-/** NavBarInactiveLight — Unselected bottom-nav foreground in light mode. Inferred from `text_secondary`. */
-val NavBarInactiveLight = Color(0xFF475569)
-
-/** NavBarOverlayLight — Translucent navbar overlay in light mode. Inferred from `primary` at 8% alpha. */
-val NavBarOverlayLight = Color(0x143B82F6)
-
-/** OutlineLight — Outline/stroke color for light-theme surfaces. Inferred from `border`. */
-val OutlineLight = Color(0xFFE8E1D7)
-
-/** ErrorSoftLight — Soft red for non-blocking errors in light mode. Alias source: `$error` (light). */
-val ErrorSoftLight = Color(0xFFEF4444)
-
 /**
  * AccentOrangeLight — the reading accent in light mode. [AccentOrange] (#F59E0B)
  * reaches only ~2.1:1 on white, too faint for the labels and icons it colours;
  * this deeper step clears 3:1 and still reads as the same orange in fills.
  */
 val AccentOrangeLight = Color(0xFFE07800)
+
+/** NavBarActiveLight — Selected bottom-nav foreground in light mode. */
+val NavBarActiveLight = AccentOrangeLight
+
+/** NavBarInactiveLight — Unselected bottom-nav foreground in light mode. Inferred from `text_secondary`. */
+val NavBarInactiveLight = Color(0xFF475569)
+
+/** NavBarOverlayLight — Translucent navbar overlay in light mode. */
+val NavBarOverlayLight = Color(0x14E07800)
+
+/** OutlineLight — Outline/stroke color for light-theme surfaces. Inferred from `border`. */
+val OutlineLight = Color(0xFFE8E1D7)
+
+/** ErrorSoftLight — Soft red for non-blocking errors in light mode. Alias source: `$error` (light). */
+val ErrorSoftLight = Color(0xFFEF4444)
 
 /**
  * StreakLight — the streak flame in light mode. [AccentYellow] on white is ~2:1,

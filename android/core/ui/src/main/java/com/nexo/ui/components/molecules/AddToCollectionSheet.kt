@@ -133,12 +133,12 @@ internal fun AddToCollectionContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().clickable { creating = true }.padding(vertical = 14.dp),
             ) {
-                Icon(NexoIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                Icon(NexoIcons.Add, contentDescription = null, tint = nexoColors.accentOrange, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(12.dp))
                 Text(
                     text = stringResource(R.string.collections_new),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = nexoColors.accentOrange,
                 )
             }
         }
@@ -178,7 +178,7 @@ private fun CollectionPickRow(
             Icon(
                 imageVector = NexoIcons.Check,
                 contentDescription = stringResource(R.string.collections_in_collection),
-                tint = MaterialTheme.colorScheme.primary,
+                tint = nexoColors.accentOrange,
                 modifier = Modifier.size(22.dp),
             )
         }

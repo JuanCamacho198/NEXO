@@ -110,17 +110,17 @@ private fun PillTab(
 ) {
     val colors = nexoColors
     val container by animateColorAsState(
-        targetValue = if (selected) colors.primary else colors.surface,
+        targetValue = if (selected) colors.accentOrange else colors.surface,
         animationSpec = tween(TabColorMs),
         label = "tabContainer",
     )
     val content by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else colors.textSecondary,
+        targetValue = if (selected) colors.onAccentOrange else colors.textSecondary,
         animationSpec = tween(TabColorMs),
         label = "tabContent",
     )
     val stroke by animateColorAsState(
-        targetValue = if (selected) colors.primary else colors.borderSubtle,
+        targetValue = if (selected) colors.accentOrange else colors.borderSubtle,
         animationSpec = tween(TabColorMs),
         label = "tabStroke",
     )

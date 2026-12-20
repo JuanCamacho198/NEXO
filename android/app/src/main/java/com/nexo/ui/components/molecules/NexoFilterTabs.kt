@@ -26,6 +26,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.ui.theme.NexoTheme
+import com.nexo.ui.theme.nexoColors
 
 data class FilterTab(
     val id: String,
@@ -74,6 +75,7 @@ fun NexoFilterTabs(
     modifier: Modifier = Modifier,
     showOverflowIndicator: Boolean = true,
 ) {
+    val colors = nexoColors
     val scrollState = rememberScrollState()
     val canScrollForward by remember { derivedStateOf { scrollState.canScrollForward } }
 
@@ -94,13 +96,13 @@ fun NexoFilterTabs(
                     shape = RoundedCornerShape(20.dp),
                     color =
                         if (isSelected) {
-                            MaterialTheme.colorScheme.primary
+                            colors.accentOrange
                         } else {
                             MaterialTheme.colorScheme.surfaceVariant
                         },
                     contentColor =
                         if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimary
+                            colors.onAccentOrange
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -137,7 +139,7 @@ fun NexoFilterTabs(
                 Text(
                     text = ">",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = colors.accentOrange,
                     fontWeight = FontWeight.Bold,
                 )
             }

@@ -164,7 +164,7 @@ internal fun SnackbarSurface(
                         Text(
                             text = actionLabel,
                             style = MaterialTheme.typography.labelLarge,
-                            color = colors.primary,
+                            color = colors.accentOrange,
                         )
                     }
                 }

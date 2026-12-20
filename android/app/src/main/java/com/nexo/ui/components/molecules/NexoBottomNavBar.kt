@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -105,6 +107,7 @@ fun NexoBottomNavBar(
     val haptics = LocalHapticFeedback.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val pillColor = nexoColors.accentOrange.copy(alpha = PillAlpha)
+    val pillStrokeColor = nexoColors.accentOrange.copy(alpha = PillStrokeAlpha)
     val selectedIndex = destinations.indexOfFirst { it.route == currentRoute }
     val lastIndex = remember { floatArrayOf(0f) }
     if (selectedIndex >= 0) lastIndex[0] = selectedIndex.toFloat()
@@ -132,14 +135,24 @@ fun NexoBottomNavBar(
                     .drawBehind {
                         if (selectedIndex < 0 || destinations.isEmpty()) return@drawBehind
                         val slot = size.width / destinations.size
-                        val inset = PillInset.toPx()
                         val left = if (isRtl) size.width - (pillIndex + 1f) * slot else pillIndex * slot
-                        val pillHeight = size.height - 2 * inset
+                        val pillWidth = minOf(slot - 10.dp.toPx(), IconPillMaxWidth.toPx())
+                        val pillHeight = IconPillHeight.toPx()
+                        val pillLeft = left + (slot - pillWidth) / 2f
+                        val pillTop = IconPillTop.toPx()
+                        val radius = CornerRadius(pillHeight / 2f)
                         drawRoundRect(
                             color = pillColor,
-                            topLeft = Offset(left + inset, inset),
-                            size = Size(slot - 2 * inset, pillHeight),
-                            cornerRadius = CornerRadius(pillHeight / 2f),
+                            topLeft = Offset(pillLeft, pillTop),
+                            size = Size(pillWidth, pillHeight),
+                            cornerRadius = radius,
+                        )
+                        drawRoundRect(
+                            color = pillStrokeColor,
+                            topLeft = Offset(pillLeft, pillTop),
+                            size = Size(pillWidth, pillHeight),
+                            cornerRadius = radius,
+                            style = Stroke(width = 1.dp.toPx()),
                         )
                     },
             verticalAlignment = Alignment.CenterVertically,
@@ -216,25 +229,26 @@ private fun NexoBottomNavTab(
         modifier =
             modifier
                 .fillMaxHeight()
-                .clip(CircleShape)
+                .clip(RoundedCornerShape(16.dp))
                 .selectable(
                     selected = isSelected,
                     role = Role.Tab,
                     interactionSource = interactionSource,
                     indication = LocalIndication.current,
                     onClick = onClick,
-                ).padding(horizontal = 4.dp, vertical = 6.dp),
+                ).padding(horizontal = 2.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Top,
     ) {
         Box(
             modifier =
                 Modifier
-                    .size(NexoDimens.iconNavBar)
+                    .height(IconPillHeight)
                     .graphicsLayer {
                         scaleX = bounce.value
                         scaleY = bounce.value
                     },
+            contentAlignment = Alignment.Center,
         ) {
             // The label below already names the tab; describing the icon too
             // made TalkBack announce every tab twice.
@@ -273,10 +287,13 @@ private fun NexoBottomNavTab(
 private val BarHeight = 64.dp
 private val BarSideMargin = 16.dp
 private val BarBottomGap = 8.dp
-private val PillInset = 4.dp
+private val IconPillHeight = 30.dp
+private val IconPillMaxWidth = 52.dp
+private val IconPillTop = 7.dp
 private val LabelMaxSize = 11.sp
 private val LabelMinSize = 9.sp
 private const val PillAlpha = 0.16f
+private const val PillStrokeAlpha = 0.24f
 private const val BounceStart = 0.85f
 
 private val previewDestinations =

@@ -68,9 +68,9 @@ fun NexoChip(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     contentDescription: String? = null,
-    containerColor: Color = if (selected) nexoColors.primary else nexoColors.surface,
-    iconTint: Color = if (selected) nexoColors.surface else nexoColors.primary,
-    labelColor: Color = if (selected) nexoColors.surface else nexoColors.textPrimary,
+    containerColor: Color = if (selected) nexoColors.accentOrange else nexoColors.surface,
+    iconTint: Color = if (selected) nexoColors.onAccentOrange else nexoColors.accentOrange,
+    labelColor: Color = if (selected) nexoColors.onAccentOrange else nexoColors.textPrimary,
 ) {
     Row(
         modifier =

@@ -71,7 +71,7 @@ fun DiscoverRailSection(
                     Text(
                         text = stringResource(R.string.discover_retry),
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp),
-                        color = colors.textAccent,
+                        color = colors.accentOrange,
                     )
                 }
             }
