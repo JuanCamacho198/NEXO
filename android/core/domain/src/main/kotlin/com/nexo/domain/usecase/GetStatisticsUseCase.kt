@@ -83,12 +83,7 @@ class GetStatisticsUseCase(
                 goalProgress =
                     (todayMinutes.toFloat() / dailyGoalProvider().coerceAtLeast(1))
                         .coerceIn(0f, 1f),
-                favoriteGenres =
-                    books
-                        .mapNotNull { it.description?.split(",")?.firstOrNull() }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                        .take(5),
+                favoriteGenres = extractFavoriteGenres(books),
                 minutesReadToday = todayStats.minutesRead,
                 sessionsToday = todayStats.sessionCount,
             )
@@ -119,9 +114,43 @@ class GetStatisticsUseCase(
         return days
     }
 
+    private fun extractFavoriteGenres(books: List<com.nexo.domain.model.Book>): List<String> {
+        val counts = linkedMapOf<String, Pair<String, Int>>()
+        books.forEach { book ->
+            val rawGenre = book.genre ?: return@forEach
+            rawGenre
+                .split(',', ';')
+                .asSequence()
+                .map { token ->
+                    token
+                        .replace(HTML_TAG_REGEX, " ")
+                        .replace(WHITESPACE_REGEX, " ")
+                        .trim()
+                }.filter { it.isNotEmpty() && it.length <= MAX_GENRE_LENGTH }
+                .forEach { cleaned ->
+                    val key = cleaned.lowercase()
+                    val existing = counts[key]
+                    counts[key] =
+                        if (existing == null) {
+                            cleaned to 1
+                        } else {
+                            existing.first to (existing.second + 1)
+                        }
+                }
+        }
+        return counts.values
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(MAX_FAVORITE_GENRES)
+    }
+
     private fun getTodayStartMillis(): Long = ReadingDay.todayStartMillis(zoneId)
 
     companion object {
         private const val BOOKS_READ_MINUTES = 300L
+        private const val MAX_FAVORITE_GENRES = 5
+        private const val MAX_GENRE_LENGTH = 40
+        private val HTML_TAG_REGEX = Regex("<[^>]*>")
+        private val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

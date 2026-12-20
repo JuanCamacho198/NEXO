@@ -265,6 +265,75 @@ class GetStatisticsUseCaseTest {
             assertEquals(0, stats.currentStreak)
         }
 
+    // ── Favorite genres ──
+
+    @Test
+    fun favoriteGenres_readsGenreFieldNotHtmlDescription() =
+        runBlocking {
+            val homeRepo =
+                FakeHomeRepository().apply {
+                    books =
+                        listOf(
+                            bookWith(
+                                id = "1",
+                                description = "<p class=\"description\">Subtitulado: Una historia personal</p>",
+                                genre = null,
+                            ),
+                            bookWith(
+                                id = "2",
+                                description = "<p>Long HTML synopsis that must never appear as a genre</p>",
+                                genre = "Psicología, Ensayo",
+                            ),
+                            bookWith(
+                                id = "3",
+                                genre = "ensayo, Ciencia",
+                            ),
+                        )
+                }
+            val useCase = GetStatisticsUseCase(FakeReadingStatsRepository(), homeRepo, zoneId = zoneId)
+
+            val stats = useCase().first()
+
+            assertEquals(listOf("Ensayo", "Psicología", "Ciencia"), stats.favoriteGenres)
+        }
+
+    @Test
+    fun favoriteGenres_stripsHtmlAndIgnoresOversizedEntries() =
+        runBlocking {
+            val homeRepo =
+                FakeHomeRepository().apply {
+                    books =
+                        listOf(
+                            bookWith(
+                                id = "1",
+                                genre = "<b>Ficción</b>, Este texto es demasiado largo para ser un género literario real y debe descartarse",
+                            ),
+                        )
+                }
+            val useCase = GetStatisticsUseCase(FakeReadingStatsRepository(), homeRepo, zoneId = zoneId)
+
+            val stats = useCase().first()
+
+            assertEquals(listOf("Ficción"), stats.favoriteGenres)
+        }
+
+    private fun bookWith(
+        id: String,
+        description: String? = null,
+        genre: String? = null,
+    ): Book =
+        Book(
+            id = id,
+            title = "Book $id",
+            author = "Author",
+            coverPath = null,
+            filePath = "/tmp/$id.epub",
+            format = "EPUB",
+            description = description,
+            genre = genre,
+            updatedAtEpochMillis = 0L,
+        )
+
     private class FakeReadingStatsRepository : ReadingStatsRepository {
         var dailyActivity: List<DailyReadingActivity> = emptyList()
         val scopedActivity = mutableMapOf<String?, List<DailyReadingActivity>>()
@@ -296,7 +365,9 @@ class GetStatisticsUseCaseTest {
     }
 
     private class FakeHomeRepository : HomeRepository {
-        override fun observeBooks(userId: String): Flow<List<Book>> = MutableStateFlow(emptyList())
+        var books: List<Book> = emptyList()
+
+        override fun observeBooks(userId: String): Flow<List<Book>> = MutableStateFlow(books)
 
         override fun observeRecentBooks(
             userId: String,
