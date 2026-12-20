@@ -8,8 +8,10 @@
  * readerDefinition); this file only proves they are wired into one surface.
  */
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import SettingsSelectionMenuTab from '$lib/features/settings/components/SettingsSelectionMenuTab.svelte';
+import { dictionaryMarkSetting } from '$lib/shared/stores/dictionaryMarkSetting.svelte';
+import { DEFAULT_DICTIONARY_MARK_MODE } from '$lib/shared/dictionary/dictionaryMarkStyle';
 
 const t = (key: string) => key;
 
@@ -28,6 +30,9 @@ const baseProps = {
 };
 
 describe('SettingsSelectionMenuTab', () => {
+  afterEach(() => {
+    dictionaryMarkSetting.set(DEFAULT_DICTIONARY_MARK_MODE);
+  });
   /**
    * bits-ui's `Select` opens on `pointerdown`, and the label of an option is
    * resolved through the tab's own `t`. The definition selector is the THIRD
@@ -270,5 +275,56 @@ describe('SettingsSelectionMenuTab', () => {
     });
 
     expect(screen.queryByText('settings.translation.sameLanguageWarning')).toBeNull();
+  });
+
+  it('renders Translation inside a single unified card with its heading and history box', () => {
+    render(SettingsSelectionMenuTab, baseProps);
+
+    const card = screen.getByTestId('translation-settings-card');
+    expect(card).toContainElement(screen.getByText('settings.selectionMenu.translation.title'));
+    expect(card).toContainElement(screen.getByText('settings.selectionMenu.translation.subtitle'));
+    expect(card).toContainElement(screen.getByTestId('translation-history-box'));
+    expect(screen.getAllByText('settings.selectionMenu.translation.title')).toHaveLength(1);
+    expect(screen.queryByText('settings.translation.title')).toBeNull();
+  });
+
+  it('updates the live dictionary marks preview when switching mark modes', async () => {
+    const { container } = render(SettingsSelectionMenuTab, baseProps);
+
+    const preview = screen.getByTestId('dictionary-mark-preview');
+    const previewWord = screen.getByTestId('dictionary-mark-preview-word');
+    expect(preview).toHaveAttribute('data-mark-mode', 'box');
+    expect(previewWord.getAttribute('style') ?? '').toMatch(/border:\s*1px solid/);
+
+    const triggers = Array.from(
+      container.querySelectorAll<HTMLElement>('[aria-haspopup="listbox"]'),
+    );
+    expect(triggers).toHaveLength(4);
+    const marksTrigger = triggers[3];
+
+    await fireEvent.pointerDown(marksTrigger, { pointerId: 1, pointerType: 'mouse', button: 0 });
+    await fireEvent.pointerUp(marksTrigger, { pointerId: 1, pointerType: 'mouse', button: 0 });
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeNull());
+
+    const underlineOption = screen
+      .getAllByRole('option')
+      .find((item) => item.textContent?.trim() === 'settings.selectionMenu.marks.underline');
+    expect(underlineOption).toBeTruthy();
+
+    await fireEvent.pointerDown(underlineOption as HTMLElement, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+    });
+    await fireEvent.pointerUp(underlineOption as HTMLElement, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+    });
+    await fireEvent.click(underlineOption as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+
+    expect(preview).toHaveAttribute('data-mark-mode', 'underline');
+    expect(previewWord.getAttribute('style') ?? '').toMatch(/border-bottom:\s*2px dotted/);
   });
 });

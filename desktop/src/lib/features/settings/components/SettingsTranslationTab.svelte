@@ -1,11 +1,13 @@
 <script lang="ts">
   import DeferredSkeleton from '$lib/shared/ui/feedback/DeferredSkeleton.svelte';
   import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
-  import { sectionClass } from '$lib/shared/ui/emberStyles';
-  import { headingMarker } from '$lib/shared/ui/emberStyles';
+  import { headingMarker, panelClass } from '$lib/shared/ui/emberStyles';
   import type { MessageKey } from '$lib/shared/i18n';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
+  import ArrowRight from 'lucide-svelte/icons/arrow-right';
+  import History from 'lucide-svelte/icons/history';
+  import Languages from 'lucide-svelte/icons/languages';
   import type { TranslationCacheEntryDto } from '$lib/shared/types';
   import {
     TRANSLATION_LANGUAGE_OPTIONS,
@@ -31,6 +33,10 @@
      * second `role="tabpanel"` inside the tab's own panel.
      */
     showHeader?: boolean;
+    /** Optional heading rendered inside the unified Translation card when embedded. */
+    cardTitle?: string;
+    /** Optional subtitle rendered inside the unified Translation card when embedded. */
+    cardSubtitle?: string;
     /** Saves immediately: the definition selector is not behind the pair's Save button. */
     onSourceChange: (value: string | null) => void;
     onTargetChange: (value: string | null) => void;
@@ -49,6 +55,8 @@
     isClearingHistory = false,
     error = null,
     showHeader = true,
+    cardTitle,
+    cardSubtitle,
     onSourceChange,
     onTargetChange,
     onSave,
@@ -242,143 +250,194 @@
 {/if}
 
 {#snippet body()}
-  <div class="space-y-5">
-    <div class="grid gap-x-6 gap-y-5 sm:grid-cols-2">
-      <div class="flex flex-col gap-2">
-        <label class="text-sm font-medium text-(--color-primary)" for="translation-source">
-          {t('settings.translation.sourceLabel')}
-        </label>
-        <Dropdown
-          options={sourceOptions}
-          value={draftSourceOption}
-          onchange={(detail) => handleSourceChange(detail.value)}
-          class="w-full"
-        />
-        <p class="text-xs text-(--color-text-muted)">{t('settings.translation.sourceHint')}</p>
+  <article
+    class="{panelClass} space-y-6 p-6"
+    data-testid="translation-settings-card"
+  >
+    {#if cardTitle}
+      <header class="flex items-start gap-3.5">
+        <div
+          class="flex size-10 shrink-0 items-center justify-center rounded-(--radius-md) bg-(--color-brand-soft) text-(--color-brand-text)"
+          aria-hidden="true"
+        >
+          <Languages size={18} strokeWidth={1.8} />
+        </div>
+        <div class="min-w-0 flex-1">
+          <h2 class="text-base font-semibold text-(--color-primary)">
+            {cardTitle}
+          </h2>
+          {#if cardSubtitle}
+            <p class="mt-1 text-sm leading-relaxed text-(--color-text-muted)">
+              {cardSubtitle}
+            </p>
+          {/if}
+        </div>
+      </header>
+    {/if}
+
+    <div class="space-y-4">
+      <div class="grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <div class="flex flex-col gap-1.5">
+          <label class="text-sm font-medium text-(--color-primary)" for="translation-source">
+            {t('settings.translation.sourceLabel')}
+          </label>
+          <Dropdown
+            options={sourceOptions}
+            value={draftSourceOption}
+            onchange={(detail) => handleSourceChange(detail.value)}
+            class="w-full"
+          />
+          <p class="text-xs text-(--color-text-muted)">{t('settings.translation.sourceHint')}</p>
+        </div>
+
+        <div
+          class="hidden h-9 items-center justify-center self-start sm:mt-6 sm:flex"
+          aria-hidden="true"
+        >
+          <span
+            class="flex size-8 items-center justify-center rounded-full border border-(--color-edge) bg-(--color-surface-subtle) text-(--color-text-muted)"
+          >
+            <ArrowRight size={15} strokeWidth={1.8} />
+          </span>
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <label class="text-sm font-medium text-(--color-primary)" for="translation-target">
+            {t('settings.translation.targetLabel')}
+          </label>
+          <Dropdown
+            options={targetOptions}
+            value={draftTargetOption}
+            onchange={(detail) => handleTargetChange(detail.value)}
+            class="w-full"
+          />
+          <p class="text-xs text-(--color-text-muted)">{t('settings.translation.targetHint')}</p>
+        </div>
       </div>
 
-      <div class="flex flex-col gap-2">
-        <label class="text-sm font-medium text-(--color-primary)" for="translation-target">
-          {t('settings.translation.targetLabel')}
-        </label>
-        <Dropdown
-          options={targetOptions}
-          value={draftTargetOption}
-          onchange={(detail) => handleTargetChange(detail.value)}
-          class="w-full"
-        />
-        <p class="text-xs text-(--color-text-muted)">{t('settings.translation.targetHint')}</p>
+      {#if isDegeneratePair}
+        <p
+          data-testid="translation-same-language-warning"
+          class="rounded-(--radius-md) border border-(--color-warning)/40 bg-(--color-warning)/10 px-4 py-3 text-sm text-(--color-primary)"
+        >
+          {t('settings.translation.sameLanguageWarning', { language: degenerateLanguageLabel })}
+        </p>
+      {/if}
+
+      <div class="flex flex-wrap items-center justify-end gap-3 pt-1">
+        <Button
+          variant={isDirty ? 'accent' : 'secondary'}
+          loading={isSaving}
+          onclick={handleSave}
+          disabled={!isDirty}
+        >
+          {t('settings.translation.save')}
+        </Button>
       </div>
     </div>
 
-    {#if isDegeneratePair}
-      <p
-        data-testid="translation-same-language-warning"
-        class="rounded-(--radius-md) border border-(--color-warning)/40 bg-(--color-warning)/10 px-4 py-3 text-sm text-(--color-primary)"
-      >
-        {t('settings.translation.sameLanguageWarning', { language: degenerateLanguageLabel })}
-      </p>
-    {/if}
-
-    <Button
-      variant={isDirty ? 'accent' : 'secondary'}
-      loading={isSaving}
-      onclick={handleSave}
-      disabled={!isDirty}
+    <div
+      class="space-y-3 rounded-(--radius-md) border border-(--color-edge) bg-(--color-surface-subtle) p-4"
+      data-testid="translation-history-box"
     >
-      {t('settings.translation.save')}
-    </Button>
-  </div>
+      <header class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <History
+            size={15}
+            strokeWidth={1.8}
+            class="shrink-0 text-(--color-text-muted)"
+            aria-hidden="true"
+          />
+          <h3 class="text-sm font-semibold text-(--color-primary)">
+            {t('settings.translation.historyTitle')}
+          </h3>
+          {#if history.length > 0}
+            <span
+              class="rounded-full bg-(--color-surface-hover) px-2 py-0.5 text-xs font-semibold tabular-nums text-(--color-secondary)"
+              >{history.length}</span
+            >
+          {/if}
+        </div>
+        <Button
+          variant="danger-outline"
+          size="sm"
+          loading={isClearingHistory}
+          disabled={history.length === 0}
+          onclick={onClearHistory}
+        >
+          {t('settings.translation.clearHistory')}
+        </Button>
+      </header>
 
-  <div class="{sectionClass} space-y-4">
-    <header class="flex items-center justify-between gap-3">
-      <div class="flex items-center gap-2.5">
-        <h2 class="text-base font-semibold text-(--color-primary)">
-          {t('settings.translation.historyTitle')}
-        </h2>
-        {#if history.length > 0}
-          <span
-            class="rounded-full bg-(--color-surface-hover) px-2 py-0.5 text-xs font-semibold tabular-nums text-(--color-secondary)"
-            >{history.length}</span
-          >
-        {/if}
-      </div>
-      <Button
-        variant="danger-outline"
-        size="sm"
-        loading={isClearingHistory}
-        disabled={history.length === 0}
-        onclick={onClearHistory}
-      >
-        {t('settings.translation.clearHistory')}
-      </Button>
-    </header>
-
-    {#if isLoading}
-      <DeferredSkeleton
-        testId="translation-history-loading"
-        label={t('settings.translation.loading')}
-        minHeight="8rem"
-      >
-        <ul class="flex flex-col gap-4">
-          {#each [0, 1, 2] as row (row)}
-            <li class="grid gap-3 sm:grid-cols-2">
-              <Skeleton variant="text" width="80%" height="1rem" />
-              <Skeleton variant="text" width="60%" height="1rem" />
+      {#if isLoading}
+        <DeferredSkeleton
+          testId="translation-history-loading"
+          label={t('settings.translation.loading')}
+          minHeight="6rem"
+        >
+          <ul class="flex flex-col gap-3">
+            {#each [0, 1, 2] as row (row)}
+              <li class="grid gap-3 sm:grid-cols-2">
+                <Skeleton variant="text" width="80%" height="1rem" />
+                <Skeleton variant="text" width="60%" height="1rem" />
+              </li>
+            {/each}
+          </ul>
+        </DeferredSkeleton>
+      {:else if history.length === 0}
+        <p class="text-sm text-(--color-text-muted)">{t('settings.translation.historyEmpty')}</p>
+      {:else}
+        <!-- Compact preview by default; even when expanded, stays neatly contained
+          in a scrollable inner list instead of stretching the whole settings tab. -->
+        <ul
+          class="flex flex-col divide-y divide-(--color-edge)/60 {showFullHistory
+            ? 'max-h-72 overflow-y-auto pr-1'
+            : ''}"
+          id="translation-history"
+          data-testid="translation-history"
+        >
+          {#each visibleHistory as entry (entry.cacheKey)}
+            <li
+              class="grid gap-x-6 gap-y-1 py-2.5 first:pt-1 last:pb-1 sm:grid-cols-2"
+            >
+              <div class="flex items-center gap-2 text-xs text-(--color-text-muted) sm:col-span-2">
+                <span
+                  class="inline-flex items-center gap-1 rounded-full bg-(--color-brand-soft) px-2 py-0.5 text-[11px] font-semibold tracking-wide text-(--color-brand-text) uppercase"
+                >
+                  {entry.sourceLanguage}
+                  <span aria-hidden="true">→</span>
+                  {entry.targetLanguage}
+                </span>
+                <time datetime={entry.createdAt}>{formatDate(entry.createdAt)}</time>
+              </div>
+              <p class="line-clamp-2 text-sm leading-snug text-(--color-primary) wrap-break-word">
+                {entry.originalText}
+              </p>
+              <p
+                class="line-clamp-2 text-sm leading-snug text-(--color-text-muted) wrap-break-word"
+              >
+                {entry.translatedText}
+              </p>
             </li>
           {/each}
         </ul>
-      </DeferredSkeleton>
-    {:else if history.length === 0}
-      <p class="text-sm text-(--color-text-muted)">{t('settings.translation.historyEmpty')}</p>
-    {:else}
-      <!-- A short preview by default: a long history used to push the
-        Definition section a screen away. Each side is clamped to three lines;
-        the full list is one click away. -->
-      <ul
-        class="-mx-3 flex flex-col gap-0.5"
-        id="translation-history"
-        data-testid="translation-history"
-      >
-        {#each visibleHistory as entry (entry.cacheKey)}
-          <li
-            class="grid gap-x-8 gap-y-1.5 rounded-(--radius-md) px-3 py-3 transition-colors hover:bg-(--color-surface-hover) sm:grid-cols-2"
-          >
-            <div class="flex items-center gap-2 text-xs text-(--color-text-muted) sm:col-span-2">
-              <span
-                class="inline-flex items-center gap-1 rounded-full bg-(--color-brand-soft) px-2 py-0.5 font-semibold tracking-wide text-(--color-brand-text) uppercase"
-              >
-                {entry.sourceLanguage}
-                <span aria-hidden="true">→</span>
-                {entry.targetLanguage}
-              </span>
-              <time datetime={entry.createdAt}>{formatDate(entry.createdAt)}</time>
-            </div>
-            <p class="line-clamp-3 text-sm leading-relaxed text-(--color-primary) wrap-break-word">
-              {entry.originalText}
-            </p>
-            <p
-              class="line-clamp-3 text-sm leading-relaxed text-(--color-text-muted) wrap-break-word"
+        {#if history.length > HISTORY_PREVIEW}
+          <div class="border-t border-(--color-edge)/60 pt-2">
+            <Button
+              variant="link"
+              size="sm"
+              class="-ml-2"
+              aria-expanded={showFullHistory}
+              aria-controls="translation-history"
+              onclick={() => (showFullHistory = !showFullHistory)}
             >
-              {entry.translatedText}
-            </p>
-          </li>
-        {/each}
-      </ul>
-      {#if history.length > HISTORY_PREVIEW}
-        <Button
-          variant="link"
-          size="sm"
-          class="-ml-3"
-          aria-expanded={showFullHistory}
-          aria-controls="translation-history"
-          onclick={() => (showFullHistory = !showFullHistory)}
-        >
-          {showFullHistory
-            ? t('settings.translation.historyShowLess')
-            : t('settings.translation.historyShowAll', { count: history.length })}
-        </Button>
+              {showFullHistory
+                ? t('settings.translation.historyShowLess')
+                : t('settings.translation.historyShowAll', { count: history.length })}
+            </Button>
+          </div>
+        {/if}
       {/if}
-    {/if}
-  </div>
+    </div>
+  </article>
 {/snippet}

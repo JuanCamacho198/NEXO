@@ -394,9 +394,10 @@ describe('settings torrent state', () => {
 describe('SettingsTorrentSection component', () => {
   function installBackend(
     testResult: TorrentConnectionResult = { status: 'connectionRefused', detail: 'refused' },
+    initial: Partial<TorrentSettings> = {},
   ): { current: TorrentSettings; calls: string[] } {
     const backend = {
-      current: { ...DEFAULT_TORRENT_SETTINGS } as TorrentSettings,
+      current: { ...DEFAULT_TORRENT_SETTINGS, ...initial } as TorrentSettings,
       calls: [] as string[],
     };
     vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
@@ -451,6 +452,28 @@ describe('SettingsTorrentSection component', () => {
     const track = master.parentElement?.querySelector('[aria-hidden="true"]');
     expect(track).toHaveClass('block', 'h-6', 'w-11');
     expect(screen.getByText('settings.torrent.warning')).toBeTruthy();
+    // Progressive disclosure: engine selector and engine settings stay hidden while disabled.
+    expect(screen.queryByTestId('torrent-engine-select')).toBeNull();
+    expect(screen.queryByTestId('torrent-builtin-section')).toBeNull();
+    expect(screen.queryByTestId('torrent-builtin-default-dir')).toBeNull();
+    expect(screen.queryByTestId('torrent-endpoint-host')).toBeNull();
+    expect(screen.queryByTestId('torrent-allow-lan-switch')).toBeNull();
+    expect(screen.queryByTestId('torrent-username')).toBeNull();
+    expect(screen.queryByText('settings.torrent.allowLan.warning')).toBeNull();
+
+    await user.click(master);
+    expect(master.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('torrent-error').textContent).toBe('settings.torrent.ackRequired');
+    expect(backend.current.enabled).toBe(false);
+    expect(screen.queryByTestId('torrent-engine-select')).toBeNull();
+
+    await user.click(screen.getByTestId('torrent-consent-ack'));
+    await waitFor(() => expect(backend.current.consentAcknowledged).toBe(true));
+    await user.click(master);
+    await waitFor(() => expect(master.getAttribute('aria-checked')).toBe('true'));
+    expect(backend.current.enabled).toBe(true);
+
+    // Once enabled, the builtin engine selector and settings appear.
     expect((screen.getByTestId('torrent-engine-select') as HTMLSelectElement).value).toBe(
       'builtin',
     );
@@ -461,17 +484,6 @@ describe('SettingsTorrentSection component', () => {
     expect(screen.queryByTestId('torrent-username')).toBeNull();
     expect(screen.queryByText('settings.torrent.allowLan.warning')).toBeNull();
 
-    await user.click(master);
-    expect(master.getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByTestId('torrent-error').textContent).toBe('settings.torrent.ackRequired');
-    expect(backend.current.enabled).toBe(false);
-
-    await user.click(screen.getByTestId('torrent-consent-ack'));
-    await waitFor(() => expect(backend.current.consentAcknowledged).toBe(true));
-    await user.click(master);
-    await waitFor(() => expect(master.getAttribute('aria-checked')).toBe('true'));
-    expect(backend.current.enabled).toBe(true);
-
     await user.click(screen.getByRole('button', { name: 'settings.torrent.test.button' }));
     const result = await screen.findByTestId('torrent-test-result');
     expect(result.getAttribute('data-status')).toBe('connectionRefused');
@@ -480,7 +492,10 @@ describe('SettingsTorrentSection component', () => {
 
   it('saves builtin settings from the UI and shows the builtin ok message', async () => {
     const user = userEvent.setup();
-    const backend = installBackend({ status: 'ok', detail: null });
+    const backend = installBackend(
+      { status: 'ok', detail: null },
+      { enabled: true, consentAcknowledged: true },
+    );
     render(SettingsTorrentSection, { t });
     const master = screen.getByTestId('torrent-master-switch') as HTMLButtonElement;
     await waitFor(() => expect(master.disabled).toBe(false));
@@ -512,7 +527,7 @@ describe('SettingsTorrentSection component', () => {
 
   it('shows seed limits for keep-seeding, privacy fields, dir size, and LAN HTTP warning', async () => {
     const user = userEvent.setup();
-    const backend = installBackend();
+    const backend = installBackend(undefined, { enabled: true, consentAcknowledged: true });
     render(SettingsTorrentSection, { t });
     const master = screen.getByTestId('torrent-master-switch') as HTMLButtonElement;
     await waitFor(() => expect(master.disabled).toBe(false));
@@ -552,9 +567,9 @@ describe('SettingsTorrentSection component', () => {
 
   it('switches between builtin and uTorrent sections', async () => {
     const user = userEvent.setup();
-    installBackend();
+    installBackend(undefined, { enabled: true, consentAcknowledged: true });
     render(SettingsTorrentSection, { t });
-    const engine = screen.getByTestId('torrent-engine-select') as HTMLSelectElement;
+    const engine = (await screen.findByTestId('torrent-engine-select')) as HTMLSelectElement;
     await waitFor(() => expect(engine.disabled).toBe(false));
 
     await user.selectOptions(engine, 'utorrent');
@@ -576,7 +591,7 @@ describe('SettingsTorrentSection component', () => {
 
   it('shows builtin validation errors, disables save, and keeps credentials write-only', async () => {
     const user = userEvent.setup();
-    const backend = installBackend();
+    const backend = installBackend(undefined, { enabled: true, consentAcknowledged: true });
     render(SettingsTorrentSection, { t });
     const master = screen.getByTestId('torrent-master-switch') as HTMLButtonElement;
     await waitFor(() => expect(master.disabled).toBe(false));

@@ -1,6 +1,19 @@
 <script lang="ts">
-  import { sectionClass } from '$lib/shared/ui/emberStyles';
-  import { headingMarker } from '$lib/shared/ui/emberStyles';
+  import Activity from 'lucide-svelte/icons/activity';
+  import BookA from 'lucide-svelte/icons/book-a';
+  import BookOpen from 'lucide-svelte/icons/book-open';
+  import Bookmark from 'lucide-svelte/icons/bookmark';
+  import ChevronDown from 'lucide-svelte/icons/chevron-down';
+  import CircleAlert from 'lucide-svelte/icons/circle-alert';
+  import CircleCheck from 'lucide-svelte/icons/circle-check';
+  import Clock from 'lucide-svelte/icons/clock';
+  import Cloud from 'lucide-svelte/icons/cloud';
+  import Highlighter from 'lucide-svelte/icons/highlighter';
+  import Library from 'lucide-svelte/icons/library';
+  import RefreshCw from 'lucide-svelte/icons/refresh-cw';
+  import SlidersHorizontal from 'lucide-svelte/icons/sliders-horizontal';
+  import TriangleAlert from 'lucide-svelte/icons/triangle-alert';
+  import { headingMarker, panelClass } from '$lib/shared/ui/emberStyles';
   import { onDestroy, onMount } from 'svelte';
   import type { MessageKey } from '$lib/shared/i18n';
   import type { SyncScope } from '$lib/shared/types/book';
@@ -25,22 +38,18 @@
   const health = $derived(syncHealthState.health);
   const scopes = $derived(syncHealthState.scopes);
 
-  type ScopeEntry =
-    | { kind: 'row'; key: SyncScope; label: MessageKey }
-    | { kind: 'group'; label: MessageKey; scopes: { key: SyncScope; label: MessageKey }[] };
-  const scopeEntries: ScopeEntry[] = [
-    { kind: 'row', key: 'progress', label: 'sync.scope.progress' },
-    {
-      kind: 'group',
-      label: 'sync.scope.group.annotations',
-      scopes: [
-        { key: 'bookmarks', label: 'sync.scope.bookmarks' },
-        { key: 'highlights', label: 'sync.scope.highlights' },
-        { key: 'sessions', label: 'sync.scope.sessions' },
-      ],
-    },
-    { kind: 'row', key: 'catalog', label: 'sync.scope.catalog' },
-    { kind: 'row', key: 'dictionary', label: 'sync.scope.dictionary' },
+  type ScopeItem = { key: SyncScope; label: MessageKey };
+
+  const primaryScopes: ScopeItem[] = [
+    { key: 'progress', label: 'sync.scope.progress' },
+    { key: 'catalog', label: 'sync.scope.catalog' },
+    { key: 'dictionary', label: 'sync.scope.dictionary' },
+  ];
+
+  const annotationScopes: ScopeItem[] = [
+    { key: 'bookmarks', label: 'sync.scope.bookmarks' },
+    { key: 'highlights', label: 'sync.scope.highlights' },
+    { key: 'sessions', label: 'sync.scope.sessions' },
   ];
 
   function formatRelative(iso: string): string {
@@ -82,9 +91,31 @@
     return t('sync.status.upToDate');
   });
 
-  const statusClass = $derived(
-    statusKind === 'error' ? 'text-(--color-error)' : 'text-(--color-primary)',
-  );
+  const iconBadgeClass = $derived.by(() => {
+    if (statusKind === 'syncing') return 'bg-(--color-brand-soft) text-(--color-brand-text)';
+    if (statusKind === 'upToDate') return 'bg-(--color-success)/12 text-(--color-success)';
+    if (statusKind === 'error') return 'bg-(--color-error)/12 text-(--color-error)';
+    return 'bg-(--color-warning)/12 text-(--color-warning)';
+  });
+
+  const statusPillClass = $derived.by(() => {
+    if (statusKind === 'syncing') {
+      return 'border-(--color-brand)/30 bg-(--color-brand-soft) text-(--color-brand-text)';
+    }
+    if (statusKind === 'upToDate') {
+      return 'border-(--color-success)/30 bg-(--color-success)/10 text-(--color-success)';
+    }
+    if (statusKind === 'error') {
+      return 'border-(--color-error)/30 bg-(--color-error)/10 text-(--color-error)';
+    }
+    return 'border-(--color-warning)/30 bg-(--color-warning)/10 text-(--color-warning)';
+  });
+
+  const statusDotClass = $derived.by(() => {
+    if (statusKind === 'upToDate') return 'bg-(--color-success)';
+    if (statusKind === 'error') return 'bg-(--color-error)';
+    return 'bg-(--color-warning)';
+  });
 
   onMount(() => {
     void syncHealthState.refresh();
@@ -116,6 +147,39 @@
   }
 </script>
 
+{#snippet scopeIcon(scope: SyncScope)}
+  {#if scope === 'progress'}
+    <BookOpen size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+  {:else if scope === 'bookmarks'}
+    <Bookmark size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+  {:else if scope === 'highlights'}
+    <Highlighter size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+  {:else if scope === 'sessions'}
+    <Clock size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+  {:else if scope === 'catalog'}
+    <Library size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+  {:else}
+    <BookA size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+  {/if}
+{/snippet}
+
+{#snippet scopeToggle(item: ScopeItem)}
+  <label
+    class="flex cursor-pointer items-center justify-between gap-3 rounded-(--radius-md) border border-(--color-edge)/70 bg-(--color-surface-subtle)/60 px-3.5 py-2.5 transition-colors hover:border-(--color-brand)/40 hover:bg-(--color-surface-hover)"
+  >
+    <span class="flex min-w-0 items-center gap-2.5">
+      {@render scopeIcon(item.key)}
+      <span class="truncate text-sm font-medium text-(--color-primary)">{t(item.label)}</span>
+    </span>
+    <input
+      type="checkbox"
+      checked={scopes[item.key] !== false}
+      onchange={() => toggleScope(item.key)}
+      class="size-4 shrink-0 cursor-pointer accent-(--color-brand)"
+    />
+  </label>
+{/snippet}
+
 <section class="w-full max-w-5xl space-y-6">
   <header class="flex flex-col gap-1">
     <div class="flex items-center gap-3">
@@ -127,18 +191,105 @@
     <p class="text-sm text-(--color-text-muted)">{t('sync.subtitle')}</p>
   </header>
 
-  <!-- One derived status line; the text carries the state, not a colour dot. -->
-  <div class="{sectionClass} space-y-3">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <p
-        class="text-sm font-medium {statusClass}"
-        role="status"
-        aria-live="polite"
-        data-testid="sync-status"
+  <!-- Hero 2-column grid: NEXO Cloud Sync + Google Drive -->
+  <div class="grid gap-5 md:grid-cols-2">
+    <section class="{panelClass} flex flex-col justify-between gap-4 p-5">
+      <div class="space-y-4">
+        <div class="flex items-start gap-3">
+          <div
+            class="flex size-9 shrink-0 items-center justify-center rounded-(--radius-md) {iconBadgeClass}"
+            aria-hidden="true"
+          >
+            {#if statusKind === 'syncing'}
+              <RefreshCw size={17} strokeWidth={1.8} class="animate-spin" />
+            {:else if statusKind === 'upToDate'}
+              <CircleCheck size={17} strokeWidth={1.8} />
+            {:else if statusKind === 'error'}
+              <CircleAlert size={17} strokeWidth={1.8} />
+            {:else}
+              <Cloud size={17} strokeWidth={1.8} />
+            {/if}
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="m-0 text-base font-semibold text-(--color-primary)">NEXO Cloud</h2>
+              <span
+                class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium {statusPillClass}"
+                role="status"
+                aria-live="polite"
+                data-testid="sync-status"
+              >
+                {#if statusKind === 'syncing'}
+                  <RefreshCw size={11} strokeWidth={2.2} class="animate-spin" aria-hidden="true" />
+                {:else}
+                  <span class="size-1.5 shrink-0 rounded-full {statusDotClass}" aria-hidden="true"
+                  ></span>
+                {/if}
+                {statusText}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {#if authState.isAuthenticated}
+          <dl
+            class="grid grid-cols-2 gap-3 rounded-(--radius-md) border border-(--color-edge)/60 bg-(--color-surface-subtle) p-3 text-xs"
+          >
+            <div class="flex flex-col gap-0.5">
+              <dt class="text-(--color-text-muted)">{t('sync.lastSynced.label')}</dt>
+              <dd class="font-medium text-(--color-primary)" data-testid="sync-last-synced">
+                {lastSyncAt ? formatRelative(lastSyncAt) : t('sync.lastSynced.never')}
+              </dd>
+            </div>
+            <div class="flex flex-col gap-0.5 border-l border-(--color-edge)/60 pl-3">
+              <dt class="text-(--color-text-muted)">{t('sync.pending.label')}</dt>
+              <dd
+                class="font-medium tabular-nums text-(--color-primary)"
+                data-testid="sync-pending"
+              >
+                {t(pendingCount === 1 ? 'sync.pending.one' : 'sync.pending.other', {
+                  count: pendingCount,
+                })}
+              </dd>
+            </div>
+          </dl>
+
+          {#if discarded > 0}
+            <div
+              class="flex items-start gap-2 rounded-(--radius-md) border border-(--color-warning)/35 bg-(--color-warning)/10 px-3 py-2 text-xs text-(--color-warning)"
+              data-testid="sync-discarded"
+            >
+              <TriangleAlert size={14} strokeWidth={2} class="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>
+                {t(discarded === 1 ? 'sync.discarded.one' : 'sync.discarded.other', {
+                  count: discarded,
+                })}
+              </span>
+            </div>
+          {/if}
+
+          {#if clockOffset !== null && isClockOff(clockOffset)}
+            <div
+              class="flex items-start gap-2 rounded-(--radius-md) border border-(--color-warning)/35 bg-(--color-warning)/10 px-3 py-2 text-xs text-(--color-warning)"
+              data-testid="sync-clock-off"
+            >
+              <TriangleAlert size={14} strokeWidth={2} class="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>{t('sync.clockOff', { minutes: clockOffsetMinutes(clockOffset) })}</span>
+            </div>
+          {/if}
+        {:else}
+          <div
+            class="flex items-start gap-2 rounded-(--radius-md) border border-(--color-warning)/35 bg-(--color-warning)/10 px-3 py-2.5 text-xs text-(--color-warning)"
+          >
+            <CircleAlert size={14} strokeWidth={2} class="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{t('settings.authDescription')}</span>
+          </div>
+        {/if}
+      </div>
+
+      <div
+        class="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-(--color-edge)/60 pt-3.5"
       >
-        {statusText}
-      </p>
-      <div class="flex shrink-0 items-center gap-2">
         {#if statusKind === 'error'}
           <!-- T16 (#20): on failure the two buttons ran the same handler, so the
                screen presented two primaries for one decision. Retry keeps the
@@ -179,100 +330,84 @@
           </Button>
         {/if}
       </div>
-    </div>
-    {#if authState.isAuthenticated}
-      <dl class="grid grid-cols-1 gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
-        <div class="flex items-baseline justify-between gap-3">
-          <dt class="text-(--color-text-muted)">{t('sync.lastSynced.label')}</dt>
-          <dd class="text-(--color-primary)" data-testid="sync-last-synced">
-            {lastSyncAt ? formatRelative(lastSyncAt) : t('sync.lastSynced.never')}
-          </dd>
-        </div>
-        <div class="flex items-baseline justify-between gap-3">
-          <dt class="text-(--color-text-muted)">{t('sync.pending.label')}</dt>
-          <dd class="tabular-nums text-(--color-primary)" data-testid="sync-pending">
-            {t(pendingCount === 1 ? 'sync.pending.one' : 'sync.pending.other', {
-              count: pendingCount,
-            })}
-          </dd>
-        </div>
-      </dl>
-      {#if discarded > 0}
-        <p class="text-xs text-(--color-warning)" data-testid="sync-discarded">
-          {t(discarded === 1 ? 'sync.discarded.one' : 'sync.discarded.other', {
-            count: discarded,
-          })}
-        </p>
-      {/if}
-      {#if clockOffset !== null && isClockOff(clockOffset)}
-        <p class="text-xs text-(--color-warning)" data-testid="sync-clock-off">
-          {t('sync.clockOff', { minutes: clockOffsetMinutes(clockOffset) })}
-        </p>
-      {/if}
-    {:else}
-      <p class="text-xs text-(--color-warning)">{t('settings.authDescription')}</p>
-    {/if}
+    </section>
+
+    <DriveSection {t} />
   </div>
 
-  <DriveSection {t} />
-
   <!-- Advanced: scope controls and raw support values, collapsed by default. -->
-  <details class="group {sectionClass}">
+  <details class="group {panelClass} overflow-hidden">
     <summary
-      class="cursor-pointer select-none text-sm font-semibold text-(--color-primary) marker:text-(--color-brand-text) hover:text-(--color-brand-text)"
+      class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 select-none transition-colors hover:bg-(--color-surface-hover)/50 [&::-webkit-details-marker]:hidden"
     >
-      {t('sync.advanced.title')}
+      <span class="flex items-center gap-2.5 text-sm font-semibold text-(--color-primary)">
+        <SlidersHorizontal
+          size={16}
+          strokeWidth={1.8}
+          class="shrink-0 text-(--color-text-muted)"
+          aria-hidden="true"
+        />
+        {t('sync.advanced.title')}
+      </span>
+      <ChevronDown
+        size={16}
+        strokeWidth={1.8}
+        class="shrink-0 text-(--color-text-muted) transition-transform duration-200 group-open:rotate-180"
+        aria-hidden="true"
+      />
     </summary>
-    <div class="space-y-6 pt-5">
-      <div>
-        <h3 class="text-sm font-semibold text-(--color-primary)">{t('sync.scope.title')}</h3>
-        <div class="mt-3 divide-y divide-(--color-edge)">
-          {#each scopeEntries as entry, index (index)}
-            {#if entry.kind === 'row'}
-              <label class="flex cursor-pointer items-center justify-between gap-3 py-2">
-                <span class="text-sm text-(--color-primary)">{t(entry.label)}</span>
-                <input
-                  type="checkbox"
-                  checked={scopes[entry.key] !== false}
-                  onchange={() => toggleScope(entry.key)}
-                  class="size-4 accent-(--color-brand)"
-                />
-              </label>
-            {:else}
-              <div class="py-2">
-                <p class="text-xs font-medium text-(--color-text-muted)">
-                  {t(entry.label)}
-                </p>
-                <div class="mt-1 divide-y divide-(--color-edge)">
-                  {#each entry.scopes as scope (scope.key)}
-                    <label class="flex cursor-pointer items-center justify-between gap-3 py-2">
-                      <span class="text-sm text-(--color-primary)">{t(scope.label)}</span>
-                      <input
-                        type="checkbox"
-                        checked={scopes[scope.key] !== false}
-                        onchange={() => toggleScope(scope.key)}
-                        class="size-4 accent-(--color-brand)"
-                      />
-                    </label>
-                  {/each}
-                </div>
-              </div>
-            {/if}
+
+    <div class="space-y-5 border-t border-(--color-edge) px-5 pt-4 pb-5">
+      <div class="space-y-4">
+        <div>
+          <h3 class="m-0 text-sm font-semibold text-(--color-primary)">{t('sync.scope.title')}</h3>
+          <p class="mt-1 mb-0 text-xs text-(--color-text-muted)">{t('sync.scope.hint')}</p>
+        </div>
+
+        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {#each primaryScopes as item (item.key)}
+            {@render scopeToggle(item)}
           {/each}
         </div>
-        <p class="mt-3 text-xs text-(--color-text-muted)">{t('sync.scope.hint')}</p>
+
+        <div class="space-y-2">
+          <p class="m-0 text-xs font-medium text-(--color-text-muted)">
+            {t('sync.scope.group.annotations')}
+          </p>
+          <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {#each annotationScopes as item (item.key)}
+              {@render scopeToggle(item)}
+            {/each}
+          </div>
+        </div>
       </div>
 
-      <div>
-        <h3 class="text-sm font-semibold text-(--color-primary)">{t('sync.raw.title')}</h3>
-        <dl class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
+      <div class="border-t border-(--color-edge) pt-4">
+        <div class="flex items-center gap-2">
+          <Activity
+            size={15}
+            strokeWidth={1.8}
+            class="shrink-0 text-(--color-text-muted)"
+            aria-hidden="true"
+          />
+          <h3 class="m-0 text-sm font-semibold text-(--color-primary)">{t('sync.raw.title')}</h3>
+        </div>
+        <dl
+          class="mt-3 grid grid-cols-1 gap-3 rounded-(--radius-md) border border-(--color-edge)/60 bg-(--color-surface-subtle) p-3 text-xs sm:grid-cols-2"
+        >
           <div class="flex items-baseline justify-between gap-3">
             <dt class="text-(--color-text-muted)">{t('sync.raw.realtime')}</dt>
-            <dd class="truncate text-(--color-primary)">{health?.realtimeStatus ?? '—'}</dd>
+            <dd class="truncate font-medium text-(--color-primary)">
+              {health?.realtimeStatus ?? '—'}
+            </dd>
           </div>
           <div class="flex items-baseline justify-between gap-3">
             <dt class="text-(--color-text-muted)">{t('sync.raw.lastError')}</dt>
-            <dd class="truncate {rawError ? 'text-(--color-error)' : 'text-(--color-primary)'}">
+            <dd
+              class="truncate font-medium {rawError
+                ? 'text-(--color-error)'
+                : 'text-(--color-primary)'}"
+            >
               {rawError ?? t('sync.raw.none')}
             </dd>
           </div>

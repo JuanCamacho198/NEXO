@@ -1,26 +1,25 @@
 <script lang="ts">
-  import { sectionClass } from '$lib/shared/ui/emberStyles';
-  import { headingMarker } from '$lib/shared/ui/emberStyles';
+  import { headingMarker, panelClass } from '$lib/shared/ui/emberStyles';
   /**
    * "Menú de selección" — the single settings surface for the selection menu
    * (D6).
    *
    * The menu the reader sees after selecting text (or opening a saved highlight)
    * offers several options, and this tab is where each one is configured. Today
-   * it holds two:
+   * it holds three:
    *
-   *   1. Translation — its own save button for the pair, plus the history.
+   *   1. Translation — unified card with its own save button for the pair and a
+   *      compact history box.
    *   2. Definition  — the language definitions are written in.
-   *
-   * The structure is deliberately flat: one `<section>` per option, each with a
-   * title and a subtitle, so the next option (highlighting, dictionary, copy,
-   * note…) is a new `<section>` here and a new `settings.selectionMenu.<option>.*`
-   * key group — nothing else in the panel has to change or be re-registered.
+   *   3. Dictionary marks — how saved dictionary words are marked in the reader,
+   *      with a live preview.
    *
    * The translation block is `SettingsTranslationTab`, reused rather than
    * copied: it already owns its markup, the "infer" mapping and the history
    * list, and a second copy would be a second place for that logic to drift.
    */
+  import BookOpen from 'lucide-svelte/icons/book-open';
+  import Highlighter from 'lucide-svelte/icons/highlighter';
   import type { MessageKey } from '$lib/shared/i18n';
   import type { UiLocale, TranslationCacheEntryDto } from '$lib/shared/types';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
@@ -28,6 +27,7 @@
   import { dictionaryMarkSetting } from '$lib/shared/stores/dictionaryMarkSetting.svelte';
   import {
     DICTIONARY_MARK_MODES,
+    dictionaryMarkModeCss,
     parseDictionaryMarkMode,
   } from '$lib/shared/dictionary/dictionaryMarkStyle';
   import {
@@ -106,6 +106,15 @@
 
   const definitionValue = $derived(definitionLanguage ?? APP_LANGUAGE_VALUE);
 
+  /** Exact reader mark CSS applied live to the sample word in the preview card. */
+  const markPreviewWordStyle = $derived(dictionaryMarkModeCss(dictionaryMarkSetting.mode));
+
+  const previewCopy = $derived(
+    locale === 'en'
+      ? { before: 'Reading opens ', word: 'unexpected', after: ' paths on every page.' }
+      : { before: 'La lectura abre caminos ', word: 'inesperados', after: ' en cada página.' },
+  );
+
   function handleDefinitionChange(value: string): void {
     onDefinitionLanguageChange(value === APP_LANGUAGE_VALUE ? null : value);
   }
@@ -145,20 +154,12 @@
       </p>
     {/if}
 
-    <!-- ── Option 1: Translation ──────────────────────────────────────────────
-         The reused block renders its own card; only its heading is scoped to
-         this tab, so the option is named in the menu's vocabulary. -->
-    <div class="{sectionClass} flex flex-col gap-1">
-      <h2 class="text-base font-semibold text-(--color-primary)">
-        {t('settings.selectionMenu.translation.title')}
-      </h2>
-      <p class="text-sm text-(--color-text-muted)">
-        {t('settings.selectionMenu.translation.subtitle')}
-      </p>
-    </div>
+    <!-- ── Option 1: Translation (unified card) ────────────────────────────── -->
     <SettingsTranslationTab
       {t}
       showHeader={false}
+      cardTitle={t('settings.selectionMenu.translation.title')}
+      cardSubtitle={t('settings.selectionMenu.translation.subtitle')}
       {sourceLanguage}
       {targetLanguage}
       {history}
@@ -172,57 +173,92 @@
       {onClearHistory}
     />
 
-    <!-- ── Option 2: Definition ───────────────────────────────────────────────
-         NEXT OPTION GOES HERE: copy this card's shape, add a heading pair with
-         `settings.selectionMenu.<option>.title` / `.subtitle` and the control
-         itself. No other file needs to change. -->
-    <div class="{sectionClass} space-y-4">
-      <header class="flex flex-col gap-1">
-        <h2 class="text-base font-semibold text-(--color-primary)">
-          {t('settings.selectionMenu.definition.title')}
-        </h2>
-        <p class="text-sm text-(--color-text-muted)">
-          {t('settings.selectionMenu.definition.subtitle')}
-        </p>
-      </header>
+    <!-- ── Options 2 & 3: Definition & Dictionary Marks (2-column grid) ────── -->
+    <div class="grid gap-5 md:grid-cols-2" data-testid="selection-menu-secondary-grid">
+      <!-- Left Card: Definition -->
+      <article class="{panelClass} flex flex-col justify-between gap-5 p-6">
+        <header class="flex items-start gap-3.5">
+          <div
+            class="flex size-10 shrink-0 items-center justify-center rounded-(--radius-md) bg-(--color-brand-soft) text-(--color-brand-text)"
+            aria-hidden="true"
+          >
+            <BookOpen size={18} strokeWidth={1.8} />
+          </div>
+          <div class="min-w-0 flex-1">
+            <h2 class="text-base font-semibold text-(--color-primary)">
+              {t('settings.selectionMenu.definition.title')}
+            </h2>
+            <p class="mt-1 text-sm leading-relaxed text-(--color-text-muted)">
+              {t('settings.selectionMenu.definition.subtitle')}
+            </p>
+          </div>
+        </header>
 
-      <div class="flex flex-col gap-2">
-        <label class="text-sm font-medium text-(--color-primary)" for="definition-language">
-          {t('settings.selectionMenu.definition.languageLabel')}
-        </label>
-        <Dropdown
-          options={definitionOptions}
-          value={definitionValue}
-          onchange={(detail) => handleDefinitionChange(detail.value)}
-          class="w-full sm:max-w-sm"
-        />
-        <p class="text-xs text-(--color-text-muted)">
-          {t('settings.selectionMenu.definition.languageHint')}
-        </p>
-      </div>
-    </div>
+        <div class="flex flex-col gap-2">
+          <label class="text-sm font-medium text-(--color-primary)" for="definition-language">
+            {t('settings.selectionMenu.definition.languageLabel')}
+          </label>
+          <Dropdown
+            options={definitionOptions}
+            value={definitionValue}
+            onchange={(detail) => handleDefinitionChange(detail.value)}
+            class="w-full"
+          />
+          <p class="text-xs leading-relaxed text-(--color-text-muted)">
+            {t('settings.selectionMenu.definition.languageHint')}
+          </p>
+        </div>
+      </article>
 
-    <div class="{sectionClass} space-y-4">
-      <header class="flex flex-col gap-1">
-        <h2 class="text-base font-semibold text-(--color-primary)">
-          {t('settings.selectionMenu.marks.title')}
-        </h2>
-        <p class="text-sm text-(--color-text-muted)">
-          {t('settings.selectionMenu.marks.subtitle')}
-        </p>
-      </header>
+      <!-- Right Card: Dictionary Marks + Live Visual Preview -->
+      <article class="{panelClass} flex flex-col justify-between gap-5 p-6">
+        <header class="flex items-start gap-3.5">
+          <div
+            class="flex size-10 shrink-0 items-center justify-center rounded-(--radius-md) bg-(--color-brand-soft) text-(--color-brand-text)"
+            aria-hidden="true"
+          >
+            <Highlighter size={18} strokeWidth={1.8} />
+          </div>
+          <div class="min-w-0 flex-1">
+            <h2 class="text-base font-semibold text-(--color-primary)">
+              {t('settings.selectionMenu.marks.title')}
+            </h2>
+            <p class="mt-1 text-sm leading-relaxed text-(--color-text-muted)">
+              {t('settings.selectionMenu.marks.subtitle')}
+            </p>
+          </div>
+        </header>
 
-      <div class="flex flex-col gap-2">
-        <span class="text-sm font-medium text-(--color-primary)">
-          {t('settings.selectionMenu.marks.label')}
-        </span>
-        <Dropdown
-          options={markOptions}
-          value={dictionaryMarkSetting.mode}
-          onchange={(detail) => dictionaryMarkSetting.set(parseDictionaryMarkMode(detail.value))}
-          class="w-full sm:max-w-sm"
-        />
-      </div>
+        <div class="space-y-4">
+          <div class="flex flex-col gap-2">
+            <span class="text-sm font-medium text-(--color-primary)">
+              {t('settings.selectionMenu.marks.label')}
+            </span>
+            <Dropdown
+              options={markOptions}
+              value={dictionaryMarkSetting.mode}
+              onchange={(detail) => dictionaryMarkSetting.set(parseDictionaryMarkMode(detail.value))}
+              class="w-full"
+            />
+          </div>
+
+          <!-- Live mini preview of how the selected mark looks on reader text -->
+          <div
+            class="rounded-(--radius-md) border border-(--color-edge) bg-(--color-surface-subtle) px-4 py-3"
+            data-testid="dictionary-mark-preview"
+            data-mark-mode={dictionaryMarkSetting.mode}
+            aria-hidden="true"
+          >
+            <p class="font-serif text-sm leading-relaxed text-(--color-primary)">
+              {previewCopy.before}<span
+                data-testid="dictionary-mark-preview-word"
+                class="inline-block px-0.5 transition-all"
+                style={markPreviewWordStyle}>{previewCopy.word}</span
+              >{previewCopy.after}
+            </p>
+          </div>
+        </div>
+      </article>
     </div>
   </section>
 </div>

@@ -66,6 +66,21 @@ const messages: Record<string, string> = {
   'settings.privacy.sendTelemetry': 'Send telemetry',
   'settings.privacy.telemetryOn': 'On',
   'settings.privacy.telemetryOff': 'Off',
+  'settings.data.summary.booksOne': '1 book',
+  'settings.data.summary.booksMany': '{{count}} books',
+  'settings.data.summary.collectionsOne': '1 collection',
+  'settings.data.summary.collectionsMany': '{{count}} collections',
+  'settings.data.summary.driveConnected': 'Drive connected',
+  'settings.data.summary.driveDisconnected': 'Drive not connected',
+  'settings.data.highlightsConfigureButton': 'Configure & export…',
+  'settings.data.highlightsJsonButton': 'JSON',
+  'settings.data.libraryAndCollectionsTitle': 'Library & collections',
+  'settings.data.libraryAndCollectionsDescription':
+    'Titles, reading progress, and custom collections.',
+  'settings.data.advancedOptions': 'Advanced options',
+  'settings.data.advancedOptionsDescription': 'Diagnostics and developer tools',
+  'highlightsExport.settingsCardTitle': 'Export highlights & notes',
+  'highlightsExport.settingsCardDescription': 'Save or copy highlights as Markdown or plain text.',
 };
 
 const t = (key: string, params?: Record<string, string | number>): string => {
@@ -91,6 +106,7 @@ function baseProps() {
     dictionaryExportError: null as string | null,
     dictionaryImportResult: null as string | null,
     dictionaryImportError: null as string | null,
+    isDriveConnected: true,
     onExportLibrary: vi.fn(),
     onExportHighlights: vi.fn(),
     onExportCollections: vi.fn(),
@@ -218,28 +234,36 @@ describe('SettingsDataTab dictionary transfer group', () => {
 });
 
 describe('SettingsDataTab grouping and order', () => {
-  // Clearing the cache lives in Storage (its "free up space" is the same
-  // operation), add-ons in the Addons screen and reminders in Account, so the
-  // Data tab keeps only what moves data in and out, then privacy.
-  it('renders the three group headings, the Drive backup last', () => {
+  // Option A compact layout: Quick Backup hero grid first, Export by Category
+  // 2x2 grid second, and Privacy & Advanced (with collapsible debug) last.
+  it('renders the three group headings in Option A order: Backup, Export, Privacy & advanced', () => {
     renderTab();
 
     const headings = screen
       .getAllByRole('heading', { level: 3 })
       .map((heading) => heading.textContent?.trim());
-    expect(headings).toEqual(['Export', 'Privacy & advanced', 'Backup']);
+    expect(headings).toEqual(['Backup', 'Export', 'Privacy & advanced']);
   });
 
-  it('places the cold backup last, after export and privacy', () => {
+  it('orders the three sections: backup, export, privacy-addons', () => {
     const { container } = renderTab();
     const order = Array.from(container.querySelectorAll('[data-testid^="settings-group-"]')).map(
       (h) => h.getAttribute('data-testid'),
     );
     expect(order).toEqual([
+      'settings-group-backup',
       'settings-group-export',
       'settings-group-privacy-addons',
-      'settings-group-backup',
     ]);
+  });
+
+  it('renders summary pills for books, collections, and Drive status', () => {
+    renderTab({ isDriveConnected: false });
+
+    const pills = screen.getByTestId('data-summary-pills');
+    expect(pills).toHaveTextContent('0 books');
+    expect(pills).toHaveTextContent('0 collections');
+    expect(screen.getByTestId('drive-status-pill')).toHaveTextContent('Drive not connected');
   });
 
   it('no longer duplicates the cache, add-on or notification controls', () => {
@@ -351,28 +375,34 @@ describe('SettingsDataTab export scopes and boundary (EXP-03/06/07)', () => {
     expect(props.onExportBook).toHaveBeenCalledWith('b1');
   });
 
-  it('forwards the only-with-note filter toggle', async () => {
-    const { props } = renderTab();
-    const toggle = screen.getByTestId('annotations-only-with-note') as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
-
-    await fireEvent.click(toggle);
-    expect(props.onAnnotationsOnlyWithNoteChange).toHaveBeenCalledWith(true);
+  it('exposes the unified highlights modal trigger alongside the quick JSON export', () => {
+    renderTab();
+    expect(screen.getByTestId('open-highlights-export-modal-button')).toBeInTheDocument();
+    expect(screen.getByTestId('export-highlights-button')).toBeInTheDocument();
   });
 });
 
 describe('SettingsDataTab privacy switch', () => {
-  it('exposes the telemetry control as a switch with aria-checked', () => {
+  it('exposes the telemetry control as a switch enabled by default', () => {
+    localStorage.clear();
     renderTab();
 
     const toggle = screen.getByRole('switch', { name: /Send telemetry/ });
-    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
   });
 });
 
-describe('SettingsDataTab atom switches (UI-04)', () => {
-  it('renders the telemetry and debug switches through the Button atom', () => {
+describe('SettingsDataTab atom switches and collapsible advanced options (UI-04)', () => {
+  it('keeps debug options collapsed by default and reveals the debug switch when expanded', async () => {
     renderTab();
+
+    const advancedToggle = screen.getByTestId('advanced-options-toggle');
+    expect(advancedToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('debug-enabled-switch')).toBeNull();
+    expect(screen.getByTestId('privacy-telemetry-switch')).toBeInTheDocument();
+
+    await fireEvent.click(advancedToggle);
+    expect(advancedToggle).toHaveAttribute('aria-expanded', 'true');
 
     const switches = screen.getAllByRole('switch');
     expect(switches).toHaveLength(2);
