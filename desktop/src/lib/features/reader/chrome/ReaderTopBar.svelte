@@ -2,6 +2,7 @@
   import ALargeSmall from 'lucide-svelte/icons/a-large-small';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
   import CloudOff from 'lucide-svelte/icons/cloud-off';
+  import Download from 'lucide-svelte/icons/download';
   import Maximize from 'lucide-svelte/icons/maximize';
   import Minimize from 'lucide-svelte/icons/minimize';
   import Search from 'lucide-svelte/icons/search';
@@ -19,12 +20,14 @@
     isFullscreen: boolean;
     visible: boolean;
     isOffline?: boolean;
+    highlightCount?: number;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onBackToHome: () => void;
     onToggleToc: () => void;
     onToggleSearch: () => void;
     onToggleTextSettings: () => void;
     onToggleFullscreen: () => void;
+    onExportHighlights?: () => void;
   };
 
   let {
@@ -36,12 +39,14 @@
     isFullscreen,
     visible,
     isOffline = false,
+    highlightCount = 0,
     t,
     onBackToHome,
     onToggleToc,
     onToggleSearch,
     onToggleTextSettings,
     onToggleFullscreen,
+    onExportHighlights,
   }: Props = $props();
 
   const barTransform = $derived(visible ? 'translate-y-0' : '-translate-y-full');
@@ -58,6 +63,9 @@
   const FullscreenIcon = $derived(isFullscreen ? Minimize : Maximize);
   const fullscreenLabel = $derived(
     isFullscreen ? t('pdf.fullscreenExit') : t('pdf.fullscreenEnter'),
+  );
+  const exportHighlightsLabel = $derived(
+    highlightCount > 0 ? t('highlightsExport.openAction') : t('highlightsExport.noHighlightsInBook'),
   );
 </script>
 
@@ -141,6 +149,19 @@
       >
         <ALargeSmall size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
       </button>
+      {#if onExportHighlights}
+        <button
+          type="button"
+          onclick={onExportHighlights}
+          disabled={highlightCount === 0}
+          class="{chromeIconButton('toggle', false)} disabled:cursor-not-allowed disabled:opacity-40"
+          aria-label={exportHighlightsLabel}
+          title={exportHighlightsLabel}
+          data-testid="reader-export-highlights-button"
+        >
+          <Download size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
+        </button>
+      {/if}
     </div>
     <div class={CHROME_DIVIDER} aria-hidden="true"></div>
     <button
