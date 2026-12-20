@@ -13,4 +13,37 @@
         <item quantity="one">%d libro</item>
         <item quantity="other">%d libros</item>
     </plurals>
+    <string name="export_highlights_sheet_title">Exportar subrayados</string>
+    <string name="export_highlights_format_label">Formato</string>
+    <string name="export_highlights_format_markdown">Markdown (.md)</string>
+    <string name="export_highlights_format_plain_text">Texto plano (.txt)</string>
+    <string name="export_highlights_book_label">Libro</string>
+    <string name="export_highlights_all_books">Todos los libros</string>
+    <string name="export_highlights_include_notes">Incluir notas</string>
+    <string name="export_highlights_include_colors">Incluir colores</string>
+    <string name="export_highlights_include_tags">Incluir etiquetas</string>
+    <string name="export_highlights_action_share">Compartir</string>
+    <string name="export_highlights_action_save">Guardar archivo</string>
+    <string name="export_highlights_action_copy">Copiar</string>
+    <string name="export_highlights_copied">Subrayados copiados al portapapeles</string>
+    <string name="export_highlights_saved">Archivo guardado</string>
+    <string name="export_highlights_error">No se pudieron exportar los subrayados</string>
+    <string name="export_highlights_empty">No hay subrayados para exportar</string>
+    <string name="export_highlights_default_title">Subrayados</string>
+    <string name="export_highlights_note_label">Nota</string>
+    <string name="export_highlights_default_filename">subrayados</string>
+    <string name="export_highlights_color_yellow">Amarillo</string>
+    <string name="export_highlights_color_green">Verde</string>
+    <string name="export_highlights_color_blue">Azul</string>
+    <string name="export_highlights_color_orange">Naranja</string>
+    <string name="export_highlights_color_red">Rojo</string>
+    <string name="export_highlights_page_label">Página %1$d</string>
+    <plurals name="export_highlights_count">
+        <item quantity="one">%d subrayado</item>
+        <item quantity="other">%d subrayados</item>
+    </plurals>
+    <plurals name="export_highlights_book_count">
+        <item quantity="one">%d libro</item>
+        <item quantity="other">%d libros</item>
+    </plurals>
 </resources>

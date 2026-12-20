@@ -47,6 +47,8 @@ fun HighlightsHeaderSection(
     onSearchClick: () -> Unit,
     syncState: HighlightsSyncState,
     isManualTriggered: Boolean = false,
+    showExportAction: Boolean = false,
+    onExportClick: () -> Unit = {},
 ) {
     val isSyncing = syncState is HighlightsSyncState.Syncing
     val isSynced = syncState is HighlightsSyncState.Synced
@@ -67,6 +69,15 @@ fun HighlightsHeaderSection(
         streakContentDescription = identity.streakContentDescription,
         backContentDescription = stringResource(R.string.nav_back),
         actions = {
+            if (showExportAction) {
+                NexoIconButton(
+                    icon = NexoIcons.Share,
+                    contentDescription = stringResource(R.string.highlights_export_action),
+                    onClick = onExportClick,
+                    size = NexoDimens.topBarActionTarget,
+                    iconSize = NexoDimens.topBarActionIcon,
+                )
+            }
             NexoIconButton(
                 icon = NexoIcons.Search,
                 contentDescription = stringResource(R.string.search_label),

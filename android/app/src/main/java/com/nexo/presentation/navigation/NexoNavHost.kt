@@ -732,6 +732,7 @@ fun NexoNavHost(
                                 driveColdBackupService = driveColdBackupService,
                                 cacheRepository = cacheRepository,
                                 libraryRepository = libraryRepository,
+                                readerRepository = readerRepository,
                                 activeUserProvider = activeUserProvider,
                                 translationPreferences = translationPreferences,
                                 translationHistoryRepository = translationHistoryRepository,

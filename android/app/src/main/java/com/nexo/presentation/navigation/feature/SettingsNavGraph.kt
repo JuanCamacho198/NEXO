@@ -32,6 +32,7 @@ import com.nexo.domain.repository.CacheRepository
 import com.nexo.domain.repository.DefinitionHistoryRepository
 import com.nexo.domain.repository.DictionaryRepository
 import com.nexo.domain.repository.LibraryRepository
+import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.StorageRepository
 import com.nexo.domain.repository.TranslationHistoryRepository
 import com.nexo.domain.session.ActiveUserProvider
@@ -69,6 +70,7 @@ fun NavGraphBuilder.settingsGraph(
     driveColdBackupService: DriveColdBackupService,
     cacheRepository: CacheRepository,
     libraryRepository: LibraryRepository,
+    readerRepository: ReaderRepository,
     activeUserProvider: ActiveUserProvider,
     translationPreferences: TranslationPreferences,
     translationHistoryRepository: TranslationHistoryRepository,
@@ -163,6 +165,7 @@ fun NavGraphBuilder.settingsGraph(
             driveColdBackupService = driveColdBackupService,
             cacheRepository = cacheRepository,
             libraryRepository = libraryRepository,
+            readerRepository = readerRepository,
             activeUser = activeUserProvider,
             translationPreferences = translationPreferences,
             translationHistoryRepository = translationHistoryRepository,

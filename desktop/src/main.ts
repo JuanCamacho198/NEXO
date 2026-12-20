@@ -35,7 +35,7 @@ const initLogger = async (): Promise<void> => {
   logger.registerSink(tauriSink);
 
   const sentrySettings = await getSentrySettings();
-  void syncTelemetryConsent(sentrySettings.enabled && sentrySettings.dsn.length > 0);
+  void syncTelemetryConsent(sentrySettings.enabled);
   if (sentrySettings.dsn) {
     const sentrySink = new SentrySink(sentrySettings);
     logger.registerSink(sentrySink);

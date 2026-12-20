@@ -45,6 +45,10 @@ const dictionary: Record<string, string> = {
   'settings.about.reportIssueTitle': '¿Algo no funciona?',
   'settings.about.support': 'Apoya el proyecto',
   'settings.about.legal': 'Licencia y créditos',
+  'settings.about.creditsTitle': 'Créditos y atribuciones',
+  'settings.about.creditsDescription': 'Efectos de sonido, tipografía y avisos de código abierto.',
+  'settings.about.sounds': 'Sonidos: Freesound.',
+  'settings.about.fonts': 'Tipografías: Inter, Lora y JetBrains Mono.',
   'settings.about.reportIssue': 'Reportar un problema',
   'settings.about.starBody':
     'Si NEXO te sirve, una estrella en GitHub ayuda a que más gente lo encuentre.',
@@ -205,5 +209,21 @@ describe('SettingsAboutTab', () => {
     await user.click(buttons[0]!);
     expect(openUrl).toHaveBeenCalledTimes(1);
     expect(openUrl).toHaveBeenCalledWith(REPOSITORY_URL);
+  });
+
+  it('collapses credits & attributions by default and reveals them on toggle', async () => {
+    const user = userEvent.setup();
+    renderAbout();
+
+    const toggle = screen.getByTestId('about-credits-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('about-sounds-credit')).toBeNull();
+    expect(screen.queryByTestId('about-fonts-credit')).toBeNull();
+
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('about-sounds-credit')).toBeInTheDocument();
+    expect(screen.getByTestId('about-fonts-credit')).toBeInTheDocument();
   });
 });

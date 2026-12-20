@@ -1,10 +1,8 @@
 <script lang="ts">
-  import { sectionClass } from '$lib/shared/ui/emberStyles';
-  import { headingMarker } from '$lib/shared/ui/emberStyles';
+  import { headingMarker, panelClass } from '$lib/shared/ui/emberStyles';
   import { GoogleLoginButton } from '$lib/features/library';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
   import { Button } from '$lib/shared/ui';
-  import Panel from '$lib/shared/ui/layout/Panel.svelte';
   import ProfileCard from './ProfileCard.svelte';
   import SettingsNotificationsSection from './SettingsNotificationsSection.svelte';
   import ToursSettingsSection from '$lib/features/tours/ToursSettingsSection.svelte';
@@ -17,8 +15,12 @@
   import type { createSettingsProfile } from '../useSettingsProfile.svelte';
   import type { createSettingsLocale } from '../useSettingsLocale.svelte';
   import { setTheme, theme } from '$lib/shared/stores/theme';
+  import Globe from 'lucide-svelte/icons/globe';
+  import Laptop from 'lucide-svelte/icons/laptop';
   import Moon from 'lucide-svelte/icons/moon';
+  import Palette from 'lucide-svelte/icons/palette';
   import Sun from 'lucide-svelte/icons/sun';
+  import Target from 'lucide-svelte/icons/target';
 
   type ProfileState = ReturnType<typeof createSettingsProfile>;
   type LocaleState = ReturnType<typeof createSettingsLocale>;
@@ -197,12 +199,19 @@
       <p class="text-sm text-(--color-text-muted)">{t('settings.account.subtitle')}</p>
     </header>
 
-    <!-- Session and profile are one block: the account row says who is signed
-      in and holds sign-out; signed out, the Google button sits under it. -->
-    <Panel
-      title={t('settings.authentication')}
-      subtitle={authState.isAuthenticated ? undefined : t('settings.authDescription')}
-    >
+    <!-- Block 1: Profile & Connected Devices -->
+    <section class="{panelClass} p-6" aria-labelledby="account-auth-heading">
+      <div class="mb-4">
+        <h2 id="account-auth-heading" class="m-0 text-base font-semibold text-(--color-primary)">
+          {t('settings.authentication')}
+        </h2>
+        {#if !authState.isAuthenticated}
+          <p class="mt-1 mb-0 text-sm leading-relaxed text-(--color-text-muted)">
+            {t('settings.authDescription')}
+          </p>
+        {/if}
+      </div>
+
       <ProfileCard {profile} {isProfileLoading} {profileError} {t}>
         {#snippet actions()}
           {#if authState.isAuthenticated}
@@ -217,49 +226,83 @@
           {/if}
         {/snippet}
       </ProfileCard>
+
       <!-- Stays mounted when signed in: it owns the "signed in" toast. Its own
         status box is off here because the account row already says it. -->
       <div class="max-w-sm {authState.isAuthenticated ? '' : 'mt-5'}">
         <GoogleLoginButton {t} showSignedInStatus={false} />
       </div>
+
       {#if settingsUnavailable}
         <p
-          class="mb-2 rounded border border-(--color-warning)/40 bg-(--color-warning)/10 px-2 py-1 text-xs text-(--color-primary)"
+          class="mt-3 mb-0 rounded border border-(--color-warning)/40 bg-(--color-warning)/10 px-2.5 py-1.5 text-xs text-(--color-primary)"
         >
           {settingsUnavailable}
         </p>
       {/if}
       {#if settingsError}
         <p
-          class="mb-2 rounded border border-(--color-error)/40 bg-(--color-error-soft) px-2 py-1 text-xs text-(--color-primary)"
+          class="mt-3 mb-0 rounded border border-(--color-error)/40 bg-(--color-error-soft) px-2.5 py-1.5 text-xs text-(--color-primary)"
         >
           {settingsError}
         </p>
       {/if}
-    </Panel>
 
-    {#if authState.isAuthenticated && authState.userId}
-      <!-- Device rows are open rows under the section hairline, like every other block. -->
-      <div class="{sectionClass} space-y-3">
-        <h3 class="mt-0 mb-2 text-base font-semibold text-(--color-primary)">
-          {t('settings.connectedDevices.title')}
-        </h3>
-        <ConnectedDevices
-          {devices}
-          error={devicesError}
-          isLoading={devicesLoading}
-          onremove={handleRemoveDevice}
-          {t}
-        />
-      </div>
-    {/if}
+      {#if authState.isAuthenticated && authState.userId}
+        <div class="mt-6 space-y-3 border-t border-(--color-edge) pt-5">
+          <div class="flex items-center gap-2">
+            <Laptop
+              size={15}
+              strokeWidth={1.8}
+              class="shrink-0 text-(--color-text-muted)"
+              aria-hidden="true"
+            />
+            <h3 class="m-0 text-sm font-semibold text-(--color-primary)">
+              {t('settings.connectedDevices.title')}
+            </h3>
+          </div>
+          <ConnectedDevices
+            {devices}
+            error={devicesError}
+            isLoading={devicesLoading}
+            onremove={handleRemoveDevice}
+            {t}
+          />
+        </div>
+      {/if}
+    </section>
 
-    <Panel>
-      <div class="grid gap-x-8 gap-y-5 sm:grid-cols-2">
-        <div>
-          <span class="mb-2 block text-sm font-medium text-(--color-primary)"
-            >{t('settings.language')}</span
+    <!-- Block 2: Preferences & Reading Habit -->
+    <div class="grid gap-5 md:grid-cols-2">
+      <!-- Left Card: Appearance & Language -->
+      <section class="{panelClass} flex flex-col gap-5 p-5">
+        <div class="flex items-start gap-3">
+          <div
+            class="flex size-9 shrink-0 items-center justify-center rounded-(--radius-md) bg-(--color-surface-subtle) text-(--color-primary)"
+            aria-hidden="true"
           >
+            <Palette size={17} strokeWidth={1.8} />
+          </div>
+          <div class="min-w-0 flex-1">
+            <h2 class="m-0 text-base font-semibold text-(--color-primary)">
+              {t('settings.account.preferencesTitle')}
+            </h2>
+            <p class="mt-1 mb-0 text-sm leading-relaxed text-(--color-text-muted)">
+              {t('settings.account.preferencesDescription')}
+            </p>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <span class="flex items-center gap-2 text-sm font-medium text-(--color-primary)">
+            <Globe
+              size={15}
+              strokeWidth={1.8}
+              class="shrink-0 text-(--color-text-muted)"
+              aria-hidden="true"
+            />
+            {t('settings.language')}
+          </span>
           <Dropdown
             options={localeOptions}
             value={locale}
@@ -267,15 +310,22 @@
             onchange={({ value }) => handleLocaleChange(value)}
           />
         </div>
-        <div>
-          <span class="mb-2 block text-sm font-medium text-(--color-primary)"
-            >{t('settings.theme')}</span
-          >
+
+        <div class="space-y-2 border-t border-(--color-edge) pt-4">
+          <span class="flex items-center gap-2 text-sm font-medium text-(--color-primary)">
+            <Sun
+              size={15}
+              strokeWidth={1.8}
+              class="shrink-0 text-(--color-text-muted)"
+              aria-hidden="true"
+            />
+            {t('settings.theme')}
+          </span>
           <!-- Segmented pair in the same track as the settings tabs: the active
                side takes the ember wash and outline. Selection is also in
                `aria-pressed`. -->
           <div
-            class="flex w-fit gap-1 rounded-full border border-(--color-edge) bg-(--color-home-card) p-1"
+            class="flex w-fit gap-1 rounded-full border border-(--color-edge) bg-(--color-surface-subtle) p-1"
             role="group"
             aria-label={t('settings.theme')}
           >
@@ -299,77 +349,103 @@
             </Button>
           </div>
         </div>
-      </div>
-    </Panel>
+      </section>
 
-    <!-- No Panel title: the h3 below must stay an h3 (heading-order test).
-         Padding is none because the row keeps its own inner spacing. -->
-    <Panel aria-label={t('settings.daily_goal_label')} padding="none">
-      <div class="flex items-center justify-between gap-3">
-        <h3 class="m-0 min-w-0 text-base font-semibold text-(--color-primary)">
-          {t('settings.daily_goal_label')}
-          <span class="font-normal text-(--color-brand-text) tabular-nums">
-            · {savedDailyGoalMinutes} min</span
+      <!-- Right Card: Reading Habit (Daily Goal + Reminders) -->
+      <section class="{panelClass} flex flex-col gap-4 p-5">
+        <div class="flex items-start gap-3">
+          <div
+            class="flex size-9 shrink-0 items-center justify-center rounded-(--radius-md) bg-(--color-brand-soft) text-(--color-brand-text)"
+            aria-hidden="true"
           >
-        </h3>
-        <Button
-          variant="secondary"
-          size="sm"
-          id={GOAL_TRIGGER_ID}
-          aria-expanded={isGoalEditorOpen}
-          aria-controls="daily-goal-options"
-          onclick={toggleGoalEditor}
-        >
-          {isGoalEditorOpen ? t('settings.daily_goal_close') : t('settings.daily_goal_change')}
-        </Button>
-      </div>
-
-      {#if isDailyGoalLocal}
-        <p class="mt-1 mb-0 text-xs text-(--color-text-muted)">
-          {t('settings.daily_goal_local_hint')}
-        </p>
-      {/if}
-
-      {#if isGoalEditorOpen}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div
-          id="daily-goal-options"
-          class="mt-4 flex flex-wrap gap-2"
-          role="group"
-          aria-label={t('settings.daily_goal_label')}
-          onkeydown={handleGoalOptionsKeydown}
-        >
-          {#each dailyGoalCards as card}
-            <!-- The pending pick takes the ember fill; the rest stay
-                 secondary. The old pill shape has no atom equivalent, so the
-                 chips intentionally render at the atom's radius. -->
-            <Button
-              variant={selectedDailyGoal === card.value ? 'accent' : 'secondary'}
-              size="sm"
-              aria-pressed={selectedDailyGoal === card.value}
-              onclick={() => void chooseGoal(card.value)}
-            >
-              {t(card.labelKey)}
-              <span> · {card.minutesLabel}</span>
-            </Button>
-          {/each}
+            <Target size={17} strokeWidth={1.8} />
+          </div>
+          <div class="min-w-0 flex-1">
+            <h2 class="m-0 text-base font-semibold text-(--color-primary)">
+              {t('settings.account.habitTitle')}
+            </h2>
+            <p class="mt-1 mb-0 text-sm leading-relaxed text-(--color-text-muted)">
+              {t('settings.account.habitDescription')}
+            </p>
+          </div>
         </div>
-      {/if}
 
-      <p
-        role="status"
-        aria-live="polite"
-        class="m-0 text-xs {saveStatusMessage ? 'mt-3' : 'sr-only'}"
-        class:text-(--color-error)={isSaveStatusError}
-        class:text-(--color-text-muted)={!isSaveStatusError}
-      >
-        {saveStatusMessage}
-      </p>
-    </Panel>
+        <!-- Daily goal sub-block: h3 heading is preserved for heading-order tests. -->
+        <div
+          class="rounded-(--radius-md) border border-(--color-edge) bg-(--color-surface-subtle) p-4"
+          aria-label={t('settings.daily_goal_label')}
+        >
+          <div class="flex items-center justify-between gap-3">
+            <h3
+              class="m-0 flex min-w-0 flex-wrap items-center gap-2 text-base font-semibold text-(--color-primary)"
+            >
+              <span>{t('settings.daily_goal_label')}</span>
+              <span
+                class="inline-flex items-center rounded-full bg-(--color-brand-soft) px-2.5 py-0.5 text-xs font-medium text-(--color-brand-text) tabular-nums"
+              >
+                {savedDailyGoalMinutes} min
+              </span>
+            </h3>
+            <Button
+              variant="secondary"
+              size="sm"
+              id={GOAL_TRIGGER_ID}
+              aria-expanded={isGoalEditorOpen}
+              aria-controls="daily-goal-options"
+              onclick={toggleGoalEditor}
+            >
+              {isGoalEditorOpen ? t('settings.daily_goal_close') : t('settings.daily_goal_change')}
+            </Button>
+          </div>
 
-    <!-- Reminders are about the reader's own habit, so they live with the
-      account and the daily goal, not with data export. -->
-    <SettingsNotificationsSection {t} />
-    <ToursSettingsSection {t} />
+          {#if isDailyGoalLocal}
+            <p class="mt-1.5 mb-0 text-xs text-(--color-text-muted)">
+              {t('settings.daily_goal_local_hint')}
+            </p>
+          {/if}
+
+          {#if isGoalEditorOpen}
+            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+            <div
+              id="daily-goal-options"
+              class="mt-3.5 flex flex-wrap gap-2"
+              role="group"
+              aria-label={t('settings.daily_goal_label')}
+              onkeydown={handleGoalOptionsKeydown}
+            >
+              {#each dailyGoalCards as card}
+                <Button
+                  variant={selectedDailyGoal === card.value ? 'accent' : 'secondary'}
+                  size="sm"
+                  aria-pressed={selectedDailyGoal === card.value}
+                  onclick={() => void chooseGoal(card.value)}
+                >
+                  {t(card.labelKey)}
+                  <span> · {card.minutesLabel}</span>
+                </Button>
+              {/each}
+            </div>
+          {/if}
+
+          <p
+            role="status"
+            aria-live="polite"
+            class="m-0 text-xs {saveStatusMessage ? 'mt-3' : 'sr-only'}"
+            class:text-(--color-error)={isSaveStatusError}
+            class:text-(--color-text-muted)={!isSaveStatusError}
+          >
+            {saveStatusMessage}
+          </p>
+        </div>
+
+        <!-- Reminders live alongside the daily goal inside the reading habit card. -->
+        <SettingsNotificationsSection {t} />
+      </section>
+    </div>
+
+    <!-- Block 3: Interactive Guides (compact unobtrusive footer) -->
+    <div class="pt-1">
+      <ToursSettingsSection {t} />
+    </div>
   </section>
 </div>

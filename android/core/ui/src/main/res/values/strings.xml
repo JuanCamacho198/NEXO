@@ -13,4 +13,37 @@
         <item quantity="one">%d book</item>
         <item quantity="other">%d books</item>
     </plurals>
+    <string name="export_highlights_sheet_title">Export highlights</string>
+    <string name="export_highlights_format_label">Format</string>
+    <string name="export_highlights_format_markdown">Markdown (.md)</string>
+    <string name="export_highlights_format_plain_text">Plain text (.txt)</string>
+    <string name="export_highlights_book_label">Book</string>
+    <string name="export_highlights_all_books">All books</string>
+    <string name="export_highlights_include_notes">Include notes</string>
+    <string name="export_highlights_include_colors">Include colors</string>
+    <string name="export_highlights_include_tags">Include tags</string>
+    <string name="export_highlights_action_share">Share</string>
+    <string name="export_highlights_action_save">Save file</string>
+    <string name="export_highlights_action_copy">Copy</string>
+    <string name="export_highlights_copied">Highlights copied to clipboard</string>
+    <string name="export_highlights_saved">File saved</string>
+    <string name="export_highlights_error">Could not export highlights</string>
+    <string name="export_highlights_empty">No highlights to export</string>
+    <string name="export_highlights_default_title">Highlights</string>
+    <string name="export_highlights_note_label">Note</string>
+    <string name="export_highlights_default_filename">highlights</string>
+    <string name="export_highlights_color_yellow">Yellow</string>
+    <string name="export_highlights_color_green">Green</string>
+    <string name="export_highlights_color_blue">Blue</string>
+    <string name="export_highlights_color_orange">Orange</string>
+    <string name="export_highlights_color_red">Red</string>
+    <string name="export_highlights_page_label">Page %1$d</string>
+    <plurals name="export_highlights_count">
+        <item quantity="one">%d highlight</item>
+        <item quantity="other">%d highlights</item>
+    </plurals>
+    <plurals name="export_highlights_book_count">
+        <item quantity="one">%d book</item>
+        <item quantity="other">%d books</item>
+    </plurals>
 </resources>

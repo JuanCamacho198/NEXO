@@ -394,4 +394,6 @@
     <string name="updates_all_releases">Ver todas las versiones</string>
     <string name="addon_library_meta_state_granted">Metadatos de biblioteca activados: este complemento puede ver qué libros tienes.</string>
     <string name="addon_library_meta_state_missing">Metadatos de biblioteca desactivados: este complemento no puede ver qué libros tienes.</string>
+    <string name="settings_export_highlights_title">Exportar subrayados y notas</string>
+    <string name="settings_export_highlights_empty">Aún no tienes subrayados para exportar</string>
 </resources>

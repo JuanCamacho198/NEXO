@@ -72,9 +72,7 @@ const DEFAULTS: Omit<SentrySettings, 'dsn' | 'enabled'> = {
   maskAllInputs: true,
 };
 
-export const getSentrySettings = async (): Promise<SentrySettings> => {
-  const envDsn = getSentryDsn();
-
+const readStoredSettings = (): StoredSettings => {
   const stored: StoredSettings = {};
   try {
     const raw = localStorage.getItem(SETTINGS_DSN_KEY);
@@ -85,15 +83,38 @@ export const getSentrySettings = async (): Promise<SentrySettings> => {
       }
     }
   } catch {
-    // ignore parse errors
+    // ignore parse/storage errors
   }
+  return stored;
+};
+
+export const getTelemetryEnabled = (): boolean => {
+  const stored = readStoredSettings();
+  return typeof stored.enabled === 'boolean' ? stored.enabled : true;
+};
+
+export const setTelemetryEnabled = (enabled: boolean): void => {
+  try {
+    const raw = localStorage.getItem(SETTINGS_DSN_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    parsed.enabled = enabled;
+    localStorage.setItem(SETTINGS_DSN_KEY, JSON.stringify(parsed));
+  } catch {
+    // ignore storage failures
+  }
+};
+
+export const getSentrySettings = async (): Promise<SentrySettings> => {
+  const envDsn = getSentryDsn();
+  const stored = readStoredSettings();
 
   // An empty stored DSN (older builds wrote one when the switch was touched)
   // must not shadow the build DSN.
   const storedDsn = typeof stored.dsn === 'string' ? stored.dsn : '';
   const dsn = storedDsn.length > 0 ? storedDsn : (envDsn ?? '');
-  // On by default whenever a DSN exists; an explicit stored choice always wins.
-  const enabled = typeof stored.enabled === 'boolean' ? stored.enabled : dsn.length > 0;
+  // Opt-out by default: enabled unless the user explicitly turned it off.
+  // Actual Sentry egress is still gated on a non-empty DSN by SentrySink.
+  const enabled = typeof stored.enabled === 'boolean' ? stored.enabled : true;
 
   return {
     dsn,
@@ -115,7 +136,7 @@ export const getSentrySettings = async (): Promise<SentrySettings> => {
 export const createSentrySettings = (overrides?: Partial<SentrySettings>): SentrySettings => {
   return {
     dsn: overrides?.dsn ?? getSentryDsn() ?? '',
-    enabled: typeof overrides?.enabled === 'boolean' ? overrides.enabled : Boolean(overrides?.dsn),
+    enabled: typeof overrides?.enabled === 'boolean' ? overrides.enabled : true,
     tracesSampleRate: overrides?.tracesSampleRate ?? DEFAULTS.tracesSampleRate,
     release: overrides?.release ?? getSentryRelease(),
     environment: overrides?.environment ?? getSentryEnvironment(),

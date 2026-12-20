@@ -1,13 +1,19 @@
 <script lang="ts">
-  import { headingMarker } from '$lib/shared/ui/emberStyles';
+  import { headingMarker, panelClass } from '$lib/shared/ui/emberStyles';
   import { onMount } from 'svelte';
-  import Star from 'lucide-svelte/icons/star';
-  import Copy from 'lucide-svelte/icons/copy';
+  import Bug from 'lucide-svelte/icons/bug';
   import Check from 'lucide-svelte/icons/check';
+  import ChevronDown from 'lucide-svelte/icons/chevron-down';
+  import ClipboardCheck from 'lucide-svelte/icons/clipboard-check';
+  import Copy from 'lucide-svelte/icons/copy';
+  import FileText from 'lucide-svelte/icons/file-text';
+  import LifeBuoy from 'lucide-svelte/icons/life-buoy';
+  import Scale from 'lucide-svelte/icons/scale';
+  import Star from 'lucide-svelte/icons/star';
+  import Stethoscope from 'lucide-svelte/icons/stethoscope';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { invoke } from '@tauri-apps/api/core';
   import Button from '$lib/shared/ui/forms/Button.svelte';
-  import Panel from '$lib/shared/ui/layout/Panel.svelte';
   import type { MessageKey } from '$lib/shared/i18n';
   import type { UiLocale } from '$lib/shared/types';
   import {
@@ -43,6 +49,7 @@
   // overlay's own announcements.
   let diagnosticsPhase = $state<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   let diagnosticsResetTimer: ReturnType<typeof setTimeout> | null = null;
+  let creditsOpen = $state(false);
 
   // Rotation is deterministic: same day of year, same quote. Never localized
   // away — a quote is a factual attribution.
@@ -143,7 +150,8 @@
     <p class="text-sm text-(--color-text-muted)">{t('settings.about.subtitle')}</p>
   </header>
 
-  <Panel>
+  <!-- Block 1: Brand Hero + Version + Updates -->
+  <section class="{panelClass} p-6">
     <div class="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
       <div class="flex min-w-0 items-center gap-4">
         <img src="./nexo-mark.svg" alt="" aria-hidden="true" class="h-12 w-auto shrink-0" />
@@ -154,8 +162,10 @@
           <p class="m-0 text-sm text-(--color-text-muted)">{t('settings.about.tagline')}</p>
         </div>
       </div>
-      <div class="flex shrink-0 items-center gap-3">
-        <span class="text-xs text-(--color-text-muted)">
+      <div class="flex shrink-0 flex-wrap items-center gap-2.5">
+        <span
+          class="inline-flex items-center rounded-full border border-(--color-edge) bg-(--color-surface-subtle) px-2.5 py-1 text-xs font-medium text-(--color-text-muted)"
+        >
           {t('settings.about.channel', { channel: t('settings.about.channelStable') })}
         </span>
         {#if installedVersion}
@@ -196,97 +206,204 @@
         </span>
       </div>
     </div>
-  </Panel>
 
-  {#if feedEnabled}
-    <UpdatesSection {t} {locale} deps={buildDeps} />
-  {/if}
-
-  <Panel title={t('settings.about.help')}>
-    <div class="divide-y divide-(--color-edge)">
-      <div class="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 pb-4">
-        <div class="min-w-0 flex-1 basis-72">
-          <h3 class="m-0 text-sm font-medium text-(--color-primary)">
-            {t('settings.about.reportIssueTitle')}
-          </h3>
-          <p class="m-0 mt-1 text-sm text-(--color-text-muted)">
-            {t('settings.about.reportIssueBody')}
-          </p>
-        </div>
-        <Button onclick={() => void openUrl(ISSUES_URL)} variant="secondary" size="sm">
-          {t('settings.about.reportIssue')}
-        </Button>
+    {#if feedEnabled}
+      <div class="mt-5">
+        <UpdatesSection {t} {locale} deps={buildDeps} />
       </div>
+    {/if}
+  </section>
 
-      <div class="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 pt-4">
-        <div class="min-w-0 flex-1 basis-72">
-          <h3 class="m-0 text-sm font-medium text-(--color-primary)">
-            {t('settings.about.diagnostics')}
-          </h3>
-          <p class="m-0 mt-1 text-sm text-(--color-text-muted)">
-            {t('settings.about.diagnosticsBody')}
-          </p>
-          <span
-            class="mt-2 block text-xs text-(--color-text-muted)"
-            role="status"
-            aria-live="polite"
-          >
-            {#if diagnosticsPhase === 'copied'}
-              {t('settings.about.diagnosticsCopied')}
-            {:else if diagnosticsPhase === 'failed'}
-              {t('settings.about.diagnosticsFailed')}
-            {/if}
-          </span>
-        </div>
-        <Button
-          onclick={() => void exportDiagnostics()}
-          variant="secondary"
-          size="sm"
-          disabled={diagnosticsPhase === 'copying'}
-          data-testid="about-export-diagnostics"
+  <!-- Block 2: Support & Community -->
+  <div class="grid gap-5 md:grid-cols-2">
+    <!-- Left Card: Help & Diagnostics -->
+    <section class="{panelClass} flex flex-col gap-4 p-5">
+      <div class="flex items-center gap-3">
+        <div
+          class="flex size-9 shrink-0 items-center justify-center rounded-(--radius-md) bg-(--color-surface-subtle) text-(--color-primary)"
+          aria-hidden="true"
         >
-          {diagnosticsPhase === 'copying'
-            ? t('settings.about.diagnosticsExporting')
-            : t('settings.about.diagnosticsExport')}
-        </Button>
+          <LifeBuoy size={17} strokeWidth={1.8} />
+        </div>
+        <h2 class="m-0 text-base font-semibold text-(--color-primary)">
+          {t('settings.about.help')}
+        </h2>
       </div>
-    </div>
-  </Panel>
 
-  <Panel inline title={t('settings.about.support')} subtitle={t('settings.about.starBody')}>
-    <Button onclick={() => void openUrl(REPOSITORY_URL)} variant="secondary" size="sm">
-      {#snippet leadingIcon()}
-        <Star size={14} strokeWidth={1.8} aria-hidden="true" />
-      {/snippet}
-      {t('settings.about.starCta')}
-    </Button>
-  </Panel>
+      <div class="flex flex-1 flex-col divide-y divide-(--color-edge)">
+        <div class="flex flex-col gap-3 pb-4">
+          <div class="min-w-0">
+            <h3 class="m-0 text-sm font-medium text-(--color-primary)">
+              {t('settings.about.reportIssueTitle')}
+            </h3>
+            <p class="m-0 mt-1 text-sm leading-relaxed text-(--color-text-muted)">
+              {t('settings.about.reportIssueBody')}
+            </p>
+          </div>
+          <div>
+            <Button onclick={() => void openUrl(ISSUES_URL)} variant="secondary" size="sm">
+              {#snippet leadingIcon()}
+                <Bug size={14} strokeWidth={1.8} aria-hidden="true" />
+              {/snippet}
+              {t('settings.about.reportIssue')}
+            </Button>
+          </div>
+        </div>
 
-  <Panel title={t('settings.about.legal')}>
-    <div class="flex items-center justify-between gap-3">
-      <span class="text-sm text-(--color-text-muted)">
-        {t('settings.about.license')}:
-        <span class="font-medium text-(--color-primary)">{t('settings.about.licenseName')}</span>
-      </span>
-      <Button variant="link" size="sm" class="-mr-3" onclick={() => void openUrl(LICENSE_URL)}>
-        {t('settings.about.viewLicense')}
+        <div class="flex flex-col gap-3 pt-4">
+          <div class="min-w-0">
+            <h3 class="m-0 text-sm font-medium text-(--color-primary)">
+              {t('settings.about.diagnostics')}
+            </h3>
+            <p class="m-0 mt-1 text-sm leading-relaxed text-(--color-text-muted)">
+              {t('settings.about.diagnosticsBody')}
+            </p>
+            <span
+              class="mt-2 block text-xs text-(--color-text-muted)"
+              role="status"
+              aria-live="polite"
+            >
+              {#if diagnosticsPhase === 'copied'}
+                {t('settings.about.diagnosticsCopied')}
+              {:else if diagnosticsPhase === 'failed'}
+                {t('settings.about.diagnosticsFailed')}
+              {/if}
+            </span>
+          </div>
+          <div>
+            <Button
+              onclick={() => void exportDiagnostics()}
+              variant="secondary"
+              size="sm"
+              disabled={diagnosticsPhase === 'copying'}
+              data-testid="about-export-diagnostics"
+            >
+              {#snippet leadingIcon()}
+                {#if diagnosticsPhase === 'copied'}
+                  <ClipboardCheck size={14} strokeWidth={1.8} aria-hidden="true" />
+                {:else}
+                  <Stethoscope size={14} strokeWidth={1.8} aria-hidden="true" />
+                {/if}
+              {/snippet}
+              {diagnosticsPhase === 'copying'
+                ? t('settings.about.diagnosticsExporting')
+                : t('settings.about.diagnosticsExport')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Card: Project & Community -->
+    <section class="{panelClass} flex flex-col gap-4 p-5">
+      <div class="flex items-center gap-3">
+        <div
+          class="flex size-9 shrink-0 items-center justify-center rounded-(--radius-md) bg-(--color-brand-soft) text-(--color-brand-text)"
+          aria-hidden="true"
+        >
+          <Star size={17} strokeWidth={1.8} />
+        </div>
+        <h2 class="m-0 text-base font-semibold text-(--color-primary)">
+          {t('settings.about.support')}
+        </h2>
+      </div>
+
+      <div class="flex flex-1 flex-col justify-between divide-y divide-(--color-edge)">
+        <div class="flex flex-col gap-3 pb-4">
+          <p class="m-0 text-sm leading-relaxed text-(--color-text-muted)">
+            {t('settings.about.starBody')}
+          </p>
+          <div>
+            <Button onclick={() => void openUrl(REPOSITORY_URL)} variant="secondary" size="sm">
+              {#snippet leadingIcon()}
+                <Star size={14} strokeWidth={1.8} aria-hidden="true" />
+              {/snippet}
+              {t('settings.about.starCta')}
+            </Button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-4">
+          <span class="inline-flex items-center gap-2 text-sm text-(--color-text-muted)">
+            <Scale size={15} strokeWidth={1.8} class="shrink-0" aria-hidden="true" />
+            <span>
+              {t('settings.about.license')}:
+              <span class="font-medium text-(--color-primary)">
+                {t('settings.about.licenseName')}
+              </span>
+            </span>
+          </span>
+          <Button variant="link" size="sm" class="-mr-3" onclick={() => void openUrl(LICENSE_URL)}>
+            {t('settings.about.viewLicense')}
+          </Button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Block 3: Daily Quote & Legal Credits -->
+  <div class="space-y-4">
+    {#if dailyQuote}
+      <DailyQuote quote={dailyQuote} {t} {locale} />
+    {/if}
+
+    <div class="{panelClass} overflow-hidden">
+      <Button
+        variant="ghost"
+        size="md"
+        fullWidth
+        class="justify-between rounded-none px-5 py-3.5 text-left"
+        aria-expanded={creditsOpen}
+        aria-controls="about-credits-panel"
+        data-testid="about-credits-toggle"
+        onclick={() => (creditsOpen = !creditsOpen)}
+      >
+        <span class="flex min-w-0 items-center gap-3">
+          <FileText
+            size={16}
+            strokeWidth={1.8}
+            class="shrink-0 text-(--color-text-muted)"
+            aria-hidden="true"
+          />
+          <span class="flex min-w-0 flex-col items-start">
+            <span class="text-sm font-semibold text-(--color-primary)">
+              {t('settings.about.creditsTitle')}
+            </span>
+            <span class="text-xs font-normal text-(--color-text-muted)">
+              {t('settings.about.creditsDescription')}
+            </span>
+          </span>
+        </span>
+        <ChevronDown
+          size={16}
+          strokeWidth={1.8}
+          class="shrink-0 text-(--color-text-muted) transition-transform duration-200 {creditsOpen
+            ? 'rotate-180'
+            : ''}"
+          aria-hidden="true"
+        />
       </Button>
-    </div>
-    <p
-      class="mt-3 mb-0 max-w-prose text-xs text-(--color-text-muted)"
-      data-testid="about-sounds-credit"
-    >
-      {t('settings.about.sounds')}
-    </p>
-    <p
-      class="mt-2 mb-0 max-w-prose text-xs text-(--color-text-muted)"
-      data-testid="about-fonts-credit"
-    >
-      {t('settings.about.fonts')}
-    </p>
-  </Panel>
 
-  {#if dailyQuote}
-    <DailyQuote quote={dailyQuote} {t} {locale} />
-  {/if}
+      {#if creditsOpen}
+        <div
+          id="about-credits-panel"
+          class="grid gap-4 border-t border-(--color-edge) px-5 py-4 sm:grid-cols-2"
+          data-testid="about-credits-panel"
+        >
+          <p
+            class="m-0 text-xs leading-relaxed text-(--color-text-muted)"
+            data-testid="about-sounds-credit"
+          >
+            {t('settings.about.sounds')}
+          </p>
+          <p
+            class="m-0 text-xs leading-relaxed text-(--color-text-muted)"
+            data-testid="about-fonts-credit"
+          >
+            {t('settings.about.fonts')}
+          </p>
+        </div>
+      {/if}
+    </div>
+  </div>
 </section>

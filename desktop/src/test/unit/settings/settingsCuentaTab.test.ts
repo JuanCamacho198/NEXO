@@ -16,6 +16,10 @@ import { theme } from '$lib/shared/stores/theme';
 const dictionary: Record<string, string> = {
   'settings.authentication': 'Authentication',
   'settings.authDescription': 'Sign in to sync your data',
+  'settings.account.preferencesTitle': 'Appearance & Language',
+  'settings.account.preferencesDescription': 'Interface language and visual theme.',
+  'settings.account.habitTitle': 'Reading habit',
+  'settings.account.habitDescription': 'Daily reading goal and reminders.',
   'settings.language': 'Language',
   'settings.languageSpanish': 'Spanish',
   'settings.languageEnglish': 'English',

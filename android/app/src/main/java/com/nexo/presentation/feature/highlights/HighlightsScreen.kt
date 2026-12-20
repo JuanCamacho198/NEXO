@@ -22,9 +22,12 @@ import com.nexo.R
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.Highlight
 import com.nexo.presentation.viewmodel.HighlightsViewModel
+import com.nexo.ui.components.molecules.ExportHighlightsBottomSheet
+import com.nexo.ui.components.molecules.HighlightExportHelper
 import com.nexo.ui.components.molecules.NexoSelector
 import com.nexo.ui.components.molecules.SelectorOption
 import com.nexo.ui.components.molecules.TopBarIdentity
+import com.nexo.ui.components.molecules.rememberExportColorLabels
 import com.nexo.ui.layout.withoutBottom
 import com.nexo.ui.theme.NexoDimens
 
@@ -104,6 +107,7 @@ internal fun HighlightsScreenContent(
     var showSearch by remember { mutableStateOf(false) }
     var showBookSelector by remember { mutableStateOf(false) }
     var showTagSelector by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
 
     val bookOptions =
         remember(uiState.books) {
@@ -176,6 +180,8 @@ internal fun HighlightsScreenContent(
                         onSearchClick = { showSearch = !showSearch },
                         syncState = syncState,
                         isManualTriggered = isManualTriggered,
+                        showExportAction = uiState.filteredHighlights.isNotEmpty(),
+                        onExportClick = { showExportSheet = true },
                     )
                 }
                 item {
@@ -223,4 +229,26 @@ internal fun HighlightsScreenContent(
         onTagEditTextChanged = onTagEditTextChanged,
         onSaveHighlightTag = onSaveHighlightTag,
     )
+
+    if (showExportSheet && uiState.filteredHighlights.isNotEmpty()) {
+        val exportColorLabels = rememberExportColorLabels()
+        val exportPageTemplate = stringResource(com.nexo.ui.R.string.export_highlights_page_label)
+        val fallbackTitle = stringResource(com.nexo.ui.R.string.export_highlights_default_title)
+        val exportableBooks =
+            remember(uiState.filteredHighlights, uiState.books, exportColorLabels, exportPageTemplate, fallbackTitle) {
+                HighlightExportHelper.toExportableBooks(
+                    highlights = uiState.filteredHighlights,
+                    booksById = uiState.books.associateBy { it.id },
+                    colorLabelProvider = { exportColorLabels[it].orEmpty() },
+                    pageLabelProvider = { page ->
+                        String.format(java.util.Locale.getDefault(), exportPageTemplate, page)
+                    },
+                    defaultBookTitle = fallbackTitle,
+                )
+            }
+        ExportHighlightsBottomSheet(
+            books = exportableBooks,
+            onDismiss = { showExportSheet = false },
+        )
+    }
 }

@@ -49,16 +49,23 @@ import com.nexo.data.remote.sync.CatalogSyncStatus
 import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.domain.error.AppError
 import com.nexo.domain.error.ErrorCategory
+import com.nexo.domain.repository.LibraryRepository
+import com.nexo.domain.repository.ReaderRepository
 import com.nexo.feature.settings.BuildConfig
 import com.nexo.feature.settings.R
+import com.nexo.ui.components.molecules.ExportBookChoice
+import com.nexo.ui.components.molecules.ExportHighlightsBottomSheet
+import com.nexo.ui.components.molecules.HighlightExportHelper
 import com.nexo.ui.components.molecules.NexoSettingsDivider
 import com.nexo.ui.components.molecules.NexoSettingsIcon
 import com.nexo.ui.components.molecules.NexoSettingsNavRow
 import com.nexo.ui.components.molecules.NexoSettingsSection
 import com.nexo.ui.components.molecules.NexoSettingsSubPage
+import com.nexo.ui.components.molecules.rememberExportColorLabels
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
 import com.nexo.ui.theme.nexoColors
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
@@ -78,6 +85,9 @@ fun SettingsDataStorageScreen(
     onNavigateToStorage: () -> Unit = {},
     driveColdBackupService: DriveColdBackupService? = null,
     userId: String? = null,
+    readerRepository: ReaderRepository? = null,
+    libraryRepository: LibraryRepository? = null,
+    exportUserId: String? = userId,
 ) {
     val context = LocalContext.current
     // Resolved in composition: the export Toast fires from a Button click lambda,
@@ -85,11 +95,28 @@ fun SettingsDataStorageScreen(
     val coldExportSuccess = stringResource(R.string.settings_drive_cold_export_success)
     val coldExportError = stringResource(R.string.settings_drive_cold_export_error)
     val coldReconnect = stringResource(R.string.settings_drive_cold_reconnect)
+    val exportHighlightsEmpty = stringResource(R.string.settings_export_highlights_empty)
     var isAuthorizing by remember { mutableStateOf(false) }
     var driveAuthorized by remember { mutableStateOf(driveAuthHelper.isAuthorized()) }
     var isExporting by remember { mutableStateOf(false) }
     var isImporting by remember { mutableStateOf(false) }
+    var showExportHighlightsSheet by remember { mutableStateOf(false) }
+    var selectedExportBookId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    val effectiveExportUserId = exportUserId.orEmpty()
+    val allHighlights by
+        remember(readerRepository, effectiveExportUserId) {
+            readerRepository?.observeAllHighlights(effectiveExportUserId) ?: flowOf(emptyList())
+        }.collectAsState(initial = emptyList())
+    val allBooks by
+        remember(libraryRepository, effectiveExportUserId) {
+            libraryRepository?.observeLibrary(effectiveExportUserId) ?: flowOf(emptyList())
+        }.collectAsState(initial = emptyList())
+    val activeHighlights =
+        remember(allHighlights) {
+            allHighlights.filter { it.deletedAtEpochMillis == null && it.textContent.isNotBlank() }
+        }
     val coldBackupAvailable = driveColdBackupService != null && userId != null && driveAuthorized
     val coldBackupBlockedReason =
         when {
@@ -174,6 +201,20 @@ fun SettingsDataStorageScreen(
                     accent = colors.accentOrange,
                     label = stringResource(R.string.settings_statistics_title),
                     onClick = onNavigateToStatistics,
+                )
+                NexoSettingsDivider()
+                NexoSettingsNavRow(
+                    icon = NexoIcons.Share,
+                    accent = colors.primary,
+                    label = stringResource(R.string.settings_export_highlights_title),
+                    onClick = {
+                        if (activeHighlights.isEmpty()) {
+                            Toast.makeText(context, exportHighlightsEmpty, Toast.LENGTH_SHORT).show()
+                        } else {
+                            selectedExportBookId = null
+                            showExportHighlightsSheet = true
+                        }
+                    },
                 )
             }
 
@@ -345,6 +386,49 @@ fun SettingsDataStorageScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (showExportHighlightsSheet && activeHighlights.isNotEmpty()) {
+        val exportColorLabels = rememberExportColorLabels()
+        val exportPageTemplate = stringResource(com.nexo.ui.R.string.export_highlights_page_label)
+        val fallbackTitle = stringResource(com.nexo.ui.R.string.export_highlights_default_title)
+        val booksById = remember(allBooks) { allBooks.associateBy { it.id } }
+        val bookChoices =
+            remember(activeHighlights, booksById, fallbackTitle) {
+                activeHighlights
+                    .groupBy { it.bookId }
+                    .map { (bookId, list) ->
+                        ExportBookChoice(
+                            id = bookId,
+                            title = booksById[bookId]?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle,
+                            highlightCount = list.size,
+                        )
+                    }.sortedBy { it.title.lowercase() }
+            }
+        val filteredForExport =
+            remember(activeHighlights, selectedExportBookId) {
+                val filterId = selectedExportBookId
+                if (filterId == null) activeHighlights else activeHighlights.filter { it.bookId == filterId }
+            }
+        val exportableBooks =
+            remember(filteredForExport, booksById, exportColorLabels, exportPageTemplate, fallbackTitle) {
+                HighlightExportHelper.toExportableBooks(
+                    highlights = filteredForExport,
+                    booksById = booksById,
+                    colorLabelProvider = { exportColorLabels[it].orEmpty() },
+                    pageLabelProvider = { page ->
+                        String.format(java.util.Locale.getDefault(), exportPageTemplate, page)
+                    },
+                    defaultBookTitle = fallbackTitle,
+                )
+            }
+        ExportHighlightsBottomSheet(
+            books = exportableBooks,
+            bookChoices = if (bookChoices.size > 1) bookChoices else emptyList(),
+            selectedBookId = selectedExportBookId,
+            onSelectedBookIdChange = { selectedExportBookId = it },
+            onDismiss = { showExportHighlightsSheet = false },
+        )
     }
 }
 

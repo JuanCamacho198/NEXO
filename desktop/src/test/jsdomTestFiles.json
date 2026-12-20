@@ -63,6 +63,7 @@
     "src/test/unit/components/SettingsDataTab.test.ts",
     "src/test/unit/components/SettingsIcons.test.ts",
     "src/test/unit/components/SettingsPanel.test.ts",
+    "src/test/unit/components/SettingsPrivacySection.test.ts",
     "src/test/unit/components/SettingsSelectionMenuTab.test.ts",
     "src/test/unit/components/SettingsTranslationTab.test.ts",
     "src/test/unit/components/ShelfActionMenu.test.ts",

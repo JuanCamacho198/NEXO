@@ -945,4 +945,5 @@
         <item quantity="one">%d entrada de esta colección no se puede importar.</item>
         <item quantity="other">%d entradas de esta colección no se pueden importar.</item>
     </plurals>
+    <string name="highlights_export_action">Exportar subrayados</string>
 </resources>

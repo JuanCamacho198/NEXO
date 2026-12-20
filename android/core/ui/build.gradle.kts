@@ -40,6 +40,10 @@ dependencies {
     // SafeResourcePainter logs a missing drawable through DebugDual.
     implementation(project(":core:debug"))
 
+    // FileProvider + SAF CreateDocument launcher for ExportHighlightsBottomSheet.
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+
     // WindowSizeClass breakpoints: `api` so the reader, library and discover
     // surfaces can branch on the same object without each declaring it.
     //

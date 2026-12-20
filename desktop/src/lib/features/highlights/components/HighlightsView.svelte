@@ -22,6 +22,7 @@
   import Book from 'lucide-svelte/icons/book';
   import CircleCheck from 'lucide-svelte/icons/circle-check';
   import Copy from 'lucide-svelte/icons/copy';
+  import Download from 'lucide-svelte/icons/download';
   import EllipsisVertical from 'lucide-svelte/icons/ellipsis-vertical';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   import RefreshCw from 'lucide-svelte/icons/refresh-cw';
@@ -31,6 +32,8 @@
   import EmptyState from '$lib/shared/ui/feedback/EmptyState.svelte';
   import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
+  import HighlightExportModal from './HighlightExportModal.svelte';
+  import { groupHighlightsByBook } from '../exportHighlights';
   import { HIGHLIGHT_COLORS, formatDate, resolveHighlightHex, type Props } from '../state.svelte';
   import { hasEditableContext } from '$lib/features/reader/viewer-epub/keyboardNav';
   import { getFormatCapabilities, parseBookFormat } from '$lib/shared/books/bookFormat';
@@ -40,6 +43,9 @@
   const deps: HighlightsViewDeps = depsProp ?? createHighlightsViewDeps(viewerPort);
   let highlights = $state<HighlightDto[]>([]);
   let isLoading = $state(true);
+  let showExportModal = $state(false);
+  let exportTagNamesByHighlight = $state<Map<string, string[]>>(new Map());
+  let loadingExportTags = $state(false);
   // A highlight is only reachable when its book is present and real. Stub books
   // (empty file_path) have no file to open, so their highlights never render and
   // must not drive the empty states or the book filter.
@@ -121,6 +127,64 @@
   function handleCopy(text: string): void {
     navigator.clipboard.writeText(text);
   }
+  const exportableBooks = $derived(
+    groupHighlightsByBook(filters.filteredHighlights, books, exportTagNamesByHighlight, t),
+  );
+  async function handleOpenExportModal(): Promise<void> {
+    showExportModal = true;
+    const filtered = filters.filteredHighlights;
+    if (filtered.length === 0) {
+      exportTagNamesByHighlight = new Map();
+      return;
+    }
+    const tagNameById = new Map(filters.allTags.map((tag) => [tag.id, tag.name]));
+    const next = new Map<string, string[]>();
+    const missing: HighlightDto[] = [];
+    for (const h of filtered) {
+      const ids = filters.highlightTagMap.get(h.id);
+      if (ids && ids.length > 0) {
+        const names = ids
+          .map((id) => tagNameById.get(id))
+          .filter((name): name is string => Boolean(name));
+        if (names.length === ids.length) {
+          next.set(h.id, names);
+          continue;
+        }
+      }
+      if (filters.highlightTagMap.has(h.id) && (ids?.length ?? 0) === 0) {
+        // Items beyond the initial 50-item tag load slice have an empty array
+        // placeholder; fetch them if there are more than 50 highlights total.
+        if (highlights.length <= 50) {
+          next.set(h.id, []);
+          continue;
+        }
+      }
+      missing.push(h);
+    }
+    exportTagNamesByHighlight = next;
+    if (missing.length === 0) return;
+
+    loadingExportTags = true;
+    try {
+      const hydrated = new Map(next);
+      await Promise.all(
+        missing.map(async (h) => {
+          try {
+            const tags = await deps.listTagsForHighlight(h.id);
+            hydrated.set(
+              h.id,
+              tags.map((tag) => tag.name),
+            );
+          } catch {
+            hydrated.set(h.id, []);
+          }
+        }),
+      );
+      exportTagNamesByHighlight = hydrated;
+    } finally {
+      loadingExportTags = false;
+    }
+  }
   const handleKeydown = (e: KeyboardEvent): void => {
     if (e.key !== '/') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -165,20 +229,36 @@
         </div>
         <p class="m-0 mt-1 text-sm text-(--color-text-muted)">{t('home.highlightsSubtitle')}</p>
       </div>
-      <button
-        type="button"
-        class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-(--color-edge) bg-(--color-home-card) text-(--color-text-muted) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50"
-        aria-label={t('home.highlightsRefresh')}
-        title={t('home.highlightsRefresh')}
-        disabled={sync.syncState === 'syncing'}
-        onclick={() => void sync.syncHighlightsInBackground(true)}
-      >
-        {#if sync.syncState === 'syncing'}
-          <LoaderCircle size={20} strokeWidth={1.8} class="animate-spin" aria-hidden="true" />
-        {:else}
-          <RefreshCw size={20} strokeWidth={1.8} aria-hidden="true" />
-        {/if}
-      </button>
+      <div class="flex shrink-0 items-center gap-2">
+        <Button
+          variant="secondary"
+          size="md"
+          onclick={() => void handleOpenExportModal()}
+          disabled={isLoading || filters.filteredHighlights.length === 0}
+          aria-label={t('highlightsExport.openAction')}
+          title={t('highlightsExport.openAction')}
+          data-testid="highlights-export-button"
+        >
+          {#snippet leadingIcon()}
+            <Download size={16} strokeWidth={1.8} aria-hidden="true" />
+          {/snippet}
+          {t('highlightsExport.button')}
+        </Button>
+        <button
+          type="button"
+          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-(--color-edge) bg-(--color-home-card) text-(--color-text-muted) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50"
+          aria-label={t('home.highlightsRefresh')}
+          title={t('home.highlightsRefresh')}
+          disabled={sync.syncState === 'syncing'}
+          onclick={() => void sync.syncHighlightsInBackground(true)}
+        >
+          {#if sync.syncState === 'syncing'}
+            <LoaderCircle size={20} strokeWidth={1.8} class="animate-spin" aria-hidden="true" />
+          {:else}
+            <RefreshCw size={20} strokeWidth={1.8} aria-hidden="true" />
+          {/if}
+        </button>
+      </div>
     </div>
     {#if sync.syncState === 'syncing' || sync.syncState === 'synced'}<div
         class="mt-3 flex justify-center"
@@ -406,4 +486,11 @@
     {#if filters.totalPages > 1}<div class="flex justify-center mt-6 pb-4">
         <Pagination bind:current={filters.currentPage} total={filters.totalPages} />
       </div>{/if}{/if}
+  <HighlightExportModal
+    open={showExportModal}
+    books={exportableBooks}
+    loading={loadingExportTags}
+    {t}
+    onClose={() => (showExportModal = false)}
+  />
 </section>

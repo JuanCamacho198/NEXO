@@ -43,6 +43,11 @@
   import TagPopover from '../highlight/TagPopover.svelte';
   import NoteEditorModal from '../highlight/NoteEditorModal.svelte';
   import QuoteCardModal from '../quote/QuoteCardModal.svelte';
+  import HighlightExportModal from '$lib/features/highlights/components/HighlightExportModal.svelte';
+  import {
+    localizedColorLabel,
+    type ExportableBookHighlights,
+  } from '$lib/features/highlights/exportHighlights';
   import { isQuoteTooLong, normalizeQuote } from '../quote/quoteCardLayout';
   import { getReaderError as defaultGetReaderError } from '$lib/stores/readerErrorState.svelte';
   import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
@@ -1077,6 +1082,61 @@
     epubSearch.reset();
     syncDebugReaderInfo();
   }
+
+  let showExportHighlightsModal = $state(false);
+  let exportTagsByHighlight = $state<Map<string, string[]>>(new Map());
+  let loadingExportTags = $state(false);
+
+  const exportableReaderItems = $derived(
+    highlightsState.persistedHighlights.filter((h) => Boolean(h.text && h.text.trim().length > 0)),
+  );
+
+  const exportableReaderBooks = $derived.by<ExportableBookHighlights[]>(() => {
+    if (!activeReadingBook || exportableReaderItems.length === 0) return [];
+    return [
+      {
+        bookId: activeReadingBook.id,
+        bookTitle: activeReadingBook.title,
+        author: activeReadingBook.author || null,
+        highlights: exportableReaderItems.map((h) => ({
+          text: h.text ?? '',
+          note: h.note ?? null,
+          colorLabel: localizedColorLabel(h.color, t),
+          tags: exportTagsByHighlight.get(h.id) ?? [],
+          pageNumber: h.pageNumber > 0 ? h.pageNumber : null,
+        })),
+      },
+    ];
+  });
+
+  async function handleOpenExportHighlights(): Promise<void> {
+    showExportHighlightsModal = true;
+    const items = exportableReaderItems;
+    if (items.length === 0) {
+      exportTagsByHighlight = new Map();
+      return;
+    }
+    loadingExportTags = true;
+    try {
+      const next = new Map<string, string[]>();
+      await Promise.all(
+        items.map(async (h) => {
+          try {
+            const tags = await viewerPort.listTagsForHighlight(h.id);
+            next.set(
+              h.id,
+              tags.map((tag) => tag.name),
+            );
+          } catch {
+            next.set(h.id, []);
+          }
+        }),
+      );
+      exportTagsByHighlight = next;
+    } finally {
+      loadingExportTags = false;
+    }
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1101,12 +1161,14 @@
     {isFullscreen}
     visible={isFullscreen ? chrome.topBarVisible : true}
     isOffline={connectionStatus.offline}
+    highlightCount={exportableReaderItems.length}
     {t}
     {onBackToHome}
     onToggleToc={toggleTocPanel}
     onToggleSearch={toggleSearch}
     onToggleTextSettings={toggleTextSettings}
     onToggleFullscreen={toggleFullscreen}
+    onExportHighlights={() => void handleOpenExportHighlights()}
   />
   <div class="flex flex-1 min-h-0 items-stretch justify-center" class:p-0={isFullscreen}>
     {#if getReaderErrorFn()}
@@ -1289,6 +1351,14 @@
       coverPath={activeReadingBook?.coverPath ?? null}
       onClose={() => (quoteCardText = null)}
       {t}
+    />
+    <HighlightExportModal
+      open={showExportHighlightsModal}
+      books={exportableReaderBooks}
+      loading={loadingExportTags}
+      layer="reader"
+      {t}
+      onClose={() => (showExportHighlightsModal = false)}
     />
     <NoteEditorModal
       open={highlightMenuState.showNoteModal}

@@ -941,4 +941,5 @@
         <item quantity="one">%d entry in this collection can\'t be imported.</item>
         <item quantity="other">%d entries in this collection can\'t be imported.</item>
     </plurals>
+    <string name="highlights_export_action">Export highlights</string>
 </resources>
