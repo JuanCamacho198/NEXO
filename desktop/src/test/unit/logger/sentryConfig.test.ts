@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getSentrySettings } from '$lib/shared/logger/sentryConfig';
+import {
+  getSentrySettings,
+  getTelemetryEnabled,
+  setTelemetryEnabled,
+} from '$lib/shared/logger/sentryConfig';
 
 const BUILD_DSN = 'https://public@o1.ingest.us.sentry.io/1';
 
@@ -52,11 +56,30 @@ describe('getSentrySettings', () => {
     expect((await getSentrySettings()).enabled).toBe(false);
   });
 
-  it('is off when there is no DSN anywhere', async () => {
+  it('keeps telemetry preference enabled by default even when no DSN is configured', async () => {
     vi.stubEnv('VITE_SENTRY_DSN', '');
     const settings = await getSentrySettings();
     expect(settings.dsn).toBe('');
-    expect(settings.enabled).toBe(false);
+    expect(settings.enabled).toBe(true);
+  });
+
+  it('persists telemetry preference across reads and preserves existing sentry.dsn keys', () => {
+    expect(getTelemetryEnabled()).toBe(true);
+
+    store({ dsn: BUILD_DSN });
+    setTelemetryEnabled(false);
+    expect(getTelemetryEnabled()).toBe(false);
+    expect(JSON.parse(localStorage.getItem('sentry.dsn') ?? '{}')).toEqual({
+      dsn: BUILD_DSN,
+      enabled: false,
+    });
+
+    setTelemetryEnabled(true);
+    expect(getTelemetryEnabled()).toBe(true);
+    expect(JSON.parse(localStorage.getItem('sentry.dsn') ?? '{}')).toEqual({
+      dsn: BUILD_DSN,
+      enabled: true,
+    });
   });
 
   it('ignores stored tracing and replay rates', async () => {

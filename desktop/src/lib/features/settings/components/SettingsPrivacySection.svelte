@@ -3,38 +3,19 @@
   import * as Sentry from '@sentry/browser';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
-  import { getSentrySettings } from '$lib/shared/logger/sentryConfig';
+  import { getTelemetryEnabled, setTelemetryEnabled } from '$lib/shared/logger/sentryConfig';
   import { syncTelemetryConsent } from '$lib/shared/logger/telemetryConsent';
   import type { MessageKey } from '$lib/shared/i18n';
 
   type Props = { t: (key: MessageKey) => string };
   let { t }: Props = $props();
 
-  const SETTINGS_DSN_KEY = 'sentry.dsn';
-
-  let telemetryEnabled = $state(false);
-
-  $effect(() => {
-    void getSentrySettings().then((settings) => {
-      telemetryEnabled = settings.enabled && !!settings.dsn;
-    });
-  });
-
-  const persistEnabled = (enabled: boolean): void => {
-    try {
-      const raw = localStorage.getItem(SETTINGS_DSN_KEY);
-      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-      parsed.enabled = enabled;
-      localStorage.setItem(SETTINGS_DSN_KEY, JSON.stringify(parsed));
-    } catch {
-      // ignore storage failures
-    }
-  };
+  let telemetryEnabled = $state(getTelemetryEnabled());
 
   const onToggle = async (): Promise<void> => {
     const next = !telemetryEnabled;
     telemetryEnabled = next;
-    persistEnabled(next);
+    setTelemetryEnabled(next);
     await syncTelemetryConsent(next);
     if (!next) {
       // Stop egress immediately in this session; the sink is not registered on

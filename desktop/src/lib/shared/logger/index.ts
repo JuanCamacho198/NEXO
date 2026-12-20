@@ -15,6 +15,8 @@ export { SentrySink, createSentrySink } from './SentrySink';
 export {
   getSentrySettings,
   getSentryDsn,
+  getTelemetryEnabled,
+  setTelemetryEnabled,
   createSentrySettings,
   type SentrySettings,
 } from './sentryConfig';
