@@ -270,8 +270,12 @@
       <span class="text-xs font-semibold uppercase tracking-wide text-(--color-text-muted)">
         {t('highlightsExport.optionsLabel')}
       </span>
-      <div class="flex flex-wrap gap-x-5 gap-y-2.5 rounded-(--radius-md) border border-(--color-edge) bg-(--color-home-card) px-4 py-3">
-        <label class="flex cursor-pointer items-center gap-2 text-sm text-(--color-primary) select-none">
+      <div
+        class="flex flex-wrap gap-x-5 gap-y-2.5 rounded-(--radius-md) border border-(--color-edge) bg-(--color-home-card) px-4 py-3"
+      >
+        <label
+          class="flex cursor-pointer items-center gap-2 text-sm text-(--color-primary) select-none"
+        >
           <input
             type="checkbox"
             class="size-4 cursor-pointer accent-(--color-brand)"
@@ -281,7 +285,9 @@
           />
           <span>{t('highlightsExport.includeNotes')}</span>
         </label>
-        <label class="flex cursor-pointer items-center gap-2 text-sm text-(--color-primary) select-none">
+        <label
+          class="flex cursor-pointer items-center gap-2 text-sm text-(--color-primary) select-none"
+        >
           <input
             type="checkbox"
             class="size-4 cursor-pointer accent-(--color-brand)"
@@ -291,7 +297,9 @@
           />
           <span>{t('highlightsExport.includeColors')}</span>
         </label>
-        <label class="flex cursor-pointer items-center gap-2 text-sm text-(--color-primary) select-none">
+        <label
+          class="flex cursor-pointer items-center gap-2 text-sm text-(--color-primary) select-none"
+        >
           <input
             type="checkbox"
             class="size-4 cursor-pointer accent-(--color-brand)"

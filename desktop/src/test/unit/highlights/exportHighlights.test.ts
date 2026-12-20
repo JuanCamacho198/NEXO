@@ -198,7 +198,9 @@ describe('formatHighlightsForExport — Plain Text', () => {
   it('formats multiple books cleanly in plain text', () => {
     const out = formatHighlightsForExport([sampleBook, secondBook], PLAIN_ALL_ON, FIXED_STRINGS);
 
-    expect(out).toContain('Subrayados y notas\n==================\n3 subrayados | 2 libros | 2026-12-20');
+    expect(out).toContain(
+      'Subrayados y notas\n==================\n3 subrayados | 2 libros | 2026-12-20',
+    );
     expect(out).toContain('Meditaciones — Marco Aurelio\n----------------------------');
     expect(out).toContain('Dune — Frank Herbert\n--------------------');
     expect(out).toContain('"El miedo es el asesino de la mente."');

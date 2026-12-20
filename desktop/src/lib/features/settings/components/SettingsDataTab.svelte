@@ -213,7 +213,12 @@
       class="flex items-start gap-2.5 rounded-(--radius-md) border border-(--color-edge) bg-(--color-surface-subtle) px-3.5 py-2.5 text-xs leading-relaxed text-(--color-text-muted)"
       data-testid="export-files-boundary"
     >
-      <Info size={14} strokeWidth={1.8} class="mt-0.5 shrink-0 text-(--color-secondary)" aria-hidden="true" />
+      <Info
+        size={14}
+        strokeWidth={1.8}
+        class="mt-0.5 shrink-0 text-(--color-secondary)"
+        aria-hidden="true"
+      />
       <span>{t('settings.data.exportFilesNotIncluded')}</span>
     </div>
   </header>
@@ -547,7 +552,9 @@
             {#snippet leadingIcon()}
               <Download size={14} strokeWidth={2} aria-hidden="true" />
             {/snippet}
-            {isExportingBook ? t('settings.data.exporting') : t('settings.data.exportOneBookButton')}
+            {isExportingBook
+              ? t('settings.data.exporting')
+              : t('settings.data.exportOneBookButton')}
           </Button>
         </div>
       </article>

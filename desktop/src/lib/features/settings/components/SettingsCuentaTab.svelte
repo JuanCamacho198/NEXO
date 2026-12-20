@@ -202,10 +202,7 @@
     <!-- Block 1: Profile & Connected Devices -->
     <section class="{panelClass} p-6" aria-labelledby="account-auth-heading">
       <div class="mb-4">
-        <h2
-          id="account-auth-heading"
-          class="m-0 text-base font-semibold text-(--color-primary)"
-        >
+        <h2 id="account-auth-heading" class="m-0 text-base font-semibold text-(--color-primary)">
           {t('settings.authentication')}
         </h2>
         {#if !authState.isAuthenticated}
@@ -379,7 +376,9 @@
           aria-label={t('settings.daily_goal_label')}
         >
           <div class="flex items-center justify-between gap-3">
-            <h3 class="m-0 flex min-w-0 flex-wrap items-center gap-2 text-base font-semibold text-(--color-primary)">
+            <h3
+              class="m-0 flex min-w-0 flex-wrap items-center gap-2 text-base font-semibold text-(--color-primary)"
+            >
               <span>{t('settings.daily_goal_label')}</span>
               <span
                 class="inline-flex items-center rounded-full bg-(--color-brand-soft) px-2.5 py-0.5 text-xs font-medium text-(--color-brand-text) tabular-nums"

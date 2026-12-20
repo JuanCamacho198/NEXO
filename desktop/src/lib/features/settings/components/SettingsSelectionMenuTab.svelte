@@ -237,7 +237,8 @@
             <Dropdown
               options={markOptions}
               value={dictionaryMarkSetting.mode}
-              onchange={(detail) => dictionaryMarkSetting.set(parseDictionaryMarkMode(detail.value))}
+              onchange={(detail) =>
+                dictionaryMarkSetting.set(parseDictionaryMarkMode(detail.value))}
               class="w-full"
             />
           </div>

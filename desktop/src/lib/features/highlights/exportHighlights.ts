@@ -43,9 +43,7 @@ export type HighlightExportStrings = {
   exportDate?: string;
 };
 
-export type SaveExportResult =
-  | { status: 'saved'; path: string | null }
-  | { status: 'cancelled' };
+export type SaveExportResult = { status: 'saved'; path: string | null } | { status: 'cancelled' };
 
 export const DEFAULT_HIGHLIGHT_EXPORT_OPTIONS: HighlightExportOptions = {
   format: 'markdown',
@@ -360,7 +358,7 @@ function hasTauriRuntime(): boolean {
     typeof window !== 'undefined' &&
     Boolean(
       (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ ||
-        (window as unknown as { isTauri?: boolean }).isTauri,
+      (window as unknown as { isTauri?: boolean }).isTauri,
     )
   );
 }

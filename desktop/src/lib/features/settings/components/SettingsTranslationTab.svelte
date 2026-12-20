@@ -250,10 +250,7 @@
 {/if}
 
 {#snippet body()}
-  <article
-    class="{panelClass} space-y-6 p-6"
-    data-testid="translation-settings-card"
-  >
+  <article class="{panelClass} space-y-6 p-6" data-testid="translation-settings-card">
     {#if cardTitle}
       <header class="flex items-start gap-3.5">
         <div
@@ -397,9 +394,7 @@
           data-testid="translation-history"
         >
           {#each visibleHistory as entry (entry.cacheKey)}
-            <li
-              class="grid gap-x-6 gap-y-1 py-2.5 first:pt-1 last:pb-1 sm:grid-cols-2"
-            >
+            <li class="grid gap-x-6 gap-y-1 py-2.5 first:pt-1 last:pb-1 sm:grid-cols-2">
               <div class="flex items-center gap-2 text-xs text-(--color-text-muted) sm:col-span-2">
                 <span
                   class="inline-flex items-center gap-1 rounded-full bg-(--color-brand-soft) px-2 py-0.5 text-[11px] font-semibold tracking-wide text-(--color-brand-text) uppercase"

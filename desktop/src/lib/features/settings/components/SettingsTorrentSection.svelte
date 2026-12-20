@@ -184,7 +184,9 @@
       </div>
 
       <!-- Compact Legal Notice & Acknowledgement -->
-      <div class="flex flex-col gap-2.5 border-t border-(--color-edge) bg-(--color-surface-subtle) px-5 py-3.5">
+      <div
+        class="flex flex-col gap-2.5 border-t border-(--color-edge) bg-(--color-surface-subtle) px-5 py-3.5"
+      >
         <div class="flex items-start gap-2">
           <ShieldAlert
             size={14}
@@ -280,10 +282,7 @@
 
       <!-- Built-in Engine Configuration (2-column responsive grid) -->
       {#if state.engine === 'builtin'}
-        <div
-          class="grid grid-cols-1 gap-4 md:grid-cols-2"
-          data-testid="torrent-builtin-section"
-        >
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2" data-testid="torrent-builtin-section">
           <!-- Column 1: Storage & Peer Discovery -->
           <div class="{panelClass} flex flex-col gap-4 p-5">
             <div class="flex items-start gap-3">
@@ -603,10 +602,7 @@
 
       <!-- uTorrent Engine Configuration (2-column responsive grid) -->
       {#if state.engine === 'utorrent'}
-        <div
-          class="grid grid-cols-1 gap-4 md:grid-cols-2"
-          data-testid="torrent-utorrent-section"
-        >
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2" data-testid="torrent-utorrent-section">
           <!-- Column 1: Endpoint & LAN Access -->
           <div class="{panelClass} flex flex-col gap-4 p-5">
             <div class="flex items-start gap-3">

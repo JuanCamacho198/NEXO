@@ -149,17 +149,47 @@
 
 {#snippet scopeIcon(scope: SyncScope)}
   {#if scope === 'progress'}
-    <BookOpen size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+    <BookOpen
+      size={15}
+      strokeWidth={1.8}
+      class="shrink-0 text-(--color-text-muted)"
+      aria-hidden="true"
+    />
   {:else if scope === 'bookmarks'}
-    <Bookmark size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+    <Bookmark
+      size={15}
+      strokeWidth={1.8}
+      class="shrink-0 text-(--color-text-muted)"
+      aria-hidden="true"
+    />
   {:else if scope === 'highlights'}
-    <Highlighter size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+    <Highlighter
+      size={15}
+      strokeWidth={1.8}
+      class="shrink-0 text-(--color-text-muted)"
+      aria-hidden="true"
+    />
   {:else if scope === 'sessions'}
-    <Clock size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+    <Clock
+      size={15}
+      strokeWidth={1.8}
+      class="shrink-0 text-(--color-text-muted)"
+      aria-hidden="true"
+    />
   {:else if scope === 'catalog'}
-    <Library size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+    <Library
+      size={15}
+      strokeWidth={1.8}
+      class="shrink-0 text-(--color-text-muted)"
+      aria-hidden="true"
+    />
   {:else}
-    <BookA size={15} strokeWidth={1.8} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+    <BookA
+      size={15}
+      strokeWidth={1.8}
+      class="shrink-0 text-(--color-text-muted)"
+      aria-hidden="true"
+    />
   {/if}
 {/snippet}
 

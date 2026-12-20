@@ -65,7 +65,9 @@
     isFullscreen ? t('pdf.fullscreenExit') : t('pdf.fullscreenEnter'),
   );
   const exportHighlightsLabel = $derived(
-    highlightCount > 0 ? t('highlightsExport.openAction') : t('highlightsExport.noHighlightsInBook'),
+    highlightCount > 0
+      ? t('highlightsExport.openAction')
+      : t('highlightsExport.noHighlightsInBook'),
   );
 </script>
 
@@ -154,7 +156,10 @@
           type="button"
           onclick={onExportHighlights}
           disabled={highlightCount === 0}
-          class="{chromeIconButton('toggle', false)} disabled:cursor-not-allowed disabled:opacity-40"
+          class="{chromeIconButton(
+            'toggle',
+            false,
+          )} disabled:cursor-not-allowed disabled:opacity-40"
           aria-label={exportHighlightsLabel}
           title={exportHighlightsLabel}
           data-testid="reader-export-highlights-button"
