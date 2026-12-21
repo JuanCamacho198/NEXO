@@ -4,7 +4,12 @@
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import type { MessageKey } from '$lib/shared/i18n';
   import type { DictionaryWordDto } from '$lib/shared/types';
-  import { hasImage, type Translator, type UserFieldDraft, type UserFieldKey } from '../dictionaryEntry';
+  import {
+    hasImage,
+    type Translator,
+    type UserFieldDraft,
+    type UserFieldKey,
+  } from '../dictionaryEntry';
   import {
     primaryDefinitionFrom,
     type DefineWordFn,
@@ -135,7 +140,11 @@
             onclick={() => void handleAutoDefine()}
           >
             <Sparkles size={12} strokeWidth={1.8} class="h-3 w-3" aria-hidden="true" />
-            <span>{defineLoading ? t('dictionary.lookupLoading') : t('dictionary.lookupAutofill')}</span>
+            <span
+              >{defineLoading
+                ? t('dictionary.lookupLoading')
+                : t('dictionary.lookupAutofill')}</span
+            >
           </button>
         {:else if field.key === 'translation' && word && onTranslate}
           <button
@@ -147,7 +156,9 @@
           >
             <Languages size={12} strokeWidth={1.8} class="h-3 w-3" aria-hidden="true" />
             <span>
-              {translateLoading ? t('dictionary.lookupTranslating') : t('dictionary.lookupTranslate')}
+              {translateLoading
+                ? t('dictionary.lookupTranslating')
+                : t('dictionary.lookupTranslate')}
             </span>
           </button>
         {/if}

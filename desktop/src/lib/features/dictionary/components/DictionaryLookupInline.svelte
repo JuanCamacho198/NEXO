@@ -161,9 +161,7 @@
     try {
       let pair = overridePair;
       if (!pair) {
-        pair = onResolvePair
-          ? await onResolvePair(word)
-          : { sourceLang, targetLang };
+        pair = onResolvePair ? await onResolvePair(word) : { sourceLang, targetLang };
         if (word.id !== currentId) return;
         sourceLang = pair.sourceLang;
         targetLang = pair.targetLang;
@@ -311,7 +309,8 @@
           onclick={() => void runDefine()}
         >
           <BookSearch size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{defineLoading ? t('dictionary.lookupLoading') : t('dictionary.lookupDefine')}</span>
+          <span>{defineLoading ? t('dictionary.lookupLoading') : t('dictionary.lookupDefine')}</span
+          >
         </button>
       {/if}
 
@@ -428,7 +427,10 @@
           </ul>
 
           {#if defineResult.attribution}
-            <p class="text-micro text-(--color-text-muted)" data-testid="dictionary-define-attribution">
+            <p
+              class="text-micro text-(--color-text-muted)"
+              data-testid="dictionary-define-attribution"
+            >
               {defineResult.attribution}
             </p>
           {/if}
@@ -513,7 +515,10 @@
             {t('dictionary.lookupNoTranslation')}
           </p>
         {:else if translateResult?.status === 'ok'}
-          <p class="text-sm font-medium text-(--color-primary)" data-testid="dictionary-translate-text">
+          <p
+            class="text-sm font-medium text-(--color-primary)"
+            data-testid="dictionary-translate-text"
+          >
             {translateResult.text}
           </p>
 
@@ -582,10 +587,7 @@
             {t('dictionary.lookupImageEmpty')}
           </p>
         {:else}
-          <div
-            class="grid grid-cols-2 gap-2 sm:grid-cols-3"
-            data-testid="dictionary-image-grid"
-          >
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-3" data-testid="dictionary-image-grid">
             {#each imageCandidates as candidate, idx (`${idx}-${candidate.url}`)}
               <button
                 type="button"

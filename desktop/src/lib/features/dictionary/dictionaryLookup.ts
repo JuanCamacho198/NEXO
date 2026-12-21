@@ -1,4 +1,7 @@
-import type { DefinitionResult, DictionaryLookupPort } from '$lib/shared/ports/DictionaryLookupPort';
+import type {
+  DefinitionResult,
+  DictionaryLookupPort,
+} from '$lib/shared/ports/DictionaryLookupPort';
 import type {
   DictionaryImageCandidate,
   DictionaryImageSearchPort,

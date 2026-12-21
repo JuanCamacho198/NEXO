@@ -52,7 +52,8 @@ export function imagePatchFrom(
   imageUrl?: string | null,
   imageAttribution?: string | null,
 ): DictionaryImagePatch {
-  const cleanUrl = typeof imageUrl === 'string' && imageUrl.trim().length > 0 ? imageUrl.trim() : null;
+  const cleanUrl =
+    typeof imageUrl === 'string' && imageUrl.trim().length > 0 ? imageUrl.trim() : null;
   if (!cleanUrl) {
     return { imageUrl: null, imageAttribution: null };
   }

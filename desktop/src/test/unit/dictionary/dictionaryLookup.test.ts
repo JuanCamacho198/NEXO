@@ -35,7 +35,9 @@ function makeTranslationPort(opts?: {
       definitionLanguage: opts?.definitionLanguage ?? 'es',
     })),
     getBookSourceLanguage: vi.fn(async () => opts?.bookSourceLanguage ?? null),
-    translate: vi.fn(async ({ text, sourceLang, targetLang }) => `${sourceLang}->${targetLang}:${text}`),
+    translate: vi.fn(
+      async ({ text, sourceLang, targetLang }) => `${sourceLang}->${targetLang}:${text}`,
+    ),
   } as unknown as TranslationPort;
 }
 
@@ -176,11 +178,19 @@ describe('resolveWordLookupLanguages priority chain', () => {
 describe('createDictionaryLookupHandlers defineWord lemma & language fallback', () => {
   it('falls back from "estratégicos" to base lemma "estratégico" when exact word returns empty', async () => {
     const defineSpy = vi.fn(
-      async ({ text, wordLang }: { text: string; wordLang?: string | null }): Promise<DefinitionResult> => {
+      async ({
+        text,
+        wordLang,
+      }: {
+        text: string;
+        wordLang?: string | null;
+      }): Promise<DefinitionResult> => {
         if (text === 'estratégico' && wordLang === 'es') {
           return {
             word: 'estratégico',
-            definitions: [{ text: 'Perteneciente o relativo a la estrategia.', partOfSpeech: 'Adjetivo' }],
+            definitions: [
+              { text: 'Perteneciente o relativo a la estrategia.', partOfSpeech: 'Adjetivo' },
+            ],
             source: 'native',
             attribution: 'Wiktionary CC BY-SA 4.0',
           };
@@ -223,14 +233,12 @@ describe('createDictionaryLookupHandlers defineWord lemma & language fallback', 
   });
 
   it('respects explicit langOverride and skips wordLang: null fallback when overridden', async () => {
-    const defineSpy = vi.fn(
-      async ({ text }: { text: string }): Promise<DefinitionResult> => ({
-        word: text,
-        definitions: [],
-        source: 'native',
-        attribution: 'Wiktionary CC BY-SA 4.0',
-      }),
-    );
+    const defineSpy = vi.fn(async ({ text }: { text: string }): Promise<DefinitionResult> => ({
+      word: text,
+      definitions: [],
+      source: 'native',
+      attribution: 'Wiktionary CC BY-SA 4.0',
+    }));
 
     const handlers = createDictionaryLookupHandlers({
       lookupPort: { define: defineSpy } as unknown as DictionaryLookupPort,
@@ -243,12 +251,20 @@ describe('createDictionaryLookupHandlers defineWord lemma & language fallback', 
 
     // Only called once with wordLang: 'en' (no null fallback because user explicitly chose 'en')
     expect(defineSpy).toHaveBeenCalledTimes(1);
-    expect(defineSpy).toHaveBeenCalledWith(expect.objectContaining({ text: 'plan', wordLang: 'en' }));
+    expect(defineSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'plan', wordLang: 'en' }),
+    );
   });
 
   it('retries with wordLang: null for en.wiktionary coverage when auto-detected lang misses', async () => {
     const defineSpy = vi.fn(
-      async ({ text, wordLang }: { text: string; wordLang?: string | null }): Promise<DefinitionResult> => {
+      async ({
+        text,
+        wordLang,
+      }: {
+        text: string;
+        wordLang?: string | null;
+      }): Promise<DefinitionResult> => {
         if (wordLang === null) {
           return {
             word: text,

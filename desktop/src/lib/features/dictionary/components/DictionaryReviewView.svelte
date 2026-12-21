@@ -147,7 +147,9 @@
   const currentImageAttribution = $derived(currentWord?.imageAttribution?.trim() ?? '');
   const currentCanCloze = $derived(currentWord != null && canUseCloze(currentWord));
   const currentClozeQuote = $derived(
-    currentWord && currentCanCloze ? maskWordInQuote(currentWord.quote ?? '', currentWord.word) : '',
+    currentWord && currentCanCloze
+      ? maskWordInQuote(currentWord.quote ?? '', currentWord.word)
+      : '',
   );
   const currentBookTitle = $derived(currentWord?.sourceBookTitle?.trim() ?? '');
   const currentBookTarget = $derived(resolveBookTarget(currentWord));
@@ -158,7 +160,13 @@
   );
 
   const ratingButtons = $derived<
-    { rating: ReviewRating; key: '1' | '2' | '3'; label: string; interval: string; testId: string }[]
+    {
+      rating: ReviewRating;
+      key: '1' | '2' | '3';
+      label: string;
+      interval: string;
+      testId: string;
+    }[]
   >([
     {
       rating: 'again',
@@ -217,12 +225,7 @@
   function isEditableTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false;
     const tag = target.tagName;
-    return (
-      tag === 'INPUT' ||
-      tag === 'TEXTAREA' ||
-      tag === 'SELECT' ||
-      target.isContentEditable
-    );
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
   }
 
   function handleKeyDown(event: KeyboardEvent): void {
@@ -556,7 +559,10 @@
               {/if}
             </div>
           {:else if activeMode === 'reverse'}
-            <div class="flex flex-col items-center gap-4 text-center" data-testid="review-card-reverse-front">
+            <div
+              class="flex flex-col items-center gap-4 text-center"
+              data-testid="review-card-reverse-front"
+            >
               <p class="text-xs font-semibold uppercase tracking-wide text-(--color-text-muted)">
                 {t('dictionary.reviewReversePrompt')}
               </p>
@@ -571,13 +577,19 @@
               {/if}
 
               {#if currentDefinition}
-                <p class="text-lg leading-relaxed text-(--color-primary)" data-testid="review-reverse-definition">
+                <p
+                  class="text-lg leading-relaxed text-(--color-primary)"
+                  data-testid="review-reverse-definition"
+                >
                   {currentDefinition}
                 </p>
               {/if}
 
               {#if currentTranslation}
-                <p class="text-base font-semibold text-(--color-brand-text)" data-testid="review-reverse-translation">
+                <p
+                  class="text-base font-semibold text-(--color-brand-text)"
+                  data-testid="review-reverse-translation"
+                >
                   {currentTranslation}
                 </p>
               {/if}
@@ -680,7 +692,8 @@
                   class="max-h-44 w-auto max-w-full rounded-(--radius-sm) object-contain"
                 />
                 {#if currentImageAttribution}
-                  <span class="text-micro text-(--color-text-muted)">{currentImageAttribution}</span>
+                  <span class="text-micro text-(--color-text-muted)">{currentImageAttribution}</span
+                  >
                 {/if}
               </div>
             {/if}
@@ -741,7 +754,9 @@
 
             {#if currentDefinition}
               <div class="flex flex-col gap-1.5">
-                <span class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)">
+                <span
+                  class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)"
+                >
                   <BookText size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
                   {t('dictionary.description')}
                 </span>
@@ -767,11 +782,16 @@
 
             {#if currentTranslation}
               <div class="flex flex-col gap-1.5">
-                <span class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)">
+                <span
+                  class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)"
+                >
                   <Languages size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
                   {t('dictionary.translationLabel')}
                 </span>
-                <p class="text-sm font-medium text-(--color-primary)" data-testid="review-card-translation">
+                <p
+                  class="text-sm font-medium text-(--color-primary)"
+                  data-testid="review-card-translation"
+                >
                   {currentTranslation}
                 </p>
               </div>
@@ -779,7 +799,9 @@
 
             {#if currentExample}
               <div class="flex flex-col gap-1.5">
-                <span class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)">
+                <span
+                  class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)"
+                >
                   <Quote size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
                   {t('dictionary.personalExample')}
                 </span>

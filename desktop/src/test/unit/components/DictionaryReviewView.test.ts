@@ -6,7 +6,11 @@ import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
 import { messagesEs } from '$lib/shared/i18n/messages.es';
 import { messagesEn } from '$lib/shared/i18n/messages.en';
 import type { DictionaryWordDto } from '$lib/shared/types';
-import type { DefineWordFn, LookupPatch, TranslateWordFn } from '$lib/features/dictionary/dictionaryLookup';
+import type {
+  DefineWordFn,
+  LookupPatch,
+  TranslateWordFn,
+} from '$lib/features/dictionary/dictionaryLookup';
 
 const NOW_MS = Date.parse('2026-09-19T12:00:00.000Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -129,9 +133,7 @@ describe('DictionaryReviewView', () => {
     // Flip to back.
     await fireEvent.click(screen.getByTestId('review-show-answer'));
     expect(screen.getByTestId('review-card-back')).toBeInTheDocument();
-    expect(screen.getByTestId('review-card-definition')).toHaveTextContent(
-      'Que dura poco tiempo.',
-    );
+    expect(screen.getByTestId('review-card-definition')).toHaveTextContent('Que dura poco tiempo.');
     expect(screen.getByTestId('review-card-translation')).toHaveTextContent('Ephemeral');
     expect(screen.getByTestId('review-card-example')).toHaveTextContent('Un instante efímero.');
 
@@ -182,14 +184,12 @@ describe('DictionaryReviewView', () => {
     });
     const state = makeState([incompleteWord]);
 
-    const onDefine: DefineWordFn = vi.fn(
-      async (): Promise<DefinitionResult> => ({
-        word: 'Serendipity',
-        definitions: [{ text: 'Hallazgo afortunado e inesperado.', partOfSpeech: 'Sustantivo' }],
-        source: 'translated',
-        attribution: 'Wiktionary CC BY-SA 4.0',
-      }),
-    );
+    const onDefine: DefineWordFn = vi.fn(async (): Promise<DefinitionResult> => ({
+      word: 'Serendipity',
+      definitions: [{ text: 'Hallazgo afortunado e inesperado.', partOfSpeech: 'Sustantivo' }],
+      source: 'translated',
+      attribution: 'Wiktionary CC BY-SA 4.0',
+    }));
     const onTranslate: TranslateWordFn = vi.fn(async () => ({
       status: 'ok' as const,
       text: 'Serendipia',

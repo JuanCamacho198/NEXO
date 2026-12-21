@@ -27,7 +27,10 @@ import {
 import { messagesEn } from '$lib/shared/i18n/messages.en';
 import { messagesEs } from '$lib/shared/i18n/messages.es';
 import type { DictionaryWordDto, ReaderBook } from '$lib/shared/types';
-import type { DictionaryLookupPort, DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
+import type {
+  DictionaryLookupPort,
+  DefinitionResult,
+} from '$lib/shared/ports/DictionaryLookupPort';
 import type { TranslationPort } from '$lib/shared/ports/TranslationPort';
 
 const HEX_PATTERN = /#[0-9a-fA-F]{3,8}/;
@@ -1402,7 +1405,10 @@ function makeLookupPorts(overrides?: {
         overrides?.defineResult ?? {
           word: 'Serendipity',
           definitions: [
-            { text: 'Hallazgo valioso que se produce de manera accidental.', partOfSpeech: 'Sustantivo' },
+            {
+              text: 'Hallazgo valioso que se produce de manera accidental.',
+              partOfSpeech: 'Sustantivo',
+            },
           ],
           source: 'translated',
           attribution: 'Wiktionary CC BY-SA 4.0',
@@ -1526,7 +1532,9 @@ describe('DictionaryView auto-define, auto-translate, and review entry', () => {
     await fireEvent.click(rowFor(container, 'Serendipity'));
     await fireEvent.click(screen.getByTestId('dictionary-lookup-translate'));
 
-    await waitFor(() => expect(screen.getByTestId('dictionary-translate-text')).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('dictionary-translate-text')).toBeInTheDocument(),
+    );
     expect(screen.getByTestId('dictionary-translate-text')).toHaveTextContent('Serendipia');
     expect(translationPort.translate).toHaveBeenCalledWith({
       text: 'Serendipity',

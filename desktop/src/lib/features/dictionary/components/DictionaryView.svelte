@@ -41,10 +41,7 @@
     computeVocabularyMastery,
     countDueWords,
   } from '../dictionarySrs';
-  import {
-    createDictionaryLookupHandlers,
-    type LookupPatch,
-  } from '../dictionaryLookup';
+  import { createDictionaryLookupHandlers, type LookupPatch } from '../dictionaryLookup';
   import {
     EMPTY_USER_FIELD_DRAFT,
     userFieldDraft,
@@ -395,7 +392,9 @@
             onclick={() => (wizardOpen = true)}
           >
             <Sparkles size={16} strokeWidth={1.8} class="h-4 w-4" aria-hidden="true" />
-            <span>{t('dictionary.completeIncompleteButton', { count: mastery.incompleteCount })}</span>
+            <span
+              >{t('dictionary.completeIncompleteButton', { count: mastery.incompleteCount })}</span
+            >
           </Button>
         {/if}
 
@@ -453,17 +452,29 @@
       >
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div class="flex flex-wrap items-center gap-4">
-            <span class="inline-flex items-center gap-1.5 text-(--color-text-muted)" data-testid="dictionary-mastery-new">
+            <span
+              class="inline-flex items-center gap-1.5 text-(--color-text-muted)"
+              data-testid="dictionary-mastery-new"
+            >
               <span class="size-2 rounded-full bg-(--color-panel-border)" aria-hidden="true"></span>
-              {t('dictionary.masteryNew')}: <strong class="tabular-nums text-(--color-primary)">{mastery.newCount}</strong>
+              {t('dictionary.masteryNew')}:
+              <strong class="tabular-nums text-(--color-primary)">{mastery.newCount}</strong>
             </span>
-            <span class="inline-flex items-center gap-1.5 text-(--color-text-muted)" data-testid="dictionary-mastery-learning">
+            <span
+              class="inline-flex items-center gap-1.5 text-(--color-text-muted)"
+              data-testid="dictionary-mastery-learning"
+            >
               <span class="size-2 rounded-full bg-(--color-warning)" aria-hidden="true"></span>
-              {t('dictionary.masteryLearning')}: <strong class="tabular-nums text-(--color-primary)">{mastery.learningCount}</strong>
+              {t('dictionary.masteryLearning')}:
+              <strong class="tabular-nums text-(--color-primary)">{mastery.learningCount}</strong>
             </span>
-            <span class="inline-flex items-center gap-1.5 text-(--color-text-muted)" data-testid="dictionary-mastery-mastered">
+            <span
+              class="inline-flex items-center gap-1.5 text-(--color-text-muted)"
+              data-testid="dictionary-mastery-mastered"
+            >
               <span class="size-2 rounded-full bg-(--color-brand)" aria-hidden="true"></span>
-              {t('dictionary.masteryMastered')}: <strong class="tabular-nums text-(--color-primary)">{mastery.masteredCount}</strong>
+              {t('dictionary.masteryMastered')}:
+              <strong class="tabular-nums text-(--color-primary)">{mastery.masteredCount}</strong>
             </span>
           </div>
 
@@ -551,7 +562,12 @@
                 bind:value={newTags}
                 disabled={isAdding}
               />
-              <Button size="sm" variant="accent" type="submit" disabled={!newWord.trim() || isAdding}>
+              <Button
+                size="sm"
+                variant="accent"
+                type="submit"
+                disabled={!newWord.trim() || isAdding}
+              >
                 {#if isAdding}
                   {t('settings.saving')}
                 {:else}
@@ -560,7 +576,9 @@
               </Button>
             </div>
             {#if errorMsg}
-              <p class="text-xs {duplicateWord ? 'text-(--color-warning)' : 'text-(--color-error)'}">
+              <p
+                class="text-xs {duplicateWord ? 'text-(--color-warning)' : 'text-(--color-error)'}"
+              >
                 {errorMsg}
               </p>
             {/if}
@@ -568,7 +586,11 @@
         {/if}
 
         {#if dictionary.isLoading}
-          <DeferredSkeleton testId="dictionary-loading" label={t('stats.loading')} minHeight="12rem">
+          <DeferredSkeleton
+            testId="dictionary-loading"
+            label={t('stats.loading')}
+            minHeight="12rem"
+          >
             <ul class="space-y-3">
               {#each [0, 1, 2, 3, 4] as row (row)}
                 <li class="flex flex-col gap-2">

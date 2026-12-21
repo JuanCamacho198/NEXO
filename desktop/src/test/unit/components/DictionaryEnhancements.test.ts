@@ -4,10 +4,16 @@ import DictionaryView from '$lib/features/dictionary/components/DictionaryView.s
 import DictionaryReviewView from '$lib/features/dictionary/components/DictionaryReviewView.svelte';
 import DictionaryIncompleteWizard from '$lib/features/dictionary/components/DictionaryIncompleteWizard.svelte';
 import { MockDictionaryImageSearchAdapter } from '$lib/shared/ports/adapters/mock/MockDictionaryImageSearchAdapter';
-import type { DictionaryLookupPort, DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
+import type {
+  DictionaryLookupPort,
+  DefinitionResult,
+} from '$lib/shared/ports/DictionaryLookupPort';
 import type { TranslationPort } from '$lib/shared/ports/TranslationPort';
 import type { DictionaryStateApi } from '$lib/shared/stores/DictionaryState.svelte';
-import { clearNotifications, notificationCenter } from '$lib/shared/stores/notificationCenter.svelte';
+import {
+  clearNotifications,
+  notificationCenter,
+} from '$lib/shared/stores/notificationCenter.svelte';
 import { messagesEs } from '$lib/shared/i18n/messages.es';
 import { messagesEn } from '$lib/shared/i18n/messages.en';
 import type { DictionaryWordDto } from '$lib/shared/types';
@@ -80,7 +86,9 @@ function makeTranslationPort(): TranslationPort {
   } as unknown as TranslationPort;
 }
 
-function makeLookupPort(definitionsByWord: Record<string, DefinitionResult> = {}): DictionaryLookupPort {
+function makeLookupPort(
+  definitionsByWord: Record<string, DefinitionResult> = {},
+): DictionaryLookupPort {
   return {
     define: vi.fn(async ({ text }) => {
       const hit = definitionsByWord[text.toLowerCase()];
@@ -497,9 +505,7 @@ describe('5. Batch DictionaryIncompleteWizard', () => {
   });
 
   it('shows Completar incompletas button in DictionaryView header when incompleteCount > 0 and launches wizard', async () => {
-    const state = makeState([
-      makeWord({ id: 'w1', word: 'Incompleta', definition: null }),
-    ]);
+    const state = makeState([makeWord({ id: 'w1', word: 'Incompleta', definition: null })]);
 
     render(DictionaryView, {
       props: {
@@ -525,7 +531,13 @@ describe('5. Batch DictionaryIncompleteWizard', () => {
 describe('6. Language Detection, ES->EN Translation Pair & Lemma Fallback UI', () => {
   it('detects Spanish for "estratégicos" from "El arte de la guerra", defaults to ES->EN, shows lemma notice, and lets user switch define language', async () => {
     const defineSpy = vi.fn(
-      async ({ text, wordLang }: { text: string; wordLang?: string | null }): Promise<DefinitionResult> => {
+      async ({
+        text,
+        wordLang,
+      }: {
+        text: string;
+        wordLang?: string | null;
+      }): Promise<DefinitionResult> => {
         if (text === 'estratégico' && wordLang === 'es') {
           return {
             word: 'estratégico',
@@ -606,7 +618,11 @@ describe('6. Language Detection, ES->EN Translation Pair & Lemma Fallback UI', (
     await waitFor(() =>
       expect(screen.getByTestId('dictionary-translate-text')).toHaveTextContent('strategic'),
     );
-    expect((screen.getByTestId('dictionary-translate-source-lang') as HTMLSelectElement).value).toBe('es');
-    expect((screen.getByTestId('dictionary-translate-target-lang') as HTMLSelectElement).value).toBe('en');
+    expect(
+      (screen.getByTestId('dictionary-translate-source-lang') as HTMLSelectElement).value,
+    ).toBe('es');
+    expect(
+      (screen.getByTestId('dictionary-translate-target-lang') as HTMLSelectElement).value,
+    ).toBe('en');
   });
 });

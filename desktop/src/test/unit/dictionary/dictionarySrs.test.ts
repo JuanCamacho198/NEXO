@@ -178,10 +178,34 @@ describe('nextIntervalDaysForRating & formatNextIntervalLabel', () => {
 describe('buildReviewQueue — bookIdFilter', () => {
   it('filters queue by sourceBookId when bookIdFilter is provided', () => {
     const words = [
-      { id: 'w1', srsStage: 0, nextReviewAt: null, createdAt: '2026-09-01T00:00:00.000Z', sourceBookId: 'book-a' },
-      { id: 'w2', srsStage: 0, nextReviewAt: null, createdAt: '2026-09-02T00:00:00.000Z', sourceBookId: 'book-b' },
-      { id: 'w3', srsStage: 1, nextReviewAt: null, createdAt: '2026-09-03T00:00:00.000Z', sourceBookId: 'book-a' },
-      { id: 'w4', srsStage: 0, nextReviewAt: null, createdAt: '2026-09-04T00:00:00.000Z', sourceBookId: null },
+      {
+        id: 'w1',
+        srsStage: 0,
+        nextReviewAt: null,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        sourceBookId: 'book-a',
+      },
+      {
+        id: 'w2',
+        srsStage: 0,
+        nextReviewAt: null,
+        createdAt: '2026-09-02T00:00:00.000Z',
+        sourceBookId: 'book-b',
+      },
+      {
+        id: 'w3',
+        srsStage: 1,
+        nextReviewAt: null,
+        createdAt: '2026-09-03T00:00:00.000Z',
+        sourceBookId: 'book-a',
+      },
+      {
+        id: 'w4',
+        srsStage: 0,
+        nextReviewAt: null,
+        createdAt: '2026-09-04T00:00:00.000Z',
+        sourceBookId: null,
+      },
     ];
 
     expect(buildReviewQueue(words, BASE_NOW_MS, false, 'book-a').map((w) => w.id)).toEqual([
@@ -245,9 +269,21 @@ describe('computeVocabularyMastery', () => {
     const words = [
       { srsStage: 0, nextReviewAt: null, ...incompleteFields },
       { srsStage: 1, nextReviewAt: BASE_NOW_ISO, ...completeFields },
-      { srsStage: 3, nextReviewAt: new Date(BASE_NOW_MS + DAY_MS).toISOString(), ...completeFields },
-      { srsStage: 4, nextReviewAt: new Date(BASE_NOW_MS + 5 * DAY_MS).toISOString(), ...completeFields },
-      { srsStage: 5, nextReviewAt: new Date(BASE_NOW_MS + 20 * DAY_MS).toISOString(), ...incompleteFields },
+      {
+        srsStage: 3,
+        nextReviewAt: new Date(BASE_NOW_MS + DAY_MS).toISOString(),
+        ...completeFields,
+      },
+      {
+        srsStage: 4,
+        nextReviewAt: new Date(BASE_NOW_MS + 5 * DAY_MS).toISOString(),
+        ...completeFields,
+      },
+      {
+        srsStage: 5,
+        nextReviewAt: new Date(BASE_NOW_MS + 20 * DAY_MS).toISOString(),
+        ...incompleteFields,
+      },
     ];
 
     expect(computeVocabularyMastery(words, BASE_NOW_MS)).toEqual({
@@ -292,8 +328,6 @@ describe('computeReviewStreakDays', () => {
   it('returns 0 when the last review was 2+ days ago or there are no reviews', () => {
     const now = new Date(2026, 8, 19, 15, 0, 0, 0).getTime();
     expect(computeReviewStreakDays([], now)).toBe(0);
-    expect(
-      computeReviewStreakDays([{ lastReviewedAt: localIso(2026, 8, 17, 14) }], now),
-    ).toBe(0);
+    expect(computeReviewStreakDays([{ lastReviewedAt: localIso(2026, 8, 17, 14) }], now)).toBe(0);
   });
 });

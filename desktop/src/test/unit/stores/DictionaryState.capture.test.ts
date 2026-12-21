@@ -179,8 +179,7 @@ beforeEach(() => {
       return Promise.resolve(
         fullEntry({
           id: String(payload.id),
-          srsStage:
-            typeof payload.srsStage === 'number' ? payload.srsStage : fullEntry().srsStage,
+          srsStage: typeof payload.srsStage === 'number' ? payload.srsStage : fullEntry().srsStage,
           translation:
             'translation' in payload ? ((payload.translation as string | null) ?? null) : null,
           nextReviewAt:

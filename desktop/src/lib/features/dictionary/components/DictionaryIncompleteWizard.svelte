@@ -228,7 +228,12 @@
     <div class="mx-auto flex w-full max-w-2xl flex-col gap-5 {panelClass} p-6">
       <div class="flex flex-col gap-1.5 border-b border-(--color-panel-border) pb-4">
         <div class="flex items-center gap-2">
-          <Sparkles size={16} strokeWidth={1.8} class="text-(--color-brand-text)" aria-hidden="true" />
+          <Sparkles
+            size={16}
+            strokeWidth={1.8}
+            class="text-(--color-brand-text)"
+            aria-hidden="true"
+          />
           <h2
             class="text-3xl leading-tight text-(--color-primary)"
             style="font-family: var(--font-serif)"
@@ -251,7 +256,9 @@
       {:else}
         <div class="flex flex-col gap-4">
           <div class="flex flex-col gap-2">
-            <label class="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-(--color-brand-text)">
+            <label
+              class="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-(--color-brand-text)"
+            >
               <input
                 type="checkbox"
                 class="accent-(--color-brand)"
@@ -267,12 +274,13 @@
               bind:value={suggestedDefinition}
               oninput={() => {
                 if (suggestedDefinition.trim()) includeDefinition = true;
-              }}
-            ></textarea>
+              }}></textarea>
           </div>
 
           <div class="flex flex-col gap-2">
-            <label class="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-(--color-brand-text)">
+            <label
+              class="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-(--color-brand-text)"
+            >
               <input
                 type="checkbox"
                 class="accent-(--color-brand)"
@@ -330,7 +338,9 @@
         </div>
       {/if}
 
-      <div class="flex flex-wrap items-center justify-end gap-2 border-t border-(--color-panel-border) pt-4">
+      <div
+        class="flex flex-wrap items-center justify-end gap-2 border-t border-(--color-panel-border) pt-4"
+      >
         <Button
           variant="secondary"
           class="gap-1.5"

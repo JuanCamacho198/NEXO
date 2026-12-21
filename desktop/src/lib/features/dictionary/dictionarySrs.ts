@@ -112,9 +112,7 @@ export function buildReviewQueue<
   bookIdFilter?: string | null,
 ): T[] {
   const activeBookFilter =
-    typeof bookIdFilter === 'string' && bookIdFilter.trim().length > 0
-      ? bookIdFilter.trim()
-      : null;
+    typeof bookIdFilter === 'string' && bookIdFilter.trim().length > 0 ? bookIdFilter.trim() : null;
 
   const byBook = activeBookFilter
     ? words.filter((word) => word.sourceBookId === activeBookFilter)
@@ -273,8 +271,7 @@ export interface VocabularyMasteryStats {
   incompleteCount: number;
 }
 
-export type MasteryInput = Pick<DictionaryWordDto, 'srsStage' | 'nextReviewAt'> &
-  CompletenessInput;
+export type MasteryInput = Pick<DictionaryWordDto, 'srsStage' | 'nextReviewAt'> & CompletenessInput;
 
 /**
  * Computes mastery stage distribution, due count, and incomplete entry count.

@@ -281,11 +281,10 @@
 
         <div class="flex flex-col gap-2.5" data-testid="dictionary-detail-section">
           {#if section === 'image'}
-            <figure
-              class="flex flex-col gap-2"
-              data-testid="dictionary-detail-image"
-            >
-              <div class="relative inline-flex w-fit max-w-full overflow-hidden rounded-(--radius-md) border border-(--color-panel-border) bg-(--color-panel)">
+            <figure class="flex flex-col gap-2" data-testid="dictionary-detail-image">
+              <div
+                class="relative inline-flex w-fit max-w-full overflow-hidden rounded-(--radius-md) border border-(--color-panel-border) bg-(--color-panel)"
+              >
                 <img
                   src={imageUrl}
                   alt={word.word}
