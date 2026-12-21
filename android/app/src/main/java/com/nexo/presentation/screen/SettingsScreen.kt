@@ -114,9 +114,14 @@ fun SettingsScreen(
     onNavigateToUpdates: () -> Unit = {},
     activeUser: ActiveUserProvider,
     translationPreferences: com.nexo.data.session.TranslationPreferences? = null,
+    translationRepository: com.nexo.domain.repository.TranslationRepository? = null,
     translationHistoryRepository: com.nexo.domain.repository.TranslationHistoryRepository? = null,
+    definitionRepository: com.nexo.domain.repository.DefinitionRepository? = null,
     definitionPreferences: com.nexo.data.session.DefinitionPreferences? = null,
     definitionHistoryRepository: com.nexo.domain.repository.DefinitionHistoryRepository? = null,
+    dictionaryImageSearchRepository: com.nexo.domain.dictionary.DictionaryImageSearchRepository? = null,
+    notificationStore: com.nexo.domain.notification.NotificationStore? = null,
+    onOpenBook: ((String) -> Unit)? = null,
     onSubPageOpenChange: (Boolean) -> Unit = {},
 ) {
     SettingsScreenContent(
@@ -149,9 +154,14 @@ fun SettingsScreen(
         onNavigateToUpdates = onNavigateToUpdates,
         activeUser = activeUser,
         translationPreferences = translationPreferences,
+        translationRepository = translationRepository,
         translationHistoryRepository = translationHistoryRepository,
+        definitionRepository = definitionRepository,
         definitionPreferences = definitionPreferences,
         definitionHistoryRepository = definitionHistoryRepository,
+        dictionaryImageSearchRepository = dictionaryImageSearchRepository,
+        notificationStore = notificationStore,
+        onOpenBook = onOpenBook,
         onSubPageOpenChange = onSubPageOpenChange,
     )
 }
@@ -197,9 +207,14 @@ private fun SettingsScreenContent(
     onNavigateToUpdates: () -> Unit = {},
     activeUser: ActiveUserProvider,
     translationPreferences: com.nexo.data.session.TranslationPreferences? = null,
+    translationRepository: com.nexo.domain.repository.TranslationRepository? = null,
     translationHistoryRepository: com.nexo.domain.repository.TranslationHistoryRepository? = null,
+    definitionRepository: com.nexo.domain.repository.DefinitionRepository? = null,
     definitionPreferences: com.nexo.data.session.DefinitionPreferences? = null,
     definitionHistoryRepository: com.nexo.domain.repository.DefinitionHistoryRepository? = null,
+    dictionaryImageSearchRepository: com.nexo.domain.dictionary.DictionaryImageSearchRepository? = null,
+    notificationStore: com.nexo.domain.notification.NotificationStore? = null,
+    onOpenBook: ((String) -> Unit)? = null,
     onSubPageOpenChange: (Boolean) -> Unit = {},
 ) {
     val nestedNavController = rememberNavController()
@@ -224,7 +239,18 @@ private fun SettingsScreenContent(
     // email: show the ones last seen for this account instead of "User".
     val accountSession =
         remember(authSession) { authSession?.let { it.withCachedProfile(profileStore.load(it.userId)) } }
-    val dictionaryViewModel = rememberDictionaryViewModel(dictionaryRepository, activeUser)
+    val dictionaryViewModel =
+        rememberDictionaryViewModel(
+            dictionaryRepository = dictionaryRepository,
+            activeUser = activeUser,
+            definitionRepository = definitionRepository,
+            translationRepository = translationRepository,
+            definitionPreferences = definitionPreferences,
+            translationPreferences = translationPreferences,
+            dictionaryImageSearchRepository = dictionaryImageSearchRepository,
+            notificationStore = notificationStore,
+            libraryRepository = libraryRepository,
+        )
     val storageViewModel = rememberStorageViewModel(storageRepository, cacheRepository, libraryRepository, activeUser)
 
     // Captured once: consuming the deep link nulls initialRoute, and a NavHost whose
@@ -523,6 +549,23 @@ private fun SettingsScreenContent(
                     DictionaryScreen(
                         viewModel = vm,
                         onNavigateBack = { nestedNavController.popBackStack() },
+                        onStartReview = { includeAll ->
+                            vm.onStartReview(includeAll = includeAll)
+                            nestedNavController.navigate(NexoDestination.SettingsDictionaryReview.route)
+                        },
+                    )
+                }
+            }
+
+            settingsSubPage(bottomInset, NexoDestination.SettingsDictionaryReview.route) {
+                dictionaryViewModel?.let { vm ->
+                    DictionaryReviewScreen(
+                        viewModel = vm,
+                        onNavigateBack = {
+                            vm.onExitReview()
+                            nestedNavController.popBackStack()
+                        },
+                        onOpenBook = onOpenBook,
                     )
                 }
             }

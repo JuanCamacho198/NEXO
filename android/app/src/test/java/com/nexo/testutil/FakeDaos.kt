@@ -490,6 +490,7 @@ open class FakeDictionaryWordDao : DictionaryWordDao {
         phonetic: String?,
         example: String?,
         updatedAtEpochMillis: Long,
+        translation: String?,
     ) {
         rows[wordId]?.takeIf { it.userId == userId }?.let {
             rows[wordId] =
@@ -498,6 +499,45 @@ open class FakeDictionaryWordDao : DictionaryWordDao {
                     partOfSpeech = partOfSpeech,
                     phonetic = phonetic,
                     example = example,
+                    translation = translation,
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                )
+        }
+        state.value++
+    }
+
+    override suspend fun recordReview(
+        wordId: String,
+        userId: String,
+        srsStage: Int,
+        nextReviewAtEpochMillis: Long,
+        lastReviewedAtEpochMillis: Long,
+        updatedAtEpochMillis: Long,
+    ) {
+        rows[wordId]?.takeIf { it.userId == userId }?.let {
+            rows[wordId] =
+                it.copy(
+                    srsStage = srsStage,
+                    nextReviewAtEpochMillis = nextReviewAtEpochMillis,
+                    lastReviewedAtEpochMillis = lastReviewedAtEpochMillis,
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                )
+        }
+        state.value++
+    }
+
+    override suspend fun updateImage(
+        wordId: String,
+        userId: String,
+        imageUrl: String?,
+        imageAttribution: String?,
+        updatedAtEpochMillis: Long,
+    ) {
+        rows[wordId]?.takeIf { it.userId == userId }?.let {
+            rows[wordId] =
+                it.copy(
+                    imageUrl = imageUrl,
+                    imageAttribution = imageAttribution,
                     updatedAtEpochMillis = updatedAtEpochMillis,
                 )
         }

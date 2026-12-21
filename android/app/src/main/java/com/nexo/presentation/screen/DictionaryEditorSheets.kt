@@ -1,6 +1,8 @@
 package com.nexo.presentation.screen
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,7 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,6 +45,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -50,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.DictionaryWord
 import com.nexo.presentation.viewmodel.DictionaryUiState
+import com.nexo.presentation.viewmodel.LookupStatus
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.components.atoms.NexoDialog
@@ -59,18 +67,22 @@ import com.nexo.ui.components.molecules.NexoCardSurface
 import com.nexo.ui.components.molecules.NexoChip
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.nexoColors
+import java.util.Locale
 
 private const val QUOTE_COLLAPSE_THRESHOLD_CHARS = 220
 private const val QUOTE_COLLAPSED_MAX_LINES = 4
 private val ActionButtonShape = RoundedCornerShape(12.dp)
 private val ActionButtonHeight = 48.dp
+private val LanguagePillShape = RoundedCornerShape(8.dp)
+private val EDITOR_LANGUAGE_CODES = listOf("en", "es", "fr", "pt", "de", "it")
 
 /**
  * Full-height Material 3 bottom sheet for editing a saved dictionary entry.
  *
  * Keeps the header and action bar pinned while the form scrolls, respects `imePadding()` so the
  * keyboard never hides the active field, offers quick-select chips for part of speech while
- * preserving free-text input, and guards unsaved edits with a discard confirmation dialog.
+ * preserving free-text input, supports Auto-Define & Auto-Translate lookups, and guards unsaved
+ * edits with a discard confirmation dialog.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -81,7 +93,13 @@ internal fun EditWordBottomSheet(
     onPartOfSpeechPresetToggle: (String) -> Unit,
     onPhoneticChange: (String) -> Unit,
     onDefinitionChange: (String) -> Unit,
+    onTranslationChange: (String) -> Unit,
     onExampleChange: (String) -> Unit,
+    onAutoDefine: () -> Unit,
+    onAutoTranslate: () -> Unit,
+    onTranslateLanguagesChange: (source: String, target: String) -> Unit,
+    onSearchImage: () -> Unit = {},
+    onRemoveImage: () -> Unit = {},
     onSave: () -> Unit,
     onRequestClose: () -> Unit,
     onKeepEditing: () -> Unit,
@@ -151,14 +169,23 @@ internal fun EditWordBottomSheet(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
 
-                NexoTextField(
+                EditorDefinitionSection(
                     value = uiState.editDefinitionText,
                     onValueChange = onDefinitionChange,
-                    label = stringResource(R.string.dictionary_detail_description),
-                    placeholder = stringResource(R.string.dictionary_add_definition_hint),
-                    singleLine = false,
-                    minLines = 3,
-                    maxLines = 6,
+                    canAutoDefine = uiState.canAutoDefine,
+                    defineState = uiState.editorDefineState,
+                    onAutoDefine = onAutoDefine,
+                )
+
+                EditorTranslationSection(
+                    value = uiState.editTranslationText,
+                    onValueChange = onTranslationChange,
+                    canAutoTranslate = uiState.canAutoTranslate,
+                    translateState = uiState.editorTranslateState,
+                    sourceLanguage = uiState.editorTranslateSource,
+                    targetLanguage = uiState.editorTranslateTarget,
+                    onLanguagesChange = onTranslateLanguagesChange,
+                    onAutoTranslate = onAutoTranslate,
                 )
 
                 NexoTextField(
@@ -169,6 +196,12 @@ internal fun EditWordBottomSheet(
                     singleLine = false,
                     minLines = 2,
                     maxLines = 5,
+                )
+
+                EditorImageSection(
+                    word = word,
+                    onSearchImage = onSearchImage,
+                    onRemoveImage = onRemoveImage,
                 )
 
                 if (word.hasEvidence()) {
@@ -191,6 +224,266 @@ internal fun EditWordBottomSheet(
             onConfirmDiscard = onConfirmDiscard,
             onKeepEditing = onKeepEditing,
         )
+    }
+}
+
+@Composable
+private fun EditorImageSection(
+    word: DictionaryWord,
+    onSearchImage: () -> Unit,
+    onRemoveImage: () -> Unit,
+) {
+    val colors = nexoColors
+    val imageUrl = word.imageUrl?.trim().orEmpty()
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.dictionary_image_section_title),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textSecondary,
+            )
+            CompactLookupAction(
+                label = stringResource(R.string.dictionary_action_search_image),
+                icon = Icons.Rounded.Image,
+                isLoading = false,
+                onClick = onSearchImage,
+            )
+        }
+        if (imageUrl.isNotEmpty()) {
+            WordMnemonicImage(
+                wordText = word.word,
+                imageUrl = imageUrl,
+                imageAttribution = word.imageAttribution,
+                imageHeight = 148.dp,
+            )
+            TextButton(
+                onClick = onRemoveImage,
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+            ) {
+                Icon(
+                    imageVector = NexoIcons.Trash,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.dictionary_image_remove),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorDefinitionSection(
+    value: String,
+    onValueChange: (String) -> Unit,
+    canAutoDefine: Boolean,
+    defineState: LookupStatus<com.nexo.presentation.viewmodel.DefinitionLookupPreview>,
+    onAutoDefine: () -> Unit,
+) {
+    val colors = nexoColors
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.dictionary_detail_description),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textSecondary,
+            )
+            if (canAutoDefine) {
+                CompactLookupAction(
+                    label = stringResource(R.string.dictionary_action_autocomplete),
+                    icon = NexoIcons.BookSearch,
+                    isLoading = defineState is LookupStatus.Loading,
+                    onClick = onAutoDefine,
+                )
+            }
+        }
+
+        NexoTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = stringResource(R.string.dictionary_add_definition_hint),
+            singleLine = false,
+            minLines = 3,
+            maxLines = 6,
+        )
+
+        when (defineState) {
+            is LookupStatus.Error -> {
+                Text(
+                    text = defineState.message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            is LookupStatus.Success -> {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    defineState.data.matchedWord?.let { baseForm ->
+                        Text(
+                            text = stringResource(R.string.dictionary_definition_base_form, baseForm),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontStyle = FontStyle.Italic,
+                            color = colors.primary,
+                        )
+                    }
+                    if (defineState.data.isTranslatedGloss) {
+                        Text(
+                            text = stringResource(R.string.definition_translated_mark),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontStyle = FontStyle.Italic,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    Text(
+                        text = defineState.data.attribution,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+            else -> Unit
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditorTranslationSection(
+    value: String,
+    onValueChange: (String) -> Unit,
+    canAutoTranslate: Boolean,
+    translateState: LookupStatus<com.nexo.presentation.viewmodel.TranslationLookupPreview>,
+    sourceLanguage: String,
+    targetLanguage: String,
+    onLanguagesChange: (source: String, target: String) -> Unit,
+    onAutoTranslate: () -> Unit,
+) {
+    val colors = nexoColors
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.dictionary_detail_translation),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textSecondary,
+            )
+            if (canAutoTranslate) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CompactLanguageDropdown(
+                        selectedCode = sourceLanguage,
+                        onSelect = { onLanguagesChange(it, targetLanguage) },
+                    )
+                    Text(
+                        text = "→",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                    )
+                    CompactLanguageDropdown(
+                        selectedCode = targetLanguage,
+                        onSelect = { onLanguagesChange(sourceLanguage, it) },
+                    )
+                    CompactLookupAction(
+                        label = stringResource(R.string.dictionary_action_translate),
+                        icon = NexoIcons.Translate,
+                        isLoading = translateState is LookupStatus.Loading,
+                        onClick = onAutoTranslate,
+                    )
+                }
+            }
+        }
+
+        NexoTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = stringResource(R.string.dictionary_detail_translation_hint),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        )
+
+        if (translateState is LookupStatus.Error) {
+            Text(
+                text = translateState.message,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactLanguageDropdown(
+    selectedCode: String,
+    onSelect: (String) -> Unit,
+) {
+    val colors = nexoColors
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            shape = LanguagePillShape,
+            color = colors.surfaceVariant,
+            modifier = Modifier.clip(LanguagePillShape).clickable { expanded = true },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = selectedCode.uppercase(Locale.ROOT),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                )
+                Icon(
+                    imageVector = NexoIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            EDITOR_LANGUAGE_CODES.forEach { code ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "${code.uppercase(Locale.ROOT)} · ${Locale(code).getDisplayLanguage(Locale.getDefault()).replaceFirstChar { it.titlecase(Locale.getDefault()) }}",
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(code)
+                    },
+                )
+            }
+        }
     }
 }
 

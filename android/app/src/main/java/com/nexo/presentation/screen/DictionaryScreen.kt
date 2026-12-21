@@ -36,6 +36,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.R
+import com.nexo.domain.dictionary.VocabularyMastery
 import com.nexo.domain.event.UiEvent
 import com.nexo.presentation.viewmodel.DictionarySectionKey
 import com.nexo.presentation.viewmodel.DictionarySort
@@ -70,6 +72,7 @@ import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.components.atoms.NexoEmptyState
 import com.nexo.ui.components.atoms.NexoSnackbar
 import com.nexo.ui.components.atoms.NexoTextField
+import com.nexo.ui.components.molecules.NexoCardSurface
 import com.nexo.ui.components.molecules.NexoChip
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoDimens
@@ -87,10 +90,12 @@ private const val FAB_COLLAPSE_OFFSET_PX = 24
 fun DictionaryScreen(
     viewModel: DictionaryViewModel,
     onNavigateBack: () -> Unit,
+    onStartReview: (includeAll: Boolean) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = nexoColors
     val snackbarHostState = remember { SnackbarHostState() }
+    val speaker = rememberDictionarySpeechSpeaker()
     val listState = rememberLazyListState()
     val fabExpanded by remember {
         derivedStateOf {
@@ -182,6 +187,8 @@ fun DictionaryScreen(
             uiState = uiState,
             listState = listState,
             viewModel = viewModel,
+            onSpeakWord = { text -> speaker.speak(text) },
+            onStartReview = onStartReview,
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -210,11 +217,41 @@ fun DictionaryScreen(
             onPartOfSpeechPresetToggle = viewModel::onPartOfSpeechPresetToggled,
             onPhoneticChange = viewModel::onEditPhoneticTextChanged,
             onDefinitionChange = viewModel::onEditDefinitionTextChanged,
+            onTranslationChange = viewModel::onEditTranslationTextChanged,
             onExampleChange = viewModel::onEditExampleTextChanged,
+            onAutoDefine = viewModel::onAutoDefineInEditor,
+            onAutoTranslate = viewModel::onAutoTranslateInEditor,
+            onTranslateLanguagesChange = viewModel::onEditorTranslateLanguagesChanged,
+            onSearchImage = { viewModel.onOpenImagePicker(word) },
+            onRemoveImage = { viewModel.onRemoveImage(word) },
             onSave = viewModel::onEditDefinitionConfirm,
             onRequestClose = viewModel::onRequestCloseEditor,
             onKeepEditing = viewModel::onKeepEditing,
             onConfirmDiscard = viewModel::onDismissEditDialog,
+        )
+    }
+
+    uiState.imagePicker?.let { picker ->
+        DictionaryImagePickerSheet(
+            pickerState = picker,
+            onSelectCandidate = viewModel::onSelectImageCandidate,
+            onCustomUrlChange = viewModel::onCustomImageUrlChanged,
+            onApplyCustomUrl = viewModel::onApplyCustomImageUrl,
+            onRemoveImage = { viewModel.onRemoveImage(picker.word) },
+            onDismiss = viewModel::onDismissImagePicker,
+        )
+    }
+
+    uiState.incompleteWizard?.let { wizard ->
+        DictionaryIncompleteSheet(
+            wizard = wizard,
+            onDefinitionChange = viewModel::onIncompleteDefinitionChanged,
+            onTranslationChange = viewModel::onIncompleteTranslationChanged,
+            onIncludeTranslationToggle = viewModel::onIncompleteIncludeTranslationToggled,
+            onSelectImage = viewModel::onIncompleteSelectImage,
+            onSaveAndNext = viewModel::onIncompleteSaveAndNext,
+            onSkip = viewModel::onIncompleteSkip,
+            onFinish = viewModel::onDismissIncompleteWizard,
         )
     }
 }
@@ -274,6 +311,8 @@ private fun DictionaryBody(
     uiState: DictionaryUiState,
     listState: androidx.compose.foundation.lazy.LazyListState,
     viewModel: DictionaryViewModel,
+    onSpeakWord: (String) -> Unit,
+    onStartReview: (includeAll: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
@@ -286,6 +325,46 @@ private fun DictionaryBody(
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
         )
+
+        if (uiState.totalWordCount > 0) {
+            Spacer(modifier = Modifier.height(12.dp))
+            DictionaryMasteryCard(
+                mastery = uiState.mastery,
+                streakDays = uiState.reviewStreakDays,
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+            DictionaryReviewBannerButton(
+                dueCount = uiState.dueWordCount,
+                onStartReview = onStartReview,
+            )
+
+            if (uiState.mastery.incompleteCount > 0) {
+                Spacer(modifier = Modifier.height(8.dp))
+                NexoButton(
+                    onClick = viewModel::onStartIncompleteWizard,
+                    variant = NexoButtonVariant.TONAL,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Icon(
+                        imageVector = NexoIcons.BookSearch,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.dictionary_complete_incomplete_button,
+                                uiState.mastery.incompleteCount,
+                            ),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
 
         if (showControls) {
             Spacer(modifier = Modifier.height(14.dp))
@@ -422,12 +501,171 @@ private fun DictionaryBody(
                                 word = word,
                                 onClick = { viewModel.onRequestEditWord(word) },
                                 onDelete = { viewModel.onDeleteWord(word) },
+                                quickLookup = uiState.quickLookups[word.id],
+                                canAutoDefine = uiState.canAutoDefine,
+                                canAutoTranslate = uiState.canAutoTranslate,
+                                canSearchImages = uiState.canSearchImages,
+                                onSpeak = { onSpeakWord(word.word) },
+                                onQuickDefine = { viewModel.onQuickDefineWord(word) },
+                                onQuickDefineWithLanguage = { lang -> viewModel.onQuickDefineWord(word, lang) },
+                                onQuickTranslate = { viewModel.onQuickTranslateWord(word) },
+                                onSearchImage = { viewModel.onOpenImagePicker(word) },
+                                onSaveQuickDefinition = { viewModel.onSaveQuickDefinition(word) },
+                                onSaveQuickTranslation = { viewModel.onSaveQuickTranslation(word) },
+                                onDismissQuickLookup = { viewModel.onDismissQuickLookup(word.id) },
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DictionaryMasteryCard(
+    mastery: VocabularyMastery,
+    streakDays: Int,
+) {
+    val colors = nexoColors
+    val total = mastery.total.coerceAtLeast(1).toFloat()
+    val masteredFraction = (mastery.masteredCount / total).coerceIn(0f, 1f)
+    val learningFraction = (mastery.learningCount / total).coerceIn(0f, 1f)
+    val newFraction = (mastery.newCount / total).coerceIn(0f, 1f)
+
+    NexoCardSurface(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.dictionary_mastery_new, mastery.newCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
+                    Text(
+                        text = stringResource(R.string.dictionary_mastery_learning, mastery.learningCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.primary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = stringResource(R.string.dictionary_mastery_mastered, mastery.masteredCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                if (streakDays > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = colors.primary.copy(alpha = 0.14f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = NexoIcons.Flame,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text =
+                                    if (streakDays == 1) {
+                                        stringResource(R.string.dictionary_streak_days_singular)
+                                    } else {
+                                        stringResource(R.string.dictionary_streak_days_plural, streakDays)
+                                    },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.primary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(colors.surfaceVariant),
+            ) {
+                if (masteredFraction > 0f) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .weight(masteredFraction)
+                                .height(7.dp)
+                                .background(MaterialTheme.colorScheme.tertiary),
+                    )
+                }
+                if (learningFraction > 0f) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .weight(learningFraction)
+                                .height(7.dp)
+                                .background(colors.primary),
+                    )
+                }
+                if (newFraction > 0f) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .weight(newFraction)
+                                .height(7.dp)
+                                .background(colors.borderSubtle),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DictionaryReviewBannerButton(
+    dueCount: Int,
+    onStartReview: (includeAll: Boolean) -> Unit,
+) {
+    val hasDue = dueCount > 0
+    NexoButton(
+        onClick = { onStartReview(!hasDue) },
+        variant = if (hasDue) NexoButtonVariant.FILLED else NexoButtonVariant.TONAL,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+    ) {
+        Icon(
+            imageVector = NexoIcons.Sparkle,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text =
+                if (hasDue) {
+                    stringResource(R.string.dictionary_review_button, dueCount)
+                } else {
+                    stringResource(R.string.dictionary_review_free_practice)
+                },
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 

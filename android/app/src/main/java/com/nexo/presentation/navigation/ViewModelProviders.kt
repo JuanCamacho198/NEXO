@@ -22,6 +22,15 @@ import com.nexo.data.update.UpdateDownloadCoordinator
 import com.nexo.data.update.UpdateDownloader
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.dictionary.DictionaryImageSearchRepository
+import com.nexo.domain.notification.Category
+import com.nexo.domain.notification.Interruption
+import com.nexo.domain.notification.NotificationRouteTarget
+import com.nexo.domain.notification.NotificationSource
+import com.nexo.domain.notification.NotificationStore
+import com.nexo.domain.notification.NotificationTarget
+import com.nexo.domain.notification.NotifyDraft
+import com.nexo.domain.notification.Severity
 import com.nexo.domain.repository.CacheRepository
 import com.nexo.domain.repository.CollectionRepository
 import com.nexo.domain.repository.DefinitionRepository
@@ -350,17 +359,76 @@ internal fun rememberAddonSettingsViewModel(
 internal fun rememberDictionaryViewModel(
     dictionaryRepository: DictionaryRepository?,
     activeUser: ActiveUserProvider,
+    definitionRepository: DefinitionRepository? = null,
+    translationRepository: TranslationRepository? = null,
+    definitionPreferences: DefinitionPreferences? = null,
+    translationPreferences: TranslationPreferences? = null,
+    dictionaryImageSearchRepository: DictionaryImageSearchRepository? = null,
+    notificationStore: NotificationStore? = null,
+    libraryRepository: LibraryRepository? = null,
 ): DictionaryViewModel? {
     val appContext = LocalContext.current.applicationContext
     val stringResolver = remember(appContext) { AndroidStringResolver(appContext) }
-    return remember(dictionaryRepository, stringResolver) {
+    return remember(
+        dictionaryRepository,
+        stringResolver,
+        definitionRepository,
+        translationRepository,
+        definitionPreferences,
+        translationPreferences,
+        dictionaryImageSearchRepository,
+        notificationStore,
+        libraryRepository,
+    ) {
         dictionaryRepository?.let {
             DictionaryViewModel(
-                it,
-                activeUser,
-                stringResolver,
+                dictionaryRepository = it,
+                activeUser = activeUser,
+                stringResolver = stringResolver,
                 nowMillis = System::currentTimeMillis,
                 zone = { java.time.ZoneId.systemDefault() },
+                definitionRepository = definitionRepository,
+                translationRepository = translationRepository,
+                imageSearchRepository = dictionaryImageSearchRepository,
+                onDailyReviewNudge =
+                    notificationStore?.let { store ->
+                        { dueCount, todayIso ->
+                            store.emit(
+                                NotifyDraft(
+                                    source = NotificationSource.GOAL,
+                                    severity = Severity.INFO,
+                                    i18nKey = "notifications.reminder.vocabulary",
+                                    i18nParams = mapOf("p1" to dueCount.toString()),
+                                    target = NotificationTarget.Route(NotificationRouteTarget.SETTINGS),
+                                    dedupKey = "vocabulary-review-nudge:$todayIso",
+                                    category = Category.NUDGE,
+                                    interruption = Interruption.IN_APP,
+                                ),
+                            )
+                        }
+                    },
+                resolveBookSourceLanguage =
+                    translationPreferences?.let { prefs ->
+                        { bookId -> prefs.bookSource(bookId) }
+                    },
+                resolveBookMetadataLanguage =
+                    libraryRepository?.let { lib ->
+                        { bookId ->
+                            val uid = activeUser.currentUserId()
+                            if (uid.isNullOrBlank()) null else lib.getBookById(bookId, uid)?.language
+                        }
+                    },
+                defaultDefinitionLanguage = {
+                    definitionPreferences?.resolve(DefinitionPreferences.appLocaleLanguage())
+                        ?: DefinitionPreferences.appLocaleLanguage().ifBlank { DefinitionPreferences.DEFAULT_LANGUAGE }
+                },
+                defaultTranslationSourceLanguage = {
+                    translationPreferences?.load()?.sourceLanguage
+                },
+                defaultTranslationTargetLanguage = {
+                    translationPreferences?.load()?.targetLanguage
+                        ?: java.util.Locale.getDefault().language.ifBlank { "es" }
+                },
             )
         }
     }
