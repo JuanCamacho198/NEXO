@@ -985,6 +985,17 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun provideDictionaryImageSearchRepository(
+        @Named(WIKTIONARY_HTTP_CLIENT) client: HttpClient,
+    ): com.nexo.domain.dictionary.DictionaryImageSearchRepository =
+        com.nexo.data.remote.wikimedia.WikimediaDictionaryImageSearchRepository(
+            transport =
+                com.nexo.data.remote.wikimedia
+                    .KtorWikimediaHttpTransport(client),
+        )
+
+    @Provides
+    @Singleton
     fun provideDefinitionRepository(
         wiktionaryClient: com.nexo.data.remote.wiktionary.WiktionaryClient,
         translationClient: com.nexo.data.remote.translation.MyMemoryTranslationClient,
