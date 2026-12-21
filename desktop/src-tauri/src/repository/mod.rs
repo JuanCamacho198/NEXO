@@ -866,6 +866,12 @@ pub(crate) mod tests {
         connection
             .execute_batch(include_str!("../../migrations/0040_torrent_improvements.sql"))
             .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0041_dictionary_srs_and_translation.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0042_dictionary_images.sql"))
+            .unwrap();
     }
 
     /// Every migration before addon provenance, so a new migration can be applied

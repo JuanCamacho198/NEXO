@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 41] = [
+const MIGRATIONS: [(&str, &str); 43] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -74,6 +74,11 @@ const MIGRATIONS: [(&str, &str); 41] = [
         include_str!("../migrations/0039_torrent_failure_isolation.sql"),
     ),
     ("0040_torrent_improvements", include_str!("../migrations/0040_torrent_improvements.sql")),
+    (
+        "0041_dictionary_srs_and_translation",
+        include_str!("../migrations/0041_dictionary_srs_and_translation.sql"),
+    ),
+    ("0042_dictionary_images", include_str!("../migrations/0042_dictionary_images.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -155,6 +160,10 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
                         && has_column(&tx, "reading_sessions", "updated_at_epoch_millis")?)
                     || (name == "0019_dictionary_rich_entries"
                         && has_column(&tx, "dictionary_words", "source_locator")?)
+                    || (name == "0041_dictionary_srs_and_translation"
+                        && has_column(&tx, "dictionary_words", "last_reviewed_at")?)
+                    || (name == "0042_dictionary_images"
+                        && has_column(&tx, "dictionary_words", "image_attribution")?)
                     // 0020 DROPS a column, so its guard is inverted: already-applied means
                     // is_favorite is ABSENT. A positive has_column probe here would be exactly
                     // backwards and would mask the real "no such column" failure.
