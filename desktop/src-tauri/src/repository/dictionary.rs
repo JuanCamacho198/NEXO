@@ -1280,11 +1280,12 @@ mod tests {
         assert_eq!(reviewed.last_reviewed_at.as_deref(), Some("2026-09-20T12:00:00.000Z"));
 
         // Explicit JSON null clears translation while preserving SRS fields.
-        let clear_null_input: UpdateDictionaryWordInput = serde_json::from_value(serde_json::json!({
-            "id": created.id,
-            "translation": null
-        }))
-        .unwrap();
+        let clear_null_input: UpdateDictionaryWordInput =
+            serde_json::from_value(serde_json::json!({
+                "id": created.id,
+                "translation": null
+            }))
+            .unwrap();
         let cleared_null = update_dictionary_word(&repo, clear_null_input).unwrap();
         assert_eq!(cleared_null.translation, None);
         assert_eq!(cleared_null.srs_stage, Some(2));
@@ -1361,12 +1362,13 @@ mod tests {
         assert_eq!(preserved.image_attribution.as_deref(), Some("Wikipedia (es), CC BY-SA 4.0"));
 
         // Explicit JSON null clears both columns.
-        let clear_null_input: UpdateDictionaryWordInput = serde_json::from_value(serde_json::json!({
-            "id": created.id,
-            "imageUrl": null,
-            "imageAttribution": null
-        }))
-        .unwrap();
+        let clear_null_input: UpdateDictionaryWordInput =
+            serde_json::from_value(serde_json::json!({
+                "id": created.id,
+                "imageUrl": null,
+                "imageAttribution": null
+            }))
+            .unwrap();
         let cleared_null = update_dictionary_word(&repo, clear_null_input).unwrap();
         assert_eq!(cleared_null.image_url, None);
         assert_eq!(cleared_null.image_attribution, None);
@@ -1418,7 +1420,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(recaptured.image_url.as_deref(), Some("https://upload.wikimedia.org/aurora3.jpg"));
+        assert_eq!(
+            recaptured.image_url.as_deref(),
+            Some("https://upload.wikimedia.org/aurora3.jpg")
+        );
         assert_eq!(recaptured.image_attribution.as_deref(), Some("CC BY 4.0"));
     }
 }

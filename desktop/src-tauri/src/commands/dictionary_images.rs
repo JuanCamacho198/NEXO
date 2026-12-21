@@ -317,10 +317,8 @@ async fn fetch_wikipedia_hero(
     if !response.status().is_success() {
         return Ok(None);
     }
-    let body = response
-        .text()
-        .await
-        .map_err(|e| format!("{ERR_NETWORK}: wikipedia read failed: {e}"))?;
+    let body =
+        response.text().await.map_err(|e| format!("{ERR_NETWORK}: wikipedia read failed: {e}"))?;
     Ok(parse_wikipedia_summary(&body, lang, query))
 }
 
