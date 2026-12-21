@@ -664,7 +664,11 @@ class DictionaryViewModelTest {
             vm.onSearchQueryChanged("efimero")
             advanceUntilIdle()
 
-            assertEquals(listOf("1"), vm.uiState.value.filteredWords.map { it.id })
+            assertEquals(
+                listOf("1"),
+                vm.uiState.value.filteredWords
+                    .map { it.id },
+            )
         }
 
     // ── Auto-Define & Auto-Translate in Editor ───────────────────
@@ -807,7 +811,10 @@ class DictionaryViewModelTest {
             vm.onSaveQuickTranslation(repo.words().single())
             advanceUntilIdle()
             assertEquals("serendipia", repo.words().single().translation)
-            assertFalse(vm.uiState.value.quickLookups.containsKey("w1"))
+            assertFalse(
+                vm.uiState.value.quickLookups
+                    .containsKey("w1"),
+            )
         }
 
     // ── Flashcard Spaced-Repetition Review ───────────────────────
@@ -840,11 +847,24 @@ class DictionaryViewModelTest {
             assertEquals(1, vm.uiState.value.dueWordCount)
 
             vm.onStartReview(includeAll = false)
-            assertEquals(listOf("due"), vm.uiState.value.reviewSession?.queue?.map { it.id })
+            assertEquals(
+                listOf("due"),
+                vm.uiState.value.reviewSession
+                    ?.queue
+                    ?.map { it.id },
+            )
 
             vm.onStartReview(includeAll = true)
-            assertEquals(listOf("due", "future"), vm.uiState.value.reviewSession?.queue?.map { it.id })
-            assertTrue(vm.uiState.value.reviewSession?.isFreePractice == true)
+            assertEquals(
+                listOf("due", "future"),
+                vm.uiState.value.reviewSession
+                    ?.queue
+                    ?.map { it.id },
+            )
+            assertTrue(
+                vm.uiState.value.reviewSession
+                    ?.isFreePractice == true,
+            )
         }
 
     @Test
@@ -877,10 +897,16 @@ class DictionaryViewModelTest {
             assertFalse(start.isFlipped)
 
             vm.onRevealHint()
-            assertTrue(vm.uiState.value.reviewSession!!.isHintVisible)
+            assertTrue(
+                vm.uiState.value.reviewSession!!
+                    .isHintVisible,
+            )
 
             vm.onFlipCard()
-            assertTrue(vm.uiState.value.reviewSession!!.isFlipped)
+            assertTrue(
+                vm.uiState.value.reviewSession!!
+                    .isFlipped,
+            )
 
             // Rate AGAIN -> re-queues w1 at end of session
             vm.onRateCurrentCard(ReviewRating.AGAIN)
@@ -897,7 +923,12 @@ class DictionaryViewModelTest {
             vm.onRevealAnswer()
             vm.onRateCurrentCard(ReviewRating.GOOD)
             advanceUntilIdle()
-            assertEquals("w1", vm.uiState.value.reviewSession!!.currentWord?.id)
+            assertEquals(
+                "w1",
+                vm.uiState.value.reviewSession!!
+                    .currentWord
+                    ?.id,
+            )
 
             // Rate re-queued w1 EASY -> finishes session
             vm.onRevealAnswer()
@@ -961,14 +992,18 @@ class DictionaryViewModelTest {
             advanceUntilIdle()
             assertEquals(
                 "Nostalgia de librerías de segunda mano",
-                vm.uiState.value.reviewSession?.currentWord?.definition,
+                vm.uiState.value.reviewSession
+                    ?.currentWord
+                    ?.definition,
             )
 
             vm.onReviewSaveTranslation()
             advanceUntilIdle()
             assertEquals(
                 "velicor",
-                vm.uiState.value.reviewSession?.currentWord?.translation,
+                vm.uiState.value.reviewSession
+                    ?.currentWord
+                    ?.translation,
             )
         }
 
@@ -1022,7 +1057,11 @@ class DictionaryViewModelTest {
             advanceUntilIdle()
             vm.onCustomImageUrlChanged("http://insecure.example/a.jpg")
             vm.onApplyCustomImageUrl()
-            assertEquals("Enter a valid https:// URL.", vm.uiState.value.imagePicker?.customUrlError)
+            assertEquals(
+                "Enter a valid https:// URL.",
+                vm.uiState.value.imagePicker
+                    ?.customUrlError,
+            )
 
             vm.onCustomImageUrlChanged("https://example.com/custom.png")
             vm.onApplyCustomImageUrl()
@@ -1076,11 +1115,21 @@ class DictionaryViewModelTest {
 
             // Switch to CLOZE & toggle image hint + auto-speak
             vm.onReviewModeChanged(ReviewMode.CLOZE)
-            assertEquals(ReviewMode.CLOZE, vm.uiState.value.reviewSession!!.mode)
+            assertEquals(
+                ReviewMode.CLOZE,
+                vm.uiState.value.reviewSession!!
+                    .mode,
+            )
             vm.onToggleImageHint()
-            assertTrue(vm.uiState.value.reviewSession!!.isImageHintVisible)
+            assertTrue(
+                vm.uiState.value.reviewSession!!
+                    .isImageHintVisible,
+            )
             vm.onToggleAutoSpeak()
-            assertTrue(vm.uiState.value.reviewSession!!.autoSpeak)
+            assertTrue(
+                vm.uiState.value.reviewSession!!
+                    .autoSpeak,
+            )
 
             // Switch to REVERSE -> resets flip & hint visibility
             vm.onRevealAnswer()
@@ -1099,7 +1148,12 @@ class DictionaryViewModelTest {
 
             // Reset book filter to all books
             vm.onReviewBookFilterChanged(null)
-            assertEquals(listOf("w1", "w2"), vm.uiState.value.reviewSession!!.queue.map { it.id })
+            assertEquals(
+                listOf("w1", "w2"),
+                vm.uiState.value.reviewSession!!
+                    .queue
+                    .map { it.id },
+            )
         }
 
     // ── Mastery Breakdown, Daily Streak & Gentle Daily Nudge ─────
@@ -1327,7 +1381,11 @@ class DictionaryViewModelTest {
             vm.onQuickTranslateWord(word)
             advanceUntilIdle()
             assertEquals(listOf("es" to "en"), seenTranslationPairs)
-            val trPreview = (vm.uiState.value.quickLookups["es-1"]!!.translationState as LookupStatus.Success).data
+            val trPreview =
+                (
+                    vm.uiState.value.quickLookups["es-1"]!!
+                        .translationState as LookupStatus.Success
+                ).data
             assertEquals("es", trPreview.sourceLanguage)
             assertEquals("en", trPreview.targetLanguage)
             assertEquals("strategic", trPreview.translation)
@@ -1337,7 +1395,11 @@ class DictionaryViewModelTest {
             advanceUntilIdle()
             assertTrue(seenDefinitionRequests.any { it.word == "estratégicos" && it.wordLanguage.wordLanguage == "es" })
             assertTrue(seenDefinitionRequests.any { it.word == "estratégico" && it.wordLanguage.wordLanguage == "es" })
-            val defPreview = (vm.uiState.value.quickLookups["es-1"]!!.definitionState as LookupStatus.Success).data
+            val defPreview =
+                (
+                    vm.uiState.value.quickLookups["es-1"]!!
+                        .definitionState as LookupStatus.Success
+                ).data
             assertEquals("estratégico", defPreview.matchedWord)
             assertEquals("es", defPreview.wordLanguage)
             assertEquals("Perteneciente o relativo a la estrategia", defPreview.definition)
@@ -1347,7 +1409,11 @@ class DictionaryViewModelTest {
             vm.onQuickDefineWord(word, languageOverride = "en")
             advanceUntilIdle()
             assertTrue(seenDefinitionRequests.all { it.wordLanguage.wordLanguage == "en" && it.wordLanguage.known })
-            assertEquals("en", vm.uiState.value.quickLookups["es-1"]!!.definitionLanguage)
+            assertEquals(
+                "en",
+                vm.uiState.value.quickLookups["es-1"]!!
+                    .definitionLanguage,
+            )
         }
 
     @Test

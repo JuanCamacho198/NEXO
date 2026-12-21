@@ -427,7 +427,10 @@ internal fun rememberDictionaryViewModel(
                 },
                 defaultTranslationTargetLanguage = {
                     translationPreferences?.load()?.targetLanguage
-                        ?: java.util.Locale.getDefault().language.ifBlank { "es" }
+                        ?: java.util.Locale
+                            .getDefault()
+                            .language
+                            .ifBlank { "es" }
                 },
             )
         }

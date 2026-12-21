@@ -301,7 +301,12 @@ class DictionaryViewModel(
                     )
                 }
                 if (mastery.dueCount > 0 && onDailyReviewNudge != null) {
-                    val todayIso = Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate().toString()
+                    val todayIso =
+                        Instant
+                            .ofEpochMilli(now)
+                            .atZone(zoneId)
+                            .toLocalDate()
+                            .toString()
                     if (lastNudgeDateIso != todayIso) {
                         lastNudgeDateIso = todayIso
                         launch {

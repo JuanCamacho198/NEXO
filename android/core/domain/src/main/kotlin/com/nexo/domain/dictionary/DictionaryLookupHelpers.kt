@@ -159,5 +159,4 @@ fun lemmaCandidates(
         .filter { it != trimmed && it.length >= 3 }
 }
 
-private fun normalizeOptionalLanguage(tag: String?): String? =
-    TranslationPolicy.normalizeLanguage(tag, fallback = "").takeIf { it.isNotEmpty() }
+private fun normalizeOptionalLanguage(tag: String?): String? = TranslationPolicy.normalizeLanguage(tag, fallback = "").takeIf { it.isNotEmpty() }

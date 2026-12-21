@@ -144,10 +144,11 @@ class WikimediaDictionaryImageSearchRepository(
             return Result.failure(commonsFailure)
         }
 
-        val combined = buildList {
-            if (wikiCandidate != null) add(wikiCandidate)
-            addAll(commonsCandidates)
-        }
+        val combined =
+            buildList {
+                if (wikiCandidate != null) add(wikiCandidate)
+                addAll(commonsCandidates)
+            }
         return Result.success(deduplicateAndCap(combined))
     }
 
@@ -205,8 +206,16 @@ class WikimediaDictionaryImageSearchRepository(
                 } catch (_: Exception) {
                     return null
                 }
-            val originalUrl = parsed.originalImage?.source?.trim()?.takeIf { isAllowedRasterUrl(it) }
-            val thumbUrl = parsed.thumbnail?.source?.trim()?.takeIf { isAllowedRasterUrl(it) }
+            val originalUrl =
+                parsed.originalImage
+                    ?.source
+                    ?.trim()
+                    ?.takeIf { isAllowedRasterUrl(it) }
+            val thumbUrl =
+                parsed.thumbnail
+                    ?.source
+                    ?.trim()
+                    ?.takeIf { isAllowedRasterUrl(it) }
             val url = originalUrl ?: thumbUrl ?: return null
             val thumbnailUrl = thumbUrl ?: url
             val title = parsed.title?.trim().orEmpty()

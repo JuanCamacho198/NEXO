@@ -245,8 +245,16 @@ class DictionarySrsTest {
     @Test
     fun `computeReviewStreakDays counts consecutive days ending today or yesterday`() {
         val zone = ZoneOffset.UTC
-        fun dayMillis(date: String, hour: Int = 12): Long =
-            LocalDate.parse(date).atTime(hour, 0).toInstant(zone).toEpochMilli()
+
+        fun dayMillis(
+            date: String,
+            hour: Int = 12,
+        ): Long =
+            LocalDate
+                .parse(date)
+                .atTime(hour, 0)
+                .toInstant(zone)
+                .toEpochMilli()
 
         val todayMillis = dayMillis("2026-12-21", hour = 15)
 
