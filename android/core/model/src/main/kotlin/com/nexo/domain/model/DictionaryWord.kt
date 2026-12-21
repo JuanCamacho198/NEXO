@@ -14,4 +14,10 @@ data class DictionaryWord(
     val sourceBookAuthor: String? = null,
     val sourceChapter: String? = null,
     val sourceLocator: String? = null,
+    val translation: String? = null,
+    val srsStage: Int = 0,
+    val nextReviewAtEpochMillis: Long? = null,
+    val lastReviewedAtEpochMillis: Long? = null,
+    val imageUrl: String? = null,
+    val imageAttribution: String? = null,
 )
