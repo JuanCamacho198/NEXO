@@ -1375,6 +1375,35 @@ object AppDatabaseMigrations {
             }
         }
 
+    /**
+     * Dictionary translation + Leitner SRS (stages 0..5) columns on
+     * `dictionary_words`, mirroring Supabase `user_dictionary_words` and
+     * Desktop SQLite. Additive only; existing rows default to `srs_stage = 0`
+     * (due immediately) and NULL translation / review timestamps.
+     */
+    val MIGRATION_44_45 =
+        object : Migration(44, 45) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE dictionary_words ADD COLUMN translation TEXT")
+                connection.execSQL("ALTER TABLE dictionary_words ADD COLUMN srs_stage INTEGER NOT NULL DEFAULT 0")
+                connection.execSQL("ALTER TABLE dictionary_words ADD COLUMN next_review_at_epoch_millis INTEGER")
+                connection.execSQL("ALTER TABLE dictionary_words ADD COLUMN last_reviewed_at_epoch_millis INTEGER")
+            }
+        }
+
+    /**
+     * Visual mnemonic columns (`image_url`, `image_attribution`) on
+     * `dictionary_words`, mirroring Supabase `user_dictionary_words` and
+     * Desktop SQLite. Additive nullable columns; existing rows default to NULL.
+     */
+    val MIGRATION_45_46 =
+        object : Migration(45, 46) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE dictionary_words ADD COLUMN image_url TEXT")
+                connection.execSQL("ALTER TABLE dictionary_words ADD COLUMN image_attribution TEXT")
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1420,5 +1449,7 @@ object AppDatabaseMigrations {
             MIGRATION_41_42,
             MIGRATION_42_43,
             MIGRATION_43_44,
+            MIGRATION_44_45,
+            MIGRATION_45_46,
         )
 }

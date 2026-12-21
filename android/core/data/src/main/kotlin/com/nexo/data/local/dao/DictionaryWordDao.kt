@@ -77,7 +77,7 @@ interface DictionaryWordDao {
 
     @Query(
         "UPDATE dictionary_words SET definition = :definition, part_of_speech = :partOfSpeech, " +
-            "phonetic = :phonetic, example = :example, " +
+            "phonetic = :phonetic, example = :example, translation = :translation, " +
             "updated_at_epoch_millis = :updatedAtEpochMillis WHERE id = :wordId AND user_id = :userId",
     )
     suspend fun updateUserFields(
@@ -87,6 +87,37 @@ interface DictionaryWordDao {
         partOfSpeech: String?,
         phonetic: String?,
         example: String?,
+        updatedAtEpochMillis: Long,
+        translation: String? = null,
+    )
+
+    @Query(
+        "UPDATE dictionary_words SET srs_stage = :srsStage, " +
+            "next_review_at_epoch_millis = :nextReviewAtEpochMillis, " +
+            "last_reviewed_at_epoch_millis = :lastReviewedAtEpochMillis, " +
+            "updated_at_epoch_millis = :updatedAtEpochMillis " +
+            "WHERE id = :wordId AND user_id = :userId",
+    )
+    suspend fun recordReview(
+        wordId: String,
+        userId: String,
+        srsStage: Int,
+        nextReviewAtEpochMillis: Long,
+        lastReviewedAtEpochMillis: Long,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        "UPDATE dictionary_words SET image_url = :imageUrl, " +
+            "image_attribution = :imageAttribution, " +
+            "updated_at_epoch_millis = :updatedAtEpochMillis " +
+            "WHERE id = :wordId AND user_id = :userId",
+    )
+    suspend fun updateImage(
+        wordId: String,
+        userId: String,
+        imageUrl: String?,
+        imageAttribution: String?,
         updatedAtEpochMillis: Long,
     )
 

@@ -4,6 +4,8 @@ import com.nexo.data.local.DictionaryNormalizer
 import com.nexo.data.local.dao.DictionaryWordDao
 import com.nexo.data.local.entity.DictionaryWordEntity
 import com.nexo.data.sync.DictionarySyncService
+import com.nexo.domain.dictionary.ReviewRating
+import com.nexo.domain.dictionary.computeNextReview
 import com.nexo.domain.model.DictionaryWord
 import com.nexo.domain.repository.DictionaryRepository
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +21,7 @@ import java.util.UUID
 class DictionaryRepositoryImpl(
     private val dao: DictionaryWordDao,
     private val sync: DictionarySyncService? = null,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
 ) : DictionaryRepository {
     override fun observeAll(userId: String): Flow<List<DictionaryWord>> =
         dao.observeAll(userId).map { entities ->
@@ -46,9 +49,12 @@ class DictionaryRepositoryImpl(
         sourceBookAuthor: String?,
         sourceChapter: String?,
         sourceLocator: String?,
+        translation: String?,
+        imageUrl: String?,
+        imageAttribution: String?,
     ): Result<DictionaryWord> =
         runCatching {
-            val now = System.currentTimeMillis()
+            val now = nowMillis()
             val entity =
                 DictionaryWordEntity(
                     id = UUID.randomUUID().toString(),
@@ -66,6 +72,9 @@ class DictionaryRepositoryImpl(
                     sourceChapter = sourceChapter.cleaned(),
                     sourceLocator = sourceLocator.cleaned(),
                     userId = userId,
+                    translation = translation.cleaned(),
+                    imageUrl = imageUrl.cleaned(),
+                    imageAttribution = imageAttribution.cleaned(),
                 )
             dao.insert(entity)
             sync?.pushWord(entity)
@@ -79,9 +88,10 @@ class DictionaryRepositoryImpl(
         partOfSpeech: String?,
         phonetic: String?,
         example: String?,
+        translation: String?,
     ): Result<DictionaryWord> =
         runCatching {
-            val now = System.currentTimeMillis()
+            val now = nowMillis()
             dao.updateUserFields(
                 wordId = wordId,
                 userId = userId,
@@ -90,10 +100,53 @@ class DictionaryRepositoryImpl(
                 phonetic = phonetic.cleaned(),
                 example = example.cleaned(),
                 updatedAtEpochMillis = now,
+                translation = translation.cleaned(),
             )
             val updated = dao.findById(wordId, userId) ?: error("Word $wordId not found after update")
             // The edit advances the local LWW write clock, so a later pull of an
             // older remote row cannot win the merge and discard this change.
+            sync?.pushWord(updated, now)
+            updated.toDomain()
+        }
+
+    override suspend fun recordReview(
+        wordId: String,
+        userId: String,
+        rating: ReviewRating,
+    ): Result<DictionaryWord> =
+        runCatching {
+            val current = dao.findById(wordId, userId) ?: error("Word $wordId not found")
+            val now = nowMillis()
+            val outcome = computeNextReview(currentStage = current.srsStage, rating = rating, nowEpochMillis = now)
+            dao.recordReview(
+                wordId = wordId,
+                userId = userId,
+                srsStage = outcome.srsStage,
+                nextReviewAtEpochMillis = outcome.nextReviewAtEpochMillis,
+                lastReviewedAtEpochMillis = outcome.lastReviewedAtEpochMillis,
+                updatedAtEpochMillis = now,
+            )
+            val updated = dao.findById(wordId, userId) ?: error("Word $wordId not found after review")
+            sync?.pushWord(updated, now)
+            updated.toDomain()
+        }
+
+    override suspend fun updateImage(
+        wordId: String,
+        userId: String,
+        imageUrl: String?,
+        imageAttribution: String?,
+    ): Result<DictionaryWord> =
+        runCatching {
+            val now = nowMillis()
+            dao.updateImage(
+                wordId = wordId,
+                userId = userId,
+                imageUrl = imageUrl.cleaned(),
+                imageAttribution = imageAttribution.cleaned(),
+                updatedAtEpochMillis = now,
+            )
+            val updated = dao.findById(wordId, userId) ?: error("Word $wordId not found after image update")
             sync?.pushWord(updated, now)
             updated.toDomain()
         }
@@ -134,5 +187,11 @@ class DictionaryRepositoryImpl(
             sourceBookAuthor = sourceBookAuthor,
             sourceChapter = sourceChapter,
             sourceLocator = sourceLocator,
+            translation = translation,
+            srsStage = srsStage,
+            nextReviewAtEpochMillis = nextReviewAtEpochMillis,
+            lastReviewedAtEpochMillis = lastReviewedAtEpochMillis,
+            imageUrl = imageUrl,
+            imageAttribution = imageAttribution,
         )
 }

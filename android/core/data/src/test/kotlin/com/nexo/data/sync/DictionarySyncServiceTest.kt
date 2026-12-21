@@ -66,6 +66,12 @@ class DictionarySyncServiceTest {
         addedAt: Long = 1_000L,
         updatedAt: Long = addedAt,
         definition: String? = null,
+        translation: String? = null,
+        srsStage: Int = 0,
+        nextReviewAt: Long? = null,
+        lastReviewedAt: Long? = null,
+        imageUrl: String? = null,
+        imageAttribution: String? = null,
     ) = DictionaryWordEntity(
         id = id,
         word = word,
@@ -82,6 +88,12 @@ class DictionarySyncServiceTest {
         sourceChapter = "Ch1",
         sourceLocator = "epubcfi(/6/4)",
         userId = USER,
+        translation = translation,
+        srsStage = srsStage,
+        nextReviewAtEpochMillis = nextReviewAt,
+        lastReviewedAtEpochMillis = lastReviewedAt,
+        imageUrl = imageUrl,
+        imageAttribution = imageAttribution,
     )
 
     private fun remoteRow(
@@ -90,6 +102,12 @@ class DictionarySyncServiceTest {
         normalized: String = "abyss",
         updatedAtMillis: Long = 2_000L,
         deletedAtMillis: Long? = null,
+        translation: String? = null,
+        srsStage: Int = 0,
+        nextReviewAtIso: String? = null,
+        lastReviewedAtIso: String? = null,
+        imageUrl: String? = null,
+        imageAttribution: String? = null,
     ) = DictionaryWordRemoteRow(
         id = id,
         userId = USER,
@@ -98,6 +116,12 @@ class DictionarySyncServiceTest {
         updatedAt = Instant.ofEpochMilli(updatedAtMillis).toString(),
         deletedAt = deletedAtMillis?.let { Instant.ofEpochMilli(it).toString() },
         definition = "def",
+        translation = translation,
+        srsStage = srsStage,
+        nextReviewAt = nextReviewAtIso,
+        lastReviewedAt = lastReviewedAtIso,
+        imageUrl = imageUrl,
+        imageAttribution = imageAttribution,
     )
 
     // ─── Push: natural-key contract ──────────────────────────────────────
@@ -206,7 +230,17 @@ class DictionarySyncServiceTest {
     fun `android to desktop round trip preserves identical content`() =
         runBlocking {
             val remote = FakeDictionaryRemote()
-            val original = entity(word = "Efímero", definition = "Que dura poco")
+            val original =
+                entity(
+                    word = "Efímero",
+                    definition = "Que dura poco",
+                    translation = "Ephemeral",
+                    srsStage = 3,
+                    nextReviewAt = 1_700_604_800_000L,
+                    lastReviewedAt = 1_700_000_000_000L,
+                    imageUrl = "https://upload.wikimedia.org/efimero.jpg",
+                    imageAttribution = "Wikimedia Commons · CC BY 4.0",
+                )
             service(remote).pushWord(original)
 
             // Read the remote row exactly as desktop's SupabaseDictionarySync reads it.
@@ -214,12 +248,79 @@ class DictionarySyncServiceTest {
             assertEquals(original.word, desktopRow.word)
             assertEquals(DictionaryNormalizer.normalize(original.word), desktopRow.normalizedWord)
             assertEquals(original.definition, desktopRow.definition)
+            assertEquals(original.translation, desktopRow.translation)
             assertEquals(original.partOfSpeech, desktopRow.partOfSpeech)
             assertEquals(original.phonetic, desktopRow.phonetic)
             assertEquals(original.example, desktopRow.example)
             assertEquals(original.quote, desktopRow.quote)
             assertEquals(original.sourceBookId, desktopRow.sourceBookId)
             assertEquals(original.sourceLocator, desktopRow.sourceLocator)
+            assertEquals(3, desktopRow.srsStage)
+            assertEquals(Instant.ofEpochMilli(1_700_604_800_000L).toString(), desktopRow.nextReviewAt)
+            assertEquals(Instant.ofEpochMilli(1_700_000_000_000L).toString(), desktopRow.lastReviewedAt)
+            assertEquals("https://upload.wikimedia.org/efimero.jpg", desktopRow.imageUrl)
+            assertEquals("Wikimedia Commons · CC BY 4.0", desktopRow.imageAttribution)
+        }
+
+    @Test
+    fun `pull restores and merges translation and SRS fields including PostgREST offset timestamps`() =
+        runBlocking {
+            val remote = FakeDictionaryRemote()
+            val nextIso = "2026-12-28T12:00:00+00:00"
+            val lastIso = "2026-12-21T12:00:00+00:00"
+            val expectedNext = Instant.parse("2026-12-28T12:00:00Z").toEpochMilli()
+            val expectedLast = Instant.parse("2026-12-21T12:00:00Z").toEpochMilli()
+
+            remote.store[key(USER, "efimero")] =
+                remoteRow(
+                    id = "server-1",
+                    word = "Efímero",
+                    normalized = "efimero",
+                    updatedAtMillis = 5_000L,
+                    translation = "Ephemeral",
+                    srsStage = 3,
+                    nextReviewAtIso = nextIso,
+                    lastReviewedAtIso = lastIso,
+                    imageUrl = "https://upload.wikimedia.org/v1.jpg",
+                    imageAttribution = "Wikipedia (ES)",
+                )
+
+            service(remote).pullRemote()
+
+            val restored = dao.getAll(USER).single()
+            assertEquals("Ephemeral", restored.translation)
+            assertEquals(3, restored.srsStage)
+            assertEquals(expectedNext, restored.nextReviewAtEpochMillis)
+            assertEquals(expectedLast, restored.lastReviewedAtEpochMillis)
+            assertEquals("https://upload.wikimedia.org/v1.jpg", restored.imageUrl)
+            assertEquals("Wikipedia (ES)", restored.imageAttribution)
+
+            // Newer remote review advances SRS and updates translation & image via LWW merge.
+            val nextIso2 = "2027-01-04T12:00:00Z"
+            val lastIso2 = "2026-12-28T12:00:00Z"
+            remote.store[key(USER, "efimero")] =
+                remoteRow(
+                    id = "server-1",
+                    word = "Efímero",
+                    normalized = "efimero",
+                    updatedAtMillis = 9_000L,
+                    translation = "Transient",
+                    srsStage = 4,
+                    nextReviewAtIso = nextIso2,
+                    lastReviewedAtIso = lastIso2,
+                    imageUrl = "https://upload.wikimedia.org/v2.png",
+                    imageAttribution = "Commons · CC0",
+                )
+
+            service(remote).pullRemote()
+
+            val merged = dao.getAll(USER).single()
+            assertEquals("Transient", merged.translation)
+            assertEquals(4, merged.srsStage)
+            assertEquals(Instant.parse(nextIso2).toEpochMilli(), merged.nextReviewAtEpochMillis)
+            assertEquals(Instant.parse(lastIso2).toEpochMilli(), merged.lastReviewedAtEpochMillis)
+            assertEquals("https://upload.wikimedia.org/v2.png", merged.imageUrl)
+            assertEquals("Commons · CC0", merged.imageAttribution)
         }
 
     @Test
@@ -398,6 +499,7 @@ class DictionarySyncServiceTest {
                     updatedAt = row.updatedAt,
                     deletedAt = row.deletedAt,
                     definition = row.definition,
+                    translation = row.translation,
                     partOfSpeech = row.partOfSpeech,
                     phonetic = row.phonetic,
                     example = row.example,
@@ -407,6 +509,11 @@ class DictionarySyncServiceTest {
                     sourceBookAuthor = row.sourceBookAuthor,
                     sourceChapter = row.sourceChapter,
                     sourceLocator = row.sourceLocator,
+                    srsStage = row.srsStage,
+                    nextReviewAt = row.nextReviewAt,
+                    lastReviewedAt = row.lastReviewedAt,
+                    imageUrl = row.imageUrl,
+                    imageAttribution = row.imageAttribution,
                 )
         }
 

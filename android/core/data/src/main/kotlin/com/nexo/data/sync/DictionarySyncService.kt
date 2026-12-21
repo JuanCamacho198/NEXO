@@ -19,14 +19,14 @@ import java.util.UUID
  * - No `id`: the server owns the primary key; the conflict target is the
  *   natural key `(user_id, normalized_word)`. Sending a local id lets a
  *   conflicting upsert overwrite the server id another device already knows.
- * - No `tags`/`srs_stage`/`is_favorite`: Android cannot represent those columns,
+ * - No `tags`/`is_favorite`: Android does not represent those columns yet,
  *   so sending defaults would silently clobber desktop-side enrichment on every
  *   Android push. PostgREST upsert only touches provided columns, so omitting
  *   them preserves them.
  *
- * The nullable evidence columns have NO default value so kotlinx always encodes
- * them, including explicit `null` — an edit that clears a field must clear the
- * remote value, not be omitted.
+ * The nullable evidence, translation, and SRS timestamp columns have NO default
+ * value so kotlinx always encodes them, including explicit `null` — an edit
+ * that clears a field must clear the remote value, not be omitted.
  */
 @Serializable
 data class DictionaryWordPushRow(
@@ -34,6 +34,7 @@ data class DictionaryWordPushRow(
     val word: String,
     @SerialName("normalized_word") val normalizedWord: String,
     val definition: String?,
+    val translation: String?,
     @SerialName("part_of_speech") val partOfSpeech: String?,
     val phonetic: String?,
     val example: String?,
@@ -43,6 +44,11 @@ data class DictionaryWordPushRow(
     @SerialName("source_book_author") val sourceBookAuthor: String?,
     @SerialName("source_chapter") val sourceChapter: String?,
     @SerialName("source_locator") val sourceLocator: String?,
+    @SerialName("srs_stage") val srsStage: Int,
+    @SerialName("next_review_at") val nextReviewAt: String?,
+    @SerialName("last_reviewed_at") val lastReviewedAt: String?,
+    @SerialName("image_url") val imageUrl: String?,
+    @SerialName("image_attribution") val imageAttribution: String?,
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("deleted_at") val deletedAt: String?,
 )
@@ -57,6 +63,7 @@ data class DictionaryWordRemoteRow(
     @SerialName("updated_at") val updatedAt: String = "",
     @SerialName("deleted_at") val deletedAt: String? = null,
     val definition: String? = null,
+    val translation: String? = null,
     @SerialName("part_of_speech") val partOfSpeech: String? = null,
     val phonetic: String? = null,
     val example: String? = null,
@@ -66,6 +73,11 @@ data class DictionaryWordRemoteRow(
     @SerialName("source_book_author") val sourceBookAuthor: String? = null,
     @SerialName("source_chapter") val sourceChapter: String? = null,
     @SerialName("source_locator") val sourceLocator: String? = null,
+    @SerialName("srs_stage") val srsStage: Int = 0,
+    @SerialName("next_review_at") val nextReviewAt: String? = null,
+    @SerialName("last_reviewed_at") val lastReviewedAt: String? = null,
+    @SerialName("image_url") val imageUrl: String? = null,
+    @SerialName("image_attribution") val imageAttribution: String? = null,
 )
 
 /**
@@ -209,6 +221,7 @@ class DictionarySyncService(
                     // Keep the local "first added" time; only the write clock moves.
                     updatedAtEpochMillis = remoteTime,
                     definition = row.definition,
+                    translation = row.translation,
                     partOfSpeech = row.partOfSpeech,
                     phonetic = row.phonetic,
                     example = row.example,
@@ -218,6 +231,11 @@ class DictionarySyncService(
                     sourceBookAuthor = row.sourceBookAuthor,
                     sourceChapter = row.sourceChapter,
                     sourceLocator = row.sourceLocator,
+                    srsStage = row.srsStage.coerceIn(0, MAX_SRS_STAGE),
+                    nextReviewAtEpochMillis = parseOptionalTimestamp(row.nextReviewAt),
+                    lastReviewedAtEpochMillis = parseOptionalTimestamp(row.lastReviewedAt),
+                    imageUrl = row.imageUrl,
+                    imageAttribution = row.imageAttribution,
                 )
             dao.insert(merged)
             localByNormalized[row.normalizedWord] = merged
@@ -232,6 +250,7 @@ class DictionarySyncService(
         word = word,
         normalizedWord = DictionaryNormalizer.normalize(word),
         definition = definition,
+        translation = translation,
         partOfSpeech = partOfSpeech,
         phonetic = phonetic,
         example = example,
@@ -241,6 +260,11 @@ class DictionarySyncService(
         sourceBookAuthor = sourceBookAuthor,
         sourceChapter = sourceChapter,
         sourceLocator = sourceLocator,
+        srsStage = srsStage.coerceIn(0, MAX_SRS_STAGE),
+        nextReviewAt = nextReviewAtEpochMillis?.let(::isoUtc),
+        lastReviewedAt = lastReviewedAtEpochMillis?.let(::isoUtc),
+        imageUrl = imageUrl,
+        imageAttribution = imageAttribution,
         updatedAt = isoUtc(updatedAtEpochMillis),
         deletedAt = null,
     )
@@ -264,29 +288,42 @@ class DictionarySyncService(
         sourceChapter = sourceChapter,
         sourceLocator = sourceLocator,
         userId = userId,
+        translation = translation,
+        srsStage = srsStage.coerceIn(0, MAX_SRS_STAGE),
+        nextReviewAtEpochMillis = parseOptionalTimestamp(nextReviewAt),
+        lastReviewedAtEpochMillis = parseOptionalTimestamp(lastReviewedAt),
+        imageUrl = imageUrl,
+        imageAttribution = imageAttribution,
     )
 
     private fun isoUtc(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).toString()
 
     /**
      * PostgREST serializes `timestamptz` with a numeric UTC offset, which
-     * `Instant.parse` rejects; parse it with [OffsetDateTime] and treat
-     * unparsable input as the oldest possible instant so it can never win LWW.
+     * `Instant.parse` rejects; parse it with [OffsetDateTime] and return null
+     * on blank/unparsable input.
      */
-    private fun parseTimestamp(raw: String?): Long {
-        if (raw.isNullOrBlank()) return 0L
+    private fun parseOptionalTimestamp(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
         return try {
             OffsetDateTime.parse(raw).toInstant().toEpochMilli()
         } catch (_: Exception) {
             try {
                 Instant.parse(raw).toEpochMilli()
             } catch (_: Exception) {
-                0L
+                null
             }
         }
     }
 
+    /**
+     * Treats missing/unparsable timestamps as the oldest possible instant so
+     * they can never win LWW.
+     */
+    private fun parseTimestamp(raw: String?): Long = parseOptionalTimestamp(raw) ?: 0L
+
     companion object {
         private const val TAG = "DictionarySyncService"
+        private const val MAX_SRS_STAGE = 5
     }
 }

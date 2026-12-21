@@ -6,6 +6,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.nexo.data.local.AppDatabase
 import com.nexo.data.local.DictionaryNormalizer
 import com.nexo.data.local.dao.DictionaryWordDao
+import com.nexo.data.session.SessionManager
+import com.nexo.data.sync.DictionaryRemoteDataSource
+import com.nexo.data.sync.DictionarySyncService
+import com.nexo.data.sync.DictionaryWordPushRow
+import com.nexo.data.sync.DictionaryWordRemoteRow
+import com.nexo.domain.dictionary.ReviewRating
+import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.DictionaryWord
 import com.nexo.testutil.OTHER_USER_ID
 import com.nexo.testutil.TEST_USER_ID
@@ -167,14 +174,238 @@ class DictionaryRepositoryImplTest {
 
             val updated =
                 repository
-                    .updateUserFields(saved.id, TEST_USER_ID, definition = null, partOfSpeech = null, phonetic = null, example = null)
+                    .updateUserFields(saved.id, TEST_USER_ID, definition = null, partOfSpeech = null, phonetic = null, example = null, translation = null)
                     .getOrThrow()
 
             assertNull(updated.definition)
             assertNull(updated.partOfSpeech)
             assertNull(updated.phonetic)
             assertNull(updated.example)
+            assertNull(updated.translation)
             assertEvidenceIntact(updated)
+        }
+
+    @Test
+    fun `save and updateUserFields round-trip translation and strip blanks to null`() =
+        runBlocking {
+            val saved =
+                repository
+                    .save(
+                        word = "Efímero",
+                        userId = TEST_USER_ID,
+                        definition = "Que dura poco",
+                        translation = "  Ephemeral  ",
+                    ).getOrThrow()
+            assertEquals("Ephemeral", saved.translation)
+
+            val updated =
+                repository
+                    .updateUserFields(
+                        wordId = saved.id,
+                        userId = TEST_USER_ID,
+                        definition = saved.definition,
+                        partOfSpeech = null,
+                        phonetic = null,
+                        example = null,
+                        translation = "Transient",
+                    ).getOrThrow()
+            assertEquals("Transient", updated.translation)
+
+            val cleared =
+                repository
+                    .updateUserFields(
+                        wordId = saved.id,
+                        userId = TEST_USER_ID,
+                        definition = saved.definition,
+                        partOfSpeech = null,
+                        phonetic = null,
+                        example = null,
+                        translation = "   ",
+                    ).getOrThrow()
+            assertNull(cleared.translation)
+        }
+
+    @Test
+    fun `recordReview updates SRS stage, timestamps, LWW clock, and pushes to sync`() =
+        runBlocking {
+            var clock = 10_000L
+            val pushed = mutableListOf<DictionaryWordPushRow>()
+            val remote =
+                object : DictionaryRemoteDataSource {
+                    override suspend fun upsert(row: DictionaryWordPushRow) {
+                        pushed += row
+                    }
+
+                    override suspend fun softDelete(
+                        userId: String,
+                        normalizedWord: String,
+                    ) = Unit
+
+                    override suspend fun listChanges(
+                        userId: String,
+                        updatedAfterIso: String?,
+                    ): List<DictionaryWordRemoteRow> = emptyList()
+                }
+            val session =
+                object : SessionManager {
+                    private val auth = AuthSession(userId = TEST_USER_ID, email = "test@example.com")
+
+                    override suspend fun restoreSession() = Result.success(auth)
+
+                    override suspend fun getCurrentSession() = Result.success(auth)
+
+                    override suspend fun ensureFreshSession() = Result.success(auth)
+
+                    override suspend fun signOutAll() = Result.success(Unit)
+
+                    override suspend fun setCurrentSession(session: AuthSession?) = Result.success(Unit)
+                }
+            val sync = DictionarySyncService(dao = dao, sessionManager = session, remote = remote, nowMillis = { clock })
+            val syncedRepo = DictionaryRepositoryImpl(dao = dao, sync = sync, nowMillis = { clock })
+
+            val saved = syncedRepo.save("Efímero", TEST_USER_ID, translation = "Ephemeral").getOrThrow()
+            assertEquals(0, saved.srsStage)
+            assertNull(saved.nextReviewAtEpochMillis)
+            assertNull(saved.lastReviewedAtEpochMillis)
+
+            clock = 20_000L
+            val afterGood = syncedRepo.recordReview(saved.id, TEST_USER_ID, ReviewRating.GOOD).getOrThrow()
+            assertEquals(1, afterGood.srsStage)
+            assertEquals(20_000L + 86_400_000L, afterGood.nextReviewAtEpochMillis)
+            assertEquals(20_000L, afterGood.lastReviewedAtEpochMillis)
+            assertEquals(20_000L, dao.findById(saved.id, TEST_USER_ID)?.updatedAtEpochMillis)
+
+            clock = 30_000L
+            val afterEasy = syncedRepo.recordReview(saved.id, TEST_USER_ID, ReviewRating.EASY).getOrThrow()
+            assertEquals(3, afterEasy.srsStage)
+            assertEquals(30_000L + 7 * 86_400_000L, afterEasy.nextReviewAtEpochMillis)
+            assertEquals(30_000L, afterEasy.lastReviewedAtEpochMillis)
+
+            clock = 40_000L
+            val afterAgain = syncedRepo.recordReview(saved.id, TEST_USER_ID, ReviewRating.AGAIN).getOrThrow()
+            assertEquals(0, afterAgain.srsStage)
+            assertEquals(40_000L, afterAgain.nextReviewAtEpochMillis)
+            assertEquals(40_000L, afterAgain.lastReviewedAtEpochMillis)
+
+            // save + 3 reviews = 4 pushes
+            assertEquals(4, pushed.size)
+            assertEquals(1, pushed[1].srsStage)
+            assertEquals(3, pushed[2].srsStage)
+            assertEquals(0, pushed[3].srsStage)
+            assertEquals("Ephemeral", pushed[3].translation)
+        }
+
+    @Test
+    fun `recordReview fails when word does not exist or belongs to another account`() =
+        runBlocking {
+            val saved = repository.save("Efímero", TEST_USER_ID).getOrThrow()
+
+            assertTrue(repository.recordReview("missing-id", TEST_USER_ID, ReviewRating.GOOD).isFailure)
+            assertTrue(repository.recordReview(saved.id, OTHER_USER_ID, ReviewRating.GOOD).isFailure)
+        }
+
+    @Test
+    fun `save and updateImage round-trip visual mnemonic fields, clean blanks, and push to sync`() =
+        runBlocking {
+            var clock = 10_000L
+            val pushed = mutableListOf<DictionaryWordPushRow>()
+            val remote =
+                object : DictionaryRemoteDataSource {
+                    override suspend fun upsert(row: DictionaryWordPushRow) {
+                        pushed += row
+                    }
+
+                    override suspend fun softDelete(
+                        userId: String,
+                        normalizedWord: String,
+                    ) = Unit
+
+                    override suspend fun listChanges(
+                        userId: String,
+                        updatedAfterIso: String?,
+                    ): List<DictionaryWordRemoteRow> = emptyList()
+                }
+            val session =
+                object : SessionManager {
+                    private val auth = AuthSession(userId = TEST_USER_ID, email = "test@example.com")
+
+                    override suspend fun restoreSession() = Result.success(auth)
+
+                    override suspend fun getCurrentSession() = Result.success(auth)
+
+                    override suspend fun ensureFreshSession() = Result.success(auth)
+
+                    override suspend fun signOutAll() = Result.success(Unit)
+
+                    override suspend fun setCurrentSession(session: AuthSession?) = Result.success(Unit)
+                }
+            val sync = DictionarySyncService(dao = dao, sessionManager = session, remote = remote, nowMillis = { clock })
+            val syncedRepo = DictionaryRepositoryImpl(dao = dao, sync = sync, nowMillis = { clock })
+
+            val saved =
+                syncedRepo
+                    .save(
+                        word = "Faro",
+                        userId = TEST_USER_ID,
+                        definition = "Torre alta en las costas",
+                        imageUrl = "  https://upload.wikimedia.org/faro.jpg  ",
+                        imageAttribution = "  Wikipedia (ES)  ",
+                    ).getOrThrow()
+            assertEquals("https://upload.wikimedia.org/faro.jpg", saved.imageUrl)
+            assertEquals("Wikipedia (ES)", saved.imageAttribution)
+
+            // updateUserFields preserves image fields
+            clock = 15_000L
+            val edited =
+                syncedRepo
+                    .updateUserFields(
+                        wordId = saved.id,
+                        userId = TEST_USER_ID,
+                        definition = "Torre luminosa",
+                        partOfSpeech = "sustantivo",
+                        phonetic = null,
+                        example = null,
+                    ).getOrThrow()
+            assertEquals("https://upload.wikimedia.org/faro.jpg", edited.imageUrl)
+            assertEquals("Wikipedia (ES)", edited.imageAttribution)
+
+            // updateImage replaces image & advances LWW clock
+            clock = 20_000L
+            val updated =
+                syncedRepo
+                    .updateImage(
+                        wordId = saved.id,
+                        userId = TEST_USER_ID,
+                        imageUrl = "https://upload.wikimedia.org/faro2.webp",
+                        imageAttribution = "Author · CC BY-SA 4.0",
+                    ).getOrThrow()
+            assertEquals("https://upload.wikimedia.org/faro2.webp", updated.imageUrl)
+            assertEquals("Author · CC BY-SA 4.0", updated.imageAttribution)
+            assertEquals(20_000L, dao.findById(saved.id, TEST_USER_ID)?.updatedAtEpochMillis)
+
+            // updateImage clears image when blank/null
+            clock = 30_000L
+            val cleared =
+                syncedRepo
+                    .updateImage(
+                        wordId = saved.id,
+                        userId = TEST_USER_ID,
+                        imageUrl = "   ",
+                        imageAttribution = null,
+                    ).getOrThrow()
+            assertNull(cleared.imageUrl)
+            assertNull(cleared.imageAttribution)
+
+            assertEquals(4, pushed.size)
+            assertEquals("https://upload.wikimedia.org/faro.jpg", pushed[0].imageUrl)
+            assertEquals("https://upload.wikimedia.org/faro2.webp", pushed[2].imageUrl)
+            assertEquals("Author · CC BY-SA 4.0", pushed[2].imageAttribution)
+            assertNull(pushed[3].imageUrl)
+            assertNull(pushed[3].imageAttribution)
+
+            // Missing or wrong-user word fails
+            assertTrue(syncedRepo.updateImage("missing", TEST_USER_ID, "https://a.jpg", null).isFailure)
+            assertTrue(syncedRepo.updateImage(saved.id, OTHER_USER_ID, "https://a.jpg", null).isFailure)
         }
 
     @Test
