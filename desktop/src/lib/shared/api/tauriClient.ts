@@ -84,6 +84,7 @@ import type {
 } from '$lib/shared/types';
 import type { Notification } from '$lib/shared/types/notification';
 import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
+import type { DictionaryImageCandidate } from '$lib/shared/ports/DictionaryImageSearchPort';
 
 type MaybeCommandError = Error & { commandError?: CommandErrorDto };
 
@@ -1234,6 +1235,11 @@ export const addDictionaryWord = async (payload: {
   sourceBookAuthor?: string | null;
   sourceChapter?: string | null;
   sourceLocator?: string | null;
+  translation?: string | null;
+  nextReviewAt?: string | null;
+  lastReviewedAt?: string | null;
+  imageUrl?: string | null;
+  imageAttribution?: string | null;
 }): Promise<DictionaryWordDto> => {
   try {
     return await invoke<DictionaryWordDto>('addDictionaryWord', { payload });
@@ -1270,6 +1276,11 @@ export const updateDictionaryWord = async (payload: {
   partOfSpeech?: string | null;
   phonetic?: string | null;
   example?: string | null;
+  translation?: string | null;
+  nextReviewAt?: string | null;
+  lastReviewedAt?: string | null;
+  imageUrl?: string | null;
+  imageAttribution?: string | null;
 }): Promise<DictionaryWordDto> => {
   try {
     return await invoke<DictionaryWordDto>('updateDictionaryWord', { payload });
@@ -1302,6 +1313,20 @@ export const searchDictionaryWords = async (payload: {
 }): Promise<DictionaryWordDto[]> => {
   try {
     return await invoke<DictionaryWordDto[]>('searchDictionaryWords', { payload });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+export const searchDictionaryImages = async (
+  query: string,
+  lang?: string | null,
+): Promise<DictionaryImageCandidate[]> => {
+  try {
+    return await invoke<DictionaryImageCandidate[]>('searchDictionaryImages', {
+      query,
+      lang: lang ?? null,
+    });
   } catch (error) {
     return attachCommandError(error);
   }

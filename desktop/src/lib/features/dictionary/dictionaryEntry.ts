@@ -29,25 +29,52 @@ export function isComplete(entry: CompletenessInput): boolean {
   );
 }
 
-/** The four user-authored fields an edit session may write (REQ-DRE-002). */
-export type UserFieldKey = 'definition' | 'partOfSpeech' | 'phonetic' | 'example';
+/** The user-authored fields an edit session may write (REQ-DRE-002 + translation). */
+export type UserFieldKey = 'definition' | 'translation' | 'partOfSpeech' | 'phonetic' | 'example';
 
 /**
- * The update payload an edit session may build. The type names the four
- * user-authored fields and nothing else, so a payload built from it cannot
- * carry `quote` or a book-reference field — the read-only half of REQ-DRE-007
- * is enforced by the payload's shape, mirroring the Rust
- * `UpdateDictionaryWordInput` (Decision 7). Evidence moves only through the
- * reader capture path (`DictionaryState.capture`).
+ * The update payload an edit session may build. The type names the user-authored
+ * fields and nothing else, so a payload built from it cannot carry `quote` or a
+ * book-reference field — the read-only half of REQ-DRE-007 is enforced by the
+ * payload's shape, mirroring the Rust `UpdateDictionaryWordInput` (Decision 7).
+ * Evidence moves only through the reader capture path (`DictionaryState.capture`).
  */
 export type DictionaryUserFieldPatch = Pick<DictionaryWordDto, UserFieldKey>;
+
+/** Explicit image association patch (nullable to allow clearing an image). */
+export type DictionaryImagePatch = Pick<DictionaryWordDto, 'imageUrl' | 'imageAttribution'>;
+
+/** Combined edit patch covering text user fields and optional image association. */
+export type DictionaryEditPatch = DictionaryUserFieldPatch & Partial<DictionaryImagePatch>;
+
+/** Normalizes an image URL + attribution pair into a clean patch (blank clears to null). */
+export function imagePatchFrom(
+  imageUrl?: string | null,
+  imageAttribution?: string | null,
+): DictionaryImagePatch {
+  const cleanUrl = typeof imageUrl === 'string' && imageUrl.trim().length > 0 ? imageUrl.trim() : null;
+  if (!cleanUrl) {
+    return { imageUrl: null, imageAttribution: null };
+  }
+  const cleanAttr =
+    typeof imageAttribution === 'string' && imageAttribution.trim().length > 0
+      ? imageAttribution.trim()
+      : null;
+  return { imageUrl: cleanUrl, imageAttribution: cleanAttr };
+}
+
+/** Whether the entry carries a visual association image. */
+export function hasImage(entry: Pick<DictionaryWordDto, 'imageUrl'>): boolean {
+  return isNonBlank(entry.imageUrl);
+}
 
 /** What the edit form holds while a session is open. */
 export type UserFieldDraft = Record<UserFieldKey, string>;
 
-/** The four fields in the frame's section order. */
+/** The user-authored fields in section order. */
 export const USER_FIELD_KEYS: readonly UserFieldKey[] = [
   'definition',
+  'translation',
   'partOfSpeech',
   'phonetic',
   'example',
@@ -55,15 +82,17 @@ export const USER_FIELD_KEYS: readonly UserFieldKey[] = [
 
 export const EMPTY_USER_FIELD_DRAFT: UserFieldDraft = {
   definition: '',
+  translation: '',
   partOfSpeech: '',
   phonetic: '',
   example: '',
 };
 
-/** The draft a session opens with: the entry's four user fields, blank-safe. */
+/** The draft a session opens with: the entry's user fields, blank-safe. */
 export function userFieldDraft(entry: DictionaryUserFieldPatch): UserFieldDraft {
   return {
     definition: entry.definition ?? '',
+    translation: entry.translation ?? '',
     partOfSpeech: entry.partOfSpeech ?? '',
     phonetic: entry.phonetic ?? '',
     example: entry.example ?? '',
@@ -78,6 +107,7 @@ export function userFieldDraft(entry: DictionaryUserFieldPatch): UserFieldDraft 
 export function userFieldPatchFrom(draft: UserFieldDraft): DictionaryUserFieldPatch {
   return {
     definition: draft.definition,
+    translation: draft.translation,
     partOfSpeech: draft.partOfSpeech,
     phonetic: draft.phonetic,
     example: draft.example,
@@ -154,6 +184,7 @@ export function hasAnyDetail(
   entry: Pick<
     DictionaryWordDto,
     | 'definition'
+    | 'translation'
     | 'partOfSpeech'
     | 'phonetic'
     | 'example'
@@ -161,13 +192,16 @@ export function hasAnyDetail(
     | 'sourceBookTitle'
     | 'sourceBookAuthor'
     | 'sourceChapter'
-  >,
+  > &
+    Partial<Pick<DictionaryWordDto, 'imageUrl'>>,
 ): boolean {
   return (
     isNonBlank(entry.definition) ||
+    isNonBlank(entry.translation) ||
     isNonBlank(entry.partOfSpeech) ||
     isNonBlank(entry.phonetic) ||
     isNonBlank(entry.example) ||
+    hasImage(entry) ||
     hasQuote(entry) ||
     hasBookReference(entry)
   );

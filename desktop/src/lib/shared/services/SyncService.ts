@@ -442,6 +442,11 @@ export class SyncService {
             sourceBookAuthor: nullableText(payload.sourceBookAuthor),
             sourceChapter: nullableText(payload.sourceChapter),
             sourceLocator: nullableText(payload.sourceLocator),
+            translation: nullableText(payload.translation),
+            nextReviewAt: nullableText(payload.nextReviewAt ?? payload.next_review_at),
+            lastReviewedAt: nullableText(payload.lastReviewedAt ?? payload.last_reviewed_at),
+            imageUrl: nullableText(payload.imageUrl ?? payload.image_url),
+            imageAttribution: nullableText(payload.imageAttribution ?? payload.image_attribution),
           });
         }
       } else {

@@ -133,6 +133,11 @@ export type DictionaryWordDto = {
   sourceBookAuthor?: string | null;
   sourceChapter?: string | null;
   sourceLocator?: string | null;
+  translation?: string | null;
+  nextReviewAt?: string | null;
+  lastReviewedAt?: string | null;
+  imageUrl?: string | null;
+  imageAttribution?: string | null;
 };
 
 /**

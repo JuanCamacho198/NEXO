@@ -137,13 +137,15 @@ describe('dictionary icon migration', () => {
     });
 
     // The view composes the KPI row, so the three KPI glyphs sit between the
-    // header action and the search field.
+    // header actions and the search field.
     expect(glyphs(container)).toEqual([
+      'lucide-graduation-cap',
       'lucide-plus',
       'lucide-book-open',
       'lucide-calendar-plus',
       'lucide-library',
     ]);
+    expectGlyphContract(container.querySelector('svg.lucide-graduation-cap') as Element, '16');
     expectGlyphContract(container.querySelector('svg.lucide-plus') as Element, '16');
 
     // The magnifier now belongs to the unified SearchBar, which draws its own

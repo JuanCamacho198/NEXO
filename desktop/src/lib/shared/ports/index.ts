@@ -10,6 +10,10 @@ export type {
   DefinitionResult,
   DefinitionSource,
 } from './DictionaryLookupPort';
+export type {
+  DictionaryImageSearchPort,
+  DictionaryImageCandidate,
+} from './DictionaryImageSearchPort';
 
 export { TauriLibraryAdapter } from './adapters/tauri/TauriLibraryAdapter';
 export { TauriSettingsAdapter } from './adapters/tauri/TauriSettingsAdapter';
@@ -18,6 +22,7 @@ export { TauriNotificationAdapter } from './adapters/tauri/TauriNotificationAdap
 export { TauriTranslationAdapter } from './adapters/tauri/TauriTranslationAdapter';
 export { TauriActiveUserAdapter } from './adapters/tauri/TauriActiveUserAdapter';
 export { TauriDictionaryLookupAdapter } from './adapters/tauri/TauriDictionaryLookupAdapter';
+export { TauriDictionaryImageSearchAdapter } from './adapters/tauri/TauriDictionaryImageSearchAdapter';
 
 export { MockLibraryAdapter } from './adapters/mock/MockLibraryAdapter';
 export { MockSettingsAdapter } from './adapters/mock/MockSettingsAdapter';
@@ -25,3 +30,4 @@ export { MockViewerAdapter } from './adapters/mock/MockViewerAdapter';
 export { MockNotificationAdapter } from './adapters/mock/MockNotificationAdapter';
 export { MockTranslationAdapter } from './adapters/mock/MockTranslationAdapter';
 export { MockActiveUserAdapter } from './adapters/mock/MockActiveUserAdapter';
+export { MockDictionaryImageSearchAdapter } from './adapters/mock/MockDictionaryImageSearchAdapter';
