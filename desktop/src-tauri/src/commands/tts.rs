@@ -2,9 +2,7 @@
 
 use tauri::{AppHandle, Emitter, State};
 
-use crate::services::tts_models::{
-    TtsStorageUsageDto, VoicePackDto, TTS_DOWNLOAD_PROGRESS_EVENT,
-};
+use crate::services::tts_models::{TtsStorageUsageDto, VoicePackDto, TTS_DOWNLOAD_PROGRESS_EVENT};
 use crate::services::tts_runtime::{SynthesizedAudioDto, TtsRuntimeStatusDto};
 use crate::state::AppState;
 
@@ -60,9 +58,7 @@ pub fn tts_get_storage_usage(
 }
 
 #[tauri::command]
-pub fn tts_runtime_status(
-    state: State<'_, AppState>,
-) -> Result<TtsRuntimeStatusDto, CommandError> {
+pub fn tts_runtime_status(state: State<'_, AppState>) -> Result<TtsRuntimeStatusDto, CommandError> {
     Ok(state.tts_runtime.runtime_status(&state.app_data_dir))
 }
 

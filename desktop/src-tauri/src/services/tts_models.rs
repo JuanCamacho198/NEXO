@@ -383,7 +383,8 @@ impl TtsModelManager {
                 inspect_installed_status(app_data_dir, entry.id)
             {
                 total_bytes = total_bytes.saturating_add(installed_bytes);
-                packs.push(PackStorageDto { pack_id: entry.id.to_string(), bytes: installed_bytes });
+                packs
+                    .push(PackStorageDto { pack_id: entry.id.to_string(), bytes: installed_bytes });
             }
         }
         TtsStorageUsageDto { total_bytes, installed_count: packs.len(), packs }
@@ -408,9 +409,7 @@ impl TtsModelManager {
         }
 
         let cancel = self.register_active_download(pack_id, entry.size_bytes)?;
-        let result = self
-            .run_download(app_data_dir, &entry, cancel, &mut emit)
-            .await;
+        let result = self.run_download(app_data_dir, &entry, cancel, &mut emit).await;
         self.unregister_active_download(pack_id);
 
         match result {
@@ -425,11 +424,8 @@ impl TtsModelManager {
                 Ok(catalog_to_dto(&entry, VoicePackStatus::Installed { installed_bytes }))
             }
             Err(err) => {
-                let phase = if matches!(err, TtsModelError::Cancelled) {
-                    "cancelled"
-                } else {
-                    "error"
-                };
+                let phase =
+                    if matches!(err, TtsModelError::Cancelled) { "cancelled" } else { "error" };
                 emit(TtsDownloadProgressEvent {
                     pack_id: pack_id.to_string(),
                     phase: phase.to_string(),
@@ -742,22 +738,16 @@ pub fn resolve_installed_pack_files(
     if entry.id == "device" {
         return Err(TtsModelError::BuiltInPack(pack_id.to_string()));
     }
-    if !matches!(
-        inspect_installed_status(app_data_dir, pack_id),
-        VoicePackStatus::Installed { .. }
-    ) {
-        return Err(TtsModelError::Io(format!(
-            "Voice pack '{pack_id}' is not installed"
-        )));
+    if !matches!(inspect_installed_status(app_data_dir, pack_id), VoicePackStatus::Installed { .. })
+    {
+        return Err(TtsModelError::Io(format!("Voice pack '{pack_id}' is not installed")));
     }
 
     let pack_dir = TtsModelManager::models_root(app_data_dir).join(pack_id);
     let search_root = locate_model_root(&pack_dir);
 
     let tokens = find_file_named(&search_root, "tokens.txt").ok_or_else(|| {
-        TtsModelError::Archive(format!(
-            "Voice pack '{pack_id}' is missing tokens.txt"
-        ))
+        TtsModelError::Archive(format!("Voice pack '{pack_id}' is missing tokens.txt"))
     })?;
 
     let data_dir = find_dir_named(&search_root, "espeak-ng-data").map(|p| normalize_c_api_path(&p));
@@ -1001,9 +991,7 @@ pub fn extract_tar_bz2_safely(archive_path: &Path, dest_dir: &Path) -> Result<()
     let decoder = bzip2::read::BzDecoder::new(file);
     let mut archive = tar::Archive::new(decoder);
 
-    let entries = archive
-        .entries()
-        .map_err(|e| TtsModelError::Archive(e.to_string()))?;
+    let entries = archive.entries().map_err(|e| TtsModelError::Archive(e.to_string()))?;
 
     for entry_res in entries {
         let mut entry = entry_res.map_err(|e| TtsModelError::Archive(e.to_string()))?;
@@ -1018,10 +1006,8 @@ pub fn extract_tar_bz2_safely(archive_path: &Path, dest_dir: &Path) -> Result<()
             )));
         }
 
-        let raw_path = entry
-            .path()
-            .map_err(|e| TtsModelError::Archive(e.to_string()))?
-            .into_owned();
+        let raw_path =
+            entry.path().map_err(|e| TtsModelError::Archive(e.to_string()))?.into_owned();
         let raw_display = raw_path.to_string_lossy().into_owned();
         let rel_path = validate_safe_relative_path(&raw_path, &raw_display)?;
         if rel_path.as_os_str().is_empty() {
@@ -1115,10 +1101,7 @@ pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(), TtsMod
 
         // Double-check no parent traversal or root components remain.
         for comp in rel_path.components() {
-            if matches!(
-                comp,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            ) {
+            if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
                 return Err(TtsModelError::Archive(format!(
                     "Refused path traversal entry: {}",
                     entry.name()
@@ -1212,7 +1195,10 @@ mod tests {
         assert!(verify_sha256(&digest, &digest).is_ok());
         assert!(verify_sha256(&digest.to_uppercase(), &digest).is_ok());
         assert!(verify_sha256("", &digest).is_ok());
-        let err = verify_sha256("0000000000000000000000000000000000000000000000000000000000000000", &digest);
+        let err = verify_sha256(
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            &digest,
+        );
         assert!(matches!(err, Err(TtsModelError::ChecksumMismatch { .. })));
     }
 
@@ -1361,16 +1347,8 @@ mod tests {
         assert!(resolved.model_path.ends_with("/kokoro-hd/model.int8.onnx"));
         assert!(!resolved.model_path.contains('\\'));
         assert!(resolved.tokens_path.ends_with("/kokoro-hd/tokens.txt"));
-        assert!(resolved
-            .voices_path
-            .as_deref()
-            .unwrap()
-            .ends_with("/kokoro-hd/voices.bin"));
-        assert!(resolved
-            .data_dir
-            .as_deref()
-            .unwrap()
-            .ends_with("/kokoro-hd/espeak-ng-data"));
+        assert!(resolved.voices_path.as_deref().unwrap().ends_with("/kokoro-hd/voices.bin"));
+        assert!(resolved.data_dir.as_deref().unwrap().ends_with("/kokoro-hd/espeak-ng-data"));
     }
 
     #[test]
@@ -1383,14 +1361,8 @@ mod tests {
         write_tar_bz2(
             &part_path,
             &[
-                (
-                    "vits-piper-es_MX-claude-high/es_MX-claude-high.onnx",
-                    b"piper-onnx",
-                ),
-                (
-                    "vits-piper-es_MX-claude-high/es_MX-claude-high.onnx.json",
-                    b"{}",
-                ),
+                ("vits-piper-es_MX-claude-high/es_MX-claude-high.onnx", b"piper-onnx"),
+                ("vits-piper-es_MX-claude-high/es_MX-claude-high.onnx.json", b"{}"),
                 ("vits-piper-es_MX-claude-high/tokens.txt", b"a 1\n"),
                 ("vits-piper-es_MX-claude-high/espeak-ng-data/phontab", b"ph"),
             ],
@@ -1408,17 +1380,11 @@ mod tests {
 
         let resolved = resolve_installed_pack_files(dir.path(), "piper-es-mx").unwrap();
         assert_eq!(resolved.engine, "sherpa-piper");
-        assert!(resolved
-            .model_path
-            .ends_with("/piper-es-mx/es_MX-claude-high.onnx"));
+        assert!(resolved.model_path.ends_with("/piper-es-mx/es_MX-claude-high.onnx"));
         assert!(!resolved.model_path.contains('\\'));
         assert!(resolved.voices_path.is_none());
         assert!(resolved.tokens_path.ends_with("/piper-es-mx/tokens.txt"));
-        assert!(resolved
-            .data_dir
-            .as_deref()
-            .unwrap()
-            .ends_with("/piper-es-mx/espeak-ng-data"));
+        assert!(resolved.data_dir.as_deref().unwrap().ends_with("/piper-es-mx/espeak-ng-data"));
     }
 
     #[test]

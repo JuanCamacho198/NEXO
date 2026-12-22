@@ -442,7 +442,14 @@ impl TtsRuntimeManager {
         let inner = self.inner.clone();
 
         tokio::task::spawn_blocking(move || {
-            synthesize_blocking(&inner, &app_data_dir, &pack_id, speaker_index, &trimmed, clamped_speed)
+            synthesize_blocking(
+                &inner,
+                &app_data_dir,
+                &pack_id,
+                speaker_index,
+                &trimmed,
+                clamped_speed,
+            )
         })
         .await
         .map_err(|e| TtsRuntimeError::SynthesisFailed(format!("Worker task failed: {e}")))?
@@ -476,26 +483,16 @@ fn synthesize_blocking(
         }
     };
 
-    let needs_reload = guard
-        .cached
-        .as_ref()
-        .is_none_or(|c| c.pack_id != pack_id);
+    let needs_reload = guard.cached.as_ref().is_none_or(|c| c.pack_id != pack_id);
     if needs_reload {
         // Drop previous model first to free RAM before loading the next one.
         guard.cached = None;
         let ptr = create_offline_tts_instance(&api, &resolved)?;
-        guard.cached = Some(CachedTtsEngine {
-            pack_id: pack_id.to_string(),
-            api: api.clone(),
-            ptr,
-        });
+        guard.cached =
+            Some(CachedTtsEngine { pack_id: pack_id.to_string(), api: api.clone(), ptr });
     }
 
-    let engine_ptr = guard
-        .cached
-        .as_ref()
-        .map(|c| c.ptr)
-        .unwrap_or(ptr::null());
+    let engine_ptr = guard.cached.as_ref().map(|c| c.ptr).unwrap_or(ptr::null());
     if engine_ptr.is_null() {
         return Err(TtsRuntimeError::EngineInit(pack_id.to_string()));
     }
@@ -505,7 +502,8 @@ fn synthesize_blocking(
     })?;
 
     let (samples, sample_rate) = unsafe {
-        let audio_ptr = (api.offline_tts_generate)(engine_ptr, c_text.as_ptr(), speaker_index, speed);
+        let audio_ptr =
+            (api.offline_tts_generate)(engine_ptr, c_text.as_ptr(), speaker_index, speed);
         if audio_ptr.is_null() {
             return Err(TtsRuntimeError::SynthesisFailed(
                 "sherpa-onnx returned null audio buffer".to_string(),
@@ -533,11 +531,7 @@ fn synthesize_blocking(
     let wav_bytes = encode_wav_pcm16(&samples, sample_rate);
     let wav_base64 = base64_encode(&wav_bytes);
 
-    Ok(SynthesizedAudioDto {
-        wav_base64,
-        sample_rate,
-        duration_ms,
-    })
+    Ok(SynthesizedAudioDto { wav_base64, sample_rate, duration_ms })
 }
 
 fn create_offline_tts_instance(
@@ -552,9 +546,8 @@ fn create_offline_tts_instance(
     let c_provider = CString::new("cpu").unwrap();
     let c_empty = CString::new("").unwrap();
 
-    let num_threads = std::thread::available_parallelism()
-        .map(|n| (n.get() / 2).clamp(1, 4) as i32)
-        .unwrap_or(2);
+    let num_threads =
+        std::thread::available_parallelism().map(|n| (n.get() / 2).clamp(1, 4) as i32).unwrap_or(2);
 
     let mut config = SherpaOnnxOfflineTtsConfig::default();
     config.model.num_threads = num_threads;
@@ -567,38 +560,23 @@ fn create_offline_tts_instance(
 
     match files.engine.as_str() {
         "sherpa-kokoro" => {
-            let voices_ptr = c_voices
-                .as_ref()
-                .map(|s| s.as_ptr())
-                .unwrap_or(c_empty.as_ptr());
+            let voices_ptr = c_voices.as_ref().map(|s| s.as_ptr()).unwrap_or(c_empty.as_ptr());
             config.model.kokoro = SherpaOnnxOfflineTtsKokoroModelConfig {
                 model: c_model.as_ptr(),
                 voices: voices_ptr,
                 tokens: c_tokens.as_ptr(),
-                data_dir: c_data_dir
-                    .as_ref()
-                    .map(|s| s.as_ptr())
-                    .unwrap_or(c_empty.as_ptr()),
+                data_dir: c_data_dir.as_ref().map(|s| s.as_ptr()).unwrap_or(c_empty.as_ptr()),
                 length_scale: 1.0,
                 dict_dir: c_empty.as_ptr(),
-                lexicon: c_lexicon
-                    .as_ref()
-                    .map(|s| s.as_ptr())
-                    .unwrap_or(c_empty.as_ptr()),
+                lexicon: c_lexicon.as_ref().map(|s| s.as_ptr()).unwrap_or(c_empty.as_ptr()),
             };
         }
         "sherpa-piper" => {
             config.model.vits = SherpaOnnxOfflineTtsVitsModelConfig {
                 model: c_model.as_ptr(),
-                lexicon: c_lexicon
-                    .as_ref()
-                    .map(|s| s.as_ptr())
-                    .unwrap_or(c_empty.as_ptr()),
+                lexicon: c_lexicon.as_ref().map(|s| s.as_ptr()).unwrap_or(c_empty.as_ptr()),
                 tokens: c_tokens.as_ptr(),
-                data_dir: c_data_dir
-                    .as_ref()
-                    .map(|s| s.as_ptr())
-                    .unwrap_or(c_empty.as_ptr()),
+                data_dir: c_data_dir.as_ref().map(|s| s.as_ptr()).unwrap_or(c_empty.as_ptr()),
                 noise_scale: 0.667,
                 noise_scale_w: 0.8,
                 length_scale: 1.0,
@@ -606,23 +584,21 @@ fn create_offline_tts_instance(
             };
         }
         other => {
-            return Err(TtsRuntimeError::EngineInit(format!(
-                "Unsupported engine '{other}'"
-            )));
+            return Err(TtsRuntimeError::EngineInit(format!("Unsupported engine '{other}'")));
         }
     }
 
     let ptr = unsafe { (api.create_offline_tts)(&config) };
     // Keep CStrings alive through the FFI call above.
-    let _keep_alive: (&CString, &CString, &Option<CString>, &Option<CString>, &Option<CString>, &CString, &CString) = (
-        &c_model,
-        &c_tokens,
-        &c_voices,
-        &c_data_dir,
-        &c_lexicon,
-        &c_provider,
-        &c_empty,
-    );
+    let _keep_alive: (
+        &CString,
+        &CString,
+        &Option<CString>,
+        &Option<CString>,
+        &Option<CString>,
+        &CString,
+        &CString,
+    ) = (&c_model, &c_tokens, &c_voices, &c_data_dir, &c_lexicon, &c_provider, &c_empty);
 
     if ptr.is_null() {
         return Err(TtsRuntimeError::EngineInit(files.pack_id.clone()));
@@ -631,9 +607,8 @@ fn create_offline_tts_instance(
 }
 
 fn to_cstring(s: &str) -> Result<CString, TtsRuntimeError> {
-    CString::new(s).map_err(|_| {
-        TtsRuntimeError::EngineInit(format!("Path contains interior NUL byte: {s}"))
-    })
+    CString::new(s)
+        .map_err(|_| TtsRuntimeError::EngineInit(format!("Path contains interior NUL byte: {s}")))
 }
 
 // ============================================================================
@@ -703,11 +678,9 @@ pub fn discover_library_path(app_data_dir: &Path) -> Option<PathBuf> {
     }
 
     for root in roots {
-        for candidate in [
-            root.join(lib_name),
-            root.join("lib").join(lib_name),
-            root.join("bin").join(lib_name),
-        ] {
+        for candidate in
+            [root.join(lib_name), root.join("lib").join(lib_name), root.join("bin").join(lib_name)]
+        {
             if candidate.is_file() {
                 return Some(candidate);
             }
@@ -733,11 +706,8 @@ async fn download_and_extract_runtime(app_data_dir: &Path) -> Result<(), TtsRunt
         .build()
         .map_err(|e| TtsRuntimeError::DownloadFailed(e.to_string()))?;
 
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| TtsRuntimeError::DownloadFailed(e.to_string()))?;
+    let response =
+        client.get(url).send().await.map_err(|e| TtsRuntimeError::DownloadFailed(e.to_string()))?;
 
     if !response.status().is_success() {
         return Err(TtsRuntimeError::DownloadFailed(format!(
@@ -826,11 +796,7 @@ pub fn encode_wav_pcm16(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     out.extend_from_slice(&data_size.to_le_bytes());
 
     for &sample in samples {
-        let clamped = if sample.is_finite() {
-            sample.clamp(-1.0, 1.0)
-        } else {
-            0.0
-        };
+        let clamped = if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 };
         let pcm = (clamped * 32767.0).round() as i16;
         out.extend_from_slice(&pcm.to_le_bytes());
     }
@@ -840,14 +806,11 @@ pub fn encode_wav_pcm16(samples: &[f32], sample_rate: u32) -> Vec<u8> {
 
 /// Pure-Rust standard Base64 encoder (RFC 4648) for compact IPC transport of WAV buffers.
 pub fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     let mut i = 0;
     while i + 3 <= input.len() {
-        let n = ((input[i] as u32) << 16)
-            | ((input[i + 1] as u32) << 8)
-            | (input[i + 2] as u32);
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | (input[i + 2] as u32);
         out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
         out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
         out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
