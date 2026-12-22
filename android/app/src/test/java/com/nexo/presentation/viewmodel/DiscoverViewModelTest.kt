@@ -16,8 +16,11 @@ import com.nexo.domain.access.LegalAccess
 import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.connectivity.FakeConnectivityObserver
 import com.nexo.domain.discover.DiscoverDetailStatus
+import com.nexo.domain.discover.DiscoverFormatFilter
+import com.nexo.domain.discover.DiscoverLanguageFilter
 import com.nexo.domain.discover.DiscoverRailGroup
 import com.nexo.domain.discover.DiscoverRailState
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverSourceFilter
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.discover.entriesFor
@@ -491,8 +494,8 @@ class DiscoverViewModelTest {
     fun constructorSurfaceTakesCatalogProviderAndConnectivityPorts() {
         val ctor =
             DiscoverViewModel::class.java.constructors
-                .firstOrNull { it.parameterTypes.size == 12 }
-        assertTrue("expected a 12-arg constructor", ctor != null)
+                .firstOrNull { it.parameterTypes.size == 14 }
+        assertTrue("expected a 14-arg constructor", ctor != null)
         assertEquals(CatalogProvider::class.java, ctor!!.parameterTypes[0])
         assertEquals(ConnectivityObserver::class.java, ctor.parameterTypes[1])
         assertEquals(CoroutineDispatcher::class.java, ctor.parameterTypes[2])
@@ -508,6 +511,9 @@ class DiscoverViewModelTest {
         assertEquals(kotlin.jvm.functions.Function3::class.java, ctor.parameterTypes[10])
         // Rails only show books whose cover loaded.
         assertEquals(RailCoverProbe::class.java, ctor.parameterTypes[11])
+        // Persisted language filter preference + change callback.
+        assertEquals(DiscoverLanguageFilter::class.java, ctor.parameterTypes[12])
+        assertEquals(kotlin.jvm.functions.Function1::class.java, ctor.parameterTypes[13])
     }
 
     /**
@@ -2493,6 +2499,149 @@ class DiscoverViewModelTest {
 
             assertEquals(AddonReadState.Hidden, vm.uiState.value.addonRead)
             coVerify(exactly = 1) { useCase.invoke(any(), any()) }
+        }
+
+    @Test
+    fun setLanguageFilter_persistsPreferenceAndReloadsRailsAndSearch() =
+        runTest {
+            val searchLog = mutableListOf<Triple<String, String?, DiscoverSortOrder>>()
+            val featuredLangLog = mutableListOf<String?>()
+            val topicLangLog = mutableListOf<Pair<String, String?>>()
+            val persisted = mutableListOf<DiscoverLanguageFilter>()
+
+            val provider =
+                object : CatalogProvider {
+                    override suspend fun search(
+                        query: String,
+                        page: Int,
+                    ): PagedResult = PagedResult(emptyList(), null, 0)
+
+                    override suspend fun search(
+                        query: String,
+                        page: Int,
+                        language: String?,
+                        sort: DiscoverSortOrder,
+                    ): PagedResult {
+                        searchLog.add(Triple(query, language, sort))
+                        return PagedResult(listOf(FakeCatalogProvider.book("gutendex:1", "Quijote")), null, 1)
+                    }
+
+                    override suspend fun featured(
+                        sort: CatalogFeaturedSort,
+                        page: Int,
+                        language: String?,
+                    ): PagedResult {
+                        featuredLangLog.add(language)
+                        return PagedResult(listOf(FakeCatalogProvider.book("gutendex:10", "Classic")), null, 1)
+                    }
+
+                    override fun supportsFeatured(): Boolean = true
+
+                    override suspend fun topic(
+                        term: String,
+                        page: Int,
+                        language: String?,
+                    ): PagedResult {
+                        topicLangLog.add(term to language)
+                        return PagedResult(listOf(FakeCatalogProvider.book("gutendex:20", "Topic Book")), null, 1)
+                    }
+
+                    override fun supportsTopic(): Boolean = true
+
+                    override suspend fun getDetails(id: String): CatalogBook = FakeCatalogProvider.book(id, "Detail")
+
+                    override fun resolveDownloadUrl(
+                        formats: Map<String, String>,
+                        preferEpub: Boolean,
+                    ): String = "https://example.org/book.epub"
+
+                    override fun listSources(): List<CatalogSourceInfo> = emptyList()
+                }
+
+            val vm =
+                DiscoverViewModel(
+                    catalogProvider = provider,
+                    onLanguagePreferenceChange = { persisted.add(it) },
+                )
+            advanceUntilIdle()
+            assertEquals(listOf<String?>(null), featuredLangLog)
+
+            // Changing language on IDLE reloads home rails in Spanish and persists preference.
+            vm.setLanguageFilter(DiscoverLanguageFilter.ES)
+            advanceUntilIdle()
+            assertEquals(listOf(DiscoverLanguageFilter.ES), persisted)
+            assertEquals("es", featuredLangLog.last())
+            assertTrue(topicLangLog.any { it.second == "es" })
+
+            // Searching (e.g. via topic chip) uses the active language filter.
+            vm.onQueryChange("Ciencia ficción")
+            vm.searchFirstPage()
+            advanceUntilIdle()
+            assertEquals(Triple("Ciencia ficción", "es", DiscoverSortOrder.RELEVANCE), searchLog.last())
+
+            // Changing sort reloads active search with the new sort order.
+            vm.setSortOrder(DiscoverSortOrder.POPULAR)
+            advanceUntilIdle()
+            assertEquals(Triple("Ciencia ficción", "es", DiscoverSortOrder.POPULAR), searchLog.last())
+        }
+
+    @Test
+    fun downloadableOnlyFormatAndClearFilters_narrowVisibleBooksAndReset() =
+        runTest {
+            val epubOpt = CatalogDownloadOption("epub", "https://example.org/1.epub", "EPUB", true)
+            val pdfOpt = CatalogDownloadOption("pdf", "https://example.org/2.pdf", "PDF")
+            val provider =
+                FakeCatalogProvider().apply {
+                    page1Results =
+                        listOf(
+                            FakeCatalogProvider.book("gutendex:1", "Epub Book").copy(
+                                downloadUrl = epubOpt.url,
+                                downloadOptions = listOf(epubOpt),
+                            ),
+                            FakeCatalogProvider.book("gutendex:2", "Pdf Book").copy(
+                                downloadUrl = pdfOpt.url,
+                                downloadOptions = listOf(pdfOpt),
+                            ),
+                            FakeCatalogProvider.book("openlibrary:3", "Metadata Only").copy(
+                                downloadUrl = null,
+                                downloadOptions = emptyList(),
+                            ),
+                        )
+                }
+            val vm = DiscoverViewModel(provider)
+            vm.onQueryChange("test")
+            vm.searchFirstPage()
+            advanceUntilIdle()
+            assertEquals(3, vm.uiState.value.visibleBooks.size)
+
+            vm.toggleDownloadableOnly()
+            assertEquals(
+                listOf("gutendex:1", "gutendex:2"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
+            assertEquals(1, vm.uiState.value.activeFilterCount)
+
+            vm.setFormatFilter(DiscoverFormatFilter.EPUB)
+            assertEquals(
+                listOf("gutendex:1"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
+            assertEquals(2, vm.uiState.value.activeFilterCount)
+
+            vm.setSourceFilter(DiscoverSourceFilter.Source(BUILTIN_OPENLIBRARY))
+            assertTrue(
+                vm.uiState.value.visibleBooks
+                    .isEmpty(),
+            )
+            assertEquals(3, vm.uiState.value.activeFilterCount)
+
+            vm.clearFilters()
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.activeFilterCount)
+            assertFalse(vm.uiState.value.hasActiveFilters)
+            assertEquals(3, vm.uiState.value.visibleBooks.size)
         }
 
     private companion object {

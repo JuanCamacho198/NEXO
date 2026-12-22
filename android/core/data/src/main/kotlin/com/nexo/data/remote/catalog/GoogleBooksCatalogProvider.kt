@@ -1,5 +1,6 @@
 package com.nexo.data.remote.catalog
 
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.catalogError
@@ -20,6 +21,21 @@ open class GoogleBooksCatalogProvider(
         page: Int,
     ): PagedResult {
         val result = ds.search(query, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val result =
+            if (language.isNullOrBlank() && sort == DiscoverSortOrder.RELEVANCE) {
+                ds.search(query, page)
+            } else {
+                ds.search(query, page, language = language, sort = sort)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 

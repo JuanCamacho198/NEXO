@@ -2,6 +2,7 @@ package com.nexo.data.remote.catalog
 
 import com.nexo.data.local.dao.DiscoverCacheDao
 import com.nexo.data.local.entity.DiscoverCacheEntity
+import com.nexo.domain.discover.DiscoverSortOrder
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -44,13 +45,37 @@ fun topicCacheKey(
     sourceId: String,
     term: String,
     page: Int,
-): String = "$TOPIC_KEY_PREFIX$sourceId:${term.trim().lowercase()}:$page"
+    language: String? = null,
+): String {
+    val base = "$TOPIC_KEY_PREFIX$sourceId:${term.trim().lowercase()}:$page"
+    val langPart =
+        language
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { ":lang=$it" }
+            .orEmpty()
+    return "$base$langPart"
+}
 
 fun pageCacheKey(
     sourceId: String,
     query: String,
     page: Int,
-): String = "$PAGE_KEY_PREFIX$sourceId:${query.trim().lowercase()}:$page"
+    language: String? = null,
+    sort: DiscoverSortOrder = DiscoverSortOrder.RELEVANCE,
+): String {
+    val base = "$PAGE_KEY_PREFIX$sourceId:${query.trim().lowercase()}:$page"
+    val langPart =
+        language
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { ":lang=$it" }
+            .orEmpty()
+    val sortPart = if (sort != DiscoverSortOrder.RELEVANCE) ":sort=${sort.name.lowercase()}" else ""
+    return "$base$langPart$sortPart"
+}
 
 /** Detail cache key: `d:v3:{sourceId}:{id}` (7d). */
 fun detailCacheKey(
@@ -68,7 +93,18 @@ fun featuredCacheKey(
     sourceId: String,
     sort: CatalogFeaturedSort,
     page: Int,
-): String = "$FEATURED_KEY_PREFIX$sourceId:${sort.name}:$page"
+    language: String? = null,
+): String {
+    val base = "$FEATURED_KEY_PREFIX$sourceId:${sort.name}:$page"
+    val langPart =
+        language
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { ":lang=$it" }
+            .orEmpty()
+    return "$base$langPart"
+}
 
 /**
  * TTL cache store for catalog pages/details.

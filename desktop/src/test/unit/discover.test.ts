@@ -549,8 +549,8 @@ describe('desktop-descubrir Phase 3.1 — featured() sorts + liveComposite forwa
       resolve(here, '../../lib/shared/services/catalog/liveComposite.ts'),
       'utf8',
     );
-    expect(source).toContain('c.featured(sort, limit)');
-    expect(source).toContain('c.searchSource(sourceId, query, page)');
+    expect(source).toContain('c.featured(sort, limit, filters)');
+    expect(source).toContain('c.searchSource(sourceId, query, page, filters)');
   });
 });
 

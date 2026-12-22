@@ -1,10 +1,18 @@
 import {
+  isBookDownloadable,
   liveCatalogProvider,
+  matchesBookFormat,
+  matchesBookLanguage,
   resolveDownloadOptions,
   type CatalogBook,
   type CatalogErrorCode,
+  type CatalogFilterOptions,
+  type CatalogLanguageCode,
   type CatalogProvider,
+  type CatalogSortOrder,
   type CatalogSourceInfo,
+  type DiscoverFormatFilter,
+  type DiscoverLanguageFilter,
   type DownloadFormatOption,
 } from '$lib/shared/services/catalog';
 import { importDiscoverFile, type DiscoverDownloadPorts } from './discoverDownloadImport';
@@ -17,6 +25,7 @@ import { discardRemoteDownload } from '$lib/shared/api/downloadApi';
 import { TRENDING_CHIPS } from './discoverChips';
 import {
   ALL_SOURCES,
+  filterBooksBySource,
   reconcileSourceFilter,
   type DiscoverSourceFilter,
 } from './discoverSourceFilter';
@@ -67,6 +76,38 @@ const defaultDownloadTransfer: DownloadTransferPort = createTauriDownloadTransfe
  */
 export const DISCOVER_PREFETCH_CONCURRENCY = 3;
 
+export const DISCOVER_LANGUAGE_STORAGE_KEY = 'nexo.discover.language';
+
+const VALID_LANGUAGE_FILTERS: ReadonlySet<string> = new Set<DiscoverLanguageFilter>([
+  'all',
+  'es',
+  'en',
+  'fr',
+  'de',
+  'pt',
+  'it',
+]);
+
+function readPersistedLanguageFilter(): DiscoverLanguageFilter {
+  try {
+    const raw = globalThis.localStorage?.getItem(DISCOVER_LANGUAGE_STORAGE_KEY);
+    if (typeof raw === 'string' && VALID_LANGUAGE_FILTERS.has(raw)) {
+      return raw as DiscoverLanguageFilter;
+    }
+  } catch {
+    // Storage unavailable or blocked; default cleanly to 'all'.
+  }
+  return 'all';
+}
+
+function writePersistedLanguageFilter(language: DiscoverLanguageFilter): void {
+  try {
+    globalThis.localStorage?.setItem(DISCOVER_LANGUAGE_STORAGE_KEY, language);
+  } catch {
+    // Best-effort persistence: never fail UI state updates.
+  }
+}
+
 class DiscoverDomainState {
   query = $state('');
   status = $state<DiscoverStatus>('idle');
@@ -89,6 +130,14 @@ class DiscoverDomainState {
   trending = $state<string[]>([...TRENDING_CHIPS]);
   /** Selected source filter; `null` = all sources. Derived client-side only. */
   selectedSource = $state<DiscoverSourceFilter>(ALL_SOURCES);
+  /** Selected language filter; persisted in localStorage (`'all'` by default). */
+  languageFilter = $state<DiscoverLanguageFilter>('all');
+  /** When true, only books with a verified in-app download option are shown. */
+  downloadableOnly = $state(false);
+  /** Selected downloadable format filter (`'all'` = any format). */
+  formatFilter = $state<DiscoverFormatFilter>('all');
+  /** Sort order for search results and opened rail sections. */
+  sortOrder = $state<CatalogSortOrder>('relevance');
 
   /**
    * Post-import refresh seam, mirroring `BulkImportDomainState`: the Discover
@@ -124,7 +173,20 @@ class DiscoverDomainState {
     private readonly downloadPorts: DiscoverDownloadPorts = {},
     rails: Pick<DiscoverRailsDeps, 'now'> = {},
   ) {
+    this.languageFilter = readPersistedLanguageFilter();
     this.railsState = new DiscoverRailsDomainState({ provider: this.provider, now: rails.now });
+    this.railsState.setFilters(this.railCatalogFilters());
+  }
+
+  /** Number of active non-default filters (controls the Clear button and empty-state hint). */
+  get activeFilterCount(): number {
+    let count = 0;
+    if (this.languageFilter !== 'all') count += 1;
+    if (this.selectedSource !== ALL_SOURCES) count += 1;
+    if (this.downloadableOnly) count += 1;
+    if (this.formatFilter !== 'all') count += 1;
+    if (this.sortOrder !== 'relevance') count += 1;
+    return count;
   }
 
   /** Browse rails in stable index order; `Hidden` rails render nothing. */
@@ -153,7 +215,11 @@ class DiscoverDomainState {
     this.errorCode = null;
     this.lastAttemptedPage = 1;
     try {
-      const page = await this.provider.search(this.query, 1);
+      const filters = this.activeCatalogFilters();
+      const page =
+        filters !== undefined
+          ? await this.provider.search(this.query, 1, filters)
+          : await this.provider.search(this.query, 1);
       this.books = page.results;
       this.totalCount = page.totalCount;
       this.nextPage = page.nexoPage;
@@ -174,7 +240,11 @@ class DiscoverDomainState {
     this.status = 'loadingMore';
     this.lastAttemptedPage = page;
     try {
-      const result = await this.provider.search(this.query, page);
+      const filters = this.activeCatalogFilters();
+      const result =
+        filters !== undefined
+          ? await this.provider.search(this.query, page, filters)
+          : await this.provider.search(this.query, page);
       const seen = new Set(this.books.map((b) => b.id));
       for (const book of result.results) {
         if (!seen.has(book.id)) {
@@ -430,6 +500,113 @@ class DiscoverDomainState {
   /** Select a source (or `ALL_SOURCES`); pure state, no catalog call. */
   selectSource(source: DiscoverSourceFilter): void {
     this.selectedSource = source;
+  }
+
+  /**
+   * Select a language filter, persist to localStorage, and reload BOTH idle
+   * rails and any active search or open rail scope so upstream catalogs return
+   * books in the selected language.
+   */
+  setLanguageFilter(language: DiscoverLanguageFilter): void {
+    if (this.languageFilter === language) return;
+    this.languageFilter = language;
+    writePersistedLanguageFilter(language);
+    this.railsState.setFilters(this.railCatalogFilters());
+    void this.railsState.reloadForFilterChange();
+    if (this.query.trim() !== '' && this.status !== 'idle') {
+      void this.searchFirstPage();
+    }
+    if (this.railsState.scope !== null) {
+      void this.railsState.reloadScope();
+    }
+  }
+
+  /** Toggle the client-side downloadable-only filter. */
+  setDownloadableOnly(enabled: boolean): void {
+    this.downloadableOnly = enabled;
+  }
+
+  /** Select a downloadable format filter (`'all'` | `'epub'` | `'pdf'` | `'html'` | `'txt'`). */
+  setFormatFilter(format: DiscoverFormatFilter): void {
+    this.formatFilter = format;
+  }
+
+  /**
+   * Select sort order for search results and opened sections, re-fetching the
+   * active view when needed.
+   */
+  setSortOrder(sort: CatalogSortOrder): void {
+    if (this.sortOrder === sort) return;
+    this.sortOrder = sort;
+    this.railsState.setScopeSort(sort);
+    if (this.query.trim() !== '' && this.status !== 'idle') {
+      void this.searchFirstPage();
+    }
+    if (this.railsState.scope !== null) {
+      void this.railsState.reloadScope();
+    }
+  }
+
+  /** Reset all Discover filters back to their defaults, reloading if server filters changed. */
+  clearFilters(): void {
+    const languageChanged = this.languageFilter !== 'all';
+    const sortChanged = this.sortOrder !== 'relevance';
+    this.languageFilter = 'all';
+    this.selectedSource = ALL_SOURCES;
+    this.downloadableOnly = false;
+    this.formatFilter = 'all';
+    this.sortOrder = 'relevance';
+    if (languageChanged) {
+      writePersistedLanguageFilter('all');
+      this.railsState.setFilters(undefined);
+      void this.railsState.reloadForFilterChange();
+    }
+    if (sortChanged) {
+      this.railsState.setScopeSort('relevance');
+    }
+    if (languageChanged || sortChanged) {
+      if (this.query.trim() !== '' && this.status !== 'idle') {
+        void this.searchFirstPage();
+      }
+      if (this.railsState.scope !== null) {
+        void this.railsState.reloadScope();
+      }
+    }
+  }
+
+  /**
+   * Apply active client-side filters (source, language safety check,
+   * downloadable-only, and format) to a list of books.
+   */
+  applyClientFilters(books: CatalogBook[]): CatalogBook[] {
+    let filtered = filterBooksBySource(books, this.selectedSource);
+    const lang: CatalogLanguageCode | null =
+      this.languageFilter === 'all' ? null : this.languageFilter;
+    if (lang !== null) {
+      filtered = filtered.filter((book) => matchesBookLanguage(book, lang));
+    }
+    if (this.downloadableOnly) {
+      filtered = filtered.filter(isBookDownloadable);
+    }
+    if (this.formatFilter !== 'all') {
+      const fmt = this.formatFilter;
+      filtered = filtered.filter((book) => matchesBookFormat(book, fmt));
+    }
+    return filtered;
+  }
+
+  private activeCatalogFilters(): CatalogFilterOptions | undefined {
+    const language = this.languageFilter === 'all' ? null : this.languageFilter;
+    const sort = this.sortOrder !== 'relevance' ? this.sortOrder : undefined;
+    if (!language && !sort) return undefined;
+    return {
+      ...(language ? { language } : {}),
+      ...(sort ? { sort } : {}),
+    };
+  }
+
+  private railCatalogFilters(): CatalogFilterOptions | undefined {
+    return this.languageFilter === 'all' ? undefined : { language: this.languageFilter };
   }
 
   /** Load the rail set once per session; a settled set is reused on remount. */

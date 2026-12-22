@@ -89,15 +89,6 @@ fun DiscoverScreen(
             title = stringResource(FeatureR.string.discover_title),
             identity = topBarIdentity,
             subtitle = headerSubtitle(uiState),
-            actions = {
-                if (showsSourceFilter(uiState)) {
-                    DiscoverSourceFilterMenu(
-                        sources = uiState.sources,
-                        selected = uiState.sourceFilter,
-                        onSelect = viewModel::setSourceFilter,
-                    )
-                }
-            },
         )
 
         Column(
@@ -114,6 +105,20 @@ fun DiscoverScreen(
                 onQueryChange = viewModel::onQueryChange,
                 onClear = { viewModel.onQueryChange("") },
                 onSearch = viewModel::searchFirstPage,
+            )
+
+            DiscoverFilterBar(
+                filters = uiState.filters,
+                onLanguageChange = viewModel::setLanguageFilter,
+                onToggleDownloadableOnly = viewModel::toggleDownloadableOnly,
+                onFormatChange = viewModel::setFormatFilter,
+                onClearFilters = viewModel::clearFilters,
+                sources = uiState.sources,
+                sourceFilter = uiState.sourceFilter,
+                onSourceChange = viewModel::setSourceFilter,
+                showSort = uiState.status != DiscoverStatus.IDLE,
+                onSortChange = viewModel::setSortOrder,
+                activeFilterCount = uiState.activeFilterCount,
             )
 
             if (uiState.status == DiscoverStatus.IDLE) {
@@ -146,6 +151,8 @@ fun DiscoverScreen(
                                 onOpenBook = viewModel::openDetail,
                                 onSeeAll = onOpenSection,
                                 sourceName = idleSourceName(uiState),
+                                hasActiveFilters = uiState.hasActiveFilters,
+                                onClearFilters = viewModel::clearFilters,
                                 notices = uiState.visibleRailGroupNotices,
                                 onRetryGroup = viewModel::retryRailGroup,
                                 onDismissGroup = viewModel::dismissRailGroup,
@@ -162,20 +169,29 @@ fun DiscoverScreen(
                                 },
                                 legalEmpty = isLegalEmpty(uiState),
                                 sourceName = legalEmptySourceName(uiState),
+                                hasActiveFilters = uiState.hasActiveFilters,
+                                onClearFilters = viewModel::clearFilters,
                                 modifier = Modifier.padding(bottom = bodyBottomInset),
                             )
                         DiscoverStatus.ERROR -> DiscoverErrorState(onRetry = viewModel::retry, modifier = Modifier.padding(bottom = bodyBottomInset))
                         DiscoverStatus.OFFLINE -> DiscoverOfflineState(onRetry = viewModel::retry, onGoToLibrary = onGoToLibrary, modifier = Modifier.padding(bottom = bodyBottomInset))
                         DiscoverStatus.LOADED, DiscoverStatus.LOADING_MORE ->
-                            DiscoverResultsGrid(
-                                books = uiState.visibleBooks,
-                                nextPage = uiState.nextPage,
-                                isLoadingMore = uiState.status == DiscoverStatus.LOADING_MORE,
-                                onOpen = viewModel::openDetail,
-                                onLoadNext = viewModel::loadNextPage,
-                                attributionNames = uiState.attributionNames,
-                                bottomInset = bodyBottomInset,
-                            )
+                            if (uiState.visibleBooks.isEmpty() && uiState.hasActiveFilters) {
+                                DiscoverFilteredEmptyState(
+                                    onClearFilters = viewModel::clearFilters,
+                                    modifier = Modifier.padding(bottom = bodyBottomInset),
+                                )
+                            } else {
+                                DiscoverResultsGrid(
+                                    books = uiState.visibleBooks,
+                                    nextPage = uiState.nextPage,
+                                    isLoadingMore = uiState.status == DiscoverStatus.LOADING_MORE,
+                                    onOpen = viewModel::openDetail,
+                                    onLoadNext = viewModel::loadNextPage,
+                                    attributionNames = uiState.attributionNames,
+                                    bottomInset = bodyBottomInset,
+                                )
+                            }
                     }
                 }
             }
@@ -238,6 +254,8 @@ private fun DiscoverIdleRails(
     onSeeAll: (DiscoverRailState.Loaded, String) -> Unit,
     attributionNames: Map<String, String> = emptyMap(),
     sourceName: String? = null,
+    hasActiveFilters: Boolean = false,
+    onClearFilters: () -> Unit = {},
     notices: List<DiscoverRailGroup> = emptyList(),
     onRetryGroup: (DiscoverRailGroup) -> Unit = {},
     onDismissGroup: (DiscoverRailGroup) -> Unit = {},
@@ -266,7 +284,11 @@ private fun DiscoverIdleRails(
                 onRetry = { onRetryRail(index) },
             )
         }
-        if (sourceName != null && rails.all { it is DiscoverRailState.Hidden }) {
+        if (hasActiveFilters && rails.isNotEmpty() && rails.all { it is DiscoverRailState.Hidden }) {
+            DiscoverFilteredEmptyState(
+                onClearFilters = onClearFilters,
+            )
+        } else if (sourceName != null && rails.all { it is DiscoverRailState.Hidden }) {
             Text(
                 text = stringResource(FeatureR.string.discover_idle_source_empty, sourceName),
                 style = MaterialTheme.typography.bodyMedium,
@@ -352,20 +374,6 @@ private fun headerSubtitle(uiState: DiscoverUiState): String? =
     } else {
         null
     }
-
-/**
- * Source narrowing applies to the merged result list, so the filter is only
- * meaningful once a search has produced results — plus IDLE, where the same
- * selection narrows the featured rails instead.
- */
-private fun showsSourceFilter(uiState: DiscoverUiState): Boolean =
-    uiState.sources.isNotEmpty() &&
-        (
-            uiState.status == DiscoverStatus.LOADED ||
-                uiState.status == DiscoverStatus.LOADING_MORE ||
-                uiState.status == DiscoverStatus.EMPTY ||
-                uiState.status == DiscoverStatus.IDLE
-        )
 
 @Composable
 private fun trendingChips(): List<DiscoverChip> =

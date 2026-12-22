@@ -1,6 +1,10 @@
 <script lang="ts">
   import { focusRing } from '$lib/shared/ui/emberStyles';
-  import type { CatalogBook } from '$lib/shared/services/catalog';
+  import {
+    primaryBookFormatLabel,
+    primaryBookLanguageBadge,
+    type CatalogBook,
+  } from '$lib/shared/services/catalog';
   import { providerLabel } from './discoverProviderLabel';
 
   let {
@@ -23,6 +27,14 @@
    */
   const showCover = $derived(book.coverUrl !== null && book.coverUrl !== '' && !coverFailed);
   const authors = $derived(book.authors.join(', '));
+  const metaBadge = $derived.by(() => {
+    const parts: string[] = [];
+    const lang = primaryBookLanguageBadge(book);
+    if (lang) parts.push(lang);
+    const fmt = primaryBookFormatLabel(book);
+    if (fmt) parts.push(fmt);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  });
 </script>
 
 <button
@@ -69,6 +81,14 @@
     >
       {providerLabel(book.provider)}
     </span>
+    {#if metaBadge}
+      <span
+        data-testid="discover-card-meta-badge"
+        class="absolute right-2 bottom-2 rounded-full border border-(--color-edge) bg-(--color-horizon-fade)/85 px-2 py-0.5 text-micro font-medium uppercase tracking-[0.08em] text-(--color-secondary) backdrop-blur-sm"
+      >
+        {metaBadge}
+      </span>
+    {/if}
   </div>
   <div class="mt-3 min-w-0">
     <p class="line-clamp-2 text-sm leading-snug font-semibold text-(--color-primary)">

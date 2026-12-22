@@ -1,5 +1,6 @@
 package com.nexo.data.remote.catalog
 
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.catalogError
@@ -87,6 +88,17 @@ interface CatalogProvider {
         page: Int,
     ): PagedResult
 
+    /**
+     * Filtered search with optional ISO-639-1 [language] and [sort] order.
+     * Defaults to [search] so existing fakes/implementations stay source-compatible.
+     */
+    suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder = DiscoverSortOrder.RELEVANCE,
+    ): PagedResult = search(query, page)
+
     /** Unknown id rejects with NOT_FOUND. */
     suspend fun getDetails(id: String): CatalogBook
 
@@ -113,6 +125,13 @@ interface CatalogProvider {
         sort: CatalogFeaturedSort,
         page: Int,
     ): PagedResult = PagedResult(emptyList(), null, 0)
+
+    /** Language-scoped featured rail page; defaults to [featured] for source compatibility. */
+    suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        language: String?,
+    ): PagedResult = featured(sort, page)
 
     /** Fail-closed capability probe: false means "do not build a featured rail". */
     fun supportsFeatured(): Boolean = false
@@ -143,6 +162,15 @@ interface CatalogProvider {
         page: Int,
     ): PagedResult = PagedResult(emptyList(), null, 0)
 
+    /** Language/sort-scoped per-source search; defaults to [searchSource] for source compatibility. */
+    suspend fun searchSource(
+        sourceId: String,
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder = DiscoverSortOrder.RELEVANCE,
+    ): PagedResult = searchSource(sourceId, query, page)
+
     /**
      * True when this provider answers book ids no source prefix owns
      * (`gutenberg:1342`). The composite's prefix routing cannot pick an owner for
@@ -165,6 +193,13 @@ interface CatalogProvider {
         term: String,
         page: Int,
     ): PagedResult = PagedResult(emptyList(), null, 0)
+
+    /** Language-scoped topic rail page; defaults to [topic] for source compatibility. */
+    suspend fun topic(
+        term: String,
+        page: Int,
+        language: String?,
+    ): PagedResult = topic(term, page)
 
     /** Fail-closed capability probe: false means "do not build a topic rail". */
     fun supportsTopic(): Boolean = false

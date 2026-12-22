@@ -17,6 +17,7 @@ import {
 import type {
   CatalogBook,
   CatalogFeaturedSort,
+  CatalogFilterOptions,
   CatalogProvider,
   CatalogSource,
   CatalogSourceInfo,
@@ -53,8 +54,8 @@ export class GutendexCatalogProvider implements CatalogProvider {
     return this.compositeSearchFallback;
   }
 
-  async search(query: string, page: number): Promise<PagedResult> {
-    const { books, totalCount } = await this.ds.search(query, page);
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    const { books, totalCount } = await this.ds.search(query, page, undefined, filters);
     return toPagedResult(books, page, totalCount);
   }
 
@@ -71,13 +72,22 @@ export class GutendexCatalogProvider implements CatalogProvider {
   }
 
   /** Featured rails are served by Gutendex alone (POPULAR / NEWEST). */
-  async featured(sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {
+  async featured(
+    sort: CatalogFeaturedSort,
+    limit: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     if (!Number.isInteger(limit) || limit < 1) {
       throw catalogError('INVALID_PAGE', `limit must be >= 1, got ${limit}`);
     }
     // The courtesy window clamps small fetches up to MIN_PAGE_SIZE; slice
     // back to the requested rail size so rails never over-render.
-    const { books, totalCount } = await this.ds.featured(sort, 1, Math.max(limit, MIN_PAGE_SIZE));
+    const { books, totalCount } = await this.ds.featured(
+      sort,
+      1,
+      Math.max(limit, MIN_PAGE_SIZE),
+      filters,
+    );
     const sliced = books.slice(0, limit);
     return toPagedResult(sliced, 1, totalCount);
   }
@@ -87,11 +97,11 @@ export class GutendexCatalogProvider implements CatalogProvider {
   }
 
   /** Topic rails are served by the Gutendex `?topic=` selector. */
-  async topic(term: string, page: number): Promise<PagedResult> {
+  async topic(term: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
     if (!Number.isInteger(page) || page < 1) {
       throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
     }
-    const { books, totalCount } = await this.ds.topic(term, page);
+    const { books, totalCount } = await this.ds.topic(term, page, undefined, filters);
     return toPagedResult(books, page, totalCount);
   }
 
@@ -103,11 +113,16 @@ export class GutendexCatalogProvider implements CatalogProvider {
    * Gutendex owns exactly one source; anything else fails closed with an
    * empty page (never a crash, never a silent composite search).
    */
-  async searchSource(sourceId: CatalogSource, query: string, page: number): Promise<PagedResult> {
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     if (sourceId !== BUILTIN_GUTENDEX) {
       return { results: [], nexoPage: null, totalCount: 0 };
     }
-    return this.search(query, page);
+    return this.search(query, page, filters);
   }
 
   resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
@@ -122,8 +137,8 @@ export class GutendexCatalogProvider implements CatalogProvider {
 export class OpenLibraryCatalogProvider implements CatalogProvider {
   constructor(private readonly ds: OpenLibraryDataSource = new OpenLibraryDataSource()) {}
 
-  async search(query: string, page: number): Promise<PagedResult> {
-    const { books, totalCount } = await this.ds.search(query, page);
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    const { books, totalCount } = await this.ds.search(query, page, undefined, filters);
     return toPagedResult(books, page, totalCount);
   }
 
@@ -191,11 +206,16 @@ export class OpenLibraryCatalogProvider implements CatalogProvider {
    * Open Library owns exactly one source; anything else fails closed with
    * an empty page (never a crash, never a silent composite search).
    */
-  async searchSource(sourceId: CatalogSource, query: string, page: number): Promise<PagedResult> {
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     if (sourceId !== BUILTIN_OPENLIBRARY) {
       return { results: [], nexoPage: null, totalCount: 0 };
     }
-    return this.search(query, page);
+    return this.search(query, page, filters);
   }
 
   resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
@@ -215,7 +235,7 @@ export class GoogleBooksCatalogProvider implements CatalogProvider {
    * page with `nexoPage: null` exhausts every consumer, and `totalCount` is the
    * addressable window (cap + one page), never an invented result count.
    */
-  async search(query: string, page: number): Promise<PagedResult> {
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
     if ((page - 1) * DEFAULT_PAGE_SIZE > GOOGLE_BOOKS_MAX_START_INDEX) {
       return {
         results: [],
@@ -223,7 +243,7 @@ export class GoogleBooksCatalogProvider implements CatalogProvider {
         totalCount: GOOGLE_BOOKS_MAX_START_INDEX + DEFAULT_PAGE_SIZE,
       };
     }
-    const { books, totalCount } = await this.ds.search(query, page);
+    const { books, totalCount } = await this.ds.search(query, page, undefined, filters);
     return toPagedResult(books, page, totalCount);
   }
 
@@ -269,11 +289,16 @@ export class GoogleBooksCatalogProvider implements CatalogProvider {
    * Google Books owns exactly one source; anything else fails closed with an
    * empty page (never a crash, never a silent composite search).
    */
-  async searchSource(sourceId: CatalogSource, query: string, page: number): Promise<PagedResult> {
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     if (sourceId !== BUILTIN_GOOGLEBOOKS) {
       return { results: [], nexoPage: null, totalCount: 0 };
     }
-    return this.search(query, page);
+    return this.search(query, page, filters);
   }
 
   resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
@@ -315,10 +340,12 @@ export class StandardEbooksCatalogProvider implements CatalogProvider {
   }
 
   /** The newest-releases shelf behind the `opds` rail kind. */
-  async newest(limit: number): Promise<PagedResult> {
+  async newest(limit: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
     if (!Number.isInteger(limit) || limit < 1) {
       throw catalogError('INVALID_PAGE', `limit must be >= 1, got ${limit}`);
     }
+    // Standard Ebooks is English-only: skip network I/O for non-English filters.
+    if (filters?.language && filters.language !== 'en') return EMPTY_PAGE;
     const { books, totalCount } = await this.ds.newest(1);
     const sliced = books.slice(0, limit);
     return toPagedResult(sliced, 1, totalCount);
@@ -356,11 +383,18 @@ export class StandardEbooksCatalogProvider implements CatalogProvider {
    * The feed is a single unpaged shelf, so page > 1 answers an empty page from
    * the datasource without I/O — the same asymmetry `newest(page)` documents.
    */
-  async searchSource(sourceId: CatalogSource, _query: string, page: number): Promise<PagedResult> {
+  async searchSource(
+    sourceId: CatalogSource,
+    _query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     if (sourceId !== BUILTIN_STANDARD_EBOOKS) return EMPTY_PAGE;
     if (!Number.isInteger(page) || page < 1) {
       throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
     }
+    // Standard Ebooks is English-only: skip network I/O when a non-English language is requested.
+    if (filters?.language && filters.language !== 'en') return EMPTY_PAGE;
     const { books, totalCount } = await this.ds.newest(page);
     return toPagedResult(books, page, totalCount);
   }

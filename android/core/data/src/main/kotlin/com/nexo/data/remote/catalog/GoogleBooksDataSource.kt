@@ -1,5 +1,6 @@
 package com.nexo.data.remote.catalog
 
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.catalogError
@@ -52,12 +53,29 @@ open class GoogleBooksDataSource(
         query: String,
         page: Int,
         pageSize: Int = DEFAULT_PAGE_SIZE,
+    ): CatalogSearchResult = search(query, page, pageSize, language = null, sort = DiscoverSortOrder.RELEVANCE)
+
+    /** Search volumes with optional ISO-639-1 [language] (`langRestrict`) and [sort] order. */
+    open suspend fun search(
+        query: String,
+        page: Int,
+        pageSize: Int = DEFAULT_PAGE_SIZE,
+        language: String?,
+        sort: DiscoverSortOrder = DiscoverSortOrder.RELEVANCE,
     ): CatalogSearchResult {
         val size = clampPageSize(pageSize)
         val startIndex = (page - 1) * size
         val q = buildGoogleBooksQuery(query)
+        val langParam =
+            language
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { "&langRestrict=${it.encode()}" }
+                .orEmpty()
+        val orderParam = if (sort == DiscoverSortOrder.NEWEST) "&orderBy=newest" else ""
         val keyParam = apiKey.trim().takeIf { it.isNotEmpty() }?.let { "&key=${it.encode()}" } ?: ""
-        val url = "$baseUrl/volumes?q=${q.encode()}&startIndex=$startIndex&maxResults=$size$keyParam"
+        val url = "$baseUrl/volumes?q=${q.encode()}&startIndex=$startIndex&maxResults=$size$langParam$orderParam$keyParam"
         try {
             val res = transport.getWithRetry(url, androidIdentityHeaders)
             val data = json.decodeFromString<GoogleBooksSearchResponse>(res.body)

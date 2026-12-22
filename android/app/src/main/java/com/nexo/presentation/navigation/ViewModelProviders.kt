@@ -14,6 +14,7 @@ import com.nexo.data.remote.catalog.CatalogFeaturedSort
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.data.session.DefinitionPreferences
+import com.nexo.data.session.DiscoverFilterPreferences
 import com.nexo.data.session.ReaderPreferences
 import com.nexo.data.session.TranslationPreferences
 import com.nexo.data.session.UpdatePrefs
@@ -23,6 +24,7 @@ import com.nexo.data.update.UpdateDownloader
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.dictionary.DictionaryImageSearchRepository
+import com.nexo.domain.discover.DiscoverLanguageFilter
 import com.nexo.domain.notification.Category
 import com.nexo.domain.notification.Interruption
 import com.nexo.domain.notification.NotificationRouteTarget
@@ -166,6 +168,7 @@ internal fun rememberNavHostViewModels(
 
     val debugViewModel: DebugViewModel = hiltViewModel()
 
+    val discoverFilterPreferences = remember(application) { DiscoverFilterPreferences(application) }
     val discoverViewModel: DiscoverViewModel =
         viewModel(
             factory =
@@ -187,6 +190,8 @@ internal fun rememberNavHostViewModels(
                     },
                     addonResolve = { addonId, book -> addonAccessResolver.resolve(addonId, book) },
                     railCoverProbe = CoilRailCoverProbe(application),
+                    initialLanguage = discoverFilterPreferences.loadLanguage(),
+                    onLanguagePreferenceChange = discoverFilterPreferences::saveLanguage,
                 ),
         )
 
@@ -221,6 +226,7 @@ internal fun rememberDiscoverSectionViewModel(
     topicTerm: String? = null,
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase?,
     activeUser: ActiveUserProvider,
+    initialLanguage: DiscoverLanguageFilter = DiscoverLanguageFilter.ALL,
 ): DiscoverSectionViewModel =
     viewModel(
         factory =
@@ -233,6 +239,7 @@ internal fun rememberDiscoverSectionViewModel(
                 topicTerm = topicTerm,
                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                 activeUser = activeUser,
+                initialLanguage = initialLanguage,
             ),
     )
 

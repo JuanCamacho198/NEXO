@@ -44,8 +44,17 @@ fun DiscoverEmptyState(
      */
     legalEmpty: Boolean = false,
     sourceName: String? = null,
+    hasActiveFilters: Boolean = false,
+    onClearFilters: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
+    if (hasActiveFilters && onClearFilters != null) {
+        DiscoverFilteredEmptyState(
+            onClearFilters = onClearFilters,
+            modifier = modifier,
+        )
+        return
+    }
     if (legalEmpty && sourceName != null) {
         DiscoverLegalEmptyState(
             query = query,
@@ -208,6 +217,40 @@ private fun DiscoverFeedbackBody(text: String) {
         color = colors.textSecondary,
         textAlign = TextAlign.Center,
     )
+}
+
+/**
+ * Actionable empty state when active Discover filters narrow the catalog to
+ * zero books: explains why nothing is shown and offers a 1-tap "Clear filters"
+ * button.
+ */
+@Composable
+fun DiscoverFilteredEmptyState(
+    onClearFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = nexoColors
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        DiscoverIllustration(icon = NexoIcons.FilterList, tint = colors.accentOrange)
+        Spacer(modifier = Modifier.height(16.dp))
+        DiscoverFeedbackTitle(stringResource(R.string.discover_filter_empty_title))
+        Spacer(modifier = Modifier.height(8.dp))
+        DiscoverFeedbackBody(stringResource(R.string.discover_filter_empty_body))
+        Spacer(modifier = Modifier.height(20.dp))
+        NexoButton(
+            onClick = onClearFilters,
+            variant = NexoButtonVariant.FILLED,
+        ) {
+            Text(text = stringResource(R.string.discover_filter_clear_all))
+        }
+    }
 }
 
 /**

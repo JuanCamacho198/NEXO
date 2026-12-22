@@ -82,6 +82,20 @@ describe('discover i18n EN+ES parity (PR4)', () => {
       'discover.railScope.back',
       'discover.railScope.singlePage',
       'discover.sourceFilter.all',
+      'discover.filter.barAria',
+      'discover.filter.languageLabel',
+      'discover.filter.languageAll',
+      'discover.filter.sourceLabel',
+      'discover.filter.downloadableOnly',
+      'discover.filter.formatLabel',
+      'discover.filter.formatAll',
+      'discover.filter.sortLabel',
+      'discover.filter.sortRelevance',
+      'discover.filter.sortPopular',
+      'discover.filter.sortNewest',
+      'discover.filter.clear',
+      'discover.filter.clearAll',
+      'discover.filter.emptyHint',
     ] as const;
 
     for (const key of discoverKeys) {

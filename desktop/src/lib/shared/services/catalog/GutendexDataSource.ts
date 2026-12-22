@@ -12,7 +12,7 @@ import {
   toCatalogError,
 } from './policy';
 import { mapGutendexBook, type GutendexRecord } from './mappers';
-import type { CatalogBook, CatalogFeaturedSort } from './CatalogProvider';
+import type { CatalogBook, CatalogFeaturedSort, CatalogFilterOptions } from './CatalogProvider';
 
 export const GUTENDEX_BASE_URL = 'https://gutendex.com';
 
@@ -47,12 +47,16 @@ export class GutendexDataSource {
     query: string,
     page: number,
     pageSize = 24,
+    filters?: CatalogFilterOptions,
   ): Promise<{
     books: CatalogBook[];
     totalCount: number;
   }> {
     const size = clampPageSize(pageSize);
     const params = new URLSearchParams({ search: query, page: String(page) });
+    if (filters?.language) params.set('languages', filters.language);
+    if (filters?.sort === 'popular') params.set('sort', 'popular');
+    else if (filters?.sort === 'newest') params.set('sort', 'descending');
     const data = (await this.getJson(
       `/books/?${params.toString()}`,
       SEARCH_DEADLINE_MS,
@@ -77,12 +81,16 @@ export class GutendexDataSource {
     term: string,
     page: number,
     pageSize = 24,
+    filters?: CatalogFilterOptions,
   ): Promise<{
     books: CatalogBook[];
     totalCount: number;
   }> {
     const size = clampPageSize(pageSize);
     const params = new URLSearchParams({ topic: term, page: String(page) });
+    if (filters?.language) params.set('languages', filters.language);
+    if (filters?.sort === 'popular') params.set('sort', 'popular');
+    else if (filters?.sort === 'newest') params.set('sort', 'descending');
     const data = (await this.getJson(
       `/books/?${params.toString()}`,
       SEARCH_DEADLINE_MS,
@@ -111,14 +119,16 @@ export class GutendexDataSource {
     sort: CatalogFeaturedSort,
     page: number,
     pageSize = 24,
+    filters?: CatalogFilterOptions,
   ): Promise<{
     books: CatalogBook[];
     totalCount: number;
   }> {
     const size = clampPageSize(pageSize);
     const sortParam = sort === 'POPULAR' ? 'sort=popular' : 'sort=descending';
+    const langParam = filters?.language ? `&languages=${encodeURIComponent(filters.language)}` : '';
     const data = (await this.getJson(
-      `/books/?${sortParam}&page=${page}`,
+      `/books/?${sortParam}&page=${page}${langParam}`,
       SEARCH_DEADLINE_MS,
     )) as GutendexSearchResponse;
     const books = (data.results ?? [])

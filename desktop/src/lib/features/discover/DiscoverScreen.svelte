@@ -16,17 +16,16 @@
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
   import type { ReaderBook } from '$lib/shared/types';
   import { openableCatalogBook } from './discoverLibraryMatch';
-  import { filterBooksBySource } from './discoverSourceFilter';
   import { addonsState } from '$lib/features/addons/addonsStore.svelte';
   import { createDiscoverAddonReadSheet } from './discoverAddonAccess';
   import DiscoverCard from './DiscoverCard.svelte';
   import DiscoverDetail from './DiscoverDetail.svelte';
+  import DiscoverFilterBar from './DiscoverFilterBar.svelte';
   import DiscoverHero from './DiscoverHero.svelte';
   import DiscoverOfflineState from './DiscoverOfflineState.svelte';
   import DiscoverRailGroupNotice from './DiscoverRailGroupNotice.svelte';
   import DiscoverRailSection from './DiscoverRailSection.svelte';
   import DiscoverSkeletonCard from './DiscoverSkeletonCard.svelte';
-  import DiscoverSourceRow from './DiscoverSourceRow.svelte';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
@@ -161,10 +160,23 @@
     discoverState.rails.map((rail): { state: DiscoverRailState; books: CatalogBook[] } => {
       if (rail.kind !== 'Loaded') return { state: rail, books: [] };
       const chipFiltered = filterBooksByChip(rail.books, selectedChip);
-      const sourceFiltered = filterBooksBySource(chipFiltered, discoverState.selectedSource);
-      if (sourceFiltered.length === 0) return { state: { kind: 'Hidden' }, books: [] };
-      return { state: rail, books: sourceFiltered };
+      const filtered = discoverState.applyClientFilters(chipFiltered);
+      if (filtered.length === 0) return { state: { kind: 'Hidden' }, books: [] };
+      return { state: rail, books: filtered };
     }),
+  );
+
+  const filteredSearchBooks = $derived(discoverState.applyClientFilters(discoverState.books));
+
+  const totalActiveFilters = $derived(
+    discoverState.activeFilterCount + (selectedChip !== null ? 1 : 0),
+  );
+
+  const allRailsHiddenByFilters = $derived(
+    totalActiveFilters > 0 &&
+      discoverState.rails.length > 0 &&
+      discoverState.rails.every((rail) => rail.kind !== 'Loading' && rail.kind !== 'Error') &&
+      visibleRails.every((rail) => rail.state.kind === 'Hidden'),
   );
 
   /**
@@ -196,7 +208,7 @@
     return {
       titleKey: scope.titleKey,
       kind: scope.kind,
-      books: discoverState.railsState.scopeBooks,
+      books: discoverState.applyClientFilters(discoverState.railsState.scopeBooks),
       error: discoverState.railsState.scopeError,
       atDepthCap: discoverState.railsState.scopeAtDepthCap,
     };
@@ -205,6 +217,11 @@
   const showOffline = $derived(
     !discoverState.isOnline && discoverState.rails.every((rail) => rail.kind !== 'Loaded'),
   );
+
+  function clearAllFilters(): void {
+    selectedChip = null;
+    discoverState.clearFilters();
+  }
 
   function submitSearch(query: string): void {
     // A search supersedes the scoped view; hero/search/chips behavior is unchanged.
@@ -230,6 +247,24 @@
     {selectedChip}
     onSelectChip={(chip) => (selectedChip = chip)}
     onSearchSubmit={submitSearch}
+  />
+
+  <DiscoverFilterBar
+    {t}
+    {sources}
+    language={discoverState.languageFilter}
+    selectedSource={discoverState.selectedSource}
+    downloadableOnly={discoverState.downloadableOnly}
+    format={discoverState.formatFilter}
+    sort={discoverState.sortOrder}
+    showSort={searchActive || scopeView !== null}
+    activeFilterCount={totalActiveFilters}
+    onLanguageChange={(lang) => discoverState.setLanguageFilter(lang)}
+    onSourceChange={(source) => discoverState.selectSource(source)}
+    onDownloadableOnlyChange={(enabled) => discoverState.setDownloadableOnly(enabled)}
+    onFormatChange={(fmt) => discoverState.setFormatFilter(fmt)}
+    onSortChange={(sort) => discoverState.setSortOrder(sort)}
+    onClearFilters={clearAllFilters}
   />
 
   {#if discoverState.detailStatus !== 'closed'}
@@ -270,9 +305,16 @@
             <DiscoverSkeletonCard />
           {/each}
         </div>
-      {:else if discoverState.status === 'empty'}
-        <div class="flex max-w-2xl flex-col items-start gap-2">
-          <p class="m-0 text-sm text-(--color-text-muted)">{t('discover.empty')}</p>
+      {:else if discoverState.status === 'empty' || (showSearchGrid && filteredSearchBooks.length === 0)}
+        <div class="flex max-w-2xl flex-col items-start gap-3">
+          <p class="m-0 text-sm text-(--color-text-muted)">
+            {totalActiveFilters > 0 ? t('discover.filter.emptyHint') : t('discover.empty')}
+          </p>
+          {#if totalActiveFilters > 0}
+            <Button variant="secondary" size="sm" onclick={clearAllFilters}>
+              {t('discover.filter.clearAll')}
+            </Button>
+          {/if}
         </div>
       {:else if discoverState.status === 'offline' || discoverState.status === 'error'}
         <div class="flex max-w-2xl flex-col items-start gap-2">
@@ -287,7 +329,7 @@
         </div>
       {:else if showSearchGrid}
         <div class={coverGrid}>
-          {#each discoverState.books as book (book.id)}
+          {#each filteredSearchBooks as book (book.id)}
             <DiscoverCard
               {book}
               onOpen={(book) => void discoverState.openDetail(book)}
@@ -330,7 +372,16 @@
           </Button>
         </div>
       {:else if scopeView.books.length === 0}
-        <p class="max-w-2xl text-sm text-(--color-text-muted)">{t('discover.empty')}</p>
+        <div class="flex max-w-2xl flex-col items-start gap-3">
+          <p class="m-0 text-sm text-(--color-text-muted)">
+            {totalActiveFilters > 0 ? t('discover.filter.emptyHint') : t('discover.empty')}
+          </p>
+          {#if totalActiveFilters > 0}
+            <Button variant="secondary" size="sm" onclick={clearAllFilters}>
+              {t('discover.filter.clearAll')}
+            </Button>
+          {/if}
+        </div>
       {:else}
         <div class={coverGrid}>
           {#each scopeView.books as book (book.id)}
@@ -351,12 +402,16 @@
   {:else if showOffline}
     <DiscoverOfflineState {t} onRetry={retryRails} {onGoToLibrary} />
   {:else}
-    <DiscoverSourceRow
-      {t}
-      {sources}
-      selected={discoverState.selectedSource}
-      onSelect={(source) => discoverState.selectSource(source)}
-    />
+    {#if allRailsHiddenByFilters}
+      <div class="flex max-w-2xl flex-col items-start gap-3">
+        <p class="m-0 text-sm text-(--color-text-muted)">
+          {t('discover.filter.emptyHint')}
+        </p>
+        <Button variant="secondary" size="sm" onclick={clearAllFilters}>
+          {t('discover.filter.clearAll')}
+        </Button>
+      </div>
+    {/if}
     {#each visibleRails as rail, index (index)}
       <DiscoverRailSection
         title={railTitles[index] ?? ''}

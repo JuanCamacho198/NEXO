@@ -214,8 +214,53 @@ fun DiscoverCard(
             provider = book.provider,
             attributionNames = attributionNames,
         )
+        BookMetaBadge(book = book)
         AccessBadge(book = book)
     }
+}
+
+/**
+ * Pure formatting for the subtle card language/format badge (e.g. `ES · EPUB`).
+ * Returns null when neither a language nor a downloadable format is known.
+ */
+internal fun bookMetaBadgeText(book: CatalogBook): String? {
+    val lang =
+        book.languages
+            .firstOrNull()
+            ?.trim()
+            ?.substringBefore('-')
+            ?.substringBefore('_')
+            ?.take(2)
+            ?.uppercase()
+            ?.takeIf { it.isNotEmpty() }
+    val format =
+        book.downloadOptions.firstOrNull { it.isRecommended }?.label
+            ?: book.downloadOptions.firstOrNull()?.label
+    val parts = listOfNotNull(lang, format)
+    return if (parts.isEmpty()) null else parts.joinToString(" · ")
+}
+
+/** Subtle language / format badge (`ES · EPUB`) so readers can scan cards at a glance. */
+@Composable
+internal fun BookMetaBadge(
+    book: CatalogBook,
+    modifier: Modifier = Modifier,
+) {
+    val text = remember(book.languages, book.downloadOptions) { bookMetaBadgeText(book) } ?: return
+    val colors = nexoColors
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+        fontWeight = FontWeight.Medium,
+        color = colors.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier =
+            modifier
+                .clip(RoundedCornerShape(4.dp))
+                .background(colors.surface)
+                .padding(horizontal = 5.dp, vertical = 2.dp),
+    )
 }
 
 /** Cover area height shared by the results grid and the section list. */

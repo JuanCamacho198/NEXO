@@ -1,5 +1,7 @@
 package com.nexo.data.remote.catalog
 
+import com.nexo.domain.discover.DiscoverLanguageFilter
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.catalogError
 import com.nexo.domain.model.isCatalogError
@@ -23,11 +25,28 @@ open class OpenLibraryDataSource(
         query: String,
         page: Int,
         pageSize: Int = DEFAULT_PAGE_SIZE,
+    ): CatalogSearchResult = search(query, page, pageSize, language = null, sort = DiscoverSortOrder.RELEVANCE)
+
+    /** Search usable-public docs with optional ISO-639-1 [language] (mapped to ISO-639-2) and [sort] order. */
+    open suspend fun search(
+        query: String,
+        page: Int,
+        pageSize: Int = DEFAULT_PAGE_SIZE,
+        language: String?,
+        sort: DiscoverSortOrder = DiscoverSortOrder.RELEVANCE,
     ): CatalogSearchResult {
         val size = clampPageSize(pageSize)
         limiter.waitForSlot()
         try {
-            val params = "q=${query.encode()}&page=$page&limit=$size"
+            val olLang = DiscoverLanguageFilter.fromCode(language).iso639_2
+            val langParam = olLang?.let { "&language=${it.encode()}" }.orEmpty()
+            val sortParam =
+                when (sort) {
+                    DiscoverSortOrder.RELEVANCE -> ""
+                    DiscoverSortOrder.POPULAR -> "&sort=rating"
+                    DiscoverSortOrder.NEWEST -> "&sort=new"
+                }
+            val params = "q=${query.encode()}&page=$page&limit=$size$langParam$sortParam"
             val res = transport.getWithRetry("$baseUrl/search.json?$params")
             val data = json.decodeFromString<OpenLibrarySearchResponse>(res.body)
             val books = data.docs.mapNotNull(::mapOpenLibraryDoc).take(size)

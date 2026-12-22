@@ -12,8 +12,8 @@ import {
   fetchWithRetry,
   toCatalogError,
 } from './policy';
-import { mapOpenLibraryDoc, type OpenLibraryDoc } from './mappers';
-import type { CatalogBook } from './CatalogProvider';
+import { mapOpenLibraryDoc, matchesBookLanguage, toIso639_2, type OpenLibraryDoc } from './mappers';
+import type { CatalogBook, CatalogFilterOptions } from './CatalogProvider';
 
 export const OPEN_LIBRARY_BASE_URL = 'https://openlibrary.org';
 
@@ -43,6 +43,7 @@ export class OpenLibraryDataSource {
     query: string,
     page: number,
     pageSize = 24,
+    filters?: CatalogFilterOptions,
   ): Promise<{
     books: CatalogBook[];
     totalCount: number;
@@ -51,6 +52,9 @@ export class OpenLibraryDataSource {
     await this.limiter.waitForSlot();
     try {
       const params = new URLSearchParams({ q: query, page: String(page), limit: String(size) });
+      if (filters?.language) params.set('language', toIso639_2(filters.language));
+      if (filters?.sort === 'newest') params.set('sort', 'new');
+      else if (filters?.sort === 'popular') params.set('sort', 'rating');
       const res = await fetchWithRetry(
         `${OPEN_LIBRARY_BASE_URL}/search.json?${params.toString()}`,
         { headers: { 'User-Agent': this.userAgent, Accept: 'application/json' } },
@@ -61,6 +65,7 @@ export class OpenLibraryDataSource {
       const books = (data.docs ?? [])
         .map(mapOpenLibraryDoc)
         .filter((b): b is CatalogBook => b !== null)
+        .filter((b) => matchesBookLanguage(b, filters?.language))
         .slice(0, size);
       return {
         books,

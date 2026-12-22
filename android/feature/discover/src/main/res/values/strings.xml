@@ -107,4 +107,21 @@
     <string name="access_group_subscribe">Subscribe</string>
     <string name="google_books_attribution">Powered by Google</string>
     <string name="discover_offline_go_to_library">Go to my library</string>
+
+    <string name="discover_filter_language_all">Language: All</string>
+    <string name="discover_filter_language_prefix">Language: %1$s</string>
+    <string name="discover_filter_language_option_all">All languages</string>
+    <string name="discover_filter_source_all">Source: All</string>
+    <string name="discover_filter_downloadable_only">Downloadable only</string>
+    <string name="discover_filter_format_all">Format: All</string>
+    <string name="discover_filter_format_prefix">Format: %1$s</string>
+    <string name="discover_filter_format_option_all">All formats</string>
+    <string name="discover_filter_sort_prefix">Sort: %1$s</string>
+    <string name="discover_filter_sort_relevance">Relevance</string>
+    <string name="discover_filter_sort_popular">Popular</string>
+    <string name="discover_filter_sort_newest">Newest</string>
+    <string name="discover_filter_clear">Clear</string>
+    <string name="discover_filter_clear_all">Clear filters</string>
+    <string name="discover_filter_empty_title">No matches for your filters</string>
+    <string name="discover_filter_empty_body">Active filters narrowed the catalog to zero books. Clear them to see all results.</string>
 </resources>

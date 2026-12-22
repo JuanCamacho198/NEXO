@@ -15,6 +15,7 @@ import {
   BUILTIN_GUTENDEX,
   type CatalogBook,
   type CatalogFeaturedSort,
+  type CatalogFilterOptions,
   type CatalogProvider,
   type CatalogSource,
   type CatalogSourceInfo,
@@ -264,7 +265,9 @@ interface RoutedDetails {
 }
 
 export class CompositeCatalogProvider implements CatalogProvider {
-  private readonly debounced: { search: (query: string, page: number) => Promise<PagedResult> };
+  private readonly debounced: {
+    search: (query: string, page: number, filters?: CatalogFilterOptions) => Promise<PagedResult>;
+  };
   private readonly cache: DiscoverCacheStore | null;
   private readonly nowEpochSecs: () => number;
   /** Featured cache keys with a stale-while-revalidate refresh already in flight. */
@@ -276,8 +279,8 @@ export class CompositeCatalogProvider implements CatalogProvider {
   ) {
     this.cache = options.cache ?? null;
     this.nowEpochSecs = options.nowEpochSecs ?? (() => Math.floor(Date.now() / 1000));
-    this.debounced = createSearchDebouncer(
-      (query, page) => this.executeSearch(query, page),
+    this.debounced = createSearchDebouncer<PagedResult, CatalogFilterOptions>(
+      (query, page, filters) => this.executeSearch(query, page, filters),
       options.debounceMs ?? DEBOUNCE_MS,
     );
   }
@@ -340,7 +343,11 @@ export class CompositeCatalogProvider implements CatalogProvider {
    * the rail settles `Error` instead of silently degrading to `Hidden`. A genuinely empty successful response still
    * merges to an empty page, which the rail renders as `Hidden`.
    */
-  async featured(sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {
+  async featured(
+    sort: CatalogFeaturedSort,
+    limit: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     if (!Number.isInteger(limit) || limit < 1) {
       throw catalogError('INVALID_PAGE', `limit must be >= 1, got ${limit}`);
     }
@@ -349,13 +356,14 @@ export class CompositeCatalogProvider implements CatalogProvider {
       this.searchableProviders()
         .filter((provider) => provider.supportsFeatured(sort))
         .map(async (provider) => {
-          const hit = this.readFeaturedHit(provider, sort, active);
+          const hit = this.readFeaturedHit(provider, sort, active, filters);
           if (hit) {
-            if (hit.stale) this.startFeaturedRefresh(provider, sort, limit, active, hit.key);
+            if (hit.stale)
+              this.startFeaturedRefresh(provider, sort, limit, active, hit.key, filters);
             return hit.page;
           }
-          const result = await provider.featured(sort, limit);
-          this.cacheFeatured(provider, sort, result, active);
+          const result = await provider.featured(sort, limit, filters);
+          this.cacheFeatured(provider, sort, result, active, filters);
           return result;
         }),
     );
@@ -376,7 +384,12 @@ export class CompositeCatalogProvider implements CatalogProvider {
    * through `search` made that door unreachable and the rail silently empty
    * with zero I/O — measured 0 books, 0 ms, no request to standardebooks.org.
    */
-  async searchSource(sourceId: CatalogSource, query: string, page: number): Promise<PagedResult> {
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     if (!Number.isInteger(page) || page < 1) {
       throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
     }
@@ -387,10 +400,10 @@ export class CompositeCatalogProvider implements CatalogProvider {
       return { results: [], nexoPage: null, totalCount: 0 };
     }
     const active = this.activeSourceIds();
-    const cached = this.readPageHit(owner, query, page, active);
+    const cached = this.readPageHit(owner, query, page, active, filters);
     if (cached !== null) return cached;
-    const result = await owner.searchSource(sourceId, query, page);
-    this.cachePage(owner, query, page, result, active);
+    const result = await owner.searchSource(sourceId, query, page, filters);
+    this.cachePage(owner, query, page, result, active, filters);
     return result;
   }
 
@@ -399,13 +412,13 @@ export class CompositeCatalogProvider implements CatalogProvider {
    * When every I/O-capable provider has a fresh cache entry, the merged page
    * returns synchronously without waiting for debounce.
    */
-  search(query: string, page: number): Promise<PagedResult> {
+  search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
     if (!Number.isInteger(page) || page < 1) {
       return Promise.reject(catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`));
     }
     const active = this.activeSourceIds();
     const parts = this.compositeSearchProviders().map((provider) => {
-      const cached = this.readPageHit(provider, query, page, active);
+      const cached = this.readPageHit(provider, query, page, active, filters);
       return cached !== null
         ? { cached: true as const, value: cached }
         : { cached: false as const, provider };
@@ -419,22 +432,26 @@ export class CompositeCatalogProvider implements CatalogProvider {
       // Only I/O-free providers (no single routable source) remain to call.
       return Promise.all(
         parts.map((part) =>
-          part.cached ? Promise.resolve(part.value) : part.provider.search(query, page),
+          part.cached ? Promise.resolve(part.value) : part.provider.search(query, page, filters),
         ),
       ).then((pages) => this.mergePaged(pages, page));
     }
-    return this.debounced.search(query, page);
+    return this.debounced.search(query, page, filters);
   }
 
-  private async executeSearch(query: string, page: number): Promise<PagedResult> {
+  private async executeSearch(
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     // Re-check inside the debounce window: a concurrent caller may have filled it.
     const active = this.activeSourceIds();
     const pages = await Promise.all(
       this.compositeSearchProviders().map(async (provider) => {
-        const cached = this.readPageHit(provider, query, page, active);
+        const cached = this.readPageHit(provider, query, page, active, filters);
         if (cached !== null) return cached;
-        const result = await provider.search(query, page);
-        this.cachePage(provider, query, page, result, active);
+        const result = await provider.search(query, page, filters);
+        this.cachePage(provider, query, page, result, active, filters);
         return result;
       }),
     );
@@ -473,11 +490,15 @@ export class CompositeCatalogProvider implements CatalogProvider {
     query: string,
     page: number,
     active: Set<string>,
+    filters?: CatalogFilterOptions,
   ): PagedResult | null {
     if (!this.cache) return null;
     const source = singleSource(provider);
     if (!source || !active.has(source.sourceId)) return null;
-    const hit = this.cache.get(pageCacheKey(source.sourceId, query, page), this.nowEpochSecs());
+    const hit = this.cache.get(
+      pageCacheKey(source.sourceId, query, page, filters),
+      this.nowEpochSecs(),
+    );
     return hit ? (JSON.parse(hit) as PagedResult) : null;
   }
 
@@ -487,12 +508,13 @@ export class CompositeCatalogProvider implements CatalogProvider {
     page: number,
     result: PagedResult,
     active: Set<string>,
+    filters?: CatalogFilterOptions,
   ): void {
     if (!this.cache) return;
     const source = singleSource(provider);
     if (!source || !active.has(source.sourceId)) return;
     this.cache.put(
-      pageCacheKey(source.sourceId, query, page),
+      pageCacheKey(source.sourceId, query, page, filters),
       JSON.stringify(result),
       this.nowEpochSecs(),
       PAGE_TTL_S,
@@ -508,11 +530,12 @@ export class CompositeCatalogProvider implements CatalogProvider {
     provider: CatalogProvider,
     sort: CatalogFeaturedSort,
     active: Set<string>,
+    filters?: CatalogFilterOptions,
   ): { key: string; page: PagedResult; stale: boolean } | null {
     if (!this.cache) return null;
     const source = singleSource(provider);
     if (!source || !active.has(source.sourceId)) return null;
-    const key = featuredCacheKey(source.sourceId, sort);
+    const key = featuredCacheKey(source.sourceId, sort, filters);
     const cached = readCachedPayload(this.cache, key, this.nowEpochSecs());
     if (!cached) return null;
     try {
@@ -527,12 +550,13 @@ export class CompositeCatalogProvider implements CatalogProvider {
     sort: CatalogFeaturedSort,
     result: PagedResult,
     active: Set<string>,
+    filters?: CatalogFilterOptions,
   ): void {
     if (!this.cache) return;
     const source = singleSource(provider);
     if (!source || !active.has(source.sourceId)) return;
     this.cache.put(
-      featuredCacheKey(source.sourceId, sort),
+      featuredCacheKey(source.sourceId, sort, filters),
       JSON.stringify(result),
       this.nowEpochSecs(),
       FEATURED_TTL_S,
@@ -551,13 +575,14 @@ export class CompositeCatalogProvider implements CatalogProvider {
     limit: number,
     active: Set<string>,
     key: string,
+    filters?: CatalogFilterOptions,
   ): void {
     if (this.featuredRefreshes.has(key)) return;
     this.featuredRefreshes.add(key);
     void (async () => {
       try {
-        const result = await provider.featured(sort, limit);
-        this.cacheFeatured(provider, sort, result, active);
+        const result = await provider.featured(sort, limit, filters);
+        this.cacheFeatured(provider, sort, result, active, filters);
       } catch {
         // Swallowed: the served stale page remains the best answer available.
       } finally {
@@ -574,7 +599,7 @@ export class CompositeCatalogProvider implements CatalogProvider {
    * so the rail settles `Error`; an empty successful page merges to `Hidden`.
    * Mirrors Android.
    */
-  async topic(term: string, page: number): Promise<PagedResult> {
+  async topic(term: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
     if (!Number.isInteger(page) || page < 1) {
       throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
     }
@@ -583,10 +608,10 @@ export class CompositeCatalogProvider implements CatalogProvider {
       this.searchableProviders()
         .filter((provider) => provider.supportsTopic())
         .map(async (provider) => {
-          const cached = this.readTopicHit(provider, term, page, active);
+          const cached = this.readTopicHit(provider, term, page, active, filters);
           if (cached !== null) return cached;
-          const result = await provider.topic(term, page);
-          this.cacheTopic(provider, term, page, result, active);
+          const result = await provider.topic(term, page, filters);
+          this.cacheTopic(provider, term, page, result, active, filters);
           return result;
         }),
     );
@@ -607,11 +632,15 @@ export class CompositeCatalogProvider implements CatalogProvider {
     term: string,
     page: number,
     active: Set<string>,
+    filters?: CatalogFilterOptions,
   ): PagedResult | null {
     if (!this.cache) return null;
     const source = singleSource(provider);
     if (!source || !active.has(source.sourceId)) return null;
-    const hit = this.cache.get(topicCacheKey(source.sourceId, term, page), this.nowEpochSecs());
+    const hit = this.cache.get(
+      topicCacheKey(source.sourceId, term, page, filters),
+      this.nowEpochSecs(),
+    );
     if (!hit) return null;
     try {
       return JSON.parse(hit) as PagedResult;
@@ -626,6 +655,7 @@ export class CompositeCatalogProvider implements CatalogProvider {
     page: number,
     result: PagedResult,
     active: Set<string>,
+    filters?: CatalogFilterOptions,
   ): void {
     // Never-cache-empty: empty rails persist nothing and extend no TTL.
     if (result.results.length === 0) return;
@@ -633,7 +663,7 @@ export class CompositeCatalogProvider implements CatalogProvider {
     const source = singleSource(provider);
     if (!source || !active.has(source.sourceId)) return;
     this.cache.put(
-      topicCacheKey(source.sourceId, term, page),
+      topicCacheKey(source.sourceId, term, page, filters),
       JSON.stringify(result),
       this.nowEpochSecs(),
       FEATURED_TTL_S,

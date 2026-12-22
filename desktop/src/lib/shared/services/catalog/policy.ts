@@ -211,9 +211,10 @@ export function createRateLimiter(
   };
 }
 
-type PendingSearch<T> = {
+type PendingSearch<T, O = undefined> = {
   query: string;
   page: number;
+  options: O | undefined;
   resolve: (value: T) => void;
   reject: (err: unknown) => void;
 };
@@ -223,30 +224,30 @@ type PendingSearch<T> = {
  * and only the latest query issues network I/O; every caller resolves
  * with that latest result.
  */
-export function createSearchDebouncer<T>(
-  execute: (query: string, page: number) => Promise<T>,
+export function createSearchDebouncer<T, O = undefined>(
+  execute: (query: string, page: number, options?: O) => Promise<T>,
   windowMs: number = DEBOUNCE_MS,
   timer: { set: (fn: () => void, ms: number) => unknown; clear: (h: unknown) => void } = {
     set: (fn, ms) => setTimeout(fn, ms),
     clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
   },
-): { search: (query: string, page: number) => Promise<T>; cancel: () => void } {
+): { search: (query: string, page: number, options?: O) => Promise<T>; cancel: () => void } {
   let handle: unknown = null;
-  let pending: PendingSearch<T>[] = [];
+  let pending: PendingSearch<T, O>[] = [];
   const fire = (): void => {
     handle = null;
     const batch = pending;
     pending = [];
     const latest = batch[batch.length - 1];
-    execute(latest.query, latest.page).then(
+    execute(latest.query, latest.page, latest.options).then(
       (result) => batch.forEach((p) => p.resolve(result)),
       (err) => batch.forEach((p) => p.reject(err)),
     );
   };
   return {
-    search(query: string, page: number): Promise<T> {
+    search(query: string, page: number, options?: O): Promise<T> {
       return new Promise<T>((resolve, reject) => {
-        pending.push({ query, page, resolve, reject });
+        pending.push({ query, page, options, resolve, reject });
         if (handle !== null) timer.clear(handle);
         handle = timer.set(fire, windowMs);
       });

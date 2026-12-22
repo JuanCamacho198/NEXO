@@ -1,5 +1,6 @@
 package com.nexo.data.remote.catalog
 
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
 import com.nexo.domain.model.catalogError
@@ -192,5 +193,83 @@ class CatalogDataSourcesTest {
                 listOf("openlibrary:/works/OL66554W", "openlibrary:/works/OL11W"),
                 result.books.map { it.id },
             )
+        }
+
+    // ── Discover Filters (language & sort) ──────────────────────
+
+    @Test fun gutendexSearch_emitsLanguagesAndSortParams() =
+        runTest {
+            val transport = FakeCatalogHttpTransport({ ok(fixture("gutendex-search.json")) })
+            val ds = GutendexDataSource(transport)
+
+            ds.search("quijote", 1, language = "es", sort = DiscoverSortOrder.POPULAR)
+            ds.search("quijote", 2, language = "fr", sort = DiscoverSortOrder.NEWEST)
+
+            assertEquals(
+                "$GUTENDEX_BASE_URL/books/?search=quijote&page=1&languages=es&sort=popular",
+                transport.requestedUrls[0],
+            )
+            assertEquals(
+                "$GUTENDEX_BASE_URL/books/?search=quijote&page=2&languages=fr&sort=descending",
+                transport.requestedUrls[1],
+            )
+        }
+
+    @Test fun gutendexFeaturedAndTopic_emitLanguagesParam() =
+        runTest {
+            val transport = FakeCatalogHttpTransport({ ok(fixture("gutendex-search.json")) })
+            val ds = GutendexDataSource(transport)
+
+            ds.featured(CatalogFeaturedSort.POPULAR, 1, language = "es")
+            ds.topic("science fiction", 1, language = "es")
+
+            assertEquals(
+                "$GUTENDEX_BASE_URL/books/?sort=popular&page=1&languages=es",
+                transport.requestedUrls[0],
+            )
+            assertEquals(
+                "$GUTENDEX_BASE_URL/books/?topic=science+fiction&page=1&languages=es",
+                transport.requestedUrls[1],
+            )
+        }
+
+    @Test fun openLibrarySearch_mapsIso639_1ToIso639_2AndSort() =
+        runTest {
+            val transport = FakeCatalogHttpTransport({ ok(fixture("openlibrary-search.json")) })
+            val ds = OpenLibraryDataSource(transport, RateLimiter(0L))
+
+            ds.search("quijote", 1, language = "es", sort = DiscoverSortOrder.NEWEST)
+            ds.search("miserables", 1, language = "fr", sort = DiscoverSortOrder.POPULAR)
+            ds.search("faust", 1, language = "de", sort = DiscoverSortOrder.RELEVANCE)
+
+            assertTrue(transport.requestedUrls[0].contains("&language=spa"))
+            assertTrue(transport.requestedUrls[0].contains("&sort=new"))
+            assertTrue(transport.requestedUrls[1].contains("&language=fre"))
+            assertTrue(transport.requestedUrls[1].contains("&sort=rating"))
+            assertTrue(transport.requestedUrls[2].contains("&language=ger"))
+            assertFalse(transport.requestedUrls[2].contains("&sort="))
+        }
+
+    @Test fun standardEbooksProvider_skipsNetworkFetchForNonEnglishLanguage() =
+        runTest {
+            var newestCalls = 0
+            val transport = FakeCatalogHttpTransport({ ok("") })
+            val ds =
+                object : StandardEbooksDataSource(transport) {
+                    override suspend fun newest(page: Int): CatalogSearchResult {
+                        newestCalls += 1
+                        return CatalogSearchResult(emptyList(), 0)
+                    }
+                }
+            val provider = StandardEbooksCatalogProvider(ds)
+
+            val esResult = provider.search("", 1, language = "es", sort = DiscoverSortOrder.RELEVANCE)
+            assertTrue(esResult.results.isEmpty())
+            assertEquals(0, esResult.totalCount)
+            assertEquals(0, newestCalls)
+            assertTrue(transport.requestedUrls.isEmpty())
+
+            provider.search("", 1, language = "en", sort = DiscoverSortOrder.RELEVANCE)
+            assertEquals(1, newestCalls)
         }
 }

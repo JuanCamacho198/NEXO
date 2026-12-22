@@ -11,6 +11,7 @@ import androidx.navigation.toRoute
 import com.nexo.R
 import com.nexo.data.remote.catalog.CatalogFeaturedSort
 import com.nexo.data.remote.catalog.CatalogProvider
+import com.nexo.domain.discover.DiscoverLanguageFilter
 import com.nexo.domain.discover.DiscoverRailState
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
@@ -82,6 +83,9 @@ fun NavGraphBuilder.discoverGraph(
                         sourceId = if (rail.topicTerm != null) "" else rail.sourceId.orEmpty(),
                         term = if (rail.topicTerm != null) "" else rail.topicTerm.orEmpty(),
                         topicTerm = rail.topicTerm.orEmpty(),
+                        language =
+                            discoverViewModel.uiState.value.filters.language.iso639_1
+                                .orEmpty(),
                     ),
                 )
             },
@@ -100,6 +104,7 @@ fun NavGraphBuilder.discoverGraph(
         val term = route.term
         val topicTerm = route.topicTerm.ifBlank { null }
         val sort = CatalogFeaturedSort.entries.firstOrNull { it.name == route.sort }
+        val initialLanguage = DiscoverLanguageFilter.fromCode(route.language)
 
         val sectionViewModel =
             rememberDiscoverSectionViewModel(
@@ -111,6 +116,7 @@ fun NavGraphBuilder.discoverGraph(
                 topicTerm = topicTerm,
                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                 activeUser = activeUser,
+                initialLanguage = initialLanguage,
             )
         DiscoverSectionScreen(
             contentPadding = contentPadding,

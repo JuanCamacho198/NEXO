@@ -75,6 +75,30 @@ export interface CatalogSourceInfo {
 /** Canonical downloadable formats supported by the desktop download + import pipeline. */
 export type DownloadFormat = 'epub' | 'pdf' | 'html' | 'txt' | 'md';
 
+/** Supported ISO-639-1 language codes for Discover catalog filtering. */
+export type CatalogLanguageCode = 'es' | 'en' | 'fr' | 'de' | 'pt' | 'it';
+
+/** Language filter state (`'all'` = no language restriction). */
+export type DiscoverLanguageFilter = 'all' | CatalogLanguageCode;
+
+/** Sort order for Discover search and scoped section views. */
+export type CatalogSortOrder = 'relevance' | 'popular' | 'newest';
+
+/** Downloadable format filter state (`'all'` = no format restriction). */
+export type DiscoverFormatFilter = 'all' | 'epub' | 'pdf' | 'html' | 'txt';
+
+/**
+ * Optional server-side / client-side filter parameters forwarded to catalog
+ * providers. Omitted or default values preserve existing provider URLs and
+ * cache keys byte-for-byte.
+ */
+export interface CatalogFilterOptions {
+  /** ISO-639-1 language code (`'es'`, `'en'`, ...); omit or null for all languages. */
+  language?: CatalogLanguageCode | null;
+  /** Sort order (`'relevance'` | `'popular'` | `'newest'`). */
+  sort?: CatalogSortOrder;
+}
+
 /** One selectable, verified HTTPS download option extracted from `CatalogBook.formats`. */
 export interface DownloadFormatOption {
   format: DownloadFormat;
@@ -178,7 +202,7 @@ export interface DetailRequestOptions {
 
 export interface CatalogProvider {
   /** `page` is 1-based; `page < 1` rejects with INVALID_PAGE before any I/O. */
-  search(query: string, page: number): Promise<PagedResult>;
+  search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult>;
   /** Unknown id rejects with NOT_FOUND. */
   getDetails(id: string, opts?: DetailRequestOptions): Promise<CatalogBook>;
   /**
@@ -206,7 +230,11 @@ export interface CatalogProvider {
    * returns an empty page, so its rail auto-hides instead of surfacing an
    * error or a placeholder section.
    */
-  featured(sort: CatalogFeaturedSort, limit: number): Promise<PagedResult>;
+  featured(
+    sort: CatalogFeaturedSort,
+    limit: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult>;
 
   /**
    * Fail-closed capability probe: false means "do not build a featured rail"
@@ -224,7 +252,7 @@ export interface CatalogProvider {
    * Fail-closed: a provider with no topic capability resolves an empty page, so
    * its rail auto-hides instead of erroring.
    */
-  topic(term: string, page: number): Promise<PagedResult>;
+  topic(term: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult>;
 
   /** Fail-closed capability probe: false ⇒ "do not build a topic rail here". */
   supportsTopic(): boolean;
@@ -234,7 +262,12 @@ export interface CatalogProvider {
    * id yields an empty page rather than a crash. `page` is 1-based and
    * rejects INVALID_PAGE before any I/O.
    */
-  searchSource(sourceId: CatalogSource, query: string, page: number): Promise<PagedResult>;
+  searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult>;
 
   /**
    * Fail-closed capability probe: false ⇒ the composite's fan-out `search()`
