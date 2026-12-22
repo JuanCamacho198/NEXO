@@ -436,6 +436,7 @@ baselineProfile {
 }
 
 dependencies {
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
     val composeBom = platform(libs.compose.bom)
 
     // SDD modularization M1/M2: extracted pure-JVM core modules. `:core:domain`

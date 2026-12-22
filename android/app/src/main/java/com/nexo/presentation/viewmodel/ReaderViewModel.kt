@@ -380,7 +380,13 @@ class ReaderViewModel(
                     false
                 }
             },
-            onNotice = { msg -> _uiEvent.tryEmit(UiEvent.ShowSnackbar(msg)) },
+            onNotice = { msg ->
+                val ttsState = readAloudManager.state.value
+                // Avoid duplicating the inline error banner already shown inside ReadAloudBar.
+                if (!ttsState.isBarVisible || ttsState.errorMessage != msg) {
+                    _uiEvent.tryEmit(UiEvent.ShowSnackbar(msg))
+                }
+            },
             onPlaybackNotificationChange = { notificationState ->
                 if (notificationState != null) {
                     ReadAloudPlaybackService.startOrUpdate(application, notificationState)

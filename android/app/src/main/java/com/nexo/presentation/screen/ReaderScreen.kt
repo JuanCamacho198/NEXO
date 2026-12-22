@@ -583,7 +583,14 @@ fun ReaderScreen(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = if (readAloudUiState.isBarVisible) 116.dp else 48.dp),
+                    .padding(
+                        bottom =
+                            when {
+                                readAloudUiState.isBarVisible && readAloudUiState.errorMessage != null -> 160.dp
+                                readAloudUiState.isBarVisible -> 124.dp
+                                else -> 48.dp
+                            },
+                    ),
         )
     }
 }
