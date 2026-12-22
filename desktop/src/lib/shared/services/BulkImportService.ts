@@ -1,4 +1,5 @@
 import { importBook as importSingleBook } from './BookImportService';
+import { stripImportableBookExtension } from '$lib/shared/books/bookFormat';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { inferGenreFromText } from '$lib/shared/services/genreHeuristic';
@@ -19,7 +20,7 @@ export type BulkImportProgress = {
 type ProgressCallback = (progress: BulkImportProgress) => void;
 
 const stripKnownExtension = (fileName: string): string => {
-  return fileName.replace(/\.(pdf|epub)$/i, '');
+  return stripImportableBookExtension(fileName);
 };
 
 const readErrorMessage = (error: unknown): string => {

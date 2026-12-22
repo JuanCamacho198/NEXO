@@ -1,5 +1,5 @@
 import { open } from '@tauri-apps/plugin-dialog';
-import { BOOK_FILE_EXTENSIONS } from '$lib/shared/books/bookFormat';
+import { IMPORTABLE_BOOK_EXTENSIONS } from '$lib/shared/books/bookFormat';
 
 export type FilePickerResult = {
   path: string;
@@ -14,7 +14,7 @@ export type FolderPickerResult = {
 const filters = [
   {
     name: 'Books',
-    extensions: [...BOOK_FILE_EXTENSIONS],
+    extensions: [...IMPORTABLE_BOOK_EXTENSIONS],
   },
 ];
 

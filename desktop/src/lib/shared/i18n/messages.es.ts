@@ -1278,7 +1278,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'import.importing': 'Importando a la biblioteca...',
   'import.complete': 'Importacion completa',
   'import.failed': 'Fallo la importacion',
-  'import.unsupportedFormat': 'Este tipo de archivo no es compatible. Elige un archivo EPUB o PDF.',
+  'import.unsupportedFormat':
+    'Este tipo de archivo no es compatible. Elige un archivo EPUB, PDF, TXT, Markdown o HTML.',
   'import.emptyPath': 'Fallo el comando de importacion. La ruta seleccionada esta vacia.',
   'import.bannerImporting': 'Importando «{{name}}»...',
   'import.bannerSuccess': '«{{name}}» se agrego a tu biblioteca',

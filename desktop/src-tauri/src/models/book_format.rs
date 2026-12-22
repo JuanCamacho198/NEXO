@@ -72,6 +72,52 @@ impl fmt::Display for BookFormat {
     }
 }
 
+/// File formats accepted by local book import. Simple text/markup formats are
+/// packaged into a canonical EPUB 3 archive at import time so every stored book
+/// remains a [`BookFormat`] (`epub` or `pdf`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ImportableFormat {
+    Epub,
+    Pdf,
+    Txt,
+    Markdown,
+    Html,
+}
+
+impl ImportableFormat {
+    pub fn from_extension(extension: &str) -> Option<Self> {
+        let trimmed = extension.trim().trim_start_matches('.');
+        if trimmed.eq_ignore_ascii_case("epub") {
+            Some(Self::Epub)
+        } else if trimmed.eq_ignore_ascii_case("pdf") {
+            Some(Self::Pdf)
+        } else if trimmed.eq_ignore_ascii_case("txt") {
+            Some(Self::Txt)
+        } else if trimmed.eq_ignore_ascii_case("md") || trimmed.eq_ignore_ascii_case("markdown") {
+            Some(Self::Markdown)
+        } else if trimmed.eq_ignore_ascii_case("html") || trimmed.eq_ignore_ascii_case("htm") {
+            Some(Self::Html)
+        } else {
+            None
+        }
+    }
+
+    pub fn from_path(path: &std::path::Path) -> Option<Self> {
+        path.extension().and_then(|value| value.to_str()).and_then(Self::from_extension)
+    }
+
+    pub fn stored_format(self) -> BookFormat {
+        match self {
+            Self::Pdf => BookFormat::Pdf,
+            Self::Epub | Self::Txt | Self::Markdown | Self::Html => BookFormat::Epub,
+        }
+    }
+
+    pub fn needs_epub_packaging(self) -> bool {
+        matches!(self, Self::Txt | Self::Markdown | Self::Html)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +150,26 @@ mod tests {
         assert_eq!(BookFormat::Pdf.extension(), "pdf");
         assert_eq!(BookFormat::from_extension("EPUB"), Some(BookFormat::Epub));
         assert_eq!(BookFormat::from_extension("txt"), None);
+    }
+
+    #[test]
+    fn importable_format_maps_simple_formats_to_epub_storage() {
+        assert_eq!(ImportableFormat::from_extension("txt"), Some(ImportableFormat::Txt));
+        assert_eq!(ImportableFormat::from_extension("MD"), Some(ImportableFormat::Markdown));
+        assert_eq!(ImportableFormat::from_extension("markdown"), Some(ImportableFormat::Markdown));
+        assert_eq!(ImportableFormat::from_extension("html"), Some(ImportableFormat::Html));
+        assert_eq!(ImportableFormat::from_extension("HTM"), Some(ImportableFormat::Html));
+        assert_eq!(ImportableFormat::from_extension("docx"), None);
+
+        assert_eq!(ImportableFormat::Txt.stored_format(), BookFormat::Epub);
+        assert_eq!(ImportableFormat::Markdown.stored_format(), BookFormat::Epub);
+        assert_eq!(ImportableFormat::Html.stored_format(), BookFormat::Epub);
+        assert_eq!(ImportableFormat::Pdf.stored_format(), BookFormat::Pdf);
+
+        assert!(ImportableFormat::Txt.needs_epub_packaging());
+        assert!(ImportableFormat::Markdown.needs_epub_packaging());
+        assert!(ImportableFormat::Html.needs_epub_packaging());
+        assert!(!ImportableFormat::Epub.needs_epub_packaging());
+        assert!(!ImportableFormat::Pdf.needs_epub_packaging());
     }
 }

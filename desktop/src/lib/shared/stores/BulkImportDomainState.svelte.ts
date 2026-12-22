@@ -10,7 +10,11 @@ import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibra
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { i18n } from '$lib/shared/i18n';
-import { bookFormatFromFileName, stripBookExtension } from '$lib/shared/books/bookFormat';
+import {
+  importSourceFormatFromFileName,
+  isPackagedOnImportFileName,
+  stripImportableBookExtension,
+} from '$lib/shared/books/bookFormat';
 import { get } from 'svelte/store';
 
 export type ImportNoticeStatus = 'importing' | 'success' | 'error';
@@ -139,7 +143,7 @@ class BulkImportDomainState {
       return;
     }
 
-    const format = bookFormatFromFileName(file.name);
+    const format = importSourceFormatFromFileName(file.name);
     if (!format) {
       this.reportImportError(
         file.path,
@@ -148,10 +152,11 @@ class BulkImportDomainState {
       );
       return;
     }
+    const isPackagedOnImport = isPackagedOnImportFileName(file.name);
     // Fallback title (filename without extension) used when no metadata is
     // available. Kept here so the import notice can render something useful
     // before metadata extraction completes.
-    const fileStem = stripBookExtension(file.name);
+    const fileStem = stripImportableBookExtension(file.name);
 
     this.isImporting = true;
     this.setImportNotice({
@@ -170,16 +175,18 @@ class BulkImportDomainState {
       let author: string | undefined;
       let subject: string | null = null;
       try {
-        if (format === 'pdf') {
-          const meta = await extractPdfMetadata(file.path);
-          if (meta.title?.trim()) title = meta.title.trim();
-          if (meta.author?.trim()) author = meta.author.trim();
-          if (meta.subject?.trim()) subject = meta.subject.trim();
-        } else if (format === 'epub') {
-          const meta = await extractEpubImportMetadata(file.path);
-          if (meta.title?.trim()) title = meta.title.trim();
-          if (meta.author?.trim()) author = meta.author.trim();
-          if (meta.subject?.trim()) subject = meta.subject.trim();
+        if (!isPackagedOnImport) {
+          if (format === 'pdf') {
+            const meta = await extractPdfMetadata(file.path);
+            if (meta.title?.trim()) title = meta.title.trim();
+            if (meta.author?.trim()) author = meta.author.trim();
+            if (meta.subject?.trim()) subject = meta.subject.trim();
+          } else if (format === 'epub') {
+            const meta = await extractEpubImportMetadata(file.path);
+            if (meta.title?.trim()) title = meta.title.trim();
+            if (meta.author?.trim()) author = meta.author.trim();
+            if (meta.subject?.trim()) subject = meta.subject.trim();
+          }
         }
       } catch (err) {
         // best-effort: fall through to filename-based title
@@ -253,6 +260,8 @@ class BulkImportDomainState {
         },
       );
 
+      const finalDisplayName = imported.title?.trim() || displayName;
+
       await this.onLibraryRefreshNeeded?.();
 
       // After successful import, ensure the banner shows a success state
@@ -263,13 +272,13 @@ class BulkImportDomainState {
         source: 'import',
         severity: 'success',
         i18nKey: 'notifications.kind.importSuccess',
-        i18nParams: { name: displayName },
+        i18nParams: { name: finalDisplayName },
         target: { kind: 'book', bookId: imported.id },
       });
       this.setImportNotice(
         {
           status: 'success',
-          fileName: displayName,
+          fileName: finalDisplayName,
           message: '', // resolved by banner i18n
           percentage: 100,
         },

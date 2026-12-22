@@ -3,12 +3,17 @@ import {
   BOOK_FILE_EXTENSIONS,
   BOOK_FORMAT_CAPABILITIES,
   BOOK_FORMATS,
+  IMPORTABLE_BOOK_EXTENSIONS,
   getFormatCapabilities,
   bookFormatFromFileName,
   bookFormatFromMimeType,
+  importSourceFormatFromFileName,
   isBookFormat,
+  isImportableBookFileName,
+  isPackagedOnImportFileName,
   parseBookFormat,
   stripBookExtension,
+  stripImportableBookExtension,
 } from '$lib/shared/books/bookFormat';
 
 describe('parseBookFormat', () => {
@@ -98,5 +103,44 @@ describe('getFormatCapabilities', () => {
   it('answers null when there is no format', () => {
     expect(getFormatCapabilities(null)).toBeNull();
     expect(getFormatCapabilities(undefined)).toBeNull();
+  });
+});
+
+describe('importable book formats (Wave 1 simple formats)', () => {
+  it('lists epub, pdf, and simple packaged extensions', () => {
+    expect(IMPORTABLE_BOOK_EXTENSIONS).toEqual([
+      'epub',
+      'pdf',
+      'txt',
+      'md',
+      'markdown',
+      'html',
+      'htm',
+    ]);
+  });
+
+  it('maps simple formats to epub stored format and flags them as packaged on import', () => {
+    for (const file of ['notes.txt', 'guide.MD', 'README.markdown', 'doc.html', 'page.HTM']) {
+      expect(isImportableBookFileName(file)).toBe(true);
+      expect(importSourceFormatFromFileName(file)).toBe('epub');
+      expect(isPackagedOnImportFileName(file)).toBe(true);
+    }
+
+    expect(importSourceFormatFromFileName('book.epub')).toBe('epub');
+    expect(isPackagedOnImportFileName('book.epub')).toBe(false);
+    expect(importSourceFormatFromFileName('book.pdf')).toBe('pdf');
+    expect(isPackagedOnImportFileName('book.pdf')).toBe(false);
+
+    expect(isImportableBookFileName('paper.docx')).toBe(false);
+    expect(importSourceFormatFromFileName('paper.docx')).toBeNull();
+    expect(isPackagedOnImportFileName('paper.docx')).toBe(false);
+  });
+
+  it('strips any recognised importable extension', () => {
+    expect(stripImportableBookExtension('notes.txt')).toBe('notes');
+    expect(stripImportableBookExtension('Guide.MARKDOWN')).toBe('Guide');
+    expect(stripImportableBookExtension('article.htm')).toBe('article');
+    expect(stripImportableBookExtension('Dune.epub')).toBe('Dune');
+    expect(stripImportableBookExtension('paper.docx')).toBe('paper.docx');
   });
 });
