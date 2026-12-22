@@ -9,6 +9,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.nexo.R
+import com.nexo.data.epub.SimpleBookFormat
+import com.nexo.data.epub.SimpleFormatEpubPackager
 import com.nexo.data.storage.AccountStorageLayout
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.session.ActiveUserProvider
@@ -22,18 +24,16 @@ import java.io.File
 /**
  * Hoists the OpenDocument import launcher out of the Home composable.
  *
- * Preserves verbatim IO copy logic (mkdirs, getContentDisplayName, per-format dir
- * selection, context.contentResolver.getType + openInputStream, Dispatchers.IO
- * copy, libraryViewModel.importPdfBook / importBookFromEpub) previously inline
- * in NexoNavHost's Home composable.
- *
  * Files land in the active account's own subtree (`pdfs/{userId}/`,
  * `epubs/{userId}/`) via [AccountStorageLayout], so two accounts importing the
- * same filename never overwrite each other. When no account is active (signed
- * out, or the anonymous/local session of decision D5) the import is refused
- * before any byte is written to disk, and so is a file whose name and mime
- * type name no supported [BookFormat] (see [planImport]). Every picker in the
- * app (Home and Library) goes through this launcher.
+ * same filename never overwrite each other. Simple text formats (`.txt`, `.md`,
+ * `.markdown`, `.html`, `.htm`) are packaged into canonical EPUB 3 archives on
+ * [Dispatchers.IO] and imported through `libraryViewModel.importBookFromEpub`.
+ * When no account is active (signed out, or the anonymous/local session of
+ * decision D5) the import is refused before any byte is written to disk, and so
+ * is a file whose name and mime type name no supported [ImportSourceFormat]
+ * (see [planImport]). Every picker in the app (Home and Library) goes through
+ * this launcher.
  *
  * Usage:
  * ```
@@ -95,6 +95,24 @@ fun rememberImportLauncher(
                                     )
                             }
                         }
+                        is ImportPlan.PackageToEpub -> {
+                            val bookFile = plan.target
+                            bookFile.parentFile?.mkdirs()
+                            withContext(Dispatchers.IO) {
+                                packageIntoEpub(
+                                    context = context,
+                                    uri = uri,
+                                    sourceFormat = plan.sourceFormat,
+                                    fallbackTitle = plan.fallbackTitle,
+                                    target = bookFile,
+                                )
+                            }
+                            libraryViewModel.importBookFromEpub(
+                                sourcePath = bookFile.absolutePath,
+                                fallbackTitle = plan.fallbackTitle,
+                                inputStreamProvider = { bookFile.inputStream() },
+                            )
+                        }
                     }
                 }.onFailure { error ->
                     android.widget.Toast
@@ -113,7 +131,7 @@ fun rememberImportLauncher(
     )
 }
 
-/** What a picked file becomes: refused, rejected, or copied to [Copy.target]. */
+/** What a picked file becomes: refused, rejected, copied, or packaged into an EPUB. */
 internal sealed interface ImportPlan {
     data object SignedOut : ImportPlan
 
@@ -121,6 +139,12 @@ internal sealed interface ImportPlan {
 
     data class Copy(
         val format: BookFormat,
+        val target: File,
+        val fallbackTitle: String,
+    ) : ImportPlan
+
+    data class PackageToEpub(
+        val sourceFormat: SimpleBookFormat,
         val target: File,
         val fallbackTitle: String,
     ) : ImportPlan
@@ -133,21 +157,37 @@ internal fun planImport(
     mimeType: String?,
 ): ImportPlan {
     if (userId == null) return ImportPlan.SignedOut
-    val format = importFormatOf(fileName, mimeType) ?: return ImportPlan.Unsupported
-    val directory =
-        when (format) {
-            BookFormat.PDF -> AccountStorageLayout.PDFS_DIR
-            BookFormat.EPUB -> AccountStorageLayout.EPUBS_DIR
-        }
-    return ImportPlan.Copy(
-        format = format,
-        target = layout.namedFile(directory, userId, fileName),
-        fallbackTitle = fileName.removeSuffix(".${format.extension}"),
+    val sourceFormat = importFormatOf(fileName, mimeType) ?: return ImportPlan.Unsupported
+    val fallbackTitle = stripKnownExtension(fileName, sourceFormat)
+
+    val nativeFormat = sourceFormat.toNativeBookFormat()
+    if (nativeFormat != null) {
+        val directory =
+            when (nativeFormat) {
+                BookFormat.PDF -> AccountStorageLayout.PDFS_DIR
+                BookFormat.EPUB -> AccountStorageLayout.EPUBS_DIR
+            }
+        return ImportPlan.Copy(
+            format = nativeFormat,
+            target = layout.namedFile(directory, userId, fileName),
+            fallbackTitle = fallbackTitle,
+        )
+    }
+
+    val simpleFormat = sourceFormat.toSimpleBookFormat() ?: return ImportPlan.Unsupported
+    return ImportPlan.PackageToEpub(
+        sourceFormat = simpleFormat,
+        target = layout.namedFile(AccountStorageLayout.EPUBS_DIR, userId, "$fallbackTitle.epub"),
+        fallbackTitle = fallbackTitle,
     )
 }
 
-/** The picker's mime list: one entry per supported [BookFormat]. */
-fun importMimeTypes(): Array<String> = BookFormat.entries.map { it.mimeType }.toTypedArray()
+/** The picker's mime list: every MIME type accepted by [ImportSourceFormat]. */
+fun importMimeTypes(): Array<String> =
+    ImportSourceFormat.entries
+        .flatMap { it.mimeTypes }
+        .distinct()
+        .toTypedArray()
 
 private fun showToast(
     context: android.content.Context,
@@ -168,4 +208,22 @@ private fun copyInto(
             input.copyTo(output)
         }
     }
+}
+
+private fun packageIntoEpub(
+    context: android.content.Context,
+    uri: Uri,
+    sourceFormat: SimpleBookFormat,
+    fallbackTitle: String,
+    target: File,
+) {
+    val input =
+        context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Could not open selected file")
+    SimpleFormatEpubPackager.packageToFile(
+        inputStream = input,
+        format = sourceFormat,
+        fallbackTitle = fallbackTitle,
+        outputFile = target,
+    )
 }

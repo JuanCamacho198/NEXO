@@ -1,20 +1,114 @@
 package com.nexo.presentation.navigation
 
+import com.nexo.data.epub.SimpleBookFormat
 import com.nexo.domain.model.BookFormat
 
 /**
- * The format a picked file is imported as, from its display name and the
+ * Source file formats accepted by the Android book import picker.
+ *
+ * [EPUB] and [PDF] are stored natively as their corresponding [BookFormat].
+ * [TXT], [MARKDOWN], and [HTML] are packaged into canonical EPUB 3 archives at
+ * import time so [BookFormat] remains strictly `EPUB | PDF`.
+ */
+internal enum class ImportSourceFormat(
+    val displayLabel: String,
+    val extensions: Set<String>,
+    val mimeTypes: Set<String>,
+) {
+    EPUB(
+        displayLabel = "EPUB",
+        extensions = setOf("epub"),
+        mimeTypes = setOf("application/epub+zip"),
+    ),
+    PDF(
+        displayLabel = "PDF",
+        extensions = setOf("pdf"),
+        mimeTypes = setOf("application/pdf"),
+    ),
+    TXT(
+        displayLabel = "TXT",
+        extensions = setOf("txt"),
+        mimeTypes = setOf("text/plain"),
+    ),
+    MARKDOWN(
+        displayLabel = "MD",
+        extensions = setOf("md", "markdown"),
+        mimeTypes = setOf("text/markdown", "text/x-markdown"),
+    ),
+    HTML(
+        displayLabel = "HTML",
+        extensions = setOf("html", "htm"),
+        mimeTypes = setOf("text/html", "application/xhtml+xml"),
+    ),
+    ;
+
+    fun toNativeBookFormat(): BookFormat? =
+        when (this) {
+            EPUB -> BookFormat.EPUB
+            PDF -> BookFormat.PDF
+            TXT, MARKDOWN, HTML -> null
+        }
+
+    fun toSimpleBookFormat(): SimpleBookFormat? =
+        when (this) {
+            TXT -> SimpleBookFormat.TXT
+            MARKDOWN -> SimpleBookFormat.MARKDOWN
+            HTML -> SimpleBookFormat.HTML
+            EPUB, PDF -> null
+        }
+
+    companion object {
+        fun fromExtension(fileName: String?): ImportSourceFormat? {
+            val extension =
+                fileName
+                    ?.substringAfterLast('.', missingDelimiterValue = "")
+                    ?.lowercase()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: return null
+            return entries.firstOrNull { extension in it.extensions }
+        }
+
+        fun fromMimeType(mimeType: String?): ImportSourceFormat? {
+            val normalized = mimeType?.substringBefore(';')?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { normalized in it.mimeTypes }
+        }
+    }
+}
+
+/**
+ * The source format a picked file is imported as, from its display name and the
  * provider's mime type; `null` when neither names a supported format, so the
  * import is refused instead of guessed.
  *
  * PDF wins when either source says PDF, as the import always resolved it.
+ * Otherwise, extension matching takes priority over MIME type because Android
+ * SAF providers frequently report `.md` files as `application/octet-stream` or
+ * `text/plain`.
  */
 internal fun importFormatOf(
     fileName: String,
     mimeType: String?,
-): BookFormat? {
-    val detected = listOfNotNull(BookFormat.fromExtension(fileName), BookFormat.fromMimeType(mimeType))
-    return if (BookFormat.PDF in detected) BookFormat.PDF else detected.firstOrNull()
+): ImportSourceFormat? {
+    val byExtension = ImportSourceFormat.fromExtension(fileName)
+    val byMime = ImportSourceFormat.fromMimeType(mimeType)
+    return when {
+        byExtension == ImportSourceFormat.PDF || byMime == ImportSourceFormat.PDF -> ImportSourceFormat.PDF
+        byExtension != null -> byExtension
+        else -> byMime
+    }
 }
 
-internal fun supportedImportFormatsLabel(): String = BookFormat.entries.joinToString(", ") { it.extension.uppercase() }
+internal fun stripKnownExtension(
+    fileName: String,
+    format: ImportSourceFormat,
+): String {
+    val dotIndex = fileName.lastIndexOf('.')
+    if (dotIndex <= 0) return fileName.trim().ifEmpty { DEFAULT_IMPORT_TITLE }
+    val ext = fileName.substring(dotIndex + 1).lowercase()
+    val stripped = if (ext in format.extensions) fileName.substring(0, dotIndex) else fileName
+    return stripped.trim().ifEmpty { DEFAULT_IMPORT_TITLE }
+}
+
+internal fun supportedImportFormatsLabel(): String = ImportSourceFormat.entries.joinToString(", ") { it.displayLabel }
+
+private const val DEFAULT_IMPORT_TITLE = "imported_book"
