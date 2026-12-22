@@ -1,5 +1,6 @@
 package com.nexo.domain.repository
 
+import com.nexo.domain.dictionary.ReviewRating
 import com.nexo.domain.model.DictionaryWord
 import kotlinx.coroutines.flow.Flow
 
@@ -12,7 +13,7 @@ interface DictionaryRepository {
     ): Flow<List<DictionaryWord>>
 
     /**
-     * Creates the full row. The four user-authored fields and the six evidence fields are all
+     * Creates the full row. The user-authored fields and the six evidence fields are all
      * optional; Android's reader path passes none of them (there is no Android capture path).
      */
     suspend fun save(
@@ -28,9 +29,12 @@ interface DictionaryRepository {
         sourceBookAuthor: String? = null,
         sourceChapter: String? = null,
         sourceLocator: String? = null,
+        translation: String? = null,
+        imageUrl: String? = null,
+        imageAttribution: String? = null,
     ): Result<DictionaryWord>
 
-    /** Rewrites the four user-authored fields; the six evidence columns are not addressable here. */
+    /** Rewrites the user-authored fields; the six evidence columns are not addressable here. */
     suspend fun updateUserFields(
         wordId: String,
         userId: String,
@@ -38,6 +42,28 @@ interface DictionaryRepository {
         partOfSpeech: String?,
         phonetic: String?,
         example: String?,
+        translation: String? = null,
+    ): Result<DictionaryWord>
+
+    /**
+     * Applies a Leitner SRS [rating] to [wordId], updates local persistence and LWW clock,
+     * and pushes the updated entry to remote sync.
+     */
+    suspend fun recordReview(
+        wordId: String,
+        userId: String,
+        rating: ReviewRating,
+    ): Result<DictionaryWord>
+
+    /**
+     * Updates or clears the visual mnemonic image (`imageUrl` and `imageAttribution`)
+     * for [wordId], advances the LWW clock, and pushes to remote sync.
+     */
+    suspend fun updateImage(
+        wordId: String,
+        userId: String,
+        imageUrl: String?,
+        imageAttribution: String?,
     ): Result<DictionaryWord>
 
     suspend fun delete(

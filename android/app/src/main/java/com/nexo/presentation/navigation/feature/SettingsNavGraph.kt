@@ -30,11 +30,13 @@ import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.ThemeMode
 import com.nexo.domain.repository.CacheRepository
 import com.nexo.domain.repository.DefinitionHistoryRepository
+import com.nexo.domain.repository.DefinitionRepository
 import com.nexo.domain.repository.DictionaryRepository
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.StorageRepository
 import com.nexo.domain.repository.TranslationHistoryRepository
+import com.nexo.domain.repository.TranslationRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.feature.legal.AddonCapabilityDetailRoute
 import com.nexo.presentation.feature.legal.LegalPolicyScreen
@@ -73,7 +75,9 @@ fun NavGraphBuilder.settingsGraph(
     readerRepository: ReaderRepository,
     activeUserProvider: ActiveUserProvider,
     translationPreferences: TranslationPreferences,
+    translationRepository: TranslationRepository? = null,
     translationHistoryRepository: TranslationHistoryRepository,
+    definitionRepository: DefinitionRepository? = null,
     definitionHistoryRepository: DefinitionHistoryRepository,
     definitionPreferences: DefinitionPreferences,
     addonRegistry: AddonRegistry,
@@ -81,6 +85,8 @@ fun NavGraphBuilder.settingsGraph(
     authViewModel: AuthViewModel,
     statisticsViewModel: StatisticsViewModel,
     dictionaryRepository: DictionaryRepository,
+    dictionaryImageSearchRepository: com.nexo.domain.dictionary.DictionaryImageSearchRepository? = null,
+    notificationStore: com.nexo.domain.notification.NotificationStore? = null,
     driveAuthHelper: GoogleDriveAuthHelper,
     currentSession: AuthSession?,
     settingsInitialRoute: () -> String?,
@@ -168,10 +174,17 @@ fun NavGraphBuilder.settingsGraph(
             readerRepository = readerRepository,
             activeUser = activeUserProvider,
             translationPreferences = translationPreferences,
+            translationRepository = translationRepository,
             translationHistoryRepository = translationHistoryRepository,
+            definitionRepository = definitionRepository,
             definitionPreferences = definitionPreferences,
             definitionHistoryRepository = definitionHistoryRepository,
+            dictionaryImageSearchRepository = dictionaryImageSearchRepository,
+            notificationStore = notificationStore,
             updateViewModel = updateViewModel,
+            onOpenBook = { bookId ->
+                navController.navigate("book_detail/$bookId")
+            },
             onNavigateToAddons = {
                 navController.navigate(NexoDestination.SettingsAddons.route)
             },

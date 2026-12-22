@@ -61,12 +61,16 @@ beforeAll(async () => {
   dictionaryOutboxPayload = mod.dictionaryOutboxPayload;
 });
 
-/** The 17 columns the outbox sends; `userId` is added by the outbox enqueue. */
+/** The 22 columns the outbox sends; `userId` is added by the outbox enqueue. */
 const SNAPSHOT_KEYS = [
   'createdAt',
   'definition',
   'deletedAt',
   'example',
+  'imageAttribution',
+  'imageUrl',
+  'lastReviewedAt',
+  'nextReviewAt',
   'normalizedWord',
   'partOfSpeech',
   'phonetic',
@@ -78,6 +82,7 @@ const SNAPSHOT_KEYS = [
   'sourceChapter',
   'sourceLocator',
   'tags',
+  'translation',
   'updatedAt',
   'word',
 ].sort();
@@ -101,6 +106,11 @@ function fullEntry(overrides: Partial<DictionaryWordDto> = {}): DictionaryWordDt
     sourceBookAuthor: null,
     sourceChapter: null,
     sourceLocator: null,
+    translation: null,
+    nextReviewAt: null,
+    lastReviewedAt: null,
+    imageUrl: null,
+    imageAttribution: null,
     ...overrides,
   };
 }
@@ -161,6 +171,28 @@ beforeEach(() => {
           sourceBookAuthor: (payload.sourceBookAuthor as string | null) ?? null,
           sourceChapter: (payload.sourceChapter as string | null) ?? null,
           sourceLocator: (payload.sourceLocator as string | null) ?? null,
+        }),
+      );
+    }
+    if (command === 'updateDictionaryWord') {
+      const payload = (args as { payload: Record<string, unknown> }).payload;
+      return Promise.resolve(
+        fullEntry({
+          id: String(payload.id),
+          srsStage: typeof payload.srsStage === 'number' ? payload.srsStage : fullEntry().srsStage,
+          translation:
+            'translation' in payload ? ((payload.translation as string | null) ?? null) : null,
+          nextReviewAt:
+            'nextReviewAt' in payload ? ((payload.nextReviewAt as string | null) ?? null) : null,
+          lastReviewedAt:
+            'lastReviewedAt' in payload
+              ? ((payload.lastReviewedAt as string | null) ?? null)
+              : null,
+          imageUrl: 'imageUrl' in payload ? ((payload.imageUrl as string | null) ?? null) : null,
+          imageAttribution:
+            'imageAttribution' in payload
+              ? ((payload.imageAttribution as string | null) ?? null)
+              : null,
         }),
       );
     }
@@ -305,6 +337,11 @@ describe('DictionaryState realtime spread — REQ-DSI-003 scenario 2', () => {
       sourceBookAuthor: 'R. Author',
       sourceChapter: 'Chapter 9',
       sourceLocator: 'epubcfi(/6/10!/4/2)',
+      translation: 'Abismo remoto',
+      nextReviewAt: '2025-06-15T00:00:00.000Z',
+      lastReviewedAt: '2025-06-01T00:00:00.000Z',
+      imageUrl: 'https://upload.wikimedia.org/abyss.jpg',
+      imageAttribution: 'Wikimedia Commons',
     });
 
     const entry = state.words[0];
@@ -318,6 +355,11 @@ describe('DictionaryState realtime spread — REQ-DSI-003 scenario 2', () => {
     expect(entry.sourceBookAuthor).toBe('R. Author');
     expect(entry.sourceChapter).toBe('Chapter 9');
     expect(entry.sourceLocator).toBe('epubcfi(/6/10!/4/2)');
+    expect(entry.translation).toBe('Abismo remoto');
+    expect(entry.nextReviewAt).toBe('2025-06-15T00:00:00.000Z');
+    expect(entry.lastReviewedAt).toBe('2025-06-01T00:00:00.000Z');
+    expect(entry.imageUrl).toBe('https://upload.wikimedia.org/abyss.jpg');
+    expect(entry.imageAttribution).toBe('Wikimedia Commons');
     expect(entry.tags).toEqual(['remote']);
   });
 
@@ -340,5 +382,45 @@ describe('DictionaryState realtime spread — REQ-DSI-003 scenario 2', () => {
 
     expect(state.words[0].quote).toBeNull();
     expect(state.words[0].definition).toBeNull();
+    expect(state.words[0].translation).toBeNull();
+    expect(state.words[0].nextReviewAt).toBeNull();
+    expect(state.words[0].lastReviewedAt).toBeNull();
+    expect(state.words[0].imageUrl).toBeNull();
+    expect(state.words[0].imageAttribution).toBeNull();
+  });
+});
+
+describe('DictionaryState.recordReview — Leitner 0-5 persistence & sync', () => {
+  it('computes the next Leitner state, persists via updateDictionaryWord, updates state, and enqueues outbox', async () => {
+    const state = await seededState();
+    const nowMs = Date.parse('2026-09-19T12:00:00.000Z');
+
+    // fullEntry() starts at srsStage = 3; 'good' advances to 4 (14 days).
+    const updated = await state.recordReview('local-1', 'good', nowMs);
+
+    expect(invokeMock).toHaveBeenCalledWith('updateDictionaryWord', {
+      payload: {
+        id: 'local-1',
+        srsStage: 4,
+        nextReviewAt: '2026-10-03T12:00:00.000Z',
+        lastReviewedAt: '2026-09-19T12:00:00.000Z',
+      },
+    });
+    expect(updated.srsStage).toBe(4);
+    expect(state.words[0].srsStage).toBe(4);
+    expect(state.words[0].nextReviewAt).toBe('2026-10-03T12:00:00.000Z');
+    expect(state.words[0].lastReviewedAt).toBe('2026-09-19T12:00:00.000Z');
+
+    const payload = outboxPayload('UPSERT');
+    expect(payload.srsStage).toBe(4);
+    expect(payload.nextReviewAt).toBe('2026-10-03T12:00:00.000Z');
+    expect(payload.lastReviewedAt).toBe('2026-09-19T12:00:00.000Z');
+  });
+
+  it('rejects when the word id is not present in state', async () => {
+    const state = await seededState();
+    await expect(state.recordReview('missing-id', 'again')).rejects.toThrow(
+      'Dictionary word missing-id not found',
+    );
   });
 });

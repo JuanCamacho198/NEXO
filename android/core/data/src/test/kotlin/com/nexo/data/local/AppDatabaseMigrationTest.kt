@@ -1117,4 +1117,80 @@ class AppDatabaseMigrationTest {
             }
         db.close()
     }
+
+    @Test
+    fun `migration 44 to 45 adds translation and SRS columns with defaults and preserves existing rows`() {
+        val dbPath =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext
+                .getDatabasePath("migration-44-45")
+                .absolutePath
+        helper.createDatabase(dbPath, 44).use { db ->
+            db.execSQL(
+                "INSERT INTO dictionary_words (id, word, addedAtEpochMillis, definition, updated_at_epoch_millis, word_normalized, user_id) " +
+                    "VALUES ('dw-srs', 'Efímero', 7000, 'Que dura poco', 7500, 'efimero', 'user-a')",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(dbPath, 45, true, AppDatabaseMigrations.MIGRATION_44_45)
+
+        val columns = columnNames(db, "dictionary_words")
+        for (column in listOf("translation", "srs_stage", "next_review_at_epoch_millis", "last_reviewed_at_epoch_millis")) {
+            assertTrue("dictionary_words is missing $column", columns.contains(column))
+        }
+
+        db
+            .query(
+                "SELECT word, definition, translation, srs_stage, next_review_at_epoch_millis, last_reviewed_at_epoch_millis " +
+                    "FROM dictionary_words WHERE id = 'dw-srs'",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("Efímero", cursor.getString(0))
+                assertEquals("Que dura poco", cursor.getString(1))
+                assertTrue("translation must default to NULL", cursor.isNull(2))
+                assertEquals(0, cursor.getInt(3))
+                assertTrue("next_review_at_epoch_millis must default to NULL", cursor.isNull(4))
+                assertTrue("last_reviewed_at_epoch_millis must default to NULL", cursor.isNull(5))
+            }
+        db.close()
+    }
+
+    @Test
+    fun `migration 45 to 46 adds image_url and image_attribution columns as null and preserves existing rows`() {
+        val dbPath =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext
+                .getDatabasePath("migration-45-46")
+                .absolutePath
+        helper.createDatabase(dbPath, 45).use { db ->
+            db.execSQL(
+                "INSERT INTO dictionary_words (id, word, addedAtEpochMillis, definition, updated_at_epoch_millis, " +
+                    "word_normalized, user_id, translation, srs_stage) " +
+                    "VALUES ('dw-img', 'Efímero', 7000, 'Que dura poco', 7500, 'efimero', 'user-a', 'Ephemeral', 2)",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(dbPath, 46, true, AppDatabaseMigrations.MIGRATION_45_46)
+
+        val columns = columnNames(db, "dictionary_words")
+        assertTrue("dictionary_words is missing image_url", columns.contains("image_url"))
+        assertTrue("dictionary_words is missing image_attribution", columns.contains("image_attribution"))
+
+        db
+            .query(
+                "SELECT word, definition, translation, srs_stage, image_url, image_attribution " +
+                    "FROM dictionary_words WHERE id = 'dw-img'",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("Efímero", cursor.getString(0))
+                assertEquals("Que dura poco", cursor.getString(1))
+                assertEquals("Ephemeral", cursor.getString(2))
+                assertEquals(2, cursor.getInt(3))
+                assertTrue("image_url must default to NULL", cursor.isNull(4))
+                assertTrue("image_attribution must default to NULL", cursor.isNull(5))
+            }
+        db.close()
+    }
 }

@@ -126,6 +126,8 @@ class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var dictionaryRepository: DictionaryRepository
 
+    @Inject lateinit var dictionaryImageSearchRepository: com.nexo.domain.dictionary.DictionaryImageSearchRepository
+
     @Inject lateinit var supabaseProgressSync: SupabaseProgressSync
 
     @Inject lateinit var translationRepository: TranslationRepository
@@ -317,6 +319,7 @@ class MainActivity : AppCompatActivity() {
                             readingStatsRepository = readingStatsRepository,
                             readerPreferences = readerPreferences,
                             dictionaryRepository = dictionaryRepository,
+                            dictionaryImageSearchRepository = dictionaryImageSearchRepository,
                             supabaseProgressSync = supabaseProgressSync,
                             translationRepository = translationRepository,
                             translationPreferences = translationPreferences,

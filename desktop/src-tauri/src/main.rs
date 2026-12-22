@@ -325,6 +325,7 @@ fn main() {
             commands::updateDictionaryWord,
             commands::updateDictionaryEvidence,
             commands::searchDictionaryWords,
+            commands::searchDictionaryImages,
             commands::exportDictionary,
             commands::importDictionary,
             commands::listBookmarks,

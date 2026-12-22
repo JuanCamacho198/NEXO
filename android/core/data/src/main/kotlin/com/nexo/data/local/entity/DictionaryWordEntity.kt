@@ -66,4 +66,16 @@ data class DictionaryWordEntity(
     val wordNormalized: String = "",
     @ColumnInfo(name = "user_id")
     val userId: String = "",
+    @ColumnInfo(name = "translation")
+    val translation: String? = null,
+    @ColumnInfo(name = "srs_stage", defaultValue = "0")
+    val srsStage: Int = 0,
+    @ColumnInfo(name = "next_review_at_epoch_millis")
+    val nextReviewAtEpochMillis: Long? = null,
+    @ColumnInfo(name = "last_reviewed_at_epoch_millis")
+    val lastReviewedAtEpochMillis: Long? = null,
+    @ColumnInfo(name = "image_url")
+    val imageUrl: String? = null,
+    @ColumnInfo(name = "image_attribution")
+    val imageAttribution: String? = null,
 )

@@ -8,6 +8,7 @@ import {
   type SupabaseDictionaryRow,
 } from '$lib/shared/sync/SupabaseDictionarySync';
 import { normalizeDictionaryKey } from '$lib/shared/dictionary/dictionaryKey';
+import { computeNextReview, type ReviewRating } from '$lib/features/dictionary/dictionarySrs';
 
 // REQ-DSI-004: the store has exactly one normalization implementation, the
 // shared `normalizeDictionaryKey` contract. The previous local variant was
@@ -16,7 +17,7 @@ function normalizedForSearch(word: string): string {
   return normalizeDictionaryKey(word);
 }
 
-/** The ten rich-entry fields, camelCase, applied whenever a remote row wins. */
+/** Rich-entry, translation, and SRS fields applied whenever a remote row wins. */
 function evidenceFields(row: SupabaseDictionaryRow): Partial<DictionaryWordDto> {
   return {
     definition: row.definition ?? null,
@@ -29,12 +30,17 @@ function evidenceFields(row: SupabaseDictionaryRow): Partial<DictionaryWordDto> 
     sourceBookAuthor: row.sourceBookAuthor ?? null,
     sourceChapter: row.sourceChapter ?? null,
     sourceLocator: row.sourceLocator ?? null,
+    translation: row.translation ?? null,
+    nextReviewAt: row.nextReviewAt ?? null,
+    lastReviewedAt: row.lastReviewedAt ?? null,
+    imageUrl: row.imageUrl ?? null,
+    imageAttribution: row.imageAttribution ?? null,
   };
 }
 
 /**
  * REQ-DSI-003 / Decision 6: one outbox payload shape for every dictionary
- * UPSERT — the full 17-column row snapshot. A partial payload would omit keys
+ * UPSERT — the full row snapshot. A partial payload would omit keys
  * that `SupabaseDictionarySync.upsert` serialises, and an absent key can only
  * be read back as "erase this column" once the mapper applies a null fallback.
  * `userId` is added by `queueOutbox`; the natural key is computed from the word
@@ -59,6 +65,11 @@ export function dictionaryOutboxPayload(dto: DictionaryWordDto): Record<string, 
     sourceBookAuthor: dto.sourceBookAuthor ?? null,
     sourceChapter: dto.sourceChapter ?? null,
     sourceLocator: dto.sourceLocator ?? null,
+    translation: dto.translation ?? null,
+    nextReviewAt: dto.nextReviewAt ?? null,
+    lastReviewedAt: dto.lastReviewedAt ?? null,
+    imageUrl: dto.imageUrl ?? null,
+    imageAttribution: dto.imageAttribution ?? null,
   };
 }
 
@@ -103,8 +114,14 @@ export function createDictionaryState(): {
       partOfSpeech?: string | null;
       phonetic?: string | null;
       example?: string | null;
+      translation?: string | null;
+      nextReviewAt?: string | null;
+      lastReviewedAt?: string | null;
+      imageUrl?: string | null;
+      imageAttribution?: string | null;
     },
   ): Promise<DictionaryWordDto>;
+  recordReview(id: string, rating: ReviewRating, nowMs?: number): Promise<DictionaryWordDto>;
   remove(id: string): Promise<void>;
   search(query: string, limit?: number): DictionaryWordDto[];
   exportData(format: 'json' | 'csv'): Promise<string>;
@@ -210,6 +227,11 @@ export function createDictionaryState(): {
       partOfSpeech?: string | null;
       phonetic?: string | null;
       example?: string | null;
+      translation?: string | null;
+      nextReviewAt?: string | null;
+      lastReviewedAt?: string | null;
+      imageUrl?: string | null;
+      imageAttribution?: string | null;
     },
   ): Promise<DictionaryWordDto> {
     const updated: DictionaryWordDto = await invoke<DictionaryWordDto>('updateDictionaryWord', {
@@ -218,6 +240,23 @@ export function createDictionaryState(): {
     words = words.map((w) => (w.id === id ? updated : w));
     queueOutbox(id, 'UPSERT', dictionaryOutboxPayload(updated));
     return updated;
+  }
+
+  async function recordReview(
+    id: string,
+    rating: ReviewRating,
+    nowMs: number = Date.now(),
+  ): Promise<DictionaryWordDto> {
+    const existing = words.find((w) => w.id === id);
+    if (!existing) {
+      throw new Error(`Dictionary word ${id} not found`);
+    }
+    const next = computeNextReview(existing.srsStage, rating, nowMs);
+    return await update(id, {
+      srsStage: next.srsStage,
+      nextReviewAt: next.nextReviewAt,
+      lastReviewedAt: next.lastReviewedAt,
+    });
   }
 
   async function remove(id: string): Promise<void> {
@@ -333,6 +372,7 @@ export function createDictionaryState(): {
           updatedAt: row.updatedAt,
           deletedAt: row.deletedAt ?? null,
           syncedAt: null,
+          ...evidenceFields(row),
         } as unknown as DictionaryWordDto;
         words = [...words, dto].sort((a, b) => (a.word ?? '').localeCompare(b.word ?? ''));
       }
@@ -374,6 +414,7 @@ export function createDictionaryState(): {
     add,
     capture,
     update,
+    recordReview,
     remove,
     search,
     exportData,

@@ -54,6 +54,7 @@ pub mod define;
 pub mod devtools;
 pub mod diagnostics;
 pub mod dictionary;
+pub mod dictionary_images;
 pub mod discover_cache;
 pub mod download;
 pub mod epub_reader;
@@ -105,6 +106,8 @@ pub use devtools::*;
 pub use diagnostics::*;
 #[allow(unused_imports)]
 pub use dictionary::*;
+#[allow(unused_imports)]
+pub use dictionary_images::*;
 #[allow(unused_imports)]
 pub use discover_cache::*;
 #[allow(unused_imports)]

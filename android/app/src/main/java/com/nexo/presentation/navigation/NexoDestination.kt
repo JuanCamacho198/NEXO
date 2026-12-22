@@ -83,6 +83,8 @@ sealed class NexoDestination(
         NexoIcons.LibraryBooks,
     )
 
+    data object SettingsDictionaryReview : NexoDestination("settings/dictionary/review")
+
     data object Dictionary : NexoDestination("settings/dictionary", R.string.settings_dictionary_label, NexoIcons.LibraryBooks)
 
     data object SettingsDevices : NexoDestination("settings/devices")

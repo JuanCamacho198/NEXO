@@ -117,11 +117,16 @@ function makeRow(overrides: Partial<SupabaseDictionaryRow> = {}): SupabaseDictio
     sourceBookAuthor: null,
     sourceChapter: null,
     sourceLocator: null,
+    translation: null,
+    nextReviewAt: null,
+    lastReviewedAt: null,
+    imageUrl: null,
+    imageAttribution: null,
     ...overrides,
   };
 }
 
-/** Every rich-entry column the upsert payload and `mapRow` must carry (REQ-DSI-003). */
+/** Every rich-entry + translation + SRS + image column the upsert payload and `mapRow` must carry (REQ-DSI-003). */
 const EVIDENCE_SNAPSHOT = {
   definition: 'a deep hole',
   partOfSpeech: 'noun',
@@ -133,6 +138,11 @@ const EVIDENCE_SNAPSHOT = {
   sourceBookAuthor: 'Marcus Aurelius',
   sourceChapter: 'Book IV',
   sourceLocator: 'epubcfi(/6/14!/4/2/2)',
+  translation: 'abismo',
+  nextReviewAt: '2025-06-08T00:00:00.000Z',
+  lastReviewedAt: '2025-06-01T00:00:00.000Z',
+  imageUrl: 'https://upload.wikimedia.org/abyss.jpg',
+  imageAttribution: 'Wikipedia (en), CC BY-SA 4.0',
 } as const;
 
 beforeEach(() => {
@@ -216,6 +226,11 @@ describe('SupabaseDictionarySync — evidence propagation (REQ-DSI-003)', () => 
       source_book_author: 'Marcus Aurelius',
       source_chapter: 'Book IV',
       source_locator: 'epubcfi(/6/14!/4/2/2)',
+      translation: 'abismo',
+      next_review_at: '2025-06-08T00:00:00.000Z',
+      last_reviewed_at: '2025-06-01T00:00:00.000Z',
+      image_url: 'https://upload.wikimedia.org/abyss.jpg',
+      image_attribution: 'Wikipedia (en), CC BY-SA 4.0',
     });
   });
 
@@ -236,6 +251,11 @@ describe('SupabaseDictionarySync — evidence propagation (REQ-DSI-003)', () => 
       'source_book_author',
       'source_chapter',
       'source_locator',
+      'translation',
+      'next_review_at',
+      'last_reviewed_at',
+      'image_url',
+      'image_attribution',
     ]) {
       expect(payload).toHaveProperty(column, null);
     }
@@ -263,6 +283,11 @@ describe('SupabaseDictionarySync — evidence propagation (REQ-DSI-003)', () => 
         source_book_author: 'Marcus Aurelius',
         source_chapter: 'Book IV',
         source_locator: 'epubcfi(/6/14!/4/2/2)',
+        translation: 'abismo',
+        next_review_at: '2025-06-08T00:00:00.000Z',
+        last_reviewed_at: '2025-06-01T00:00:00.000Z',
+        image_url: 'https://upload.wikimedia.org/abyss.jpg',
+        image_attribution: 'Wikipedia (en), CC BY-SA 4.0',
       },
     ];
     const sync = new SupabaseDictionarySync('user-1');
@@ -298,6 +323,11 @@ describe('SupabaseDictionarySync — evidence propagation (REQ-DSI-003)', () => 
       sourceBookAuthor: null,
       sourceChapter: null,
       sourceLocator: null,
+      translation: null,
+      nextReviewAt: null,
+      lastReviewedAt: null,
+      imageUrl: null,
+      imageAttribution: null,
     });
   });
 

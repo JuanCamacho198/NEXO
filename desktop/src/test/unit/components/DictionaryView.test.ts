@@ -27,6 +27,11 @@ import {
 import { messagesEn } from '$lib/shared/i18n/messages.en';
 import { messagesEs } from '$lib/shared/i18n/messages.es';
 import type { DictionaryWordDto, ReaderBook } from '$lib/shared/types';
+import type {
+  DictionaryLookupPort,
+  DefinitionResult,
+} from '$lib/shared/ports/DictionaryLookupPort';
+import type { TranslationPort } from '$lib/shared/ports/TranslationPort';
 
 const HEX_PATTERN = /#[0-9a-fA-F]{3,8}/;
 const NOW = new Date('2026-09-19T12:00:00.000Z');
@@ -93,6 +98,7 @@ function makeState(
     add: vi.fn(),
     remove: vi.fn(),
     update: vi.fn(),
+    recordReview: vi.fn(),
     capture: vi.fn(),
     subscribeToRemoteChanges: vi.fn(),
     unsubscribe: vi.fn(),
@@ -922,7 +928,7 @@ describe('DictionaryView edit mode (4D)', () => {
     await fireEvent.click(screen.getByTestId('dictionary-detail-edit'));
   }
 
-  it('opens an edit session carrying the four user fields and nothing else', async () => {
+  it('opens an edit session carrying the user fields and nothing else', async () => {
     const { container } = render(DictionaryView, {
       props: { t: tEs, dictionary: makeState([ENTRY]) },
     });
@@ -932,23 +938,27 @@ describe('DictionaryView edit mode (4D)', () => {
     const form = screen.getByTestId('dictionary-edit-form');
     expect(form).toBeInTheDocument();
 
-    // The four controls carry the stored values, ready to be changed.
+    // The five controls carry the stored values, ready to be changed.
     const controls = [
       ...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea, select'),
     ];
     expect(screen.getByTestId('dictionary-edit-definition')).toHaveValue(USER_FIELDS.definition);
+    expect(screen.getByTestId('dictionary-edit-translation')).toHaveValue('');
     expect(screen.getByTestId('dictionary-edit-partOfSpeech')).toHaveValue(
       USER_FIELDS.partOfSpeech,
     );
     expect(screen.getByTestId('dictionary-edit-phonetic')).toHaveValue(USER_FIELDS.phonetic);
     expect(screen.getByTestId('dictionary-edit-example')).toHaveValue(USER_FIELDS.example);
 
-    // Exactly four controls, and none of them can name an evidence field.
-    expect(controls).toHaveLength(4);
+    // Exactly five user-field controls, and none of them can name an evidence field.
+    expect(controls).toHaveLength(5);
     expect(
       [...form.querySelectorAll<HTMLElement>('[data-testid]')].map((n) => n.dataset.testid),
     ).toEqual([
+      'dictionary-edit-auto-define',
       'dictionary-edit-definition',
+      'dictionary-edit-auto-translate',
+      'dictionary-edit-translation',
       'dictionary-edit-partOfSpeech',
       'dictionary-edit-phonetic',
       'dictionary-edit-example',
@@ -986,6 +996,7 @@ describe('DictionaryView edit mode (4D)', () => {
     expect(savedId).toBe('efimero');
     expect(patch).toEqual({
       definition: 'Nueva definición.',
+      translation: '',
       partOfSpeech: 'Sustantivo',
       phonetic: 'nuevo',
       example: 'Nuevo ejemplo.',
@@ -1170,11 +1181,12 @@ describe('DictionaryView edit mode (4D)', () => {
     await openEdit(container);
 
     // No control anywhere in the panel can write or clear the evidence: the
-    // edit form holds the four user fields and the citation holds no control.
+    // edit form holds the user fields and the citation holds no control.
     const panel = screen.getByTestId('dictionary-detail');
     const controls = [...panel.querySelectorAll<HTMLElement>('input, textarea')];
     expect(controls.map((node) => node.dataset.testid)).toEqual([
       'dictionary-edit-definition',
+      'dictionary-edit-translation',
       'dictionary-edit-partOfSpeech',
       'dictionary-edit-phonetic',
       'dictionary-edit-example',
@@ -1186,6 +1198,7 @@ describe('dictionary user-field edit helpers (4D)', () => {
   it('seeds a draft from the entry, blank-safe', () => {
     expect(userFieldDraft({})).toEqual({
       definition: '',
+      translation: '',
       partOfSpeech: '',
       phonetic: '',
       example: '',
@@ -1193,16 +1206,24 @@ describe('dictionary user-field edit helpers (4D)', () => {
     expect(
       userFieldDraft({
         definition: 'Algo',
+        translation: 'Something',
         partOfSpeech: null,
         phonetic: 'a',
         example: undefined,
       }),
-    ).toEqual({ definition: 'Algo', partOfSpeech: '', phonetic: 'a', example: '' });
+    ).toEqual({
+      definition: 'Algo',
+      translation: 'Something',
+      partOfSpeech: '',
+      phonetic: 'a',
+      example: '',
+    });
   });
 
-  it('builds the update payload from exactly the four user fields', () => {
+  it('builds the update payload from exactly the user fields', () => {
     const draft = {
       definition: 'Algo',
+      translation: 'Something',
       partOfSpeech: 'Sustantivo',
       phonetic: 'a',
       example: 'Una frase.',
@@ -1215,8 +1236,14 @@ describe('dictionary user-field edit helpers (4D)', () => {
     );
   });
 
-  it('names the four user fields in the frame section order', () => {
-    expect(USER_FIELD_KEYS).toEqual(['definition', 'partOfSpeech', 'phonetic', 'example']);
+  it('names the user fields in section order', () => {
+    expect(USER_FIELD_KEYS).toEqual([
+      'definition',
+      'translation',
+      'partOfSpeech',
+      'phonetic',
+      'example',
+    ]);
     expect(EMPTY_USER_FIELD_DRAFT).toEqual(userFieldPatchFrom(EMPTY_USER_FIELD_DRAFT));
   });
 });
@@ -1307,6 +1334,43 @@ describe('dictionary screen i18n parity', () => {
     'dictionary.loadErrorTitle',
     'dictionary.loadErrorDescription',
     'dictionary.retry',
+    'dictionary.translationLabel',
+    'dictionary.lookupDefine',
+    'dictionary.lookupTranslate',
+    'dictionary.lookupAutofill',
+    'dictionary.lookupLoading',
+    'dictionary.lookupTranslating',
+    'dictionary.lookupNoDefinition',
+    'dictionary.lookupNoTranslation',
+    'dictionary.lookupOffline',
+    'dictionary.lookupError',
+    'dictionary.lookupTranslatedNotice',
+    'dictionary.lookupSaveDefinition',
+    'dictionary.lookupSaveTranslation',
+    'dictionary.lookupDismiss',
+    'dictionary.lookupSourceLang',
+    'dictionary.lookupTargetLang',
+    'dictionary.incompleteCalloutTitle',
+    'dictionary.incompleteCalloutDescription',
+    'dictionary.reviewDueButton',
+    'dictionary.freePracticeButton',
+    'dictionary.reviewBackToDictionary',
+    'dictionary.reviewProgress',
+    'dictionary.reviewStage',
+    'dictionary.reviewShowHint',
+    'dictionary.reviewShowAnswer',
+    'dictionary.reviewAgain',
+    'dictionary.reviewGood',
+    'dictionary.reviewEasy',
+    'dictionary.reviewIntervalNow',
+    'dictionary.reviewSummaryTitle',
+    'dictionary.reviewSummaryReviewed',
+    'dictionary.reviewSummaryRemembered',
+    'dictionary.reviewSummaryContinue',
+    'dictionary.reviewEmptyTitle',
+    'dictionary.reviewEmptyDescription',
+    'dictionary.reviewShortcutsHint',
+    'dictionary.reviewIncompletePrompt',
   ] as const;
 
   it('defines every screen key in both locales with an English KPI equivalent', () => {
@@ -1318,5 +1382,270 @@ describe('dictionary screen i18n parity', () => {
     expect(messagesEn['dictionary.kpiTotal']).toBe('Saved words');
     expect(messagesEn['dictionary.kpiThisWeek']).toBe('This week');
     expect(messagesEn['dictionary.kpiReferencedBooks']).toBe('Books referenced');
+  });
+});
+
+function makeLookupPorts(overrides?: {
+  defineResult?: DefinitionResult;
+  defineError?: Error;
+  translateResult?: string;
+  translateError?: Error;
+  bookSourceLang?: string | null;
+  sourceLanguage?: string | null;
+  targetLanguage?: string | null;
+  definitionLanguage?: string | null;
+}): {
+  lookupPort: DictionaryLookupPort;
+  translationPort: TranslationPort;
+} {
+  const lookupPort: DictionaryLookupPort = {
+    define: vi.fn(async (): Promise<DefinitionResult> => {
+      if (overrides?.defineError) throw overrides.defineError;
+      return (
+        overrides?.defineResult ?? {
+          word: 'Serendipity',
+          definitions: [
+            {
+              text: 'Hallazgo valioso que se produce de manera accidental.',
+              partOfSpeech: 'Sustantivo',
+            },
+          ],
+          source: 'translated',
+          attribution: 'Wiktionary CC BY-SA 4.0',
+        }
+      );
+    }),
+  };
+
+  const translationPort: TranslationPort = {
+    translate: vi.fn(async () => {
+      if (overrides?.translateError) throw overrides.translateError;
+      return overrides?.translateResult ?? 'Serendipia';
+    }),
+    getPreferences: vi.fn(async () => ({
+      sourceLanguage: overrides?.sourceLanguage ?? 'en',
+      targetLanguage: overrides?.targetLanguage ?? 'es',
+      definitionLanguage: overrides?.definitionLanguage ?? 'es',
+      updatedAt: NOW.toISOString(),
+    })),
+    savePreferences: vi.fn(),
+    getBookSourceLanguage: vi.fn(async () => overrides?.bookSourceLang ?? 'fr'),
+    getBookSourceChoice: vi.fn(async () => null),
+    saveBookSourceLanguage: vi.fn(),
+    saveDefinitionLanguage: vi.fn(),
+    listHistory: vi.fn(async () => []),
+    clearHistory: vi.fn(async () => 0),
+  };
+
+  return { lookupPort, translationPort };
+}
+
+describe('DictionaryView auto-define, auto-translate, and review entry', () => {
+  it('renders word.translation as its own section when present', async () => {
+    const entry = word({
+      id: 'w1',
+      word: 'Ephemeral',
+      definition: 'Lasting for a very short time.',
+      translation: 'Efímero',
+    });
+    const { container } = render(DictionaryView, {
+      props: { t: tEs, dictionary: makeState([entry]) },
+    });
+
+    await fireEvent.click(rowFor(container, 'Ephemeral'));
+
+    expect(screen.getByTestId('dictionary-detail-translation-label')).toHaveTextContent(
+      messagesEs['dictionary.translationLabel'],
+    );
+    expect(screen.getByTestId('dictionary-detail-translation')).toHaveTextContent('Efímero');
+  });
+
+  it('auto-defines an incomplete word from detail panel and saves directly via dictionary.update', async () => {
+    const entry = word({
+      id: 'w1',
+      word: 'Serendipity',
+      sourceBookId: 'book-fr',
+      definition: null,
+      partOfSpeech: null,
+    });
+    const state = makeState([entry]);
+    const { lookupPort, translationPort } = makeLookupPorts();
+
+    const { container } = render(DictionaryView, {
+      props: {
+        t: tEs,
+        dictionary: state,
+        dictionaryLookupPort: lookupPort,
+        translationPort,
+      },
+    });
+
+    await fireEvent.click(rowFor(container, 'Serendipity'));
+    expect(screen.getByTestId('dictionary-incomplete-callout')).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByTestId('dictionary-lookup-define'));
+
+    await waitFor(() => expect(screen.getByTestId('dictionary-define-save')).toBeInTheDocument());
+    expect(lookupPort.define).toHaveBeenCalledWith({
+      text: 'Serendipity',
+      readerLang: 'es',
+      wordLang: 'fr',
+      cacheOnly: false,
+    });
+    expect(screen.getByTestId('dictionary-define-translated-notice')).toHaveTextContent(
+      messagesEs['dictionary.lookupTranslatedNotice'],
+    );
+    expect(screen.getByTestId('dictionary-define-attribution')).toHaveTextContent(
+      'Wiktionary CC BY-SA 4.0',
+    );
+
+    await fireEvent.click(screen.getByTestId('dictionary-define-save'));
+    expect(state.update).toHaveBeenCalledWith('w1', {
+      definition: 'Hallazgo valioso que se produce de manera accidental.',
+      partOfSpeech: 'Sustantivo',
+    });
+  });
+
+  it('auto-translates with language pair selector and saves translation directly', async () => {
+    const entry = word({
+      id: 'w1',
+      word: 'Serendipity',
+      sourceBookId: 'book-en',
+      definition: 'A fortunate discovery.',
+    });
+    const state = makeState([entry]);
+    const { lookupPort, translationPort } = makeLookupPorts({
+      bookSourceLang: 'en',
+      targetLanguage: 'es',
+      translateResult: 'Serendipia',
+    });
+
+    const { container } = render(DictionaryView, {
+      props: {
+        t: tEs,
+        dictionary: state,
+        dictionaryLookupPort: lookupPort,
+        translationPort,
+      },
+    });
+
+    await fireEvent.click(rowFor(container, 'Serendipity'));
+    await fireEvent.click(screen.getByTestId('dictionary-lookup-translate'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('dictionary-translate-text')).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('dictionary-translate-text')).toHaveTextContent('Serendipia');
+    expect(translationPort.translate).toHaveBeenCalledWith({
+      text: 'Serendipity',
+      sourceLang: 'en',
+      targetLang: 'es',
+      cacheOnly: false,
+    });
+
+    // Changing target language re-runs translation.
+    await fireEvent.change(screen.getByTestId('dictionary-translate-target-lang'), {
+      target: { value: 'fr' },
+    });
+    await waitFor(() =>
+      expect(translationPort.translate).toHaveBeenCalledWith({
+        text: 'Serendipity',
+        sourceLang: 'en',
+        targetLang: 'fr',
+        cacheOnly: false,
+      }),
+    );
+
+    await fireEvent.click(screen.getByTestId('dictionary-translate-save'));
+    expect(state.update).toHaveBeenCalledWith('w1', { translation: 'Serendipia' });
+  });
+
+  it('handles define miss and offline states cleanly', async () => {
+    const entry = word({ id: 'w1', word: 'Xyzzy' });
+    const { lookupPort, translationPort } = makeLookupPorts({
+      defineResult: {
+        word: 'Xyzzy',
+        definitions: [],
+        source: null,
+        attribution: 'Wiktionary CC BY-SA 4.0',
+      },
+    });
+
+    const { container } = render(DictionaryView, {
+      props: {
+        t: tEs,
+        dictionary: makeState([entry]),
+        dictionaryLookupPort: lookupPort,
+        translationPort,
+      },
+    });
+
+    await fireEvent.click(rowFor(container, 'Xyzzy'));
+    await fireEvent.click(screen.getByTestId('dictionary-lookup-define'));
+
+    await waitFor(() =>
+      expect(screen.getByText(messagesEs['dictionary.lookupNoDefinition'])).toBeInTheDocument(),
+    );
+  });
+
+  it('autofills definition (and empty partOfSpeech) and translation inside DictionaryEditForm', async () => {
+    const entry = word({ id: 'w1', word: 'Serendipity', partOfSpeech: '' });
+    const state = makeState([entry]);
+    const { lookupPort, translationPort } = makeLookupPorts();
+
+    const { container } = render(DictionaryView, {
+      props: {
+        t: tEs,
+        dictionary: state,
+        dictionaryLookupPort: lookupPort,
+        translationPort,
+      },
+    });
+
+    await fireEvent.click(rowFor(container, 'Serendipity'));
+    await fireEvent.click(screen.getByTestId('dictionary-detail-edit'));
+
+    await fireEvent.click(screen.getByTestId('dictionary-edit-auto-define'));
+    await waitFor(() =>
+      expect(screen.getByTestId('dictionary-edit-definition')).toHaveValue(
+        'Hallazgo valioso que se produce de manera accidental.',
+      ),
+    );
+    expect(screen.getByTestId('dictionary-edit-partOfSpeech')).toHaveValue('Sustantivo');
+
+    await fireEvent.click(screen.getByTestId('dictionary-edit-auto-translate'));
+    await waitFor(() =>
+      expect(screen.getByTestId('dictionary-edit-translation')).toHaveValue('Serendipia'),
+    );
+  });
+
+  it('shows Repasar (N) when words are due, Práctica libre when none are due, and enters review mode', async () => {
+    const dueEntry = word({ id: 'w1', word: 'Efímero', nextReviewAt: null });
+    const futureEntry = word({
+      id: 'w2',
+      word: 'Perenne',
+      nextReviewAt: new Date(Date.now() + 30 * DAY_MS).toISOString(),
+    });
+
+    const { unmount } = render(DictionaryView, {
+      props: { t: tEs, dictionary: makeState([dueEntry, futureEntry]) },
+    });
+
+    const reviewBtn = screen.getByTestId('dictionary-start-review');
+    expect(reviewBtn).toHaveTextContent('Repasar (1)');
+
+    await fireEvent.click(reviewBtn);
+    expect(screen.getByTestId('dictionary-review-view')).toBeInTheDocument();
+
+    // Exit returns to dictionary.
+    await fireEvent.click(screen.getByTestId('review-back-button'));
+    expect(screen.queryByTestId('dictionary-review-view')).not.toBeInTheDocument();
+    unmount();
+
+    // When 0 due words but dictionary is non-empty, shows Práctica libre.
+    render(DictionaryView, {
+      props: { t: tEs, dictionary: makeState([futureEntry]) },
+    });
+    expect(screen.getByTestId('dictionary-start-review')).toHaveTextContent('Práctica libre');
   });
 });

@@ -26,6 +26,11 @@ export interface SupabaseDictionaryRow {
   sourceBookAuthor?: string | null;
   sourceChapter?: string | null;
   sourceLocator?: string | null;
+  translation?: string | null;
+  nextReviewAt?: string | null;
+  lastReviewedAt?: string | null;
+  imageUrl?: string | null;
+  imageAttribution?: string | null;
 }
 
 export type DictionaryChangeCallback = (row: SupabaseDictionaryRow) => void;
@@ -77,6 +82,11 @@ export class SupabaseDictionarySync {
         source_book_author: row.sourceBookAuthor ?? null,
         source_chapter: row.sourceChapter ?? null,
         source_locator: row.sourceLocator ?? null,
+        translation: row.translation ?? null,
+        next_review_at: row.nextReviewAt ?? null,
+        last_reviewed_at: row.lastReviewedAt ?? null,
+        image_url: row.imageUrl ?? null,
+        image_attribution: row.imageAttribution ?? null,
       },
       { onConflict: 'user_id, normalized_word', ignoreDuplicates: false },
     );
@@ -273,6 +283,11 @@ export class SupabaseDictionarySync {
       sourceBookAuthor: raw.source_book_author != null ? String(raw.source_book_author) : null,
       sourceChapter: raw.source_chapter != null ? String(raw.source_chapter) : null,
       sourceLocator: raw.source_locator != null ? String(raw.source_locator) : null,
+      translation: raw.translation != null ? String(raw.translation) : null,
+      nextReviewAt: raw.next_review_at != null ? String(raw.next_review_at) : null,
+      lastReviewedAt: raw.last_reviewed_at != null ? String(raw.last_reviewed_at) : null,
+      imageUrl: raw.image_url != null ? String(raw.image_url) : null,
+      imageAttribution: raw.image_attribution != null ? String(raw.image_attribution) : null,
     };
   }
 }

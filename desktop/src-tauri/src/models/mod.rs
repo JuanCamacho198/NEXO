@@ -136,6 +136,16 @@ pub struct DictionaryWordDto {
     pub source_chapter: Option<String>,
     #[serde(default)]
     pub source_locator: Option<String>,
+    #[serde(default)]
+    pub translation: Option<String>,
+    #[serde(default)]
+    pub next_review_at: Option<String>,
+    #[serde(default)]
+    pub last_reviewed_at: Option<String>,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub image_attribution: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -168,11 +178,30 @@ pub struct AddDictionaryWordInput {
     pub source_chapter: Option<String>,
     #[serde(default)]
     pub source_locator: Option<String>,
+    #[serde(default)]
+    pub translation: Option<String>,
+    #[serde(default)]
+    pub next_review_at: Option<String>,
+    #[serde(default)]
+    pub last_reviewed_at: Option<String>,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub image_attribution: Option<String>,
 }
 
-/// User-authored edits only. Evidence fields are intentionally absent so that
-/// an evidence write through the update payload cannot compile (REQ-DRE-007);
-/// evidence is written exclusively by the dedicated re-capture command.
+fn deserialize_optional_nullable<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// User-authored edits and SRS review updates only. Evidence fields are
+/// intentionally absent so that an evidence write through the update payload
+/// cannot compile (REQ-DRE-007); evidence is written exclusively by the
+/// dedicated re-capture command.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateDictionaryWordInput {
@@ -191,6 +220,20 @@ pub struct UpdateDictionaryWordInput {
     pub phonetic: Option<String>,
     #[serde(default)]
     pub example: Option<String>,
+    /// Three-state update: omitted -> preserve existing, explicit `null` -> clear
+    /// to SQL NULL, string -> overwrite (empty string clears, matching `definition`).
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
+    pub translation: Option<Option<String>>,
+    #[serde(default)]
+    pub next_review_at: Option<String>,
+    #[serde(default)]
+    pub last_reviewed_at: Option<String>,
+    /// Three-state update: omitted -> preserve existing, explicit `null` or empty -> clear to SQL NULL,
+    /// non-empty string -> overwrite.
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
+    pub image_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
+    pub image_attribution: Option<Option<String>>,
 }
 
 /// Captured evidence only. The four user-authored fields are intentionally

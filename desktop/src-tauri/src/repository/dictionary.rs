@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 /// Single source of truth for the selected column list. Its order MUST match
 /// the field order read by [`read_full_row`].
-const SELECT_COLUMNS: &str = "id, word, created_at, normalized_word, user_id, tags_json, srs_stage, updated_at, deleted_at, synced_at, definition, part_of_speech, phonetic, example, quote, source_book_id, source_book_title, source_book_author, source_chapter, source_locator";
+const SELECT_COLUMNS: &str = "id, word, created_at, normalized_word, user_id, tags_json, srs_stage, updated_at, deleted_at, synced_at, definition, part_of_speech, phonetic, example, quote, source_book_id, source_book_title, source_book_author, source_chapter, source_locator, translation, next_review_at, last_reviewed_at, image_url, image_attribution";
 
 /// Shared normalization contract (REQ-DSI-004): trim -> lowercase -> NFD
 /// decompose -> strip combining marks U+0300-U+036F. TS (`normalizeDictionaryKey`)
@@ -58,6 +58,11 @@ fn read_full_row(row: &rusqlite::Row) -> rusqlite::Result<DictionaryWordDto> {
     let source_book_author: Option<String> = row.get(17).ok();
     let source_chapter: Option<String> = row.get(18).ok();
     let source_locator: Option<String> = row.get(19).ok();
+    let translation: Option<String> = row.get(20).ok();
+    let next_review_at: Option<String> = row.get(21).ok();
+    let last_reviewed_at: Option<String> = row.get(22).ok();
+    let image_url: Option<String> = row.get(23).ok();
+    let image_attribution: Option<String> = row.get(24).ok();
     let tags: Option<Vec<String>> = tags_json.as_deref().and_then(|s| serde_json::from_str(s).ok());
     Ok(DictionaryWordDto {
         id: id.clone(),
@@ -80,6 +85,11 @@ fn read_full_row(row: &rusqlite::Row) -> rusqlite::Result<DictionaryWordDto> {
         source_book_author,
         source_chapter,
         source_locator,
+        translation,
+        next_review_at,
+        last_reviewed_at,
+        image_url,
+        image_attribution,
     })
 }
 
@@ -138,6 +148,11 @@ pub fn add_dictionary_word(
     let source_book_author = input.source_book_author.clone();
     let source_chapter = input.source_chapter.clone();
     let source_locator = input.source_locator.clone();
+    let translation = input.translation.clone();
+    let next_review_at = input.next_review_at.clone();
+    let last_reviewed_at = input.last_reviewed_at.clone();
+    let image_url = input.image_url.clone().filter(|v| !v.trim().is_empty());
+    let image_attribution = input.image_attribution.clone().filter(|v| !v.trim().is_empty());
     if col_exists(&repo.connection, "user_id") {
         let sql = format!(
             "SELECT {} FROM dictionary_words WHERE user_id = ?1 AND normalized_word = ?2 AND deleted_at IS NULL LIMIT 1",
@@ -150,8 +165,8 @@ pub fn add_dictionary_word(
         }
         let id = Uuid::new_v4().to_string();
         repo.connection.execute(
-            "INSERT INTO dictionary_words (id, word, normalized_word, user_id, tags_json, srs_stage, created_at, updated_at, deleted_at, synced_at, definition, part_of_speech, phonetic, example, quote, source_book_id, source_book_title, source_book_author, source_chapter, source_locator) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
-            params![id, word, normalized, user_id, tags_json, srs_stage, now, now, definition, part_of_speech, phonetic, example, quote, source_book_id, source_book_title, source_book_author, source_chapter, source_locator],
+            "INSERT INTO dictionary_words (id, word, normalized_word, user_id, tags_json, srs_stage, created_at, updated_at, deleted_at, synced_at, definition, part_of_speech, phonetic, example, quote, source_book_id, source_book_title, source_book_author, source_chapter, source_locator, translation, next_review_at, last_reviewed_at, image_url, image_attribution) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+            params![id, word, normalized, user_id, tags_json, srs_stage, now, now, definition, part_of_speech, phonetic, example, quote, source_book_id, source_book_title, source_book_author, source_chapter, source_locator, translation, next_review_at, last_reviewed_at, image_url, image_attribution],
         )?;
         Ok(DictionaryWordDto {
             id,
@@ -174,6 +189,11 @@ pub fn add_dictionary_word(
             source_book_author,
             source_chapter,
             source_locator,
+            translation,
+            next_review_at,
+            last_reviewed_at,
+            image_url,
+            image_attribution,
         })
     } else {
         if let Some(existing) = find_word_by_normalized(repo, &normalized)? {
@@ -303,10 +323,26 @@ pub fn update_dictionary_word(
     let part_of_speech = input.part_of_speech.clone().or(existing.part_of_speech.clone());
     let phonetic = input.phonetic.clone().or(existing.phonetic.clone());
     let example = input.example.clone().or(existing.example.clone());
+    let translation = match &input.translation {
+        Some(value) => value.clone(),
+        None => existing.translation.clone(),
+    };
+    let next_review_at = input.next_review_at.clone().or(existing.next_review_at.clone());
+    let last_reviewed_at = input.last_reviewed_at.clone().or(existing.last_reviewed_at.clone());
+    let image_url = match &input.image_url {
+        Some(Some(v)) if v.trim().is_empty() => None,
+        Some(value) => value.clone(),
+        None => existing.image_url.clone(),
+    };
+    let image_attribution = match &input.image_attribution {
+        Some(Some(v)) if v.trim().is_empty() => None,
+        Some(value) => value.clone(),
+        None => existing.image_attribution.clone(),
+    };
     let now = Utc::now().to_rfc3339();
     repo.connection.execute(
-        "UPDATE dictionary_words SET word = ?1, normalized_word = ?2, tags_json = ?3, srs_stage = ?4, updated_at = ?5, definition = ?6, part_of_speech = ?7, phonetic = ?8, example = ?9 WHERE id = ?10",
-        params![trimmed, normalized, tags_json, srs_stage, now, definition, part_of_speech, phonetic, example, input.id],
+        "UPDATE dictionary_words SET word = ?1, normalized_word = ?2, tags_json = ?3, srs_stage = ?4, updated_at = ?5, definition = ?6, part_of_speech = ?7, phonetic = ?8, example = ?9, translation = ?10, next_review_at = ?11, last_reviewed_at = ?12, image_url = ?13, image_attribution = ?14 WHERE id = ?15",
+        params![trimmed, normalized, tags_json, srs_stage, now, definition, part_of_speech, phonetic, example, translation, next_review_at, last_reviewed_at, image_url, image_attribution, input.id],
     )?;
     Ok(DictionaryWordDto {
         id: existing.id.clone(),
@@ -329,6 +365,11 @@ pub fn update_dictionary_word(
         source_book_author: existing.source_book_author.clone(),
         source_chapter: existing.source_chapter.clone(),
         source_locator: existing.source_locator.clone(),
+        translation,
+        next_review_at,
+        last_reviewed_at,
+        image_url,
+        image_attribution,
     })
 }
 
@@ -1198,5 +1239,191 @@ mod tests {
         let listed = list_dictionary_words(&repo).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].word, "Tōkyō");
+    }
+
+    #[test]
+    fn translation_and_srs_timestamps_round_trip_and_preserve_on_partial_update() {
+        let repo = new_repository();
+        let created = add_dictionary_word(
+            &repo,
+            AddDictionaryWordInput {
+                word: "Ephemeral".to_string(),
+                definition: Some("Lasting a very short time".to_string()),
+                translation: Some("Efímero".to_string()),
+                srs_stage: Some(1),
+                next_review_at: Some("2026-09-20T12:00:00.000Z".to_string()),
+                last_reviewed_at: Some("2026-09-19T12:00:00.000Z".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(created.translation.as_deref(), Some("Efímero"));
+        assert_eq!(created.next_review_at.as_deref(), Some("2026-09-20T12:00:00.000Z"));
+        assert_eq!(created.last_reviewed_at.as_deref(), Some("2026-09-19T12:00:00.000Z"));
+
+        // Review update omits translation/definition -> must preserve both.
+        let reviewed = update_dictionary_word(
+            &repo,
+            UpdateDictionaryWordInput {
+                id: created.id.clone(),
+                srs_stage: Some(2),
+                next_review_at: Some("2026-09-23T12:00:00.000Z".to_string()),
+                last_reviewed_at: Some("2026-09-20T12:00:00.000Z".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(reviewed.srs_stage, Some(2));
+        assert_eq!(reviewed.translation.as_deref(), Some("Efímero"));
+        assert_eq!(reviewed.definition.as_deref(), Some("Lasting a very short time"));
+        assert_eq!(reviewed.next_review_at.as_deref(), Some("2026-09-23T12:00:00.000Z"));
+        assert_eq!(reviewed.last_reviewed_at.as_deref(), Some("2026-09-20T12:00:00.000Z"));
+
+        // Explicit JSON null clears translation while preserving SRS fields.
+        let clear_null_input: UpdateDictionaryWordInput =
+            serde_json::from_value(serde_json::json!({
+                "id": created.id,
+                "translation": null
+            }))
+            .unwrap();
+        let cleared_null = update_dictionary_word(&repo, clear_null_input).unwrap();
+        assert_eq!(cleared_null.translation, None);
+        assert_eq!(cleared_null.srs_stage, Some(2));
+        assert_eq!(cleared_null.next_review_at.as_deref(), Some("2026-09-23T12:00:00.000Z"));
+        assert_eq!(cleared_null.last_reviewed_at.as_deref(), Some("2026-09-20T12:00:00.000Z"));
+
+        // Set translation again, then clear with empty string (matching definition behavior).
+        let restored = update_dictionary_word(
+            &repo,
+            UpdateDictionaryWordInput {
+                id: created.id.clone(),
+                translation: Some(Some("Pasajero".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(restored.translation.as_deref(), Some("Pasajero"));
+
+        let cleared_empty = update_dictionary_word(
+            &repo,
+            UpdateDictionaryWordInput {
+                id: created.id.clone(),
+                translation: Some(Some(String::new())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared_empty.translation.as_deref(), Some(""));
+        assert_eq!(cleared_empty.next_review_at.as_deref(), Some("2026-09-23T12:00:00.000Z"));
+
+        // Evidence recapture leaves translation and SRS timestamps untouched.
+        let recaptured = update_dictionary_evidence(
+            &repo,
+            UpdateDictionaryEvidenceInput {
+                id: created.id.clone(),
+                quote: Some("An ephemeral bloom.".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(recaptured.quote.as_deref(), Some("An ephemeral bloom."));
+        assert_eq!(recaptured.srs_stage, Some(2));
+        assert_eq!(recaptured.next_review_at.as_deref(), Some("2026-09-23T12:00:00.000Z"));
+        assert_eq!(recaptured.last_reviewed_at.as_deref(), Some("2026-09-20T12:00:00.000Z"));
+    }
+
+    #[test]
+    fn image_fields_round_trip_preserve_on_omission_and_clear_on_null_or_empty() {
+        let repo = new_repository();
+        let created = add_dictionary_word(
+            &repo,
+            AddDictionaryWordInput {
+                word: "Aurora".to_string(),
+                image_url: Some("https://upload.wikimedia.org/aurora.jpg".to_string()),
+                image_attribution: Some("Wikipedia (es), CC BY-SA 4.0".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(created.image_url.as_deref(), Some("https://upload.wikimedia.org/aurora.jpg"));
+        assert_eq!(created.image_attribution.as_deref(), Some("Wikipedia (es), CC BY-SA 4.0"));
+
+        // Omitted fields preserve existing image_url and image_attribution.
+        let preserved = update_dictionary_word(
+            &repo,
+            UpdateDictionaryWordInput {
+                id: created.id.clone(),
+                definition: Some("Fenómeno luminoso".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(preserved.image_url.as_deref(), Some("https://upload.wikimedia.org/aurora.jpg"));
+        assert_eq!(preserved.image_attribution.as_deref(), Some("Wikipedia (es), CC BY-SA 4.0"));
+
+        // Explicit JSON null clears both columns.
+        let clear_null_input: UpdateDictionaryWordInput =
+            serde_json::from_value(serde_json::json!({
+                "id": created.id,
+                "imageUrl": null,
+                "imageAttribution": null
+            }))
+            .unwrap();
+        let cleared_null = update_dictionary_word(&repo, clear_null_input).unwrap();
+        assert_eq!(cleared_null.image_url, None);
+        assert_eq!(cleared_null.image_attribution, None);
+        assert_eq!(cleared_null.definition.as_deref(), Some("Fenómeno luminoso"));
+
+        // Set again, then clear with empty string.
+        let restored = update_dictionary_word(
+            &repo,
+            UpdateDictionaryWordInput {
+                id: created.id.clone(),
+                image_url: Some(Some("https://upload.wikimedia.org/aurora2.jpg".to_string())),
+                image_attribution: Some(Some("Wikimedia Commons".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(restored.image_url.as_deref(), Some("https://upload.wikimedia.org/aurora2.jpg"));
+
+        let cleared_empty = update_dictionary_word(
+            &repo,
+            UpdateDictionaryWordInput {
+                id: created.id.clone(),
+                image_url: Some(Some(String::new())),
+                image_attribution: Some(Some("   ".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared_empty.image_url, None);
+        assert_eq!(cleared_empty.image_attribution, None);
+
+        // Evidence recapture preserves image fields.
+        let with_img = update_dictionary_word(
+            &repo,
+            UpdateDictionaryWordInput {
+                id: created.id.clone(),
+                image_url: Some(Some("https://upload.wikimedia.org/aurora3.jpg".to_string())),
+                image_attribution: Some(Some("CC BY 4.0".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let recaptured = update_dictionary_evidence(
+            &repo,
+            UpdateDictionaryEvidenceInput {
+                id: with_img.id.clone(),
+                quote: Some("The aurora danced.".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            recaptured.image_url.as_deref(),
+            Some("https://upload.wikimedia.org/aurora3.jpg")
+        );
+        assert_eq!(recaptured.image_attribution.as_deref(), Some("CC BY 4.0"));
     }
 }
