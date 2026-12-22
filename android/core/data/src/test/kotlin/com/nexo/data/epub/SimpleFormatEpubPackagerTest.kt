@@ -970,6 +970,93 @@ class SimpleFormatEpubPackagerTest {
             assertEquals("9780141439518", txtMeta.isbn13)
         }
 
+    @Test
+    fun `html strips project gutenberg boilerplate cleans title and extracts dc creator or pg header author`() =
+        runBlocking {
+            // 1. DC.Creator meta + pipe suffix + boilerplate sections
+            val pgHtmlWithDcCreator =
+                """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                  <title>The Project Gutenberg eBook of Pride and Prejudice | Project Gutenberg</title>
+                  <meta name="DC.Creator" content="Austen, Jane">
+                </head>
+                <body>
+                  <section id="pg-header" class="pg-boilerplate pgheader">
+                    <h2>The Project Gutenberg eBook of Pride and Prejudice</h2>
+                    <p>This ebook is for the use of anyone anywhere at no cost.</p>
+                    <p><strong>Author</strong>: Ignored Header Author</p>
+                  </section>
+                  <div class="pg-boilerplate">Extra Gutenberg notice.</div>
+                  <h1>Chapter I</h1>
+                  <p>It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.</p>
+                  <section id="pg-footer" class="pg-boilerplate pgfooter">
+                    <p>End of the Project Gutenberg eBook license footer.</p>
+                  </section>
+                </body>
+                </html>
+                """.trimIndent()
+
+            val epub1 =
+                SimpleFormatEpubPackager.packageToBytes(
+                    input = pgHtmlWithDcCreator.toByteArray(Charsets.UTF_8),
+                    format = SimpleBookFormat.HTML,
+                    fallbackTitle = "pg1342",
+                )
+            assertValidEpubZipStructure(epub1)
+            val chapter1 = readAllEntries(epub1).getValue("OEBPS/ch001.xhtml")
+            assertFalse(chapter1.contains("pg-header"))
+            assertFalse(chapter1.contains("pg-footer"))
+            assertFalse(chapter1.contains("pg-boilerplate"))
+            assertFalse(chapter1.contains("use of anyone anywhere"))
+            assertFalse(chapter1.contains("Extra Gutenberg notice"))
+            assertFalse(chapter1.contains("license footer"))
+            assertTrue(chapter1.contains("Chapter I"))
+            assertTrue(chapter1.contains("truth universally acknowledged"))
+
+            val meta1 = parser.extractMetadata(ByteArrayInputStream(epub1)).getOrThrow()
+            assertEquals("Pride and Prejudice", meta1.title)
+            assertEquals("Jane Austen", meta1.author)
+
+            // 2. No author/DC.Creator meta -> falls back to #pg-header Author line + dash suffix
+            val pgHtmlWithHeaderAuthor =
+                """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                  <title>Moby-Dick - Project Gutenberg</title>
+                </head>
+                <body>
+                  <div id="pg-header">
+                    <p><strong>Title</strong>: Moby-Dick</p>
+                    <div id="pg-header-authlist">
+                      <p><strong>Author</strong>: Herman Melville</p>
+                    </div>
+                  </div>
+                  <p>Call me Ishmael.</p>
+                  <div id="pg-footer"><p>Project Gutenberg footer text.</p></div>
+                </body>
+                </html>
+                """.trimIndent()
+
+            val epub2 =
+                SimpleFormatEpubPackager.packageToBytes(
+                    input = pgHtmlWithHeaderAuthor.toByteArray(Charsets.UTF_8),
+                    format = SimpleBookFormat.HTML,
+                    fallbackTitle = "pg2701",
+                )
+            assertValidEpubZipStructure(epub2)
+            val chapter2 = readAllEntries(epub2).getValue("OEBPS/ch001.xhtml")
+            assertFalse(chapter2.contains("pg-header"))
+            assertFalse(chapter2.contains("Project Gutenberg footer text"))
+            assertTrue(chapter2.contains("Call me Ishmael."))
+
+            val meta2 = parser.extractMetadata(ByteArrayInputStream(epub2)).getOrThrow()
+            assertEquals("Moby-Dick", meta2.title)
+            assertEquals("Herman Melville", meta2.author)
+        }
+
     private fun samplePngBytes(seedTitle: String): ByteArray =
         SimpleFormatCoverGenerator.generatePngCover(
             title = seedTitle,

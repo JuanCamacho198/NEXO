@@ -772,6 +772,10 @@ internal object MarkdownConverter {
 
 internal object HtmlConverter {
     private val COVER_HINT_KEYWORDS = listOf("cover", "portada", "cubierta")
+    private val PG_TITLE_PREFIX = Regex("""^The\s+Project\s+Gutenberg\s+eBook\s+of\s+""", RegexOption.IGNORE_CASE)
+    private val PG_TITLE_SUFFIX = Regex("""\s*[|\-–—]\s*Project\s+Gutenberg\s*$""", RegexOption.IGNORE_CASE)
+    private val PG_AUTHOR_LINE = Regex("""^Author\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+    private val HTML_BR_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
 
     fun convert(
         html: String,
@@ -779,13 +783,8 @@ internal object HtmlConverter {
         baseDir: File? = null,
     ): PackagedDocument {
         val doc = Jsoup.parse(html)
-        val title = doc.title().trim().takeIf { !MetadataSanitizer.isJunkTitle(it) } ?: fallbackTitle
-        val author =
-            MetadataSanitizer.normalizeAuthor(
-                doc
-                    .selectFirst("meta[name~=(?i)^author$]")
-                    ?.attr("content"),
-            )
+        val title = cleanHtmlTitle(doc.title()).takeIf { !MetadataSanitizer.isJunkTitle(it) } ?: fallbackTitle
+        val author = extractHtmlAuthor(doc)
         val description =
             MetadataSanitizer.cleanDescription(
                 doc
@@ -798,13 +797,16 @@ internal object HtmlConverter {
                 doc.selectFirst("meta[property~=(?i)^book:isbn$]")?.attr("content"),
                 doc.selectFirst("meta[name~=(?i)^dc\\.identifier$]")?.attr("content"),
             )
-        val isbn13 =
-            IsbnExtractor.extractFromIdentifiers(htmlIsbnCandidates)
-                ?: IsbnExtractor.extractFromText(doc.body().text())
         val htmlEl = doc.selectFirst("html")
         val language =
             htmlEl?.attr("lang")?.trim()?.takeIf { it.isNotEmpty() }
                 ?: htmlEl?.attr("xml:lang")?.trim()?.takeIf { it.isNotEmpty() }
+
+        doc.select("#pg-header, #pg-footer, .pg-boilerplate").remove()
+
+        val isbn13 =
+            IsbnExtractor.extractFromIdentifiers(htmlIsbnCandidates)
+                ?: IsbnExtractor.extractFromText(doc.body().text())
 
         val embedder = SimpleFormatImageEmbedder(baseDir)
         val cover = extractHtmlCover(doc, embedder)
@@ -827,6 +829,55 @@ internal object HtmlConverter {
             assets = embedder.assets,
             cover = cover,
         )
+    }
+
+    private fun cleanHtmlTitle(rawTitle: String): String =
+        rawTitle
+            .trim()
+            .replace(PG_TITLE_PREFIX, "")
+            .replace(PG_TITLE_SUFFIX, "")
+            .trim()
+
+    private fun extractHtmlAuthor(doc: Document): String? {
+        MetadataSanitizer
+            .normalizeAuthor(doc.selectFirst("meta[name~=(?i)^author$]")?.attr("content"))
+            ?.let { return it }
+
+        MetadataSanitizer
+            .normalizeAuthor(doc.selectFirst("meta[name~=(?i)^dc\\.creator$]")?.attr("content"))
+            ?.let { return it }
+
+        return MetadataSanitizer.normalizeAuthor(extractPgHeaderAuthor(doc))
+    }
+
+    private fun extractPgHeaderAuthor(doc: Document): String? {
+        val pgHeader = doc.selectFirst("#pg-header") ?: return null
+        for (block in pgHeader.select("p, li, tr, dd")) {
+            val match = PG_AUTHOR_LINE.matchEntire(block.text().trim())
+            val candidate =
+                match
+                    ?.groupValues
+                    ?.get(1)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            if (candidate != null) return candidate
+        }
+        val normalizedText =
+            Jsoup
+                .parseBodyFragment(pgHeader.html().replace(HTML_BR_REGEX, "\n"))
+                .body()
+                .wholeText()
+        for (line in normalizedText.split('\n')) {
+            val match = PG_AUTHOR_LINE.matchEntire(line.trim())
+            val candidate =
+                match
+                    ?.groupValues
+                    ?.get(1)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            if (candidate != null) return candidate
+        }
+        return null
     }
 
     private fun extractHtmlCover(
