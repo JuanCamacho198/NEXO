@@ -32,19 +32,20 @@ class ReadAloudAudioFocusHandler(
     private val audioManager: AudioManager? =
         runCatching { appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
 
-    private val audioAttributes: AudioAttributes =
+    private val audioAttributes: AudioAttributes by lazy {
         AudioAttributes
             .Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
+    }
 
     private val focusChangeListener =
         AudioManager.OnAudioFocusChangeListener { focusChange ->
             handleAudioFocusChange(focusChange)
         }
 
-    private val focusRequest: AudioFocusRequest =
+    private val focusRequest: AudioFocusRequest by lazy {
         AudioFocusRequest
             .Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(audioAttributes)
@@ -52,6 +53,7 @@ class ReadAloudAudioFocusHandler(
             .setWillPauseWhenDucked(false)
             .setOnAudioFocusChangeListener(focusChangeListener)
             .build()
+    }
 
     private val becomingNoisyReceiver =
         object : BroadcastReceiver() {
