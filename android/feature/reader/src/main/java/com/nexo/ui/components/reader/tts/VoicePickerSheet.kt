@@ -351,7 +351,13 @@ private fun VoicePackCard(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "${status.percent}% · ${formatMegabytes(status.bytesDownloaded)} / ${formatMegabytes(status.totalBytes)}",
+                                text =
+                                    stringResource(
+                                        R.string.read_aloud_download_progress,
+                                        status.percent,
+                                        formatMegabytes(status.bytesDownloaded),
+                                        formatMegabytes(status.totalBytes),
+                                    ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.textSecondary,
                             )
@@ -429,7 +435,12 @@ private fun VoicePackCard(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "${stringResource(R.string.read_aloud_delete)} (${pack.sizeMb} MB)",
+                                    text =
+                                        stringResource(
+                                            R.string.read_aloud_delete_with_size,
+                                            stringResource(R.string.read_aloud_delete),
+                                            pack.sizeMb,
+                                        ),
                                     color = colors.errorSoft,
                                     style = MaterialTheme.typography.labelMedium,
                                 )
