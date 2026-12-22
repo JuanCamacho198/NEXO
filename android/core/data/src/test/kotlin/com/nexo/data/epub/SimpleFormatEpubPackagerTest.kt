@@ -895,6 +895,81 @@ class SimpleFormatEpubPackagerTest {
             assertTrue(htmlOpf.contains("""<meta name="nexo:source-format" content="html"/>"""))
         }
 
+    @Test
+    fun `markdown frontmatter isbn author normalization and filename fallback emit clean opf`() =
+        runBlocking {
+            val md =
+                """
+                ---
+                title: Designing Data-Intensive Applications
+                author: Kleppmann, Martin
+                isbn: 978-1-4493-7332-0
+                description: "<p>Big ideas &amp; <b>reliable</b> systems.</p>"
+                ---
+
+                # Chapter 1
+
+                Distributed systems fundamentals.
+                """.trimIndent()
+
+            val epubBytes =
+                SimpleFormatEpubPackager.packageToBytes(
+                    input = md.toByteArray(Charsets.UTF_8),
+                    format = SimpleBookFormat.MARKDOWN,
+                    fallbackTitle = "fallback.md",
+                )
+
+            assertValidEpubZipStructure(epubBytes)
+            val opf = readAllEntries(epubBytes).getValue("OEBPS/content.opf")
+            assertTrue(opf.contains("<dc:identifier>urn:isbn:9781449373320</dc:identifier>"))
+
+            val metadata = parser.extractMetadata(ByteArrayInputStream(epubBytes)).getOrThrow()
+            assertEquals("Designing Data-Intensive Applications", metadata.title)
+            assertEquals("Martin Kleppmann", metadata.author)
+            assertEquals("Big ideas & reliable systems.", metadata.description)
+            assertEquals("9781449373320", metadata.isbn13)
+        }
+
+    @Test
+    fun `html meta isbn and txt first-pages scan emit urn isbn and use filename fallback`() =
+        runBlocking {
+            val html =
+                """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                  <title>Untitled</title>
+                  <meta name="isbn" content="0-14-143951-3">
+                  <meta name="author" content="Unknown">
+                </head>
+                <body><p>It is a truth universally acknowledged.</p></body>
+                </html>
+                """.trimIndent()
+
+            val htmlEpub =
+                SimpleFormatEpubPackager.packageToBytes(
+                    input = html.toByteArray(Charsets.UTF_8),
+                    format = SimpleBookFormat.HTML,
+                    fallbackTitle = "[epublibre] Jane Austen - Pride and Prejudice (z-lib.org).html",
+                )
+            val htmlMeta = parser.extractMetadata(ByteArrayInputStream(htmlEpub)).getOrThrow()
+            assertEquals("Pride and Prejudice", htmlMeta.title)
+            assertEquals("Jane Austen", htmlMeta.author)
+            assertEquals("9780141439518", htmlMeta.isbn13)
+
+            val txt = "Copyright 2008.\nISBN-13: 978-0-14-143951-8\n\nChapter text begins here."
+            val txtEpub =
+                SimpleFormatEpubPackager.packageToBytes(
+                    input = txt.toByteArray(Charsets.UTF_8),
+                    format = SimpleBookFormat.TXT,
+                    fallbackTitle = "Frank Herbert - Dune (1965) (libgen.li).txt",
+                )
+            val txtMeta = parser.extractMetadata(ByteArrayInputStream(txtEpub)).getOrThrow()
+            assertEquals("Dune", txtMeta.title)
+            assertEquals("Frank Herbert", txtMeta.author)
+            assertEquals("9780141439518", txtMeta.isbn13)
+        }
+
     private fun samplePngBytes(seedTitle: String): ByteArray =
         SimpleFormatCoverGenerator.generatePngCover(
             title = seedTitle,

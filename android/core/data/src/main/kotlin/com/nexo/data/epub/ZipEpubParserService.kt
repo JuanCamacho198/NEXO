@@ -1,10 +1,14 @@
 package com.nexo.data.epub
 
+import com.nexo.data.metadata.IsbnExtractor
+import com.nexo.data.metadata.MetadataSanitizer
+import org.jsoup.Jsoup
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import javax.xml.XMLConstants
@@ -38,6 +42,18 @@ class ZipEpubParserService : EpubParserService {
                     manifestById = parsed.manifestById,
                 )
 
+            // ── ISBN: OPF dc:identifier first, else first 3 spine chapters ─
+            val isbn13 =
+                parsed.isbn13
+                    ?: extractIsbnFromFirstChapters(
+                        zipBytes = zipBytes,
+                        rootFilePath = rootFilePath,
+                        spineItemRefs = parsed.spineItemRefs,
+                        manifestById = parsed.manifestById,
+                    )
+
+            val tags = buildTagsWithSeries(parsed.subjects, parsed.series, parsed.seriesIndex)
+
             EpubMetadata(
                 // Blank, not an error: Internet Archive EPUBs may ship without dc:title and
                 // the importer falls back to the catalog title or the file name.
@@ -49,8 +65,11 @@ class ZipEpubParserService : EpubParserService {
                 coverImageBytes = coverBytes,
                 language = parsed.language?.takeIf { it.isNotBlank() },
                 publisher = parsed.publisher?.takeIf { it.isNotBlank() },
-                tags = parsed.subjects,
+                tags = tags,
                 publishedDate = parsed.publishedDate?.takeIf { it.isNotBlank() },
+                isbn13 = isbn13,
+                series = parsed.series,
+                seriesIndex = parsed.seriesIndex,
             )
         }
 
@@ -78,12 +97,16 @@ class ZipEpubParserService : EpubParserService {
 
     private fun parsePackageDocument(opfBytes: ByteArray): ParsedPackageDocument {
         val document = parseXml(opfBytes)
-        val title = firstElementTextByLocalName(document, "title")
-        val author = firstElementTextByLocalName(document, "creator")
-        val description = firstElementTextByLocalName(document, "description")
+        val rawTitle = firstElementTextByLocalName(document, "title")
+        val title = rawTitle?.trim()?.takeIf { !MetadataSanitizer.isJunkTitle(it) }
+        val refinesMap = collectRefinesMetadata(document)
+        val author = extractPreferredAuthor(document, refinesMap)
+        val description = MetadataSanitizer.cleanDescription(firstElementTextByLocalName(document, "description"))
         val language = firstElementTextByLocalName(document, "language")
         val publisher = firstElementTextByLocalName(document, "publisher")
         val publishedDate = firstElementTextByLocalName(document, "date")
+        val isbn13 = extractIsbnFromPackage(document)
+        val (series, seriesIndex) = extractSeriesMetadata(document, refinesMap)
         // All dc:subject matches become tags; commas inside a subject are
         // stripped so the comma-separated encoding cannot be corrupted.
         val subjects =
@@ -172,11 +195,212 @@ class ZipEpubParserService : EpubParserService {
             publisher = publisher,
             subjects = subjects,
             publishedDate = publishedDate,
+            isbn13 = isbn13,
+            series = series,
+            seriesIndex = seriesIndex,
             coverHref = coverHref,
             spineItemCount = spineItemRefs.size,
             spineItemRefs = spineItemRefs,
             manifestById = manifestById,
         )
+    }
+
+    /**
+     * Indexes EPUB 3 `<meta refines="#targetId" property="...">value</meta>`
+     * declarations by target ID (without leading `#`) and property name.
+     */
+    private fun collectRefinesMetadata(document: Document): Map<String, Map<String, String>> {
+        val result = mutableMapOf<String, MutableMap<String, String>>()
+        val allElements = document.getElementsByTagName("*")
+        for (index in 0 until allElements.length) {
+            val node = allElements.item(index)
+            if (node !is Element || node.localTagName() != "meta") continue
+            val refines = node.getAttribute("refines").trim().removePrefix("#")
+            val property = node.getAttribute("property").trim().lowercase(Locale.ROOT)
+            val value = node.textContent?.trim()
+            if (refines.isNotEmpty() && property.isNotEmpty() && !value.isNullOrBlank()) {
+                result.getOrPut(refines) { mutableMapOf() }[property] = value
+            }
+        }
+        return result
+    }
+
+    /**
+     * Selects the primary author(s) from `<dc:creator>` elements, preferring
+     * explicit `aut` roles (`opf:role="aut"` or EPUB 3 `refines` `role=aut`)
+     * over unroled creators and deprioritizing secondary roles (`trl`, `ill`,
+     * `edt`, etc.). Every candidate is normalized via [MetadataSanitizer].
+     */
+    private fun extractPreferredAuthor(
+        document: Document,
+        refinesMap: Map<String, Map<String, String>>,
+    ): String? {
+        val primaryAuthors = mutableListOf<String>()
+        val unroledCreators = mutableListOf<String>()
+        val otherCreators = mutableListOf<String>()
+        val secondaryCreators = mutableListOf<String>()
+
+        val allElements = document.getElementsByTagName("*")
+        for (index in 0 until allElements.length) {
+            val node = allElements.item(index)
+            if (node !is Element || node.localTagName() != "creator") continue
+
+            val normalized = MetadataSanitizer.normalizeAuthor(node.textContent) ?: continue
+            val id = node.getAttribute("id").trim()
+            val role =
+                (attributeByLocalName(node, "role") ?: refinesMap[id]?.get("role"))
+                    ?.trim()
+                    ?.lowercase(Locale.ROOT)
+                    ?.takeIf { it.isNotEmpty() }
+
+            when {
+                role == ROLE_AUTHOR -> primaryAuthors.add(normalized)
+                role == null -> unroledCreators.add(normalized)
+                role in SECONDARY_CREATOR_ROLES -> secondaryCreators.add(normalized)
+                else -> otherCreators.add(normalized)
+            }
+        }
+
+        val chosen =
+            when {
+                primaryAuthors.isNotEmpty() -> primaryAuthors
+                unroledCreators.isNotEmpty() -> unroledCreators
+                otherCreators.isNotEmpty() -> otherCreators
+                else -> secondaryCreators
+            }
+        return chosen.distinct().takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+
+    /**
+     * Extracts series/collection metadata from EPUB 3 `belongs-to-collection`
+     * + `group-position` or legacy Calibre `calibre:series` + `calibre:series_index`.
+     */
+    private fun extractSeriesMetadata(
+        document: Document,
+        refinesMap: Map<String, Map<String, String>>,
+    ): Pair<String?, String?> {
+        var epub3Series: String? = null
+        var epub3Index: String? = null
+        var epub3IsExplicitSeries = false
+        var calibreSeries: String? = null
+        var calibreIndex: String? = null
+
+        val allElements = document.getElementsByTagName("*")
+        for (index in 0 until allElements.length) {
+            val node = allElements.item(index)
+            if (node !is Element || node.localTagName() != "meta") continue
+
+            val property = node.getAttribute("property").trim().lowercase(Locale.ROOT)
+            if (property == "belongs-to-collection") {
+                val value = node.textContent?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                val id = node.getAttribute("id").trim()
+                val refines = refinesMap[id]
+                val collectionType = refines?.get("collection-type")?.trim()?.lowercase(Locale.ROOT)
+                val position = normalizeSeriesIndex(refines?.get("group-position"))
+                val isSeries = collectionType == "series"
+                if (epub3Series == null || (isSeries && !epub3IsExplicitSeries)) {
+                    epub3Series = value
+                    epub3Index = position
+                    epub3IsExplicitSeries = isSeries
+                }
+            }
+
+            val name = node.getAttribute("name").trim().lowercase(Locale.ROOT)
+            if (name == "calibre:series" && calibreSeries == null) {
+                calibreSeries = node.getAttribute("content").trim().takeIf { it.isNotEmpty() }
+            } else if (name == "calibre:series_index" && calibreIndex == null) {
+                calibreIndex = normalizeSeriesIndex(node.getAttribute("content"))
+            }
+        }
+
+        return if (epub3Series != null) {
+            epub3Series to epub3Index
+        } else {
+            calibreSeries to calibreIndex
+        }
+    }
+
+    private fun normalizeSeriesIndex(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (trimmed.endsWith(".0")) trimmed.removeSuffix(".0") else trimmed
+    }
+
+    /**
+     * Extracts ISBN-13 from `<dc:identifier>` elements, prioritizing elements
+     * explicitly marked with `opf:scheme="ISBN"`, `urn:isbn:`, or an ISBN id.
+     */
+    private fun extractIsbnFromPackage(document: Document): String? {
+        val prioritized = mutableListOf<String>()
+        val fallback = mutableListOf<String>()
+        val allElements = document.getElementsByTagName("*")
+        for (index in 0 until allElements.length) {
+            val node = allElements.item(index)
+            if (node !is Element || node.localTagName() != "identifier") continue
+            val value = node.textContent?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val scheme = attributeByLocalName(node, "scheme")?.trim().orEmpty()
+            val id = node.getAttribute("id").trim()
+            val isExplicitIsbn =
+                scheme.equals("isbn", ignoreCase = true) ||
+                    id.contains("isbn", ignoreCase = true) ||
+                    value.contains("isbn", ignoreCase = true)
+            if (isExplicitIsbn) {
+                prioritized.add(value)
+            } else {
+                fallback.add(value)
+            }
+        }
+        return IsbnExtractor.extractFromIdentifiers(prioritized + fallback)
+    }
+
+    /**
+     * First-pages ISBN fallback: scans up to the first 3 spine chapters
+     * (capped at [IsbnExtractor.DEFAULT_SCAN_CHAR_LIMIT] chars of stripped text).
+     */
+    private fun extractIsbnFromFirstChapters(
+        zipBytes: ByteArray,
+        rootFilePath: String,
+        spineItemRefs: List<String>,
+        manifestById: Map<String, String>,
+    ): String? {
+        if (spineItemRefs.isEmpty()) return null
+        val textBuffer = StringBuilder()
+        for (idref in spineItemRefs.take(FIRST_PAGES_CHAPTER_SCAN_LIMIT)) {
+            if (textBuffer.length >= IsbnExtractor.DEFAULT_SCAN_CHAR_LIMIT) break
+            val href = manifestById[idref] ?: continue
+            val resolvedPath = resolvePath(rootFilePath, href)
+            val entryBytes = readZipEntryBytes(zipBytes, resolvedPath) ?: continue
+            val plainText = Jsoup.parse(String(entryBytes, Charsets.UTF_8)).text()
+            if (plainText.isNotBlank()) {
+                if (textBuffer.isNotEmpty()) textBuffer.append('\n')
+                textBuffer.append(plainText)
+            }
+        }
+        return IsbnExtractor.extractFromText(textBuffer.toString())
+    }
+
+    private fun buildTagsWithSeries(
+        subjects: List<String>,
+        series: String?,
+        seriesIndex: String?,
+    ): List<String> {
+        val cleanSeries = series?.replace(",", "")?.trim()?.takeIf { it.isNotEmpty() } ?: return subjects
+        val seriesTag = if (seriesIndex != null) "$cleanSeries #$seriesIndex" else cleanSeries
+        return (subjects + seriesTag).distinct()
+    }
+
+    private fun attributeByLocalName(
+        element: Element,
+        attrLocalName: String,
+    ): String? {
+        val attrs = element.attributes
+        for (i in 0 until attrs.length) {
+            val attr = attrs.item(i)
+            val local = attr.localName ?: attr.nodeName.substringAfter(':', attr.nodeName)
+            if (local.equals(attrLocalName, ignoreCase = true)) {
+                return attr.nodeValue?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
     }
 
     /**
@@ -298,6 +522,9 @@ class ZipEpubParserService : EpubParserService {
         val publisher: String? = null,
         val subjects: List<String> = emptyList(),
         val publishedDate: String? = null,
+        val isbn13: String? = null,
+        val series: String? = null,
+        val seriesIndex: String? = null,
         val coverHref: String?,
         val spineItemCount: Int = 0,
         val spineItemRefs: List<String> = emptyList(),
@@ -333,5 +560,8 @@ class ZipEpubParserService : EpubParserService {
         const val CONTAINER_XML_PATH = "META-INF/container.xml"
         const val AVG_BYTES_PER_WORD = 5
         const val WORDS_PER_PAGE = 250
+        const val FIRST_PAGES_CHAPTER_SCAN_LIMIT = 3
+        const val ROLE_AUTHOR = "aut"
+        val SECONDARY_CREATOR_ROLES = setOf("trl", "ill", "edt", "pbl", "bkd", "cov", "mrk", "prt", "ths")
     }
 }

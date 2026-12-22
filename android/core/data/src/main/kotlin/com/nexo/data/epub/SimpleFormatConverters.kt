@@ -1,5 +1,7 @@
 package com.nexo.data.epub
 
+import com.nexo.data.metadata.IsbnExtractor
+import com.nexo.data.metadata.MetadataSanitizer
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.parser.Parser
@@ -233,7 +235,9 @@ internal object TxtConverter {
     ): PackagedDocument {
         val gutenberg = GutenbergPreprocessor.preprocess(text)
         val body = gutenberg.body
-        val effectiveTitle = gutenberg.title ?: fallbackTitle
+        val effectiveTitle =
+            gutenberg.title?.trim()?.takeIf { !MetadataSanitizer.isJunkTitle(it) }
+                ?: fallbackTitle
         val reflowHardWraps = TxtParagraphFormatter.isHardWrapped(body)
 
         val lines = body.split('\n')
@@ -253,8 +257,9 @@ internal object TxtConverter {
                 }
             }
         return baseDoc.copy(
-            author = gutenberg.author,
+            author = MetadataSanitizer.normalizeAuthor(gutenberg.author),
             language = gutenberg.language,
+            isbn13 = IsbnExtractor.extractFromText(text),
         )
     }
 
@@ -616,12 +621,22 @@ internal object MarkdownConverter {
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
         val title =
-            frontmatter["title"]?.takeIf { it.isNotBlank() }
-                ?: firstH1
+            frontmatter["title"]?.trim()?.takeIf { !MetadataSanitizer.isJunkTitle(it) }
+                ?: firstH1?.takeIf { !MetadataSanitizer.isJunkTitle(it) }
                 ?: fallbackTitle
-        val author = frontmatter["author"]?.takeIf { it.isNotBlank() }
+        val author = MetadataSanitizer.normalizeAuthor(frontmatter["author"])
         val language = (frontmatter["language"] ?: frontmatter["lang"])?.takeIf { it.isNotBlank() }
-        val description = frontmatter["description"]?.takeIf { it.isNotBlank() }
+        val description = MetadataSanitizer.cleanDescription(frontmatter["description"])
+        val isbn13 =
+            IsbnExtractor.extractFromIdentifiers(
+                listOfNotNull(
+                    frontmatter["isbn"],
+                    frontmatter["isbn13"],
+                    frontmatter["isbn-13"],
+                    frontmatter["isbn10"],
+                    frontmatter["isbn-10"],
+                ),
+            ) ?: IsbnExtractor.extractFromText(body)
 
         val topLevelH1Count = bodyEl.children().count { it.tagName().equals("h1", ignoreCase = true) }
         val (chapters, tocEntries) =
@@ -639,6 +654,7 @@ internal object MarkdownConverter {
             author = author,
             language = language,
             description = description,
+            isbn13 = isbn13,
             chapters = chapters,
             tocEntries = tocEntries,
             assets = embedder.assets,
@@ -763,19 +779,28 @@ internal object HtmlConverter {
         baseDir: File? = null,
     ): PackagedDocument {
         val doc = Jsoup.parse(html)
-        val title = doc.title().trim().takeIf { it.isNotEmpty() } ?: fallbackTitle
+        val title = doc.title().trim().takeIf { !MetadataSanitizer.isJunkTitle(it) } ?: fallbackTitle
         val author =
-            doc
-                .selectFirst("meta[name~=(?i)^author$]")
-                ?.attr("content")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            MetadataSanitizer.normalizeAuthor(
+                doc
+                    .selectFirst("meta[name~=(?i)^author$]")
+                    ?.attr("content"),
+            )
         val description =
-            doc
-                .selectFirst("meta[name~=(?i)^description$]")
-                ?.attr("content")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            MetadataSanitizer.cleanDescription(
+                doc
+                    .selectFirst("meta[name~=(?i)^description$]")
+                    ?.attr("content"),
+            )
+        val htmlIsbnCandidates =
+            listOfNotNull(
+                doc.selectFirst("meta[name~=(?i)^isbn(?:-?(?:13|10))?$]")?.attr("content"),
+                doc.selectFirst("meta[property~=(?i)^book:isbn$]")?.attr("content"),
+                doc.selectFirst("meta[name~=(?i)^dc\\.identifier$]")?.attr("content"),
+            )
+        val isbn13 =
+            IsbnExtractor.extractFromIdentifiers(htmlIsbnCandidates)
+                ?: IsbnExtractor.extractFromText(doc.body().text())
         val htmlEl = doc.selectFirst("html")
         val language =
             htmlEl?.attr("lang")?.trim()?.takeIf { it.isNotEmpty() }
@@ -796,6 +821,7 @@ internal object HtmlConverter {
             author = author,
             language = language,
             description = description,
+            isbn13 = isbn13,
             chapters = listOf(PackagedChapter(fileName, title, sanitized.bodyXhtml)),
             tocEntries = sanitized.tocEntries.ifEmpty { listOf(TocEntry(title, fileName)) },
             assets = embedder.assets,

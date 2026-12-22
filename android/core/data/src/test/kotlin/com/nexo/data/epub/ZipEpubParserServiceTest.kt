@@ -315,6 +315,124 @@ class ZipEpubParserServiceTest {
             assertEquals(null, metadata.publisher)
             assertEquals(emptyList<String>(), metadata.tags)
             assertEquals(null, metadata.publishedDate)
+            assertEquals(null, metadata.isbn13)
+            assertEquals(null, metadata.series)
+            assertEquals(null, metadata.seriesIndex)
+        }
+
+    @Test
+    fun extractMetadata_prefersEpub3AuthorRoleNormalizesNameAndCleansHtmlDescription() =
+        runBlocking {
+            val epubBytes =
+                buildEpub(
+                    entries =
+                        mapOf(
+                            "META-INF/container.xml" to CONTAINER_XML.toByteArray(),
+                            "OEBPS/content.opf" to
+                                """
+                                <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                                    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                                        <dc:title>The Way of Kings</dc:title>
+                                        <dc:creator id="c-trl">Translator Person</dc:creator>
+                                        <meta refines="#c-trl" property="role">trl</meta>
+                                        <dc:creator id="c-ill">Illustrator Person</dc:creator>
+                                        <meta refines="#c-ill" property="role">ill</meta>
+                                        <dc:creator id="c-aut">Sanderson, Brandon</dc:creator>
+                                        <meta refines="#c-aut" property="role">aut</meta>
+                                        <dc:description>&lt;div&gt;&lt;p&gt;An epic &lt;b&gt;fantasy&lt;/b&gt; novel.&lt;/p&gt;&lt;p&gt;Roshar &amp;amp; storms.&lt;/p&gt;&lt;/div&gt;</dc:description>
+                                        <meta property="belongs-to-collection" id="col1">The Stormlight Archive</meta>
+                                        <meta refines="#col1" property="collection-type">series</meta>
+                                        <meta refines="#col1" property="group-position">1</meta>
+                                        <dc:subject>Fantasy</dc:subject>
+                                    </metadata>
+                                    <manifest/>
+                                </package>
+                                """.trimIndent().toByteArray(),
+                        ),
+                )
+
+            val metadata = parser.extractMetadata(ByteArrayInputStream(epubBytes)).getOrThrow()
+            assertEquals("Brandon Sanderson", metadata.author)
+            assertEquals("An epic fantasy novel. Roshar & storms.", metadata.description)
+            assertEquals("The Stormlight Archive", metadata.series)
+            assertEquals("1", metadata.seriesIndex)
+            assertEquals(listOf("Fantasy", "The Stormlight Archive #1"), metadata.tags)
+        }
+
+    @Test
+    fun extractMetadata_supportsOpfRoleCalibreSeriesAndRejectsJunkAuthors() =
+        runBlocking {
+            val epubBytes =
+                buildEpub(
+                    entries =
+                        mapOf(
+                            "META-INF/container.xml" to CONTAINER_XML.toByteArray(),
+                            "OEBPS/content.opf" to
+                                """
+                                <package xmlns="http://www.idpf.org/2007/opf" xmlns:opf="http://www.idpf.org/2007/opf" version="2.0">
+                                    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                                        <dc:title>Mistborn</dc:title>
+                                        <dc:creator opf:role="edt">Some Editor</dc:creator>
+                                        <dc:creator opf:role="aut">Calibre</dc:creator>
+                                        <dc:creator opf:role="aut">Martin Luther King, Jr.</dc:creator>
+                                        <meta name="calibre:series" content="Mistborn Saga"/>
+                                        <meta name="calibre:series_index" content="1.0"/>
+                                        <dc:identifier opf:scheme="ISBN">0-14-143951-3</dc:identifier>
+                                    </metadata>
+                                    <manifest/>
+                                </package>
+                                """.trimIndent().toByteArray(),
+                        ),
+                )
+
+            val metadata = parser.extractMetadata(ByteArrayInputStream(epubBytes)).getOrThrow()
+            assertEquals("Martin Luther King, Jr.", metadata.author)
+            assertEquals("Mistborn Saga", metadata.series)
+            assertEquals("1", metadata.seriesIndex)
+            assertEquals(listOf("Mistborn Saga #1"), metadata.tags)
+            assertEquals("9780141439518", metadata.isbn13)
+        }
+
+    @Test
+    fun extractMetadata_scansFirstThreeSpineChaptersForIsbnWhenOpfHasNone() =
+        runBlocking {
+            val epubBytes =
+                buildEpub(
+                    entries =
+                        mapOf(
+                            "META-INF/container.xml" to CONTAINER_XML.toByteArray(),
+                            "OEBPS/content.opf" to
+                                """
+                                <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                                    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                                        <dc:title>Pride and Prejudice</dc:title>
+                                        <dc:identifier>urn:uuid:11111111-2222-3333-4444-555555555555</dc:identifier>
+                                    </metadata>
+                                    <manifest>
+                                        <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+                                        <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+                                    </manifest>
+                                    <spine>
+                                        <itemref idref="ch1"/>
+                                        <itemref idref="ch2"/>
+                                    </spine>
+                                </package>
+                                """.trimIndent().toByteArray(),
+                            "OEBPS/ch1.xhtml" to
+                                """
+                                <html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Title Page</h1></body></html>
+                                """.trimIndent().toByteArray(),
+                            "OEBPS/ch2.xhtml" to
+                                """
+                                <html xmlns="http://www.w3.org/1999/xhtml"><body>
+                                    <p>Published by Penguin Classics. ISBN 978-0-14-143951-8.</p>
+                                </body></html>
+                                """.trimIndent().toByteArray(),
+                        ),
+                )
+
+            val metadata = parser.extractMetadata(ByteArrayInputStream(epubBytes)).getOrThrow()
+            assertEquals("9780141439518", metadata.isbn13)
         }
 
     private fun buildEpub(entries: Map<String, ByteArray>): ByteArray {

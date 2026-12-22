@@ -1,5 +1,8 @@
 package com.nexo.data.epub
 
+import com.nexo.data.metadata.FilenameMetadataParser
+import com.nexo.data.metadata.IsbnExtractor
+import com.nexo.data.metadata.MetadataSanitizer
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -60,13 +63,25 @@ object SimpleFormatEpubPackager {
         baseDir: File? = null,
     ): ByteArray {
         val text = decodeTextWithFallback(input)
-        val safeFallback = fallbackTitle.trim().ifEmpty { DEFAULT_TITLE }
-        val document =
+        val parsedFallback = FilenameMetadataParser.parse(fallbackTitle)
+        val safeFallback = parsedFallback.title.ifBlank { fallbackTitle.trim().ifEmpty { DEFAULT_TITLE } }
+        val rawDocument =
             when (format) {
                 SimpleBookFormat.TXT -> TxtConverter.convert(text, safeFallback)
                 SimpleBookFormat.MARKDOWN -> MarkdownConverter.convert(text, safeFallback, baseDir)
                 SimpleBookFormat.HTML -> HtmlConverter.convert(text, safeFallback, baseDir)
             }
+        val document =
+            rawDocument.copy(
+                title =
+                    rawDocument.title
+                        .trim()
+                        .takeIf { !MetadataSanitizer.isJunkTitle(it) }
+                        ?: safeFallback,
+                author = MetadataSanitizer.normalizeAuthor(rawDocument.author) ?: parsedFallback.author,
+                description = MetadataSanitizer.cleanDescription(rawDocument.description),
+                isbn13 = IsbnExtractor.normalize(rawDocument.isbn13),
+            )
         val bookUid = deterministicBookUid(input)
         val cover =
             document.cover
@@ -226,6 +241,9 @@ object SimpleFormatEpubPackager {
             appendLine("""<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">""")
             appendLine("""  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">""")
             appendLine("""    <dc:identifier id="bookid">${escapeXml(bookUid)}</dc:identifier>""")
+            document.isbn13?.trim()?.takeIf { it.isNotEmpty() }?.let { isbn ->
+                appendLine("""    <dc:identifier>urn:isbn:${escapeXml(isbn)}</dc:identifier>""")
+            }
             appendLine("""    <dc:title>${escapeXml(document.title)}</dc:title>""")
             document.author?.trim()?.takeIf { it.isNotEmpty() }?.let { author ->
                 appendLine("""    <dc:creator>${escapeXml(author)}</dc:creator>""")
@@ -401,6 +419,7 @@ internal data class PackagedDocument(
     val author: String? = null,
     val language: String? = null,
     val description: String? = null,
+    val isbn13: String? = null,
     val chapters: List<PackagedChapter>,
     val tocEntries: List<TocEntry>,
     val assets: List<PackagedAsset> = emptyList(),
