@@ -12,6 +12,7 @@ import {
   isDueForReview,
   maskWordInQuote,
   nextIntervalDaysForRating,
+  splitQuoteByWord,
 } from '$lib/features/dictionary/dictionarySrs';
 
 const BASE_NOW_ISO = '2026-09-19T12:00:00.000Z';
@@ -246,6 +247,17 @@ describe('maskWordInQuote & canUseCloze', () => {
     expect(canUseCloze({ word: 'efímero', quote: 'Un destello efimero en la noche.' })).toBe(true);
     expect(canUseCloze({ word: 'efímero', quote: null })).toBe(false);
     expect(canUseCloze({ word: 'efímero', quote: 'Sin coincidencia alguna.' })).toBe(false);
+  });
+
+  it('splits quotes into plain and matched segments case- and diacritic-insensitively', () => {
+    expect(splitQuoteByWord('Era un amor efímero y breve.', 'efimero')).toEqual([
+      { text: 'Era un amor ', matched: false },
+      { text: 'efímero', matched: true },
+      { text: ' y breve.', matched: false },
+    ]);
+    expect(splitQuoteByWord('Sin coincidencia.', 'efímero')).toEqual([
+      { text: 'Sin coincidencia.', matched: false },
+    ]);
   });
 });
 

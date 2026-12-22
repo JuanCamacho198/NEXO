@@ -249,6 +249,25 @@ export async function resolveWordLookupLanguages(
   return { readerLang, wordLang, sourceLang, targetLang };
 }
 
+export interface FormattedAttribution {
+  label: string;
+  url: string | null;
+}
+
+/**
+ * Cleans raw dictionary attribution strings such as
+ * `"Wiktionary, CC BY-SA 4.0 (https://www.wiktionary.org/)"` into a compact
+ * caption (`"Wiktionary · CC BY-SA 4.0"`) with an optional external URL.
+ */
+export function formatAttribution(raw: string): FormattedAttribution {
+  const trimmed = raw.trim();
+  const urlMatch = trimmed.match(/\s*\((https?:\/\/[^)\s]+)\)\s*$/);
+  const url = urlMatch ? urlMatch[1] : null;
+  const withoutUrl = (urlMatch ? trimmed.slice(0, urlMatch.index) : trimmed).trim();
+  const label = withoutUrl.replace(/,\s+/g, ' · ');
+  return { label, url };
+}
+
 export function primaryDefinitionFrom(result: DefinitionResult): {
   definition: string;
   partOfSpeech: string | null;

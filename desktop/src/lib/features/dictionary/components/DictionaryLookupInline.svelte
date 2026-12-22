@@ -11,6 +11,7 @@
   import type { DictionaryWordDto } from '$lib/shared/types';
   import { hasImage, imagePatchFrom, type Translator } from '../dictionaryEntry';
   import {
+    formatAttribution,
     primaryDefinitionFrom,
     SUPPORTED_TRANSLATE_LANGS,
     type DefineWordFn,
@@ -97,6 +98,20 @@
   });
 
   const wordHasImage = $derived(hasImage(word));
+  const defineOpen = $derived(defineLoading || defineResult != null || defineError != null);
+  const hasOpenPanel = $derived(defineOpen || translateOpen || imageOpen);
+  const parsedAttribution = $derived(
+    defineResult?.attribution ? formatAttribution(defineResult.attribution) : null,
+  );
+
+  function dismissActivePanel(): void {
+    defineResult = null;
+    defineError = null;
+    translateOpen = false;
+    translateResult = null;
+    imageOpen = false;
+    imageError = null;
+  }
 
   const primaryDefinition = $derived(defineResult ? primaryDefinitionFrom(defineResult) : null);
   const matchedDifferentLemma = $derived(
@@ -117,6 +132,10 @@
   async function runDefine(langOverride?: string): Promise<void> {
     if (!onDefine || defineLoading) return;
     const currentId = word.id;
+    translateOpen = false;
+    translateResult = null;
+    imageOpen = false;
+    imageError = null;
     defineLoading = true;
     defineError = null;
     defineResult = null;
@@ -155,6 +174,10 @@
   }): Promise<void> {
     if (!onTranslate || translateLoading) return;
     const currentId = word.id;
+    defineResult = null;
+    defineError = null;
+    imageOpen = false;
+    imageError = null;
     translateOpen = true;
     translateLoading = true;
     translateResult = null;
@@ -224,6 +247,10 @@
   async function runImageSearch(): Promise<void> {
     if (!onSearchImages || imageLoading) return;
     const currentId = word.id;
+    defineResult = null;
+    defineError = null;
+    translateOpen = false;
+    translateResult = null;
     imageOpen = true;
     imageLoading = true;
     imageError = null;
@@ -280,15 +307,20 @@
 
 {#if onDefine || onTranslate || onSearchImages}
   <div
-    class={prominent
-      ? `flex flex-col gap-3 rounded-(--radius-md) border border-(--color-brand)/35 bg-(--color-accent-fill)/60 ${compact ? 'p-3.5' : 'p-4'}`
+    class={prominent || hasOpenPanel
+      ? `flex flex-col gap-3 rounded-(--radius-md) border border-(--color-edge) bg-(--color-panel-input) ${compact ? 'p-3.5' : 'p-4'}`
       : 'flex flex-col gap-3'}
     data-testid={prominent ? 'dictionary-incomplete-callout' : 'dictionary-lookup-bar'}
   >
-    {#if prominent}
+    {#if prominent && !hasOpenPanel}
       <div class="flex flex-col gap-0.5">
-        <span class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)">
-          <Sparkles size={14} strokeWidth={1.8} class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span class="flex items-center gap-1.5 text-xs font-semibold text-(--color-secondary)">
+          <Sparkles
+            size={14}
+            strokeWidth={1.8}
+            class="h-3.5 w-3.5 shrink-0 text-(--color-text-muted)"
+            aria-hidden="true"
+          />
           {promptText ?? t('dictionary.incompleteCalloutTitle')}
         </span>
         {#if !promptText}
@@ -299,66 +331,109 @@
       </div>
     {/if}
 
-    <div class="flex flex-wrap items-center gap-2" data-testid="dictionary-lookup-actions">
-      {#if onDefine}
-        <button
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-3 py-1.5 text-xs font-semibold text-(--color-primary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50"
-          data-testid="dictionary-lookup-define"
-          disabled={defineLoading}
-          onclick={() => void runDefine()}
-        >
-          <BookSearch size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{defineLoading ? t('dictionary.lookupLoading') : t('dictionary.lookupDefine')}</span
+    <div
+      class={hasOpenPanel
+        ? 'flex items-center justify-between gap-2'
+        : 'flex flex-wrap items-center gap-2'}
+      data-testid="dictionary-lookup-actions"
+    >
+      <div
+        class={hasOpenPanel
+          ? 'inline-flex flex-wrap items-center gap-1 rounded-full border border-(--color-edge) bg-(--color-panel) p-0.5'
+          : 'flex flex-wrap items-center gap-2'}
+      >
+        {#if onDefine}
+          <button
+            type="button"
+            class={hasOpenPanel
+              ? `inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50 ${
+                  defineOpen
+                    ? 'bg-(--color-brand-soft) text-(--color-brand-text)'
+                    : 'text-(--color-secondary) hover:text-(--color-primary)'
+                }`
+              : 'inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--color-edge) bg-(--color-panel) px-3 py-1.5 text-xs font-semibold text-(--color-primary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50'}
+            data-testid="dictionary-lookup-define"
+            disabled={defineLoading}
+            onclick={() => void runDefine()}
           >
-        </button>
-      {/if}
+            <BookSearch size={13} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {defineLoading ? t('dictionary.lookupLoading') : t('dictionary.lookupDefine')}
+            </span>
+          </button>
+        {/if}
 
-      {#if onTranslate}
+        {#if onTranslate}
+          <button
+            type="button"
+            class={hasOpenPanel
+              ? `inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50 ${
+                  translateOpen
+                    ? 'bg-(--color-brand-soft) text-(--color-brand-text)'
+                    : 'text-(--color-secondary) hover:text-(--color-primary)'
+                }`
+              : 'inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--color-edge) bg-(--color-panel) px-3 py-1.5 text-xs font-semibold text-(--color-primary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50'}
+            data-testid="dictionary-lookup-translate"
+            disabled={translateLoading}
+            onclick={() => void runTranslate()}
+          >
+            <Languages size={13} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {translateLoading
+                ? t('dictionary.lookupTranslating')
+                : t('dictionary.lookupTranslate')}
+            </span>
+          </button>
+        {/if}
+
+        {#if onSearchImages}
+          <button
+            type="button"
+            class={hasOpenPanel
+              ? `inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50 ${
+                  imageOpen
+                    ? 'bg-(--color-brand-soft) text-(--color-brand-text)'
+                    : 'text-(--color-secondary) hover:text-(--color-primary)'
+                }`
+              : 'inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--color-edge) bg-(--color-panel) px-3 py-1.5 text-xs font-semibold text-(--color-primary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50'}
+            data-testid="dictionary-lookup-image"
+            disabled={imageLoading}
+            onclick={() => void runImageSearch()}
+          >
+            <ImageIcon size={13} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {imageLoading ? t('dictionary.lookupImageLoading') : t('dictionary.lookupImage')}
+            </span>
+          </button>
+        {/if}
+      </div>
+
+      {#if hasOpenPanel}
         <button
           type="button"
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-3 py-1.5 text-xs font-semibold text-(--color-primary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50"
-          data-testid="dictionary-lookup-translate"
-          disabled={translateLoading}
-          onclick={() => void runTranslate()}
+          class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-primary)"
+          aria-label={t('dictionary.lookupDismiss')}
+          onclick={dismissActivePanel}
         >
-          <Languages size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>
-            {translateLoading ? t('dictionary.lookupTranslating') : t('dictionary.lookupTranslate')}
-          </span>
-        </button>
-      {/if}
-
-      {#if onSearchImages}
-        <button
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-3 py-1.5 text-xs font-semibold text-(--color-primary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50"
-          data-testid="dictionary-lookup-image"
-          disabled={imageLoading}
-          onclick={() => void runImageSearch()}
-        >
-          <ImageIcon size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>
-            {imageLoading ? t('dictionary.lookupImageLoading') : t('dictionary.lookupImage')}
-          </span>
+          <X size={14} strokeWidth={1.8} aria-hidden="true" />
         </button>
       {/if}
     </div>
 
-    {#if defineLoading || defineResult || defineError}
+    {#if defineOpen}
       <div
-        class="flex flex-col gap-2.5 rounded-(--radius-md) border border-(--color-panel-border) bg-(--color-panel) p-3.5 text-sm"
+        class="flex flex-col gap-2.5 border-t border-(--color-edge)/70 pt-3 text-sm"
         data-testid="dictionary-define-preview"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="text-xs font-semibold text-(--color-brand-text)">
+            <span class="text-xs font-semibold text-(--color-text-muted)">
               {t('dictionary.description')}
             </span>
             <select
               aria-label={t('dictionary.lookupDefineLang')}
               data-testid="dictionary-define-lang"
-              class="rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-2 py-0.5 text-micro font-semibold uppercase text-(--color-primary) focus:border-(--color-brand)/60 focus:outline-none"
+              class="rounded-full border border-(--color-edge) bg-(--color-panel) px-2 py-0.5 text-micro font-semibold uppercase text-(--color-primary) focus:border-(--color-brand)/60 focus:outline-none"
               value={defineLang}
               onchange={(event) => handleDefineLangChange(event.currentTarget.value)}
             >
@@ -367,17 +442,6 @@
               {/each}
             </select>
           </div>
-          <button
-            type="button"
-            class="flex size-6 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) hover:bg-(--color-panel-input) hover:text-(--color-primary)"
-            aria-label={t('dictionary.lookupDismiss')}
-            onclick={() => {
-              defineResult = null;
-              defineError = null;
-            }}
-          >
-            <X size={14} strokeWidth={1.8} aria-hidden="true" />
-          </button>
         </div>
 
         {#if defineLoading}
@@ -406,47 +470,62 @@
 
           {#if defineResult.source === 'translated'}
             <span
-              class="inline-flex w-fit items-center rounded-full bg-(--color-accent-fill) px-2 py-0.5 text-micro font-medium text-(--color-brand-text)"
+              class="inline-flex w-fit items-center rounded-full bg-(--color-surface-hover) px-2 py-0.5 text-micro font-medium text-(--color-secondary)"
               data-testid="dictionary-define-translated-notice"
             >
               {t('dictionary.lookupTranslatedNotice')}
             </span>
           {/if}
 
-          <ul class="m-0 flex list-none flex-col gap-1.5 p-0">
+          <ul class="m-0 flex list-none flex-col gap-2 p-0">
             {#each defineResult.definitions.slice(0, 3) as item, idx (`${idx}-${item.text}`)}
-              <li class="flex flex-col gap-0.5">
+              <li class="flex flex-col gap-1">
                 {#if item.partOfSpeech}
-                  <span class="text-micro font-semibold text-(--color-brand-text)">
+                  <span
+                    class="inline-flex w-fit items-center rounded-full bg-(--color-surface-hover) px-2 py-0.5 text-[11px] font-medium text-(--color-secondary)"
+                  >
                     {item.partOfSpeech}
                   </span>
                 {/if}
-                <span class="text-sm text-(--color-primary)">{item.text}</span>
+                <span class="text-sm leading-relaxed text-(--color-primary)">{item.text}</span>
               </li>
             {/each}
           </ul>
 
-          {#if defineResult.attribution}
-            <p
-              class="text-micro text-(--color-text-muted)"
-              data-testid="dictionary-define-attribution"
-            >
-              {defineResult.attribution}
-            </p>
-          {/if}
+          {#if parsedAttribution || (onApplyPatch && primaryDefinition)}
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {#if parsedAttribution}
+                <p
+                  class="text-micro text-(--color-text-muted)"
+                  data-testid="dictionary-define-attribution"
+                >
+                  {#if parsedAttribution.url}
+                    <a
+                      href={parsedAttribution.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="transition-colors hover:text-(--color-secondary) hover:underline"
+                    >
+                      {parsedAttribution.label}
+                    </a>
+                  {:else}
+                    {parsedAttribution.label}
+                  {/if}
+                </p>
+              {/if}
 
-          {#if onApplyPatch && primaryDefinition}
-            <div class="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-linear-to-r from-(--color-brand-start) to-(--color-brand) px-3.5 py-1.5 text-xs font-semibold text-(--color-brand-on) transition-[filter] hover:brightness-110 disabled:opacity-50"
-                data-testid="dictionary-define-save"
-                disabled={savingDefine}
-                onclick={() => void handleSaveDefinition()}
-              >
-                <Check size={14} strokeWidth={2} aria-hidden="true" />
-                <span>{t('dictionary.lookupSaveDefinition')}</span>
-              </button>
+              {#if onApplyPatch && primaryDefinition}
+                <button
+                  type="button"
+                  class="ms-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-linear-to-r from-(--color-brand-start) to-(--color-brand) px-3.5 py-1.5 text-xs font-semibold text-(--color-brand-on) transition-[filter] hover:brightness-110 disabled:opacity-50"
+                  data-testid="dictionary-define-save"
+                  disabled={savingDefine}
+                  onclick={() => void handleSaveDefinition()}
+                >
+                  <Check size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>{t('dictionary.lookupSaveDefinition')}</span>
+                </button>
+              {/if}
             </div>
           {/if}
         {/if}
@@ -455,7 +534,7 @@
 
     {#if translateOpen}
       <div
-        class="flex flex-col gap-2.5 rounded-(--radius-md) border border-(--color-panel-border) bg-(--color-panel) p-3.5 text-sm"
+        class="flex flex-col gap-2.5 border-t border-(--color-edge)/70 pt-3 text-sm"
         data-testid="dictionary-translate-preview"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -463,7 +542,7 @@
             <select
               aria-label={t('dictionary.lookupSourceLang')}
               data-testid="dictionary-translate-source-lang"
-              class="rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-2.5 py-1 text-xs font-semibold uppercase text-(--color-primary) focus:border-(--color-brand)/60 focus:outline-none"
+              class="rounded-full border border-(--color-edge) bg-(--color-panel) px-2.5 py-1 text-xs font-semibold uppercase text-(--color-primary) focus:border-(--color-brand)/60 focus:outline-none"
               value={sourceLang}
               onchange={(event) => handleSourceChange(event.currentTarget.value)}
             >
@@ -475,7 +554,7 @@
             <select
               aria-label={t('dictionary.lookupTargetLang')}
               data-testid="dictionary-translate-target-lang"
-              class="rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-2.5 py-1 text-xs font-semibold uppercase text-(--color-primary) focus:border-(--color-brand)/60 focus:outline-none"
+              class="rounded-full border border-(--color-edge) bg-(--color-panel) px-2.5 py-1 text-xs font-semibold uppercase text-(--color-primary) focus:border-(--color-brand)/60 focus:outline-none"
               value={targetLang}
               onchange={(event) => handleTargetChange(event.currentTarget.value)}
             >
@@ -484,18 +563,6 @@
               {/each}
             </select>
           </div>
-
-          <button
-            type="button"
-            class="flex size-6 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) hover:bg-(--color-panel-input) hover:text-(--color-primary)"
-            aria-label={t('dictionary.lookupDismiss')}
-            onclick={() => {
-              translateOpen = false;
-              translateResult = null;
-            }}
-          >
-            <X size={14} strokeWidth={1.8} aria-hidden="true" />
-          </button>
         </div>
 
         {#if translateLoading}
@@ -542,38 +609,25 @@
 
     {#if imageOpen}
       <div
-        class="flex flex-col gap-3 rounded-(--radius-md) border border-(--color-panel-border) bg-(--color-panel) p-3.5 text-sm"
+        class="flex flex-col gap-3 border-t border-(--color-edge)/70 pt-3 text-sm"
         data-testid="dictionary-image-picker"
       >
         <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-semibold text-(--color-brand-text)">
+          <span class="text-xs font-semibold text-(--color-text-muted)">
             {t('dictionary.imageLabel')}
           </span>
-          <div class="flex items-center gap-2">
-            {#if wordHasImage && onApplyPatch}
-              <button
-                type="button"
-                class="inline-flex cursor-pointer items-center gap-1 rounded-full border border-(--color-error)/40 px-2.5 py-1 text-micro font-semibold text-(--color-error) hover:bg-(--color-error)/10 disabled:opacity-50"
-                data-testid="dictionary-image-remove"
-                disabled={savingImage}
-                onclick={() => void handleRemoveImage()}
-              >
-                <Trash2 size={12} strokeWidth={1.8} aria-hidden="true" />
-                <span>{t('dictionary.imageRemove')}</span>
-              </button>
-            {/if}
+          {#if wordHasImage && onApplyPatch}
             <button
               type="button"
-              class="flex size-6 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) hover:bg-(--color-panel-input) hover:text-(--color-primary)"
-              aria-label={t('dictionary.lookupDismiss')}
-              onclick={() => {
-                imageOpen = false;
-                imageError = null;
-              }}
+              class="inline-flex cursor-pointer items-center gap-1 rounded-full border border-(--color-error)/40 px-2.5 py-1 text-micro font-semibold text-(--color-error) hover:bg-(--color-error)/10 disabled:opacity-50"
+              data-testid="dictionary-image-remove"
+              disabled={savingImage}
+              onclick={() => void handleRemoveImage()}
             >
-              <X size={14} strokeWidth={1.8} aria-hidden="true" />
+              <Trash2 size={12} strokeWidth={1.8} aria-hidden="true" />
+              <span>{t('dictionary.imageRemove')}</span>
             </button>
-          </div>
+          {/if}
         </div>
 
         {#if imageLoading}
@@ -591,7 +645,7 @@
             {#each imageCandidates as candidate, idx (`${idx}-${candidate.url}`)}
               <button
                 type="button"
-                class="group flex cursor-pointer flex-col overflow-hidden rounded-(--radius-sm) border border-(--color-panel-border) bg-(--color-panel-input) text-left transition-colors hover:border-(--color-brand) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:opacity-50"
+                class="group flex cursor-pointer flex-col overflow-hidden rounded-(--radius-sm) border border-(--color-edge) bg-(--color-panel) text-left transition-colors hover:border-(--color-brand) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:opacity-50"
                 data-testid="dictionary-image-option"
                 title={candidate.attribution || candidate.title}
                 disabled={savingImage}
@@ -614,10 +668,10 @@
         {/if}
 
         {#if onApplyPatch}
-          <div class="flex items-center gap-2 border-t border-(--color-panel-border) pt-2.5">
+          <div class="flex items-center gap-2 border-t border-(--color-edge)/70 pt-2.5">
             <input
               type="url"
-              class="min-w-0 flex-1 rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-3 py-1.5 text-xs text-(--color-primary) placeholder:text-(--color-text-muted) focus:border-(--color-brand)/60 focus:outline-none"
+              class="min-w-0 flex-1 rounded-full border border-(--color-edge) bg-(--color-panel) px-3 py-1.5 text-xs text-(--color-primary) placeholder:text-(--color-text-muted) focus:border-(--color-brand)/60 focus:outline-none"
               placeholder={t('dictionary.imageUrlPlaceholder')}
               data-testid="dictionary-image-url-input"
               bind:value={customImageUrl}
@@ -625,7 +679,7 @@
             />
             <button
               type="button"
-              class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-3 py-1.5 text-xs font-semibold text-(--color-primary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) disabled:cursor-not-allowed disabled:opacity-50"
+              class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-(--color-edge) bg-(--color-panel) px-3 py-1.5 text-xs font-semibold text-(--color-primary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text) disabled:cursor-not-allowed disabled:opacity-50"
               data-testid="dictionary-image-url-save"
               disabled={!customImageUrl.trim() || savingImage}
               onclick={() => void handleSaveCustomImageUrl()}

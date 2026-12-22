@@ -28,6 +28,7 @@
   } from '../dictionaryEntry';
   import { resolveBookTarget, type DictionaryBookTarget } from '../dictionaryBookNavigation';
   import { isSpeechSupported, speakWord, stopSpeaking } from '../dictionarySpeech';
+  import { splitQuoteByWord } from '../dictionarySrs';
   import type {
     DefineWordFn,
     LookupPatch,
@@ -161,7 +162,7 @@
       {#if !editing}
         {#if tag}
           <span
-            class="shrink-0 rounded-full bg-(--color-accent-fill) px-2.5 py-1 text-xs font-semibold text-(--color-brand-text)"
+            class="shrink-0 rounded-full bg-(--color-surface-hover) px-2.5 py-0.5 text-xs font-medium text-(--color-secondary)"
             data-testid="dictionary-detail-tag"
           >
             {tag}
@@ -315,7 +316,7 @@
             </figure>
           {:else if section === 'definition'}
             <span
-              class="flex items-center gap-2 text-xs font-semibold text-(--color-brand-text)"
+              class="flex items-center gap-2 text-xs font-semibold text-(--color-text-muted)"
               data-testid="dictionary-detail-definition-label"
             >
               <BookText size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
@@ -326,7 +327,7 @@
             </p>
           {:else if section === 'translation'}
             <span
-              class="flex items-center gap-2 text-xs font-semibold text-(--color-brand-text)"
+              class="flex items-center gap-2 text-xs font-semibold text-(--color-text-muted)"
               data-testid="dictionary-detail-translation-label"
             >
               <Languages size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
@@ -337,7 +338,7 @@
             </p>
           {:else if section === 'example'}
             <span
-              class="flex items-center gap-2 text-xs font-semibold text-(--color-brand-text)"
+              class="flex items-center gap-2 text-xs font-semibold text-(--color-text-muted)"
               data-testid="dictionary-detail-example-label"
             >
               <Quote size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
@@ -363,7 +364,7 @@
   <div class="relative flex flex-col gap-4 pt-1" data-testid="dictionary-citation">
     {#if showQuote}
       <span
-        class="block h-7 text-6xl leading-none text-(--color-brand-text)"
+        class="block h-7 text-6xl leading-none text-(--color-text-muted)/40"
         style="font-family: var(--font-serif)"
         aria-hidden="true">&ldquo;</span
       >
@@ -372,7 +373,14 @@
         style="font-family: var(--font-serif)"
         data-testid="dictionary-quote"
       >
-        {quote}
+        {#if !editing && word}
+          {#each splitQuoteByWord(quote, word.word) as seg, idx (idx)}{#if seg.matched}<mark
+                class="rounded-xs bg-(--color-brand-soft) px-0.5 font-semibold text-(--color-primary) underline decoration-(--color-brand)/40 underline-offset-2"
+                >{seg.text}</mark
+              >{:else}{seg.text}{/if}{/each}
+        {:else}
+          {quote}
+        {/if}
       </p>
     {/if}
 
@@ -391,7 +399,7 @@
 
         <div class="flex min-w-0 flex-col gap-0.5">
           <span
-            class="flex items-center gap-1.5 text-micro font-semibold text-(--color-brand-text)"
+            class="flex items-center gap-1.5 text-micro font-semibold text-(--color-text-muted)"
             data-testid="dictionary-reference-label"
           >
             <BookOpen size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
@@ -400,6 +408,7 @@
           {#if bookTitle}
             <span
               class="truncate text-sm font-semibold text-(--color-primary)"
+              title={bookTitle}
               data-testid="dictionary-reference-title"
             >
               {bookTitle}

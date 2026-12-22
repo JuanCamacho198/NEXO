@@ -3,6 +3,7 @@ import {
   createDictionaryLookupHandlers,
   defaultTranslatePair,
   detectDiacriticLanguage,
+  formatAttribution,
   lemmaCandidates,
   resolveWordLookupLanguages,
 } from '$lib/features/dictionary/dictionaryLookup';
@@ -295,5 +296,21 @@ describe('createDictionaryLookupHandlers defineWord lemma & language fallback', 
     expect(defineSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({ text: 'serendipity', wordLang: null }),
     );
+  });
+});
+
+describe('formatAttribution', () => {
+  it('extracts parenthesized Wiktionary URL and formats comma separators with middle dot', () => {
+    expect(formatAttribution('Wiktionary, CC BY-SA 4.0 (https://www.wiktionary.org/)')).toEqual({
+      label: 'Wiktionary · CC BY-SA 4.0',
+      url: 'https://www.wiktionary.org/',
+    });
+  });
+
+  it('preserves plain attribution text when no URL is present', () => {
+    expect(formatAttribution('Wiktionary CC BY-SA 4.0')).toEqual({
+      label: 'Wiktionary CC BY-SA 4.0',
+      url: null,
+    });
   });
 });
