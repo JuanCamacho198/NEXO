@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -438,6 +439,8 @@ private fun CompactLanguageDropdown(
     selectedCode: String,
     onSelect: (String) -> Unit,
 ) {
+    val locales = LocalConfiguration.current.locales
+    val currentLocale = locales[0]
     val colors = nexoColors
     var expanded by remember { mutableStateOf(false) }
 
@@ -479,8 +482,8 @@ private fun CompactLanguageDropdown(
                                     R.string.dictionary_editor_language_option,
                                     code.uppercase(Locale.ROOT),
                                     Locale(code)
-                                        .getDisplayLanguage(Locale.getDefault())
-                                        .replaceFirstChar { it.titlecase(Locale.getDefault()) },
+                                        .getDisplayLanguage(currentLocale)
+                                        .replaceFirstChar { it.titlecase(currentLocale) },
                                 ),
                         )
                     },
