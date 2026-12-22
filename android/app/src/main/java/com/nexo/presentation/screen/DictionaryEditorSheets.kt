@@ -474,7 +474,14 @@ private fun CompactLanguageDropdown(
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = "${code.uppercase(Locale.ROOT)} · ${Locale(code).getDisplayLanguage(Locale.getDefault()).replaceFirstChar { it.titlecase(Locale.getDefault()) }}",
+                            text =
+                                stringResource(
+                                    R.string.dictionary_editor_language_option,
+                                    code.uppercase(Locale.ROOT),
+                                    Locale(code)
+                                        .getDisplayLanguage(Locale.getDefault())
+                                        .replaceFirstChar { it.titlecase(Locale.getDefault()) },
+                                ),
                         )
                     },
                     onClick = {

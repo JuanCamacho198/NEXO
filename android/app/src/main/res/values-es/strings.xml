@@ -295,6 +295,7 @@
     <string name="dictionary_incomplete_saved_summary">Completadas %1$d palabras</string>
     <string name="dictionary_definition_base_form">Definición de «%1$s» (forma base)</string>
     <string name="dictionary_definition_language_label">Idioma de la palabra</string>
+    <string name="dictionary_editor_language_option">%1$s · %2$s</string>
     <!-- U5: legal empty state + universal sources -->
     <string name="skeleton_loading_description">Cargando…</string>
     <string name="discover_loading">Cargando…</string>

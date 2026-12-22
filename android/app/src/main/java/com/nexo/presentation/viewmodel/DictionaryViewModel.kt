@@ -1818,6 +1818,21 @@ class DictionaryViewModel(
     private fun String.trimmedOrNull(): String? = trim().takeIf { it.isNotBlank() }
 
     companion object {
+        fun factory(
+            dictionaryRepository: DictionaryRepository,
+            activeUser: ActiveUserProvider,
+            stringResolver: StringResolver,
+            nowMillis: () -> Long,
+            zone: () -> ZoneId,
+        ): DictionaryViewModel =
+            DictionaryViewModel(
+                dictionaryRepository = dictionaryRepository,
+                activeUser = activeUser,
+                stringResolver = stringResolver,
+                nowMillis = nowMillis,
+                zone = zone,
+            )
+
         private const val DEFAULT_LANGUAGE = "en"
         private const val DEFAULT_TARGET_LANGUAGE = "es"
         private const val MAX_IMAGE_CANDIDATES = 6
