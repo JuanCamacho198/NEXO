@@ -1922,16 +1922,19 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Strip an ASCII case-insensitive `"data:"` prefix without slicing across UTF-8 boundaries.
+fn strip_data_uri_prefix(s: &str) -> Option<&str> {
+    if s.as_bytes().get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"data:")) {
+        s.get(5..)
+    } else {
+        None
+    }
+}
+
 /// Parse `data:image/(png|jpeg|jpg|gif|webp|svg+xml);base64,<payload>`.
 fn parse_data_image_uri(uri: &str) -> Option<(&'static str, &'static str, Vec<u8>)> {
     let trimmed = uri.trim();
-    let rest = trimmed.strip_prefix("data:").or_else(|| {
-        if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
-            Some(&trimmed[5..])
-        } else {
-            None
-        }
-    })?;
+    let rest = strip_data_uri_prefix(trimmed)?;
     let (header, payload) = rest.split_once(',')?;
     let header_lower = header.to_ascii_lowercase();
     let parts: Vec<&str> = header_lower.split(';').map(str::trim).collect();
@@ -2071,7 +2074,7 @@ fn resolve_cover_asset(raw_src: &str, base_dir: Option<&Path>) -> Option<CoverAs
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+    if strip_data_uri_prefix(trimmed).is_some() {
         let (media_type, ext, data) = parse_data_image_uri(trimmed)?;
         return Some(CoverAsset {
             href: format!("images/cover.{}", ext),
@@ -2115,7 +2118,7 @@ impl<'a> AssetCollector<'a> {
         if trimmed.is_empty() {
             return ImageResolveOutcome::Unresolved;
         }
-        if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+        if strip_data_uri_prefix(trimmed).is_some() {
             let Some((media_type, ext, data)) = parse_data_image_uri(trimmed) else {
                 return ImageResolveOutcome::RejectedUnsafe;
             };
@@ -2576,8 +2579,10 @@ fn normalize_to_strict_xhtml_for_chapter(
             }
         }
 
-        // Plain text until next '<'
-        let next_lt = input[i + 1..].find('<').map(|p| i + 1 + p).unwrap_or(len);
+        // Plain text until next '<'. Only advance past byte `i` when it is an unclosed
+        // ASCII '<' so we never infinite-loop and never slice inside a multi-byte UTF-8 char.
+        let search_start = if bytes[i] == b'<' { i + 1 } else { i };
+        let next_lt = input[search_start..].find('<').map(|p| search_start + p).unwrap_or(len);
         let text_chunk = &input[i..next_lt];
         if let Some((_, _, ref mut htext)) = active_heading {
             htext.push_str(&decode_entities_to_plain_text(text_chunk));
@@ -3696,5 +3701,64 @@ Nested note in chapter two.
         assert_eq!(txt_res.metadata.isbn13.as_deref(), Some("9780765326355"));
         let txt_opf = read_zip_entry_string(&txt_dest, "OEBPS/content.opf");
         assert!(txt_opf.contains("<dc:identifier>urn:isbn:9780765326355</dc:identifier>"));
+    }
+
+    #[test]
+    fn multibyte_utf8_after_html_tags_and_in_image_srcs_does_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let html_src = dir.path().join("utf8_edge.html");
+        let html_dest = dir.path().join("utf8_edge.epub");
+
+        // Multi-byte UTF-8 chars immediately after opening, closing, and self-closing tags,
+        // plus unclosed '<' before multi-byte UTF-8, plus multi-byte UTF-8 image/cover srcs
+        // whose byte index 5 falls mid-codepoint (e.g. "ééé.png", "中文.jpg").
+        let html = r#"<!DOCTYPE html>
+<html>
+<head>
+  <title>UTF-8 Edge Cases</title>
+  <meta property="og:image" content="ééé.png">
+</head>
+<body>
+  <h1>—Capítulo 1: “Prólogo”</h1>
+  <p>—Hola, <i>é</i>sto es <b>ñ</b>andú</p>”texto tras cierre
+  <p>Antes<br/>第1章<hr/>—fin &amp; café</p>
+  <p><img src="中文.jpg" alt="中文"/><span>ñ</span>—</p>
+  <p>Stray &lt; and unclosed <é and <—</p>
+</body>
+</html>"#;
+
+        std::fs::write(&html_src, html).unwrap();
+        let res = package_file_to_epub(&html_src, &html_dest, ImportableFormat::Html, "utf8_edge")
+            .expect("packaging HTML with multi-byte UTF-8 after tags must not panic");
+        assert_eq!(res.metadata.title, "UTF-8 Edge Cases");
+        assert!(EpubDoc::new(&html_dest).is_ok());
+
+        let xhtml = read_zip_entry_string(&html_dest, "OEBPS/ch001.xhtml");
+        assert!(xhtml.contains("—Capítulo 1: “Prólogo”"));
+        assert!(xhtml.contains("”texto tras cierre"));
+        assert!(xhtml.contains("<br/>第1章"));
+        assert!(xhtml.contains("<hr/>—fin &amp; café"));
+        assert!(xhtml.contains("<i>é</i>sto"));
+        assert!(xhtml.contains("<b>ñ</b>andú"));
+
+        // Direct unit coverage for normalize_to_strict_xhtml_for_chapter with raw unclosed '<'
+        let mut toc = Vec::new();
+        let mut counter = 0usize;
+        let mut assets = AssetCollector::new(None);
+        let normalized = normalize_to_strict_xhtml_for_chapter(
+            "<p>—</p>”<i>é</i><b>ñ</b><br/>第<—",
+            "ch001.xhtml",
+            &mut toc,
+            &mut counter,
+            &mut assets,
+            false,
+        );
+        assert_eq!(normalized, "<p>—</p>”<i>é</i><b>ñ</b><br/>第&lt;—");
+
+        // Direct unit coverage for multi-byte UTF-8 inputs to data-URI prefix checks
+        assert!(parse_data_image_uri("ééé.png").is_none());
+        assert!(parse_data_image_uri("中文.jpg").is_none());
+        assert!(resolve_cover_asset("ééé.png", None).is_none());
+        assert!(resolve_cover_asset("中文.jpg", None).is_none());
     }
 }
