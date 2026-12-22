@@ -50,13 +50,13 @@
     aria-label={isEs ? 'Voces de lectura' : 'Reading voices'}
     tabindex="-1"
     onkeydown={handleBackdropKeydown}
-    class="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+    class="fixed inset-0 z-(--layer-dialog-reader) flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
     onclick={(e) => {
       if (e.target === e.currentTarget) controller.closeVoicePicker();
     }}
   >
     <div
-      class="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-(--color-edge) bg-(--color-surface) shadow-2xl"
+      class="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-(--color-edge) bg-(--color-elevated) shadow-2xl"
     >
       <!-- Header -->
       <div class="flex items-center justify-between border-b border-(--color-edge) px-5 py-4">
@@ -88,7 +88,7 @@
           {@const pct = downloadPercent(pack)}
           <div
             data-testid="voice-pack-card-{pack.id}"
-            class="rounded-xl border p-3.5 transition-colors {selected
+            class="rounded-md border p-3.5 transition-colors {selected
               ? 'border-(--color-brand) bg-(--color-brand-soft)/40'
               : 'border-(--color-edge) bg-(--color-home-card)'}"
           >

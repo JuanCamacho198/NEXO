@@ -26,7 +26,18 @@
   const isPlaying = $derived(controller.status === 'playing');
   const isLoading = $derived(controller.status === 'loading');
 
-  const speedLabel = $derived(`${controller.speed.toFixed(controller.speed % 1 === 0 ? 1 : 2).replace(/0$/, '')}×`);
+  const speedLabel = $derived(formatSpeed(controller.speed));
+
+  function formatSpeed(sp: number): string {
+    return `${Number.isInteger(sp) ? sp.toFixed(1) : String(sp)}×`;
+  }
+
+  $effect(() => {
+    if (!controller.active) {
+      showSpeedMenu = false;
+      showTimerMenu = false;
+    }
+  });
 
   const timerOptions = $derived<Array<{ mode: SleepTimerMode; label: string }>>([
     { mode: 'off', label: isEs ? 'Apagado' : 'Off' },
@@ -209,7 +220,7 @@
 
           {#if showSpeedMenu}
             <div
-              class="absolute right-0 bottom-11 z-50 flex flex-col gap-0.5 rounded-xl border border-(--color-edge) bg-(--color-surface) p-1.5 shadow-xl"
+              class="absolute right-0 bottom-11 z-50 flex flex-col gap-0.5 rounded-md border border-(--color-edge) bg-(--color-elevated) p-1.5 shadow-xl"
               role="menu"
             >
               {#each READ_ALOUD_SPEEDS as sp (sp)}
@@ -218,11 +229,11 @@
                   role="menuitemradio"
                   aria-checked={controller.speed === sp}
                   onclick={() => selectSpeed(sp)}
-                  class="flex min-w-20 cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium tabular-nums transition-colors {controller.speed === sp
+                  class="flex min-w-20 cursor-pointer items-center justify-between rounded-sm px-2.5 py-1.5 text-xs font-medium tabular-nums transition-colors {controller.speed === sp
                     ? 'bg-(--color-brand-soft) text-(--color-brand-text)'
                     : 'text-(--color-primary) hover:bg-(--color-surface-hover)'}"
                 >
-                  <span>{sp.toFixed(sp % 1 === 0 ? 1 : 2).replace(/0$/, '')}×</span>
+                  <span>{formatSpeed(sp)}</span>
                   {#if controller.speed === sp}
                     <span class="h-1.5 w-1.5 rounded-full bg-(--color-brand)"></span>
                   {/if}
@@ -256,7 +267,7 @@
 
           {#if showTimerMenu}
             <div
-              class="absolute right-0 bottom-11 z-50 flex min-w-40 flex-col gap-0.5 rounded-xl border border-(--color-edge) bg-(--color-surface) p-1.5 shadow-xl"
+              class="absolute right-0 bottom-11 z-50 flex min-w-40 flex-col gap-0.5 rounded-md border border-(--color-edge) bg-(--color-elevated) p-1.5 shadow-xl"
               role="menu"
             >
               {#each timerOptions as opt (opt.mode)}
@@ -265,7 +276,7 @@
                   role="menuitemradio"
                   aria-checked={controller.sleepTimerMode === opt.mode}
                   onclick={() => selectTimer(opt.mode)}
-                  class="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors {controller.sleepTimerMode === opt.mode
+                  class="flex cursor-pointer items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs font-medium transition-colors {controller.sleepTimerMode === opt.mode
                     ? 'bg-(--color-brand-soft) text-(--color-brand-text)'
                     : 'text-(--color-primary) hover:bg-(--color-surface-hover)'}"
                 >
