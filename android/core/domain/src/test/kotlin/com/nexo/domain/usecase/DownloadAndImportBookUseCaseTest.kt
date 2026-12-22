@@ -3,6 +3,7 @@ package com.nexo.domain.usecase
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
 import com.nexo.domain.model.CatalogFileSource
@@ -103,6 +104,7 @@ class DownloadAndImportBookUseCaseTest {
         repo: LibraryRepository,
         tempDir: File,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        simpleFormatPackager: SimpleFormatPackager? = null,
     ) = DownloadAndImportBookUseCase(
         downloader = downloader,
         importEpubBookUseCase = importUseCase,
@@ -110,6 +112,7 @@ class DownloadAndImportBookUseCaseTest {
         tempDir = tempDir,
         booksDir = File(tempDir.parentFile, "books"),
         ioDispatcher = dispatcher,
+        simpleFormatPackager = simpleFormatPackager,
     )
 
     @Test
@@ -415,5 +418,127 @@ class DownloadAndImportBookUseCaseTest {
             assertEquals(names[0], names[1])
             assertTrue(names[0].endsWith(".part"))
             assertTrue(names[0].startsWith("gutendex1342"))
+        }
+
+    @Test
+    fun selectedTxtOption_packagesToEpubAndImportsWithProvenance() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            val request = slot<BookImportRequest>()
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+            coEvery { importUseCase.invoke(TEST_USER_ID, capture(request), any()) } returns Result.success(importedBook())
+            var packagedFormat: String? = null
+            var packagedTitle: String? = null
+            val packager =
+                SimpleFormatPackager { sourceFile, format, fallbackTitle, outputFile ->
+                    packagedFormat = format
+                    packagedTitle = fallbackTitle
+                    assertTrue(sourceFile.readText().contains("Chapter 1"))
+                    outputFile.writeBytes("PK\u0003\u0004packaged-epub".toByteArray())
+                }
+            val txtOption =
+                CatalogDownloadOption(
+                    format = "txt",
+                    url = "https://www.gutenberg.org/ebooks/1342.txt.utf-8",
+                    label = "TXT",
+                    isRecommended = false,
+                )
+            val book = catalogBook().copy(isbn13 = "9780141439518", downloadOptions = listOf(txtOption))
+
+            val states =
+                useCase(
+                    downloader = FakeDownloader("Chapter 1\n\nIt is a truth universally acknowledged.".toByteArray()),
+                    importUseCase = importUseCase,
+                    repo = repo,
+                    tempDir = tempDir,
+                    dispatcher = dispatcher,
+                    simpleFormatPackager = packager,
+                )(TEST_USER_ID, book, txtOption).toList()
+
+            assertTrue(states.last() is DownloadImportState.Success)
+            assertEquals("txt", packagedFormat)
+            assertEquals("Pride and Prejudice", packagedTitle)
+            assertEquals(listOf("gutendex1342.epub"), libraryFiles(tempDir))
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+            assertEquals("Pride and Prejudice", request.captured.fallbackTitle)
+            assertEquals(book.id, request.captured.sourceItemId)
+            assertEquals("9780141439518", request.captured.isbn13)
+            coVerify(exactly = 0) { repo.importBookFromPdf(any(), any(), any()) }
+        }
+
+    @Test
+    fun selectedHtmlOption_packagesToEpubAndImports() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+            coEvery { importUseCase.invoke(TEST_USER_ID, any(), any()) } returns Result.success(importedBook())
+            var packagedFormat: String? = null
+            val packager =
+                SimpleFormatPackager { _, format, _, outputFile ->
+                    packagedFormat = format
+                    outputFile.writeBytes("PK\u0003\u0004packaged-html-epub".toByteArray())
+                }
+            val htmlOption =
+                CatalogDownloadOption(
+                    format = "html",
+                    url = "https://www.gutenberg.org/files/1342/1342-h/1342-h.htm",
+                    label = "HTML",
+                    isRecommended = false,
+                )
+
+            val states =
+                useCase(
+                    downloader = FakeDownloader("<!DOCTYPE html><html><body><p>Hello</p></body></html>".toByteArray()),
+                    importUseCase = importUseCase,
+                    repo = repo,
+                    tempDir = tempDir,
+                    dispatcher = dispatcher,
+                    simpleFormatPackager = packager,
+                )(TEST_USER_ID, catalogBook(), htmlOption).toList()
+
+            assertTrue(states.last() is DownloadImportState.Success)
+            assertEquals("html", packagedFormat)
+            assertEquals(listOf("gutendex1342.epub"), libraryFiles(tempDir))
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+        }
+
+    @Test
+    fun packagingFailure_emitsFailureAndLeavesNoOrphanFiles() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+            val packager =
+                SimpleFormatPackager { _, _, _, _ ->
+                    throw IllegalStateException("packaging exploded")
+                }
+            val txtOption =
+                CatalogDownloadOption(
+                    format = "txt",
+                    url = "https://www.gutenberg.org/ebooks/1342.txt.utf-8",
+                    label = "TXT",
+                )
+
+            val states =
+                useCase(
+                    downloader = FakeDownloader("Some text".toByteArray()),
+                    importUseCase = importUseCase,
+                    repo = repo,
+                    tempDir = tempDir,
+                    dispatcher = dispatcher,
+                    simpleFormatPackager = packager,
+                )(TEST_USER_ID, catalogBook(), txtOption).toList()
+
+            val failure = states.last() as DownloadImportState.Failure
+            assertNull(failure.error)
+            assertFalse(failure.unsupportedFormat)
+            assertTrue(libraryFiles(tempDir).isEmpty())
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+            coVerify(exactly = 0) { importUseCase.invoke(any(), any(), any()) }
         }
 }

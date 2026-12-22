@@ -150,6 +150,130 @@ class LibraryRepositoryLibraryMetaTest {
             assertTrue(meta.calls.isEmpty())
         }
 
+    @Test
+    fun importBookFromEpub_flowsExtractedIsbn13IntoEnrichmentAndUsesFilenameFallback() =
+        runBlocking {
+            val dao = FakeBookDao()
+            val outboxDao = mockk<SyncOutboxDao>(relaxed = true)
+            var capturedBook: Book? = null
+            val meta =
+                FakeLibraryMetaSource { book, _ ->
+                    capturedBook = book
+                    // Simulate policy: fill only blank fields, never overwrite existing title/author/language
+                    book.copy(
+                        description = book.description ?: "Enriched synopsis",
+                        publisher = book.publisher ?: "Tor Books",
+                    )
+                }
+            val repo =
+                LibraryRepositoryImpl(
+                    appContext = mockk(),
+                    bookDao = dao,
+                    readingProgressDao = FakeReadingProgressDao(),
+                    readingStatsDao = FakeReadingStatsDao(),
+                    epubParserService =
+                        FakeEpubParserService(
+                            Result.success(
+                                EpubMetadata(
+                                    title = "",
+                                    author = null,
+                                    language = "en",
+                                    coverImageBytes = null,
+                                    isbn13 = "9780765326355",
+                                ),
+                            ),
+                        ),
+                    pdfParserService = FakePdfParserService(Result.success(PdfMetadata("PDF Book", null, 10, 100))),
+                    coverStorage = FakeCoverStorage(),
+                    outboxDao = outboxDao,
+                    libraryMeta = { meta },
+                )
+
+            val result =
+                repo.importBookFromEpub(
+                    userId = TEST_USER_ID,
+                    request =
+                        BookImportRequest(
+                            sourcePath = "content://books/way.epub",
+                            fallbackTitle = "[epublibre] Brandon Sanderson - The Way of Kings (2010) (z-lib.org).epub",
+                        ),
+                    inputStreamProvider = { ByteArrayInputStream(byteArrayOf(1, 2, 3)) },
+                )
+
+            assertTrue(result.isSuccess)
+            val book = result.getOrThrow()
+            assertEquals("9780765326355", capturedBook?.isbn13)
+            assertEquals("The Way of Kings", book.title)
+            assertEquals("Brandon Sanderson", book.author)
+            assertEquals("2010", book.publishedDate)
+            assertEquals("en", book.language)
+            assertEquals("Enriched synopsis", book.description)
+            assertEquals("Tor Books", book.publisher)
+            assertEquals("9780765326355", dao.books[book.id]?.isbn13)
+        }
+
+    @Test
+    fun importBookFromPdf_persistsExtractedMetadataAndIsbn13IntoEnrichment() =
+        runBlocking {
+            val dao = FakeBookDao()
+            val outboxDao = mockk<SyncOutboxDao>(relaxed = true)
+            var capturedBook: Book? = null
+            val meta =
+                FakeLibraryMetaSource { book, _ ->
+                    capturedBook = book
+                    book.copy(publisher = "O'Reilly")
+                }
+            val repo =
+                LibraryRepositoryImpl(
+                    appContext = mockk(),
+                    bookDao = dao,
+                    readingProgressDao = FakeReadingProgressDao(),
+                    readingStatsDao = FakeReadingStatsDao(),
+                    epubParserService = FakeEpubParserService(Result.failure(IllegalStateException("unused"))),
+                    pdfParserService =
+                        FakePdfParserService(
+                            Result.success(
+                                PdfMetadata(
+                                    title = null,
+                                    author = null,
+                                    pageCount = 611,
+                                    fileSizeBytes = 4096L,
+                                    description = "Reliable systems",
+                                    language = "en",
+                                    tags = listOf("Databases", "Distributed Systems"),
+                                    isbn13 = "9781449373320",
+                                ),
+                            ),
+                        ),
+                    coverStorage = FakeCoverStorage(),
+                    outboxDao = outboxDao,
+                    libraryMeta = { meta },
+                )
+
+            val result =
+                repo.importBookFromPdf(
+                    userId = TEST_USER_ID,
+                    request =
+                        BookImportRequest(
+                            sourcePath = "content://books/ddia.pdf",
+                            fallbackTitle = "Martin Kleppmann - Designing Data-Intensive Applications (2017) (libgen.li).pdf",
+                        ),
+                    file = java.io.File("ddia.pdf"),
+                )
+
+            assertTrue(result.isSuccess)
+            val book = result.getOrThrow()
+            assertEquals("9781449373320", capturedBook?.isbn13)
+            assertEquals("Designing Data-Intensive Applications", book.title)
+            assertEquals("Martin Kleppmann", book.author)
+            assertEquals("Reliable systems", book.description)
+            assertEquals("en", book.language)
+            assertEquals("Databases, Distributed Systems", book.tags)
+            assertEquals("2017", book.publishedDate)
+            assertEquals("O'Reilly", book.publisher)
+            assertEquals("9781449373320", dao.books[book.id]?.isbn13)
+        }
+
     private fun ownedEntity(id: String) =
         BookEntity(
             id = id,

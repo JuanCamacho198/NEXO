@@ -261,6 +261,53 @@ describe('DiscoverDomainState download-to-import (WU2)', () => {
     expect(state.detailStatus).toBe('closed');
     expect(state.downloadState).toBe('idle');
   });
+
+  it('downloads a selected non-EPUB format option and preserves it on retry', async () => {
+    const book = fakeBook({
+      formats: {
+        'application/epub+zip': 'https://www.gutenberg.org/ebooks/1342.epub3.images',
+        'text/plain; charset=utf-8': 'https://www.gutenberg.org/ebooks/1342.txt.utf8',
+      },
+    });
+    let failing = true;
+    const download = vi.fn(async (req: DownloadTransferRequest) => {
+      if (failing) throw new Error('network');
+      return { filePath: `/tmp/downloads/${req.transferId}.${req.format}`, bytes: 12 };
+    });
+    const importFn = vi.fn(importedStub());
+    const state = new DiscoverDomainState(fakeProvider({ [book.id]: book }), {
+      transfer: { download, cancel: vi.fn(async () => undefined) },
+      importFn,
+    });
+    await state.openDetail(book.id);
+    const txtOption = {
+      format: 'txt' as const,
+      label: 'TXT',
+      url: 'https://www.gutenberg.org/ebooks/1342.txt.utf8',
+      mimeType: 'text/plain; charset=utf-8',
+      recommended: false,
+    };
+
+    await state.startDownload(txtOption);
+    expect(state.downloadState).toBe('error');
+    expect(download).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: txtOption.url, format: 'txt' }),
+      expect.any(Function),
+    );
+
+    failing = false;
+    await state.retryDownload();
+    expect(state.downloadState).toBe('imported');
+    expect(download).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: txtOption.url, format: 'txt' }),
+      expect.any(Function),
+    );
+    // Stored/synced format for packaged txt is canonical epub.
+    expect(importFn).toHaveBeenCalledWith(
+      expect.objectContaining({ format: 'epub', sourceItemId: book.id }),
+      expect.any(Object),
+    );
+  });
 });
 
 describe('DiscoverDetail modal (WU2)', () => {
@@ -282,6 +329,43 @@ describe('DiscoverDetail modal (WU2)', () => {
       'https://www.gutenberg.org/ebooks/1342',
     );
     expect(screen.getByText('discover.download')).toBeInTheDocument();
+  });
+
+  it('defaults to EPUB (recommended) and downloads the user-selected format option', async () => {
+    const onDownload = vi.fn();
+    const book = fakeBook({
+      formats: {
+        'application/epub+zip': 'https://www.gutenberg.org/ebooks/1342.epub3.images',
+        'text/html': 'https://www.gutenberg.org/ebooks/1342.html.images',
+        'text/plain; charset=utf-8': 'https://www.gutenberg.org/ebooks/1342.txt.utf8',
+        'application/x-mobipocket-ebook': 'https://www.gutenberg.org/ebooks/1342.kf8.images',
+      },
+    });
+    render(DiscoverDetail, {
+      props: { detail: book, detailStatus: 'loaded', t, onDismiss: vi.fn(), onDownload },
+    });
+
+    const radios = await screen.findAllByRole('radio');
+    expect(radios).toHaveLength(3);
+    expect(radios[0]).toHaveAttribute('aria-checked', 'true');
+    expect(radios[0]).toHaveTextContent('EPUB');
+    expect(radios[0]).toHaveTextContent('discover.recommended');
+    expect(radios[1]).toHaveTextContent('HTML');
+    expect(radios[2]).toHaveTextContent('TXT');
+    expect(screen.queryByText('MOBI')).not.toBeInTheDocument();
+
+    await fireEvent.click(radios[2]);
+    expect(radios[2]).toHaveAttribute('aria-checked', 'true');
+    expect(radios[0]).toHaveAttribute('aria-checked', 'false');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'discover.download' }));
+    expect(onDownload).toHaveBeenCalledWith({
+      format: 'txt',
+      label: 'TXT',
+      url: 'https://www.gutenberg.org/ebooks/1342.txt.utf8',
+      mimeType: 'text/plain; charset=utf-8',
+      recommended: false,
+    });
   });
 
   it('hides formats row, external link, download CTA, and description when absent', async () => {

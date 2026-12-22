@@ -3,7 +3,7 @@ pub mod domain;
 pub mod dto;
 pub mod mapper;
 
-pub use book_format::BookFormat;
+pub use book_format::{BookFormat, ImportableFormat};
 pub use dto::SyncOutboxRowDto;
 
 use serde::{Deserialize, Serialize};

@@ -5,12 +5,13 @@ use super::sql_text;
 use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    BookDeleteInput, BookDto, BookFormat, BookImportInput, LibraryBookDto, ScanFolderResultDto,
-    ScannedBookFileDto,
+    BookDeleteInput, BookDto, BookFormat, BookImportInput, ImportableFormat, LibraryBookDto,
+    ScanFolderResultDto, ScannedBookFileDto,
 };
-use crate::services::book_metadata::read_descriptive_from_path;
+use crate::services::book_metadata::{
+    extract_local_book_metadata, is_junk_title, normalize_author_name,
+};
 use chrono::Utc;
-use epub::doc::EpubDoc;
 use rusqlite::{params, OptionalExtension};
 use std::fs;
 use std::path::PathBuf;
@@ -68,10 +69,10 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
                 continue;
             }
 
-            let Some(format) = entry_path
+            let Some(importable) = entry_path
                 .extension()
                 .and_then(|value| value.to_str())
-                .and_then(BookFormat::from_extension)
+                .and_then(ImportableFormat::from_extension)
             else {
                 skipped_unsupported_count += 1;
                 continue;
@@ -84,12 +85,23 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
                 .unwrap_or_else(|| entry_path.to_string_lossy().to_string());
 
             let file_name_lower = file_name.to_ascii_lowercase();
-            let is_duplicate = existing_filenames.contains(&file_name_lower);
+            let packaged_epub_name_lower = if importable.needs_epub_packaging() {
+                entry_path
+                    .file_stem()
+                    .and_then(|value| value.to_str())
+                    .map(|stem| format!("{}.epub", stem).to_ascii_lowercase())
+            } else {
+                None
+            };
+            let is_duplicate = existing_filenames.contains(&file_name_lower)
+                || packaged_epub_name_lower
+                    .as_ref()
+                    .is_some_and(|name| existing_filenames.contains(name));
 
             files.push(ScannedBookFileDto {
                 full_path: entry_path.to_string_lossy().to_string(),
                 file_name,
-                format: format.as_str().to_string(),
+                format: importable.stored_format().as_str().to_string(),
                 is_duplicate,
             });
         }
@@ -120,36 +132,75 @@ pub fn import_book(
         AppError::InvalidInput(format!("Failed to create books directory: {}", err))
     })?;
 
-    let file_name = source_path
-        .file_name()
+    let stem = source_path
+        .file_stem()
         .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
         .to_string_lossy()
         .to_string();
 
-    let dest_path = books_dir.join(&file_name);
-    if dest_path.exists() {
-        let stem = source_path
-            .file_stem()
-            .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
-            .to_string_lossy()
-            .to_string();
-        let ext = source_path.extension().unwrap_or_default().to_string_lossy().to_string();
-        let unique_name = format!("{}_{}.{}", stem, Uuid::new_v4(), ext);
-        let dest_path = books_dir.join(unique_name);
-        std::fs::copy(&source_path, &dest_path)
-            .map_err(|err| AppError::InvalidInput(format!("Failed to copy file: {}", err)))?;
-    } else {
-        std::fs::copy(&source_path, &dest_path)
-            .map_err(|err| AppError::InvalidInput(format!("Failed to copy file: {}", err)))?;
-    }
+    let importable = ImportableFormat::from_path(&source_path);
+    let (dest_path, format, packaged_meta) =
+        if let Some(import_fmt) = importable.filter(|f| f.needs_epub_packaging()) {
+            let candidate = books_dir.join(format!("{}.epub", stem));
+            let dest_path = if candidate.exists() {
+                books_dir.join(format!("{}_{}.epub", stem, Uuid::new_v4()))
+            } else {
+                candidate
+            };
+            let packaged = crate::services::epub_packager::package_file_to_epub(
+                &source_path,
+                &dest_path,
+                import_fmt,
+                &stem,
+            )?;
+            (dest_path, BookFormat::Epub.as_str().to_string(), Some(packaged.metadata))
+        } else {
+            let file_name = source_path
+                .file_name()
+                .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
+                .to_string_lossy()
+                .to_string();
+            let candidate = books_dir.join(&file_name);
+            let dest_path = if candidate.exists() {
+                let ext = source_path.extension().unwrap_or_default().to_string_lossy().to_string();
+                let unique_name = if ext.is_empty() {
+                    format!("{}_{}", stem, Uuid::new_v4())
+                } else {
+                    format!("{}_{}.{}", stem, Uuid::new_v4(), ext)
+                };
+                books_dir.join(unique_name)
+            } else {
+                candidate
+            };
+            std::fs::copy(&source_path, &dest_path)
+                .map_err(|err| AppError::InvalidInput(format!("Failed to copy file: {}", err)))?;
+            (dest_path, input.format, None)
+        };
 
     let now = Utc::now().to_rfc3339();
-    let title = input.title.unwrap_or_else(|| {
-        source_path.file_stem().unwrap_or_default().to_string_lossy().to_string()
-    });
-    let author = input.author.unwrap_or_default();
-    let format = input.format;
-    let genre = input.genre.and_then(|value| {
+    let original_filename = source_path.file_name().and_then(|n| n.to_str());
+    let local_meta = extract_local_book_metadata(&dest_path, original_filename);
+
+    let input_title =
+        input.title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && !is_junk_title(t));
+    // Prefer an explicit caller title ONLY when it is not just the raw filename stem;
+    // otherwise Rust's authoritative local extractor (embedded metadata + smart filename
+    // parser) wins.
+    let title = match (&input_title, &local_meta.title, &packaged_meta) {
+        (Some(t), _, _) if t != &stem => t.clone(),
+        (_, Some(extracted), _) => extracted.clone(),
+        (_, None, Some(meta)) => meta.title.clone(),
+        (Some(t), None, None) => t.clone(),
+        (None, None, None) => stem.clone(),
+    };
+
+    let input_author = input.author.as_deref().and_then(normalize_author_name);
+    let author = input_author
+        .or_else(|| local_meta.author.clone())
+        .or_else(|| packaged_meta.as_ref().and_then(|m| m.author.clone()))
+        .unwrap_or_default();
+
+    let input_genre = input.genre.and_then(|value| {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             None
@@ -157,60 +208,24 @@ pub fn import_book(
             Some(trimmed.to_string())
         }
     });
+    let genre = local_meta.genre.clone().or(input_genre);
 
-    // Extract language and publication_date from EPUB or PDF metadata
-    let (language, publication_date): (Option<String>, Option<String>) =
-        match BookFormat::parse(&format) {
-            Some(BookFormat::Epub) => match EpubDoc::new(&dest_path) {
-                Ok(doc) => {
-                    let lang = doc.mdata("language").and_then(|v| {
-                        let trimmed = v.value.trim().to_string();
-                        if trimmed.is_empty() {
-                            None
-                        } else {
-                            Some(trimmed)
-                        }
-                    });
-                    let date = doc.mdata("date").and_then(|v| {
-                        let trimmed = v.value.trim().to_string();
-                        if trimmed.is_empty() {
-                            None
-                        } else {
-                            Some(trimmed)
-                        }
-                    });
-                    (lang, date)
-                }
-                Err(_) => (None, None),
-            },
-            Some(BookFormat::Pdf) => {
-                let date = lopdf::Document::load(&dest_path).ok().and_then(|doc| {
-                    doc.trailer.get(b"Info").ok().and_then(|info| {
-                        if let Ok(info_dict) = info.as_dict() {
-                            info_dict.get(b"/CreationDate").ok().and_then(|v| match v {
-                                lopdf::Object::String(s, _) => {
-                                    let s = String::from_utf8_lossy(s).to_string();
-                                    if s.is_empty() {
-                                        None
-                                    } else {
-                                        Some(s)
-                                    }
-                                }
-                                _ => None,
-                            })
-                        } else {
-                            None
-                        }
-                    })
-                });
-                (None, date)
-            }
-            None => (None, None),
-        };
+    let language = local_meta.language.clone();
+    let publication_date = local_meta.publication_date.clone();
+    let isbn13 =
+        local_meta.isbn13.clone().or_else(|| packaged_meta.as_ref().and_then(|m| m.isbn13.clone()));
 
-    let descriptive = match BookFormat::parse(&format) {
-        Some(BookFormat::Epub) => read_descriptive_from_path(&dest_path),
-        _ => None,
+    let descriptive = {
+        let desc = local_meta.to_descriptive();
+        if desc.description.is_some()
+            || desc.publisher.is_some()
+            || !desc.tags.is_empty()
+            || desc.chapter_count > 0
+        {
+            Some(desc)
+        } else {
+            None
+        }
     };
 
     let book = BookDto {
@@ -229,7 +244,7 @@ pub fn import_book(
         publication_date: publication_date.clone(),
         source_addon_id: None,
         source_item_id: None,
-        isbn13: None,
+        isbn13,
     };
 
     repo.connection.execute(
@@ -832,5 +847,41 @@ mod tests {
         let repository = new_repository();
         let result = repository.hide_book_from_library("missing-book-id");
         assert!(matches!(result, Err(AppError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn scan_folder_accepts_simple_formats_as_epub_and_detects_packaged_duplicates() {
+        let repository = new_repository();
+        insert_book(&repository, "book-existing", "C:/library/notes.epub");
+
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "a.epub",
+            "b.pdf",
+            "notes.txt",
+            "guide.md",
+            "readme.markdown",
+            "page.html",
+            "old.htm",
+            "skip.docx",
+        ] {
+            std::fs::write(dir.path().join(name), b"sample").unwrap();
+        }
+
+        let scan = scan_folder(&repository, dir.path().to_str().unwrap()).unwrap();
+        assert_eq!(scan.skipped_unsupported_count, 1);
+        assert_eq!(scan.files.len(), 7);
+
+        let by_name: std::collections::HashMap<_, _> =
+            scan.files.iter().map(|f| (f.file_name.as_str(), f)).collect();
+        assert_eq!(by_name["a.epub"].format, "epub");
+        assert_eq!(by_name["b.pdf"].format, "pdf");
+        assert_eq!(by_name["notes.txt"].format, "epub");
+        assert!(by_name["notes.txt"].is_duplicate);
+        assert_eq!(by_name["guide.md"].format, "epub");
+        assert!(!by_name["guide.md"].is_duplicate);
+        assert_eq!(by_name["readme.markdown"].format, "epub");
+        assert_eq!(by_name["page.html"].format, "epub");
+        assert_eq!(by_name["old.htm"].format, "epub");
     }
 }

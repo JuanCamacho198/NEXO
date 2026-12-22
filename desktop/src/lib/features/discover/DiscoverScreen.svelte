@@ -242,7 +242,7 @@
       progressTotal={discoverState.progressTotal}
       {t}
       onDismiss={() => discoverState.dismissDetail()}
-      onDownload={() => void discoverState.startDownload()}
+      onDownload={(option) => void discoverState.startDownload(option)}
       onCancelDownload={() => discoverState.cancelDownload()}
       onRetryDownload={() => void discoverState.retryDownload()}
       onRetryDetail={() => void discoverState.retryDetail()}

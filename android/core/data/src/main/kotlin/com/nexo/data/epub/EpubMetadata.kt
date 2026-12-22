@@ -15,4 +15,10 @@ data class EpubMetadata(
     val tags: List<String> = emptyList(),
     /** Publication date (ISO) from `dc:date`; null when absent. */
     val publishedDate: String? = null,
+    /** Canonical 13-digit ISBN extracted from OPF identifiers or first-pages text scan. */
+    val isbn13: String? = null,
+    /** Series / collection name from EPUB 3 `belongs-to-collection` or Calibre `calibre:series`. */
+    val series: String? = null,
+    /** Series index / group-position (e.g. `"1"`, `"2.5"`), when declared. */
+    val seriesIndex: String? = null,
 )

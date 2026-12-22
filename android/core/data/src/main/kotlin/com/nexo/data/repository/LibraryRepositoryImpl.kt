@@ -13,6 +13,9 @@ import com.nexo.data.local.entity.SyncEntityType
 import com.nexo.data.local.entity.SyncOperation
 import com.nexo.data.local.entity.SyncOutboxEntity
 import com.nexo.data.local.entity.legacyStatus
+import com.nexo.data.metadata.FilenameMetadataParser
+import com.nexo.data.metadata.IsbnExtractor
+import com.nexo.data.metadata.MetadataSanitizer
 import com.nexo.data.pdf.PdfParserService
 import com.nexo.data.remote.addons.LibraryMetaSource
 import com.nexo.data.remote.drive.coverFailureError
@@ -145,12 +148,29 @@ class LibraryRepositoryImpl(
                     ?: metadata.coverImageBytes
 
             val coverPath = coverBytes?.let { persistCoverNonBlocking(bookId, it) }
+            val parsedFallback = request.fallbackTitle?.let(FilenameMetadataParser::parse)
+            val resolvedTitle =
+                metadata.title
+                    .trim()
+                    .takeIf { !MetadataSanitizer.isJunkTitle(it) }
+                    ?: parsedFallback?.title?.takeIf { it.isNotBlank() }
+                    ?: request.fallbackTitle?.takeIf { it.isNotBlank() }
+                    ?: "Untitled"
+            val resolvedAuthor =
+                MetadataSanitizer.normalizeAuthor(metadata.author)
+                    ?: parsedFallback?.author
+            val resolvedIsbn13 =
+                request.isbn13
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { IsbnExtractor.normalize(it) ?: it }
+                    ?: metadata.isbn13
 
             val book =
                 Book(
                     id = bookId,
-                    title = metadata.title.ifBlank { request.fallbackTitle ?: "Untitled" },
-                    author = metadata.author,
+                    title = resolvedTitle,
+                    author = resolvedAuthor,
                     description = metadata.description,
                     coverPath = coverPath,
                     filePath = request.sourcePath,
@@ -163,10 +183,10 @@ class LibraryRepositoryImpl(
                     language = metadata.language,
                     publisher = metadata.publisher,
                     tags = metadata.tags.joinToString(", ").takeIf { it.isNotBlank() },
-                    publishedDate = metadata.publishedDate,
+                    publishedDate = metadata.publishedDate ?: parsedFallback?.year,
                     sourceAddonId = request.sourceAddonId,
                     sourceItemId = request.sourceItemId,
-                    isbn13 = request.isbn13,
+                    isbn13 = resolvedIsbn13,
                     updatedAtEpochMillis = now,
                 )
 
@@ -192,21 +212,40 @@ class LibraryRepositoryImpl(
             val coverPath =
                 metadata.coverBytes
                     ?.let { persistCoverNonBlocking(bookId, it) }
+            val parsedFallback = request.fallbackTitle?.let(FilenameMetadataParser::parse)
+            val resolvedTitle =
+                metadata.title
+                    ?.trim()
+                    ?.takeIf { !MetadataSanitizer.isJunkTitle(it) }
+                    ?: parsedFallback?.title?.takeIf { it.isNotBlank() }
+                    ?: request.fallbackTitle?.takeIf { it.isNotBlank() }
+                    ?: "Untitled"
+            val resolvedAuthor =
+                MetadataSanitizer.normalizeAuthor(metadata.author)
+                    ?: parsedFallback?.author
+            val resolvedIsbn13 =
+                request.isbn13
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { IsbnExtractor.normalize(it) ?: it }
+                    ?: metadata.isbn13
 
             val book =
                 Book(
                     id = bookId,
-                    title =
-                        metadata.title?.ifBlank { request.fallbackTitle ?: "Untitled" }
-                            ?: request.fallbackTitle ?: "Untitled",
-                    author = metadata.author,
+                    title = resolvedTitle,
+                    author = resolvedAuthor,
+                    description = metadata.description,
                     coverPath = coverPath,
                     filePath = request.sourcePath,
                     format = BookFormat.PDF.id,
                     totalPages = metadata.pageCount,
+                    language = metadata.language,
+                    tags = metadata.tags.joinToString(", ").takeIf { it.isNotBlank() },
+                    publishedDate = parsedFallback?.year,
                     sourceAddonId = request.sourceAddonId,
                     sourceItemId = request.sourceItemId,
-                    isbn13 = request.isbn13,
+                    isbn13 = resolvedIsbn13,
                     updatedAtEpochMillis = now,
                 )
 

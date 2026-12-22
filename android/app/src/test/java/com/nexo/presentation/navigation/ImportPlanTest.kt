@@ -1,6 +1,7 @@
 package com.nexo.presentation.navigation
 
 import com.lemonappdev.konsist.api.Konsist
+import com.nexo.data.epub.SimpleBookFormat
 import com.nexo.data.storage.AccountStorageLayout
 import com.nexo.domain.model.BookFormat
 import org.junit.Assert.assertEquals
@@ -33,6 +34,34 @@ class ImportPlanTest {
     }
 
     @Test
+    fun `simple text formats plan packaging into the account's epub folder`() {
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.TXT,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Notes.epub"),
+                fallbackTitle = "Notes",
+            ),
+            planImport(layout, "user-1", "Notes.txt", "text/plain"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.MARKDOWN,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Guide.epub"),
+                fallbackTitle = "Guide",
+            ),
+            planImport(layout, "user-1", "Guide.markdown", "application/octet-stream"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.HTML,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Article.epub"),
+                fallbackTitle = "Article",
+            ),
+            planImport(layout, "user-1", "Article.htm", "text/html"),
+        )
+    }
+
+    @Test
     fun `two accounts importing the same file name never share a target`() {
         val first = planImport(layout, "user-1", "Dune.epub", null) as ImportPlan.Copy
         val second = planImport(layout, "user-2", "Dune.epub", null) as ImportPlan.Copy
@@ -43,6 +72,7 @@ class ImportPlanTest {
     @Test
     fun `signed out is refused even for a supported file`() {
         assertEquals(ImportPlan.SignedOut, planImport(layout, null, "Dune.epub", "application/epub+zip"))
+        assertEquals(ImportPlan.SignedOut, planImport(layout, null, "Notes.txt", "text/plain"))
     }
 
     @Test

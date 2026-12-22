@@ -142,6 +142,8 @@ dependencies {
     // Readium publication parsing (data/epub, cover extraction).
     implementation(libs.readium.shared)
     implementation(libs.readium.streamer)
+    // Simple book format (.md / .html) -> canonical EPUB 3 packaging.
+    implementation(libs.bundles.simple.format.parsing)
 
     // Encrypted preferences (data/session).
     implementation(libs.androidx.security.crypto)

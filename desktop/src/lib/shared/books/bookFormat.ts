@@ -80,3 +80,52 @@ export function stripBookExtension(name: string): string {
   if (!format) return name;
   return name.slice(0, name.length - BOOK_FORMAT_INFO[format].extension.length - 1);
 }
+
+/**
+ * Simple text and markup extensions accepted on import and packaged into
+ * canonical EPUB 3 archives by the desktop backend. Stored/synced formats
+ * remain strictly `BOOK_FORMATS` (`epub`, `pdf`).
+ */
+export const SIMPLE_IMPORT_EXTENSIONS = ['txt', 'md', 'markdown', 'html', 'htm'] as const;
+
+export type SimpleImportExtension = (typeof SIMPLE_IMPORT_EXTENSIONS)[number];
+
+export const IMPORTABLE_BOOK_EXTENSIONS: readonly string[] = [
+  ...BOOK_FILE_EXTENSIONS,
+  ...SIMPLE_IMPORT_EXTENSIONS,
+];
+
+export function importableExtensionFromFileName(name: string | null | undefined): string | null {
+  if (typeof name !== 'string') return null;
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return null;
+  const extension = name.slice(dot + 1).toLowerCase();
+  return IMPORTABLE_BOOK_EXTENSIONS.includes(extension) ? extension : null;
+}
+
+export function isImportableBookFileName(name: string | null | undefined): boolean {
+  return importableExtensionFromFileName(name) !== null;
+}
+
+/**
+ * Maps any importable file name to the stored `BookFormat` it will become
+ * (`epub` for `.epub`, `.txt`, `.md`, `.markdown`, `.html`, `.htm`; `pdf` for `.pdf`).
+ */
+export function importSourceFormatFromFileName(name: string | null | undefined): BookFormat | null {
+  const direct = bookFormatFromFileName(name);
+  if (direct) return direct;
+  return isImportableBookFileName(name) ? 'epub' : null;
+}
+
+/** True when the file is a simple format packaged into EPUB on import. */
+export function isPackagedOnImportFileName(name: string | null | undefined): boolean {
+  const ext = importableExtensionFromFileName(name);
+  return ext !== null && (SIMPLE_IMPORT_EXTENSIONS as readonly string[]).includes(ext);
+}
+
+/** The file name without any recognised importable book extension. */
+export function stripImportableBookExtension(name: string): string {
+  const ext = importableExtensionFromFileName(name);
+  if (!ext) return name;
+  return name.slice(0, name.length - ext.length - 1);
+}

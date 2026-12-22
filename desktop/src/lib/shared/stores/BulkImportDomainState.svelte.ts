@@ -1,4 +1,5 @@
 import { importBook, type ImportProgress } from '$lib/shared/services/BookImportService';
+import { enrichLibraryBookAfterImport } from '$lib/shared/services/addons/libraryMetadata';
 import { BulkImportService, type BulkImportProgress } from '$lib/shared/services/BulkImportService';
 import { pickFile, pickFolder } from '$lib/shared/services/FilePicker';
 import { extractPdfMetadata } from '$lib/shared/services/pdfThumbnail';
@@ -10,7 +11,11 @@ import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibra
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { i18n } from '$lib/shared/i18n';
-import { bookFormatFromFileName, stripBookExtension } from '$lib/shared/books/bookFormat';
+import {
+  importSourceFormatFromFileName,
+  isPackagedOnImportFileName,
+  stripImportableBookExtension,
+} from '$lib/shared/books/bookFormat';
 import { get } from 'svelte/store';
 
 export type ImportNoticeStatus = 'importing' | 'success' | 'error';
@@ -139,7 +144,7 @@ class BulkImportDomainState {
       return;
     }
 
-    const format = bookFormatFromFileName(file.name);
+    const format = importSourceFormatFromFileName(file.name);
     if (!format) {
       this.reportImportError(
         file.path,
@@ -148,10 +153,11 @@ class BulkImportDomainState {
       );
       return;
     }
+    const isPackagedOnImport = isPackagedOnImportFileName(file.name);
     // Fallback title (filename without extension) used when no metadata is
     // available. Kept here so the import notice can render something useful
     // before metadata extraction completes.
-    const fileStem = stripBookExtension(file.name);
+    const fileStem = stripImportableBookExtension(file.name);
 
     this.isImporting = true;
     this.setImportNotice({
@@ -170,16 +176,18 @@ class BulkImportDomainState {
       let author: string | undefined;
       let subject: string | null = null;
       try {
-        if (format === 'pdf') {
-          const meta = await extractPdfMetadata(file.path);
-          if (meta.title?.trim()) title = meta.title.trim();
-          if (meta.author?.trim()) author = meta.author.trim();
-          if (meta.subject?.trim()) subject = meta.subject.trim();
-        } else if (format === 'epub') {
-          const meta = await extractEpubImportMetadata(file.path);
-          if (meta.title?.trim()) title = meta.title.trim();
-          if (meta.author?.trim()) author = meta.author.trim();
-          if (meta.subject?.trim()) subject = meta.subject.trim();
+        if (!isPackagedOnImport) {
+          if (format === 'pdf') {
+            const meta = await extractPdfMetadata(file.path);
+            if (meta.title?.trim()) title = meta.title.trim();
+            if (meta.author?.trim()) author = meta.author.trim();
+            if (meta.subject?.trim()) subject = meta.subject.trim();
+          } else if (format === 'epub') {
+            const meta = await extractEpubImportMetadata(file.path);
+            if (meta.title?.trim()) title = meta.title.trim();
+            if (meta.author?.trim()) author = meta.author.trim();
+            if (meta.subject?.trim()) subject = meta.subject.trim();
+          }
         }
       } catch (err) {
         // best-effort: fall through to filename-based title
@@ -207,25 +215,21 @@ class BulkImportDomainState {
         },
         'import',
       );
-      if (!title) title = fileStem;
-
       // Genre resolution: prefer the embedded subject (EPUB <dc:subject>
       // or PDF info-dict Subject/Keywords) verbatim. Fall back to the
       // keyword heuristic over title + author so the book lands in a
       // sensible bucket when no metadata is present.
-      const genre = subject ?? inferGenreFromText({ title, author: author ?? null });
+      const displayName = title ?? fileStem;
+      const genre = subject ?? inferGenreFromText({ title: displayName, author: author ?? null });
 
-      // What the user sees in the import banner / success / error notice.
-      // Prefer the metadata title (shorter, cleaner); otherwise the file
-      // stem (filename without extension) which can be long but is still
-      // meaningful.
-      const displayName = title;
-
+      // Only pass `title` when extracted from embedded metadata — never pass
+      // the raw filename stem so Rust's authoritative local metadata extractor
+      // (OPF / XMP / smart filename parser) is never overwritten.
       const imported = await importBook(
         {
           sourcePath: file.path,
-          title,
-          author,
+          ...(title ? { title } : {}),
+          ...(author ? { author } : {}),
           format,
           genre,
         },
@@ -253,6 +257,18 @@ class BulkImportDomainState {
         },
       );
 
+      enrichLibraryBookAfterImport({
+        id: imported.id,
+        title: imported.title,
+        isbn13: imported.isbn13 ?? null,
+        sourceItemId: imported.sourceItemId ?? null,
+        language: imported.language ?? null,
+        genre: imported.genre ?? null,
+        publishedDate: imported.publicationDate ?? null,
+      });
+
+      const finalDisplayName = imported.title?.trim() || displayName;
+
       await this.onLibraryRefreshNeeded?.();
 
       // After successful import, ensure the banner shows a success state
@@ -263,13 +279,13 @@ class BulkImportDomainState {
         source: 'import',
         severity: 'success',
         i18nKey: 'notifications.kind.importSuccess',
-        i18nParams: { name: displayName },
+        i18nParams: { name: finalDisplayName },
         target: { kind: 'book', bookId: imported.id },
       });
       this.setImportNotice(
         {
           status: 'success',
-          fileName: displayName,
+          fileName: finalDisplayName,
           message: '', // resolved by banner i18n
           percentage: 100,
         },

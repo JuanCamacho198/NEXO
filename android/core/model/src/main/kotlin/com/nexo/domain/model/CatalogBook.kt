@@ -3,6 +3,21 @@ package com.nexo.domain.model
 import kotlinx.serialization.Serializable
 
 /**
+ * One downloadable format exposed by a catalog source (e.g. Gutendex or
+ * Standard Ebooks). [format] is a canonical lowercase key (`"epub"`, `"pdf"`,
+ * `"html"`, `"txt"`, `"md"`), [url] is always an `https://` download URL,
+ * [label] is the short uppercase display label (`"EPUB"`, `"PDF"`, …), and
+ * [isRecommended] marks the preferred default (`"epub"`).
+ */
+@Serializable
+data class CatalogDownloadOption(
+    val format: String,
+    val url: String,
+    val label: String,
+    val isRecommended: Boolean = false,
+)
+
+/**
  * A book as a catalog source describes it: identity, display fields and the
  * download hints a source published. Pure data — it carries no transport,
  * storage or Android dependency, so both the catalog data layer and the
@@ -29,6 +44,7 @@ data class CatalogBook(
     val description: String? = null,
     val isPublicDomain: Boolean? = null,
     val formats: Map<String, String> = emptyMap(),
+    val downloadOptions: List<CatalogDownloadOption> = emptyList(),
     /**
      * U3 identity fields (all additive + defaulted): ISBN pair split by length,
      * Open Library work key (`/works/OL…W`), first Internet Archive id, and the

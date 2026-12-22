@@ -4,6 +4,7 @@ import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
 import com.nexo.domain.model.CatalogFileSource
@@ -77,10 +78,12 @@ class DownloadAndImportBookUseCase(
     private val tempDir: File,
     private val booksDir: File,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val simpleFormatPackager: SimpleFormatPackager? = null,
 ) {
     suspend operator fun invoke(
         userId: String,
         book: CatalogBook,
+        selectedOption: CatalogDownloadOption? = null,
     ): Flow<DownloadImportState> =
         channelFlow {
             send(DownloadImportState.Idle)
@@ -90,7 +93,7 @@ class DownloadAndImportBookUseCase(
                 return@channelFlow
             }
 
-            val url = book.downloadUrl
+            val url = selectedOption?.url?.takeIf { it.isNotBlank() } ?: book.downloadUrl
             if (url.isNullOrBlank()) {
                 send(DownloadImportState.Failure(CatalogErrorCode.UNAVAILABLE_DOWNLOAD))
                 return@channelFlow
@@ -137,27 +140,54 @@ class DownloadAndImportBookUseCase(
                     trySend(DownloadImportState.Downloading(bytesSoFar, totalBytes))
                 }
 
-                val format = withContext(ioDispatcher) { formatOf(partFile) }
-                if (format == null) {
-                    send(DownloadImportState.Failure(error = null, unsupportedFormat = true))
-                    return@channelFlow
-                }
-                val staged = File(tempDir, "$key.${format.extension}").also { stagedFile = it }
-                val libraryFile = File(ownerBooksDir, staged.name).also { finalFile = it }
+                val magicFormat = withContext(ioDispatcher) { formatOf(partFile) }
+                val targetFormat: BookFormat
+                val staged: File
+                val libraryFile: File
 
-                // Atomic same-volume move inside the cache staging dir, then a
-                // second same-volume move into the durable `filesDir/books/{userId}`
-                // tree (WU6, FR-03): staging is disposable, the library file is not.
-                if (staged.exists()) staged.delete()
-                if (!partFile.renameTo(staged)) {
-                    throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "atomic rename failed")
-                }
-                if (libraryFile.exists()) libraryFile.delete()
-                if (!staged.renameTo(libraryFile)) {
-                    throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "library move failed")
+                if (magicFormat != null) {
+                    targetFormat = magicFormat
+                    staged = File(tempDir, "$key.${magicFormat.extension}").also { stagedFile = it }
+                    libraryFile = File(ownerBooksDir, staged.name).also { finalFile = it }
+
+                    // Atomic same-volume move inside the cache staging dir, then a
+                    // second same-volume move into the durable `filesDir/books/{userId}`
+                    // tree (WU6, FR-03): staging is disposable, the library file is not.
+                    if (staged.exists()) staged.delete()
+                    if (!partFile.renameTo(staged)) {
+                        throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "atomic rename failed")
+                    }
+                    if (libraryFile.exists()) libraryFile.delete()
+                    if (!staged.renameTo(libraryFile)) {
+                        throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "library move failed")
+                    }
+                    send(DownloadImportState.Importing)
+                } else {
+                    val simpleFormat = resolveSimpleFormat(selectedOption, url)
+                    val packager = simpleFormatPackager
+                    if (simpleFormat == null || packager == null) {
+                        send(DownloadImportState.Failure(error = null, unsupportedFormat = true))
+                        return@channelFlow
+                    }
+                    send(DownloadImportState.Importing)
+                    targetFormat = BookFormat.EPUB
+                    staged = File(tempDir, "$key.${BookFormat.EPUB.extension}").also { stagedFile = it }
+                    libraryFile = File(ownerBooksDir, staged.name).also { finalFile = it }
+                    if (staged.exists()) staged.delete()
+                    withContext(ioDispatcher) {
+                        packager.packageToEpub(
+                            sourceFile = partFile,
+                            format = simpleFormat,
+                            fallbackTitle = book.title,
+                            outputFile = staged,
+                        )
+                    }
+                    if (libraryFile.exists()) libraryFile.delete()
+                    if (!staged.renameTo(libraryFile)) {
+                        throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "library move failed")
+                    }
                 }
 
-                send(DownloadImportState.Importing)
                 val request =
                     BookImportRequest(
                         sourcePath = libraryFile.path,
@@ -170,7 +200,7 @@ class DownloadAndImportBookUseCase(
                         isbn13 = book.isbn13,
                     )
                 val result =
-                    when (format) {
+                    when (targetFormat) {
                         BookFormat.EPUB -> importEpubBookUseCase(userId, request) { libraryFile.inputStream() }
                         BookFormat.PDF -> libraryRepository.importBookFromPdf(userId, request, libraryFile)
                     }
@@ -211,6 +241,32 @@ class DownloadAndImportBookUseCase(
             val header = ByteArray(BookFormat.HEADER_BYTES)
             val read = file.inputStream().use { it.read(header) }.coerceAtLeast(0)
             return BookFormat.fromHeader(header.copyOf(read))
+        }
+
+        fun resolveSimpleFormat(
+            selectedOption: CatalogDownloadOption?,
+            url: String,
+        ): String? {
+            if (selectedOption != null) {
+                return when (selectedOption.format.lowercase()) {
+                    "txt" -> "txt"
+                    "html", "htm", "xhtml" -> "html"
+                    "md", "markdown" -> "md"
+                    else -> null
+                }
+            }
+            val path = url.substringBefore('?').substringBefore('#').lowercase()
+            return when {
+                path.endsWith(".txt") || path.endsWith(".txt.utf-8") || path.endsWith(".txt.utf8") -> "txt"
+                path.endsWith(".html") ||
+                    path.endsWith(".htm") ||
+                    path.endsWith(".xhtml") ||
+                    path.endsWith(".html.images") ||
+                    path.endsWith(".html.noimages") ||
+                    path.endsWith(".htm.utf-8") -> "html"
+                path.endsWith(".md") || path.endsWith(".markdown") -> "md"
+                else -> null
+            }
         }
 
         private val ADDON_ID_RE = Regex("^[0-9a-f]{16}$")

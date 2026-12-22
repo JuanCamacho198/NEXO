@@ -15,6 +15,7 @@
  *
  * A failing addon is silent: no toast, no dialog, no retry.
  */
+import { invoke } from '@tauri-apps/api/core';
 import {
   ID_PREFIXES,
   TtlCache,
@@ -107,21 +108,40 @@ export interface LibraryMetadataResult {
 /** A metadata response as cached: `null` records "asked, nothing to say". */
 type CachedMeta = MetaPreview | null;
 
+const ISBN13_DIGITS_RE = /^\d{13}$/;
+
 /**
- * The ids this book can be asked about.
+ * The ids this book can be asked about, ordered **ISBN-first** for cascading
+ * remote enrichment:
  *
- * Older Discover downloads used the namespaced catalog id as the LOCAL book id,
- * so a row whose `source_item_id` never landed still carries the identity the
- * addon minted in its `id`. Only a frozen `ID_PREFIXES` namespace is accepted —
- * anything else stays a guess and is dropped by `candidateIds`.
+ * 1. `isbn:<isbn13>` when the row carries a validated 13-digit ISBN.
+ * 2. `sourceItemId` (or legacy namespaced local `id`) when it belongs to a
+ *    frozen `ID_PREFIXES` namespace and differs from the ISBN candidate.
  */
 function libraryCandidateIds(book: LibraryMetadataBook): string[] {
+  const ordered: string[] = [];
+  const pushUnique = (value: string): void => {
+    if (!ordered.includes(value)) ordered.push(value);
+  };
+
+  const isbn13 = typeof book.isbn13 === 'string' ? book.isbn13.trim() : '';
+  if (ISBN13_DIGITS_RE.test(isbn13)) {
+    pushUnique(`isbn:${isbn13}`);
+  }
+
+  for (const id of candidateIds(book)) {
+    pushUnique(id);
+  }
+
   const sourceItemId = typeof book.sourceItemId === 'string' ? book.sourceItemId.trim() : '';
   if (sourceItemId.length === 0) {
     const id = typeof book.id === 'string' ? book.id.trim() : '';
-    if ((ID_PREFIXES as readonly string[]).some((prefix) => id.startsWith(prefix))) return [id];
+    if ((ID_PREFIXES as readonly string[]).some((prefix) => id.startsWith(prefix))) {
+      pushUnique(id);
+    }
   }
-  return candidateIds(book);
+
+  return ordered;
 }
 
 function fieldPatch(changed: LibraryMetaPatch): LibraryMetaPatch {
@@ -284,6 +304,18 @@ export class LibraryMetadataService {
 /** Production write-back over the library port (the same routine import uses). */
 export class TauriLibraryMetadataPersistence implements LibraryMetadataPersistence {
   constructor(private readonly port: LibraryPort = new TauriLibraryAdapter()) {}
+
+  async updateFields(bookId: string, patch: LibraryMetaPatch): Promise<void> {
+    const description = patch.description ?? null;
+    const publisher = patch.publisher ?? null;
+    const tags = patch.tags && patch.tags.length > 0 ? patch.tags.join(', ') : null;
+    if (description === null && publisher === null && tags === null) return;
+    // `applyRemoteBookMetadata` is strictly fill-only in SQLite: existing local
+    // values are never overwritten and reading progress is untouched.
+    await invoke('applyRemoteBookMetadata', {
+      rows: [{ bookId, description, publisher, tags }],
+    });
+  }
 
   async updateCover(bookId: string, cover: LibraryCoverBytes): Promise<void> {
     await this.port.upsertBookCover({

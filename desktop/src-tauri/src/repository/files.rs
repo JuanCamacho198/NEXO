@@ -2,6 +2,7 @@ use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
 use crate::filename::{book_path_segment, canonical_extension, canonical_stem};
 use crate::models::BookFormat;
+use crate::services::book_metadata::extract_metadata_from_bytes;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -11,44 +12,42 @@ use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 /// Result of reading a book file's declared metadata, at the seam where the
-/// bytes are already in memory. The three-way shape is the point:
-///
-/// - `NotApplicable` — nothing to read: a non-EPUB format, or bytes that are
-///   not a readable EPUB. The file was not (or could not be) inspected.
-/// - `Read(None)` — the OPF WAS read and declares no `<dc:language>`. The book
-///   genuinely has no language, and storing NULL is the CORRECT answer.
-/// - `Read(Some(tag))` — the OPF declares a language, already normalised.
-///
-/// The distinction between the last two is what keeps a book with no language
-/// out of the "we could not read it" bucket, so the sync path never invents a
-/// language it did not find.
+/// bytes are already in memory.
 enum DeclaredLanguage {
     NotApplicable,
     Read(Option<String>),
 }
 
-/// Extract the language declared by an EPUB's OPF.
-///
-/// The bytes are read through [`Cursor`], a seekable in-memory reader, so the
-/// ZIP index is walkable without touching the filesystem: the sync/download
-/// path has the bytes in memory at the seam this is called from, not a path.
-/// The extraction itself is the same `EpubDoc::mdata("language")` call the
-/// manual-import path uses — there is deliberately no second parser here.
+/// Extract the language declared by an EPUB's OPF from in-memory bytes.
 fn read_declared_language(format: &str, data: &[u8]) -> DeclaredLanguage {
     if BookFormat::parse(format) != Some(BookFormat::Epub) {
         return DeclaredLanguage::NotApplicable;
     }
-    // `from_reader` parses the ZIP from a reader that implements `Read + Seek`;
-    // `Cursor` over the in-memory bytes is exactly that, so no file is opened.
     let Ok(doc) = epub::doc::EpubDoc::from_reader(Cursor::new(data)) else {
-        // Unreadable bytes are "not inspected", NOT "no language": the two must
-        // never collapse into one, or an unreadable file would be written with a
-        // language it does not declare.
         return DeclaredLanguage::NotApplicable;
     };
     DeclaredLanguage::Read(
         doc.mdata("language").map(|meta| meta.value.trim().to_string()).filter(|v| !v.is_empty()),
     )
+}
+
+struct DeclaredFileMetadata {
+    language: Option<String>,
+    isbn13: Option<String>,
+}
+
+/// Extract language and ISBN-13 declared by an EPUB or PDF from the in-memory
+/// bytes already held at the sync/download seam.
+fn read_declared_file_metadata(format: &str, data: &[u8]) -> DeclaredFileMetadata {
+    let language = match read_declared_language(format, data) {
+        DeclaredLanguage::Read(lang) => lang,
+        DeclaredLanguage::NotApplicable => None,
+    };
+    let extracted = extract_metadata_from_bytes(format, data);
+    DeclaredFileMetadata {
+        language: language.or_else(|| extracted.as_ref().and_then(|m| m.language.clone())),
+        isbn13: extracted.and_then(|m| m.isbn13),
+    }
 }
 
 pub fn update_book_progress(
@@ -97,7 +96,39 @@ pub fn save_book_file(
         format,
         source_addon_id,
         source_item_id,
-    )
+    )?;
+
+    // If a simple format was packaged into an EPUB and no cover exists yet,
+    // extract its embedded or generated typographic cover into book_covers.
+    let raw_fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
+    let was_packaged = crate::models::ImportableFormat::from_extension(raw_fmt)
+        .is_some_and(|f| f.needs_epub_packaging());
+    if was_packaged {
+        let has_cover: bool = repo
+            .connection
+            .query_row(
+                "SELECT 1 FROM book_covers WHERE book_id = ?1 AND deleted_at IS NULL LIMIT 1",
+                params![book_id],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if !has_cover {
+            if let Ok(Some(file_path)) = repo
+                .connection
+                .query_row(
+                    "SELECT file_path FROM books WHERE id = ?1 AND deleted_at IS NULL LIMIT 1",
+                    params![book_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+            {
+                let _ = repo.extract_epub_cover(app, Path::new(&file_path), book_id);
+            }
+        }
+    }
+
+    Ok(())
 }
 
 /// File-first, then DB: the destination is written (temp `.part` → rename)
@@ -151,7 +182,22 @@ pub(crate) fn save_book_file_with_provenance_under(
         )
         .optional()?;
 
-    let fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
+    let raw_fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
+    let (fmt, effective_data): (&str, std::borrow::Cow<'_, [u8]>) = if let Some(import_fmt) =
+        crate::models::ImportableFormat::from_extension(raw_fmt)
+            .filter(|f| f.needs_epub_packaging())
+    {
+        let fallback_title = title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or(book_id);
+        let bytes = crate::services::epub_packager::package_bytes_to_epub_bytes(
+            data,
+            import_fmt,
+            fallback_title,
+            author,
+        )?;
+        (BookFormat::Epub.as_str(), std::borrow::Cow::Owned(bytes))
+    } else {
+        (raw_fmt, std::borrow::Cow::Borrowed(data))
+    };
     let is_new_row = existing_path.is_none();
 
     // Always target the sanitized destination. A legacy row (created before the
@@ -188,17 +234,9 @@ pub(crate) fn save_book_file_with_provenance_under(
         existing_path.as_deref().is_some_and(|path| Path::new(path) != destination.as_path());
     let reveal = repaired || source_item_id.is_some();
 
-    write_book_file(&destination, data)?;
+    write_book_file(&destination, effective_data.as_ref())?;
 
-    // The OPF language is read HERE, from the bytes already in memory, because
-    // the sync/download path (`saveBookFile` over IPC) never supplies it as
-    // metadata. `Cursor` makes those bytes a seekable reader, so the ZIP is
-    // walkable without a second open of the file we just wrote. Manual import
-    // does not route through here, so its own extraction is unaffected.
-    let declared_language = match read_declared_language(fmt, data) {
-        DeclaredLanguage::Read(language) => language,
-        DeclaredLanguage::NotApplicable => None,
-    };
+    let declared = read_declared_file_metadata(fmt, effective_data.as_ref());
 
     if let Err(err) = commit_book_file_row(
         repo,
@@ -209,7 +247,8 @@ pub(crate) fn save_book_file_with_provenance_under(
             title,
             author,
             fmt,
-            language: declared_language,
+            language: declared.language,
+            isbn13: declared.isbn13,
             source_addon_id,
             source_item_id,
         },
@@ -334,6 +373,7 @@ struct BookFileRow<'a> {
     author: Option<&'a str>,
     fmt: &'a str,
     language: Option<String>,
+    isbn13: Option<String>,
     source_addon_id: Option<&'a str>,
     source_item_id: Option<&'a str>,
 }
@@ -347,6 +387,7 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
         author,
         fmt,
         language,
+        isbn13,
         source_addon_id,
         source_item_id,
     } = row;
@@ -356,10 +397,11 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
     let supplied_title = title.map(str::trim).filter(|v| !v.is_empty());
     let supplied_author = author.map(str::trim).filter(|v| !v.is_empty());
     let supplied_language = language.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    let supplied_isbn13 = isbn13.as_deref().map(str::trim).filter(|v| !v.is_empty());
     let transaction = repo.connection.unchecked_transaction()?;
     transaction.execute(
-        "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, language, source_addon_id, source_item_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'local', 0, 0, ?6, ?6, 1, ?9, ?10, ?11)
+        "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, language, source_addon_id, source_item_id, isbn13)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'local', 0, 0, ?6, ?6, 1, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                  file_path = excluded.file_path,
                  format = excluded.format,
@@ -368,6 +410,7 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
                  language = CASE WHEN ?9 IS NOT NULL THEN ?9 ELSE books.language END,
                  source_addon_id = COALESCE(?10, books.source_addon_id),
                  source_item_id = COALESCE(?11, books.source_item_id),
+                 isbn13 = COALESCE(?12, books.isbn13),
                  updated_at = excluded.updated_at,
                  version = version + 1",
         params![
@@ -381,7 +424,8 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
             supplied_author,
             supplied_language,
             source_addon_id,
-            source_item_id
+            source_item_id,
+            supplied_isbn13
         ],
     )?;
     // A cleared flag is warranted only for a repair: a legacy row created before
@@ -1055,5 +1099,67 @@ mod tests {
                 params![book_id, file_path, now],
             )
             .expect("seed hidden row");
+    }
+
+    #[test]
+    fn save_book_file_packages_txt_html_and_md_into_canonical_epub_with_provenance() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let books_dir = dir.path().join("books");
+        let repo = new_repository();
+
+        let cases = [
+            ("book-txt-1", "txt", b"Chapter 1\n\nIt was the best of times.".as_slice(), "gutendex:98"),
+            (
+                "book-html-1",
+                "html",
+                b"<html><head><title>Frankenstein</title></head><body><h1>Letter 1</h1><p>You will rejoice.</p></body></html>".as_slice(),
+                "gutendex:84",
+            ),
+            ("book-md-1", "md", b"# Notes\n\nHello **world**.".as_slice(), "addon:md-1"),
+        ];
+
+        for (book_id, source_fmt, raw_bytes, source_item_id) in cases {
+            save_book_file_with_provenance_under(
+                &repo,
+                &books_dir,
+                book_id,
+                raw_bytes,
+                Some("Catalog Title"),
+                Some("Catalog Author"),
+                Some(source_fmt),
+                Some("addon-abc123"),
+                Some(source_item_id),
+            )
+            .expect("save packaged book");
+
+            let (stored_path, stored_fmt, stored_addon, stored_item): (
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+            ) = repo
+                .connection
+                .query_row(
+                    "SELECT file_path, format, source_addon_id, source_item_id FROM books WHERE id = ?1",
+                    params![book_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .expect("row persisted");
+
+            assert_eq!(stored_fmt, "epub", "format for {source_fmt} must be stored as epub");
+            assert!(
+                stored_path.ends_with(".epub"),
+                "file path for {source_fmt} must end with .epub: {stored_path}"
+            );
+            assert_eq!(stored_addon.as_deref(), Some("addon-abc123"));
+            assert_eq!(stored_item.as_deref(), Some(source_item_id));
+
+            let doc = epub::doc::EpubDoc::new(&stored_path)
+                .expect("packaged output must open as a valid EPUB 3 archive");
+            assert!(
+                doc.mdata("creator").is_some_and(|m| m.value == "Catalog Author"),
+                "catalog author should be preserved in packaged EPUB for {source_fmt}"
+            );
+        }
     }
 }

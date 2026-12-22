@@ -72,6 +72,18 @@ export interface CatalogSourceInfo {
   kind: CatalogSourceKind;
 }
 
+/** Canonical downloadable formats supported by the desktop download + import pipeline. */
+export type DownloadFormat = 'epub' | 'pdf' | 'html' | 'txt' | 'md';
+
+/** One selectable, verified HTTPS download option extracted from `CatalogBook.formats`. */
+export interface DownloadFormatOption {
+  format: DownloadFormat;
+  label: string;
+  url: string;
+  mimeType: string;
+  recommended: boolean;
+}
+
 export interface CatalogBook {
   id: string;
   provider: string;

@@ -13,7 +13,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { BulkImportDomainState } from '$lib/shared/stores/BulkImportDomainState.svelte';
 import { pickFile, pickFolder } from '$lib/shared/services/FilePicker';
 import { importBook } from '$lib/shared/services/BookImportService';
+import { enrichLibraryBookAfterImport } from '$lib/shared/services/addons/libraryMetadata';
 import { extractPdfMetadata } from '$lib/shared/services/pdfThumbnail';
+import { extractEpubImportMetadata } from '$lib/shared/services/epubImportMetadata';
 
 vi.mock('$lib/shared/services/FilePicker', () => ({
   pickFile: vi.fn(),
@@ -21,6 +23,9 @@ vi.mock('$lib/shared/services/FilePicker', () => ({
 }));
 vi.mock('$lib/shared/services/BookImportService', () => ({
   importBook: vi.fn(),
+}));
+vi.mock('$lib/shared/services/addons/libraryMetadata', () => ({
+  enrichLibraryBookAfterImport: vi.fn(),
 }));
 vi.mock('$lib/shared/services/pdfThumbnail', () => ({
   extractPdfMetadata: vi.fn(async () => ({})),
@@ -221,14 +226,61 @@ describe('FR-BI2 — error banner auto-dismiss and dedup', () => {
 describe('single-file import rejects an unknown format', () => {
   it('shows an error and never imports a file whose extension is not a book format', async () => {
     const state = freshState();
-    pickFileMock.mockResolvedValue({ name: 'notes.txt', path: '/tmp/notes.txt' });
+    pickFileMock.mockResolvedValue({ name: 'notes.docx', path: '/tmp/notes.docx' });
 
     await state.handleImportFile();
 
     expect(importBookMock).not.toHaveBeenCalled();
     expect(vi.mocked(extractPdfMetadata)).not.toHaveBeenCalled();
     expect(state.importNotice?.status).toBe('error');
-    expect(state.importNotice?.fileName).toBe('notes.txt');
+    expect(state.importNotice?.fileName).toBe('notes.docx');
     expect(state.isImporting).toBe(false);
   });
+});
+
+describe('single-file import accepts Wave 1 simple formats', () => {
+  it.each([
+    ['notes.txt', 'notes'],
+    ['guide.md', 'guide'],
+    ['README.markdown', 'README'],
+    ['article.html', 'article'],
+    ['page.htm', 'page'],
+  ])(
+    'imports %s as epub without running raw EPUB/PDF metadata extractors or overwriting Rust title',
+    async (fileName) => {
+      const state = freshState();
+      pickFileMock.mockResolvedValue({ name: fileName, path: `/tmp/${fileName}` });
+      importBookMock.mockResolvedValue({
+        id: 'book-packaged',
+        title: 'Extracted Title',
+        isbn13: '9780141439518',
+        language: 'en',
+        genre: 'Fiction',
+      } as never);
+
+      await state.handleImportFile();
+
+      expect(vi.mocked(extractEpubImportMetadata)).not.toHaveBeenCalled();
+      expect(vi.mocked(extractPdfMetadata)).not.toHaveBeenCalled();
+      expect(importBookMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourcePath: `/tmp/${fileName}`,
+          format: 'epub',
+        }),
+        expect.any(Function),
+      );
+      expect(importBookMock.mock.calls[0]?.[0]?.title).toBeUndefined();
+      expect(vi.mocked(enrichLibraryBookAfterImport)).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'book-packaged',
+          title: 'Extracted Title',
+          isbn13: '9780141439518',
+          language: 'en',
+          genre: 'Fiction',
+        }),
+      );
+      expect(state.importNotice?.status).toBe('success');
+      expect(state.importNotice?.fileName).toBe('Extracted Title');
+    },
+  );
 });

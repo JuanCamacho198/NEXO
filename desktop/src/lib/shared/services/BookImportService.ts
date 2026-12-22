@@ -26,6 +26,12 @@ export type BookDto = {
   totalPages: number;
   createdAt: string;
   updatedAt: string;
+  genre?: string | null;
+  language?: string | null;
+  publicationDate?: string | null;
+  sourceAddonId?: string | null;
+  sourceItemId?: string | null;
+  isbn13?: string | null;
 };
 
 export type ImportProgress = {

@@ -20,10 +20,7 @@ class DefaultPdfParserService(
                 val renderer = PdfRenderer(fileDescriptor)
 
                 try {
-                    // PdfRenderer exposes no document title; the importer knows a better
-                    // name than this file's (the catalog title or the picked file name).
-                    val title: String? = null
-                    val author: String? = null
+                    val extracted = PdfXmpMetadataExtractor.extract(file)
                     val pageCount = renderer.pageCount
                     val fileSizeBytes = file.length()
 
@@ -50,11 +47,15 @@ class DefaultPdfParserService(
                         }
 
                     PdfMetadata(
-                        title = title,
-                        author = author,
+                        title = extracted.title,
+                        author = extracted.author,
                         pageCount = pageCount,
                         fileSizeBytes = fileSizeBytes,
                         coverBytes = coverBytes,
+                        description = extracted.description,
+                        language = extracted.language,
+                        tags = extracted.tags,
+                        isbn13 = extracted.isbn13,
                     )
                 } finally {
                     renderer.close()

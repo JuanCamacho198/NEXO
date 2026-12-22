@@ -224,7 +224,7 @@ fn find_guide_cover_href(epub_path: &Path, root_file: &Path) -> Option<String> {
 }
 
 fn heuristic_cover_from_resources<R: Read + std::io::Seek>(doc: &EpubDoc<R>) -> Option<String> {
-    let image_exts = ["jpg", "jpeg", "png", "webp"];
+    let image_exts = ["jpg", "jpeg", "png", "webp", "gif", "svg"];
     let mut first_image: Option<String> = None;
     let mut cover_candidate: Option<String> = None;
 
@@ -251,7 +251,7 @@ fn heuristic_cover_from_resources<R: Read + std::io::Seek>(doc: &EpubDoc<R>) -> 
 fn heuristic_cover_from_zip(epub_path: &Path) -> Option<String> {
     let file = std::fs::File::open(epub_path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
-    let image_exts = ["jpg", "jpeg", "png", "webp"];
+    let image_exts = ["jpg", "jpeg", "png", "webp", "gif", "svg"];
     let mut first_image: Option<String> = None;
     let mut cover_candidate: Option<String> = None;
 

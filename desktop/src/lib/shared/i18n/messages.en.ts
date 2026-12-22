@@ -934,6 +934,8 @@ export const messagesEn = {
   'synopsis.readMore': 'Read more',
   'synopsis.readLess': 'Read less',
   'discover.formats': 'Formats:',
+  'discover.recommended': 'Recommended',
+  'discover.downloadFormatLabel': 'Download format',
   'discover.externalGutenberg': 'View on Gutenberg',
   'discover.externalOpenLibrary': 'View on Open Library',
   'discover.byAuthors': 'by {{authors}}',
@@ -1249,7 +1251,8 @@ export const messagesEn = {
   'import.importing': 'Importing to library...',
   'import.complete': 'Import complete',
   'import.failed': 'Import failed',
-  'import.unsupportedFormat': 'This file type is not supported. Choose an EPUB or PDF file.',
+  'import.unsupportedFormat':
+    'This file type is not supported. Choose an EPUB, PDF, TXT, Markdown, or HTML file.',
   'import.emptyPath': 'Import command failed. Selected file path is empty.',
   'import.bannerImporting': 'Importing «{{name}}»...',
   'import.bannerSuccess': '«{{name}}» added to your library',
@@ -1723,7 +1726,7 @@ export const messagesEn = {
   'home.viewAll': 'View all',
   'home.greetingImport': 'Import',
   'home.welcome.title': 'Start your library',
-  'home.welcome.body': 'Import an ePub or PDF, or try a sample book.',
+  'home.welcome.body': 'Import an EPUB, PDF, TXT, MD, or HTML file, or try a sample book.',
   'home.welcome.import': 'Import book',
   'home.welcome.sample': 'Open sample book',
   'home.continue.progress': 'Progress',
@@ -2219,7 +2222,8 @@ export const messagesEn = {
   tour_done: 'Done',
   tour_step_of: '{{current}} of {{total}}',
   tour_library_v1_1_title: 'Start your library',
-  tour_library_v1_1_body: 'Click "Import book" to add your EPUB or PDF files, or try a free book.',
+  tour_library_v1_1_body:
+    'Click "Import book" to add your EPUB, PDF, TXT, MD, or HTML files, or try a free book.',
   tour_library_v1_2_title: 'Find free books',
   tour_library_v1_2_body:
     'Search thousands of public-domain classics and add them to your library.',

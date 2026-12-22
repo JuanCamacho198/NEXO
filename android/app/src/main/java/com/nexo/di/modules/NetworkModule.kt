@@ -895,6 +895,24 @@ object NetworkModule {
             libraryRepository = libraryRepository,
             tempDir = java.io.File(context.cacheDir, "catalog"),
             booksDir = java.io.File(context.filesDir, "books"),
+            simpleFormatPackager =
+                com.nexo.domain.usecase.SimpleFormatPackager { sourceFile, format, fallbackTitle, outputFile ->
+                    val simpleFormat =
+                        when (format.lowercase()) {
+                            "txt" -> com.nexo.data.epub.SimpleBookFormat.TXT
+                            "md", "markdown" -> com.nexo.data.epub.SimpleBookFormat.MARKDOWN
+                            "html", "htm", "xhtml" -> com.nexo.data.epub.SimpleBookFormat.HTML
+                            else -> throw IllegalArgumentException("Unsupported simple format: $format")
+                        }
+                    sourceFile.inputStream().use { input ->
+                        com.nexo.data.epub.SimpleFormatEpubPackager.packageToFile(
+                            inputStream = input,
+                            format = simpleFormat,
+                            fallbackTitle = fallbackTitle,
+                            outputFile = outputFile,
+                        )
+                    }
+                },
         )
 
     // ── Reader-selection translation + definition ───────────────────────

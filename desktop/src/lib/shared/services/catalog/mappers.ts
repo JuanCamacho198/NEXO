@@ -9,7 +9,12 @@ import {
   BUILTIN_OPENLIBRARY,
   BUILTIN_STANDARD_EBOOKS,
 } from './CatalogProvider';
-import type { CatalogBook, PagedResult } from './CatalogProvider';
+import type {
+  CatalogBook,
+  DownloadFormat,
+  DownloadFormatOption,
+  PagedResult,
+} from './CatalogProvider';
 
 export interface GutendexAuthor {
   name: string;
@@ -109,8 +114,126 @@ export function mapOpenLibraryDoc(doc: OpenLibraryDoc): CatalogBook | null {
   };
 }
 
-const EPUB_MIMES = ['application/epub+zip', 'application/x-mobipocket-ebook'];
-const FALLBACK_MIMES = ['text/plain', 'text/html', 'application/pdf'];
+const DOWNLOAD_FORMAT_ORDER: readonly DownloadFormat[] = ['epub', 'pdf', 'html', 'txt', 'md'];
+const FALLBACK_FORMAT_ORDER: readonly DownloadFormat[] = ['txt', 'html', 'pdf', 'md', 'epub'];
+
+const DOWNLOAD_FORMAT_LABELS: Readonly<Record<DownloadFormat, string>> = {
+  epub: 'EPUB',
+  pdf: 'PDF',
+  html: 'HTML',
+  txt: 'TXT',
+  md: 'MD',
+};
+
+const UTF8_CHARSET_RE = /charset\s*=\s*utf-?8\b/i;
+const ANY_CHARSET_RE = /charset\s*=/i;
+
+function canonicalDownloadFormat(mimeEssence: string): DownloadFormat | null {
+  switch (mimeEssence) {
+    case 'application/epub+zip':
+      return 'epub';
+    case 'application/pdf':
+      return 'pdf';
+    case 'text/html':
+    case 'application/xhtml+xml':
+      return 'html';
+    case 'text/plain':
+      return 'txt';
+    case 'text/markdown':
+    case 'text/x-markdown':
+      return 'md';
+    default:
+      return null;
+  }
+}
+
+function isZipArchiveUrl(url: string): boolean {
+  const withoutHashOrQuery = url.split(/[?#]/, 1)[0] ?? '';
+  return withoutHashOrQuery.toLowerCase().endsWith('.zip');
+}
+
+function scoreFormatVariant(
+  format: DownloadFormat,
+  essence: string,
+  params: string,
+  url: string,
+): number {
+  let score = 0;
+  if (UTF8_CHARSET_RE.test(params)) {
+    score += 30;
+  } else if (!ANY_CHARSET_RE.test(params)) {
+    score += 20;
+  } else {
+    score += 10;
+  }
+  if (format === 'html' && essence === 'text/html') {
+    score += 2;
+  }
+  if (!isZipArchiveUrl(url)) {
+    score += 5;
+  }
+  return score;
+}
+
+/**
+ * Extract all supported, verified HTTPS download options from a `formats` map
+ * (e.g. Gutendex or an addon catalog).
+ *
+ * - Matches MIME types with or without charset parameters.
+ * - Excludes `.zip` archive URLs for plain text / HTML / Markdown formats.
+ * - Deduplicates by canonical format (`epub`, `pdf`, `html`, `txt`, `md`),
+ *   preferring UTF-8 and non-zipped URLs when multiple variants exist.
+ * - Orders deterministically: `epub` first (`recommended: true`), then `pdf`,
+ *   `html`, `txt`, `md`.
+ * - Ignores unsupported formats (e.g. MOBI, RDF, images).
+ */
+export function resolveDownloadOptions(
+  formats: Record<string, string> | undefined,
+): DownloadFormatOption[] {
+  if (!formats) return [];
+  const bestByFormat = new Map<DownloadFormat, { option: DownloadFormatOption; score: number }>();
+
+  for (const [rawMime, rawUrl] of Object.entries(formats)) {
+    if (typeof rawUrl !== 'string') continue;
+    const url = rawUrl.trim();
+    if (!url.startsWith('https://')) continue;
+
+    const semicolon = rawMime.indexOf(';');
+    const essence = (semicolon === -1 ? rawMime : rawMime.slice(0, semicolon)).trim().toLowerCase();
+    const params = semicolon === -1 ? '' : rawMime.slice(semicolon + 1).trim();
+
+    const format = canonicalDownloadFormat(essence);
+    if (format === null) continue;
+
+    // Gutendex often lists `.zip` archives under `text/plain` or `text/html`.
+    // The EPUB packager consumes raw text/markup, never a zip container.
+    if ((format === 'txt' || format === 'html' || format === 'md') && isZipArchiveUrl(url)) {
+      continue;
+    }
+
+    const score = scoreFormatVariant(format, essence, params, url);
+    const existing = bestByFormat.get(format);
+    if (!existing || score > existing.score) {
+      bestByFormat.set(format, {
+        score,
+        option: {
+          format,
+          label: DOWNLOAD_FORMAT_LABELS[format],
+          url,
+          mimeType: rawMime.trim(),
+          recommended: format === 'epub',
+        },
+      });
+    }
+  }
+
+  const ordered: DownloadFormatOption[] = [];
+  for (const format of DOWNLOAD_FORMAT_ORDER) {
+    const entry = bestByFormat.get(format);
+    if (entry) ordered.push(entry.option);
+  }
+  return ordered;
+}
 
 function digitsOf(value: string): string {
   return value.replace(/\D/g, '');
@@ -130,15 +253,19 @@ export function firstIsbn10(isbns: string[]): string | null {
 
 /**
  * Deterministic download priority: EPUB-first (or fallback-first when
- * `preferEpub` is false). First `https://` match wins, else UNAVAILABLE_DOWNLOAD.
+ * `preferEpub` is false). First supported `https://` match wins (preferring
+ * UTF-8 and non-zipped text/markup variants), else UNAVAILABLE_DOWNLOAD.
  */
 export function resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
-  const order = preferEpub
-    ? [...EPUB_MIMES, ...FALLBACK_MIMES]
-    : [...FALLBACK_MIMES, ...EPUB_MIMES];
-  for (const mime of order) {
-    const url = formats[mime];
-    if (typeof url === 'string' && url.startsWith('https://')) return url;
+  const options = resolveDownloadOptions(formats);
+  if (options.length === 0) {
+    throw catalogError('UNAVAILABLE_DOWNLOAD', 'no usable format');
+  }
+  if (preferEpub) return options[0].url;
+  const byFormat = new Map(options.map((option) => [option.format, option.url]));
+  for (const format of FALLBACK_FORMAT_ORDER) {
+    const url = byFormat.get(format);
+    if (url !== undefined) return url;
   }
   throw catalogError('UNAVAILABLE_DOWNLOAD', 'no usable format');
 }

@@ -11,6 +11,7 @@ import com.nexo.debug.SentryMetrics
 import com.nexo.domain.discover.DiscoverDetailStatus
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
 import com.nexo.domain.session.ActiveUserProvider
@@ -150,7 +151,7 @@ class DiscoverSectionViewModel(
      * The job lives in [viewModelScope]; dismissing the sheet does NOT cancel
      * it — only [cancelDownload] or opening a different book does.
      */
-    fun startDownload() {
+    fun startDownload(selectedOption: CatalogDownloadOption? = null) {
         val useCase = downloadAndImportBookUseCase
         if (useCase == null) {
             DebugLog.warn(TAG, "startDownload ignored: download unavailable")
@@ -161,7 +162,8 @@ class DiscoverSectionViewModel(
             DebugLog.warn(TAG, "startDownload ignored: no detail open")
             return
         }
-        if (book.downloadUrl.isNullOrBlank()) {
+        val effectiveUrl = selectedOption?.url?.takeIf { it.isNotBlank() } ?: book.downloadUrl
+        if (effectiveUrl.isNullOrBlank()) {
             DebugLog.warn(TAG, "startDownload failed: blank downloadUrl for ${book.id}")
             _uiState.update {
                 it.copy(download = DownloadImportState.Failure(CatalogErrorCode.UNAVAILABLE_DOWNLOAD))
@@ -183,7 +185,7 @@ class DiscoverSectionViewModel(
         _uiState.update { it.copy(download = DownloadImportState.Downloading(0L, null)) }
         downloadJob =
             viewModelScope.launch(mainDispatcher) {
-                useCase(activeUser.requireUserId(), book).collect { state ->
+                useCase(activeUser.requireUserId(), book, selectedOption).collect { state ->
                     // The synchronous preset above already rendered progress; the
                     // flow's leading Idle would flicker back, so skip it.
                     if (state is DownloadImportState.Idle) return@collect
