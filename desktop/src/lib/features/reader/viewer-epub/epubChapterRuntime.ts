@@ -728,9 +728,11 @@ export function mountHighlightOverlayOnWindow(win: ChapterFrameWindow, doc: Docu
     try {
       const keepSearch = cssHighlights.get('nexo-search');
       const keepSearchActive = cssHighlights.get('nexo-search-active');
+      const keepTtsActive = cssHighlights.get('nexo-tts-active');
       cssHighlights.clear();
       if (keepSearch) cssHighlights.set('nexo-search', keepSearch);
       if (keepSearchActive) cssHighlights.set('nexo-search-active', keepSearchActive);
+      if (keepTtsActive) cssHighlights.set('nexo-tts-active', keepTtsActive);
       for (const label of Object.keys(byColor)) {
         const ranges = byColor[label]!;
         const hlObj = new HighlightClass();

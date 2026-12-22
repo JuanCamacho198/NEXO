@@ -69,6 +69,12 @@
     type EpubJumpReason,
   } from '$lib/features/reader/viewer-epub/useEpubJumpHistory.svelte';
   import ReaderJumpBackPill from '$lib/features/reader/chrome/ReaderJumpBackPill.svelte';
+  import {
+    clearTtsHighlightInIframe,
+    extractChapterSentences,
+    highlightTtsSentenceInIframe,
+  } from '$lib/features/reader/viewer-epub/epubTtsHighlight';
+  import type { SpokenSentence } from '$lib/features/reader/tts/types';
 
   /**
    * How long a turn is queued for while a chapter's layout settles and any
@@ -1014,6 +1020,57 @@
     } catch {
       // Torn-down or unreadable frame: the parent dismiss covers it.
     }
+  }
+
+  export function extractTtsChapterSentences(): {
+    sentences: SpokenSentence[];
+    firstVisibleIndex: number;
+  } {
+    return extractChapterSentences(iframeEl, scrollContainerEl);
+  }
+
+  export function highlightTtsSentence(sentence: SpokenSentence | null): void {
+    highlightTtsSentenceInIframe(iframeEl, scrollContainerEl, sentence, themeMode, () => {
+      pagination.syncPageFromScroll();
+    });
+  }
+
+  export function clearTtsHighlight(): void {
+    clearTtsHighlightInIframe(iframeEl);
+  }
+
+  function waitForChapterRender(targetOrder: number, timeoutMs = 4000): Promise<boolean> {
+    return new Promise((resolve) => {
+      const start = Date.now();
+      const poll = (): void => {
+        if (lastRenderedChapter === targetOrder && iframeEl?.contentDocument?.body) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() - start >= timeoutMs) {
+          resolve(false);
+          return;
+        }
+        setTimeout(poll, 60);
+      };
+      poll();
+    });
+  }
+
+  export async function advanceTtsChapter(): Promise<boolean> {
+    const nextOrder = navigation.currentChapterIndex + 1;
+    if (nextOrder >= documentTotal) return false;
+    navigation.goToChapter(nextOrder);
+    navigation.clearPendingFragment();
+    return waitForChapterRender(nextOrder);
+  }
+
+  export async function retreatTtsChapter(): Promise<boolean> {
+    const prevOrder = navigation.currentChapterIndex - 1;
+    if (prevOrder < 0) return false;
+    navigation.goToChapter(prevOrder);
+    navigation.clearPendingFragment();
+    return waitForChapterRender(prevOrder);
   }
   function getThemeBgColor(): string {
     return zoomTheme.getThemeBgColor();

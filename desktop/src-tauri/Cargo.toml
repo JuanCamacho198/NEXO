@@ -35,6 +35,9 @@ tauri-plugin-process = "2"
 thiserror = "1.0.69"
 uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
+bzip2 = "0.5"
+tar = "0.4"
+libloading = "0.8"
 epub = "2.1"
 lopdf = "0.44.0"
 sha2 = "0.10"
@@ -43,7 +46,7 @@ futures-util = { version = "0.3", default-features = false }
 url = "2"
 unicode-normalization = "0.1"
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"

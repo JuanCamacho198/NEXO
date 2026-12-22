@@ -28,12 +28,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +72,9 @@ import com.nexo.presentation.viewmodel.reader.readerEngine
 import com.nexo.ui.components.molecules.ReadingProgressBar
 import com.nexo.ui.components.molecules.reader.ReaderNoticeHost
 import com.nexo.ui.components.molecules.reader.ReaderNoticeVisuals
+import com.nexo.ui.components.reader.tts.ReadAloudBar
+import com.nexo.ui.components.reader.tts.VoicePickerSheet
+import com.nexo.ui.components.reader.tts.formatMegabytes
 import com.nexo.ui.tour.LocalTourTargets
 import com.nexo.ui.tour.TourTargetIds
 import com.nexo.ui.tour.tourTarget
@@ -96,8 +101,13 @@ fun ReaderScreen(
     val sleepTimerUiState by viewModel.sleepTimerUiState.collectAsStateWithLifecycle()
     val sessionUiState by viewModel.sessionUiState.collectAsStateWithLifecycle()
     val annotationUiState by viewModel.annotationUiState.collectAsStateWithLifecycle()
+    val readAloudUiState by viewModel.readAloudUiState.collectAsStateWithLifecycle()
+    val voicePackStatuses by viewModel.voicePackManager.statuses.collectAsStateWithLifecycle()
+    val totalTtsStorageBytes by viewModel.voicePackManager.totalStorageBytes.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val view = LocalView.current
+    val uiScope = rememberCoroutineScope()
 
     var showGoToPageDialog by remember { mutableStateOf(false) }
     var goToPageInput by remember { mutableStateOf("") }
@@ -296,6 +306,16 @@ fun ReaderScreen(
                     isPageBookmarked = pageBookmark != null,
                     onToggleSplitSettings = { viewModel.settingsManager.onToggleSplitSettings() },
                     onToggleToc = { viewModel.lifecycleHolder.onToggleTocSheet() },
+                    onToggleReadAloud = {
+                        viewModel.readAloudManager.toggleReadAloud(
+                            bookId = sessionUiState.selectedBookId,
+                            publication = sessionUiState.readiumPublication,
+                            currentLocator = sessionUiState.readiumLocator,
+                            bookFilePath = sessionUiState.bookFilePath,
+                            currentPdfPage = sessionUiState.currentPdfPage,
+                        )
+                    },
+                    isReadAloudActive = readAloudUiState.isBarVisible,
                     onToggleDebugPanel = { debugPanelVisible = !debugPanelVisible },
                     isOffline = isOffline,
                 )
@@ -483,6 +503,81 @@ fun ReaderScreen(
             )
         }
 
+        if (readAloudUiState.isBarVisible) {
+            ReadAloudBar(
+                state = readAloudUiState,
+                sleepTimerState = sleepTimerUiState,
+                sleepTimerRemainingFormatted =
+                    viewModel.sleepTimerManager.formatRemaining(sleepTimerUiState.remainingSecs),
+                onPreviousSentence = { viewModel.readAloudManager.previousSentence() },
+                onTogglePlayPause = {
+                    viewModel.readAloudManager.togglePlayPause(
+                        publication = sessionUiState.readiumPublication,
+                        currentLocator = sessionUiState.readiumLocator,
+                        bookFilePath = sessionUiState.bookFilePath,
+                        currentPdfPage = sessionUiState.currentPdfPage,
+                    )
+                },
+                onNextSentence = { viewModel.readAloudManager.nextSentence() },
+                onSelectSpeed = { viewModel.readAloudManager.setSpeed(it) },
+                onOpenVoicePicker = { viewModel.readAloudManager.openVoicePicker() },
+                onOpenSleepTimer = { showSleepTimerSheet = true },
+                onClose = { viewModel.readAloudManager.close() },
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding(),
+            )
+        }
+
+        if (readAloudUiState.showVoicePicker) {
+            VoicePickerSheet(
+                statuses = voicePackStatuses,
+                selectedPackId = readAloudUiState.selectedPackId,
+                selectedSpeakerId = readAloudUiState.selectedSpeakerId,
+                totalStorageBytes = totalTtsStorageBytes,
+                onSelectVoice = { packId, speakerId ->
+                    viewModel.readAloudManager.selectVoice(packId, speakerId)
+                },
+                onPreviewVoice = { packId, speakerId, samplePhrase ->
+                    viewModel.readAloudManager.previewVoice(packId, speakerId, samplePhrase)
+                },
+                onDownloadPack = { packId ->
+                    viewModel.voicePackManager.downloadPack(packId)
+                },
+                onCancelDownload = { packId ->
+                    viewModel.voicePackManager.cancelDownload(packId)
+                },
+                onDeletePack = { packId ->
+                    uiScope.launch {
+                        val freed = viewModel.voicePackManager.deletePack(packId)
+                        if (readAloudUiState.selectedPackId == packId) {
+                            viewModel.readAloudManager.selectVoice(
+                                com.nexo.presentation.viewmodel.reader.tts.VoicePackCatalog.DEVICE_ID,
+                            )
+                        }
+                        if (freed > 0L) {
+                            val msg =
+                                resources.getString(
+                                    com.nexo.feature.reader.R.string.read_aloud_delete_freed,
+                                    formatMegabytes(freed),
+                                )
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                ReaderNoticeVisuals(
+                                    msg,
+                                    com.nexo.domain.event.UiEvent
+                                        .ShowSnackbar(msg)
+                                        .tone,
+                                ),
+                            )
+                        }
+                    }
+                },
+                onDismiss = { viewModel.readAloudManager.dismissVoicePicker() },
+            )
+        }
+
         // Clear of the footer's progress line, so a notice never covers it.
         ReaderNoticeHost(
             hostState = snackbarHostState,
@@ -490,7 +585,14 @@ fun ReaderScreen(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 48.dp),
+                    .padding(
+                        bottom =
+                            when {
+                                readAloudUiState.isBarVisible && readAloudUiState.errorMessage != null -> 160.dp
+                                readAloudUiState.isBarVisible -> 124.dp
+                                else -> 48.dp
+                            },
+                    ),
         )
     }
 }

@@ -38,6 +38,12 @@
   import type { TocEntry } from '../chrome/ReaderTocPanel.svelte';
   import { debugState } from '$lib/shared/debug/debugState.svelte';
   import { setReaderError, clearReaderError } from '$lib/stores/readerErrorState.svelte';
+  import {
+    clearTtsHighlightInPdf,
+    extractPdfPageSentences,
+    highlightTtsSentenceInPdf,
+  } from '$lib/features/reader/viewer-pdf/pdfTtsHighlight';
+  import type { SpokenSentence } from '$lib/features/reader/tts/types';
 
   type PersistedHighlight = {
     id: string;
@@ -83,6 +89,7 @@
     onTocReady?: (entries: TocEntry[]) => void;
     externalTocNavigate?: TocEntry | null;
     persistedHighlights?: PersistedHighlight[];
+    onManualPageTurn?: () => void;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
   };
   const DEFAULT_READER_SETTINGS: ReaderSettings = {
@@ -127,6 +134,7 @@
     onTocReady,
     externalTocNavigate = null,
     persistedHighlights = [],
+    onManualPageTurn,
     t,
   }: Props = $props();
 
@@ -267,6 +275,7 @@
       navigationError = t('pdf.tocNavigationFailed');
       return;
     }
+    onManualPageTurn?.();
     const ok = await navigateToPage(page);
     if (!ok) navigationError = t('pdf.tocNavigationFailed');
   }
@@ -274,6 +283,7 @@
   async function loadPdf(): Promise<void> {
     clearZoomCommitTimer();
     clearScheduledTextIndex();
+    clearTtsHighlightInPdf(textLayer);
     const navRequestId = renderState.nextNavigationRequestId();
     renderState.cancelTextLayer();
     await renderState.cancelActiveRenderTask();
@@ -324,6 +334,7 @@
   ): Promise<boolean> => {
     if (!docState.pdfDoc || !isPageWithinBounds(targetPage, docState.totalPages)) return false;
     clearZoomCommitTimer();
+    clearTtsHighlightInPdf(textLayer);
     awaitingFirstMove = false;
     selectionState.hideToolbar();
     navigationError = null;
@@ -356,9 +367,11 @@
     }
   };
   function goToPrevPage(): void {
+    onManualPageTurn?.();
     void navigateToPage(currentPage - 1);
   }
   function goToNextPage(): void {
+    onManualPageTurn?.();
     void navigateToPage(currentPage + 1);
   }
   function handleViewerKeydown(event: KeyboardEvent): void {
@@ -477,6 +490,31 @@
     return filePath;
   }
 
+  export function extractTtsPageSentences(): {
+    sentences: SpokenSentence[];
+    firstVisibleIndex: number;
+  } {
+    return extractPdfPageSentences(textLayer, canvasContainer, currentPage);
+  }
+
+  export function highlightTtsSentence(sentence: SpokenSentence | null): void {
+    highlightTtsSentenceInPdf(textLayer, canvasContainer, sentence, readerSettings.themeMode);
+  }
+
+  export function clearTtsHighlight(): void {
+    clearTtsHighlightInPdf(textLayer);
+  }
+
+  export async function advanceTtsPage(): Promise<boolean> {
+    if (!docState.pdfDoc || currentPage >= docState.totalPages) return false;
+    return navigateToPage(currentPage + 1);
+  }
+
+  export async function retreatTtsPage(): Promise<boolean> {
+    if (!docState.pdfDoc || currentPage <= 1) return false;
+    return navigateToPage(currentPage - 1);
+  }
+
   onMount(() => {
     configurePdfWorker();
     const handleSelectionChange = (): void => {
@@ -487,6 +525,7 @@
     return () => {
       clearZoomCommitTimer();
       clearScheduledTextIndex();
+      clearTtsHighlightInPdf(textLayer);
       viewMemory.cleanup();
       selectionState.cleanup();
       docState.cleanup();

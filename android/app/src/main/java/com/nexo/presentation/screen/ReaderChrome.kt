@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -186,6 +188,8 @@ fun ReaderHeader(
     isPageBookmarked: Boolean = false,
     onToggleSplitSettings: () -> Unit = {},
     onToggleToc: () -> Unit = {},
+    onToggleReadAloud: () -> Unit = {},
+    isReadAloudActive: Boolean = false,
     onToggleDebugPanel: () -> Unit = {},
     isOffline: Boolean = false,
     modifier: Modifier = Modifier,
@@ -222,6 +226,20 @@ fun ReaderHeader(
                 icon = NexoIcons.ReaderSearch,
                 contentDescription = stringResource(R.string.search_label),
                 onClick = onToggleSearch,
+            )
+
+            HeaderActionButton(
+                icon = Icons.Rounded.Headphones,
+                contentDescription = stringResource(R.string.reader_read_aloud),
+                onClick = onToggleReadAloud,
+                animatedIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Headphones,
+                        contentDescription = stringResource(R.string.reader_read_aloud),
+                        tint = if (isReadAloudActive) RIBBON_ORANGE else HEADER_FG,
+                        modifier = Modifier.size(HEADER_ICON_SIZE),
+                    )
+                },
             )
 
             HeaderActionButton(

@@ -41,6 +41,7 @@ import com.nexo.presentation.screen.readium.toEpubPreferences
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import com.nexo.presentation.viewmodel.reader.extractFragmentText
 import com.nexo.presentation.viewmodel.reader.htmlToPlainText
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudManager
 import com.nexo.ui.components.molecules.NoteLinkSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -49,6 +50,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.readium.r2.navigator.DecorableNavigator
+import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
@@ -129,6 +132,36 @@ fun ReadiumReaderContent(
         navigatorFragment = hostState.navigatorFragment.value,
         marks = dictionaryMarks,
     )
+
+    // ── Read Aloud ephemeral active-sentence highlight ────────────
+    // Uses a separate Readium decoration group so spoken highlights are strictly
+    // transient and never written to the user's highlights database.
+    val readAloudState by viewModel.readAloudUiState.collectAsState()
+    LaunchedEffect(hostState.navigatorFragment.value, readAloudState.activeHighlightLocator) {
+        val decorable = hostState.navigatorFragment.value as? DecorableNavigator ?: return@LaunchedEffect
+        val locator = readAloudState.activeHighlightLocator
+        val decorations =
+            if (locator != null) {
+                listOf(
+                    Decoration(
+                        id = "nexo-tts-active-sentence",
+                        locator = locator,
+                        style =
+                            Decoration.Style.Highlight(
+                                tint = ReadAloudManager.TTS_HIGHLIGHT_TINT,
+                                isActive = false,
+                            ),
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+        runCatching {
+            decorable.applyDecorations(decorations, ReadAloudManager.TTS_DECORATION_GROUP)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to apply Read Aloud active sentence decoration", err)
+        }
+    }
 
     // ── Tap zones (lateral navigation + center chrome toggle) ─────
     // Registered after the selection bridge so the DecorableNavigator

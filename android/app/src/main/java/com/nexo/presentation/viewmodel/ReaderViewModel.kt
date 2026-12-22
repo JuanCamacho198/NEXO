@@ -47,6 +47,16 @@ import com.nexo.presentation.viewmodel.reader.SessionUiState
 import com.nexo.presentation.viewmodel.reader.SettingsUiState
 import com.nexo.presentation.viewmodel.reader.SleepTimerManager
 import com.nexo.presentation.viewmodel.reader.SleepTimerUiState
+import com.nexo.presentation.viewmodel.reader.tts.AndroidDeviceTtsEngine
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudAudioFocusHandler
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudManager
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudMetadata
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudPlaybackService
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudStatus
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudUiState
+import com.nexo.presentation.viewmodel.reader.tts.SharedPrefsReadAloudPreferences
+import com.nexo.presentation.viewmodel.reader.tts.SherpaOnnxTtsEngine
+import com.nexo.presentation.viewmodel.reader.tts.VoicePackManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -61,7 +71,15 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.readium.adapter.pdfium.document.PdfiumDocumentFactory
 import org.readium.r2.shared.publication.Locator
+import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.util.AbsoluteUrl
+import org.readium.r2.shared.util.asset.AssetRetriever
+import org.readium.r2.shared.util.http.DefaultHttpClient
+import org.readium.r2.streamer.PublicationOpener
+import org.readium.r2.streamer.parser.DefaultPublicationParser
+import java.io.File
 
 typealias BookChapter = com.nexo.presentation.viewmodel.reader.BookChapter
 
@@ -320,6 +338,81 @@ class ReaderViewModel(
     val sleepTimerUiState: StateFlow<SleepTimerUiState> = sleepTimerManager.state
 
     /**
+     * Voice pack download & storage manager for Read Aloud (`docs/READ-ALOUD-CONTRACT.md`).
+     */
+    val voicePackManager: VoicePackManager =
+        VoicePackManager(
+            modelsRootDir =
+                runCatching { File(application.filesDir, VoicePackManager.MODELS_DIR_NAME) }
+                    .getOrElse { File(System.getProperty("java.io.tmpdir"), VoicePackManager.MODELS_DIR_NAME) },
+            scope = viewModelScope,
+        )
+
+    /**
+     * Read Aloud playback & Readium sync orchestrator (`docs/READ-ALOUD-CONTRACT.md`).
+     */
+    val readAloudManager: ReadAloudManager =
+        ReadAloudManager(
+            scope = viewModelScope,
+            ttsEngine = AndroidDeviceTtsEngine(application),
+            voicePackManager = voicePackManager,
+            sleepTimerManager = sleepTimerManager,
+            preferences = runCatching { SharedPrefsReadAloudPreferences(application) }.getOrNull(),
+            neuralEngine = SherpaOnnxTtsEngine(voicePackManager = voicePackManager),
+            onNavigateToLocator = { loc -> viewModelScope.launch { _navigateToLocator.emit(loc) } },
+            onGoToPdfPage = { page -> lifecycleHolder.goToPdfPage(page) },
+            onAdvanceChapter = {
+                val cur = lifecycleHolder.state.value.currentChapterIndex
+                val total = lifecycleHolder.state.value.chapters.size
+                if (cur + 1 < total) {
+                    lifecycleHolder.goToNextChapter()
+                    true
+                } else {
+                    false
+                }
+            },
+            onPreviousChapter = {
+                val cur = lifecycleHolder.state.value.currentChapterIndex
+                if (cur > 0) {
+                    lifecycleHolder.goToPreviousChapter()
+                    true
+                } else {
+                    false
+                }
+            },
+            onNotice = { msg ->
+                val ttsState = readAloudManager.state.value
+                // Avoid duplicating the inline error banner already shown inside ReadAloudBar.
+                if (!ttsState.isBarVisible || ttsState.errorMessage != msg) {
+                    _uiEvent.tryEmit(UiEvent.ShowSnackbar(msg))
+                }
+            },
+            onPlaybackNotificationChange = { notificationState ->
+                if (notificationState != null) {
+                    ReadAloudPlaybackService.startOrUpdate(application, notificationState)
+                } else {
+                    ReadAloudPlaybackService.stop(application)
+                }
+            },
+            openPdfPublication = { path -> openPdfForReadAloud(application, path) },
+            metadataProvider = {
+                val session = lifecycleHolder.state.value
+                val title =
+                    session.readiumPublication?.metadata?.title
+                        ?: session.bookFilePath?.let { File(it).nameWithoutExtension }.orEmpty()
+                ReadAloudMetadata(
+                    bookTitle = title,
+                    sectionTitle = session.chapterTitle,
+                )
+            },
+        )
+
+    /**
+     * Read Aloud slice re-export.
+     */
+    val readAloudUiState: StateFlow<ReadAloudUiState> = readAloudManager.state
+
+    /**
      * Session slice re-export (SDD reader-facade-split, slice 4).
      *
      * Read-only view of the session owner state — the single source of truth
@@ -354,6 +447,56 @@ class ReaderViewModel(
         lifecycleHolder.observeTypographyConfig(
             settingsManager.state,
             getApplication<android.app.Application>().resources.displayMetrics.density,
+        )
+
+        readAloudManager.attachAudioFocusHandler(
+            ReadAloudAudioFocusHandler(
+                context = application,
+                onPauseForFocusLoss = { transient ->
+                    if (transient) {
+                        readAloudManager.pauseForTransientFocusLoss()
+                    } else {
+                        readAloudManager.pause()
+                    }
+                },
+                onResumeFromFocusGain = {
+                    if (readAloudManager.state.value.status == ReadAloudStatus.PAUSED) {
+                        readAloudManager.resume()
+                    }
+                },
+                onDuckStateChanged = { ducked -> readAloudManager.setDucked(ducked) },
+                onBecomingNoisy = { readAloudManager.pause() },
+            ),
+        )
+
+        ReadAloudPlaybackService.bindControls(
+            object : ReadAloudPlaybackService.Controls {
+                override fun onPlay() {
+                    val session = lifecycleHolder.state.value
+                    readAloudManager.togglePlayPause(
+                        publication = session.readiumPublication,
+                        currentLocator = session.readiumLocator,
+                        bookFilePath = session.bookFilePath,
+                        currentPdfPage = session.currentPdfPage,
+                    )
+                }
+
+                override fun onPause() {
+                    readAloudManager.pause()
+                }
+
+                override fun onNext() {
+                    readAloudManager.nextSentence()
+                }
+
+                override fun onPrevious() {
+                    readAloudManager.previousSentence()
+                }
+
+                override fun onStop() {
+                    readAloudManager.close()
+                }
+            },
         )
     }
 
@@ -942,10 +1085,38 @@ class ReaderViewModel(
     // (`viewModel.lifecycleHolder.goToChapter(...)` and friends).
 
     override fun onCleared() {
+        ReadAloudPlaybackService.bindControls(null)
+        ReadAloudPlaybackService.stop(getApplication())
+        readAloudManager.onCleared()
         lifecycleHolder.onCleared()
         interactionHolder.onCleared()
         super.onCleared()
     }
+
+    private suspend fun openPdfForReadAloud(
+        application: Application,
+        filePath: String,
+    ): Publication? =
+        runCatching {
+            val file = File(filePath)
+            if (!file.exists()) return null
+            val fileUri =
+                android.net.Uri
+                    .fromFile(file)
+                    .toString()
+            val httpClient = DefaultHttpClient()
+            val assetRetriever = AssetRetriever(application.contentResolver, httpClient)
+            val url = AbsoluteUrl(fileUri) ?: return null
+            val asset = assetRetriever.retrieve(url).getOrNull() ?: return null
+            val parser =
+                DefaultPublicationParser(
+                    context = application,
+                    httpClient = httpClient,
+                    assetRetriever = assetRetriever,
+                    pdfFactory = PdfiumDocumentFactory(application),
+                )
+            PublicationOpener(parser).open(asset, allowUserInteraction = false).getOrNull()
+        }.getOrNull()
 }
 
 class ReaderViewModelFactory(

@@ -3,6 +3,7 @@
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
   import CloudOff from 'lucide-svelte/icons/cloud-off';
   import Download from 'lucide-svelte/icons/download';
+  import Headphones from 'lucide-svelte/icons/headphones';
   import Maximize from 'lucide-svelte/icons/maximize';
   import Minimize from 'lucide-svelte/icons/minimize';
   import Search from 'lucide-svelte/icons/search';
@@ -21,6 +22,7 @@
     visible: boolean;
     isOffline?: boolean;
     highlightCount?: number;
+    readAloudActive?: boolean;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onBackToHome: () => void;
     onToggleToc: () => void;
@@ -28,6 +30,7 @@
     onToggleTextSettings: () => void;
     onToggleFullscreen: () => void;
     onExportHighlights?: () => void;
+    onToggleReadAloud?: () => void;
   };
 
   let {
@@ -40,6 +43,7 @@
     visible,
     isOffline = false,
     highlightCount = 0,
+    readAloudActive = false,
     t,
     onBackToHome,
     onToggleToc,
@@ -47,6 +51,7 @@
     onToggleTextSettings,
     onToggleFullscreen,
     onExportHighlights,
+    onToggleReadAloud,
   }: Props = $props();
 
   const barTransform = $derived(visible ? 'translate-y-0' : '-translate-y-full');
@@ -151,6 +156,20 @@
       >
         <ALargeSmall size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
       </button>
+      {#if onToggleReadAloud}
+        <button
+          type="button"
+          onclick={onToggleReadAloud}
+          class={chromeIconButton('toggle', readAloudActive)}
+          aria-label="Leer en voz alta"
+          title="Leer en voz alta (Alt+R)"
+          aria-pressed={readAloudActive}
+          aria-keyshortcuts="Alt+R"
+          data-testid="reader-read-aloud-button"
+        >
+          <Headphones size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
+        </button>
+      {/if}
       {#if onExportHighlights}
         <button
           type="button"
