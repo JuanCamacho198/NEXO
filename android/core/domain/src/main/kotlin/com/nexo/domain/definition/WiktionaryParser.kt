@@ -24,6 +24,23 @@ package com.nexo.domain.definition
  * Both cutters are total: no input throws, and a missing block or a page with no
  * senses yields an empty list, never an error.
  */
+
+/**
+ * Parsed result of a Wiktionary page for a single word language.
+ *
+ * @property definitions Extracted definition items.
+ * @property lemmaRedirect Base lemma extracted from a form-of template or
+ *   single-word `"Forma ..."` stub when [isFormOfOnly] is true, or `null` when
+ *   the page has standalone definitions or no redirect candidate.
+ * @property isFormOfOnly True when every extracted sense on the page is a
+ *   form-of / inflection reference rather than a standalone definition.
+ */
+data class WiktionaryParseResult(
+    val definitions: List<DefinitionItem>,
+    val lemmaRedirect: String? = null,
+    val isFormOfOnly: Boolean = false,
+)
+
 object WiktionaryParser {
     /**
      * Definitions of [wordLanguage] as written on the [wikiLanguage] Wiktionary.
@@ -35,13 +52,35 @@ object WiktionaryParser {
     fun definitions(
         wikitext: String,
         wordLanguage: String,
+        wikiLanguage: String,
+    ): List<DefinitionItem> = parsePage(wikitext, wordLanguage, wikiLanguage).definitions
+
+    /**
+     * Parses a Wiktionary page for [wordLanguage], returning extracted
+     * definitions along with form-of / lemma-redirect metadata.
+     */
+    fun parsePage(
+        wikitext: String,
+        wordLanguage: String,
         @Suppress("UNUSED_PARAMETER") wikiLanguage: String,
-    ): List<DefinitionItem> =
+        queriedWord: String = "",
+    ): WiktionaryParseResult =
         if (hasLenguaHeadings(wikitext)) {
-            definitionsEs(wikitext, wordLanguage)
+            parsePageEs(wikitext, wordLanguage, queriedWord)
         } else {
-            definitionsEn(wikitext, wordLanguage)
+            parsePageEn(wikitext, wordLanguage, queriedWord)
         }
+
+    /**
+     * Returns the base lemma when [wikitext] contains only form-of / inflection
+     * entries for [wordLanguage], or `null` when real standalone definitions
+     * exist or no redirect target can be extracted.
+     */
+    fun extractLemmaRedirect(
+        wikitext: String,
+        wordLanguage: String,
+        queriedWord: String = "",
+    ): String? = parsePage(wikitext, wordLanguage, "", queriedWord).lemmaRedirect
 
     // ── Shape detection ────────────────────────────────────────────────────
 
@@ -50,12 +89,14 @@ object WiktionaryParser {
 
     // ── es shape ───────────────────────────────────────────────────────────
 
-    private fun definitionsEs(
+    private fun parsePageEs(
         wikitext: String,
         wordLanguage: String,
-    ): List<DefinitionItem> {
-        val block = languageBlock(wikitext, wordLanguage) ?: return emptyList()
+        queriedWord: String,
+    ): WiktionaryParseResult {
+        val block = languageBlock(wikitext, wordLanguage) ?: return WiktionaryParseResult(emptyList())
         val out = mutableListOf<DefinitionItem>()
+        val formOfLemmas = mutableListOf<String?>()
         var partOfSpeech: String? = null
         var inDiscardedSection = false
 
@@ -79,8 +120,9 @@ object WiktionaryParser {
             val text = clean(raw, wordLanguage)
             if (text.isEmpty()) continue
             out += DefinitionItem(text = text, partOfSpeech = partOfSpeech)
+            formOfLemmas += extractFormOfLemma(raw, isEsShape = true)
         }
-        return out
+        return buildParseResult(out, formOfLemmas, queriedWord)
     }
 
     /**
@@ -110,12 +152,14 @@ object WiktionaryParser {
 
     // ── en shape ───────────────────────────────────────────────────────────
 
-    private fun definitionsEn(
+    private fun parsePageEn(
         wikitext: String,
         wordLanguage: String,
-    ): List<DefinitionItem> {
-        val block = englishBlock(wikitext, wordLanguage) ?: return emptyList()
+        queriedWord: String,
+    ): WiktionaryParseResult {
+        val block = englishBlock(wikitext, wordLanguage) ?: return WiktionaryParseResult(emptyList())
         val out = mutableListOf<DefinitionItem>()
+        val formOfLemmas = mutableListOf<String?>()
         var partOfSpeech: String? = null
         var inDiscardedSection = false
 
@@ -139,8 +183,105 @@ object WiktionaryParser {
             val text = clean(raw, wordLanguage)
             if (text.isEmpty()) continue
             out += DefinitionItem(text = text, partOfSpeech = partOfSpeech)
+            formOfLemmas += extractFormOfLemma(raw, isEsShape = false)
         }
-        return out
+        return buildParseResult(out, formOfLemmas, queriedWord)
+    }
+
+    // ── Form-of / lemma extraction ─────────────────────────────────────────
+
+    private fun buildParseResult(
+        items: List<DefinitionItem>,
+        formOfLemmas: List<String?>,
+        queriedWord: String,
+    ): WiktionaryParseResult {
+        if (items.isEmpty()) return WiktionaryParseResult(emptyList())
+        val effectiveLemmas =
+            items.zip(formOfLemmas) { item, templateLemma ->
+                templateLemma ?: heuristicFormOfLemma(item, queriedWord)
+            }
+        if (effectiveLemmas.any { it == null }) {
+            return WiktionaryParseResult(definitions = items)
+        }
+        val lemmaRedirect =
+            effectiveLemmas
+                .filterNotNull()
+                .firstOrNull { queriedWord.isEmpty() || !it.equals(queriedWord, ignoreCase = true) }
+        return WiktionaryParseResult(
+            definitions = items,
+            lemmaRedirect = lemmaRedirect,
+            isFormOfOnly = true,
+        )
+    }
+
+    private fun heuristicFormOfLemma(
+        item: DefinitionItem,
+        queriedWord: String,
+    ): String? {
+        val pos = item.partOfSpeech?.trim()?.lowercase() ?: return null
+        if (!pos.startsWith("forma ")) return null
+        val text = item.text.trim()
+        if (text.isEmpty() || text.any { it.isWhitespace() }) return null
+        if (queriedWord.isNotEmpty() && text.equals(queriedWord, ignoreCase = true)) return null
+        return text
+    }
+
+    private fun extractFormOfLemma(
+        raw: String,
+        isEsShape: Boolean,
+    ): String? {
+        val templates = if (isEsShape) ES_FORM_OF_TEMPLATES else EN_FORM_OF_TEMPLATES
+        val remaining = StringBuilder(raw.length)
+        var extractedLemma: String? = null
+        var i = 0
+        while (i < raw.length) {
+            if (raw.startsWith("{{", i)) {
+                val end = findTemplateEnd(raw, i + 2)
+                if (end == null) {
+                    remaining.append(raw.substring(i))
+                    break
+                }
+                val inner = raw.substring(i + 2, end)
+                val name = templateName(inner)
+                if (name in templates) {
+                    if (extractedLemma == null) {
+                        extractedLemma = extractTemplateLemma(inner, isEsShape)
+                    }
+                } else if (name !in DROP_WHOLE && name != "lengua") {
+                    remaining.append(raw.substring(i, end + 2))
+                }
+                i = end + 2
+                continue
+            }
+            remaining.append(raw[i])
+            i++
+        }
+        val lemma = extractedLemma ?: return null
+        val leftover = cleanInline(remaining.toString()).trim { it.isWhitespace() || it in FORM_OF_PUNCTUATION }
+        return if (leftover.isEmpty()) lemma else null
+    }
+
+    private fun extractTemplateLemma(
+        inner: String,
+        isEsShape: Boolean,
+    ): String? {
+        val positional =
+            inner
+                .split('|')
+                .drop(1)
+                .map { it.trim() }
+                .filter { !NAMED_ARG.matches(it) }
+        val rawLemma =
+            if (isEsShape) {
+                positional.firstOrNull { it.isNotEmpty() }
+            } else {
+                positional.getOrNull(1)?.takeIf { it.isNotEmpty() }
+            } ?: return null
+        return cleanInline(rawLemma)
+            .trim()
+            .trimEnd('.')
+            .trim()
+            .takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -510,6 +651,60 @@ object WiktionaryParser {
     private val WHITESPACE = Regex("\\s+")
 
     private val NAMED_ARG = Regex("^[\\w-]+=.*", RegexOption.DOT_MATCHES_ALL)
+
+    private val FORM_OF_PUNCTUATION = setOf('.', ',', ';', ':', '-', '—', '(', ')')
+
+    private val ES_FORM_OF_TEMPLATES =
+        setOf(
+            "forma adjetivo",
+            "forma sustantivo",
+            "forma verbo",
+            "forma participio",
+            "forma pronombre",
+            "forma artículo",
+            "forma articulo",
+            "forma adverbio",
+            "f.a",
+            "f.s",
+            "f.v",
+            "f.p",
+            "f.a.p",
+            "f.s.p",
+            "plural",
+            "femenino",
+            "diminutivo",
+            "aumentativo",
+            "superlativo",
+            "gerundio",
+            "participio",
+            "infinitivo",
+            "flexión",
+            "flexion",
+        )
+
+    private val EN_FORM_OF_TEMPLATES =
+        setOf(
+            "plural of",
+            "inflection of",
+            "form of",
+            "past tense of",
+            "past participle of",
+            "present participle of",
+            "simple past of",
+            "third-person singular simple present indicative of",
+            "feminine of",
+            "feminine singular of",
+            "feminine plural of",
+            "masculine plural of",
+            "comparative of",
+            "superlative of",
+            "gerund of",
+            "alternative spelling of",
+            "alternative form of",
+            "obsolete spelling of",
+            "archaic form of",
+            "misspelling of",
+        )
 
     /**
      * Templates that are pure noise on a definition line and must vanish with

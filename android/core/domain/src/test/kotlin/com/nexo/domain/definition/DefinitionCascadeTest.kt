@@ -307,6 +307,201 @@ class DefinitionCascadeTest {
             assertEquals("es", result.readerLanguage)
         }
 
+    // ── Lemma redirect (1-hop follow) ─────────────────────────────────────
+
+    @Test
+    fun es_form_of_entry_follows_one_hop_to_base_lemma_definitions() =
+        runTest {
+            val recorder = Recorder()
+            val estrategicosPage =
+                """
+                == {{lengua|es}} ==
+                === Forma adjetiva ===
+                ;1: {{forma adjetivo|estratégico|g=m|n=p}}
+                """.trimIndent()
+            val estrategicoPage =
+                """
+                == {{lengua|es}} ==
+                === {{adjetivo|es}} ===
+                ;1: Perteneciente o relativo a la estrategia.
+                """.trimIndent()
+
+            val result =
+                cascade(
+                    recorder,
+                    native = { word, _ ->
+                        when (word) {
+                            "estratégicos" -> WiktionaryFetch.Success(estrategicosPage)
+                            "estratégico" -> WiktionaryFetch.Success(estrategicoPage)
+                            else -> WiktionaryFetch.MissingPage
+                        }
+                    },
+                    english = { _, _ -> error("step 2 must not run when step 1 lemma hop succeeds") },
+                ).define(request("estratégicos", readerLanguage = "es", wordLanguage = WordLanguage.known("es")))
+
+            assertEquals(DefinitionSource.Native, result.source)
+            assertEquals(listOf("estratégicos", "estratégico"), recorder.native)
+            assertTrue(recorder.english.isEmpty())
+            assertEquals("estratégicos", result.word)
+            assertEquals(1, result.definitions.size)
+            assertEquals("Perteneciente o relativo a la estrategia", result.definitions.single().text)
+        }
+
+    @Test
+    fun en_form_of_entry_follows_one_hop_and_translates_lemma_definitions() =
+        runTest {
+            val recorder = Recorder()
+            val walkedPage =
+                """
+                ==English==
+                ===Verb===
+                # {{past tense of|en|walk}}
+                """.trimIndent()
+            val walkPage =
+                """
+                ==English==
+                ===Verb===
+                # To move on the feet by alternately setting each foot forward.
+                """.trimIndent()
+
+            val result =
+                cascade(
+                    recorder,
+                    native = { _, _ -> WiktionaryFetch.MissingPage },
+                    english = { word, _ ->
+                        when (word) {
+                            "walked" -> WiktionaryFetch.Success(walkedPage)
+                            "walk" -> WiktionaryFetch.Success(walkPage)
+                            else -> WiktionaryFetch.MissingPage
+                        }
+                    },
+                    translate = { text, _ -> "ES($text)" },
+                ).define(request("walked", readerLanguage = "es", wordLanguage = WordLanguage.known("en")))
+
+            assertEquals(DefinitionSource.Translated, result.source)
+            assertEquals(listOf("walked", "walk"), recorder.english)
+            assertTrue(
+                result.definitions
+                    .single()
+                    .text
+                    .contains("move on the feet"),
+            )
+        }
+
+    @Test
+    fun mixed_entry_keeps_real_definitions_without_hopping() =
+        runTest {
+            val recorder = Recorder()
+            val mixedPage =
+                """
+                == {{lengua|es}} ==
+                === {{sustantivo masculino|es}} ===
+                ;1: Edificio destinado a vivienda.
+                === Forma verbal ===
+                ;1: {{forma verbo|casar|p=3s|t=pres|m=ind}}
+                """.trimIndent()
+
+            val result =
+                cascade(
+                    recorder,
+                    native = { _, _ -> WiktionaryFetch.Success(mixedPage) },
+                    english = { _, _ -> error("step 2 must not run") },
+                ).define(request("casa", readerLanguage = "es", wordLanguage = WordLanguage.known("es")))
+
+            assertEquals(DefinitionSource.Native, result.source)
+            assertEquals(listOf("casa"), recorder.native)
+            assertTrue(result.definitions.any { it.text.contains("Edificio destinado a vivienda") })
+        }
+
+    @Test
+    fun lemma_redirect_loop_stops_after_one_hop_and_returns_empty() =
+        runTest {
+            val recorder = Recorder()
+            val pageA =
+                """
+                == {{lengua|es}} ==
+                === Forma adjetiva ===
+                ;1: {{forma adjetivo|beta|g=m|n=p}}
+                """.trimIndent()
+            val pageB =
+                """
+                == {{lengua|es}} ==
+                === Forma adjetiva ===
+                ;1: {{forma adjetivo|alfa|g=m|n=p}}
+                """.trimIndent()
+
+            val result =
+                cascade(
+                    recorder,
+                    native = { word, _ ->
+                        when (word) {
+                            "alfa" -> WiktionaryFetch.Success(pageA)
+                            "beta" -> WiktionaryFetch.Success(pageB)
+                            else -> WiktionaryFetch.MissingPage
+                        }
+                    },
+                    english = { _, _ -> WiktionaryFetch.MissingPage },
+                ).define(request("alfa", readerLanguage = "es", wordLanguage = WordLanguage.known("es")))
+
+            assertEquals(listOf("alfa", "beta"), recorder.native)
+            assertTrue(result.definitions.isEmpty())
+            assertTrue(result.isEmpty)
+        }
+
+    @Test
+    fun failed_native_lemma_hop_falls_through_to_english_instead_of_returning_stub() =
+        runTest {
+            val recorder = Recorder()
+            val estrategicosEs =
+                """
+                == {{lengua|es}} ==
+                === Forma adjetiva ===
+                ;1: {{forma adjetivo|estratégico|g=m|n=p}}
+                """.trimIndent()
+            val estrategicosEn =
+                """
+                ==Spanish==
+                ===Adjective===
+                # {{inflection of|es|estratégico||m|p}}
+                """.trimIndent()
+            val estrategicoEn =
+                """
+                ==Spanish==
+                ===Adjective===
+                # Of or pertaining to strategy.
+                """.trimIndent()
+
+            val result =
+                cascade(
+                    recorder,
+                    native = { word, _ ->
+                        if (word == "estratégicos") {
+                            WiktionaryFetch.Success(estrategicosEs)
+                        } else {
+                            WiktionaryFetch.MissingPage
+                        }
+                    },
+                    english = { word, _ ->
+                        when (word) {
+                            "estratégicos" -> WiktionaryFetch.Success(estrategicosEn)
+                            "estratégico" -> WiktionaryFetch.Success(estrategicoEn)
+                            else -> WiktionaryFetch.MissingPage
+                        }
+                    },
+                    translate = { text, _ -> "ES($text)" },
+                ).define(request("estratégicos", readerLanguage = "es", wordLanguage = WordLanguage.known("es")))
+
+            assertEquals(DefinitionSource.Translated, result.source)
+            assertEquals(listOf("estratégicos", "estratégico"), recorder.native)
+            assertEquals(listOf("estratégicos", "estratégico"), recorder.english)
+            assertTrue(
+                result.definitions
+                    .single()
+                    .text
+                    .contains("strategy"),
+            )
+        }
+
     @Test
     fun an_empty_word_is_a_failure_not_a_request() =
         runTest {

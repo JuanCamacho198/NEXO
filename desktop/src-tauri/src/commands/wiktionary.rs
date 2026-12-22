@@ -49,6 +49,73 @@ pub struct Definition {
     pub text: String,
 }
 
+/// Result of parsing a Wiktionary page for a target word and language.
+///
+/// `lemma_redirect` is `Some(lemma)` ONLY when every sense in the target
+/// language block is a form-of / inflection reference (no real standalone
+/// definitions) pointing to a different headword. Callers may follow at most
+/// one hop to fetch the lemma's real definitions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedEntry {
+    pub definitions: Vec<Definition>,
+    pub lemma_redirect: Option<String>,
+}
+
+/// `es.wiktionary` templates that declare an inflected form of another
+/// headword. Their first non-named positional argument is the lemma.
+const ES_FORM_OF_TEMPLATES: &[&str] = &[
+    "forma adjetivo",
+    "forma sustantivo",
+    "forma verbo",
+    "forma participio",
+    "forma pronombre",
+    "forma artículo",
+    "forma articulo",
+    "forma adverbio",
+    "f.a",
+    "f.s",
+    "f.v",
+    "f.p",
+    "f.a.p",
+    "f.s.p",
+    "plural",
+    "femenino",
+    "diminutivo",
+    "aumentativo",
+    "superlativo",
+    "gerundio",
+    "participio",
+    "infinitivo",
+    "flexión",
+    "flexion",
+];
+
+/// `en.wiktionary` templates that declare an inflected or alternate form of
+/// another headword. Their first positional argument is the language code and
+/// their second non-named positional argument is the lemma.
+const EN_FORM_OF_TEMPLATES: &[&str] = &[
+    "plural of",
+    "inflection of",
+    "form of",
+    "past tense of",
+    "past participle of",
+    "present participle of",
+    "simple past of",
+    "third-person singular simple present indicative of",
+    "feminine of",
+    "feminine singular of",
+    "feminine plural of",
+    "masculine plural of",
+    "comparative of",
+    "superlative of",
+    "gerund of",
+    "alternative spelling of",
+    "alternative form of",
+    "obsolete spelling of",
+    "archaic form of",
+    "misspelling of",
+];
+
 /// Templates that are pure noise on a definition line and must vanish with all
 /// their arguments: usage labels, synonyms, the sense-context marker, example
 /// and etymology scaffolding.
@@ -196,12 +263,25 @@ pub fn extract_wikitext(page_json: &str) -> Option<String> {
 /// lines, or when the input is not wikitext. It never returns an error: "no
 /// definition" is a normal outcome that the reader renders as such and the
 /// cascade uses to fall through.
-pub fn definitions(wikitext: &str, word_lang: &str, _wiki_lang: &str) -> Vec<Definition> {
+pub fn definitions(wikitext: &str, word_lang: &str, wiki_lang: &str) -> Vec<Definition> {
+    parse_entry(wikitext, "", word_lang, wiki_lang).definitions
+}
+
+/// Parse a Wiktionary page into its cleaned definitions plus an optional
+/// `lemma_redirect` when the target language block contains ONLY form-of /
+/// inflection senses pointing to another headword.
+pub fn parse_entry(wikitext: &str, word: &str, word_lang: &str, _wiki_lang: &str) -> ParsedEntry {
     if has_lengua_headings(wikitext) {
-        definitions_es(wikitext, word_lang)
+        parse_entry_es(wikitext, word, word_lang)
     } else {
-        definitions_en(wikitext, word_lang)
+        parse_entry_en(wikitext, word, word_lang)
     }
+}
+
+/// Extract a lemma redirect target when the page's target language block
+/// contains ONLY form-of / inflection senses and no standalone definitions.
+pub fn extract_lemma_redirect(wikitext: &str, word: &str, word_lang: &str) -> Option<String> {
+    parse_entry(wikitext, word, word_lang, "").lemma_redirect
 }
 
 /// True when the page uses the `es.wiktionary` language-heading form.
@@ -217,14 +297,16 @@ fn has_lengua_headings(wikitext: &str) -> bool {
 
 /// The `es.wiktionary` shape: `== {{lengua|XX}} ==` blocks, `;N:` senses, POS
 /// in the `=== {{sustantivo}} ===` heading.
-fn definitions_es(wikitext: &str, word_lang: &str) -> Vec<Definition> {
+fn parse_entry_es(wikitext: &str, word: &str, word_lang: &str) -> ParsedEntry {
     let Some(block) = language_block(wikitext, word_lang) else {
-        return Vec::new();
+        return ParsedEntry { definitions: Vec::new(), lemma_redirect: None };
     };
 
     let mut out = Vec::new();
     let mut part_of_speech: Option<String> = None;
     let mut in_discarded_section = false;
+    let mut has_real_definition = false;
+    let mut first_lemma: Option<String> = None;
 
     for line in block.lines() {
         let trimmed = line.trim();
@@ -248,13 +330,25 @@ fn definitions_es(wikitext: &str, word_lang: &str) -> Vec<Definition> {
             continue;
         };
         let text = clean(raw, word_lang);
+        let lemma = sense_form_of_lemma(raw, true)
+            .or_else(|| heuristic_forma_lemma(part_of_speech.as_deref(), &text, word));
+
+        if let Some(candidate) = lemma {
+            if first_lemma.is_none() {
+                first_lemma = Some(candidate);
+            }
+        } else if !text.is_empty() {
+            has_real_definition = true;
+        }
+
         if text.is_empty() {
             continue;
         }
         out.push(Definition { part_of_speech: part_of_speech.clone(), text });
     }
 
-    out
+    let lemma_redirect = finalize_lemma_redirect(has_real_definition, first_lemma, word);
+    ParsedEntry { definitions: out, lemma_redirect }
 }
 
 /// The `en.wiktionary` shape: `==English==` blocks, `===Noun===` subsections,
@@ -269,14 +363,16 @@ fn definitions_es(wikitext: &str, word_lang: &str) -> Vec<Definition> {
 ///
 /// `word_lang` selects the `==English==` / `==French==` block on the same page
 /// exactly as the es cutter selects `{{lengua|}}`.
-fn definitions_en(wikitext: &str, word_lang: &str) -> Vec<Definition> {
+fn parse_entry_en(wikitext: &str, word: &str, word_lang: &str) -> ParsedEntry {
     let Some(block) = english_block(wikitext, word_lang) else {
-        return Vec::new();
+        return ParsedEntry { definitions: Vec::new(), lemma_redirect: None };
     };
 
     let mut out = Vec::new();
     let mut part_of_speech: Option<String> = None;
     let mut in_discarded_section = false;
+    let mut has_real_definition = false;
+    let mut first_lemma: Option<String> = None;
 
     for line in block.lines() {
         let trimmed = line.trim();
@@ -300,13 +396,162 @@ fn definitions_en(wikitext: &str, word_lang: &str) -> Vec<Definition> {
             continue;
         };
         let text = clean(raw, word_lang);
+        let lemma = sense_form_of_lemma(raw, false)
+            .or_else(|| heuristic_forma_lemma(part_of_speech.as_deref(), &text, word));
+
+        if let Some(candidate) = lemma {
+            if first_lemma.is_none() {
+                first_lemma = Some(candidate);
+            }
+        } else if !text.is_empty() {
+            has_real_definition = true;
+        }
+
         if text.is_empty() {
             continue;
         }
         out.push(Definition { part_of_speech: part_of_speech.clone(), text });
     }
 
-    out
+    let lemma_redirect = finalize_lemma_redirect(has_real_definition, first_lemma, word);
+    ParsedEntry { definitions: out, lemma_redirect }
+}
+
+/// Only emit a lemma redirect when the entry has NO real standalone
+/// definitions and the candidate lemma differs from the queried word.
+fn finalize_lemma_redirect(
+    has_real_definition: bool,
+    first_lemma: Option<String>,
+    word: &str,
+) -> Option<String> {
+    if has_real_definition {
+        return None;
+    }
+    let lemma = first_lemma?;
+    let trimmed = lemma.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if !word.is_empty() && trimmed.to_lowercase() == word.trim().to_lowercase() {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Heuristic fallback for `=== Forma ... ===` sections whose template is not
+/// in the closed list: when the cleaned sense text is a single word distinct
+/// from the queried word, treat it as a lemma redirect candidate.
+fn heuristic_forma_lemma(part_of_speech: Option<&str>, text: &str, word: &str) -> Option<String> {
+    let pos = part_of_speech?.trim().to_lowercase();
+    if !pos.starts_with("forma ") {
+        return None;
+    }
+    let candidate = text.trim();
+    if candidate.is_empty() || candidate.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if !word.is_empty() && candidate.to_lowercase() == word.trim().to_lowercase() {
+        return None;
+    }
+    Some(candidate.to_string())
+}
+
+/// Inspect a raw sense line and return the target lemma when the line consists
+/// solely of a recognised form-of template (plus optional noise/label templates
+/// and punctuation). Returns `None` when the sense carries real prose.
+fn sense_form_of_lemma(raw: &str, is_es_shape: bool) -> Option<String> {
+    let mut outside = String::new();
+    let mut found_lemma: Option<String> = None;
+    let mut has_other_template = false;
+    let mut i = 0;
+
+    while i < raw.len() {
+        if raw[i..].starts_with("{{") {
+            match find_template_end(raw, i + 2) {
+                Some(end) => {
+                    let inner = &raw[i + 2..end];
+                    let name = template_name(inner);
+                    if DROP_WHOLE.contains(&name.as_str()) || name == "lengua" {
+                        // Label/noise template — ignore.
+                    } else if is_es_shape && ES_FORM_OF_TEMPLATES.contains(&name.as_str()) {
+                        if let Some(lemma) = es_form_of_lemma(inner) {
+                            if found_lemma.is_none() {
+                                found_lemma = Some(lemma);
+                            }
+                        } else {
+                            has_other_template = true;
+                        }
+                    } else if !is_es_shape && EN_FORM_OF_TEMPLATES.contains(&name.as_str()) {
+                        if let Some(lemma) = en_form_of_lemma(inner) {
+                            if found_lemma.is_none() {
+                                found_lemma = Some(lemma);
+                            }
+                        } else {
+                            has_other_template = true;
+                        }
+                    } else {
+                        has_other_template = true;
+                    }
+                    i = end + 2;
+                    continue;
+                }
+                None => {
+                    outside.push_str(&raw[i..]);
+                    break;
+                }
+            }
+        }
+        let ch = raw[i..].chars().next().expect("non-empty slice has a char");
+        outside.push(ch);
+        i += ch.len_utf8();
+    }
+
+    if has_other_template {
+        return None;
+    }
+
+    let cleaned_outside = clean_inline(&outside);
+    let has_prose = cleaned_outside
+        .chars()
+        .any(|c| !c.is_whitespace() && !matches!(c, '.' | ',' | ';' | ':' | '-' | '(' | ')'));
+    if has_prose {
+        return None;
+    }
+
+    found_lemma
+}
+
+/// Extract the lemma from an `es.wiktionary` form-of template: the first
+/// non-named, non-empty positional argument (skipping named args like `leng=`
+/// or `glosa=`).
+fn es_form_of_lemma(inner: &str) -> Option<String> {
+    let raw = inner
+        .split('|')
+        .skip(1)
+        .map(str::trim)
+        .filter(|arg| !is_named_arg(arg))
+        .find(|arg| !arg.is_empty())?;
+    let cleaned = clean_inline(raw).trim().to_string();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+/// Extract the lemma from an `en.wiktionary` form-of template: the first
+/// positional argument is the language code (`en`, `es`, `fr`), and the second
+/// non-named positional argument is the lemma.
+fn en_form_of_lemma(inner: &str) -> Option<String> {
+    let positional: Vec<&str> =
+        inner.split('|').skip(1).map(str::trim).filter(|arg| !is_named_arg(arg)).collect();
+    let raw = positional.get(1).copied()?;
+    let cleaned = clean_inline(raw).trim().to_string();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
 }
 
 /// Cut the `==English==` block for `word_lang` from the page, up to the next
@@ -979,6 +1224,149 @@ mod wiktionary_tests {
         assert!(!defs.is_empty());
         for d in &defs {
             assert!(!d.text.starts_with("en "), "leaked code in {:?}", d.text);
+        }
+    }
+
+    #[test]
+    fn es_forma_adjetivo_extracts_lemma_redirect() {
+        let wt = "== {{lengua|es}} ==\n\
+                  === Forma adjetiva ===\n\
+                  ;1: {{forma adjetivo|estratégico|g=m|n=p}}\n";
+
+        let parsed = parse_entry(wt, "estratégicos", "es", "es");
+        assert_eq!(parsed.lemma_redirect.as_deref(), Some("estratégico"));
+        assert_eq!(
+            extract_lemma_redirect(wt, "estratégicos", "es").as_deref(),
+            Some("estratégico")
+        );
+    }
+
+    #[test]
+    fn es_form_of_templates_extract_lemma_and_skip_named_args() {
+        let cases = [
+            (
+                "hablamos",
+                "== {{lengua|es}} ==\n=== Forma verbal ===\n;1: {{forma verbo|leng=es|hablar|p=1p|t=pres|m=ind|glosa=conversar}}\n",
+                "hablar",
+            ),
+            (
+                "casas",
+                "== {{lengua|es}} ==\n=== Forma sustantiva ===\n;1: {{f.s|casa|n=p}}\n",
+                "casa",
+            ),
+            (
+                "libros",
+                "== {{lengua|es}} ==\n=== Forma sustantiva ===\n;1: {{plural|libro}}\n",
+                "libro",
+            ),
+            (
+                "estratégica",
+                "== {{lengua|es}} ==\n=== Forma adjetiva ===\n;1: {{f.a|estratégico|g=f}}\n",
+                "estratégico",
+            ),
+        ];
+
+        for (word, wt, expected_lemma) in cases {
+            assert_eq!(
+                extract_lemma_redirect(wt, word, "es").as_deref(),
+                Some(expected_lemma),
+                "word={word}"
+            );
+        }
+    }
+
+    #[test]
+    fn en_form_of_templates_extract_second_positional_arg_as_lemma() {
+        let cases = [
+            (
+                "strategics",
+                "en",
+                "==English==\n===Noun===\n# {{plural of|en|strategic}}\n",
+                "strategic",
+            ),
+            (
+                "estratégicos",
+                "es",
+                "==Spanish==\n===Adjective===\n# {{inflection of|es|estratégico||m|p}}\n",
+                "estratégico",
+            ),
+            (
+                "walked",
+                "en",
+                "==English==\n===Verb===\n# {{past tense of|en|walk}}\n",
+                "walk",
+            ),
+            (
+                "colour",
+                "en",
+                "==English==\n===Noun===\n# {{lb|en|UK}} {{alternative spelling of|en|color|nocap=1}}.\n",
+                "color",
+            ),
+        ];
+
+        for (word, lang, wt, expected_lemma) in cases {
+            assert_eq!(
+                extract_lemma_redirect(wt, word, lang).as_deref(),
+                Some(expected_lemma),
+                "word={word}"
+            );
+        }
+    }
+
+    #[test]
+    fn heuristic_forma_pos_single_word_triggers_lemma_redirect() {
+        let wt = "== {{lengua|es}} ==\n\
+                  === Forma adjetiva ===\n\
+                  ;1: [[estratégico]]\n";
+
+        assert_eq!(
+            extract_lemma_redirect(wt, "estratégicos", "es").as_deref(),
+            Some("estratégico")
+        );
+
+        // Same word as queried must NOT redirect (self-loop guard).
+        assert_eq!(extract_lemma_redirect(wt, "estratégico", "es"), None);
+
+        // Multi-word prose under Forma section is a real definition, not a lemma.
+        let prose_wt = "== {{lengua|es}} ==\n\
+                        === Forma adjetiva ===\n\
+                        ;1: Que pertenece o se refiere a la estrategia.\n";
+        assert_eq!(extract_lemma_redirect(prose_wt, "estratégicos", "es"), None);
+    }
+
+    #[test]
+    fn mixed_entry_with_real_definition_and_form_of_does_not_redirect() {
+        let es_mixed = "== {{lengua|es}} ==\n\
+                        === Forma adjetiva ===\n\
+                        ;1: {{forma adjetivo|estratégico|g=m|n=p}}\n\
+                        === Sustantivo ===\n\
+                        ;1: Personas encargadas de diseñar estrategias.\n";
+
+        let parsed_es = parse_entry(es_mixed, "estratégicos", "es", "es");
+        assert_eq!(parsed_es.lemma_redirect, None);
+        assert!(parsed_es.definitions.iter().any(|d| d.text.contains("diseñar estrategias")));
+
+        let en_mixed = "==English==\n\
+                        ===Verb===\n\
+                        # {{lb|en|transitive}} To [[place]] side by side.\n\
+                        # {{plural of|en|house}}\n";
+
+        let parsed_en = parse_entry(en_mixed, "houses", "en", "en");
+        assert_eq!(parsed_en.lemma_redirect, None);
+        assert!(parsed_en.definitions.iter().any(|d| d.text == "To place side by side"));
+    }
+
+    #[test]
+    fn existing_fixtures_have_no_lemma_redirect() {
+        for (fixture, lang) in [
+            (ES_HOUSE, "en"),
+            (ES_GIVE_UP, "en"),
+            (ES_SERENDIPITY, "en"),
+            (ES_CASA, "es"),
+            (EN_JUXTAPOSITION, "en"),
+        ] {
+            let wt = extract_wikitext(fixture).unwrap();
+            assert_eq!(extract_lemma_redirect(&wt, "word", lang), None);
         }
     }
 }
