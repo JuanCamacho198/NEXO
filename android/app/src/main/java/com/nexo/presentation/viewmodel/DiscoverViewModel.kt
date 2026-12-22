@@ -19,12 +19,17 @@ import com.nexo.domain.access.resolveAccess
 import com.nexo.domain.connectivity.AlwaysOnlineConnectivityObserver
 import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.discover.DiscoverDetailStatus
+import com.nexo.domain.discover.DiscoverFilters
+import com.nexo.domain.discover.DiscoverFormatFilter
+import com.nexo.domain.discover.DiscoverLanguageFilter
 import com.nexo.domain.discover.DiscoverRailGroup
 import com.nexo.domain.discover.DiscoverRailState
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverSourceFilter
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.discover.TOPIC_ROTATION
 import com.nexo.domain.discover.TopicEntry
+import com.nexo.domain.discover.applyClientFilters
 import com.nexo.domain.discover.entriesFor
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogDownloadOption
@@ -107,29 +112,43 @@ data class DiscoverUiState(
     val sources: List<CatalogSourceInfo> = emptyList(),
     /** Active source filter; [DiscoverSourceFilter.AllSources] is the default. */
     val sourceFilter: DiscoverSourceFilter = DiscoverSourceFilter.AllSources,
+    /** Active language, downloadable-only, format, and sort filters. */
+    val filters: DiscoverFilters = DiscoverFilters(),
     /** addonId → display name, resolved from [sources] via the injected lookup. */
     val attributionNames: Map<String, String> = emptyMap(),
 ) {
-    /** [books] narrowed in memory by the active [sourceFilter]. */
+    /** Total number of active filters including [sourceFilter]. */
+    val activeFilterCount: Int
+        get() = filters.activeCount + if (sourceFilter is DiscoverSourceFilter.Source) 1 else 0
+
+    /** True when any filter (language, source, downloadableOnly, format, or sort) is active. */
+    val hasActiveFilters: Boolean
+        get() = activeFilterCount > 0
+
+    /** [books] narrowed in memory by [sourceFilter] and client-side [filters] (downloadableOnly, format). */
     val visibleBooks: List<CatalogBook>
-        get() =
-            when (val filter = sourceFilter) {
-                DiscoverSourceFilter.AllSources -> books
-                is DiscoverSourceFilter.Source -> books.filter { it.provider == filter.sourceId }
-            }
+        get() {
+            val bySource =
+                when (val filter = sourceFilter) {
+                    DiscoverSourceFilter.AllSources -> books
+                    is DiscoverSourceFilter.Source -> books.filter { it.provider == filter.sourceId }
+                }
+            return bySource.applyClientFilters(filters)
+        }
 
     /**
-     * IDLE rails narrowed in memory by the active [sourceFilter]. A rail whose
-     * books all belong to other sources collapses to [DiscoverRailState.Hidden]
+     * IDLE rails narrowed in memory by [sourceFilter] and client-side [filters].
+     * A rail whose books are all filtered out collapses to [DiscoverRailState.Hidden]
      * so a shelf never renders a bare header — the same silent-hide the rails
-     * already apply to an empty page. "All" returns [rails] untouched.
+     * already apply to an empty page.
      */
     val visibleRails: List<DiscoverRailState>
-        get() =
-            when (val filter = sourceFilter) {
-                DiscoverSourceFilter.AllSources -> rails
-                is DiscoverSourceFilter.Source -> rails.map { rail -> rail.narrowTo(filter.sourceId) }
-            }
+        get() {
+            val hasClientFilters = filters.downloadableOnly || filters.format != DiscoverFormatFilter.ALL
+            val sourceId = (sourceFilter as? DiscoverSourceFilter.Source)?.sourceId
+            if (sourceId == null && !hasClientFilters) return rails
+            return rails.map { rail -> rail.narrowTo(sourceId, filters) }
+        }
 
     /**
      * Rail groups whose single notice the IDLE body renders below the shelves.
@@ -153,12 +172,16 @@ data class DiscoverUiState(
         }
 }
 
-/** Rails carry no source filter of their own, so narrowing is a presentation concern. */
-private fun DiscoverRailState.narrowTo(sourceId: String): DiscoverRailState =
+/** Rails carry no source/client filter of their own, so narrowing is a presentation concern. */
+private fun DiscoverRailState.narrowTo(
+    sourceId: String?,
+    filters: DiscoverFilters,
+): DiscoverRailState =
     if (this !is DiscoverRailState.Loaded) {
         this
     } else {
-        val matching = books.filter { it.provider == sourceId }
+        val bySource = if (sourceId != null) books.filter { it.provider == sourceId } else books
+        val matching = bySource.applyClientFilters(filters)
         if (matching.isEmpty()) DiscoverRailState.Hidden else copy(books = matching)
     }
 
@@ -225,6 +248,10 @@ class DiscoverViewModel(
      * every book, which is what the tests that are not about covers rely on.
      */
     private val railCoverProbe: RailCoverProbe? = null,
+    /** Initial persisted language preference; defaults to [DiscoverLanguageFilter.ALL]. */
+    private val initialLanguage: DiscoverLanguageFilter = DiscoverLanguageFilter.ALL,
+    /** Persists a language filter selection across sessions. */
+    private val onLanguagePreferenceChange: (DiscoverLanguageFilter) -> Unit = {},
 ) : ViewModel() {
     private val initialOnline = connectivityObserver.current()
 
@@ -233,6 +260,7 @@ class DiscoverViewModel(
             DiscoverUiState(
                 status = if (initialOnline) DiscoverStatus.IDLE else DiscoverStatus.OFFLINE,
                 isOnline = initialOnline,
+                filters = DiscoverFilters(language = initialLanguage),
             ),
         )
     val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
@@ -312,6 +340,71 @@ class DiscoverViewModel(
     /** Changes the in-memory source filter applied to the results grid. */
     fun setSourceFilter(filter: DiscoverSourceFilter) {
         _uiState.update { it.copy(sourceFilter = filter) }
+    }
+
+    /**
+     * Changes the active language filter, persists it, and reloads either the
+     * active search results or the IDLE home rails so every surface reflects
+     * the chosen language.
+     */
+    fun setLanguageFilter(language: DiscoverLanguageFilter) {
+        if (_uiState.value.filters.language == language) return
+        onLanguagePreferenceChange(language)
+        _uiState.update { it.copy(filters = it.filters.copy(language = language)) }
+        if (_uiState.value.query.isNotBlank()) {
+            beginSearch(page = 1, append = false)
+        } else {
+            refreshRails()
+        }
+    }
+
+    /** Toggles the 1-tap "downloadable only" client-side filter. */
+    fun toggleDownloadableOnly() {
+        _uiState.update {
+            it.copy(filters = it.filters.copy(downloadableOnly = !it.filters.downloadableOnly))
+        }
+    }
+
+    /** Sets the "downloadable only" client-side filter explicitly. */
+    fun setDownloadableOnly(enabled: Boolean) {
+        _uiState.update { it.copy(filters = it.filters.copy(downloadableOnly = enabled)) }
+    }
+
+    /** Changes the client-side file format filter. */
+    fun setFormatFilter(format: DiscoverFormatFilter) {
+        _uiState.update { it.copy(filters = it.filters.copy(format = format)) }
+    }
+
+    /** Changes the search sort order and reloads active search results. */
+    fun setSortOrder(sort: DiscoverSortOrder) {
+        if (_uiState.value.filters.sort == sort) return
+        _uiState.update { it.copy(filters = it.filters.copy(sort = sort)) }
+        if (_uiState.value.query.isNotBlank()) {
+            beginSearch(page = 1, append = false)
+        }
+    }
+
+    /** Resets language, source, downloadable-only, format, and sort filters to defaults. */
+    fun clearFilters() {
+        val current = _uiState.value
+        val languageChanged = current.filters.language != DiscoverLanguageFilter.ALL
+        val sortChanged = current.filters.sort != DiscoverSortOrder.RELEVANCE
+        if (languageChanged) {
+            onLanguagePreferenceChange(DiscoverLanguageFilter.ALL)
+        }
+        _uiState.update {
+            it.copy(
+                sourceFilter = DiscoverSourceFilter.AllSources,
+                filters = DiscoverFilters(),
+            )
+        }
+        if (current.query.isNotBlank()) {
+            if (languageChanged || sortChanged) {
+                beginSearch(page = 1, append = false)
+            }
+        } else if (languageChanged) {
+            refreshRails()
+        }
     }
 
     /**
@@ -777,7 +870,14 @@ class DiscoverViewModel(
                     )
                 }
                 try {
-                    val result = catalogProvider.search(_uiState.value.query, page)
+                    val stateNow = _uiState.value
+                    val result =
+                        catalogProvider.search(
+                            query = stateNow.query,
+                            page = page,
+                            language = stateNow.filters.language.iso639_1,
+                            sort = stateNow.filters.sort,
+                        )
                     _uiState.update { state ->
                         if (append) {
                             val merged = ArrayList(state.books)
@@ -850,9 +950,10 @@ class DiscoverViewModel(
                 query = current.query,
                 status = if (current.isOnline) DiscoverStatus.IDLE else DiscoverStatus.OFFLINE,
                 isOnline = current.isOnline,
-                // Keep the source catalog and its derived chips across a cleared query.
+                // Keep the source catalog, active filters, and derived chips across a cleared query.
                 sources = current.sources,
                 sourceFilter = current.sourceFilter,
+                filters = current.filters,
                 attributionNames = current.attributionNames,
             )
         refreshRails()
@@ -1107,14 +1208,20 @@ class DiscoverViewModel(
      */
     private suspend fun loadRail(spec: RailSpec): DiscoverRailState =
         try {
+            val language = _uiState.value.filters.language.iso639_1
             val result =
                 when (spec) {
                     // The `?topic=` selector, never a free-text search: the same words
                     // passed to `search` answer 6 books against 3 530 from `topic`.
-                    is RailSpec.Topic -> catalogProvider.topic(spec.topicTerm, page = 1)
-                    is RailSpec.Popular -> catalogProvider.featured(CatalogFeaturedSort.POPULAR, page = 1)
+                    is RailSpec.Topic -> catalogProvider.topic(spec.topicTerm, page = 1, language = language)
+                    is RailSpec.Popular -> catalogProvider.featured(CatalogFeaturedSort.POPULAR, page = 1, language = language)
                     is RailSpec.StandardEbooks ->
-                        catalogProvider.searchSource(BUILTIN_STANDARD_EBOOKS, STANDARD_EBOOKS_RAIL_TERM, page = 1)
+                        catalogProvider.searchSource(
+                            sourceId = BUILTIN_STANDARD_EBOOKS,
+                            query = STANDARD_EBOOKS_RAIL_TERM,
+                            page = 1,
+                            language = language,
+                        )
                 }
             val books = withLoadedCovers(result.results)
             if (result.results.isEmpty()) {
@@ -1186,7 +1293,14 @@ class DiscoverViewModel(
      */
     private suspend fun loadAddonRail(source: CatalogSourceInfo): DiscoverRailState =
         try {
-            val result = catalogProvider.searchSource(source.sourceId, ADDON_RAIL_TERM, page = 1)
+            val language = _uiState.value.filters.language.iso639_1
+            val result =
+                catalogProvider.searchSource(
+                    sourceId = source.sourceId,
+                    query = ADDON_RAIL_TERM,
+                    page = 1,
+                    language = language,
+                )
             if (result.results.isEmpty()) {
                 CatalogRailLog.hidden("addon:${source.sourceId}", source.sourceId, ADDON_RAIL_TERM, "empty page")
                 DiscoverRailState.Hidden
@@ -1371,6 +1485,8 @@ class DiscoverViewModelFactory(
     private val onAddonConsentChange: (String, Boolean) -> Unit = { _, _ -> },
     private val addonResolve: (suspend (String, CatalogBook) -> LegalAccess)? = null,
     private val railCoverProbe: RailCoverProbe? = null,
+    private val initialLanguage: DiscoverLanguageFilter = DiscoverLanguageFilter.ALL,
+    private val onLanguagePreferenceChange: (DiscoverLanguageFilter) -> Unit = {},
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1388,6 +1504,8 @@ class DiscoverViewModelFactory(
                 onAddonConsentChange = onAddonConsentChange,
                 addonResolve = addonResolve,
                 railCoverProbe = railCoverProbe,
+                initialLanguage = initialLanguage,
+                onLanguagePreferenceChange = onLanguagePreferenceChange,
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

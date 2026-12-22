@@ -1,5 +1,6 @@
 package com.nexo.data.remote.catalog
 
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.model.CatalogBook
 
 /**
@@ -41,10 +42,23 @@ class LiveCatalogProvider(
         page: Int,
     ): PagedResult = supplier.provider().search(query, page)
 
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult = supplier.provider().search(query, page, language, sort)
+
     override suspend fun featured(
         sort: CatalogFeaturedSort,
         page: Int,
     ): PagedResult = supplier.provider().featured(sort, page)
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        language: String?,
+    ): PagedResult = supplier.provider().featured(sort, page, language)
 
     /**
      * Reads the already-built composite. Before the first [RebuildingCatalogProvider.provider]
@@ -59,6 +73,12 @@ class LiveCatalogProvider(
         page: Int,
     ): PagedResult = supplier.provider().topic(term, page)
 
+    override suspend fun topic(
+        term: String,
+        page: Int,
+        language: String?,
+    ): PagedResult = supplier.provider().topic(term, page, language)
+
     override fun supportsTopic(): Boolean = supplier.peek()?.supportsTopic() ?: false
 
     override suspend fun searchSource(
@@ -66,6 +86,14 @@ class LiveCatalogProvider(
         query: String,
         page: Int,
     ): PagedResult = supplier.provider().searchSource(sourceId, query, page)
+
+    override suspend fun searchSource(
+        sourceId: String,
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult = supplier.provider().searchSource(sourceId, query, page, language, sort)
 
     override suspend fun getDetails(id: String): CatalogBook = supplier.provider().getDetails(id)
 

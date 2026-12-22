@@ -46,4 +46,5 @@ data class DiscoverSectionRoute(
     val sourceId: String = "",
     val term: String = "",
     val topicTerm: String = "",
+    val language: String = "",
 )

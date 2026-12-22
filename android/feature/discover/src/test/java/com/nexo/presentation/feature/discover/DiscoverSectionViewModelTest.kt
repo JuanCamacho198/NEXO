@@ -6,6 +6,9 @@ import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.CatalogSourceInfo
 import com.nexo.data.remote.catalog.PagedResult
 import com.nexo.domain.discover.DiscoverDetailStatus
+import com.nexo.domain.discover.DiscoverFormatFilter
+import com.nexo.domain.discover.DiscoverLanguageFilter
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogDownloadOption
@@ -40,8 +43,10 @@ class DiscoverSectionViewModelTest {
         private val secondPage: PagedResult = PagedResult(emptyList(), null, 0),
     ) : CatalogProvider {
         val featuredCalls = mutableListOf<Pair<CatalogFeaturedSort, Int>>()
+        val featuredLangCalls = mutableListOf<Triple<CatalogFeaturedSort, Int, String?>>()
         val searchSourceCalls = mutableListOf<Triple<String, String, Int>>()
         val topicCalls = mutableListOf<Pair<String, Int>>()
+        val topicLangCalls = mutableListOf<Triple<String, Int, String?>>()
 
         override suspend fun search(
             query: String,
@@ -54,6 +59,15 @@ class DiscoverSectionViewModelTest {
         ): PagedResult {
             topicCalls.add(term to page)
             return if (page == 1) firstPage else secondPage
+        }
+
+        override suspend fun topic(
+            term: String,
+            page: Int,
+            language: String?,
+        ): PagedResult {
+            topicLangCalls.add(Triple(term, page, language))
+            return topic(term, page)
         }
 
         override fun supportsTopic(): Boolean = true
@@ -73,6 +87,15 @@ class DiscoverSectionViewModelTest {
         ): PagedResult {
             featuredCalls.add(sort to page)
             return if (page == 1) firstPage else secondPage
+        }
+
+        override suspend fun featured(
+            sort: CatalogFeaturedSort,
+            page: Int,
+            language: String?,
+        ): PagedResult {
+            featuredLangCalls.add(Triple(sort, page, language))
+            return featured(sort, page)
         }
 
         override fun supportsFeatured(): Boolean = true
@@ -353,5 +376,51 @@ class DiscoverSectionViewModelTest {
             assertNull(vm.uiState.value.nextPage)
             vm.loadNextPage()
             assertEquals(1, provider.featuredCalls.size)
+        }
+
+    @Test
+    fun filters_reloadSectionOnLanguageAndSortAndFilterVisibleBooks() =
+        runTest {
+            val epubOpt = CatalogDownloadOption("epub", "https://example.org/1.epub", "EPUB", true)
+            val pdfOpt = CatalogDownloadOption("pdf", "https://example.org/2.pdf", "PDF")
+            val b1 = book("gutendex:1", "One").copy(downloadUrl = epubOpt.url, downloadOptions = listOf(epubOpt))
+            val b2 = book("gutendex:2", "Two").copy(downloadUrl = pdfOpt.url, downloadOptions = listOf(pdfOpt))
+            val b3 = book("gutendex:3", "Three")
+            val provider = FakeSectionProvider(firstPage = PagedResult(listOf(b1, b2, b3), null, 3))
+            val vm =
+                DiscoverSectionViewModel(
+                    catalogProvider = provider,
+                    sectionTitle = "Populares",
+                    sort = CatalogFeaturedSort.POPULAR,
+                    sourceId = null,
+                )
+
+            assertEquals(3, vm.uiState.value.visibleBooks.size)
+
+            vm.toggleDownloadableOnly()
+            assertEquals(
+                listOf("gutendex:1", "gutendex:2"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
+
+            vm.setFormatFilter(DiscoverFormatFilter.EPUB)
+            assertEquals(
+                listOf("gutendex:1"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
+
+            vm.setLanguageFilter(DiscoverLanguageFilter.ES)
+            assertEquals("es", provider.featuredLangCalls.last().third)
+
+            vm.setSortOrder(DiscoverSortOrder.NEWEST)
+            assertEquals(CatalogFeaturedSort.NEWEST, provider.featuredLangCalls.last().first)
+
+            vm.clearFilters()
+            assertEquals(DiscoverLanguageFilter.ALL, vm.uiState.value.filters.language)
+            assertEquals(DiscoverFormatFilter.ALL, vm.uiState.value.filters.format)
+            assertEquals(DiscoverSortOrder.RELEVANCE, vm.uiState.value.filters.sort)
+            assertEquals(3, vm.uiState.value.visibleBooks.size)
         }
 }

@@ -1,5 +1,6 @@
 package com.nexo.data.remote.catalog
 
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.catalogError
@@ -22,12 +23,41 @@ open class GutendexCatalogProvider(
         return toPagedResult(result.books, page, result.totalCount)
     }
 
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val result =
+            if (language.isNullOrBlank() && sort == DiscoverSortOrder.RELEVANCE) {
+                ds.search(query, page)
+            } else {
+                ds.search(query, page, language = language, sort = sort)
+            }
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
     /** Featured rails are served by Gutendex alone (POPULAR / NEWEST). */
     override suspend fun featured(
         sort: CatalogFeaturedSort,
         page: Int,
     ): PagedResult {
         val result = ds.featured(sort, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        language: String?,
+    ): PagedResult {
+        val result =
+            if (language.isNullOrBlank()) {
+                ds.featured(sort, page)
+            } else {
+                ds.featured(sort, page, language = language)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 
@@ -39,6 +69,20 @@ open class GutendexCatalogProvider(
         page: Int,
     ): PagedResult {
         val result = ds.topic(term, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun topic(
+        term: String,
+        page: Int,
+        language: String?,
+    ): PagedResult {
+        val result =
+            if (language.isNullOrBlank()) {
+                ds.topic(term, page)
+            } else {
+                ds.topic(term, page, language = language)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 
@@ -77,6 +121,21 @@ open class OpenLibraryCatalogProvider(
         page: Int,
     ): PagedResult {
         val result = ds.search(query, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val result =
+            if (language.isNullOrBlank() && sort == DiscoverSortOrder.RELEVANCE) {
+                ds.search(query, page)
+            } else {
+                ds.search(query, page, language = language, sort = sort)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 
@@ -122,13 +181,29 @@ open class StandardEbooksCatalogProvider(
     override suspend fun search(
         query: String,
         page: Int,
-    ): PagedResult =
-        if (query.isBlank()) {
+    ): PagedResult = search(query, page, language = null, sort = DiscoverSortOrder.RELEVANCE)
+
+    /**
+     * Standard Ebooks is English-only (`en`): skip network fetch and return
+     * empty cleanly whenever a non-English language filter is active.
+     */
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val normalizedLang = language?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (normalizedLang != null && normalizedLang != "en" && normalizedLang != "eng") {
+            return PagedResult(emptyList(), null, 0)
+        }
+        return if (query.isBlank()) {
             val result = ds.newest(page)
             toPagedResult(result.books, page, result.totalCount)
         } else {
             PagedResult(emptyList(), null, 0)
         }
+    }
 
     /** Detail by namespaced id; malformed or unknown ids reject NOT_FOUND. */
     override suspend fun getDetails(id: String): CatalogBook {

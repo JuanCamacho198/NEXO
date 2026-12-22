@@ -201,6 +201,7 @@ private fun DiscoverRailCard(
             provider = book.provider,
             attributionNames = attributionNames,
         )
+        BookMetaBadge(book = book)
         AccessBadge(book = book)
     }
 }

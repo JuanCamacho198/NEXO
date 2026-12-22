@@ -9,7 +9,12 @@ import com.nexo.data.remote.catalog.PagedResult
 import com.nexo.debug.DebugLog
 import com.nexo.debug.SentryMetrics
 import com.nexo.domain.discover.DiscoverDetailStatus
+import com.nexo.domain.discover.DiscoverFilters
+import com.nexo.domain.discover.DiscoverFormatFilter
+import com.nexo.domain.discover.DiscoverLanguageFilter
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverStatus
+import com.nexo.domain.discover.applyClientFilters
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
@@ -40,7 +45,13 @@ data class DiscoverSectionUiState(
     val detailStatus: DiscoverDetailStatus = DiscoverDetailStatus.CLOSED,
     /** Download → import lifecycle for the detail book currently on screen. */
     val download: DownloadImportState = DownloadImportState.Idle,
-)
+    /** Active section filters (language, downloadable-only, format, sort). */
+    val filters: DiscoverFilters = DiscoverFilters(),
+) {
+    /** [books] narrowed in memory by client-side [filters] (downloadableOnly, format). */
+    val visibleBooks: List<CatalogBook>
+        get() = books.applyClientFilters(filters)
+}
 
 /**
  * Backing ViewModel for [DiscoverSectionScreen].
@@ -65,8 +76,15 @@ class DiscoverSectionViewModel(
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val downloadAndImportBookUseCase: DownloadAndImportBookUseCase? = null,
     private val activeUser: ActiveUserProvider = ActiveUserProvider(),
+    private val initialLanguage: DiscoverLanguageFilter = DiscoverLanguageFilter.ALL,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(DiscoverSectionUiState(sectionTitle = sectionTitle))
+    private val _uiState =
+        MutableStateFlow(
+            DiscoverSectionUiState(
+                sectionTitle = sectionTitle,
+                filters = DiscoverFilters(language = initialLanguage),
+            ),
+        )
     val uiState: StateFlow<DiscoverSectionUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
@@ -89,6 +107,39 @@ class DiscoverSectionViewModel(
 
     fun retry() {
         if (_uiState.value.activePage <= 1) loadFirstPage() else loadNextPage()
+    }
+
+    fun setLanguageFilter(language: DiscoverLanguageFilter) {
+        if (_uiState.value.filters.language == language) return
+        _uiState.update { it.copy(filters = it.filters.copy(language = language)) }
+        loadFirstPage()
+    }
+
+    fun toggleDownloadableOnly() {
+        _uiState.update {
+            it.copy(filters = it.filters.copy(downloadableOnly = !it.filters.downloadableOnly))
+        }
+    }
+
+    fun setFormatFilter(format: DiscoverFormatFilter) {
+        _uiState.update { it.copy(filters = it.filters.copy(format = format)) }
+    }
+
+    fun setSortOrder(sort: DiscoverSortOrder) {
+        if (_uiState.value.filters.sort == sort) return
+        _uiState.update { it.copy(filters = it.filters.copy(sort = sort)) }
+        loadFirstPage()
+    }
+
+    fun clearFilters() {
+        val current = _uiState.value.filters
+        val needsReload =
+            current.language != DiscoverLanguageFilter.ALL ||
+                current.sort != DiscoverSortOrder.RELEVANCE
+        _uiState.update { it.copy(filters = DiscoverFilters()) }
+        if (needsReload) {
+            loadFirstPage()
+        }
     }
 
     /**
@@ -282,17 +333,30 @@ class DiscoverSectionViewModel(
             }
     }
 
-    private suspend fun fetchPage(page: Int): PagedResult =
-        when {
+    private suspend fun fetchPage(page: Int): PagedResult {
+        val filters = _uiState.value.filters
+        val language = filters.language.iso639_1
+        return when {
             // Exactly one selector decides the request. A topic section pages the
             // SAME `?topic=` selector its rail used: sending those words to a
             // free-text search would answer a different, far smaller page.
-            topicTerm != null && sourceId == null && sort == null -> catalogProvider.topic(topicTerm, page)
-            sourceId != null && sort == null -> catalogProvider.searchSource(sourceId, term, page)
-            sort != null && sourceId == null -> catalogProvider.featured(sort, page)
+            topicTerm != null && sourceId == null && sort == null ->
+                catalogProvider.topic(topicTerm, page, language)
+            sourceId != null && sort == null ->
+                catalogProvider.searchSource(sourceId, term, page, language, filters.sort)
+            sort != null && sourceId == null -> {
+                val effectiveSort =
+                    when (filters.sort) {
+                        DiscoverSortOrder.POPULAR -> CatalogFeaturedSort.POPULAR
+                        DiscoverSortOrder.NEWEST -> CatalogFeaturedSort.NEWEST
+                        DiscoverSortOrder.RELEVANCE -> sort
+                    }
+                catalogProvider.featured(effectiveSort, page, language)
+            }
             // Zero or multiple selectors: fail closed, never a composite-wide search.
             else -> PagedResult(emptyList(), null, 0)
         }
+    }
 
     private companion object {
         /** Log tag for the guarded download entry points (never silent). */
@@ -311,6 +375,7 @@ class DiscoverSectionViewModelFactory(
     private val downloadAndImportBookUseCase: DownloadAndImportBookUseCase? = null,
     /** No default: a standalone provider has no account, and every download fails without one. */
     private val activeUser: ActiveUserProvider,
+    private val initialLanguage: DiscoverLanguageFilter = DiscoverLanguageFilter.ALL,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -325,6 +390,7 @@ class DiscoverSectionViewModelFactory(
                 mainDispatcher = mainDispatcher,
                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                 activeUser = activeUser,
+                initialLanguage = initialLanguage,
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

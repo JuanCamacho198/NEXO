@@ -89,7 +89,7 @@ class TypedRoutesNavigationTest {
         val controller = controllerWith(DiscoverSectionRoute()) { composable<DiscoverSectionRoute> { } }
 
         assertEquals(
-            "discover/section?sectionTitle={sectionTitle}&sort={sort}&sourceId={sourceId}&term={term}&topicTerm={topicTerm}",
+            "discover/section?sectionTitle={sectionTitle}&sort={sort}&sourceId={sourceId}&term={term}&topicTerm={topicTerm}&language={language}",
             controller.currentDestination?.route,
         )
     }

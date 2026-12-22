@@ -1,5 +1,6 @@
 package com.nexo.data.remote.catalog
 
+import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.catalogError
@@ -22,9 +23,31 @@ open class GutendexDataSource(
         query: String,
         page: Int,
         pageSize: Int = DEFAULT_PAGE_SIZE,
+    ): CatalogSearchResult = search(query, page, pageSize, language = null, sort = DiscoverSortOrder.RELEVANCE)
+
+    /** Search PD books with optional ISO-639-1 [language] and [sort] order. */
+    open suspend fun search(
+        query: String,
+        page: Int,
+        pageSize: Int = DEFAULT_PAGE_SIZE,
+        language: String?,
+        sort: DiscoverSortOrder = DiscoverSortOrder.RELEVANCE,
     ): CatalogSearchResult {
         val size = clampPageSize(pageSize)
-        val params = "search=${query.encode()}&page=$page"
+        val langParam =
+            language
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { "&languages=${it.encode()}" }
+                .orEmpty()
+        val sortParam =
+            when (sort) {
+                DiscoverSortOrder.RELEVANCE -> ""
+                DiscoverSortOrder.POPULAR -> "&sort=popular"
+                DiscoverSortOrder.NEWEST -> "&sort=descending"
+            }
+        val params = "search=${query.encode()}&page=$page$langParam$sortParam"
         val res = transport.getWithRetry("$baseUrl/books/?$params")
         val data = json.decodeFromString<GutendexSearchResponse>(res.body)
         val books = data.results.mapNotNull(::mapGutendexBook).take(size)
@@ -39,6 +62,14 @@ open class GutendexDataSource(
         sort: CatalogFeaturedSort,
         page: Int,
         pageSize: Int = DEFAULT_PAGE_SIZE,
+    ): CatalogSearchResult = featured(sort, page, pageSize, language = null)
+
+    /** Featured rail page with optional ISO-639-1 [language] filter. */
+    open suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        pageSize: Int = DEFAULT_PAGE_SIZE,
+        language: String?,
     ): CatalogSearchResult {
         val size = clampPageSize(pageSize)
         val sortParam =
@@ -46,12 +77,20 @@ open class GutendexDataSource(
                 CatalogFeaturedSort.POPULAR -> "sort=popular"
                 CatalogFeaturedSort.NEWEST -> "sort=descending"
             }
-        val res = transport.getWithRetry("$baseUrl/books/?$sortParam&page=$page")
+        val langParam =
+            language
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { "&languages=${it.encode()}" }
+                .orEmpty()
+        val params = "$sortParam&page=$page$langParam"
+        val res = transport.getWithRetry("$baseUrl/books/?$params")
         val data = json.decodeFromString<GutendexSearchResponse>(res.body)
         val books = data.results.mapNotNull(::mapGutendexBook).take(size)
         CatalogRailLog.responded(
             "gutendex:featured:$sort",
-            "$sortParam&page=$page",
+            params,
             res.status,
             data.results.size,
             books.size,
@@ -71,9 +110,24 @@ open class GutendexDataSource(
         term: String,
         page: Int,
         pageSize: Int = DEFAULT_PAGE_SIZE,
+    ): CatalogSearchResult = topic(term, page, pageSize, language = null)
+
+    /** Topic shelf page with optional ISO-639-1 [language] filter. */
+    open suspend fun topic(
+        term: String,
+        page: Int,
+        pageSize: Int = DEFAULT_PAGE_SIZE,
+        language: String?,
     ): CatalogSearchResult {
         val size = clampPageSize(pageSize)
-        val params = "topic=${term.encode()}&page=$page"
+        val langParam =
+            language
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { "&languages=${it.encode()}" }
+                .orEmpty()
+        val params = "topic=${term.encode()}&page=$page$langParam"
         val res = transport.getWithRetry("$baseUrl/books/?$params")
         val data = json.decodeFromString<GutendexSearchResponse>(res.body)
         val books = data.results.mapNotNull(::mapGutendexBook).take(size)

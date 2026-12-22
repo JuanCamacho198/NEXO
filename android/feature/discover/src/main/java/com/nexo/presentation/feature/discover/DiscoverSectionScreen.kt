@@ -87,6 +87,17 @@ fun DiscoverSectionScreen(
             }
         }
 
+        DiscoverFilterBar(
+            filters = uiState.filters,
+            onLanguageChange = viewModel::setLanguageFilter,
+            onToggleDownloadableOnly = viewModel::toggleDownloadableOnly,
+            onFormatChange = viewModel::setFormatFilter,
+            onClearFilters = viewModel::clearFilters,
+            showSort = true,
+            onSortChange = viewModel::setSortOrder,
+            activeFilterCount = uiState.filters.activeCount,
+        )
+
         Box(
             modifier =
                 Modifier
@@ -96,26 +107,44 @@ fun DiscoverSectionScreen(
             when (uiState.status) {
                 DiscoverStatus.IDLE, DiscoverStatus.LOADING -> DiscoverSkeletonState()
                 DiscoverStatus.EMPTY ->
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.discover_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary,
-                        )
+                    if (uiState.filters.hasActiveFilters) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DiscoverFilteredEmptyState(onClearFilters = viewModel::clearFilters)
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.discover_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary,
+                            )
+                        }
                     }
                 DiscoverStatus.ERROR -> DiscoverErrorState(onRetry = viewModel::retry)
                 DiscoverStatus.OFFLINE -> DiscoverOfflineState(onRetry = viewModel::retry)
                 DiscoverStatus.LOADED, DiscoverStatus.LOADING_MORE ->
-                    DiscoverResultsGrid(
-                        books = uiState.books,
-                        nextPage = uiState.nextPage,
-                        isLoadingMore = uiState.status == DiscoverStatus.LOADING_MORE,
-                        onOpen = viewModel::openDetail,
-                        onLoadNext = viewModel::loadNextPage,
-                    )
+                    if (uiState.visibleBooks.isEmpty() && uiState.filters.hasActiveFilters) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DiscoverFilteredEmptyState(onClearFilters = viewModel::clearFilters)
+                        }
+                    } else {
+                        DiscoverResultsGrid(
+                            books = uiState.visibleBooks,
+                            nextPage = uiState.nextPage,
+                            isLoadingMore = uiState.status == DiscoverStatus.LOADING_MORE,
+                            onOpen = viewModel::openDetail,
+                            onLoadNext = viewModel::loadNextPage,
+                        )
+                    }
             }
         }
 

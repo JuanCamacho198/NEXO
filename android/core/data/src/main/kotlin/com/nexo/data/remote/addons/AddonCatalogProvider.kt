@@ -27,6 +27,8 @@ import com.nexo.data.remote.catalog.resolveDownloadUrl
 import com.nexo.domain.access.AccessGroup
 import com.nexo.domain.access.AccessOption
 import com.nexo.domain.access.LegalAccess
+import com.nexo.domain.discover.DiscoverSortOrder
+import com.nexo.domain.discover.matchesLanguage
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
@@ -91,9 +93,16 @@ class AddonCatalogProvider(
     override suspend fun search(
         query: String,
         page: Int,
+    ): PagedResult = search(query, page, language = null, sort = DiscoverSortOrder.RELEVANCE)
+
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
     ): PagedResult {
         if (page < 1) throw catalogError(CatalogErrorCode.INVALID_PAGE, "page must be >= 1, got $page")
-        return fanOut(catalogCandidates(), query, page)
+        return fanOut(catalogCandidates(), query, page, language)
     }
 
     /**
@@ -104,11 +113,19 @@ class AddonCatalogProvider(
         sourceId: String,
         query: String,
         page: Int,
+    ): PagedResult = searchSource(sourceId, query, page, language = null, sort = DiscoverSortOrder.RELEVANCE)
+
+    override suspend fun searchSource(
+        sourceId: String,
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
     ): PagedResult {
         if (page < 1) throw catalogError(CatalogErrorCode.INVALID_PAGE, "page must be >= 1, got $page")
         val target = catalogCandidates().filter { addonSource(it.id) == sourceId }
         if (target.isEmpty()) return PagedResult(emptyList(), null, 0)
-        return fanOut(target, query, page)
+        return fanOut(target, query, page, language)
     }
 
     /**
@@ -258,6 +275,7 @@ class AddonCatalogProvider(
         candidates: List<AddonDescriptorV3>,
         query: String,
         page: Int,
+        language: String? = null,
     ): PagedResult {
         if (candidates.isEmpty()) return PagedResult(emptyList(), null, 0)
         val extra: Map<String, Any?> =
@@ -283,11 +301,13 @@ class AddonCatalogProvider(
         for (answer in answers) {
             for (item in answer) {
                 if (!seenIds.add(item.meta.id)) continue
+                val book = toCatalogBook(item)
+                if (!book.matchesLanguage(language)) continue
                 if (results.size >= MAX_PAGE_SIZE) {
                     truncated = true
                     continue
                 }
-                results += toCatalogBook(item)
+                results += book
             }
         }
         return PagedResult(
