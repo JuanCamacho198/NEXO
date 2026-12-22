@@ -934,6 +934,8 @@ export const messagesEn = {
   'synopsis.readMore': 'Read more',
   'synopsis.readLess': 'Read less',
   'discover.formats': 'Formats:',
+  'discover.recommended': 'Recommended',
+  'discover.downloadFormatLabel': 'Download format',
   'discover.externalGutenberg': 'View on Gutenberg',
   'discover.externalOpenLibrary': 'View on Open Library',
   'discover.byAuthors': 'by {{authors}}',

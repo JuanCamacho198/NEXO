@@ -4,7 +4,14 @@
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Modal from '$lib/shared/ui/layout/Modal.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
-  import { addonSourceIdOf, resolveAccess, type CatalogBook } from '$lib/shared/services/catalog';
+  import {
+    addonSourceIdOf,
+    resolveAccess,
+    resolveDownloadOptions,
+    type CatalogBook,
+    type DownloadFormat,
+    type DownloadFormatOption,
+  } from '$lib/shared/services/catalog';
   import type { TorrentAccessOption } from '$lib/shared/services/catalog/CatalogProvider';
   import type { DiscoverDetailStatus, DiscoverDownloadState } from './DiscoverDomainState.svelte';
   import DiscoverAccessSection from './DiscoverAccessSection.svelte';
@@ -49,7 +56,7 @@
     downloadError?: string | null;
     progressBytes?: number;
     progressTotal?: number | null;
-    onDownload?: () => void;
+    onDownload?: (option?: DownloadFormatOption) => void;
     onCancelDownload?: () => void;
     onRetryDownload?: () => void;
     onRetryDetail?: () => void;
@@ -88,16 +95,33 @@
     if (!open) coverFailed = false;
   });
 
-  // Reset the cover fallback whenever a different book loads.
+  // Reset the cover fallback and format selection whenever a different book loads.
   let lastDetailId: string | null = $state(null);
+  let selectedFormat = $state<DownloadFormat | null>(null);
+  const downloadOptions = $derived(detail?.formats ? resolveDownloadOptions(detail.formats) : []);
+
   $effect(() => {
     const id = detail?.id ?? null;
     if (id !== lastDetailId) {
       lastDetailId = id;
       coverFailed = false;
+      selectedFormat = null;
     }
   });
 
+  $effect(() => {
+    if (downloadOptions.length === 0) {
+      selectedFormat = null;
+      return;
+    }
+    if (selectedFormat === null || !downloadOptions.some((o) => o.format === selectedFormat)) {
+      selectedFormat = downloadOptions[0].format;
+    }
+  });
+
+  const selectedOption = $derived(
+    downloadOptions.find((option) => option.format === selectedFormat) ?? downloadOptions[0] ?? null,
+  );
   const showCover = $derived(
     detail !== null && detail.coverUrl !== null && detail.coverUrl !== undefined && !coverFailed,
   );
@@ -115,6 +139,12 @@
   // The in-app download is offered only for public-domain https downloads, so a
   // non-PD book with a catalog URL never surfaces an in-app transfer CTA.
   const showDownloadCta = $derived(access?.canDownloadInApp === true);
+  const canSelectDownloadFormat = $derived(
+    showDownloadCta && !inLibrary && downloadOptions.length > 0,
+  );
+  const downloadInFlight = $derived(
+    downloadState === 'downloading' || downloadState === 'importing',
+  );
   const progressPct = $derived(
     progressTotal !== null && progressTotal > 0
       ? Math.min(100, Math.round((progressBytes / progressTotal) * 100))
@@ -191,7 +221,58 @@
                 <dd class="m-0 text-(--color-primary) uppercase">{detail.languages.join(', ')}</dd>
               </div>
             {/if}
-            {#if formatLabels.length > 0}
+            {#if canSelectDownloadFormat && downloadOptions.length > 1}
+              <div class="flex flex-wrap items-center gap-1.5">
+                <dt class="mr-0.5 shrink-0 font-medium text-(--color-text-muted)">
+                  {t('discover.formats')}
+                </dt>
+                <dd class="m-0 flex flex-wrap items-center gap-1.5">
+                  <div
+                    role="radiogroup"
+                    aria-label={t('discover.downloadFormatLabel')}
+                    class="flex flex-wrap items-center gap-1.5"
+                  >
+                    {#each downloadOptions as option (option.format)}
+                      {@const isSelected = selectedOption?.format === option.format}
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        disabled={downloadInFlight}
+                        onclick={() => (selectedFormat = option.format)}
+                        class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-brand) disabled:cursor-not-allowed disabled:opacity-60 {isSelected
+                          ? 'border-(--color-brand) bg-(--color-brand-soft) text-(--color-brand-text)'
+                          : 'border-(--color-edge) bg-transparent text-(--color-secondary) hover:border-(--color-brand)/50 hover:text-(--color-primary)'}"
+                      >
+                        <span>{option.label}</span>
+                        {#if option.recommended}
+                          <span class="text-[11px] font-medium opacity-85"
+                            >· {t('discover.recommended')}</span
+                          >
+                        {/if}
+                      </button>
+                    {/each}
+                  </div>
+                </dd>
+              </div>
+            {:else if canSelectDownloadFormat && downloadOptions.length === 1}
+              {@const onlyOption = downloadOptions[0]}
+              <div class="flex flex-wrap items-center gap-1.5">
+                <dt class="mr-0.5 shrink-0 font-medium text-(--color-text-muted)">
+                  {t('discover.formats')}
+                </dt>
+                <dd
+                  class="m-0 inline-flex items-center gap-1 rounded-full border border-(--color-brand) bg-(--color-brand-soft) px-2.5 py-0.5 text-xs font-semibold tracking-wide text-(--color-brand-text)"
+                >
+                  <span>{onlyOption.label}</span>
+                  {#if onlyOption.recommended}
+                    <span class="text-[11px] font-medium opacity-85"
+                      >· {t('discover.recommended')}</span
+                    >
+                  {/if}
+                </dd>
+              </div>
+            {:else if formatLabels.length > 0}
               <div class="flex flex-wrap items-center gap-1.5">
                 <dt class="mr-0.5 shrink-0 font-medium text-(--color-text-muted)">
                   {t('discover.formats')}
@@ -243,7 +324,11 @@
                       </Button>
                     </div>
                   {:else}
-                    <Button variant="accent" size="lg" onclick={onDownload}>
+                    <Button
+                      variant="accent"
+                      size="lg"
+                      onclick={() => onDownload(selectedOption ?? undefined)}
+                    >
                       {#snippet leadingIcon()}
                         <Download size={16} strokeWidth={2.2} aria-hidden="true" />
                       {/snippet}

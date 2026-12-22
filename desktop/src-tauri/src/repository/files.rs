@@ -97,7 +97,39 @@ pub fn save_book_file(
         format,
         source_addon_id,
         source_item_id,
-    )
+    )?;
+
+    // If a simple format was packaged into an EPUB and no cover exists yet,
+    // extract its embedded or generated typographic cover into book_covers.
+    let raw_fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
+    let was_packaged = crate::models::ImportableFormat::from_extension(raw_fmt)
+        .is_some_and(|f| f.needs_epub_packaging());
+    if was_packaged {
+        let has_cover: bool = repo
+            .connection
+            .query_row(
+                "SELECT 1 FROM book_covers WHERE book_id = ?1 AND deleted_at IS NULL LIMIT 1",
+                params![book_id],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if !has_cover {
+            if let Ok(Some(file_path)) = repo
+                .connection
+                .query_row(
+                    "SELECT file_path FROM books WHERE id = ?1 AND deleted_at IS NULL LIMIT 1",
+                    params![book_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+            {
+                let _ = repo.extract_epub_cover(app, Path::new(&file_path), book_id);
+            }
+        }
+    }
+
+    Ok(())
 }
 
 /// File-first, then DB: the destination is written (temp `.part` → rename)
@@ -151,7 +183,22 @@ pub(crate) fn save_book_file_with_provenance_under(
         )
         .optional()?;
 
-    let fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
+    let raw_fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
+    let (fmt, effective_data): (&str, std::borrow::Cow<'_, [u8]>) = if let Some(import_fmt) =
+        crate::models::ImportableFormat::from_extension(raw_fmt)
+            .filter(|f| f.needs_epub_packaging())
+    {
+        let fallback_title = title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or(book_id);
+        let bytes = crate::services::epub_packager::package_bytes_to_epub_bytes(
+            data,
+            import_fmt,
+            fallback_title,
+            author,
+        )?;
+        (BookFormat::Epub.as_str(), std::borrow::Cow::Owned(bytes))
+    } else {
+        (raw_fmt, std::borrow::Cow::Borrowed(data))
+    };
     let is_new_row = existing_path.is_none();
 
     // Always target the sanitized destination. A legacy row (created before the
@@ -188,14 +235,14 @@ pub(crate) fn save_book_file_with_provenance_under(
         existing_path.as_deref().is_some_and(|path| Path::new(path) != destination.as_path());
     let reveal = repaired || source_item_id.is_some();
 
-    write_book_file(&destination, data)?;
+    write_book_file(&destination, effective_data.as_ref())?;
 
     // The OPF language is read HERE, from the bytes already in memory, because
     // the sync/download path (`saveBookFile` over IPC) never supplies it as
     // metadata. `Cursor` makes those bytes a seekable reader, so the ZIP is
     // walkable without a second open of the file we just wrote. Manual import
     // does not route through here, so its own extraction is unaffected.
-    let declared_language = match read_declared_language(fmt, data) {
+    let declared_language = match read_declared_language(fmt, effective_data.as_ref()) {
         DeclaredLanguage::Read(language) => language,
         DeclaredLanguage::NotApplicable => None,
     };
@@ -1055,5 +1102,67 @@ mod tests {
                 params![book_id, file_path, now],
             )
             .expect("seed hidden row");
+    }
+
+    #[test]
+    fn save_book_file_packages_txt_html_and_md_into_canonical_epub_with_provenance() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let books_dir = dir.path().join("books");
+        let repo = new_repository();
+
+        let cases = [
+            ("book-txt-1", "txt", b"Chapter 1\n\nIt was the best of times.".as_slice(), "gutendex:98"),
+            (
+                "book-html-1",
+                "html",
+                b"<html><head><title>Frankenstein</title></head><body><h1>Letter 1</h1><p>You will rejoice.</p></body></html>".as_slice(),
+                "gutendex:84",
+            ),
+            ("book-md-1", "md", b"# Notes\n\nHello **world**.".as_slice(), "addon:md-1"),
+        ];
+
+        for (book_id, source_fmt, raw_bytes, source_item_id) in cases {
+            save_book_file_with_provenance_under(
+                &repo,
+                &books_dir,
+                book_id,
+                raw_bytes,
+                Some("Catalog Title"),
+                Some("Catalog Author"),
+                Some(source_fmt),
+                Some("addon-abc123"),
+                Some(source_item_id),
+            )
+            .expect("save packaged book");
+
+            let (stored_path, stored_fmt, stored_addon, stored_item): (
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+            ) = repo
+                .connection
+                .query_row(
+                    "SELECT file_path, format, source_addon_id, source_item_id FROM books WHERE id = ?1",
+                    params![book_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .expect("row persisted");
+
+            assert_eq!(stored_fmt, "epub", "format for {source_fmt} must be stored as epub");
+            assert!(
+                stored_path.ends_with(".epub"),
+                "file path for {source_fmt} must end with .epub: {stored_path}"
+            );
+            assert_eq!(stored_addon.as_deref(), Some("addon-abc123"));
+            assert_eq!(stored_item.as_deref(), Some(source_item_id));
+
+            let doc = epub::doc::EpubDoc::new(&stored_path)
+                .expect("packaged output must open as a valid EPUB 3 archive");
+            assert!(
+                doc.mdata("creator").is_some_and(|m| m.value == "Catalog Author"),
+                "catalog author should be preserved in packaged EPUB for {source_fmt}"
+            );
+        }
     }
 }

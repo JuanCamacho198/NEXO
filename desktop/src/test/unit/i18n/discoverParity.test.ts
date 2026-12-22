@@ -38,6 +38,8 @@ describe('discover i18n EN+ES parity (PR4)', () => {
       'synopsis.readMore',
       'synopsis.readLess',
       'discover.formats',
+      'discover.recommended',
+      'discover.downloadFormatLabel',
       'discover.externalGutenberg',
       'discover.externalOpenLibrary',
       'discover.byAuthors',

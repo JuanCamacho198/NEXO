@@ -323,6 +323,8 @@ fn mime_type_from_extension(ext: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "png" => "image/png",
         "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     }
 }
@@ -332,21 +334,18 @@ fn extension_from_mime_type(mime_type: &str) -> Option<&'static str> {
         "image/jpeg" | "image/jpg" => Some("jpg"),
         "image/png" => Some("png"),
         "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        "image/svg+xml" => Some("svg"),
         _ => None,
     }
 }
 
-/// Extract cover image from an EPUB file and save it to the covers directory.
-/// Chain: cover-image (manifest properties) → meta name=cover → guide type=cover → heuristic (cover|portada|cubierta) → first image
-/// Returns Ok(Some(cover)) on success, Ok(None) if no cover found, Err on failure.
-pub(super) fn extract_epub_cover(
-    repo: &LibraryRepository,
-    app: &tauri::AppHandle,
-    epub_path: &Path,
-    book_id: &str,
-) -> AppResult<Option<BookCoverDto>> {
+/// Extract raw cover bytes and MIME type from an EPUB file.
+/// Chain: cover-image (manifest properties) → meta name=cover → guide type=cover → heuristic (cover|portada|cubierta) → first image.
+/// Supports raster (`jpg`, `jpeg`, `png`, `webp`, `gif`) and vector (`svg` / `image/svg+xml`) covers.
+pub(crate) fn extract_epub_cover_bytes(epub_path: &Path) -> Option<(Vec<u8>, &'static str)> {
     if !epub_path.exists() {
-        return Ok(None);
+        return None;
     }
 
     // Step 1-4 via OPF chain (epub_extractor::resolve_cover)
@@ -363,14 +362,9 @@ pub(super) fn extract_epub_cover(
                                 let ext =
                                     name.rsplit('.').next().unwrap_or("jpg").to_ascii_lowercase();
                                 let mime_type = mime_type_from_extension(&ext);
-                                let cover = upsert_book_cover_from_bytes(
-                                    repo,
-                                    app,
-                                    book_id,
-                                    &data,
-                                    Some(mime_type),
-                                )?;
-                                return Ok(Some(cover));
+                                if extension_from_mime_type(mime_type).is_some() {
+                                    return Some((data, mime_type));
+                                }
                             }
                         }
                     }
@@ -392,14 +386,9 @@ pub(super) fn extract_epub_cover(
                                         .unwrap_or("jpg")
                                         .to_ascii_lowercase();
                                     let mime_type = mime_type_from_extension(&ext);
-                                    let cover = upsert_book_cover_from_bytes(
-                                        repo,
-                                        app,
-                                        book_id,
-                                        &data,
-                                        Some(mime_type),
-                                    )?;
-                                    return Ok(Some(cover));
+                                    if extension_from_mime_type(mime_type).is_some() {
+                                        return Some((data, mime_type));
+                                    }
                                 }
                             }
                         }
@@ -410,18 +399,11 @@ pub(super) fn extract_epub_cover(
     }
 
     // Fallback heuristic (original behavior) — cover|portada|cubierta → first image
-    let file = match std::fs::File::open(epub_path) {
-        Ok(f) => f,
-        Err(_) => return Ok(None),
-    };
+    let file = std::fs::File::open(epub_path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
 
-    let mut archive = match zip::ZipArchive::new(file) {
-        Ok(a) => a,
-        Err(_) => return Ok(None),
-    };
-
-    // Supported image extensions
-    let image_exts = ["jpg", "jpeg", "png", "webp"];
+    // Supported image extensions (raster + SVG)
+    let image_exts = ["jpg", "jpeg", "png", "webp", "gif", "svg"];
 
     // Pass 1: Look for files with "cover" in the name (case-insensitive)
     let mut cover_idx: Option<usize> = None;
@@ -460,30 +442,32 @@ pub(super) fn extract_epub_cover(
         }
     }
 
-    let idx = match cover_idx {
-        Some(i) => i,
-        None => return Ok(None),
-    };
+    let idx = cover_idx?;
+    let ext = cover_ext?;
 
-    let ext = match &cover_ext {
-        Some(e) => e.clone(),
-        None => return Ok(None),
-    };
-
-    // Read the cover image data
-    let mut entry = match archive.by_index(idx) {
-        Ok(e) => e,
-        Err(_) => return Ok(None),
-    };
-
+    let mut entry = archive.by_index(idx).ok()?;
     let mut data = Vec::new();
     if entry.read_to_end(&mut data).is_err() || data.is_empty() {
-        return Ok(None);
+        return None;
     }
 
     let mime_type = mime_type_from_extension(&ext);
+    extension_from_mime_type(mime_type)?;
+    Some((data, mime_type))
+}
 
-    // Save via existing upsert method
+/// Extract cover image from an EPUB file and save it to the covers directory.
+/// Chain: cover-image (manifest properties) → meta name=cover → guide type=cover → heuristic (cover|portada|cubierta) → first image
+/// Returns Ok(Some(cover)) on success, Ok(None) if no cover found, Err on failure.
+pub(super) fn extract_epub_cover(
+    repo: &LibraryRepository,
+    app: &tauri::AppHandle,
+    epub_path: &Path,
+    book_id: &str,
+) -> AppResult<Option<BookCoverDto>> {
+    let Some((data, mime_type)) = extract_epub_cover_bytes(epub_path) else {
+        return Ok(None);
+    };
     let cover = upsert_book_cover_from_bytes(repo, app, book_id, &data, Some(mime_type))?;
     Ok(Some(cover))
 }
@@ -565,5 +549,69 @@ mod tests {
         assert_eq!(found, Some(png_path));
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn mime_and_extension_mappings_support_raster_and_svg_covers() {
+        assert_eq!(mime_type_from_extension("svg"), "image/svg+xml");
+        assert_eq!(mime_type_from_extension("gif"), "image/gif");
+        assert_eq!(mime_type_from_extension("png"), "image/png");
+        assert_eq!(extension_from_mime_type("image/svg+xml"), Some("svg"));
+        assert_eq!(extension_from_mime_type("image/gif"), Some("gif"));
+        assert_eq!(extension_from_mime_type("image/webp"), Some("webp"));
+    }
+
+    #[test]
+    fn extract_epub_cover_bytes_supports_epub3_svg_and_epub2_meta_cover() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // 1. Packaged TXT -> EPUB 3 cover-image SVG
+        let txt_src = dir.path().join("story.txt");
+        let txt_epub = dir.path().join("story.epub");
+        fs::write(&txt_src, "Once upon a time.\n").unwrap();
+        crate::services::epub_packager::package_file_to_epub(
+            &txt_src,
+            &txt_epub,
+            crate::models::ImportableFormat::Txt,
+            "Once Upon",
+        )
+        .unwrap();
+
+        let (svg_bytes, svg_mime) =
+            extract_epub_cover_bytes(&txt_epub).expect("SVG cover must be extracted");
+        assert_eq!(svg_mime, "image/svg+xml");
+        assert!(String::from_utf8_lossy(&svg_bytes).contains("<svg "));
+
+        // 2. Minimal EPUB 2 with <meta name="cover" content="c-img"/> (no EPUB 3 properties)
+        let epub2_path = dir.path().join("epub2.epub");
+        let file = fs::File::create(&epub2_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let deflated = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("mimetype", stored).unwrap();
+        zip.write_all(b"application/epub+zip").unwrap();
+        zip.start_file("META-INF/container.xml", deflated).unwrap();
+        zip.write_all(
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        )
+        .unwrap();
+        zip.start_file("OEBPS/content.opf", deflated).unwrap();
+        zip.write_all(
+            br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:1</dc:identifier><dc:title>E2</dc:title><dc:language>en</dc:language><meta name="cover" content="c-img"/></metadata><manifest><item id="c-img" href="images/hero.svg" media-type="image/svg+xml"/><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch1"/></spine></package>"#,
+        )
+        .unwrap();
+        zip.start_file("OEBPS/ch1.xhtml", deflated).unwrap();
+        zip.write_all(b"<html><body><p>Hi</p></body></html>").unwrap();
+        zip.start_file("OEBPS/images/hero.svg", deflated).unwrap();
+        let hero_svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"/>";
+        zip.write_all(hero_svg).unwrap();
+        zip.finish().unwrap();
+
+        let (e2_bytes, e2_mime) =
+            extract_epub_cover_bytes(&epub2_path).expect("EPUB 2 meta cover must be extracted");
+        assert_eq!(e2_mime, "image/svg+xml");
+        assert_eq!(e2_bytes, hero_svg);
     }
 }

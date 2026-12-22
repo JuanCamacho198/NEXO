@@ -85,15 +85,24 @@ async function localIdFor(book: CatalogBook, filePath: string): Promise<string> 
   return crypto.randomUUID();
 }
 
+/** Stored library/cloud format for a downloaded source format (simple formats package into EPUB 3). */
+function storedFormatForSource(sourceFormat: string): 'epub' | 'pdf' {
+  return sourceFormat.trim().toLowerCase() === 'pdf' ? 'pdf' : 'epub';
+}
+
 /** Synthetic entry so the verified import pipeline can be reused as-is. */
-function buildDiscoverImportRow(book: CatalogBook, localId: string): SupabaseUserBookRow {
+function buildDiscoverImportRow(
+  book: CatalogBook,
+  localId: string,
+  sourceFormat: string,
+): SupabaseUserBookRow {
   const now = new Date().toISOString();
   return {
     id: localId,
     userId: authState.userId ?? '',
     title: book.title,
     author: book.authors[0] ?? '',
-    format: 'epub',
+    format: storedFormatForSource(sourceFormat),
     filePath: null,
     coverUrl: null,
     description: null,
@@ -132,10 +141,12 @@ async function defaultPersist(
   bytes: Uint8Array,
   meta: { title: string; author: string; format: string },
   sourceFilePath: string,
+  sourceFormat: string,
 ): Promise<void> {
   let { title, author } = meta;
-  const format = parseBookFormat(meta.format);
-  if (format === 'epub' && isFallbackTitle(title, book.id)) {
+  const normalizedSource = sourceFormat.trim().toLowerCase() || 'epub';
+  const isNativeEpub = normalizedSource === 'epub' && parseBookFormat(meta.format) === 'epub';
+  if (isNativeEpub && isFallbackTitle(title, book.id)) {
     try {
       const real = await extractEpubMetadataFromBytes(bytes);
       if (real.title) title = real.title;
@@ -147,11 +158,11 @@ async function defaultPersist(
   await discoverLibraryPort.saveBookFile(bookId, Array.from(bytes), {
     title,
     author,
-    format: meta.format,
+    format: normalizedSource,
     sourceAddonId: addonSourceIdOf(book.provider) ?? undefined,
     sourceItemId: book.id,
   });
-  if (format === 'epub') {
+  if (isNativeEpub) {
     await persistDiscoverCover(bookId, sourceFilePath);
   }
 }
@@ -172,17 +183,19 @@ export async function importDiscoverFile(
   book: CatalogBook,
   filePath: string,
   ports: DiscoverDownloadPorts = {},
+  sourceFormat: string = 'epub',
 ): Promise<DiscoverImportResult> {
-  const row = buildDiscoverImportRow(book, await localIdFor(book, filePath));
+  const row = buildDiscoverImportRow(book, await localIdFor(book, filePath), sourceFormat);
   const readFile = ports.readFile ?? defaultReadFile;
   const importFn = ports.importFn ?? importRecoveredBook;
   const result = await importFn(row, {
     download: async () => readFile(filePath),
-    // Bind the downloaded file path so the default persist can extract the
-    // cover from it after the book file lands (the port signature stays
-    // `(bookId, bytes, meta)`).
+    // Bind the downloaded file path and source format so the default persist
+    // passes the raw source format to Rust (packaging txt/md/html into EPUB 3)
+    // and extracts the cover only for native EPUB files.
     persist:
-      ports.persist ?? ((id, bytes, meta) => defaultPersist(book, id, bytes, meta, filePath)),
+      ports.persist ??
+      ((id, bytes, meta) => defaultPersist(book, id, bytes, meta, filePath, sourceFormat)),
     markImported:
       ports.markImported ??
       (async (id, version) => {

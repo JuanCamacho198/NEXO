@@ -84,4 +84,29 @@ describe('Discover import cover wiring', () => {
     expect(errorSpy).toHaveBeenCalled();
     errorSpy.mockRestore();
   });
+
+  it('passes simple source format (txt/html) for backend EPUB packaging without running EPUB cover extraction on raw text', async () => {
+    const result = await importDiscoverFile(
+      fakeBook(),
+      '/tmp/downloads/t1.txt',
+      {
+        readFile: async () => new TextEncoder().encode('Call me Ishmael.'),
+        markImported: async () => undefined,
+      },
+      'txt',
+    );
+
+    expect(result).toEqual({ ok: true, error: null });
+    expect(saveBookFile).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(Array),
+      expect.objectContaining({
+        title: 'Moby Dick; Or, The Whale',
+        author: 'Herman Melville',
+        format: 'txt',
+        sourceItemId: 'gutendex:2701',
+      }),
+    );
+    expect(extractEpubCover).not.toHaveBeenCalled();
+  });
 });

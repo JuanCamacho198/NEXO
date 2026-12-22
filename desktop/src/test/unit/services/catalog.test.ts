@@ -10,6 +10,7 @@ import {
   mapGutendexBook,
   mapOpenLibraryDoc,
   mergeResults,
+  resolveDownloadOptions,
   resolveDownloadUrl,
   resolveTotalCount,
 } from '$lib/shared/services/catalog/mappers';
@@ -76,6 +77,75 @@ describe('resolveDownloadUrl', () => {
     } catch (err) {
       expect((err as CatalogError).code).toBe('UNAVAILABLE_DOWNLOAD');
     }
+  });
+
+  it('resolves charset-qualified UTF-8 text/html when EPUB is absent', () => {
+    expect(
+      resolveDownloadUrl(
+        {
+          'text/plain; charset=us-ascii': 'https://example.com/ascii.txt',
+          'text/plain; charset=utf-8': 'https://example.com/utf8.txt',
+          'application/x-mobipocket-ebook': 'https://example.com/book.mobi',
+        },
+        true,
+      ),
+    ).toBe('https://example.com/utf8.txt');
+  });
+});
+
+describe('resolveDownloadOptions', () => {
+  it('returns [epub (recommended), html, txt] preferring UTF-8 and excluding mobi', () => {
+    const options = resolveDownloadOptions({
+      'application/x-mobipocket-ebook': 'https://www.gutenberg.org/ebooks/1342.kf8.images',
+      'text/plain; charset=us-ascii': 'https://www.gutenberg.org/files/1342/1342-0.txt',
+      'text/plain; charset=utf-8': 'https://www.gutenberg.org/ebooks/1342.txt.utf8',
+      'text/html': 'https://www.gutenberg.org/ebooks/1342.html.images',
+      'application/epub+zip': 'https://www.gutenberg.org/ebooks/1342.epub3.images',
+      'application/rdf+xml': 'https://www.gutenberg.org/ebooks/1342.rdf',
+    });
+
+    expect(options).toEqual([
+      {
+        format: 'epub',
+        label: 'EPUB',
+        url: 'https://www.gutenberg.org/ebooks/1342.epub3.images',
+        mimeType: 'application/epub+zip',
+        recommended: true,
+      },
+      {
+        format: 'html',
+        label: 'HTML',
+        url: 'https://www.gutenberg.org/ebooks/1342.html.images',
+        mimeType: 'text/html',
+        recommended: false,
+      },
+      {
+        format: 'txt',
+        label: 'TXT',
+        url: 'https://www.gutenberg.org/ebooks/1342.txt.utf8',
+        mimeType: 'text/plain; charset=utf-8',
+        recommended: false,
+      },
+    ]);
+  });
+
+  it('orders all supported formats deterministically and excludes zipped text/html and non-https URLs', () => {
+    const options = resolveDownloadOptions({
+      'text/markdown': 'https://example.com/book.md',
+      'text/plain; charset=utf-8': 'https://example.com/book.txt.zip',
+      'text/plain': 'https://example.com/book.txt',
+      'application/xhtml+xml': 'https://example.com/book.xhtml',
+      'text/html; charset=utf-8': 'https://example.com/book.html',
+      'application/pdf': 'https://example.com/book.pdf',
+      'application/epub+zip': 'http://insecure.example.com/book.epub',
+    });
+
+    expect(options.map((o) => [o.format, o.url, o.recommended])).toEqual([
+      ['pdf', 'https://example.com/book.pdf', false],
+      ['html', 'https://example.com/book.html', false],
+      ['txt', 'https://example.com/book.txt', false],
+      ['md', 'https://example.com/book.md', false],
+    ]);
   });
 });
 

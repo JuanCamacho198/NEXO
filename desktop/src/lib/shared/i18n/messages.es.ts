@@ -960,6 +960,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'synopsis.readMore': 'Leer más',
   'synopsis.readLess': 'Leer menos',
   'discover.formats': 'Formatos:',
+  'discover.recommended': 'Recomendado',
+  'discover.downloadFormatLabel': 'Formato de descarga',
   'discover.externalGutenberg': 'Ver en Gutenberg',
   'discover.externalOpenLibrary': 'Ver en Open Library',
   'discover.byAuthors': 'por {{authors}}',

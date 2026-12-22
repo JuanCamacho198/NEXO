@@ -1,9 +1,11 @@
 import {
   liveCatalogProvider,
+  resolveDownloadOptions,
   type CatalogBook,
   type CatalogErrorCode,
   type CatalogProvider,
   type CatalogSourceInfo,
+  type DownloadFormatOption,
 } from '$lib/shared/services/catalog';
 import { importDiscoverFile, type DiscoverDownloadPorts } from './discoverDownloadImport';
 import {
@@ -114,6 +116,8 @@ class DiscoverDomainState {
   private cancelRequested = false;
   /** Bumped by `resetDownload` so a superseded transfer cannot touch the machine. */
   private transferGeneration = 0;
+  /** Selected format option for the last/current download so retry preserves it. */
+  private lastDownloadOption: DownloadFormatOption | null = null;
 
   constructor(
     private readonly provider: CatalogProvider = liveCatalogProvider,
@@ -284,20 +288,26 @@ class DiscoverDomainState {
 
   /**
    * Transfer the open detail book through the backend port, then import the
-   * resulting local file into the library. Progress reports received bytes;
-   * cancel aborts the backend transfer so a halted transfer never reaches
-   * persistence.
+   * resulting local file into the library. When `option` is supplied, downloads
+   * that selected format/URL; otherwise uses the book's default `downloadUrl`.
+   * Progress reports received bytes; cancel aborts the backend transfer so a
+   * halted transfer never reaches persistence.
    */
-  async startDownload(): Promise<void> {
+  async startDownload(option?: DownloadFormatOption): Promise<void> {
     if (this.downloadState === 'downloading' || this.downloadState === 'importing') return;
     const book = this.detail;
-    const url = book?.downloadUrl ?? null;
+    const url = option ? option.url : (book?.downloadUrl ?? null);
     if (!book || !url || url.trim() === '') {
       this.downloadState = 'error';
       this.downloadError = 'UNAVAILABLE_DOWNLOAD';
       return;
     }
-    await this.startDownloadUrl(book, url);
+    const format =
+      option?.format ??
+      resolveDownloadOptions(book.formats).find((candidate) => candidate.url === url)?.format ??
+      'epub';
+    this.lastDownloadOption = option ?? null;
+    await this.startDownloadUrl(book, url, format);
   }
 
   /**
@@ -307,7 +317,11 @@ class DiscoverDomainState {
    * temp file is discarded best-effort on success and on a failed import, so
    * retries never accumulate leftovers.
    */
-  async startDownloadUrl(book: CatalogBook, url: string): Promise<void> {
+  async startDownloadUrl(
+    book: CatalogBook,
+    url: string,
+    format: string = 'epub',
+  ): Promise<void> {
     if (this.downloadState === 'downloading' || this.downloadState === 'importing') return;
     const trimmed = typeof url === 'string' ? url.trim() : '';
     if (!book || trimmed === '') {
@@ -326,7 +340,7 @@ class DiscoverDomainState {
     this.progressTotal = null;
     try {
       const { filePath } = await transfer.download(
-        { transferId, url: trimmed, format: 'epub' },
+        { transferId, url: trimmed, format },
         (done, total) => {
           this.progressBytes = done;
           this.progressTotal = total;
@@ -338,7 +352,7 @@ class DiscoverDomainState {
         return;
       }
       this.downloadState = 'importing';
-      const result = await importDiscoverFile(book, filePath, this.downloadPorts);
+      const result = await importDiscoverFile(book, filePath, this.downloadPorts, format);
       if (this.transferGeneration !== generation) {
         // The detail was closed mid-import, but the book still landed.
         this.discardDownloadedFile(filePath);
@@ -390,7 +404,7 @@ class DiscoverDomainState {
   /** Re-run the last failed or halted transfer for the same open book. */
   async retryDownload(): Promise<void> {
     if (this.downloadState !== 'error' && this.downloadState !== 'cancelled') return;
-    await this.startDownload();
+    await this.startDownload(this.lastDownloadOption ?? undefined);
   }
 
   async retry(): Promise<void> {
@@ -534,6 +548,7 @@ class DiscoverDomainState {
     this.transferGeneration += 1;
     this.activeTransferId = null;
     this.cancelRequested = false;
+    this.lastDownloadOption = null;
     this.downloadState = 'idle';
     this.downloadError = null;
     this.progressBytes = 0;

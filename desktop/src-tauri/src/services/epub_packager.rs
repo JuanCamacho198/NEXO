@@ -3,14 +3,16 @@
 //! book stored in NEXO shares the full EPUB reader, sync, highlight, TOC,
 //! search, dictionary, and TTS pipeline.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use chrono::Utc;
 use pulldown_cmark::{html as cmark_html, Options as CmarkOptions, Parser as CmarkParser};
 use regex::Regex;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -45,6 +47,23 @@ struct TocEntry {
     title: String,
     href: String,
 }
+
+#[derive(Debug, Clone)]
+struct EmbeddedAsset {
+    id: String,
+    href: String,
+    media_type: String,
+    data: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+struct CoverAsset {
+    href: String,
+    media_type: String,
+    data: Vec<u8>,
+}
+
+const MAX_EMBEDDED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
 const TXT_LARGE_DOC_THRESHOLD_CHARS: usize = 50_000;
 const TXT_CHUNK_TARGET_CHARS: usize = 45_000;
@@ -88,11 +107,105 @@ hr {
   opacity: 0.35;
   margin: 1.5em 0;
 }
+hr.scene-break {
+  border: 0;
+  border-top: 1px solid currentColor;
+  width: 30%;
+  margin: 1.75em auto;
+  opacity: 0.4;
+}
 img {
   max-width: 100%;
   height: auto;
 }
 "#;
+
+fn source_format_tag(format: ImportableFormat) -> &'static str {
+    match format {
+        ImportableFormat::Txt => "txt",
+        ImportableFormat::Markdown => "md",
+        ImportableFormat::Html => "html",
+        ImportableFormat::Epub | ImportableFormat::Pdf => "epub",
+    }
+}
+
+fn source_format_badge(format: ImportableFormat) -> &'static str {
+    match format {
+        ImportableFormat::Txt => "TXT",
+        ImportableFormat::Markdown => "MD",
+        ImportableFormat::Html => "HTML",
+        ImportableFormat::Epub | ImportableFormat::Pdf => "EPUB",
+    }
+}
+
+/// Derive a deterministic RFC-4122 UUID (`urn:uuid:...`) from raw source bytes
+/// via SHA-256 so re-packaging identical input produces the same `dc:identifier`.
+fn deterministic_book_uuid(source_bytes: &[u8]) -> String {
+    let hash = Sha256::digest(source_bytes);
+    let mut uuid_bytes = [0u8; 16];
+    uuid_bytes.copy_from_slice(&hash[..16]);
+    // RFC-4122 version 5 (name-based) and variant 1 bits.
+    uuid_bytes[6] = (uuid_bytes[6] & 0x0f) | 0x50;
+    uuid_bytes[8] = (uuid_bytes[8] & 0x3f) | 0x80;
+    format!("urn:uuid:{}", Uuid::from_bytes(uuid_bytes))
+}
+
+/// Package in-memory `.txt`, `.md`/`.markdown`, or `.html`/`.htm` bytes into
+/// a valid EPUB 3 archive returned as bytes. Used by the Discover download
+/// import path (`save_book_file`) so remote text/markup downloads land as
+/// canonical EPUB 3 books without an extra temp file.
+pub fn package_bytes_to_epub_bytes(
+    bytes: &[u8],
+    format: ImportableFormat,
+    fallback_title: &str,
+    fallback_author: Option<&str>,
+) -> AppResult<Vec<u8>> {
+    if !format.needs_epub_packaging() {
+        return Err(AppError::InvalidInput(format!(
+            "Format {:?} does not require EPUB packaging",
+            format
+        )));
+    }
+
+    let text = decode_text_bytes(bytes);
+    let safe_fallback = if fallback_title.trim().is_empty() {
+        "Untitled".to_string()
+    } else {
+        fallback_title.trim().to_string()
+    };
+
+    let (mut metadata, chapters, toc, assets, extracted_cover) = match format {
+        ImportableFormat::Txt => {
+            let (meta, ch, t) = convert_txt(&text, &safe_fallback);
+            (meta, ch, t, Vec::new(), None)
+        }
+        ImportableFormat::Markdown => convert_markdown(&text, &safe_fallback, None),
+        ImportableFormat::Html => convert_html(&text, &safe_fallback, None),
+        ImportableFormat::Epub | ImportableFormat::Pdf => unreachable!(),
+    };
+
+    if metadata.author.is_none() {
+        metadata.author =
+            fallback_author.map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
+    }
+
+    let cover = extracted_cover.unwrap_or_else(|| {
+        generate_typographic_svg_cover(&metadata.title, metadata.author.as_deref(), format)
+    });
+    let book_uuid = deterministic_book_uuid(bytes);
+
+    let cursor = write_epub3_archive_to_writer(
+        std::io::Cursor::new(Vec::new()),
+        &book_uuid,
+        source_format_tag(format),
+        &metadata,
+        &chapters,
+        &toc,
+        &assets,
+        &cover,
+    )?;
+    Ok(cursor.into_inner())
+}
 
 /// Package a `.txt`, `.md`/`.markdown`, or `.html`/`.htm` file into a valid
 /// EPUB 3 archive at `dest_path`.
@@ -123,15 +236,33 @@ pub fn package_file_to_epub(
     } else {
         fallback_title.trim().to_string()
     };
+    let base_dir = source_path.parent();
 
-    let (metadata, chapters, toc) = match format {
-        ImportableFormat::Txt => convert_txt(&text, &safe_fallback),
-        ImportableFormat::Markdown => convert_markdown(&text, &safe_fallback),
-        ImportableFormat::Html => convert_html(&text, &safe_fallback),
+    let (metadata, chapters, toc, assets, extracted_cover) = match format {
+        ImportableFormat::Txt => {
+            let (meta, ch, t) = convert_txt(&text, &safe_fallback);
+            (meta, ch, t, Vec::new(), None)
+        }
+        ImportableFormat::Markdown => convert_markdown(&text, &safe_fallback, base_dir),
+        ImportableFormat::Html => convert_html(&text, &safe_fallback, base_dir),
         ImportableFormat::Epub | ImportableFormat::Pdf => unreachable!(),
     };
 
-    write_epub3_archive(dest_path, &metadata, &chapters, &toc)?;
+    let cover = extracted_cover.unwrap_or_else(|| {
+        generate_typographic_svg_cover(&metadata.title, metadata.author.as_deref(), format)
+    });
+    let book_uuid = deterministic_book_uuid(&bytes);
+
+    write_epub3_archive(
+        dest_path,
+        &book_uuid,
+        source_format_tag(format),
+        &metadata,
+        &chapters,
+        &toc,
+        &assets,
+        &cover,
+    )?;
 
     Ok(PackagedEpubResult { metadata })
 }
@@ -363,7 +494,7 @@ fn resolve_xml_or_html_entity(name: &str) -> Option<String> {
     mapped.map(|s| s.to_string())
 }
 
-// ─── Plain text (.txt) — Calibre/KOReader multi-tier chapter detection ───────
+// ─── Plain text (.txt) — Language-agnostic structural chapter detection ─────
 
 #[derive(Debug, Clone)]
 struct DetectedTxtHeading {
@@ -372,31 +503,34 @@ struct DetectedTxtHeading {
     title: String,
 }
 
-fn txt_explicit_heading_regex() -> &'static Regex {
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum StructuralGroupKey {
+    Prefix(String),
+    Enclosed(char, char),
+}
+
+struct StructuralMatch {
+    heading: DetectedTxtHeading,
+    number: u32,
+}
+
+fn txt_prefix_numeral_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)^(Cap[ií]tulo|Cap\.?|Chapter|Ch\.?|Parte|Part|Libro|Book|Tomo|Volumen|Vol\.?|Acto|Act|Secci[oó]n|Section)\s+(\d+|[IVXLCDM]+|Uno|Dos|Tres|Cuatro|Cinco|Seis|Siete|Ocho|Nueve|Diez|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)(?:\s*[:.\-\u{2014}\u{2013}]\s*.*)?$",
+            r"^(\p{L}[\p{L}.]{0,20})\s+(\d+|[IVXLCDMivxlcdm]+)(?:\s*[:.\-\u{2014}\u{2013}]\s*.*)?$",
         )
-        .expect("valid explicit txt heading regex")
+        .expect("valid prefix numeral heading regex")
     })
 }
 
-fn txt_cjk_heading_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"^第[0-9零一二三四五六七八九十百千]+[章回节卷部篇册].*$")
-            .expect("valid cjk txt heading regex")
-    })
-}
-
-fn txt_special_section_regex() -> &'static Regex {
+fn txt_enclosed_numeral_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)^(Pr[oó]logo|Prologue|Prefacio|Preface|Introducci[oó]n|Introduction|Ep[ií]logo|Epilogue|Postfacio|Afterword|Ap[eé]ndice|Appendix|Nota del autor|Author'?s Note)(?:\s*[:.\-\u{2014}\u{2013}]\s*.*)?$",
+            r"^(\p{L})\s*(\d+|[零〇一二三四五六七八九十百千]+)\s*(\p{L})(?:\s*[:.\-\u{2014}\u{2013}：]?\s*.*)?$",
         )
-        .expect("valid special section regex")
+        .expect("valid enclosed numeral heading regex")
     })
 }
 
@@ -405,6 +539,169 @@ fn txt_bare_numeral_regex() -> &'static Regex {
     RE.get_or_init(|| {
         Regex::new(r"^(?:[IVXLCDM]{1,7}|\d{1,4})\.?$").expect("valid bare numeral regex")
     })
+}
+
+fn to_canonical_roman(mut n: u32) -> String {
+    const TABLE: &[(u32, &str)] = &[
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut out = String::new();
+    for &(val, sym) in TABLE {
+        while n >= val {
+            out.push_str(sym);
+            n -= val;
+        }
+    }
+    out
+}
+
+fn parse_roman_numeral(s: &str) -> Option<u32> {
+    if s.is_empty() {
+        return None;
+    }
+    let upper = s.to_ascii_uppercase();
+    let mut total: u32 = 0;
+    let mut prev: u32 = 0;
+    for ch in upper.chars().rev() {
+        let val = match ch {
+            'I' => 1,
+            'V' => 5,
+            'X' => 10,
+            'L' => 50,
+            'C' => 100,
+            'D' => 500,
+            'M' => 1000,
+            _ => return None,
+        };
+        if val < prev {
+            total = total.checked_sub(val)?;
+        } else {
+            total = total.checked_add(val)?;
+            prev = val;
+        }
+    }
+    if total == 0 || total > 3999 {
+        return None;
+    }
+    if to_canonical_roman(total) == upper {
+        Some(total)
+    } else {
+        None
+    }
+}
+
+fn parse_roman_or_arabic(s: &str) -> Option<u32> {
+    if s.chars().all(|c| c.is_ascii_digit()) {
+        s.parse::<u32>().ok()
+    } else {
+        parse_roman_numeral(s)
+    }
+}
+
+fn cjk_digit_value(ch: char) -> Option<u32> {
+    match ch {
+        '零' | '〇' => Some(0),
+        '一' => Some(1),
+        '二' => Some(2),
+        '三' => Some(3),
+        '四' => Some(4),
+        '五' => Some(5),
+        '六' => Some(6),
+        '七' => Some(7),
+        '八' => Some(8),
+        '九' => Some(9),
+        _ => None,
+    }
+}
+
+fn parse_cjk_numeral(s: &str) -> Option<u32> {
+    if s.is_empty() {
+        return None;
+    }
+    let has_multiplier = s.chars().any(|c| matches!(c, '十' | '百' | '千'));
+    if !has_multiplier {
+        let mut val: u32 = 0;
+        for ch in s.chars() {
+            let d = cjk_digit_value(ch)?;
+            val = val.checked_mul(10)?.checked_add(d)?;
+        }
+        return Some(val);
+    }
+
+    let mut total: u32 = 0;
+    let mut current: u32 = 0;
+    let mut has_digit = false;
+    for ch in s.chars() {
+        match ch {
+            '零' | '〇' => {
+                has_digit = false;
+            }
+            '十' => {
+                let factor = if has_digit { current } else { 1 };
+                total = total.checked_add(factor.checked_mul(10)?)?;
+                current = 0;
+                has_digit = false;
+            }
+            '百' => {
+                let factor = if has_digit { current } else { 1 };
+                total = total.checked_add(factor.checked_mul(100)?)?;
+                current = 0;
+                has_digit = false;
+            }
+            '千' => {
+                let factor = if has_digit { current } else { 1 };
+                total = total.checked_add(factor.checked_mul(1000)?)?;
+                current = 0;
+                has_digit = false;
+            }
+            other => {
+                current = cjk_digit_value(other)?;
+                has_digit = true;
+            }
+        }
+    }
+    if has_digit {
+        total = total.checked_add(current)?;
+    }
+    Some(total)
+}
+
+fn parse_cjk_or_arabic(s: &str) -> Option<u32> {
+    if s.chars().all(|c| c.is_ascii_digit()) {
+        s.parse::<u32>().ok()
+    } else {
+        parse_cjk_numeral(s)
+    }
+}
+
+fn average_body_chars(lines: &[&str], headings: &[DetectedTxtHeading]) -> usize {
+    if headings.len() < 2 {
+        return 0;
+    }
+    let mut total_body_chars = 0usize;
+    let intervals = headings.len() - 1;
+    for pair in headings.windows(2) {
+        let start = pair[0].body_start_index;
+        let end = pair[1].line_index;
+        if start < end {
+            let body_chars: usize =
+                lines[start..end].iter().map(|line| line.trim().chars().count()).sum();
+            total_body_chars += body_chars;
+        }
+    }
+    total_body_chars / intervals
 }
 
 fn candidate_heading_text<'a>(
@@ -442,31 +739,71 @@ fn is_setext_underline(line: &str) -> bool {
 }
 
 fn detect_txt_headings(lines: &[&str]) -> Vec<DetectedTxtHeading> {
-    // Tier 1 + Tier 2: Explicit numbered/roman/word headings, CJK chapters, and special sections.
-    let explicit_re = txt_explicit_heading_regex();
-    let cjk_re = txt_cjk_heading_regex();
-    let special_re = txt_special_section_regex();
+    // Tier 1: Language-agnostic structural prefix-repetition + monotonic sequence mining.
+    let prefix_re = txt_prefix_numeral_regex();
+    let enclosed_re = txt_enclosed_numeral_regex();
+    let mut groups: HashMap<StructuralGroupKey, Vec<StructuralMatch>> = HashMap::new();
 
-    let mut tier12: Vec<DetectedTxtHeading> = Vec::new();
     for idx in 0..lines.len() {
         let Some(trimmed) = candidate_heading_text(lines, idx, true) else {
             continue;
         };
-        if explicit_re.is_match(trimmed) || cjk_re.is_match(trimmed) || special_re.is_match(trimmed)
-        {
-            tier12.push(DetectedTxtHeading {
-                line_index: idx,
-                body_start_index: idx + 1,
-                title: trimmed.to_string(),
-            });
+        if let Some(caps) = prefix_re.captures(trimmed) {
+            if let Some(number) = parse_roman_or_arabic(&caps[2]) {
+                let key = StructuralGroupKey::Prefix(caps[1].to_lowercase());
+                groups.entry(key).or_default().push(StructuralMatch {
+                    heading: DetectedTxtHeading {
+                        line_index: idx,
+                        body_start_index: idx + 1,
+                        title: trimmed.to_string(),
+                    },
+                    number,
+                });
+                continue;
+            }
+        }
+        if let Some(caps) = enclosed_re.captures(trimmed) {
+            if let (Some(prefix_ch), Some(number), Some(suffix_ch)) =
+                (caps[1].chars().next(), parse_cjk_or_arabic(&caps[2]), caps[3].chars().next())
+            {
+                let key = StructuralGroupKey::Enclosed(prefix_ch, suffix_ch);
+                groups.entry(key).or_default().push(StructuralMatch {
+                    heading: DetectedTxtHeading {
+                        line_index: idx,
+                        body_start_index: idx + 1,
+                        title: trimmed.to_string(),
+                    },
+                    number,
+                });
+            }
         }
     }
-    if tier12.len() >= 2 {
-        return tier12;
+
+    let mut tier1: Vec<DetectedTxtHeading> = Vec::new();
+    for matches in groups.into_values() {
+        if matches.len() < 2 {
+            continue;
+        }
+        let is_non_decreasing = matches.windows(2).all(|w| w[1].number >= w[0].number);
+        let has_increase = matches
+            .first()
+            .zip(matches.last())
+            .is_some_and(|(first, last)| first.number < last.number);
+        if !is_non_decreasing || !has_increase {
+            continue;
+        }
+        let headings: Vec<DetectedTxtHeading> = matches.into_iter().map(|m| m.heading).collect();
+        if average_body_chars(lines, &headings) >= 100 {
+            tier1.extend(headings);
+        }
+    }
+    if tier1.len() >= 2 {
+        tier1.sort_by_key(|h| h.line_index);
+        return tier1;
     }
 
-    // Tier 3: Setext underlined headings (`===+` or `---+`).
-    let mut tier3: Vec<DetectedTxtHeading> = Vec::new();
+    // Tier 2: Setext underlined headings (`===+` or `---+`).
+    let mut tier2: Vec<DetectedTxtHeading> = Vec::new();
     for idx in 0..lines.len().saturating_sub(1) {
         let Some(trimmed) = candidate_heading_text(lines, idx, false) else {
             continue;
@@ -476,58 +813,279 @@ fn detect_txt_headings(lines: &[&str]) -> Vec<DetectedTxtHeading> {
         }
         let after_underline_blank = idx + 2 >= lines.len() || lines[idx + 2].trim().is_empty();
         if after_underline_blank {
-            tier3.push(DetectedTxtHeading {
+            tier2.push(DetectedTxtHeading {
                 line_index: idx,
                 body_start_index: idx + 2,
                 title: trimmed.to_string(),
             });
         }
     }
-    if tier3.len() >= 2 {
-        return tier3;
+    if tier2.len() >= 2 {
+        return tier2;
     }
 
-    // Tier 4: Consistent bare Roman or Arabic numerals surrounded by blank lines,
-    // only when average body between consecutive headings is >= 100 chars.
+    // Tier 3: Bare Roman or Arabic numerals surrounded by blank lines,
+    // strictly increasing and with average body >= 100 chars.
     let bare_re = txt_bare_numeral_regex();
-    let mut tier4: Vec<DetectedTxtHeading> = Vec::new();
+    let mut roman_matches: Vec<StructuralMatch> = Vec::new();
+    let mut arabic_matches: Vec<StructuralMatch> = Vec::new();
     for idx in 0..lines.len() {
         let Some(trimmed) = candidate_heading_text(lines, idx, true) else {
             continue;
         };
-        if bare_re.is_match(trimmed) {
-            tier4.push(DetectedTxtHeading {
-                line_index: idx,
-                body_start_index: idx + 1,
-                title: trimmed.to_string(),
+        if !bare_re.is_match(trimmed) {
+            continue;
+        }
+        let token = trimmed.trim_end_matches('.');
+        if token.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(number) = token.parse::<u32>() {
+                arabic_matches.push(StructuralMatch {
+                    heading: DetectedTxtHeading {
+                        line_index: idx,
+                        body_start_index: idx + 1,
+                        title: trimmed.to_string(),
+                    },
+                    number,
+                });
+            }
+        } else if let Some(number) = parse_roman_numeral(token) {
+            roman_matches.push(StructuralMatch {
+                heading: DetectedTxtHeading {
+                    line_index: idx,
+                    body_start_index: idx + 1,
+                    title: trimmed.to_string(),
+                },
+                number,
             });
         }
     }
-    if tier4.len() >= 2 {
-        let mut total_body_chars = 0usize;
-        let intervals = tier4.len() - 1;
-        for pair in tier4.windows(2) {
-            let start = pair[0].body_start_index;
-            let end = pair[1].line_index;
-            if start < end {
-                let body_chars: usize =
-                    lines[start..end].iter().map(|line| line.trim().chars().count()).sum();
-                total_body_chars += body_chars;
-            }
+
+    let validate_bare = |matches: Vec<StructuralMatch>| -> Option<Vec<DetectedTxtHeading>> {
+        if matches.len() < 2 || !matches.windows(2).all(|w| w[1].number > w[0].number) {
+            return None;
         }
-        if total_body_chars / intervals >= 100 {
-            return tier4;
+        let headings: Vec<DetectedTxtHeading> = matches.into_iter().map(|m| m.heading).collect();
+        if average_body_chars(lines, &headings) >= 100 {
+            Some(headings)
+        } else {
+            None
         }
+    };
+
+    if let Some(headings) = validate_bare(roman_matches) {
+        return headings;
+    }
+    if let Some(headings) = validate_bare(arabic_matches) {
+        return headings;
     }
 
     Vec::new()
+}
+
+#[derive(Debug, Default)]
+struct GutenbergExtracted<'a> {
+    body: &'a str,
+    title: Option<String>,
+    author: Option<String>,
+    language: Option<String>,
+}
+
+fn gutenberg_start_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^\*{3}\s*START OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*{3}$")
+            .expect("valid gutenberg start regex")
+    })
+}
+
+fn gutenberg_end_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^\*{3}\s*END OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*{3}$")
+            .expect("valid gutenberg end regex")
+    })
+}
+
+fn normalize_language_code(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    match lower.as_str() {
+        "english" => "en".to_string(),
+        "spanish" | "español" | "espanol" => "es".to_string(),
+        "french" | "français" | "francais" => "fr".to_string(),
+        "german" | "deutsch" => "de".to_string(),
+        "italian" | "italiano" => "it".to_string(),
+        "portuguese" | "português" | "portugues" => "pt".to_string(),
+        "dutch" | "nederlands" => "nl".to_string(),
+        "russian" => "ru".to_string(),
+        "japanese" => "ja".to_string(),
+        "chinese" => "zh".to_string(),
+        "latin" => "la".to_string(),
+        "greek" => "el".to_string(),
+        _ => {
+            if (2..=10).contains(&trimmed.len())
+                && trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            {
+                lower
+            } else {
+                "en".to_string()
+            }
+        }
+    }
+}
+
+fn strip_gutenberg_boilerplate(text: &str) -> GutenbergExtracted<'_> {
+    let start_re = gutenberg_start_regex();
+    let end_re = gutenberg_end_regex();
+
+    let mut start_line_end: Option<usize> = None;
+    let mut start_line_start: Option<usize> = None;
+    let mut end_line_start: Option<usize> = None;
+
+    let mut offset = 0usize;
+    for segment in text.split_inclusive('\n') {
+        let trimmed = segment.trim();
+        if start_line_end.is_none() && start_re.is_match(trimmed) {
+            start_line_start = Some(offset);
+            start_line_end = Some(offset + segment.len());
+        } else if end_re.is_match(trimmed) {
+            // Only record an END marker if we either already saw START or no START exists.
+            end_line_start = Some(offset);
+            break;
+        }
+        offset += segment.len();
+    }
+
+    let mut extracted = GutenbergExtracted { body: text, ..Default::default() };
+
+    if let Some(preamble_end) = start_line_start {
+        let preamble = &text[..preamble_end];
+        for line in preamble.lines() {
+            let trimmed = line.trim();
+            if let Some((raw_key, raw_val)) = trimmed.split_once(':') {
+                let key = raw_key.trim().to_ascii_lowercase();
+                let val = raw_val.trim();
+                if val.is_empty() {
+                    continue;
+                }
+                match key.as_str() {
+                    "title" if extracted.title.is_none() => {
+                        extracted.title = Some(val.to_string());
+                    }
+                    "author" if extracted.author.is_none() => {
+                        extracted.author = Some(val.to_string());
+                    }
+                    "language" if extracted.language.is_none() => {
+                        extracted.language = Some(normalize_language_code(val));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let slice_start = start_line_end.unwrap_or(0);
+    let slice_end = end_line_start.filter(|&e| e >= slice_start).unwrap_or(text.len());
+    if start_line_end.is_some() || end_line_start.is_some() {
+        let candidate = &text[slice_start..slice_end];
+        if !candidate.trim().is_empty() {
+            extracted.body = candidate.trim_matches('\n');
+        }
+    }
+
+    extracted
+}
+
+fn is_scene_break(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let compact: Vec<char> = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.len() < 3 {
+        return false;
+    }
+    let first = compact[0];
+    matches!(first, '*' | '-' | '~' | '_' | '•' | '·') && compact.iter().all(|&c| c == first)
+}
+
+/// Heuristic to detect hard-wrapped plain text (e.g. Project Gutenberg 72-col):
+/// returns `true` when >= 45% of non-final lines in multi-line paragraphs are
+/// 50–85 characters long and do not end with sentence-ending punctuation.
+fn is_hard_wrapped_txt(text: &str) -> bool {
+    let mut total_non_final = 0usize;
+    let mut wrapped_like = 0usize;
+    let mut current: Vec<&str> = Vec::new();
+
+    let inspect_para = |buf: &mut Vec<&str>, total: &mut usize, wrapped: &mut usize| {
+        if buf.len() >= 2 {
+            for line in &buf[..buf.len() - 1] {
+                let trimmed = line.trim_end();
+                let len = trimmed.chars().count();
+                let last_char = trimmed.chars().last();
+                let ends_sentence =
+                    matches!(last_char, Some('.' | '?' | '!' | ':' | '»' | '\u{201D}' | '"'));
+                *total += 1;
+                if (50..=85).contains(&len) && !ends_sentence {
+                    *wrapped += 1;
+                }
+            }
+        }
+        buf.clear();
+    };
+
+    for line in text.lines() {
+        if line.trim().is_empty() || is_scene_break(line) {
+            inspect_para(&mut current, &mut total_non_final, &mut wrapped_like);
+        } else {
+            current.push(line);
+        }
+    }
+    inspect_para(&mut current, &mut total_non_final, &mut wrapped_like);
+
+    total_non_final >= 2 && (wrapped_like * 100) >= (total_non_final * 45)
+}
+
+fn should_preserve_line_break_in_reflow(prev_line: &str, curr_line: &str) -> bool {
+    // Preserve intentional indentation (poetry, verse, epigraphs, block quotes).
+    let prev_indented = prev_line.starts_with(' ') || prev_line.starts_with('\t');
+    let curr_indented = curr_line.starts_with(' ') || curr_line.starts_with('\t');
+    if prev_indented || curr_indented {
+        return true;
+    }
+
+    // Preserve dialogue lines starting with dashes or opening quotes.
+    let curr_trimmed = curr_line.trim_start();
+    if matches!(
+        curr_trimmed.chars().next(),
+        Some('\u{2014}' | '\u{2013}' | '-' | '"' | '\u{201C}' | '«')
+    ) {
+        return true;
+    }
+
+    // Preserve short intentional lines (< 45 chars).
+    if prev_line.trim_end().chars().count() < 45 {
+        return true;
+    }
+
+    false
 }
 
 fn convert_txt(
     text: &str,
     fallback_title: &str,
 ) -> (PackagedMetadata, Vec<Chapter>, Vec<TocEntry>) {
-    let lines: Vec<&str> = text.lines().collect();
+    let gutenberg = strip_gutenberg_boilerplate(text);
+    let body = gutenberg.body;
+    let resolved_title = gutenberg
+        .title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| fallback_title.to_string());
+    let resolved_language =
+        gutenberg.language.filter(|l| !l.trim().is_empty()).unwrap_or_else(|| "en".to_string());
+    let reflow = is_hard_wrapped_txt(body);
+
+    let lines: Vec<&str> = body.lines().collect();
     let headings = detect_txt_headings(&lines);
 
     let mut chapters: Vec<Chapter> = Vec::new();
@@ -542,18 +1100,18 @@ fn convert_txt(
             chapter_num += 1;
             let id = format!("ch{:03}", chapter_num);
             let href = format!("{}.xhtml", id);
-            let body = format!(
+            let body_xhtml = format!(
                 "<h1>{}</h1>\n{}",
-                escape_xml(fallback_title),
-                render_txt_paragraphs(&preamble)
+                escape_xml(&resolved_title),
+                render_txt_paragraphs(&preamble, reflow)
             );
             chapters.push(Chapter {
                 id,
                 href: href.clone(),
-                title: fallback_title.to_string(),
-                body_xhtml: body,
+                title: resolved_title.clone(),
+                body_xhtml,
             });
-            toc.push(TocEntry { level: 1, title: fallback_title.to_string(), href });
+            toc.push(TocEntry { level: 1, title: resolved_title.clone(), href });
         }
 
         for (pos, heading) in headings.iter().enumerate() {
@@ -570,7 +1128,7 @@ fn convert_txt(
             let body_xhtml = format!(
                 "<h1>{}</h1>\n{}",
                 escape_xml(&heading.title),
-                render_txt_paragraphs(&body_text)
+                render_txt_paragraphs(&body_text, reflow)
             );
             chapters.push(Chapter {
                 id,
@@ -580,17 +1138,20 @@ fn convert_txt(
             });
             toc.push(TocEntry { level: 1, title: heading.title.clone(), href });
         }
-    } else if text.chars().count() > TXT_LARGE_DOC_THRESHOLD_CHARS {
+    } else if body.chars().count() > TXT_LARGE_DOC_THRESHOLD_CHARS {
         // Large chapterless .txt fallback: split cleanly on paragraph boundaries
         // into ~45,000-char chunks so pagination stays responsive.
-        let chunks = split_txt_into_paragraph_chunks(text, TXT_CHUNK_TARGET_CHARS);
+        let chunks = split_txt_into_paragraph_chunks(body, TXT_CHUNK_TARGET_CHARS);
         for (idx, chunk) in chunks.into_iter().enumerate() {
             let num = idx + 1;
             let id = format!("ch{:03}", num);
             let href = format!("{}.xhtml", id);
-            let chunk_title = format!("{} ({})", fallback_title, num);
-            let body_xhtml =
-                format!("<h1>{}</h1>\n{}", escape_xml(&chunk_title), render_txt_paragraphs(&chunk));
+            let chunk_title = format!("{} ({})", resolved_title, num);
+            let body_xhtml = format!(
+                "<h1>{}</h1>\n{}",
+                escape_xml(&chunk_title),
+                render_txt_paragraphs(&chunk, reflow)
+            );
             chapters.push(Chapter {
                 id,
                 href: href.clone(),
@@ -602,21 +1163,21 @@ fn convert_txt(
     } else {
         let id = "ch001".to_string();
         let href = "ch001.xhtml".to_string();
-        let paragraphs = render_txt_paragraphs(text);
-        let body_xhtml = format!("<h1>{}</h1>\n{}", escape_xml(fallback_title), paragraphs);
+        let paragraphs = render_txt_paragraphs(body, reflow);
+        let body_xhtml = format!("<h1>{}</h1>\n{}", escape_xml(&resolved_title), paragraphs);
         chapters.push(Chapter {
             id,
             href: href.clone(),
-            title: fallback_title.to_string(),
+            title: resolved_title.clone(),
             body_xhtml,
         });
-        toc.push(TocEntry { level: 1, title: fallback_title.to_string(), href });
+        toc.push(TocEntry { level: 1, title: resolved_title.clone(), href });
     }
 
     let metadata = PackagedMetadata {
-        title: fallback_title.to_string(),
-        author: None,
-        language: "en".to_string(),
+        title: resolved_title,
+        author: gutenberg.author,
+        language: resolved_language,
         description: None,
     };
 
@@ -669,7 +1230,7 @@ fn split_txt_into_paragraph_chunks(text: &str, target_chars: usize) -> Vec<Strin
     chunks
 }
 
-fn render_txt_paragraphs(text: &str) -> String {
+fn render_txt_paragraphs(text: &str, reflow: bool) -> String {
     let mut out = String::new();
     let mut current: Vec<&str> = Vec::new();
 
@@ -679,10 +1240,15 @@ fn render_txt_paragraphs(text: &str) -> String {
         }
         target.push_str("<p>");
         for (i, line) in buf.iter().enumerate() {
-            if i > 0 {
+            if i == 0 {
+                target.push_str(&escape_xml(line.trim_end()));
+            } else if reflow && !should_preserve_line_break_in_reflow(buf[i - 1], line) {
+                target.push(' ');
+                target.push_str(&escape_xml(line.trim()));
+            } else {
                 target.push_str("<br/>");
+                target.push_str(&escape_xml(line.trim_end()));
             }
-            target.push_str(&escape_xml(line.trim_end()));
         }
         target.push_str("</p>\n");
         buf.clear();
@@ -691,6 +1257,9 @@ fn render_txt_paragraphs(text: &str) -> String {
     for line in text.lines() {
         if line.trim().is_empty() {
             flush(&mut current, &mut out);
+        } else if is_scene_break(line) {
+            flush(&mut current, &mut out);
+            out.push_str("<hr class=\"scene-break\"/>\n");
         } else {
             current.push(line);
         }
@@ -711,6 +1280,7 @@ struct Frontmatter {
     author: Option<String>,
     language: Option<String>,
     description: Option<String>,
+    cover: Option<String>,
 }
 
 fn parse_yaml_frontmatter(text: &str) -> (Frontmatter, &str) {
@@ -753,6 +1323,7 @@ fn parse_yaml_frontmatter(text: &str) -> (Frontmatter, &str) {
                 "author" | "creator" => fm.author = Some(val),
                 "language" | "lang" => fm.language = Some(val),
                 "description" | "summary" => fm.description = Some(val),
+                "cover" | "cover-image" | "cover_image" => fm.cover = Some(val),
                 _ => {}
             }
         }
@@ -772,11 +1343,115 @@ fn unquote_yaml_scalar(val: &str) -> String {
     }
 }
 
+/// Extract a leading image target from the very top of a Markdown body (ignoring
+/// blank lines and an optional leading `# Title` line).
+fn extract_leading_markdown_image(body: &str) -> Option<String> {
+    static MD_IMG_RE: OnceLock<Regex> = OnceLock::new();
+    static HTML_IMG_RE: OnceLock<Regex> = OnceLock::new();
+
+    let md_img_re = MD_IMG_RE.get_or_init(|| {
+        Regex::new(r#"^!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\s*\)$"#)
+            .expect("valid md image regex")
+    });
+    let html_img_re = HTML_IMG_RE
+        .get_or_init(|| Regex::new(r"(?is)^<img\b[^>]*>$").expect("valid html img regex"));
+
+    let mut skipped_title = false;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(cap) = md_img_re.captures(trimmed) {
+            let target = cap.get(1).or_else(|| cap.get(2)).map(|m| m.as_str().trim().to_string());
+            return target.filter(|s| !s.is_empty());
+        }
+        if html_img_re.is_match(trimmed) {
+            let attrs = parse_html_attributes(trimmed);
+            if let Some((_, src)) = attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case("src")) {
+                let decoded = decode_entities_to_plain_text(src);
+                if !decoded.trim().is_empty() {
+                    return Some(decoded.trim().to_string());
+                }
+            }
+            return None;
+        }
+        if !skipped_title && trimmed.starts_with("# ") {
+            skipped_title = true;
+            continue;
+        }
+        break;
+    }
+    None
+}
+
+/// Locate byte offsets of all top-level (`depth == 0`) `<h1>` opening tags in sanitized HTML.
+fn find_top_level_h1_offsets(html: &str) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    let bytes = html.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut depth = 0usize;
+
+    while i < len {
+        if bytes[i] == b'<' {
+            if let Some(rel_end) = find_tag_end(&html[i..]) {
+                let tag_start = i;
+                let raw_tag = &html[i..=i + rel_end];
+                i += rel_end + 1;
+
+                let inner = raw_tag[1..raw_tag.len() - 1].trim();
+                if inner.is_empty() || inner.starts_with('!') || inner.starts_with('?') {
+                    continue;
+                }
+                if let Some(close_rest) = inner.strip_prefix('/') {
+                    let tag_name =
+                        close_rest.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                    if !tag_name.is_empty()
+                        && !VOID_HTML_TAGS.contains(&tag_name.as_str())
+                        && !DROPPED_HTML_TAGS.contains(&tag_name.as_str())
+                    {
+                        depth = depth.saturating_sub(1);
+                    }
+                    continue;
+                }
+
+                let explicit_self_close = inner.ends_with('/');
+                let tag_body = inner.trim_end_matches('/').trim();
+                let name_end = tag_body.find(|c: char| c.is_whitespace()).unwrap_or(tag_body.len());
+                let tag_name = tag_body[..name_end].to_ascii_lowercase();
+
+                if tag_name.is_empty() || DROPPED_HTML_TAGS.contains(&tag_name.as_str()) {
+                    continue;
+                }
+                let is_void = VOID_HTML_TAGS.contains(&tag_name.as_str()) || explicit_self_close;
+                if depth == 0 && tag_name == "h1" && !is_void {
+                    offsets.push(tag_start);
+                }
+                if !is_void {
+                    depth += 1;
+                }
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    offsets
+}
+
 fn convert_markdown(
     text: &str,
     fallback_title: &str,
-) -> (PackagedMetadata, Vec<Chapter>, Vec<TocEntry>) {
+    base_dir: Option<&Path>,
+) -> (PackagedMetadata, Vec<Chapter>, Vec<TocEntry>, Vec<EmbeddedAsset>, Option<CoverAsset>) {
     let (fm, body) = parse_yaml_frontmatter(text);
+
+    // Try extracting cover from YAML frontmatter `cover:`, else leading image at top of doc.
+    let extracted_cover =
+        fm.cover.as_deref().and_then(|src| resolve_cover_asset(src, base_dir)).or_else(|| {
+            extract_leading_markdown_image(body).and_then(|src| resolve_cover_asset(&src, base_dir))
+        });
 
     let options = CmarkOptions::ENABLE_TABLES
         | CmarkOptions::ENABLE_STRIKETHROUGH
@@ -789,26 +1464,135 @@ fn convert_markdown(
     // Sanitize with ammonia (html5ever) so any inline HTML inside Markdown is safe
     // and normalized, then convert to strict XHTML with deterministic h1-h3 ids.
     let cleaned_html = clean_html_with_ammonia(&raw_html);
-    let mut toc: Vec<TocEntry> = Vec::new();
-    let html_body = normalize_to_strict_xhtml(&cleaned_html, &mut toc);
+    let mut assets = AssetCollector::new(base_dir);
+    let h1_offsets = find_top_level_h1_offsets(&cleaned_html);
 
-    let first_h1 = toc.iter().find(|entry| entry.level == 1).map(|entry| entry.title.clone());
-    let title = fm
-        .title
-        .filter(|s| !s.is_empty())
-        .or(first_h1)
-        .unwrap_or_else(|| fallback_title.to_string());
+    let mut chapters: Vec<Chapter> = Vec::new();
+    let mut toc: Vec<TocEntry> = Vec::new();
+    let mut heading_counter = 0usize;
+
     let language = fm.language.filter(|s| !s.is_empty()).unwrap_or_else(|| "en".to_string());
 
-    if toc.is_empty() {
-        toc.push(TocEntry { level: 1, title: title.clone(), href: "ch001.xhtml".to_string() });
-    }
+    let title = if h1_offsets.len() >= 2 {
+        let mut chapter_num = 0usize;
+        let preamble = &cleaned_html[..h1_offsets[0]];
+        let has_preamble = !strip_tags_to_plain_text(preamble).is_empty()
+            || preamble.to_ascii_lowercase().contains("<img");
 
-    let chapter = Chapter {
-        id: "ch001".to_string(),
-        href: "ch001.xhtml".to_string(),
-        title: title.clone(),
-        body_xhtml: if html_body.trim().is_empty() { "<p></p>\n".to_string() } else { html_body },
+        // Pre-compute first H1 title for fallback book title if frontmatter has none.
+        let first_h1_slice = &cleaned_html[h1_offsets[0]..h1_offsets[1]];
+        let first_h1_title = extract_first_h1_text(first_h1_slice);
+        let resolved_title = fm
+            .title
+            .filter(|s| !s.is_empty())
+            .or(first_h1_title)
+            .unwrap_or_else(|| fallback_title.to_string());
+
+        if has_preamble {
+            chapter_num += 1;
+            let id = format!("ch{:03}", chapter_num);
+            let href = format!("{}.xhtml", id);
+            let mut intro_toc = Vec::new();
+            let body_xhtml = normalize_to_strict_xhtml_for_chapter(
+                preamble,
+                &href,
+                &mut intro_toc,
+                &mut heading_counter,
+                &mut assets,
+                false,
+            );
+            if intro_toc.is_empty() {
+                toc.push(TocEntry { level: 1, title: resolved_title.clone(), href: href.clone() });
+            } else {
+                toc.extend(intro_toc);
+            }
+            chapters.push(Chapter {
+                id,
+                href,
+                title: resolved_title.clone(),
+                body_xhtml: if body_xhtml.trim().is_empty() {
+                    "<p></p>\n".to_string()
+                } else {
+                    body_xhtml
+                },
+            });
+        }
+
+        for (idx, &start) in h1_offsets.iter().enumerate() {
+            let end = h1_offsets.get(idx + 1).copied().unwrap_or(cleaned_html.len());
+            let slice = &cleaned_html[start..end];
+            chapter_num += 1;
+            let id = format!("ch{:03}", chapter_num);
+            let href = format!("{}.xhtml", id);
+            let mut ch_toc = Vec::new();
+            let body_xhtml = normalize_to_strict_xhtml_for_chapter(
+                slice,
+                &href,
+                &mut ch_toc,
+                &mut heading_counter,
+                &mut assets,
+                true,
+            );
+            let ch_title = ch_toc
+                .iter()
+                .find(|entry| entry.level == 1)
+                .map(|entry| entry.title.clone())
+                .unwrap_or_else(|| format!("Chapter {}", chapter_num));
+            if ch_toc.is_empty() {
+                toc.push(TocEntry { level: 1, title: ch_title.clone(), href: href.clone() });
+            } else {
+                toc.extend(ch_toc);
+            }
+            chapters.push(Chapter {
+                id,
+                href,
+                title: ch_title,
+                body_xhtml: if body_xhtml.trim().is_empty() {
+                    "<p></p>\n".to_string()
+                } else {
+                    body_xhtml
+                },
+            });
+        }
+
+        resolved_title
+    } else {
+        let html_body = normalize_to_strict_xhtml_for_chapter(
+            &cleaned_html,
+            "ch001.xhtml",
+            &mut toc,
+            &mut heading_counter,
+            &mut assets,
+            false,
+        );
+
+        let first_h1 = toc.iter().find(|entry| entry.level == 1).map(|entry| entry.title.clone());
+        let resolved_title = fm
+            .title
+            .filter(|s| !s.is_empty())
+            .or(first_h1)
+            .unwrap_or_else(|| fallback_title.to_string());
+
+        if toc.is_empty() {
+            toc.push(TocEntry {
+                level: 1,
+                title: resolved_title.clone(),
+                href: "ch001.xhtml".to_string(),
+            });
+        }
+
+        chapters.push(Chapter {
+            id: "ch001".to_string(),
+            href: "ch001.xhtml".to_string(),
+            title: resolved_title.clone(),
+            body_xhtml: if html_body.trim().is_empty() {
+                "<p></p>\n".to_string()
+            } else {
+                html_body
+            },
+        });
+
+        resolved_title
     };
 
     let metadata = PackagedMetadata {
@@ -818,13 +1602,26 @@ fn convert_markdown(
         description: fm.description.filter(|s| !s.is_empty()),
     };
 
-    (metadata, vec![chapter], toc)
+    (metadata, chapters, toc, assets.into_assets(), extracted_cover)
+}
+
+fn extract_first_h1_text(html_slice: &str) -> Option<String> {
+    static H1_RE: OnceLock<Regex> = OnceLock::new();
+    let re = H1_RE.get_or_init(|| Regex::new(r"(?is)<h1\b[^>]*>(.*?)</h1>").expect("valid h1 re"));
+    re.captures(html_slice)
+        .and_then(|c| c.get(1))
+        .map(|m| strip_tags_to_plain_text(m.as_str()))
+        .filter(|s| !s.is_empty())
 }
 
 // ─── HTML (.html / .htm) via ammonia (html5ever) + strict XHTML serializer ───
 
 fn clean_html_with_ammonia(raw_html: &str) -> String {
-    ammonia::Builder::default().add_generic_attributes(["id"]).clean(raw_html).to_string()
+    ammonia::Builder::default()
+        .add_generic_attributes(["id", "class"])
+        .add_url_schemes(["data"])
+        .clean(raw_html)
+        .to_string()
 }
 
 fn strip_tags_to_plain_text(html: &str) -> String {
@@ -834,10 +1631,46 @@ fn strip_tags_to_plain_text(html: &str) -> String {
     decode_entities_to_plain_text(&stripped).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn extract_html_cover_from_body(raw_body: &str, base_dir: Option<&Path>) -> Option<CoverAsset> {
+    static IMG_RE: OnceLock<Regex> = OnceLock::new();
+    let img_re = IMG_RE.get_or_init(|| Regex::new(r"(?is)<img\b[^>]*>").expect("valid img re"));
+
+    for m in img_re.find_iter(raw_body) {
+        let attrs = parse_html_attributes(m.as_str());
+        let src = attrs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("src"))
+            .map(|(_, v)| decode_entities_to_plain_text(v));
+        let Some(src) = src.filter(|s| !s.trim().is_empty()) else {
+            continue;
+        };
+
+        let is_cover_like = attrs.iter().any(|(k, v)| {
+            if k.eq_ignore_ascii_case("alt")
+                || k.eq_ignore_ascii_case("src")
+                || k.eq_ignore_ascii_case("class")
+                || k.eq_ignore_ascii_case("id")
+            {
+                let lower = v.to_ascii_lowercase();
+                lower.contains("cover") || lower.contains("portada") || lower.contains("cubierta")
+            } else {
+                false
+            }
+        });
+        if is_cover_like {
+            if let Some(cover) = resolve_cover_asset(&src, base_dir) {
+                return Some(cover);
+            }
+        }
+    }
+    None
+}
+
 fn convert_html(
     text: &str,
     fallback_title: &str,
-) -> (PackagedMetadata, Vec<Chapter>, Vec<TocEntry>) {
+    base_dir: Option<&Path>,
+) -> (PackagedMetadata, Vec<Chapter>, Vec<TocEntry>, Vec<EmbeddedAsset>, Option<CoverAsset>) {
     static LANG_RE: OnceLock<Regex> = OnceLock::new();
     static TITLE_RE: OnceLock<Regex> = OnceLock::new();
     static META_RE: OnceLock<Regex> = OnceLock::new();
@@ -875,6 +1708,7 @@ fn convert_html(
 
     let mut author: Option<String> = None;
     let mut description: Option<String> = None;
+    let mut meta_cover_candidate: Option<String> = None;
     for m in meta_re.find_iter(text) {
         let tag = m.as_str();
         let attrs = parse_html_attributes(tag);
@@ -882,16 +1716,30 @@ fn convert_html(
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("name"))
             .map(|(_, v)| v.to_ascii_lowercase());
+        let property = attrs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("property"))
+            .map(|(_, v)| v.to_ascii_lowercase());
         let content = attrs
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("content"))
             .map(|(_, v)| decode_entities_to_plain_text(v).trim().to_string())
             .filter(|s| !s.is_empty());
-        if let (Some(name), Some(content)) = (name, content) {
-            if name == "author" && author.is_none() {
-                author = Some(content);
-            } else if name == "description" && description.is_none() {
-                description = Some(content);
+        if let Some(content) = content {
+            if let Some(name) = name.as_deref() {
+                if name == "author" && author.is_none() {
+                    author = Some(content.clone());
+                } else if name == "description" && description.is_none() {
+                    description = Some(content.clone());
+                } else if (name == "cover" || name == "og:image") && meta_cover_candidate.is_none()
+                {
+                    meta_cover_candidate = Some(content.clone());
+                }
+            }
+            if let Some(prop) = property.as_deref() {
+                if prop == "og:image" && meta_cover_candidate.is_none() {
+                    meta_cover_candidate = Some(content);
+                }
             }
         }
     }
@@ -904,13 +1752,27 @@ fn convert_html(
         no_doc.into_owned()
     };
 
+    let extracted_cover = meta_cover_candidate
+        .as_deref()
+        .and_then(|src| resolve_cover_asset(src, base_dir))
+        .or_else(|| extract_html_cover_from_body(&raw_body, base_dir));
+
     // Parse & sanitize messy real-world HTML5 via ammonia (backed by html5ever),
     // which handles unclosed <p>/<li>, misnested tags, script/style/iframe/form
     // stripping, event handlers, and HTML5 entity decoding.
     let cleaned_html = clean_html_with_ammonia(&raw_body);
 
     let mut toc: Vec<TocEntry> = Vec::new();
-    let body_xhtml = normalize_to_strict_xhtml(&cleaned_html, &mut toc);
+    let mut heading_counter = 0usize;
+    let mut assets = AssetCollector::new(base_dir);
+    let body_xhtml = normalize_to_strict_xhtml_for_chapter(
+        &cleaned_html,
+        "ch001.xhtml",
+        &mut toc,
+        &mut heading_counter,
+        &mut assets,
+        false,
+    );
 
     if title.is_none() {
         title = toc.first().map(|t| t.title.clone());
@@ -934,7 +1796,7 @@ fn convert_html(
 
     let metadata = PackagedMetadata { title: resolved_title, author, language, description };
 
-    (metadata, vec![chapter], toc)
+    (metadata, vec![chapter], toc, assets.into_assets(), extracted_cover)
 }
 
 const VOID_HTML_TAGS: &[&str] = &[
@@ -950,20 +1812,574 @@ fn is_unsafe_url(url: &str) -> bool {
     lower.starts_with("javascript:") || lower.starts_with("vbscript:")
 }
 
-/// Converts sanitized HTML5 into strictly well-formed XHTML:
+// ─── Image Embedding & Cover Resolution / Generation ─────────────────────────
+
+fn image_media_type_and_ext(ext_lower: &str) -> Option<(&'static str, &'static str)> {
+    match ext_lower {
+        "png" => Some(("image/png", "png")),
+        "jpg" | "jpeg" => Some(("image/jpeg", "jpg")),
+        "gif" => Some(("image/gif", "gif")),
+        "webp" => Some(("image/webp", "webp")),
+        "svg" => Some(("image/svg+xml", "svg")),
+        _ => None,
+    }
+}
+
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = [0u8; 4];
+    let mut count = 0usize;
+    let mut padding = 0usize;
+
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if padding > 0 && b != b'=' {
+            return None;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => {
+                padding += 1;
+                if padding > 2 {
+                    return None;
+                }
+                0
+            }
+            _ => return None,
+        };
+        buf[count] = val;
+        count += 1;
+        if count == 4 {
+            out.push((buf[0] << 2) | (buf[1] >> 4));
+            if padding < 2 {
+                out.push((buf[1] << 4) | (buf[2] >> 2));
+            }
+            if padding < 1 {
+                out.push((buf[2] << 6) | buf[3]);
+            }
+            count = 0;
+            padding = 0;
+        }
+    }
+
+    if count != 0 {
+        return None;
+    }
+    Some(out)
+}
+
+/// Parse `data:image/(png|jpeg|jpg|gif|webp|svg+xml);base64,<payload>`.
+fn parse_data_image_uri(uri: &str) -> Option<(&'static str, &'static str, Vec<u8>)> {
+    let trimmed = uri.trim();
+    let rest = trimmed.strip_prefix("data:").or_else(|| {
+        if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+            Some(&trimmed[5..])
+        } else {
+            None
+        }
+    })?;
+    let (header, payload) = rest.split_once(',')?;
+    let header_lower = header.to_ascii_lowercase();
+    let parts: Vec<&str> = header_lower.split(';').map(str::trim).collect();
+    if parts.is_empty() || !parts.contains(&"base64") {
+        return None;
+    }
+    let (media_type, ext) = match parts[0] {
+        "image/png" => ("image/png", "png"),
+        "image/jpeg" | "image/jpg" => ("image/jpeg", "jpg"),
+        "image/gif" => ("image/gif", "gif"),
+        "image/webp" => ("image/webp", "webp"),
+        "image/svg+xml" => ("image/svg+xml", "svg"),
+        _ => return None,
+    };
+    let bytes = decode_base64(payload)?;
+    if bytes.is_empty() || bytes.len() > MAX_EMBEDDED_IMAGE_BYTES {
+        return None;
+    }
+    Some((media_type, ext, bytes))
+}
+
+fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn lexically_escapes_base(rel_path: &str) -> bool {
+    let mut depth: i32 = 0;
+    for comp in Path::new(rel_path).components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                depth -= 1;
+                if depth < 0 {
+                    return true;
+                }
+            }
+            std::path::Component::Normal(_) => depth += 1,
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => return true,
+            std::path::Component::CurDir => {}
+        }
+    }
+    false
+}
+
+enum LocalImageLookup {
+    Found { canonical_key: String, media_type: &'static str, ext: &'static str, data: Vec<u8> },
+    TraversalRejected,
+    NotFound,
+}
+
+fn resolve_local_image(raw_src: &str, base_dir: &Path, canonical_base: &Path) -> LocalImageLookup {
+    let trimmed = raw_src.trim();
+    if trimmed.is_empty() {
+        return LocalImageLookup::NotFound;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("//")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("file://")
+        || lower.starts_with("data:")
+        || lower.starts_with("javascript:")
+        || lower.starts_with("vbscript:")
+    {
+        return LocalImageLookup::NotFound;
+    }
+
+    let without_query = trimmed.split(&['?', '#'][..]).next().unwrap_or(trimmed);
+    let decoded = percent_decode_path(without_query);
+    if decoded.is_empty() {
+        return LocalImageLookup::NotFound;
+    }
+
+    let rel_path = Path::new(&decoded);
+    if rel_path.is_absolute() || decoded.starts_with('/') || decoded.starts_with('\\') {
+        return LocalImageLookup::TraversalRejected;
+    }
+
+    let candidate = base_dir.join(rel_path);
+    match candidate.canonicalize() {
+        Ok(canonical_candidate) => {
+            if !canonical_candidate.starts_with(canonical_base) {
+                return LocalImageLookup::TraversalRejected;
+            }
+            if !canonical_candidate.is_file() {
+                return LocalImageLookup::NotFound;
+            }
+            let ext_lower = canonical_candidate
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            let Some((media_type, ext)) = image_media_type_and_ext(&ext_lower) else {
+                return LocalImageLookup::NotFound;
+            };
+            let Ok(data) = std::fs::read(&canonical_candidate) else {
+                return LocalImageLookup::NotFound;
+            };
+            if data.is_empty() || data.len() > MAX_EMBEDDED_IMAGE_BYTES {
+                return LocalImageLookup::NotFound;
+            }
+            LocalImageLookup::Found {
+                canonical_key: canonical_candidate.to_string_lossy().into_owned(),
+                media_type,
+                ext,
+                data,
+            }
+        }
+        Err(_) => {
+            if lexically_escapes_base(&decoded) {
+                LocalImageLookup::TraversalRejected
+            } else {
+                LocalImageLookup::NotFound
+            }
+        }
+    }
+}
+
+fn resolve_cover_asset(raw_src: &str, base_dir: Option<&Path>) -> Option<CoverAsset> {
+    let trimmed = raw_src.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+        let (media_type, ext, data) = parse_data_image_uri(trimmed)?;
+        return Some(CoverAsset {
+            href: format!("images/cover.{}", ext),
+            media_type: media_type.to_string(),
+            data,
+        });
+    }
+    let base = base_dir?;
+    let canonical_base = base.canonicalize().ok()?;
+    match resolve_local_image(trimmed, base, &canonical_base) {
+        LocalImageLookup::Found { media_type, ext, data, .. } => Some(CoverAsset {
+            href: format!("images/cover.{}", ext),
+            media_type: media_type.to_string(),
+            data,
+        }),
+        LocalImageLookup::TraversalRejected | LocalImageLookup::NotFound => None,
+    }
+}
+
+enum ImageResolveOutcome {
+    Embedded(String),
+    RejectedUnsafe,
+    Unresolved,
+}
+
+struct AssetCollector<'a> {
+    base_dir: Option<&'a Path>,
+    canonical_base: Option<PathBuf>,
+    assets: Vec<EmbeddedAsset>,
+    dedup: HashMap<String, String>,
+}
+
+impl<'a> AssetCollector<'a> {
+    fn new(base_dir: Option<&'a Path>) -> Self {
+        let canonical_base = base_dir.and_then(|d| d.canonicalize().ok());
+        Self { base_dir, canonical_base, assets: Vec::new(), dedup: HashMap::new() }
+    }
+
+    fn resolve_and_register(&mut self, raw_src: &str) -> ImageResolveOutcome {
+        let trimmed = raw_src.trim();
+        if trimmed.is_empty() {
+            return ImageResolveOutcome::Unresolved;
+        }
+        if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+            let Some((media_type, ext, data)) = parse_data_image_uri(trimmed) else {
+                return ImageResolveOutcome::RejectedUnsafe;
+            };
+            let digest = Sha256::digest(&data);
+            let key = format!("data:{}:{:x}", ext, digest);
+            return ImageResolveOutcome::Embedded(self.register_unique(key, media_type, ext, data));
+        }
+        let (Some(base), Some(canonical_base)) = (self.base_dir, self.canonical_base.as_ref())
+        else {
+            if lexically_escapes_base(trimmed) {
+                return ImageResolveOutcome::RejectedUnsafe;
+            }
+            return ImageResolveOutcome::Unresolved;
+        };
+        match resolve_local_image(trimmed, base, canonical_base) {
+            LocalImageLookup::Found { canonical_key, media_type, ext, data } => {
+                ImageResolveOutcome::Embedded(self.register_unique(
+                    format!("file:{}", canonical_key),
+                    media_type,
+                    ext,
+                    data,
+                ))
+            }
+            LocalImageLookup::TraversalRejected => ImageResolveOutcome::RejectedUnsafe,
+            LocalImageLookup::NotFound => ImageResolveOutcome::Unresolved,
+        }
+    }
+
+    fn register_unique(
+        &mut self,
+        key: String,
+        media_type: &'static str,
+        ext: &'static str,
+        data: Vec<u8>,
+    ) -> String {
+        if let Some(existing_href) = self.dedup.get(&key) {
+            return existing_href.clone();
+        }
+        let index = self.assets.len() + 1;
+        let id = format!("img-{:03}", index);
+        let href = format!("images/{}.{}", id, ext);
+        self.assets.push(EmbeddedAsset {
+            id,
+            href: href.clone(),
+            media_type: media_type.to_string(),
+            data,
+        });
+        self.dedup.insert(key, href.clone());
+        href
+    }
+
+    fn into_assets(self) -> Vec<EmbeddedAsset> {
+        self.assets
+    }
+}
+
+/// Word-wrap text into at most `max_lines` lines of roughly `max_chars` characters.
+fn wrap_cover_text(text: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+
+    for word in text.split_whitespace() {
+        let word_len = word.chars().count();
+        let cur_len = current.chars().count();
+        if current.is_empty() {
+            if word_len > max_chars {
+                let truncated: String = word.chars().take(max_chars.saturating_sub(1)).collect();
+                current.push_str(&truncated);
+                current.push('…');
+            } else {
+                current.push_str(word);
+            }
+        } else if cur_len + 1 + word_len <= max_chars {
+            current.push(' ');
+            current.push_str(word);
+        } else {
+            lines.push(std::mem::take(&mut current));
+            if lines.len() == max_lines {
+                if let Some(last) = lines.last_mut() {
+                    if !last.ends_with('…') {
+                        last.push('…');
+                    }
+                }
+                return lines;
+            }
+            if word_len > max_chars {
+                let truncated: String = word.chars().take(max_chars.saturating_sub(1)).collect();
+                current.push_str(&truncated);
+                current.push('…');
+            } else {
+                current.push_str(word);
+            }
+        }
+    }
+
+    if !current.is_empty() && lines.len() < max_lines {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push("Untitled".to_string());
+    }
+    lines
+}
+
+/// Generate a refined portrait typographic SVG cover (600x900) deterministically
+/// styled from the book title hash.
+fn generate_typographic_svg_cover(
+    title: &str,
+    author: Option<&str>,
+    format: ImportableFormat,
+) -> CoverAsset {
+    struct Palette {
+        bg_top: &'static str,
+        bg_bottom: &'static str,
+        accent: &'static str,
+        text_primary: &'static str,
+        text_muted: &'static str,
+    }
+
+    const PALETTES: &[Palette] = &[
+        // Deep Navy & Warm Gold
+        Palette {
+            bg_top: "#162238",
+            bg_bottom: "#0D1524",
+            accent: "#D4A853",
+            text_primary: "#F6F1E7",
+            text_muted: "#B8C2D1",
+        },
+        // Forest Moss & Parchment
+        Palette {
+            bg_top: "#1A2E25",
+            bg_bottom: "#101E18",
+            accent: "#C9A66B",
+            text_primary: "#F4EFE6",
+            text_muted: "#AFC2B7",
+        },
+        // Burgundy & Champagne
+        Palette {
+            bg_top: "#3A1822",
+            bg_bottom: "#230D14",
+            accent: "#E0B68A",
+            text_primary: "#FAF3EB",
+            text_muted: "#D4B3BC",
+        },
+        // Slate & Amber
+        Palette {
+            bg_top: "#222A35",
+            bg_bottom: "#141920",
+            accent: "#E29D52",
+            text_primary: "#F2F4F7",
+            text_muted: "#AAB4C2",
+        },
+        // Espresso & Ivory
+        Palette {
+            bg_top: "#2E211B",
+            bg_bottom: "#1B130F",
+            accent: "#D9A773",
+            text_primary: "#F7F0E6",
+            text_muted: "#C4B1A3",
+        },
+        // Deep Teal & Copper
+        Palette {
+            bg_top: "#142D35",
+            bg_bottom: "#0B1B21",
+            accent: "#D68E63",
+            text_primary: "#F1F6F7",
+            text_muted: "#A4C0C7",
+        },
+        // Charcoal & Sage
+        Palette {
+            bg_top: "#232528",
+            bg_bottom: "#151618",
+            accent: "#9AB89E",
+            text_primary: "#F3F4F2",
+            text_muted: "#B3B7B4",
+        },
+        // Deep Plum & Rose Gold
+        Palette {
+            bg_top: "#2B1E36",
+            bg_bottom: "#191121",
+            accent: "#DDA59A",
+            text_primary: "#F7F2FA",
+            text_muted: "#C2B5CE",
+        },
+    ];
+
+    let clean_title = if title.trim().is_empty() { "Untitled" } else { title.trim() };
+    let hash = Sha256::digest(clean_title.as_bytes());
+    let palette = &PALETTES[(hash[0] as usize) % PALETTES.len()];
+
+    let title_chars = clean_title.chars().count();
+    let (font_size, line_height, max_chars) = if title_chars <= 22 {
+        (46usize, 58usize, 15usize)
+    } else if title_chars <= 55 {
+        (38usize, 48usize, 19usize)
+    } else {
+        (32usize, 42usize, 23usize)
+    };
+    let title_lines = wrap_cover_text(clean_title, max_chars, 5);
+    let badge = source_format_badge(format);
+
+    let title_block_height = title_lines.len() * line_height;
+    let title_start_y = 330usize.saturating_sub(title_block_height / 3);
+
+    let mut title_tspans = String::new();
+    for (idx, line) in title_lines.iter().enumerate() {
+        let y = title_start_y + idx * line_height;
+        title_tspans.push_str(&format!(
+            "    <text x=\"300\" y=\"{y}\" text-anchor=\"middle\" font-family=\"Georgia, 'Times New Roman', serif\" font-size=\"{font_size}\" font-weight=\"600\" fill=\"{color}\">{text}</text>\n",
+            y = y,
+            font_size = font_size,
+            color = palette.text_primary,
+            text = escape_xml(line),
+        ));
+    }
+
+    let divider_y = title_start_y + title_block_height + 28;
+    let mut author_svg = String::new();
+    if let Some(raw_author) = author.map(str::trim).filter(|a| !a.is_empty()) {
+        let author_lines = wrap_cover_text(raw_author, 30, 2);
+        for (idx, line) in author_lines.iter().enumerate() {
+            let y = divider_y + 52 + idx * 30;
+            author_svg.push_str(&format!(
+                "    <text x=\"300\" y=\"{y}\" text-anchor=\"middle\" font-family=\"'Helvetica Neue', Arial, sans-serif\" font-size=\"22\" letter-spacing=\"1.2\" fill=\"{color}\">{text}</text>\n",
+                y = y,
+                color = palette.text_muted,
+                text = escape_xml(line),
+            ));
+        }
+    }
+
+    let svg = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 600 900\" width=\"600\" height=\"900\">\n\
+  <defs>\n\
+    <linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">\n\
+      <stop offset=\"0%\" stop-color=\"{bg_top}\"/>\n\
+      <stop offset=\"100%\" stop-color=\"{bg_bottom}\"/>\n\
+    </linearGradient>\n\
+  </defs>\n\
+  <rect width=\"600\" height=\"900\" fill=\"url(#bg)\"/>\n\
+  <rect x=\"36\" y=\"36\" width=\"528\" height=\"828\" rx=\"4\" fill=\"none\" stroke=\"{accent}\" stroke-opacity=\"0.38\" stroke-width=\"1.5\"/>\n\
+  <rect x=\"48\" y=\"48\" width=\"504\" height=\"804\" rx=\"2\" fill=\"none\" stroke=\"{accent}\" stroke-opacity=\"0.16\" stroke-width=\"1\"/>\n\
+  <g fill=\"{accent}\" opacity=\"0.85\">\n\
+    <polygon points=\"300,132 308,142 300,152 292,142\"/>\n\
+    <line x1=\"210\" y1=\"142\" x2=\"282\" y2=\"142\" stroke=\"{accent}\" stroke-width=\"1\" stroke-opacity=\"0.55\"/>\n\
+    <line x1=\"318\" y1=\"142\" x2=\"390\" y2=\"142\" stroke=\"{accent}\" stroke-width=\"1\" stroke-opacity=\"0.55\"/>\n\
+  </g>\n\
+  <g>\n\
+{title_tspans}\
+  </g>\n\
+  <line x1=\"250\" y1=\"{divider_y}\" x2=\"350\" y2=\"{divider_y}\" stroke=\"{accent}\" stroke-width=\"1.5\" stroke-opacity=\"0.75\"/>\n\
+  <g>\n\
+{author_svg}\
+  </g>\n\
+  <g>\n\
+    <rect x=\"264\" y=\"782\" width=\"72\" height=\"28\" rx=\"14\" fill=\"none\" stroke=\"{accent}\" stroke-opacity=\"0.55\" stroke-width=\"1\"/>\n\
+    <text x=\"300\" y=\"801\" text-anchor=\"middle\" font-family=\"'Helvetica Neue', Arial, sans-serif\" font-size=\"12\" font-weight=\"600\" letter-spacing=\"2\" fill=\"{accent}\">{badge}</text>\n\
+  </g>\n\
+</svg>\n",
+        bg_top = palette.bg_top,
+        bg_bottom = palette.bg_bottom,
+        accent = palette.accent,
+        title_tspans = title_tspans,
+        divider_y = divider_y,
+        author_svg = author_svg,
+        badge = badge,
+    );
+
+    CoverAsset {
+        href: "images/cover.svg".to_string(),
+        media_type: "image/svg+xml".to_string(),
+        data: svg.into_bytes(),
+    }
+}
+
+/// Converts sanitized HTML5 into strictly well-formed XHTML for a specific chapter:
 /// - Self-closes void tags (`<br/>`, `<hr/>`, `<img .../>`).
 /// - Normalizes named HTML entities to UTF-8 / numeric references and escapes stray `&`.
-/// - Injects deterministic `id="h-N"` on `h1`–`h3` headings (when missing) and records TOC entries.
+/// - Injects deterministic `id="h-N"` on `h1`–`h3` headings (when missing) and records TOC entries
+///   pointing to `chapter_href` (or `chapter_href#id`).
+/// - Embeds local relative images and `data:image/...;base64,...` images via `assets`.
 /// - Guarantees balanced tags.
-fn normalize_to_strict_xhtml(input: &str, toc: &mut Vec<TocEntry>) -> String {
+fn normalize_to_strict_xhtml_for_chapter(
+    input: &str,
+    chapter_href: &str,
+    toc: &mut Vec<TocEntry>,
+    heading_counter: &mut usize,
+    assets: &mut AssetCollector<'_>,
+    chapter_h1_uses_bare_href: bool,
+) -> String {
     let mut out = String::with_capacity(input.len());
     let mut open_stack: Vec<String> = Vec::new();
-    let mut heading_counter = 0usize;
     let mut active_heading: Option<(u8, String, String)> = None; // (level, id, collected plain text)
+    let mut seen_chapter_h1 = false;
 
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
+
+    let mut push_toc_heading = |hlevel: u8, hid: String, htext: String| {
+        let clean = htext.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !clean.is_empty() {
+            let entry_href = if chapter_h1_uses_bare_href && hlevel == 1 && !seen_chapter_h1 {
+                seen_chapter_h1 = true;
+                chapter_href.to_string()
+            } else {
+                format!("{}#{}", chapter_href, hid)
+            };
+            toc.push(TocEntry { level: hlevel, title: clean, href: entry_href });
+        }
+    };
 
     while i < len {
         if bytes[i] == b'<' {
@@ -991,15 +2407,7 @@ fn normalize_to_strict_xhtml(input: &str, toc: &mut Vec<TocEntry>) -> String {
                             out.push_str(&format!("</{}>", popped));
                             if matches!(popped.as_str(), "h1" | "h2" | "h3") {
                                 if let Some((hlevel, hid, htext)) = active_heading.take() {
-                                    let clean =
-                                        htext.split_whitespace().collect::<Vec<_>>().join(" ");
-                                    if !clean.is_empty() {
-                                        toc.push(TocEntry {
-                                            level: hlevel,
-                                            title: clean,
-                                            href: format!("ch001.xhtml#{}", hid),
-                                        });
-                                    }
+                                    push_toc_heading(hlevel, hid, htext);
                                 }
                             }
                         }
@@ -1030,7 +2438,11 @@ fn normalize_to_strict_xhtml(input: &str, toc: &mut Vec<TocEntry>) -> String {
                     if kl.starts_with("on") {
                         return false;
                     }
-                    if (kl == "href" || kl == "src") && is_unsafe_url(v) {
+                    if kl == "href" {
+                        if is_unsafe_url(v) || v.trim().to_ascii_lowercase().starts_with("data:") {
+                            return false;
+                        }
+                    } else if kl == "src" && is_unsafe_url(v) {
                         return false;
                     }
                     !kl.is_empty()
@@ -1046,6 +2458,26 @@ fn normalize_to_strict_xhtml(input: &str, toc: &mut Vec<TocEntry>) -> String {
                     let kl = k.to_ascii_lowercase();
                     if !dedup_attrs.iter().any(|(ek, _)| ek == &kl) {
                         dedup_attrs.push((kl, v));
+                    }
+                }
+
+                // Rewrite embedded local / data: URI images on <img> tags.
+                if tag_name == "img" {
+                    let mut drop_src = false;
+                    if let Some((_, src_val)) = dedup_attrs.iter_mut().find(|(k, _)| k == "src") {
+                        let decoded_src = decode_entities_to_plain_text(src_val);
+                        match assets.resolve_and_register(&decoded_src) {
+                            ImageResolveOutcome::Embedded(new_href) => {
+                                *src_val = new_href;
+                            }
+                            ImageResolveOutcome::RejectedUnsafe => {
+                                drop_src = true;
+                            }
+                            ImageResolveOutcome::Unresolved => {}
+                        }
+                    }
+                    if drop_src {
+                        dedup_attrs.retain(|(k, _)| k != "src");
                     }
                 }
 
@@ -1068,8 +2500,8 @@ fn normalize_to_strict_xhtml(input: &str, toc: &mut Vec<TocEntry>) -> String {
                         let hid = if let Some(id) = existing_id {
                             id
                         } else {
-                            heading_counter += 1;
-                            let generated = format!("h-{}", heading_counter);
+                            *heading_counter += 1;
+                            let generated = format!("h-{}", *heading_counter);
                             dedup_attrs.push(("id".to_string(), generated.clone()));
                             generated
                         };
@@ -1114,14 +2546,7 @@ fn normalize_to_strict_xhtml(input: &str, toc: &mut Vec<TocEntry>) -> String {
         out.push_str(&format!("</{}>", popped));
         if matches!(popped.as_str(), "h1" | "h2" | "h3") {
             if let Some((hlevel, hid, htext)) = active_heading.take() {
-                let clean = htext.split_whitespace().collect::<Vec<_>>().join(" ");
-                if !clean.is_empty() {
-                    toc.push(TocEntry {
-                        level: hlevel,
-                        title: clean,
-                        href: format!("ch001.xhtml#{}", hid),
-                    });
-                }
+                push_toc_heading(hlevel, hid, htext);
             }
         }
     }
@@ -1219,11 +2644,16 @@ fn parse_html_attributes(tag: &str) -> Vec<(String, String)> {
 
 // ─── Canonical EPUB 3 Archive Writer ─────────────────────────────────────────
 
+#[allow(clippy::too_many_arguments)]
 fn write_epub3_archive(
     dest_path: &Path,
+    book_uuid: &str,
+    source_format: &str,
     metadata: &PackagedMetadata,
     chapters: &[Chapter],
     toc: &[TocEntry],
+    assets: &[EmbeddedAsset],
+    cover: &CoverAsset,
 ) -> AppResult<()> {
     let file = File::create(dest_path).map_err(|err| {
         AppError::InvalidInput(format!(
@@ -1232,7 +2662,31 @@ fn write_epub3_archive(
             err
         ))
     })?;
-    let mut zip = ZipWriter::new(file);
+    write_epub3_archive_to_writer(
+        file,
+        book_uuid,
+        source_format,
+        metadata,
+        chapters,
+        toc,
+        assets,
+        cover,
+    )?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_epub3_archive_to_writer<W: Write + std::io::Seek>(
+    writer: W,
+    book_uuid: &str,
+    source_format: &str,
+    metadata: &PackagedMetadata,
+    chapters: &[Chapter],
+    toc: &[TocEntry],
+    assets: &[EmbeddedAsset],
+    cover: &CoverAsset,
+) -> AppResult<W> {
+    let mut zip = ZipWriter::new(writer);
 
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -1258,9 +2712,9 @@ fn write_epub3_archive(
     zip.write_all(container_xml.as_bytes()).map_err(map_io_err)?;
 
     // 3. OEBPS/content.opf
-    let book_uuid = format!("urn:uuid:{}", Uuid::new_v4());
     let modified = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let opf = build_content_opf(&book_uuid, &modified, metadata, chapters);
+    let opf =
+        build_content_opf(book_uuid, &modified, source_format, metadata, chapters, assets, cover);
     zip.start_file("OEBPS/content.opf", deflated).map_err(map_zip_err)?;
     zip.write_all(opf.as_bytes()).map_err(map_io_err)?;
 
@@ -1269,7 +2723,7 @@ fn write_epub3_archive(
     zip.start_file("OEBPS/nav.xhtml", deflated).map_err(map_zip_err)?;
     zip.write_all(nav_xhtml.as_bytes()).map_err(map_io_err)?;
 
-    let toc_ncx = build_toc_ncx(&book_uuid, metadata, toc);
+    let toc_ncx = build_toc_ncx(book_uuid, metadata, toc);
     zip.start_file("OEBPS/toc.ncx", deflated).map_err(map_zip_err)?;
     zip.write_all(toc_ncx.as_bytes()).map_err(map_io_err)?;
 
@@ -1277,22 +2731,35 @@ fn write_epub3_archive(
     zip.start_file("OEBPS/style.css", deflated).map_err(map_zip_err)?;
     zip.write_all(DEFAULT_STYLE_CSS.as_bytes()).map_err(map_io_err)?;
 
-    // 6. Chapter XHTML files
+    // 6. Cover image
+    zip.start_file(format!("OEBPS/{}", cover.href), deflated).map_err(map_zip_err)?;
+    zip.write_all(&cover.data).map_err(map_io_err)?;
+
+    // 7. Embedded inline images
+    for asset in assets {
+        zip.start_file(format!("OEBPS/{}", asset.href), deflated).map_err(map_zip_err)?;
+        zip.write_all(&asset.data).map_err(map_io_err)?;
+    }
+
+    // 8. Chapter XHTML files
     for chapter in chapters {
         let xhtml = build_chapter_xhtml(&metadata.language, &chapter.title, &chapter.body_xhtml);
         zip.start_file(format!("OEBPS/{}", chapter.href), deflated).map_err(map_zip_err)?;
         zip.write_all(xhtml.as_bytes()).map_err(map_io_err)?;
     }
 
-    zip.finish().map_err(map_zip_err)?;
-    Ok(())
+    let inner = zip.finish().map_err(map_zip_err)?;
+    Ok(inner)
 }
 
 fn build_content_opf(
     book_uuid: &str,
     modified: &str,
+    source_format: &str,
     metadata: &PackagedMetadata,
     chapters: &[Chapter],
+    assets: &[EmbeddedAsset],
+    cover: &CoverAsset,
 ) -> String {
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -1316,6 +2783,11 @@ fn build_content_opf(
         ));
     }
     xml.push_str(&format!("    <meta property=\"dcterms:modified\">{}</meta>\n", modified));
+    xml.push_str("    <meta name=\"cover\" content=\"cover-image\"/>\n");
+    xml.push_str(&format!(
+        "    <meta name=\"nexo:source-format\" content=\"{}\"/>\n",
+        escape_xml(source_format)
+    ));
     xml.push_str("  </metadata>\n");
 
     xml.push_str("  <manifest>\n");
@@ -1326,6 +2798,19 @@ fn build_content_opf(
         "    <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n",
     );
     xml.push_str("    <item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n");
+    xml.push_str(&format!(
+        "    <item id=\"cover-image\" href=\"{}\" media-type=\"{}\" properties=\"cover-image\"/>\n",
+        escape_xml(&cover.href),
+        escape_xml(&cover.media_type)
+    ));
+    for asset in assets {
+        xml.push_str(&format!(
+            "    <item id=\"{}\" href=\"{}\" media-type=\"{}\"/>\n",
+            escape_xml(&asset.id),
+            escape_xml(&asset.href),
+            escape_xml(&asset.media_type)
+        ));
+    }
     for chapter in chapters {
         xml.push_str(&format!(
             "    <item id=\"{}\" href=\"{}\" media-type=\"application/xhtml+xml\"/>\n",
@@ -1448,7 +2933,7 @@ mod tests {
         let src = dir.path().join("novela.txt");
         let dest = dir.path().join("novela.epub");
 
-        let content = "\u{FEFF}Capítulo 1: El Comienzo\r\n\r\nPrimera línea.\r\nSegunda línea.\r\n\r\nCapítulo 2: El Final\r\n\r\nTexto final con <etiquetas> & símbolos.\r\n";
+        let content = "\u{FEFF}Capítulo 1: El Comienzo\r\n\r\nPrimera línea.\r\nSegunda línea.\r\n\r\nEste párrafo tiene suficiente contenido narrativo para superar fácilmente los cien caracteres requeridos entre capítulos consecutivos.\r\n\r\nCapítulo 2: El Final\r\n\r\nTexto final con <etiquetas> & símbolos.\r\n";
         std::fs::write(&src, content.as_bytes()).unwrap();
 
         let result = package_file_to_epub(&src, &dest, ImportableFormat::Txt, "Novela").unwrap();
@@ -1490,7 +2975,7 @@ mod tests {
     }
 
     #[test]
-    fn txt_rejects_prose_false_positives() {
+    fn txt_rejects_prose_false_positives_and_short_toc_lists() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("essay.txt");
         let dest = dir.path().join("essay.epub");
@@ -1498,7 +2983,7 @@ mod tests {
         let content = "\
 Parte del problema era que nadie escuchaba.
 
-Chapter two was the hardest part of the whole journey.
+Chapter 2 was the hardest part of the whole journey.
 
 Part of me wanted to stay,
 
@@ -1511,35 +2996,57 @@ Prólogo de una historia que nunca empezó,
         assert_eq!(doc.spine.len(), 1, "prose false positives must not split chapters");
         assert_eq!(doc.toc.len(), 1);
         assert_eq!(doc.toc[0].label, "Essay");
+
+        // Double-spaced TOC list with <100-char average body must NOT split.
+        let toc_src = dir.path().join("toc.txt");
+        let toc_dest = dir.path().join("toc.epub");
+        let toc_content = "\
+Chapter 1: Dawn
+
+Short summary.
+
+Chapter 2: Noon
+
+Brief note.
+
+Chapter 3: Dusk
+
+Ending note.
+";
+        std::fs::write(&toc_src, toc_content).unwrap();
+        package_file_to_epub(&toc_src, &toc_dest, ImportableFormat::Txt, "TOC").unwrap();
+        let doc_toc = EpubDoc::new(&toc_dest).expect("valid epub");
+        assert_eq!(doc_toc.spine.len(), 1, "short TOC list must not split chapters");
     }
 
     #[test]
-    fn txt_detects_cjk_and_special_sections() {
+    fn txt_detects_chapters_across_languages_without_dictionaries() {
         let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("cjk.txt");
-        let dest = dir.path().join("cjk.epub");
+        let body = "This is a substantive paragraph with more than one hundred characters of narrative prose separating consecutive chapter headings.";
 
-        let content = "\
-Prologue
+        let cases: &[(&str, Vec<&str>)] = &[
+            ("french", vec!["Chapitre 1: L'Aube", "Chapitre 2: Le Midi", "Chapitre 3: Le Soir"]),
+            ("german", vec!["Kapitel I", "Kapitel II"]),
+            ("russian", vec!["Глава 1", "Глава 2"]),
+            ("korean", vec!["제1장", "제2장"]),
+            ("chinese", vec!["第一章 初遇", "第二章 重逢"]),
+            ("spanish", vec!["Capítulo 1: Inicio", "Capítulo 2: Desarrollo"]),
+            ("english", vec!["Chapter 1", "Chapter 2"]),
+        ];
 
-Opening thoughts before the main story begins.
+        for (name, headings) in cases {
+            let src = dir.path().join(format!("{name}.txt"));
+            let dest = dir.path().join(format!("{name}.epub"));
+            let content =
+                headings.iter().map(|h| format!("{h}\n\n{body}")).collect::<Vec<_>>().join("\n\n");
+            std::fs::write(&src, content).unwrap();
 
-第一章 初遇
-
-故事从这里开始。
-
-第二章 重逢
-
-多年以后再次相遇。
-";
-        std::fs::write(&src, content).unwrap();
-
-        package_file_to_epub(&src, &dest, ImportableFormat::Txt, "Story").unwrap();
-        let doc = EpubDoc::new(&dest).expect("valid epub");
-        assert_eq!(doc.spine.len(), 3);
-        assert_eq!(doc.toc[0].label, "Prologue");
-        assert_eq!(doc.toc[1].label, "第一章 初遇");
-        assert_eq!(doc.toc[2].label, "第二章 重逢");
+            package_file_to_epub(&src, &dest, ImportableFormat::Txt, name).unwrap();
+            let doc = EpubDoc::new(&dest).expect("valid epub");
+            let labels: Vec<&str> = doc.toc.iter().map(|t| t.label.as_str()).collect();
+            assert_eq!(labels, *headings, "language case `{name}` failed");
+            assert_eq!(doc.spine.len(), headings.len(), "spine count mismatch for `{name}`");
+        }
     }
 
     #[test]
@@ -1775,5 +3282,309 @@ fn main() {
         assert!(body.contains("<li>Unclosed item one"));
         assert!(body.contains("</li>"));
         assert!(body.contains("id=\"custom-id\""));
+    }
+
+    fn read_zip_entry_string(epub_path: &Path, entry_name: &str) -> String {
+        let file = File::open(epub_path).expect("open epub zip");
+        let mut archive = zip::ZipArchive::new(file).expect("valid zip");
+        let mut entry = archive.by_name(entry_name).expect("entry must exist");
+        let mut buf = String::new();
+        entry.read_to_string(&mut buf).unwrap();
+        buf
+    }
+
+    fn zip_entry_names(epub_path: &Path) -> Vec<String> {
+        let file = File::open(epub_path).expect("open epub zip");
+        let mut archive = zip::ZipArchive::new(file).expect("valid zip");
+        (0..archive.len()).map(|i| archive.by_index(i).unwrap().name().to_string()).collect()
+    }
+
+    // Minimal valid 1x1 transparent PNG bytes.
+    const SAMPLE_PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+    #[test]
+    fn txt_strips_project_gutenberg_boilerplate_and_extracts_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("pg1342.txt");
+        let dest = dir.path().join("pg1342.epub");
+
+        let content = "\
+The Project Gutenberg eBook of Pride and Prejudice
+
+Title: Pride and Prejudice
+Author: Jane Austen
+Language: English
+
+*** START OF THE PROJECT GUTENBERG EBOOK PRIDE AND PREJUDICE ***
+
+Chapter 1
+
+It is a truth universally acknowledged, that a single man in possession
+of a good fortune, must be in want of a wife.
+
+Chapter 2
+
+Mr. Bennet was among the earliest of those who waited on Mr. Bingley.
+
+*** END OF THE PROJECT GUTENBERG EBOOK PRIDE AND PREJUDICE ***
+
+End of the Project Gutenberg EBook license text that must not appear.
+";
+        std::fs::write(&src, content).unwrap();
+
+        let result = package_file_to_epub(&src, &dest, ImportableFormat::Txt, "pg1342").unwrap();
+        assert_eq!(result.metadata.title, "Pride and Prejudice");
+        assert_eq!(result.metadata.author.as_deref(), Some("Jane Austen"));
+        assert_eq!(result.metadata.language, "en");
+
+        let mut doc = EpubDoc::new(&dest).expect("valid epub");
+        assert_eq!(doc.mdata("title").unwrap().value, "Pride and Prejudice");
+        assert_eq!(doc.mdata("creator").unwrap().value, "Jane Austen");
+        assert_eq!(doc.mdata("language").unwrap().value, "en");
+        assert_eq!(doc.spine.len(), 2);
+
+        let (ch1, _) = doc.get_current_str().unwrap();
+        assert!(ch1.contains("It is a truth universally acknowledged"));
+        assert!(!ch1.contains("The Project Gutenberg eBook"));
+        doc.go_next();
+        let (ch2, _) = doc.get_current_str().unwrap();
+        assert!(ch2.contains("Mr. Bennet was among the earliest"));
+        assert!(!ch2.contains("license text that must not appear"));
+    }
+
+    #[test]
+    fn txt_reflows_hard_wrapped_prose_while_preserving_dialogue_poetry_and_scene_breaks() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("wrapped.txt");
+        let dest = dir.path().join("wrapped.epub");
+
+        let content = "\
+In a hole in the ground there lived a hobbit who enjoyed peaceful mornings
+and long afternoon walks along the winding lane that led toward the river
+beyond the old stone bridge at the edge of town.
+
+—\"Good morning!\" said the traveler at the gate.
+—\"What do you mean?\" asked the host calmly.
+
+    Roses are red,
+    Violets are blue,
+    Short indented verse
+    Stays broken for you.
+
+* * *
+
+After the pause, the journey resumed across the misty valley where shadows
+lengthened beneath the ancient oaks and birds fell silent for the evening
+before night settled over the hills.
+
+---
+
+~~~
+
+Final line after scene breaks.
+";
+        std::fs::write(&src, content).unwrap();
+
+        package_file_to_epub(&src, &dest, ImportableFormat::Txt, "Wrapped").unwrap();
+        let mut doc = EpubDoc::new(&dest).expect("valid epub");
+        let (body, _) = doc.get_current_str().unwrap();
+
+        // Hard-wrapped prose joined with single space (no <br/> inside prose).
+        assert!(
+            body.contains("peaceful mornings and long afternoon walks along the winding lane that led toward the river beyond the old stone bridge"),
+            "expected reflowed prose, got:\n{body}"
+        );
+        assert!(
+            body.contains("where shadows lengthened beneath the ancient oaks and birds fell silent for the evening before night settled"),
+            "expected second reflowed paragraph, got:\n{body}"
+        );
+        // Dialogue preserves <br/>.
+        assert!(
+            body.contains("gate.<br/>—&quot;What do you mean?&quot;")
+                || body.contains("gate.<br/>—\"What do you mean?\""),
+            "expected dialogue line break preserved, got:\n{body}"
+        );
+        // Indented poetry preserves <br/>.
+        assert!(
+            body.contains("    Roses are red,<br/>    Violets are blue,"),
+            "expected indented poetry line breaks preserved, got:\n{body}"
+        );
+        // Scene breaks become <hr class="scene-break"/>.
+        assert_eq!(body.matches("<hr class=\"scene-break\"/>").count(), 3);
+    }
+
+    #[test]
+    fn markdown_splits_multi_chapter_by_h1_with_accurate_nav_and_ncx_hrefs() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("book.md");
+        let dest = dir.path().join("book.epub");
+
+        let md = "\
+---
+title: \"Multi-Chapter Handbook\"
+author: \"Ada Lovelace\"
+---
+
+# Chapter One
+
+Opening prose.
+
+## First Section
+
+Section details.
+
+# Chapter Two
+
+Second chapter prose.
+
+### Deep Note
+
+Nested note in chapter two.
+";
+        std::fs::write(&src, md).unwrap();
+
+        package_file_to_epub(&src, &dest, ImportableFormat::Markdown, "book").unwrap();
+        assert_valid_epub_archive_structure(&dest);
+
+        let doc = EpubDoc::new(&dest).expect("valid epub");
+        assert_eq!(doc.spine.len(), 2, "expected 2 spine chapters");
+
+        let nav = read_zip_entry_string(&dest, "OEBPS/nav.xhtml");
+        assert!(nav.contains("href=\"ch001.xhtml\">Chapter One</a>"), "nav:\n{nav}");
+        assert!(nav.contains("href=\"ch001.xhtml#h-2\">First Section</a>"), "nav:\n{nav}");
+        assert!(nav.contains("href=\"ch002.xhtml\">Chapter Two</a>"), "nav:\n{nav}");
+        assert!(nav.contains("href=\"ch002.xhtml#h-4\">Deep Note</a>"), "nav:\n{nav}");
+
+        let ncx = read_zip_entry_string(&dest, "OEBPS/toc.ncx");
+        assert!(ncx.contains("src=\"ch001.xhtml\""), "ncx:\n{ncx}");
+        assert!(ncx.contains("src=\"ch001.xhtml#h-2\""), "ncx:\n{ncx}");
+        assert!(ncx.contains("src=\"ch002.xhtml\""), "ncx:\n{ncx}");
+        assert!(ncx.contains("src=\"ch002.xhtml#h-4\""), "ncx:\n{ncx}");
+    }
+
+    #[test]
+    fn embeds_local_relative_and_data_uri_images_and_rejects_path_traversal() {
+        let root = tempfile::tempdir().unwrap();
+        let outside_png = root.path().join("secret.png");
+        let png_bytes = decode_base64(SAMPLE_PNG_BASE64).unwrap();
+        std::fs::write(&outside_png, &png_bytes).unwrap();
+
+        let book_dir = root.path().join("book_src");
+        let images_dir = book_dir.join("images");
+        std::fs::create_dir_all(&images_dir).unwrap();
+        std::fs::write(images_dir.join("fig.png"), &png_bytes).unwrap();
+
+        let src = book_dir.join("illustrated.md");
+        let dest = root.path().join("illustrated.epub");
+        let md = format!(
+            "# Illustrated\n\n\
+             ![Figure](./images/fig.png)\n\n\
+             ![Inline](data:image/png;base64,{SAMPLE_PNG_BASE64})\n\n\
+             ![Escape](../secret.png)\n"
+        );
+        std::fs::write(&src, md).unwrap();
+
+        package_file_to_epub(&src, &dest, ImportableFormat::Markdown, "Illustrated").unwrap();
+        assert_valid_epub_archive_structure(&dest);
+
+        let entries = zip_entry_names(&dest);
+        assert!(entries.contains(&"OEBPS/images/img-001.png".to_string()), "entries: {entries:?}");
+        assert!(entries.contains(&"OEBPS/images/img-002.png".to_string()), "entries: {entries:?}");
+        assert!(
+            !entries.contains(&"OEBPS/images/img-003.png".to_string()),
+            "traversal image must NOT be embedded: {entries:?}"
+        );
+
+        let ch1 = read_zip_entry_string(&dest, "OEBPS/ch001.xhtml");
+        assert!(ch1.contains("src=\"images/img-001.png\""), "ch1:\n{ch1}");
+        assert!(ch1.contains("src=\"images/img-002.png\""), "ch1:\n{ch1}");
+        assert!(!ch1.contains("secret.png"), "traversal src must be stripped: {ch1}");
+
+        let opf = read_zip_entry_string(&dest, "OEBPS/content.opf");
+        assert!(opf.contains("href=\"images/img-001.png\" media-type=\"image/png\""));
+        assert!(opf.contains("href=\"images/img-002.png\" media-type=\"image/png\""));
+    }
+
+    #[test]
+    fn extracts_covers_from_md_and_html_and_generates_typographic_svg_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let png_bytes = decode_base64(SAMPLE_PNG_BASE64).unwrap();
+        std::fs::write(dir.path().join("my-cover.png"), &png_bytes).unwrap();
+
+        // 1. Markdown frontmatter cover
+        let md_src = dir.path().join("with_cover.md");
+        let md_dest = dir.path().join("with_cover.epub");
+        std::fs::write(
+            &md_src,
+            "---\ntitle: \"Covered MD\"\ncover: ./my-cover.png\n---\n\n# Hello\n\nBody.\n",
+        )
+        .unwrap();
+        package_file_to_epub(&md_src, &md_dest, ImportableFormat::Markdown, "with_cover").unwrap();
+        let md_opf = read_zip_entry_string(&md_dest, "OEBPS/content.opf");
+        assert!(md_opf.contains("<meta name=\"cover\" content=\"cover-image\"/>"));
+        assert!(md_opf.contains(
+            "<item id=\"cover-image\" href=\"images/cover.png\" media-type=\"image/png\" properties=\"cover-image\"/>"
+        ));
+        let extracted_md = crate::repository::covers::extract_epub_cover_bytes(&md_dest)
+            .expect("must extract raster cover");
+        assert_eq!(extracted_md.1, "image/png");
+        assert_eq!(extracted_md.0, png_bytes);
+
+        // 2. HTML <meta property="og:image"> data URI cover
+        let html_src = dir.path().join("with_og.html");
+        let html_dest = dir.path().join("with_og.epub");
+        std::fs::write(
+            &html_src,
+            format!(
+                "<html><head><title>OG HTML</title><meta property=\"og:image\" content=\"data:image/png;base64,{SAMPLE_PNG_BASE64}\"></head><body><p>Hi</p></body></html>"
+            ),
+        )
+        .unwrap();
+        package_file_to_epub(&html_src, &html_dest, ImportableFormat::Html, "with_og").unwrap();
+        let extracted_html = crate::repository::covers::extract_epub_cover_bytes(&html_dest)
+            .expect("must extract og:image data URI cover");
+        assert_eq!(extracted_html.1, "image/png");
+        assert_eq!(extracted_html.0, png_bytes);
+
+        // 3. Automatic typographic SVG cover fallback (TXT with no cover)
+        let txt_src = dir.path().join("plain.txt");
+        let txt_dest = dir.path().join("plain.epub");
+        std::fs::write(&txt_src, "Just a simple plain text story.\n").unwrap();
+        package_file_to_epub(&txt_src, &txt_dest, ImportableFormat::Txt, "Midnight Chronicles")
+            .unwrap();
+        let txt_opf = read_zip_entry_string(&txt_dest, "OEBPS/content.opf");
+        assert!(txt_opf.contains(
+            "<item id=\"cover-image\" href=\"images/cover.svg\" media-type=\"image/svg+xml\" properties=\"cover-image\"/>"
+        ));
+        let (svg_bytes, svg_mime) = crate::repository::covers::extract_epub_cover_bytes(&txt_dest)
+            .expect("must extract generated SVG cover");
+        assert_eq!(svg_mime, "image/svg+xml");
+        let svg_str = String::from_utf8(svg_bytes).unwrap();
+        assert!(svg_str.contains("<svg "));
+        assert!(svg_str.contains("viewBox=\"0 0 600 900\""));
+        assert!(svg_str.contains("Midnight"));
+        assert!(svg_str.contains(">TXT<"));
+    }
+
+    #[test]
+    fn deterministic_dc_identifier_and_source_format_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("same.md");
+        let dest1 = dir.path().join("same1.epub");
+        let dest2 = dir.path().join("same2.epub");
+
+        std::fs::write(&src, "# Deterministic\n\nSame bytes every time.\n").unwrap();
+        package_file_to_epub(&src, &dest1, ImportableFormat::Markdown, "same").unwrap();
+        package_file_to_epub(&src, &dest2, ImportableFormat::Markdown, "same").unwrap();
+
+        let doc1 = EpubDoc::new(&dest1).unwrap();
+        let doc2 = EpubDoc::new(&dest2).unwrap();
+        let id1 = doc1.mdata("identifier").unwrap().value.clone();
+        let id2 = doc2.mdata("identifier").unwrap().value.clone();
+        assert!(id1.starts_with("urn:uuid:"), "unexpected id: {id1}");
+        assert_eq!(id1, id2, "packaging identical bytes must yield identical dc:identifier");
+
+        let opf = read_zip_entry_string(&dest1, "OEBPS/content.opf");
+        assert!(opf.contains("<meta name=\"nexo:source-format\" content=\"md\"/>"));
     }
 }
