@@ -73,8 +73,23 @@ export interface SpokenSentence {
   locatorOrNodeRef: string | null;
 }
 
+export interface TtsRuntimeStatus {
+  available: boolean;
+  runtimeDir: string;
+  libraryPath?: string | null;
+  error?: string | null;
+}
+
+export interface SynthesizedAudio {
+  wavBase64: string;
+  sampleRate: number;
+  durationMs: number;
+}
+
 export interface TtsSpeakOptions {
   voiceId?: string | null;
+  packId?: string | null;
+  speakerIndex?: number;
   lang?: string | null;
   speed: number;
   onStart?: () => void;

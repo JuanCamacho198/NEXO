@@ -714,8 +714,208 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// Finalize a verified `.part` artifact: extract if it is a `.zip` archive (with
-/// zip-slip protection), otherwise atomically move it into `<pack_dir>/archive.<ext>`,
+/// Resolved on-disk model files for an installed neural voice pack.
+/// All paths use forward slashes (`/`) for `sherpa-onnx` C-API compatibility on Windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedPackFiles {
+    pub pack_id: String,
+    pub engine: String,
+    pub model_path: String,
+    pub tokens_path: String,
+    pub voices_path: Option<String>,
+    pub data_dir: Option<String>,
+    pub lexicon_path: Option<String>,
+}
+
+/// Normalize a filesystem path to forward slashes (`/`) for `sherpa-onnx` C-API compatibility.
+pub fn normalize_c_api_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// Locate the exact model files for an installed `sherpa-kokoro` or `sherpa-piper` pack.
+pub fn resolve_installed_pack_files(
+    app_data_dir: &Path,
+    pack_id: &str,
+) -> Result<ResolvedPackFiles, TtsModelError> {
+    let entry = find_catalog_entry(pack_id)
+        .ok_or_else(|| TtsModelError::UnknownPack(pack_id.to_string()))?;
+    if entry.id == "device" {
+        return Err(TtsModelError::BuiltInPack(pack_id.to_string()));
+    }
+    if !matches!(
+        inspect_installed_status(app_data_dir, pack_id),
+        VoicePackStatus::Installed { .. }
+    ) {
+        return Err(TtsModelError::Io(format!(
+            "Voice pack '{pack_id}' is not installed"
+        )));
+    }
+
+    let pack_dir = TtsModelManager::models_root(app_data_dir).join(pack_id);
+    let search_root = locate_model_root(&pack_dir);
+
+    let tokens = find_file_named(&search_root, "tokens.txt").ok_or_else(|| {
+        TtsModelError::Archive(format!(
+            "Voice pack '{pack_id}' is missing tokens.txt"
+        ))
+    })?;
+
+    let data_dir = find_dir_named(&search_root, "espeak-ng-data").map(|p| normalize_c_api_path(&p));
+    let lexicon_path = find_lexicon_files(&search_root);
+
+    match entry.engine {
+        "sherpa-kokoro" => {
+            let model = find_file_named(&search_root, "model.int8.onnx")
+                .or_else(|| find_file_named(&search_root, "model.onnx"))
+                .or_else(|| find_first_onnx(&search_root))
+                .ok_or_else(|| {
+                    TtsModelError::Archive(format!(
+                        "Kokoro voice pack '{pack_id}' is missing model.int8.onnx / model.onnx"
+                    ))
+                })?;
+            let voices = find_file_named(&search_root, "voices.bin").ok_or_else(|| {
+                TtsModelError::Archive(format!(
+                    "Kokoro voice pack '{pack_id}' is missing voices.bin"
+                ))
+            })?;
+            Ok(ResolvedPackFiles {
+                pack_id: pack_id.to_string(),
+                engine: entry.engine.to_string(),
+                model_path: normalize_c_api_path(&model),
+                tokens_path: normalize_c_api_path(&tokens),
+                voices_path: Some(normalize_c_api_path(&voices)),
+                data_dir,
+                lexicon_path,
+            })
+        }
+        "sherpa-piper" => {
+            let model = find_first_onnx(&search_root).ok_or_else(|| {
+                TtsModelError::Archive(format!(
+                    "Piper voice pack '{pack_id}' is missing a .onnx model file"
+                ))
+            })?;
+            Ok(ResolvedPackFiles {
+                pack_id: pack_id.to_string(),
+                engine: entry.engine.to_string(),
+                model_path: normalize_c_api_path(&model),
+                tokens_path: normalize_c_api_path(&tokens),
+                voices_path: None,
+                data_dir,
+                lexicon_path,
+            })
+        }
+        other => Err(TtsModelError::Archive(format!(
+            "Unsupported neural engine '{other}' for pack '{pack_id}'"
+        ))),
+    }
+}
+
+fn locate_model_root(pack_dir: &Path) -> PathBuf {
+    if pack_dir.join("tokens.txt").is_file() {
+        return pack_dir.to_path_buf();
+    }
+    if let Ok(entries) = fs::read_dir(pack_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && p.join("tokens.txt").is_file() {
+                return p;
+            }
+        }
+    }
+    pack_dir.to_path_buf()
+}
+
+fn find_file_named(root: &Path, filename: &str) -> Option<PathBuf> {
+    let direct = root.join(filename);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let entries = fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let nested = p.join(filename);
+            if nested.is_file() {
+                return Some(nested);
+            }
+        }
+    }
+    None
+}
+
+fn find_dir_named(root: &Path, dirname: &str) -> Option<PathBuf> {
+    let direct = root.join(dirname);
+    if direct.is_dir() {
+        return Some(direct);
+    }
+    let entries = fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let nested = p.join(dirname);
+            if nested.is_dir() {
+                return Some(nested);
+            }
+        }
+    }
+    None
+}
+
+fn find_first_onnx(root: &Path) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    if name.ends_with(".onnx") {
+                        candidates.push(p);
+                    }
+                }
+            }
+        }
+    }
+    candidates.sort();
+    if !candidates.is_empty() {
+        return candidates.into_iter().next();
+    }
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Some(found) = find_first_onnx(&p) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_lexicon_files(root: &Path) -> Option<String> {
+    let mut lexicons = Vec::new();
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    if name.starts_with("lexicon") && name.ends_with(".txt") {
+                        lexicons.push(normalize_c_api_path(&p));
+                    }
+                }
+            }
+        }
+    }
+    if lexicons.is_empty() {
+        None
+    } else {
+        lexicons.sort();
+        Some(lexicons.join(","))
+    }
+}
+
+/// Finalize a verified `.part` artifact: extract `.tar.bz2` or `.zip` archives
+/// (with path-traversal protection and top-level directory normalization),
 /// then atomically commit `manifest.json`.
 pub fn finalize_downloaded_artifact(
     part_path: &Path,
@@ -724,19 +924,22 @@ pub fn finalize_downloaded_artifact(
     download_url: &str,
     sha256_hex: &str,
 ) -> Result<u64, TtsModelError> {
-    let is_zip = download_url.to_ascii_lowercase().ends_with(".zip")
-        || has_zip_magic(part_path).unwrap_or(false);
+    let lower_url = download_url.to_ascii_lowercase();
+    let is_zip = lower_url.ends_with(".zip") || has_zip_magic(part_path).unwrap_or(false);
+    let is_tar_bz2 = lower_url.ends_with(".tar.bz2")
+        || lower_url.ends_with(".tbz2")
+        || has_bzip2_magic(part_path).unwrap_or(false);
 
     if is_zip {
         extract_zip_safely(part_path, pack_dir)?;
         let _ = fs::remove_file(part_path);
+        normalize_single_root_dir(pack_dir)?;
+    } else if is_tar_bz2 {
+        extract_tar_bz2_safely(part_path, pack_dir)?;
+        let _ = fs::remove_file(part_path);
+        normalize_single_root_dir(pack_dir)?;
     } else {
-        let target_name = if download_url.to_ascii_lowercase().ends_with(".tar.bz2") {
-            "model.tar.bz2"
-        } else {
-            "model.bin"
-        };
-        let target_path = pack_dir.join(target_name);
+        let target_path = pack_dir.join("model.bin");
         if target_path.exists() {
             let _ = fs::remove_file(&target_path);
         }
@@ -766,6 +969,131 @@ fn has_zip_magic(path: &Path) -> io::Result<bool> {
     let mut magic = [0u8; 4];
     let n = f.read(&mut magic)?;
     Ok(n >= 4 && magic == [0x50, 0x4B, 0x03, 0x04])
+}
+
+fn has_bzip2_magic(path: &Path) -> io::Result<bool> {
+    let mut f = File::open(path)?;
+    let mut magic = [0u8; 3];
+    let n = f.read(&mut magic)?;
+    Ok(n >= 3 && magic == [0x42, 0x5A, 0x68]) // "BZh"
+}
+
+fn validate_safe_relative_path(path: &Path, raw_display: &str) -> Result<PathBuf, TtsModelError> {
+    let mut clean = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(TtsModelError::Archive(format!(
+                    "Refused path traversal entry: {raw_display}"
+                )));
+            }
+        }
+    }
+    Ok(clean)
+}
+
+/// Extract a `.tar.bz2` archive into `dest_dir` with strict path-traversal and
+/// symlink rejection guards.
+pub fn extract_tar_bz2_safely(archive_path: &Path, dest_dir: &Path) -> Result<(), TtsModelError> {
+    let file = File::open(archive_path).map_err(|e| TtsModelError::Io(e.to_string()))?;
+    let decoder = bzip2::read::BzDecoder::new(file);
+    let mut archive = tar::Archive::new(decoder);
+
+    let entries = archive
+        .entries()
+        .map_err(|e| TtsModelError::Archive(e.to_string()))?;
+
+    for entry_res in entries {
+        let mut entry = entry_res.map_err(|e| TtsModelError::Archive(e.to_string()))?;
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_symlink() || entry_type.is_hard_link() {
+            let raw = entry
+                .path()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| "<link>".to_string());
+            return Err(TtsModelError::Archive(format!(
+                "Refused symlink/hardlink entry in archive: {raw}"
+            )));
+        }
+
+        let raw_path = entry
+            .path()
+            .map_err(|e| TtsModelError::Archive(e.to_string()))?
+            .into_owned();
+        let raw_display = raw_path.to_string_lossy().into_owned();
+        let rel_path = validate_safe_relative_path(&raw_path, &raw_display)?;
+        if rel_path.as_os_str().is_empty() {
+            continue;
+        }
+
+        let out_path = dest_dir.join(&rel_path);
+        if entry_type.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| TtsModelError::Io(e.to_string()))?;
+        } else if entry_type.is_file() {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| TtsModelError::Io(e.to_string()))?;
+            }
+            let mut outfile =
+                File::create(&out_path).map_err(|e| TtsModelError::Io(e.to_string()))?;
+            io::copy(&mut entry, &mut outfile).map_err(|e| TtsModelError::Io(e.to_string()))?;
+        }
+    }
+
+    Ok(())
+}
+
+/// If `dest_dir` contains only a single extracted top-level directory (typical for
+/// `k2-fsa/sherpa-onnx` release tarballs), hoist its children directly into `dest_dir`
+/// so model files are predictably discoverable.
+pub fn normalize_single_root_dir(dest_dir: &Path) -> Result<(), TtsModelError> {
+    let mut top_entries = Vec::new();
+    for entry in fs::read_dir(dest_dir).map_err(|e| TtsModelError::Io(e.to_string()))? {
+        let entry = entry.map_err(|e| TtsModelError::Io(e.to_string()))?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str == MANIFEST_FILENAME
+            || name_str == MANIFEST_TMP_FILENAME
+            || name_str.ends_with(".part")
+        {
+            continue;
+        }
+        top_entries.push(entry.path());
+    }
+
+    if top_entries.len() != 1 || !top_entries[0].is_dir() {
+        return Ok(());
+    }
+
+    let root_subdir = &top_entries[0];
+    // Never hoist if the single directory itself is `espeak-ng-data` (not a wrapper folder).
+    if root_subdir.file_name().and_then(|n| n.to_str()) == Some("espeak-ng-data") {
+        return Ok(());
+    }
+
+    let children: Vec<PathBuf> = fs::read_dir(root_subdir)
+        .map_err(|e| TtsModelError::Io(e.to_string()))?
+        .filter_map(|e| e.ok().map(|x| x.path()))
+        .collect();
+
+    for child in children {
+        let Some(file_name) = child.file_name() else {
+            continue;
+        };
+        let target = dest_dir.join(file_name);
+        if target.exists() {
+            if target.is_dir() {
+                let _ = fs::remove_dir_all(&target);
+            } else {
+                let _ = fs::remove_file(&target);
+            }
+        }
+        fs::rename(&child, &target).map_err(|e| TtsModelError::Io(e.to_string()))?;
+    }
+
+    let _ = fs::remove_dir(root_subdir);
+    Ok(())
 }
 
 pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(), TtsModelError> {
@@ -916,7 +1244,7 @@ mod tests {
 
         assert!(installed_bytes > 0);
         assert!(!part_path.exists());
-        assert!(pack_dir.join("voice/model.onnx").exists());
+        assert!(pack_dir.join("model.onnx").exists());
         assert!(pack_dir.join(MANIFEST_FILENAME).exists());
 
         let mgr = TtsModelManager::new();
@@ -973,5 +1301,150 @@ mod tests {
         assert!(mgr.cancel_download("kokoro-hd"));
         assert!(token.load(Ordering::SeqCst));
         mgr.unregister_active_download("kokoro-hd");
+    }
+
+    fn write_tar_bz2(archive_path: &Path, files: &[(&str, &[u8])]) {
+        let file = File::create(archive_path).unwrap();
+        let encoder = bzip2::write::BzEncoder::new(file, bzip2::Compression::fast());
+        let mut builder = tar::Builder::new(encoder);
+        for (rel_path, content) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, *rel_path, *content).unwrap();
+        }
+        let encoder = builder.into_inner().unwrap();
+        encoder.finish().unwrap();
+    }
+
+    #[test]
+    fn finalize_tar_bz2_extracts_normalizes_root_and_resolves_kokoro_files() {
+        let dir = tempdir().unwrap();
+        let pack_dir = TtsModelManager::models_root(dir.path()).join("kokoro-hd");
+        fs::create_dir_all(&pack_dir).unwrap();
+        let part_path = pack_dir.join("kokoro-hd.part");
+
+        write_tar_bz2(
+            &part_path,
+            &[
+                ("kokoro-multi-lang-v1_0/model.onnx", b"fp32-model"),
+                ("kokoro-multi-lang-v1_0/model.int8.onnx", b"int8-model"),
+                ("kokoro-multi-lang-v1_0/voices.bin", b"voices-binary"),
+                ("kokoro-multi-lang-v1_0/tokens.txt", b"a 1\nb 2\n"),
+                ("kokoro-multi-lang-v1_0/espeak-ng-data/phontab", b"phon"),
+            ],
+        );
+
+        let digest = sha256_file(&part_path).unwrap();
+        let installed_bytes = finalize_downloaded_artifact(
+            &part_path,
+            &pack_dir,
+            "kokoro-hd",
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
+            &digest,
+        )
+        .unwrap();
+
+        assert!(installed_bytes > 0);
+        assert!(!part_path.exists());
+        // Single top-level folder should be hoisted directly into `pack_dir`.
+        assert!(pack_dir.join("model.int8.onnx").is_file());
+        assert!(pack_dir.join("voices.bin").is_file());
+        assert!(pack_dir.join("tokens.txt").is_file());
+        assert!(pack_dir.join("espeak-ng-data/phontab").is_file());
+
+        let resolved = resolve_installed_pack_files(dir.path(), "kokoro-hd").unwrap();
+        assert_eq!(resolved.pack_id, "kokoro-hd");
+        assert_eq!(resolved.engine, "sherpa-kokoro");
+        // Prefers int8 model over fp32 model when both are present.
+        assert!(resolved.model_path.ends_with("/kokoro-hd/model.int8.onnx"));
+        assert!(!resolved.model_path.contains('\\'));
+        assert!(resolved.tokens_path.ends_with("/kokoro-hd/tokens.txt"));
+        assert!(resolved
+            .voices_path
+            .as_deref()
+            .unwrap()
+            .ends_with("/kokoro-hd/voices.bin"));
+        assert!(resolved
+            .data_dir
+            .as_deref()
+            .unwrap()
+            .ends_with("/kokoro-hd/espeak-ng-data"));
+    }
+
+    #[test]
+    fn resolve_installed_pack_files_discovers_piper_and_normalizes_slashes() {
+        let dir = tempdir().unwrap();
+        let pack_dir = TtsModelManager::models_root(dir.path()).join("piper-es-mx");
+        fs::create_dir_all(&pack_dir).unwrap();
+        let part_path = pack_dir.join("piper-es-mx.part");
+
+        write_tar_bz2(
+            &part_path,
+            &[
+                (
+                    "vits-piper-es_MX-claude-high/es_MX-claude-high.onnx",
+                    b"piper-onnx",
+                ),
+                (
+                    "vits-piper-es_MX-claude-high/es_MX-claude-high.onnx.json",
+                    b"{}",
+                ),
+                ("vits-piper-es_MX-claude-high/tokens.txt", b"a 1\n"),
+                ("vits-piper-es_MX-claude-high/espeak-ng-data/phontab", b"ph"),
+            ],
+        );
+
+        let digest = sha256_file(&part_path).unwrap();
+        finalize_downloaded_artifact(
+            &part_path,
+            &pack_dir,
+            "piper-es-mx",
+            "https://example.com/vits-piper-es_MX-claude-high.tar.bz2",
+            &digest,
+        )
+        .unwrap();
+
+        let resolved = resolve_installed_pack_files(dir.path(), "piper-es-mx").unwrap();
+        assert_eq!(resolved.engine, "sherpa-piper");
+        assert!(resolved
+            .model_path
+            .ends_with("/piper-es-mx/es_MX-claude-high.onnx"));
+        assert!(!resolved.model_path.contains('\\'));
+        assert!(resolved.voices_path.is_none());
+        assert!(resolved.tokens_path.ends_with("/piper-es-mx/tokens.txt"));
+        assert!(resolved
+            .data_dir
+            .as_deref()
+            .unwrap()
+            .ends_with("/piper-es-mx/espeak-ng-data"));
+    }
+
+    #[test]
+    fn extract_tar_bz2_rejects_path_traversal() {
+        let dir = tempdir().unwrap();
+        let archive_path = dir.path().join("evil.tar.bz2");
+        {
+            let file = File::create(&archive_path).unwrap();
+            let encoder = bzip2::write::BzEncoder::new(file, bzip2::Compression::fast());
+            let mut builder = tar::Builder::new(encoder);
+            // Manually craft a tar header with `../escape.txt` by writing raw header bytes
+            // because `tar::Builder::append_data` itself rejects `..`.
+            let mut header = tar::Header::new_gnu();
+            let raw_name = b"../escape.txt";
+            header.as_gnu_mut().unwrap().name[..raw_name.len()].copy_from_slice(raw_name);
+            header.set_size(4);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append(&header, &b"evil"[..]).unwrap();
+            let encoder = builder.into_inner().unwrap();
+            encoder.finish().unwrap();
+        }
+        let dest = dir.path().join("dest");
+        fs::create_dir_all(&dest).unwrap();
+        let err = extract_tar_bz2_safely(&archive_path, &dest);
+        assert!(matches!(err, Err(TtsModelError::Archive(_))));
+        assert!(!dir.path().join("escape.txt").exists());
     }
 }

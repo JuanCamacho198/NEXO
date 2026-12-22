@@ -51,6 +51,7 @@ import com.nexo.presentation.viewmodel.reader.tts.AndroidDeviceTtsEngine
 import com.nexo.presentation.viewmodel.reader.tts.ReadAloudManager
 import com.nexo.presentation.viewmodel.reader.tts.ReadAloudUiState
 import com.nexo.presentation.viewmodel.reader.tts.SharedPrefsReadAloudPreferences
+import com.nexo.presentation.viewmodel.reader.tts.SherpaOnnxTtsEngine
 import com.nexo.presentation.viewmodel.reader.tts.VoicePackManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -346,6 +347,7 @@ class ReaderViewModel(
             voicePackManager = voicePackManager,
             sleepTimerManager = sleepTimerManager,
             preferences = runCatching { SharedPrefsReadAloudPreferences(application) }.getOrNull(),
+            neuralEngine = SherpaOnnxTtsEngine(voicePackManager = voicePackManager),
             onNavigateToLocator = { loc -> viewModelScope.launch { _navigateToLocator.emit(loc) } },
             onAdvanceChapter = {
                 val cur = lifecycleHolder.state.value.currentChapterIndex

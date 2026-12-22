@@ -5,11 +5,14 @@
  */
 import { logger } from '$lib/shared/logger/Logger';
 import { DeviceTtsEngine } from './deviceTtsEngine';
+import { makeNeuralVoiceKey, NeuralTtsEngine } from './neuralTtsEngine';
 import {
   cancelVoiceDownload,
   deleteVoicePack,
   downloadVoicePack,
+  ensureRuntime,
   FALLBACK_VOICE_PACKS,
+  getRuntimeStatus,
   getTtsStorageUsage,
   listVoicePacks,
   onTtsDownloadProgress,
@@ -21,6 +24,7 @@ import {
   type SleepTimerMode,
   type SpokenSentence,
   type TtsDownloadProgressEvent,
+  type TtsRuntimeStatus,
   type TtsStorageUsage,
   type VoicePack,
 } from './types';
@@ -77,10 +81,14 @@ export interface ReadAloudHostBridge {
 
 export function createReadAloud(host: ReadAloudHostBridge) {
   const deviceEngine = new DeviceTtsEngine();
+  const neuralEngine = new NeuralTtsEngine();
 
   let active = $state(false);
   let status = $state<ReadAloudPlaybackStatus>('idle');
   let errorMessage = $state<string | null>(null);
+  let runtimeStatus = $state<TtsRuntimeStatus | null>(null);
+  let runtimeMissingNotice = $state(false);
+  let installingRuntime = $state(false);
   let sentences = $state<SpokenSentence[]>([]);
   let currentSentenceIndex = $state(0);
   let speed = $state<ReadAloudSpeed>(readStoredSpeed());
@@ -159,9 +167,19 @@ export function createReadAloud(host: ReadAloudHostBridge) {
 
   async function refreshVoiceCatalog(): Promise<void> {
     try {
-      const [packs, usage] = await Promise.all([listVoicePacks(), getTtsStorageUsage()]);
+      const [packs, usage, rtStatus] = await Promise.all([
+        listVoicePacks(),
+        getTtsStorageUsage(),
+        getRuntimeStatus().catch(() => null),
+      ]);
       voicePacks = packs;
       storageUsage = usage;
+      if (rtStatus) {
+        runtimeStatus = rtStatus;
+        if (rtStatus.available) {
+          runtimeMissingNotice = false;
+        }
+      }
       catalogLoaded = true;
       // If persisted pack is no longer installed, fall back cleanly to device voice.
       const chosen = packs.find((p) => p.id === selectedPackId);
@@ -176,6 +194,67 @@ export function createReadAloud(host: ReadAloudHostBridge) {
         'reader',
       );
     }
+  }
+
+  function isNeuralPackInstalled(pack: VoicePack | null): pack is VoicePack {
+    return Boolean(
+      pack &&
+        (pack.engine === 'sherpa-kokoro' || pack.engine === 'sherpa-piper') &&
+        pack.status.status === 'installed',
+    );
+  }
+
+  function resolveSpeakerIndex(pack: VoicePack): number {
+    if (selectedSpeakerId) {
+      const spk = pack.speakers.find((s) => s.id === selectedSpeakerId);
+      if (spk) return spk.speakerIndex;
+    }
+    return pack.speakers[0]?.speakerIndex ?? 0;
+  }
+
+  function stopAllEngines(clearPrefetch = true): void {
+    deviceEngine.stop();
+    if (clearPrefetch) {
+      neuralEngine.stop();
+    } else {
+      neuralEngine.pause();
+    }
+  }
+
+  async function installNeuralRuntime(): Promise<void> {
+    if (installingRuntime) return;
+    installingRuntime = true;
+    errorMessage = null;
+    const isEs = host.getUiLocale().toLowerCase().startsWith('es');
+    try {
+      const next = await ensureRuntime();
+      runtimeStatus = next;
+      runtimeMissingNotice = !next.available;
+      if (next.available) {
+        host.onNotify?.(
+          'success',
+          isEs
+            ? 'Motor de voz neural instalado. Reanudando con voz neural.'
+            : 'Neural voice runtime installed. Switching to neural voice.',
+        );
+        if (active && (status === 'playing' || status === 'paused' || status === 'error')) {
+          speakCurrentSentence();
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn('tts: ensureRuntime failed', { error: msg }, 'reader');
+      errorMessage = isEs
+        ? `No se pudo instalar el motor neural: ${msg}`
+        : `Could not install neural runtime: ${msg}`;
+      host.onNotify?.('error', errorMessage);
+    } finally {
+      installingRuntime = false;
+    }
+  }
+
+  function dismissRuntimeNotice(): void {
+    runtimeMissingNotice = false;
   }
 
   async function ensureProgressListener(): Promise<void> {
@@ -228,21 +307,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     }
   }
 
-  function speakCurrentSentence(): void {
-    const sentence = sentences[currentSentenceIndex];
-    if (!sentence) {
-      void handleChapterEnd();
-      return;
-    }
-
-    const gen = ++playbackGeneration;
-    errorMessage = null;
-    status = 'playing';
-    host.highlightSentence(sentence);
-
-    // Phase 1 uses DeviceTtsEngine for playback. If a neural pack is selected
-    // before Phase 2 native sherpa-onnx synthesis lands, fall back visibly to
-    // the device engine while preserving the user's downloaded pack selection.
+  function speakWithDeviceFallback(sentence: SpokenSentence, gen: number): void {
     const lang = host.getBookLanguage() || host.getUiLocale() || 'es';
     deviceEngine.speak(sentence.text, {
       lang,
@@ -268,6 +333,93 @@ export function createReadAloud(host: ReadAloudHostBridge) {
         host.onNotify?.('error', err.message);
       },
     });
+  }
+
+  function speakCurrentSentence(): void {
+    const sentence = sentences[currentSentenceIndex];
+    if (!sentence) {
+      void handleChapterEnd();
+      return;
+    }
+
+    const gen = ++playbackGeneration;
+    errorMessage = null;
+    host.highlightSentence(sentence);
+
+    const pack = selectedPack;
+    if (isNeuralPackInstalled(pack) && neuralEngine.isAvailable()) {
+      const speakerIndex = resolveSpeakerIndex(pack);
+      const voiceKey = makeNeuralVoiceKey(pack.id, speakerIndex);
+      deviceEngine.stop();
+      status = 'loading';
+
+      neuralEngine.speak(sentence.text, {
+        packId: pack.id,
+        speakerIndex,
+        voiceId: voiceKey,
+        speed,
+        onStart: () => {
+          if (gen !== playbackGeneration) return;
+          status = 'playing';
+          // 1-sentence lookahead prefetch while sentence N plays (contract §4.3).
+          const next = sentences[currentSentenceIndex + 1];
+          if (next) {
+            neuralEngine.prefetch(next.text, voiceKey, speed);
+          }
+        },
+        onEnd: () => {
+          if (gen !== playbackGeneration) return;
+          if (status !== 'playing') return;
+          if (currentSentenceIndex + 1 < sentences.length) {
+            currentSentenceIndex += 1;
+            speakCurrentSentence();
+          } else {
+            void handleChapterEnd();
+          }
+        },
+        onError: (err) => {
+          if (gen !== playbackGeneration) return;
+          const isEs = host.getUiLocale().toLowerCase().startsWith('es');
+          const rawMsg = err.message || String(err);
+          const isRuntimeMissing =
+            rawMsg.includes('TTS_RUNTIME_NOT_INSTALLED') ||
+            rawMsg.includes('TTS_RUNTIME_LOAD_ERROR') ||
+            rawMsg.toLowerCase().includes('not installed');
+
+          logger.warn(
+            'tts: neural playback failed, evaluating fallback',
+            { packId: pack.id, speakerIndex, error: rawMsg, isRuntimeMissing },
+            'reader',
+          );
+
+          if (isRuntimeMissing) {
+            runtimeMissingNotice = true;
+          }
+
+          if (deviceEngine.isAvailable()) {
+            const fallbackNotice = isRuntimeMissing
+              ? isEs
+                ? 'Falta el motor neural sherpa-onnx. Usando voz del dispositivo.'
+                : 'Missing sherpa-onnx neural runtime. Falling back to device voice.'
+              : isEs
+                ? `Error en la voz neural (${rawMsg}). Usando voz del dispositivo.`
+                : `Neural voice error (${rawMsg}). Falling back to device voice.`;
+            host.onNotify?.('info', fallbackNotice);
+            status = 'playing';
+            speakWithDeviceFallback(sentence, gen);
+          } else {
+            status = 'error';
+            errorMessage = rawMsg;
+            host.onNotify?.('error', rawMsg);
+          }
+        },
+      });
+      return;
+    }
+
+    neuralEngine.stop();
+    status = 'playing';
+    speakWithDeviceFallback(sentence, gen);
   }
 
   async function handleChapterEnd(): Promise<void> {
@@ -323,7 +475,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       return;
     }
 
-    if (!deviceEngine.isAvailable()) {
+    if (!deviceEngine.isAvailable() && !(isNeuralPackInstalled(selectedPack) && neuralEngine.isAvailable())) {
       const msg = isEs
         ? 'El motor de voz del dispositivo no está disponible en este sistema.'
         : 'Device speech synthesis is not available on this system.';
@@ -382,7 +534,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
   function pause(): void {
     if (status !== 'playing' && status !== 'loading') return;
     playbackGeneration++;
-    deviceEngine.stop();
+    stopAllEngines(true);
     status = 'paused';
   }
 
@@ -396,13 +548,14 @@ export function createReadAloud(host: ReadAloudHostBridge) {
 
   function stopAndClose(): void {
     playbackGeneration++;
-    deviceEngine.stop();
+    stopAllEngines(true);
     clearSleepTimerInterval();
     sleepTimerRemainingSec = null;
     sleepTimerMode = 'off';
     host.clearHighlight();
     status = 'idle';
     errorMessage = null;
+    runtimeMissingNotice = false;
     active = false;
     showVoicePicker = false;
     previewingPackId = null;
@@ -410,9 +563,9 @@ export function createReadAloud(host: ReadAloudHostBridge) {
 
   async function nextSentence(): Promise<void> {
     if (!active) return;
-    const wasPlaying = status === 'playing';
+    const wasPlaying = status === 'playing' || status === 'loading';
     playbackGeneration++;
-    deviceEngine.stop();
+    stopAllEngines(true);
 
     if (currentSentenceIndex + 1 < sentences.length) {
       currentSentenceIndex += 1;
@@ -437,9 +590,9 @@ export function createReadAloud(host: ReadAloudHostBridge) {
 
   async function prevSentence(): Promise<void> {
     if (!active) return;
-    const wasPlaying = status === 'playing';
+    const wasPlaying = status === 'playing' || status === 'loading';
     playbackGeneration++;
-    deviceEngine.stop();
+    stopAllEngines(true);
 
     if (currentSentenceIndex > 0) {
       currentSentenceIndex -= 1;
@@ -465,7 +618,8 @@ export function createReadAloud(host: ReadAloudHostBridge) {
   function setSpeed(next: ReadAloudSpeed): void {
     speed = next;
     writeStoredString(SPEED_STORAGE_KEY, String(next));
-    if (status === 'playing') {
+    neuralEngine.clearPrefetch();
+    if (status === 'playing' || status === 'loading') {
       // Restart active sentence at new speed immediately without drift.
       speakCurrentSentence();
     }
@@ -486,7 +640,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
   function closeVoicePicker(): void {
     showVoicePicker = false;
     if (previewingPackId) {
-      deviceEngine.stop();
+      stopAllEngines(true);
       previewingPackId = null;
     }
   }
@@ -499,7 +653,11 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     const nextSpeaker = speakerId ?? pack.speakers[0]?.id ?? '';
     selectedSpeakerId = nextSpeaker;
     writeStoredString(SPEAKER_STORAGE_KEY, nextSpeaker);
-    if (status === 'playing') {
+    neuralEngine.clearPrefetch();
+    if (packId === 'device') {
+      runtimeMissingNotice = false;
+    }
+    if (status === 'playing' || status === 'loading') {
       speakCurrentSentence();
     }
   }
@@ -572,18 +730,47 @@ export function createReadAloud(host: ReadAloudHostBridge) {
 
   function previewVoicePack(packId: string): void {
     if (previewingPackId === packId) {
-      deviceEngine.stop();
+      stopAllEngines(true);
       previewingPackId = null;
       return;
     }
-    if (status === 'playing') {
+    if (status === 'playing' || status === 'loading') {
       pause();
     }
     const isEs = host.getUiLocale().toLowerCase().startsWith('es');
-    const pack = voicePacks.find((p) => p.id === packId);
+    const pack = voicePacks.find((p) => p.id === packId) ?? null;
     const lang = pack?.language === 'multi' ? (isEs ? 'es' : 'en') : (pack?.language ?? 'es');
     const sample = lang.startsWith('en') ? PREVIEW_SAMPLE_EN : PREVIEW_SAMPLE_ES;
     previewingPackId = packId;
+
+    if (isNeuralPackInstalled(pack) && neuralEngine.isAvailable()) {
+      const speakerIndex = pack.speakers[0]?.speakerIndex ?? 0;
+      neuralEngine.speak(sample, {
+        packId: pack.id,
+        speakerIndex,
+        voiceId: makeNeuralVoiceKey(pack.id, speakerIndex),
+        speed,
+        onEnd: () => {
+          if (previewingPackId === packId) previewingPackId = null;
+        },
+        onError: () => {
+          if (previewingPackId !== packId) return;
+          deviceEngine.speak(sample, {
+            lang,
+            speed,
+            onEnd: () => {
+              if (previewingPackId === packId) previewingPackId = null;
+            },
+            onError: (err) => {
+              if (previewingPackId === packId) previewingPackId = null;
+              host.onNotify?.('error', err.message);
+            },
+          });
+        },
+      });
+      return;
+    }
+
     deviceEngine.speak(sample, {
       lang,
       speed,
@@ -603,8 +790,10 @@ export function createReadAloud(host: ReadAloudHostBridge) {
    */
   function onManualNavigation(): void {
     if (!active) return;
-    if (status === 'playing') {
+    if (status === 'playing' || status === 'loading') {
       pause();
+    } else {
+      neuralEngine.clearPrefetch();
     }
     sentences = [];
     currentSentenceIndex = 0;
@@ -614,6 +803,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
   function cleanup(): void {
     playbackGeneration++;
     deviceEngine.stop();
+    neuralEngine.dispose();
     clearSleepTimerInterval();
     host.clearHighlight();
     unlistenProgress?.();
@@ -629,6 +819,15 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     },
     get errorMessage() {
       return errorMessage;
+    },
+    get runtimeStatus() {
+      return runtimeStatus;
+    },
+    get runtimeMissingNotice() {
+      return runtimeMissingNotice;
+    },
+    get installingRuntime() {
+      return installingRuntime;
     },
     get sentences() {
       return sentences;
@@ -693,6 +892,8 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     removeVoicePack,
     previewVoicePack,
     refreshVoiceCatalog,
+    installNeuralRuntime,
+    dismissRuntimeNotice,
     onManualNavigation,
     cleanup,
   };

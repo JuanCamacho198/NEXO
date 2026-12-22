@@ -68,6 +68,43 @@
       ? 'bottom-20'
       : 'bottom-18'}"
   >
+    {#if controller.runtimeMissingNotice}
+      <div
+        class="mb-2 flex items-center justify-between gap-2 rounded-lg border border-(--color-edge) bg-(--color-brand-soft)/60 px-2.5 py-1.5 text-xs text-(--color-primary)"
+        role="status"
+        data-testid="read-aloud-runtime-notice"
+      >
+        <span class="min-w-0 flex-1 truncate">
+          {isEs
+            ? 'Motor neural sherpa-onnx no instalado (usando voz del dispositivo).'
+            : 'Neural sherpa-onnx runtime not installed (using device voice).'}
+        </span>
+        <div class="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={controller.installingRuntime}
+            class="inline-flex cursor-pointer items-center gap-1 rounded-full bg-(--color-brand) px-2.5 py-0.5 text-[11px] font-medium text-(--color-brand-on) hover:opacity-90 disabled:opacity-60"
+            onclick={() => void controller.installNeuralRuntime()}
+          >
+            {#if controller.installingRuntime}
+              <LoaderCircle size={12} strokeWidth={2.2} class="animate-spin" aria-hidden="true" />
+              <span>{isEs ? 'Instalando…' : 'Installing…'}</span>
+            {:else}
+              <span>{isEs ? 'Instalar motor' : 'Install runtime'}</span>
+            {/if}
+          </button>
+          <button
+            type="button"
+            class="cursor-pointer text-(--color-text-muted) hover:text-(--color-primary)"
+            aria-label={isEs ? 'Ocultar aviso' : 'Dismiss notice'}
+            onclick={() => controller.dismissRuntimeNotice()}
+          >
+            <X size={13} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    {/if}
+
     {#if controller.errorMessage}
       <div
         class="mb-2 flex items-center justify-between gap-2 rounded-lg bg-red-500/12 px-2.5 py-1.5 text-xs text-red-500"

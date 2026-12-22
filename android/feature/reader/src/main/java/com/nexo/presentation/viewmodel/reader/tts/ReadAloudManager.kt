@@ -3,10 +3,13 @@ package com.nexo.presentation.viewmodel.reader.tts
 import android.util.Log
 import com.nexo.presentation.viewmodel.reader.SleepTimerManager
 import com.nexo.presentation.viewmodel.reader.htmlToPlainText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,9 +24,10 @@ import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.mediatype.MediaType
 
 /**
- * Orchestrates Read Aloud playback state, sentence progression, Readium ephemeral
- * highlight locator, auto-page-turn, chapter advancement, voice selection, and
- * [SleepTimerManager] integration (`docs/READ-ALOUD-CONTRACT.md` §2, §4).
+ * Orchestrates Read Aloud playback state, sentence progression, 1-sentence neural
+ * lookahead prefetch, Readium ephemeral highlight locator, auto-page-turn,
+ * chapter advancement, voice selection, and [SleepTimerManager] integration
+ * (`docs/READ-ALOUD-CONTRACT.md` §2, §4).
  */
 class ReadAloudManager(
     private val scope: CoroutineScope,
@@ -31,6 +35,7 @@ class ReadAloudManager(
     val voicePackManager: VoicePackManager,
     private val sleepTimerManager: SleepTimerManager,
     private val preferences: ReadAloudPreferences? = null,
+    private val neuralEngine: PcmTtsEngine? = null,
     private val onNavigateToLocator: (Locator) -> Unit = {},
     private val onAdvanceChapter: () -> Boolean = { false },
     private val onPreviousChapter: () -> Boolean = { false },
@@ -54,12 +59,26 @@ class ReadAloudManager(
     val voicePackStatuses: StateFlow<Map<String, VoicePackStatus>> = voicePackManager.statuses
     val totalStorageBytes: StateFlow<Long> = voicePackManager.totalStorageBytes
 
+    private data class PrefetchKey(
+        val chapterIndex: Int,
+        val sentenceIndex: Int,
+        val packId: String,
+        val speakerIndex: Int,
+        val speed: Float,
+    )
+
+    private data class PrefetchSlot(
+        val key: PrefetchKey,
+        val deferred: Deferred<Result<SynthesizedAudio>>,
+    )
+
     private var sentences: List<SpokenSentence> = emptyList()
     private var activePublication: Publication? = null
     private var activeChapterLink: Link? = null
     private var activeChapterIndex: Int = -1
     private var playbackJob: Job? = null
     private var previewJob: Job? = null
+    private var prefetchSlot: PrefetchSlot? = null
     private var lastLoadedBookId: String? = null
     private var neuralFallbackNotified: Boolean = false
 
@@ -125,7 +144,8 @@ class ReadAloudManager(
             return
         }
         playbackJob?.cancel()
-        ttsEngine.stop()
+        cancelPrefetch()
+        stopAllEngines()
         activePublication = publication
 
         playbackJob =
@@ -143,10 +163,34 @@ class ReadAloudManager(
             }
     }
 
+    /**
+     * Starts playback directly from a pre-segmented sentence list.
+     * Used by unit tests to exercise the prefetch & playback state machine
+     * deterministically without a Readium EPUB publication.
+     */
+    internal fun startWithSentences(
+        sentenceList: List<SpokenSentence>,
+        startIndex: Int = 0,
+        chapterIndex: Int = 0,
+    ) {
+        playbackJob?.cancel()
+        cancelPrefetch()
+        stopAllEngines()
+        activePublication = null
+        activeChapterLink = null
+        activeChapterIndex = chapterIndex
+        sentences = sentenceList
+        if (sentenceList.isEmpty()) return
+        val clampedStart = startIndex.coerceIn(sentenceList.indices)
+        _state.update { it.copy(isBarVisible = true, errorMessage = null) }
+        playbackJob = scope.launch { playFromIndex(clampedStart) }
+    }
+
     fun pause() {
         playbackJob?.cancel()
         playbackJob = null
-        ttsEngine.stop()
+        cancelPrefetch()
+        stopAllEngines()
         _state.update {
             if (it.status == ReadAloudStatus.PLAYING || it.status == ReadAloudStatus.LOADING) {
                 it.copy(status = ReadAloudStatus.PAUSED)
@@ -159,12 +203,14 @@ class ReadAloudManager(
     fun resume() {
         if (sentences.isEmpty()) return
         playbackJob?.cancel()
+        cancelPrefetch()
         val idx = _state.value.currentSentenceIndex.coerceIn(sentences.indices)
         playbackJob = scope.launch { playFromIndex(idx) }
     }
 
     fun nextSentence() {
         if (sentences.isEmpty()) return
+        cancelPrefetch()
         val nextIdx = _state.value.currentSentenceIndex + 1
         if (nextIdx < sentences.size) {
             jumpToSentence(nextIdx)
@@ -175,6 +221,7 @@ class ReadAloudManager(
 
     fun previousSentence() {
         if (sentences.isEmpty()) return
+        cancelPrefetch()
         val curIdx = _state.value.currentSentenceIndex
         if (curIdx > 0) {
             jumpToSentence(curIdx - 1)
@@ -184,7 +231,7 @@ class ReadAloudManager(
             if (prevChapterIdx >= 0 && prevChapterIdx < pub.readingOrder.size) {
                 val wasPlaying = _state.value.isPlaying
                 playbackJob?.cancel()
-                ttsEngine.stop()
+                stopAllEngines()
                 onPreviousChapter()
                 playbackJob =
                     scope.launch {
@@ -208,6 +255,7 @@ class ReadAloudManager(
     fun setSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.75f, 2.0f)
         preferences?.saveSpeed(clamped)
+        cancelPrefetch()
         val wasPlaying = _state.value.isPlaying
         _state.update { it.copy(speed = clamped) }
         if (wasPlaying) {
@@ -232,6 +280,7 @@ class ReadAloudManager(
         val resolvedSpeaker = speakerId ?: pack.speakers.firstOrNull()?.id
         preferences?.saveSelectedPackId(packId)
         preferences?.saveSelectedSpeakerId(resolvedSpeaker)
+        cancelPrefetch()
         neuralFallbackNotified = false
         val wasPlaying = _state.value.isPlaying
         _state.update {
@@ -258,8 +307,29 @@ class ReadAloudManager(
             scope.launch {
                 val pack = VoicePackCatalog.findById(packId)
                 val speaker = pack?.speakers?.firstOrNull { it.id == speakerId } ?: pack?.speakers?.firstOrNull()
+                val speed = _state.value.speed
+
+                if (pack != null && !pack.isBuiltIn && voicePackManager.isInstalled(pack.id) && neuralEngine != null) {
+                    val speakerIdx = speaker?.speakerIndex ?: 0
+                    val synthResult = neuralEngine.synthesize(sampleText, pack.id, speakerIdx, speed)
+                    val audio = synthResult.getOrNull()
+                    if (audio != null) {
+                        val playResult = neuralEngine.playPcm(audio)
+                        if (playResult.isSuccess) return@launch
+                        val err = playResult.exceptionOrNull()
+                        if (err is CancellationException) throw err
+                        runCatching { Log.w(TAG, "Neural preview playback failed", err) }
+                        onNotice(err?.message ?: "Neural preview failed; falling back to device voice.")
+                    } else {
+                        val err = synthResult.exceptionOrNull()
+                        if (err is CancellationException) throw err
+                        runCatching { Log.w(TAG, "Neural preview synthesis failed", err) }
+                        onNotice(err?.message ?: "Neural preview failed; falling back to device voice.")
+                    }
+                }
+
                 val lang = speaker?.languageTag ?: pack?.language
-                val result = ttsEngine.speak(sampleText, lang, _state.value.speed)
+                val result = ttsEngine.speak(sampleText, lang, speed)
                 result.onFailure { err ->
                     runCatching { Log.w(TAG, "Preview synthesis failed", err) }
                     onNotice(err.message ?: "TTS preview failed")
@@ -292,7 +362,8 @@ class ReadAloudManager(
         playbackJob = null
         previewJob?.cancel()
         previewJob = null
-        ttsEngine.stop()
+        cancelPrefetch()
+        stopAllEngines()
         sentences = emptyList()
         _state.update {
             it.copy(
@@ -311,13 +382,27 @@ class ReadAloudManager(
     fun onCleared() {
         close()
         ttsEngine.shutdown()
+        neuralEngine?.shutdown()
+    }
+
+    internal fun hasPendingPrefetch(): Boolean = prefetchSlot?.deferred?.isActive == true
+
+    private fun cancelPrefetch() {
+        prefetchSlot?.deferred?.cancel()
+        prefetchSlot = null
+    }
+
+    private fun stopAllEngines() {
+        ttsEngine.stop()
+        neuralEngine?.stop()
     }
 
     private fun jumpToSentence(index: Int) {
         if (index !in sentences.indices) return
         val wasPlaying = _state.value.isPlaying
         playbackJob?.cancel()
-        ttsEngine.stop()
+        cancelPrefetch()
+        stopAllEngines()
         if (wasPlaying) {
             playbackJob = scope.launch { playFromIndex(index) }
         } else {
@@ -362,8 +447,7 @@ class ReadAloudManager(
                 onNavigateToLocator(locator)
             }
 
-            val languageTag = resolveActiveLanguageTag()
-            val result = ttsEngine.speak(sentence.text, languageTag, _state.value.speed)
+            val result = speakSentenceWithPrefetch(idx, sentence)
             if (result.isFailure) {
                 val msg = result.exceptionOrNull()?.message ?: "Speech synthesis failed"
                 setError(msg)
@@ -371,12 +455,15 @@ class ReadAloudManager(
             }
 
             if (sleepTimerManager.state.value.isFinished) {
+                cancelPrefetch()
                 _state.update { it.copy(status = ReadAloudStatus.PAUSED) }
                 return
             }
 
             idx++
         }
+
+        cancelPrefetch()
 
         // End of chapter reached
         if (sleepTimerManager.state.value.isEndOfChapter) {
@@ -386,6 +473,131 @@ class ReadAloudManager(
         }
 
         advanceToNextChapter(autoPlay = true)
+    }
+
+    private suspend fun speakSentenceWithPrefetch(
+        idx: Int,
+        sentence: SpokenSentence,
+    ): Result<Unit> {
+        val currentState = _state.value
+        val pack = VoicePackCatalog.findById(currentState.selectedPackId)
+        val speed = currentState.speed
+        val useNeural =
+            pack != null &&
+                !pack.isBuiltIn &&
+                voicePackManager.isInstalled(pack.id) &&
+                neuralEngine != null
+
+        if (useNeural) {
+            val engine = neuralEngine!!
+            val speakerIndex = resolveSpeakerIndex(pack, currentState.selectedSpeakerId)
+            val key =
+                PrefetchKey(
+                    chapterIndex = activeChapterIndex,
+                    sentenceIndex = idx,
+                    packId = pack.id,
+                    speakerIndex = speakerIndex,
+                    speed = speed,
+                )
+
+            val audioResult = consumeOrSynthesize(engine, key, sentence.text)
+            if (audioResult.isSuccess) {
+                val audio = audioResult.getOrThrow()
+                // 1-sentence lookahead prefetch: synthesize sentence N + 1 while sentence N plays.
+                scheduleLookaheadPrefetch(
+                    engine = engine,
+                    nextIndex = idx + 1,
+                    packId = pack.id,
+                    speakerIndex = speakerIndex,
+                    speed = speed,
+                )
+                val playResult = engine.playPcm(audio)
+                if (playResult.isSuccess) {
+                    return Result.success(Unit)
+                }
+                val playErr = playResult.exceptionOrNull()
+                if (playErr is CancellationException) throw playErr
+                cancelPrefetch()
+                notifyNeuralFallback(playErr?.message ?: "Neural audio playback failed")
+            } else {
+                val synthErr = audioResult.exceptionOrNull()
+                if (synthErr is CancellationException) throw synthErr
+                cancelPrefetch()
+                notifyNeuralFallback(synthErr?.message ?: "Neural synthesis failed")
+            }
+        } else if (pack != null && !pack.isBuiltIn && neuralEngine == null) {
+            notifyNeuralFallback("Neural runtime is not configured")
+        }
+
+        val languageTag = resolveActiveLanguageTag()
+        return ttsEngine.speak(sentence.text, languageTag, speed)
+    }
+
+    private suspend fun consumeOrSynthesize(
+        engine: PcmTtsEngine,
+        key: PrefetchKey,
+        text: String,
+    ): Result<SynthesizedAudio> {
+        val existing = prefetchSlot
+        prefetchSlot = null
+        if (existing != null) {
+            if (existing.key == key) {
+                return existing.deferred.await()
+            } else {
+                existing.deferred.cancel()
+            }
+        }
+        return engine.synthesize(
+            text = text,
+            packId = key.packId,
+            speakerIndex = key.speakerIndex,
+            speed = key.speed,
+        )
+    }
+
+    private fun scheduleLookaheadPrefetch(
+        engine: PcmTtsEngine,
+        nextIndex: Int,
+        packId: String,
+        speakerIndex: Int,
+        speed: Float,
+    ) {
+        cancelPrefetch()
+        val nextSentence = sentences.getOrNull(nextIndex) ?: return
+        val nextKey =
+            PrefetchKey(
+                chapterIndex = activeChapterIndex,
+                sentenceIndex = nextIndex,
+                packId = packId,
+                speakerIndex = speakerIndex,
+                speed = speed,
+            )
+        val deferred =
+            scope.async {
+                engine.synthesize(
+                    text = nextSentence.text,
+                    packId = packId,
+                    speakerIndex = speakerIndex,
+                    speed = speed,
+                )
+            }
+        prefetchSlot = PrefetchSlot(key = nextKey, deferred = deferred)
+    }
+
+    private fun resolveSpeakerIndex(
+        pack: VoicePack,
+        selectedSpeakerId: String?,
+    ): Int =
+        pack.speakers.firstOrNull { it.id == selectedSpeakerId }?.speakerIndex
+            ?: pack.speakers.firstOrNull()?.speakerIndex
+            ?: 0
+
+    private fun notifyNeuralFallback(reason: String) {
+        runCatching { Log.w(TAG, "Neural TTS fallback to device voice: $reason") }
+        if (!neuralFallbackNotified) {
+            neuralFallbackNotified = true
+            onNotice("Neural voice unavailable ($reason). Using device voice.")
+        }
     }
 
     private fun advanceToNextChapter(autoPlay: Boolean) {
@@ -402,7 +614,8 @@ class ReadAloudManager(
         }
 
         playbackJob?.cancel()
-        ttsEngine.stop()
+        cancelPrefetch()
+        stopAllEngines()
         onAdvanceChapter()
         playbackJob =
             scope.launch {
@@ -425,12 +638,6 @@ class ReadAloudManager(
 
     private fun resolveActiveLanguageTag(): String? {
         val pack = VoicePackCatalog.findById(_state.value.selectedPackId)
-        if (pack != null && !pack.isBuiltIn && !neuralFallbackNotified) {
-            neuralFallbackNotified = true
-            // Phase 1 uses AndroidDeviceTtsEngine while Phase 2 links native sherpa-onnx.
-            // Never fail silently: inform the user clearly.
-            onNotice("Using device voice fallback until neural runtime is enabled.")
-        }
         val speaker = pack?.speakers?.firstOrNull { it.id == _state.value.selectedSpeakerId }
         return speaker?.languageTag
             ?: pack?.language?.takeIf { it != "multi" }

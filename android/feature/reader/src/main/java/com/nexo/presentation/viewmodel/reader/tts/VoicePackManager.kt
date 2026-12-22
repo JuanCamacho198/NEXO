@@ -16,7 +16,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -24,6 +27,25 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipInputStream
+
+/**
+ * Discovered on-disk model files for an installed neural voice pack.
+ */
+sealed interface InstalledModelFiles {
+    data class Kokoro(
+        val model: File,
+        val voices: File,
+        val tokens: File,
+        val dataDir: File,
+    ) : InstalledModelFiles
+
+    data class Piper(
+        val model: File,
+        val tokens: File,
+        val dataDir: File,
+    ) : InstalledModelFiles
+}
 
 fun interface VoicePackDownloader {
     suspend fun download(
@@ -118,7 +140,9 @@ object HttpUrlConnectionVoicePackDownloader : VoicePackDownloader {
  * following `docs/READ-ALOUD-CONTRACT.md` §3.2–3.4:
  * - `.part` temporary file during download
  * - SHA-256 verification via [MessageDigest]
+ * - Real `.tar.bz2` and `.zip` extraction with zip-slip/tar-slip path traversal protection
  * - Atomic `manifest.json` commit protocol
+ * - Typed model file discovery (`resolveModelFiles`) for Kokoro and Piper packs
  * - Coroutine cancellation, delete with freed-byte accounting, and total storage tracking.
  */
 class VoicePackManager(
@@ -156,6 +180,53 @@ class VoicePackManager(
         return File(packDir(packId), MANIFEST_FILE_NAME).isFile
     }
 
+    /**
+     * Resolves the extracted neural model files for an installed [packId], handling
+     * nested archive root folders (e.g. `kokoro-multi-lang-v1_0/` or
+     * `vits-piper-es_MX-ald-medium/`). Returns `null` if the pack is not installed,
+     * built-in, or missing required files.
+     */
+    fun resolveModelFiles(packId: String): InstalledModelFiles? {
+        val pack = catalog.firstOrNull { it.id == packId } ?: return null
+        if (pack.isBuiltIn || !isInstalled(packId)) return null
+        val dir = packDir(packId)
+        if (!dir.isDirectory) return null
+
+        val allEntries = dir.walkTopDown().toList()
+        val files = allEntries.filter { it.isFile }
+        val dirs = allEntries.filter { it.isDirectory }
+
+        val onnxFiles = files.filter { it.name.endsWith(".onnx", ignoreCase = true) }
+        val modelFile =
+            onnxFiles.firstOrNull { it.name.equals("model.int8.onnx", ignoreCase = true) }
+                ?: onnxFiles.firstOrNull { it.name.equals("model.onnx", ignoreCase = true) }
+                ?: onnxFiles.firstOrNull()
+                ?: return null
+
+        val tokensFile = files.firstOrNull { it.name.equals("tokens.txt", ignoreCase = true) } ?: return null
+        val dataDir = dirs.firstOrNull { it.name.equals("espeak-ng-data", ignoreCase = true) } ?: return null
+
+        return when (pack.engine) {
+            VoicePackEngine.SHERPA_KOKORO -> {
+                val voicesFile = files.firstOrNull { it.name.equals("voices.bin", ignoreCase = true) } ?: return null
+                InstalledModelFiles.Kokoro(
+                    model = modelFile,
+                    voices = voicesFile,
+                    tokens = tokensFile,
+                    dataDir = dataDir,
+                )
+            }
+            VoicePackEngine.SHERPA_PIPER -> {
+                InstalledModelFiles.Piper(
+                    model = modelFile,
+                    tokens = tokensFile,
+                    dataDir = dataDir,
+                )
+            }
+            VoicePackEngine.DEVICE -> null
+        }
+    }
+
     fun refreshStatuses() {
         val map = LinkedHashMap<String, VoicePackStatus>(catalog.size)
         for (pack in catalog) {
@@ -181,13 +252,14 @@ class VoicePackManager(
             scope.launch(ioDispatcher) {
                 val dir = packDir(packId)
                 val partFile = File(dir, ARCHIVE_PART_FILE_NAME)
-                val finalArchive = File(dir, ARCHIVE_FINAL_FILE_NAME)
+                val stagingDir = File(dir, STAGING_DIR_NAME)
                 val manifestTmp = File(dir, MANIFEST_TMP_FILE_NAME)
                 val manifestFile = File(dir, MANIFEST_FILE_NAME)
 
                 try {
                     dir.mkdirs()
                     if (partFile.exists()) partFile.delete()
+                    if (stagingDir.exists()) stagingDir.deleteRecursively()
                     updateStatus(packId, VoicePackStatus.Downloading(0L, pack.sizeBytes))
 
                     downloader.download(
@@ -210,18 +282,42 @@ class VoicePackManager(
                         return@launch
                     }
 
-                    if (finalArchive.exists()) finalArchive.delete()
-                    if (!partFile.renameTo(finalArchive)) {
-                        partFile.copyTo(finalArchive, overwrite = true)
-                        partFile.delete()
+                    // Extract into staging dir first with path-traversal protection so partial
+                    // or malicious archives never corrupt the pack directory.
+                    stagingDir.mkdirs()
+                    extractArchive(
+                        archiveFile = partFile,
+                        destDir = stagingDir,
+                        urlHint = pack.downloadUrl,
+                    )
+                    currentCoroutineContext().ensureActive()
+
+                    // Remove archive after successful extraction to avoid doubling disk footprint.
+                    partFile.delete()
+
+                    // Clean any stale previous extracted entries before moving staged files into dir.
+                    dir.listFiles()?.forEach { child ->
+                        if (child.name != STAGING_DIR_NAME && child.name != MANIFEST_TMP_FILE_NAME) {
+                            child.deleteRecursively()
+                        }
                     }
 
+                    stagingDir.listFiles()?.forEach { stagedEntry ->
+                        val target = File(dir, stagedEntry.name)
+                        if (!stagedEntry.renameTo(target)) {
+                            stagedEntry.copyRecursively(target, overwrite = true)
+                            stagedEntry.deleteRecursively()
+                        }
+                    }
+                    stagingDir.deleteRecursively()
+
+                    val extractedSize = directorySizeBytes(dir)
                     val manifestJson =
                         JSONObject().apply {
                             put("id", pack.id)
                             put("engine", pack.engine.wireId)
                             put("sha256", actualSha256)
-                            put("sizeBytes", finalArchive.length())
+                            put("sizeBytes", extractedSize)
                             put("installedAtEpochMs", System.currentTimeMillis())
                         }
                     manifestTmp.writeText(manifestJson.toString())
@@ -235,6 +331,7 @@ class VoicePackManager(
                     _totalStorageBytes.value = computeTotalStorageBytes()
                 } catch (cancelled: CancellationException) {
                     runCatching { partFile.delete() }
+                    runCatching { stagingDir.deleteRecursively() }
                     runCatching { manifestTmp.delete() }
                     updateStatus(
                         packId,
@@ -245,6 +342,7 @@ class VoicePackManager(
                 } catch (err: Throwable) {
                     runCatching { Log.e(TAG, "Failed downloading voice pack $packId", err) }
                     runCatching { partFile.delete() }
+                    runCatching { stagingDir.deleteRecursively() }
                     runCatching { manifestTmp.delete() }
                     updateStatus(
                         packId,
@@ -264,6 +362,7 @@ class VoicePackManager(
         activeDownloads.remove(packId)?.cancel()
         val dir = packDir(packId)
         runCatching { File(dir, ARCHIVE_PART_FILE_NAME).delete() }
+        runCatching { File(dir, STAGING_DIR_NAME).deleteRecursively() }
         runCatching { File(dir, MANIFEST_TMP_FILE_NAME).delete() }
         val manifestExists = File(dir, MANIFEST_FILE_NAME).isFile
         updateStatus(packId, if (manifestExists) VoicePackStatus.Installed else VoicePackStatus.NotInstalled)
@@ -313,12 +412,157 @@ class VoicePackManager(
         const val MODELS_DIR_NAME = "tts-models"
         const val MANIFEST_FILE_NAME = "manifest.json"
         private const val MANIFEST_TMP_FILE_NAME = "manifest.json.tmp"
-        private const val ARCHIVE_PART_FILE_NAME = "model.tar.bz2.part"
-        private const val ARCHIVE_FINAL_FILE_NAME = "model.tar.bz2"
+        private const val ARCHIVE_PART_FILE_NAME = "model.archive.part"
+        private const val STAGING_DIR_NAME = ".extract-staging"
+        private const val COPY_BUFFER_SIZE = 16 * 1024
+
+        /**
+         * Extracts a `.tar.bz2` or `.zip` voice pack archive into [destDir] with strict
+         * path-traversal (Zip-Slip / Tar-Slip) protection. Detects format by magic bytes
+         * first, then falls back to [urlHint] file extension.
+         */
+        internal suspend fun extractArchive(
+            archiveFile: File,
+            destDir: File,
+            urlHint: String = "",
+        ) {
+            val format = detectArchiveFormat(archiveFile, urlHint)
+            when (format) {
+                ArchiveFormat.TAR_BZ2 -> extractTarBz2(archiveFile, destDir)
+                ArchiveFormat.ZIP -> extractZip(archiveFile, destDir)
+            }
+        }
+
+        private enum class ArchiveFormat {
+            TAR_BZ2,
+            ZIP,
+        }
+
+        private fun detectArchiveFormat(
+            archiveFile: File,
+            urlHint: String,
+        ): ArchiveFormat {
+            val header = ByteArray(4)
+            val read =
+                FileInputStream(archiveFile).use { input ->
+                    input.read(header)
+                }
+            if (read >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()) {
+                return ArchiveFormat.ZIP
+            }
+            if (read >= 3 &&
+                header[0] == 'B'.code.toByte() &&
+                header[1] == 'Z'.code.toByte() &&
+                header[2] == 'h'.code.toByte()
+            ) {
+                return ArchiveFormat.TAR_BZ2
+            }
+            val lowerUrl = urlHint.lowercase()
+            return when {
+                lowerUrl.endsWith(".zip") -> ArchiveFormat.ZIP
+                lowerUrl.endsWith(".tar.bz2") || lowerUrl.endsWith(".tbz2") -> ArchiveFormat.TAR_BZ2
+                else -> throw IllegalArgumentException("Unsupported voice pack archive format for ${archiveFile.name}")
+            }
+        }
+
+        private suspend fun extractTarBz2(
+            archiveFile: File,
+            destDir: File,
+        ) {
+            val destCanonical = destDir.canonicalFile
+            val buffer = ByteArray(COPY_BUFFER_SIZE)
+            FileInputStream(archiveFile).use { fis ->
+                BufferedInputStream(fis).use { bis ->
+                    BZip2CompressorInputStream(bis).use { bzIn ->
+                        TarArchiveInputStream(bzIn).use { tarIn ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val entry = tarIn.nextEntry ?: break
+                                if (entry.isSymbolicLink || entry.isLink) {
+                                    throw SecurityException("Blocked symlink entry in archive: ${entry.name}")
+                                }
+                                val target = resolveSafeEntryFile(destCanonical, entry.name)
+                                if (entry.isDirectory) {
+                                    target.mkdirs()
+                                } else {
+                                    target.parentFile?.mkdirs()
+                                    FileOutputStream(target).use { out ->
+                                        while (true) {
+                                            currentCoroutineContext().ensureActive()
+                                            val n = tarIn.read(buffer)
+                                            if (n == -1) break
+                                            out.write(buffer, 0, n)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private suspend fun extractZip(
+            archiveFile: File,
+            destDir: File,
+        ) {
+            val destCanonical = destDir.canonicalFile
+            val buffer = ByteArray(COPY_BUFFER_SIZE)
+            FileInputStream(archiveFile).use { fis ->
+                BufferedInputStream(fis).use { bis ->
+                    ZipInputStream(bis).use { zipIn ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val entry = zipIn.nextEntry ?: break
+                            val target = resolveSafeEntryFile(destCanonical, entry.name)
+                            if (entry.isDirectory) {
+                                target.mkdirs()
+                            } else {
+                                target.parentFile?.mkdirs()
+                                FileOutputStream(target).use { out ->
+                                    while (true) {
+                                        currentCoroutineContext().ensureActive()
+                                        val n = zipIn.read(buffer)
+                                        if (n == -1) break
+                                        out.write(buffer, 0, n)
+                                    }
+                                }
+                            }
+                            zipIn.closeEntry()
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun resolveSafeEntryFile(
+            destCanonical: File,
+            rawEntryName: String,
+        ): File {
+            val normalized = rawEntryName.replace('\\', '/')
+            if (normalized.startsWith("/") || normalized.contains("..")) {
+                // Canonical check below is the authoritative guard, but also reject obvious
+                // traversal/absolute forms upfront for clear diagnostics.
+                val candidate = File(destCanonical, normalized).canonicalFile
+                val rootPrefix = destCanonical.path + File.separator
+                if (candidate != destCanonical && !candidate.path.startsWith(rootPrefix)) {
+                    throw SecurityException("Blocked path traversal entry: $rawEntryName")
+                }
+                if (normalized.startsWith("/")) {
+                    throw SecurityException("Blocked absolute path entry: $rawEntryName")
+                }
+            }
+            val target = File(destCanonical, normalized).canonicalFile
+            val rootPrefix = destCanonical.path + File.separator
+            if (target != destCanonical && !target.path.startsWith(rootPrefix)) {
+                throw SecurityException("Blocked path traversal entry: $rawEntryName")
+            }
+            return target
+        }
 
         fun computeSha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(16 * 1024)
+            val buffer = ByteArray(COPY_BUFFER_SIZE)
             FileInputStream(file).use { input ->
                 while (true) {
                     val read = input.read(buffer)

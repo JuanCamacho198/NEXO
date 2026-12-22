@@ -5,7 +5,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { logger } from '$lib/shared/logger/Logger';
-import type { TtsDownloadProgressEvent, TtsStorageUsage, VoicePack } from './types';
+import type {
+  SynthesizedAudio,
+  TtsDownloadProgressEvent,
+  TtsRuntimeStatus,
+  TtsStorageUsage,
+  VoicePack,
+} from './types';
 
 export const TTS_DOWNLOAD_PROGRESS_EVENT = 'tts://download-progress';
 
@@ -168,5 +174,41 @@ export async function onTtsDownloadProgress(
   }
   return await listen<TtsDownloadProgressEvent>(TTS_DOWNLOAD_PROGRESS_EVENT, (ev) => {
     handler(ev.payload);
+  });
+}
+
+export async function getRuntimeStatus(): Promise<TtsRuntimeStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      available: false,
+      runtimeDir: '',
+      libraryPath: null,
+      error: 'Neural TTS runtime requires the Tauri desktop app.',
+    };
+  }
+  return await invoke<TtsRuntimeStatus>('tts_runtime_status');
+}
+
+export async function ensureRuntime(): Promise<TtsRuntimeStatus> {
+  if (!isTauriRuntime()) {
+    throw new Error('La instalación del motor neural requiere la aplicación de escritorio Tauri.');
+  }
+  return await invoke<TtsRuntimeStatus>('tts_ensure_runtime');
+}
+
+export async function synthesizeSentence(
+  packId: string,
+  speakerIndex: number,
+  text: string,
+  speed: number,
+): Promise<SynthesizedAudio> {
+  if (!isTauriRuntime()) {
+    throw new Error('TTS_RUNTIME_NOT_INSTALLED: Neural TTS synthesis requires Tauri desktop.');
+  }
+  return await invoke<SynthesizedAudio>('tts_synthesize_sentence', {
+    packId,
+    speakerIndex,
+    text,
+    speed,
   });
 }

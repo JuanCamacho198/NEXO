@@ -78,6 +78,8 @@ dependencies {
     // FragmentActivity that hosts the Readium navigator fragments.
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.kotlinx.coroutines.android)
+    // Pure-JVM .tar.bz2 + .zip extraction for downloaded sherpa-onnx voice packs.
+    implementation(libs.commons.compress)
 
     // Readium Kotlin Toolkit (EPUB + PDF rendering). The bridges compile the
     // navigator, streamer and PDF adapter types directly.

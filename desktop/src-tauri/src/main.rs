@@ -438,7 +438,10 @@ fn main() {
             commands::tts_download_voice_pack,
             commands::tts_cancel_voice_download,
             commands::tts_delete_voice_pack,
-            commands::tts_get_storage_usage
+            commands::tts_get_storage_usage,
+            commands::tts_runtime_status,
+            commands::tts_ensure_runtime,
+            commands::tts_synthesize_sentence
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

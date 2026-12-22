@@ -54,6 +54,7 @@ profileInstaller = "1.3.1"
 readium = "3.2.0"
 sentry = "8.54.0"
 desugar = "2.1.5"
+commonsCompress = "1.27.1"
 junit4 = "4.13.2"
 mockk = "1.13.12"
 turbine = "1.2.1"
@@ -210,6 +211,7 @@ readium-adapter-pdfium = { group = "org.readium.kotlin-toolkit", name = "readium
 # sentry + desugar
 sentry-android = { group = "io.sentry", name = "sentry-android", version.ref = "sentry" }
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugar" }
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 
 # hilt group (WS2a slice 4: Hilt 2.57.1 verified for Kotlin 2.2.21 / KSP 2.0.5 /
 # AGP 8.11.1 — processor built against KSP 2.0.x API, plugin targets Kotlin 2.2.0
