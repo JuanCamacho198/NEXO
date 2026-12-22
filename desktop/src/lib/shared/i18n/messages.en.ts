@@ -1726,7 +1726,7 @@ export const messagesEn = {
   'home.viewAll': 'View all',
   'home.greetingImport': 'Import',
   'home.welcome.title': 'Start your library',
-  'home.welcome.body': 'Import an ePub or PDF, or try a sample book.',
+  'home.welcome.body': 'Import an EPUB, PDF, TXT, MD, or HTML file, or try a sample book.',
   'home.welcome.import': 'Import book',
   'home.welcome.sample': 'Open sample book',
   'home.continue.progress': 'Progress',
@@ -2222,7 +2222,8 @@ export const messagesEn = {
   tour_done: 'Done',
   tour_step_of: '{{current}} of {{total}}',
   tour_library_v1_1_title: 'Start your library',
-  tour_library_v1_1_body: 'Click "Import book" to add your EPUB or PDF files, or try a free book.',
+  tour_library_v1_1_body:
+    'Click "Import book" to add your EPUB, PDF, TXT, MD, or HTML files, or try a free book.',
   tour_library_v1_2_title: 'Find free books',
   tour_library_v1_2_body:
     'Search thousands of public-domain classics and add them to your library.',

@@ -1700,6 +1700,231 @@ fn extract_html_cover_from_body(raw_body: &str, base_dir: Option<&Path>) -> Opti
     None
 }
 
+fn clean_html_title(raw: &str) -> Option<String> {
+    static PG_PREFIX_RE: OnceLock<Regex> = OnceLock::new();
+    static PG_SUFFIX_RE: OnceLock<Regex> = OnceLock::new();
+
+    let prefix_re = PG_PREFIX_RE.get_or_init(|| {
+        Regex::new(r"(?i)^the\s+project\s+gutenberg\s+ebook\s+of\s+")
+            .expect("valid pg title prefix regex")
+    });
+    let suffix_re = PG_SUFFIX_RE.get_or_init(|| {
+        Regex::new(r"(?i)\s*(?:\||[-\u{2013}\u{2014}])\s*project\s+gutenberg\s*$")
+            .expect("valid pg title suffix regex")
+    });
+
+    let trimmed = raw.trim();
+    let without_suffix = suffix_re.replace(trimmed, "");
+    let without_prefix = prefix_re.replace(without_suffix.trim(), "");
+    let cleaned = without_prefix.trim();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
+}
+
+fn normalize_dc_creator(raw: &str) -> Option<String> {
+    static LIFE_DATES_RE: OnceLock<Regex> = OnceLock::new();
+    let dates_re = LIFE_DATES_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i),\s*(?:(?:ca\.?|b\.?|d\.?|fl\.?)\s*)?\d{3,4}\??(?:\s*[-\u{2013}\u{2014}]\s*(?:\d{3,4}\??)?)?\s*$",
+        )
+        .expect("valid dc creator life dates regex")
+    });
+    let without_dates = dates_re.replace(raw.trim(), "");
+    normalize_author_name(without_dates.trim())
+}
+
+fn extract_author_from_pg_html_fragment(fragment: &str) -> Option<String> {
+    static BLOCK_BREAK_RE: OnceLock<Regex> = OnceLock::new();
+    let break_re = BLOCK_BREAK_RE.get_or_init(|| {
+        Regex::new(r"(?i)</?(?:br|p|div|li|tr|h[1-6])\b[^>]*>").expect("valid block break regex")
+    });
+    let broken = break_re.replace_all(fragment, "\n");
+    for line in broken.lines() {
+        let plain = strip_tags_to_plain_text(line);
+        if let Some((raw_key, raw_val)) = plain.split_once(':') {
+            if raw_key.trim().eq_ignore_ascii_case("author") {
+                if let Some(norm) = normalize_author_name(raw_val.trim()) {
+                    return Some(norm);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_pg_boilerplate_attrs(attrs: &[(String, String)]) -> bool {
+    attrs.iter().any(|(k, v)| {
+        if k.eq_ignore_ascii_case("id") {
+            let trimmed = v.trim();
+            trimmed.eq_ignore_ascii_case("pg-header") || trimmed.eq_ignore_ascii_case("pg-footer")
+        } else if k.eq_ignore_ascii_case("class") {
+            v.split_whitespace().any(|cls| cls.eq_ignore_ascii_case("pg-boilerplate"))
+        } else {
+            false
+        }
+    })
+}
+
+fn strip_pg_boilerplate_elements(html: &str) -> (String, Option<String>) {
+    let bytes = html.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut extracted_author: Option<String> = None;
+    let mut i = 0usize;
+
+    while i < len {
+        if bytes[i] == b'<' {
+            if let Some(rel_end) = find_tag_end(&html[i..]) {
+                let raw_tag = &html[i..=i + rel_end];
+                let inner = raw_tag[1..raw_tag.len() - 1].trim();
+                let is_open = !inner.is_empty()
+                    && !inner.starts_with('/')
+                    && !inner.starts_with('!')
+                    && !inner.starts_with('?')
+                    && !inner.ends_with('/');
+
+                if is_open {
+                    let tag_name = inner
+                        .split(|c: char| c.is_whitespace() || c == '/')
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if !tag_name.is_empty() && !VOID_HTML_TAGS.contains(&tag_name.as_str()) {
+                        let attrs = parse_html_attributes(raw_tag);
+                        if is_pg_boilerplate_attrs(&attrs) {
+                            let block_start = i;
+                            let mut j = i + rel_end + 1;
+                            let mut depth = 1usize;
+
+                            while j < len && depth > 0 {
+                                let Some(rel_lt) = html[j..].find('<') else {
+                                    j = len;
+                                    break;
+                                };
+                                let next_lt = j + rel_lt;
+                                let Some(sub_rel_end) = find_tag_end(&html[next_lt..]) else {
+                                    j = len;
+                                    break;
+                                };
+                                let sub_tag = &html[next_lt..=next_lt + sub_rel_end];
+                                let sub_inner = sub_tag[1..sub_tag.len() - 1].trim();
+                                if let Some(close_rest) = sub_inner.strip_prefix('/') {
+                                    let close_name = close_rest
+                                        .split_whitespace()
+                                        .next()
+                                        .unwrap_or("")
+                                        .to_ascii_lowercase();
+                                    if close_name == tag_name {
+                                        depth -= 1;
+                                    }
+                                } else if !sub_inner.starts_with('!')
+                                    && !sub_inner.starts_with('?')
+                                    && !sub_inner.ends_with('/')
+                                {
+                                    let open_name = sub_inner
+                                        .split(|c: char| c.is_whitespace() || c == '/')
+                                        .next()
+                                        .unwrap_or("")
+                                        .to_ascii_lowercase();
+                                    if open_name == tag_name {
+                                        depth += 1;
+                                    }
+                                }
+                                j = next_lt + sub_rel_end + 1;
+                            }
+
+                            if extracted_author.is_none() {
+                                extracted_author =
+                                    extract_author_from_pg_html_fragment(&html[block_start..j]);
+                            }
+                            i = j;
+                            continue;
+                        }
+                    }
+                }
+
+                out.push_str(raw_tag);
+                i += rel_end + 1;
+                continue;
+            }
+            out.push('<');
+            i += 1;
+            continue;
+        }
+
+        let next_lt = html[i..].find('<').map(|p| i + p).unwrap_or(len);
+        out.push_str(&html[i..next_lt]);
+        i = next_lt;
+    }
+
+    (out, extracted_author)
+}
+
+fn strip_gutenberg_html_boilerplate(raw_body: &str) -> (String, Option<String>) {
+    static HTML_PG_START_RE: OnceLock<Regex> = OnceLock::new();
+    static HTML_PG_END_RE: OnceLock<Regex> = OnceLock::new();
+    static TRAILING_CLOSE_WRAPPERS_RE: OnceLock<Regex> = OnceLock::new();
+    static LEADING_OPEN_WRAPPERS_RE: OnceLock<Regex> = OnceLock::new();
+
+    let start_re = HTML_PG_START_RE.get_or_init(|| {
+        Regex::new(r"(?i)\*{3}\s*START OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*{3}")
+            .expect("valid html pg start regex")
+    });
+    let end_re = HTML_PG_END_RE.get_or_init(|| {
+        Regex::new(r"(?i)\*{3}\s*END OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*{3}")
+            .expect("valid html pg end regex")
+    });
+    let trailing_close_re = TRAILING_CLOSE_WRAPPERS_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(?:\s|</(?:span|p|pre|div|section|header|h[1-6]|b|strong|i|em)>|<br\s*/?>|<hr\s*/?>)+",
+        )
+        .expect("valid trailing wrapper regex")
+    });
+    let leading_open_re = LEADING_OPEN_WRAPPERS_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:\s|<(?:span|p|pre|div|section|footer|h[1-6]|b|strong|i|em|br|hr)\b[^>]*>)+$",
+        )
+        .expect("valid leading wrapper regex")
+    });
+
+    let (after_blocks, mut extracted_author) = strip_pg_boilerplate_elements(raw_body);
+
+    let start_match = start_re.find(&after_blocks);
+    let mut slice_start = 0usize;
+    if let Some(m) = start_match {
+        if extracted_author.is_none() {
+            extracted_author = extract_author_from_pg_html_fragment(&after_blocks[..m.start()]);
+        }
+        let mut pos = m.end();
+        if let Some(ws_and_close) = trailing_close_re.find(&after_blocks[pos..]) {
+            pos += ws_and_close.end();
+        }
+        slice_start = pos;
+    }
+
+    let end_match = end_re.find(&after_blocks[slice_start..]);
+    let mut slice_end = after_blocks.len();
+    if let Some(m) = end_match {
+        let mut pos = slice_start + m.start();
+        if let Some(ws_and_open) = leading_open_re.find(&after_blocks[slice_start..pos]) {
+            pos = slice_start + ws_and_open.start();
+        }
+        slice_end = pos;
+    }
+
+    if start_match.is_some() || end_match.is_some() {
+        let candidate = &after_blocks[slice_start..slice_end];
+        if !strip_tags_to_plain_text(candidate).is_empty() {
+            return (candidate.to_string(), extracted_author);
+        }
+    }
+
+    (after_blocks, extracted_author)
+}
+
 fn convert_html(
     text: &str,
     fallback_title: &str,
@@ -1738,9 +1963,10 @@ fn convert_html(
         .captures(text)
         .and_then(|c| c.get(1))
         .map(|m| strip_tags_to_plain_text(m.as_str()))
-        .filter(|s| !s.is_empty());
+        .and_then(|t| clean_html_title(&t));
 
     let mut author: Option<String> = None;
+    let mut dc_creator_author: Option<String> = None;
     let mut description: Option<String> = None;
     let mut meta_cover_candidate: Option<String> = None;
     let mut isbn13: Option<String> = None;
@@ -1764,6 +1990,8 @@ fn convert_html(
             if let Some(name) = name.as_deref() {
                 if name == "author" && author.is_none() {
                     author = normalize_author_name(&content);
+                } else if name == "dc.creator" && dc_creator_author.is_none() {
+                    dc_creator_author = normalize_dc_creator(&content);
                 } else if name == "description" && description.is_none() {
                     description = Some(content.clone());
                 } else if (name == "cover" || name == "og:image") && meta_cover_candidate.is_none()
@@ -1793,15 +2021,20 @@ fn convert_html(
         no_doc.into_owned()
     };
 
+    let (stripped_body, pg_header_author) = strip_gutenberg_html_boilerplate(&raw_body);
+    if author.is_none() {
+        author = dc_creator_author.or(pg_header_author);
+    }
+
     let extracted_cover = meta_cover_candidate
         .as_deref()
         .and_then(|src| resolve_cover_asset(src, base_dir))
-        .or_else(|| extract_html_cover_from_body(&raw_body, base_dir));
+        .or_else(|| extract_html_cover_from_body(&stripped_body, base_dir));
 
     // Parse & sanitize messy real-world HTML5 via ammonia (backed by html5ever),
     // which handles unclosed <p>/<li>, misnested tags, script/style/iframe/form
     // stripping, event handlers, and HTML5 entity decoding.
-    let cleaned_html = clean_html_with_ammonia(&raw_body);
+    let cleaned_html = clean_html_with_ammonia(&stripped_body);
 
     let mut toc: Vec<TocEntry> = Vec::new();
     let mut heading_counter = 0usize;
@@ -1836,7 +2069,7 @@ fn convert_html(
     };
 
     let isbn13 = isbn13.or_else(|| {
-        let plain = strip_tags_to_plain_text(&raw_body);
+        let plain = strip_tags_to_plain_text(&stripped_body);
         let head: String = plain.chars().take(ISBN_SCAN_CHARS).collect();
         extract_isbn_from_text(&head)
     });
@@ -3760,5 +3993,130 @@ Nested note in chapter two.
         assert!(parse_data_image_uri("中文.jpg").is_none());
         assert!(resolve_cover_asset("ééé.png", None).is_none());
         assert!(resolve_cover_asset("中文.jpg", None).is_none());
+    }
+
+    #[test]
+    fn html_strips_project_gutenberg_boilerplate_cleans_title_and_extracts_author() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // 1. Modern PG HTML with <header id="pg-header">, <footer id="pg-footer">,
+        //    <title>... | Project Gutenberg</title>, and <meta name="dc.creator">.
+        let modern_src = dir.path().join("frankenstein.html");
+        let modern_dest = dir.path().join("frankenstein.epub");
+        let modern_html = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Frankenstein | Project Gutenberg</title>
+  <meta name="dc.creator" content="Shelley, Mary Wollstonecraft, 1797-1851">
+</head>
+<body>
+  <header class="pg-boilerplate pgheader" id="pg-header" lang="en">
+    <h2 id="pg-header-heading">The Project Gutenberg eBook of Frankenstein</h2>
+    <div class="container" id="pg-machine-header">
+      <p><strong>Title</strong>: Frankenstein</p>
+      <div id="pg-header-authlist">
+        <p><strong>Author</strong>: Mary Wollstonecraft Shelley</p>
+      </div>
+    </div>
+    <div id="pg-start-separator">
+      <span>*** START OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***</span>
+    </div>
+  </header>
+  <h1>Frankenstein;</h1>
+  <p>You will rejoice to hear that no disaster has accompanied the commencement of an enterprise.</p>
+  <footer class="pg-boilerplate pgheader" id="pg-footer" lang="en">
+    <div id="pg-end-separator">
+      <span>*** END OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***</span>
+    </div>
+    <h2 id="pg-footer-heading">THE FULL PROJECT GUTENBERG LICENSE</h2>
+    <div>Boilerplate license text that must not appear.</div>
+  </footer>
+</body>
+</html>"#;
+        std::fs::write(&modern_src, modern_html).unwrap();
+
+        let res =
+            package_file_to_epub(&modern_src, &modern_dest, ImportableFormat::Html, "frankenstein")
+                .unwrap();
+        assert_eq!(res.metadata.title, "Frankenstein");
+        assert_eq!(res.metadata.author.as_deref(), Some("Mary Wollstonecraft Shelley"));
+
+        let xhtml = read_zip_entry_string(&modern_dest, "OEBPS/ch001.xhtml");
+        assert!(xhtml.contains("Frankenstein;"));
+        assert!(xhtml.contains("You will rejoice to hear"));
+        assert!(!xhtml.contains("START OF THE PROJECT GUTENBERG EBOOK"));
+        assert!(!xhtml.contains("THE FULL PROJECT GUTENBERG LICENSE"));
+        assert!(!xhtml.contains("Boilerplate license text"));
+        assert!(!xhtml.contains("pg-header"));
+        assert!(!xhtml.contains("pg-footer"));
+
+        // 2. HTML without <meta name="author"> or dc.creator, extracting Author: from #pg-header,
+        //    plus cleaning "The Project Gutenberg eBook of ... - Project Gutenberg".
+        let header_author_src = dir.path().join("header_author.html");
+        let header_author_dest = dir.path().join("header_author.epub");
+        let header_author_html = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>The Project Gutenberg eBook of Pride and Prejudice - Project Gutenberg</title>
+</head>
+<body>
+  <section id="pg-header">
+    <div><p><strong>Author</strong>: Jane Austen</p></div>
+  </section>
+  <h1>Chapter 1</h1>
+  <p>It is a truth universally acknowledged.</p>
+  <div class="pg-boilerplate">
+    <p>License footer text.</p>
+  </div>
+</body>
+</html>"#;
+        std::fs::write(&header_author_src, header_author_html).unwrap();
+        let res2 = package_file_to_epub(
+            &header_author_src,
+            &header_author_dest,
+            ImportableFormat::Html,
+            "header_author",
+        )
+        .unwrap();
+        assert_eq!(res2.metadata.title, "Pride and Prejudice");
+        assert_eq!(res2.metadata.author.as_deref(), Some("Jane Austen"));
+        let xhtml2 = read_zip_entry_string(&header_author_dest, "OEBPS/ch001.xhtml");
+        assert!(xhtml2.contains("It is a truth universally acknowledged."));
+        assert!(!xhtml2.contains("License footer text."));
+
+        // 3. Legacy PG HTML with *** START/END OF THIS PROJECT GUTENBERG EBOOK *** wrappers
+        //    and <meta name="DC.Creator"> (uppercase).
+        let legacy_src = dir.path().join("legacy_pg.html");
+        let legacy_dest = dir.path().join("legacy_pg.epub");
+        let legacy_html = r#"<html>
+<head>
+  <title>The Project Gutenberg eBook of Moby Dick</title>
+  <meta name="DC.Creator" content="Melville, Herman">
+</head>
+<body>
+  <pre>
+The Project Gutenberg EBook of Moby Dick
+*** START OF THIS PROJECT GUTENBERG EBOOK MOBY DICK ***
+  </pre>
+  <h1>Call me Ishmael.</h1>
+  <p>Some years ago—never mind how long precisely.</p>
+  <pre>
+*** END OF THIS PROJECT GUTENBERG EBOOK MOBY DICK ***
+End of Project Gutenberg license.
+  </pre>
+</body>
+</html>"#;
+        std::fs::write(&legacy_src, legacy_html).unwrap();
+        let res3 =
+            package_file_to_epub(&legacy_src, &legacy_dest, ImportableFormat::Html, "legacy_pg")
+                .unwrap();
+        assert_eq!(res3.metadata.title, "Moby Dick");
+        assert_eq!(res3.metadata.author.as_deref(), Some("Herman Melville"));
+        let xhtml3 = read_zip_entry_string(&legacy_dest, "OEBPS/ch001.xhtml");
+        assert!(xhtml3.contains("Call me Ishmael."));
+        assert!(xhtml3.contains("Some years ago"));
+        assert!(!xhtml3.contains("START OF THIS PROJECT GUTENBERG"));
+        assert!(!xhtml3.contains("End of Project Gutenberg license."));
     }
 }

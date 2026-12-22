@@ -1565,7 +1565,8 @@ export const messagesEs: Record<MessageKey, string> = {
   'home.viewAll': 'Ver todo',
   'home.greetingImport': 'Importar',
   'home.welcome.title': 'Empieza tu biblioteca',
-  'home.welcome.body': 'Importa un ePub o PDF, o prueba con un libro de muestra.',
+  'home.welcome.body':
+    'Importa un archivo EPUB, PDF, TXT, MD o HTML, o prueba con un libro de muestra.',
   'home.welcome.import': 'Importar libro',
   'home.welcome.sample': 'Abrir libro de muestra',
   'home.continue.progress': 'Progreso',
@@ -2259,7 +2260,7 @@ export const messagesEs: Record<MessageKey, string> = {
   tour_step_of: '{{current}} de {{total}}',
   tour_library_v1_1_title: 'Empieza tu biblioteca',
   tour_library_v1_1_body:
-    'Haz clic en «Importar libro» para añadir tus EPUB o PDF, o prueba con un libro gratis.',
+    'Haz clic en «Importar libro» para añadir tus archivos EPUB, PDF, TXT, MD o HTML, o prueba con un libro gratis.',
   tour_library_v1_2_title: 'Encuentra libros gratis',
   tour_library_v1_2_body:
     'Busca entre miles de clásicos de dominio público y añádelos a tu biblioteca.',
