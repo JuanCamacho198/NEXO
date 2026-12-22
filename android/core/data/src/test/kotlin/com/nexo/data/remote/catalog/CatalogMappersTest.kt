@@ -1,5 +1,6 @@
 package com.nexo.data.remote.catalog
 
+import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
 import com.nexo.domain.model.catalogError
@@ -81,6 +82,92 @@ class CatalogMappersTest {
         assertEquals("gutendex:1342", book?.id)
         assertEquals("Pride and Prejudice", book?.title)
         assertEquals(listOf("Austen, Jane"), book?.authors)
+    }
+
+    @Test fun gutendexMapper_extractsSupportedDownloadOptionsWithCharsetVariantsAndOrdersEpubFirst() {
+        val record =
+            GutendexRecord(
+                id = 1342,
+                title = "Pride and Prejudice",
+                authors = listOf(GutendexAuthor("Austen, Jane")),
+                copyright = false,
+                languages = listOf("en"),
+                formats =
+                    mapOf(
+                        "application/x-mobipocket-ebook" to "https://www.gutenberg.org/ebooks/1342.kf8.images",
+                        "application/rdf+xml" to "https://www.gutenberg.org/ebooks/1342.rdf",
+                        "text/plain; charset=us-ascii" to "https://www.gutenberg.org/files/1342/1342.txt",
+                        "text/plain; charset=utf-8" to "https://www.gutenberg.org/ebooks/1342.txt.utf-8",
+                        "text/plain" to "https://www.gutenberg.org/files/1342/1342-0.zip",
+                        "text/html" to "https://www.gutenberg.org/files/1342/1342-h.zip",
+                        "text/html; charset=utf-8" to "https://www.gutenberg.org/files/1342/1342-h/1342-h.htm",
+                        "application/pdf" to "https://www.gutenberg.org/ebooks/1342.pdf",
+                        "text/markdown; charset=utf-8" to "https://example.org/1342.md",
+                        "application/epub+zip" to "https://www.gutenberg.org/ebooks/1342.epub3.images",
+                        "text/x-markdown" to "http://insecure.example.org/1342.md",
+                    ),
+            )
+
+        val book = mapGutendexBook(record)
+
+        assertEquals(
+            listOf(
+                CatalogDownloadOption(
+                    format = "epub",
+                    url = "https://www.gutenberg.org/ebooks/1342.epub3.images",
+                    label = "EPUB",
+                    isRecommended = true,
+                ),
+                CatalogDownloadOption(
+                    format = "pdf",
+                    url = "https://www.gutenberg.org/ebooks/1342.pdf",
+                    label = "PDF",
+                    isRecommended = false,
+                ),
+                CatalogDownloadOption(
+                    format = "html",
+                    url = "https://www.gutenberg.org/files/1342/1342-h/1342-h.htm",
+                    label = "HTML",
+                    isRecommended = false,
+                ),
+                CatalogDownloadOption(
+                    format = "txt",
+                    url = "https://www.gutenberg.org/ebooks/1342.txt.utf-8",
+                    label = "TXT",
+                    isRecommended = false,
+                ),
+                CatalogDownloadOption(
+                    format = "md",
+                    url = "https://example.org/1342.md",
+                    label = "MD",
+                    isRecommended = false,
+                ),
+            ),
+            book?.downloadOptions,
+        )
+        assertEquals("https://www.gutenberg.org/ebooks/1342.epub3.images", book?.downloadUrl)
+    }
+
+    @Test fun gutendexMapper_fallsBackDownloadUrlToBestSupportedOptionWhenEpubAbsent() {
+        val record =
+            GutendexRecord(
+                id = 42,
+                title = "Plain Only",
+                authors = listOf(GutendexAuthor("Author")),
+                copyright = false,
+                formats =
+                    mapOf(
+                        "application/x-mobipocket-ebook" to "https://www.gutenberg.org/ebooks/42.mobi",
+                        "text/plain; charset=utf-8" to "https://www.gutenberg.org/ebooks/42.txt.utf-8",
+                    ),
+            )
+
+        val book = mapGutendexBook(record)
+
+        assertEquals(1, book?.downloadOptions?.size)
+        assertEquals("txt", book?.downloadOptions?.first()?.format)
+        assertFalse(book?.downloadOptions?.first()?.isRecommended ?: true)
+        assertEquals("https://www.gutenberg.org/ebooks/42.txt.utf-8", book?.downloadUrl)
     }
 
     @Test fun openLibraryMapper_excludesBorrowableDocs() {

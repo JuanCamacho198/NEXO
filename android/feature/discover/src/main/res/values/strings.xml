@@ -33,6 +33,7 @@
     <string name="discover_detail_subjects_label">SUBJECTS</string>
     <string name="discover_dismiss">Dismiss</string>
     <string name="discover_download">Download EPUB</string>
+    <string name="discover_download_format">Download %1$s</string>
     <string name="discover_download_cancel">Cancel download</string>
     <string name="discover_download_failed">The download failed. Try again.</string>
     <string name="discover_duplicate">This book is already in your library.</string>
@@ -48,7 +49,11 @@
     <string name="discover_error_upstream">The catalog is unavailable right now. Try again later.</string>
     <string name="discover_format_epub">EPUB</string>
     <string name="discover_format_html">HTML</string>
+    <string name="discover_format_md">MD</string>
     <string name="discover_format_mobi">MOBI</string>
+    <string name="discover_format_pdf">PDF</string>
+    <string name="discover_format_recommended">%1$s · Recommended</string>
+    <string name="discover_format_selector_label">FORMAT</string>
     <string name="discover_format_txt">TXT</string>
     <string name="discover_idle_source_empty">Nothing featured from %1$s. Pick another source to see the shelves.</string>
     <string name="discover_imported">Already on your shelf</string>

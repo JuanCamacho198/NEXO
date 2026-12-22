@@ -23,6 +23,7 @@ import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.discover.entriesFor
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
 import com.nexo.domain.session.ActiveUserProvider
@@ -1561,6 +1562,29 @@ class DiscoverViewModelTest {
 
             vm.startDownload()
             coVerify(exactly = 2) { useCase.invoke(any(), any()) }
+        }
+
+    @Test
+    fun startDownload_forwardsSelectedDownloadOptionToUseCase() =
+        runTest {
+            val htmlOption =
+                CatalogDownloadOption(
+                    format = "html",
+                    url = "https://www.gutenberg.org/files/1342/1342-h/1342-h.htm",
+                    label = "HTML",
+                )
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            coEvery { useCase.invoke(any(), any(), htmlOption) } returns
+                flowOf(
+                    DownloadImportState.Idle,
+                    DownloadImportState.Success(importedBook()),
+                )
+            val vm = DiscoverViewModel(FakeCatalogProvider(), downloadAndImportBookUseCase = useCase)
+            vm.openDetail("gutendex:1342")
+            vm.startDownload(htmlOption)
+
+            assertTrue(vm.uiState.value.download is DownloadImportState.Success)
+            coVerify(exactly = 1) { useCase.invoke(any(), any(), htmlOption) }
         }
 
     // ── U3-2 funnel: download start/complete/fail counters (egress runCatching-safe; assert via UI state) ──

@@ -1,6 +1,7 @@
 package com.nexo.data.remote.catalog
 
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.catalogError
 import kotlinx.serialization.SerialName
@@ -84,6 +85,7 @@ fun gutenbergCoverUrl(gutenbergId: Int): String? {
 /** Map a Gutendex record; null when in-copyright (excluded, never surfaced). */
 fun mapGutendexBook(record: GutendexRecord): CatalogBook? {
     if (!isGutendexPublicDomain(record)) return null
+    val options = extractCatalogDownloadOptions(record.formats)
     return CatalogBook(
         id = "gutendex:${record.id}",
         provider = BUILTIN_GUTENDEX,
@@ -92,13 +94,11 @@ fun mapGutendexBook(record: GutendexRecord): CatalogBook? {
         coverUrl = gutenbergCoverUrl(record.id),
         languages = record.languages,
         subjects = record.subjects,
-        downloadUrl =
-            runCatching {
-                resolveDownloadUrl(record.formats, preferEpub = true)
-            }.getOrNull(),
+        downloadUrl = options.firstOrNull()?.url,
         description = record.summaries.joinToString("\n\n").takeIf { it.isNotBlank() },
         isPublicDomain = record.copyright?.let { !it },
         formats = record.formats,
+        downloadOptions = options,
     )
 }
 
@@ -144,23 +144,90 @@ fun mapOpenLibraryAnyDoc(doc: OpenLibraryDoc): CatalogBook =
         internetArchiveId = doc.internetArchiveIds.firstOrNull(),
     )
 
-private val EPUB_MIMES = listOf("application/epub+zip", "application/x-mobipocket-ebook")
-private val FALLBACK_MIMES = listOf("text/plain", "text/html", "application/pdf")
+private const val FORMAT_EPUB = "epub"
+private const val FORMAT_PDF = "pdf"
+private const val FORMAT_HTML = "html"
+private const val FORMAT_TXT = "txt"
+private const val FORMAT_MD = "md"
+
+private val CANONICAL_FORMAT_ORDER = listOf(FORMAT_EPUB, FORMAT_PDF, FORMAT_HTML, FORMAT_TXT, FORMAT_MD)
+
+private const val SCORE_NON_ZIP = 4
+private const val SCORE_UTF8 = 2
+private const val SCORE_PRIMARY_MIME = 1
+
+private fun canonicalFormatForMime(rawMime: String): String? =
+    when (rawMime.substringBefore(';').trim().lowercase()) {
+        "application/epub+zip" -> FORMAT_EPUB
+        "application/pdf" -> FORMAT_PDF
+        "text/html", "application/xhtml+xml" -> FORMAT_HTML
+        "text/plain" -> FORMAT_TXT
+        "text/markdown", "text/x-markdown" -> FORMAT_MD
+        else -> null
+    }
+
+private fun formatCandidateScore(
+    rawMime: String,
+    url: String,
+): Int {
+    val lowerMime = rawMime.lowercase()
+    val path = url.substringBefore('?').lowercase()
+    var score = 0
+    if (!path.endsWith(".zip")) score += SCORE_NON_ZIP
+    if (lowerMime.contains("charset=utf-8") || path.contains("utf-8")) score += SCORE_UTF8
+    if (lowerMime.startsWith("text/html") || lowerMime.startsWith("text/markdown")) score += SCORE_PRIMARY_MIME
+    return score
+}
 
 /**
- * Deterministic download priority: EPUB-first (or fallback-first when
+ * Extracts all supported HTTPS download options from a catalog `formats` map
+ * (such as Gutendex's), matching MIME types with or without charset parameters.
+ *
+ * - Prefers non-`.zip` and UTF-8 variants when multiple entries map to the same
+ *   canonical format.
+ * - Deduplicates by canonical format (`epub`, `pdf`, `html`, `txt`, `md`).
+ * - Orders deterministically: `epub` first (`isRecommended = true`), then
+ *   `pdf`, `html`, `txt`, `md`.
+ * - Excludes unsupported formats (e.g. MOBI, RDF, images) and non-HTTPS URLs.
+ */
+fun extractCatalogDownloadOptions(formats: Map<String, String>): List<CatalogDownloadOption> {
+    val bestByFormat = mutableMapOf<String, Pair<Int, String>>()
+    for ((rawMime, url) in formats) {
+        if (!url.startsWith(HTTPS_PREFIX)) continue
+        val format = canonicalFormatForMime(rawMime) ?: continue
+        val score = formatCandidateScore(rawMime, url)
+        val existing = bestByFormat[format]
+        if (existing == null || score > existing.first) {
+            bestByFormat[format] = score to url
+        }
+    }
+    return CANONICAL_FORMAT_ORDER.mapNotNull { format ->
+        val (_, url) = bestByFormat[format] ?: return@mapNotNull null
+        CatalogDownloadOption(
+            format = format,
+            url = url,
+            label = format.uppercase(),
+            isRecommended = format == FORMAT_EPUB,
+        )
+    }
+}
+
+/**
+ * Deterministic download priority: EPUB-first (or non-EPUB fallback-first when
  * [preferEpub] is false). First `https://` match wins, else UNAVAILABLE_DOWNLOAD.
  */
 fun resolveDownloadUrl(
     formats: Map<String, String>,
     preferEpub: Boolean,
 ): String {
-    val order = if (preferEpub) EPUB_MIMES + FALLBACK_MIMES else FALLBACK_MIMES + EPUB_MIMES
-    for (mime in order) {
-        val url = formats[mime]
-        if (url != null && url.startsWith("https://")) return url
-    }
-    throw catalogError(CatalogErrorCode.UNAVAILABLE_DOWNLOAD, "no usable format")
+    val options = extractCatalogDownloadOptions(formats)
+    val chosen =
+        if (preferEpub) {
+            options.firstOrNull()
+        } else {
+            options.firstOrNull { it.format != FORMAT_EPUB } ?: options.firstOrNull()
+        }
+    return chosen?.url ?: throw catalogError(CatalogErrorCode.UNAVAILABLE_DOWNLOAD, "no usable format")
 }
 
 private fun normalizeText(value: String): String {
@@ -479,6 +546,15 @@ private class StandardEbooksEntryBuilder {
             downloadUrl = download,
             description = summary,
             isPublicDomain = true,
+            downloadOptions =
+                listOf(
+                    CatalogDownloadOption(
+                        format = FORMAT_EPUB,
+                        url = download,
+                        label = FORMAT_EPUB.uppercase(),
+                        isRecommended = true,
+                    ),
+                ),
         )
     }
 }

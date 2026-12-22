@@ -6,27 +6,211 @@ import org.commonmark.parser.Parser
 import org.commonmark.renderer.html.HtmlRenderer
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import org.jsoup.nodes.Entities
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
 import org.jsoup.safety.Safelist
+import java.io.File
+import java.util.Locale
+
+internal data class GutenbergResult(
+    val body: String,
+    val title: String? = null,
+    val author: String? = null,
+    val language: String? = null,
+)
+
+internal object GutenbergPreprocessor {
+    private val START_MARKER =
+        Regex("""\*\*\*\s*START OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*\*\*""", RegexOption.IGNORE_CASE)
+    private val END_MARKER =
+        Regex("""\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*\*\*""", RegexOption.IGNORE_CASE)
+    private val TITLE_LINE = Regex("""^Title\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+    private val AUTHOR_LINE = Regex("""^Author\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+    private val LANGUAGE_LINE = Regex("""^Language\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+
+    private val LANGUAGE_MAP =
+        mapOf(
+            "english" to "en",
+            "spanish" to "es",
+            "español" to "es",
+            "french" to "fr",
+            "français" to "fr",
+            "german" to "de",
+            "deutsch" to "de",
+            "italian" to "it",
+            "italiano" to "it",
+            "portuguese" to "pt",
+            "português" to "pt",
+            "dutch" to "nl",
+            "russian" to "ru",
+            "japanese" to "ja",
+            "chinese" to "zh",
+            "latin" to "la",
+        )
+
+    fun preprocess(text: String): GutenbergResult {
+        val startMatch = START_MARKER.find(text)
+        val preamble = if (startMatch != null) text.substring(0, startMatch.range.first) else ""
+        val afterStartIndex = if (startMatch != null) startMatch.range.last + 1 else 0
+        val endMatch = END_MARKER.find(text, startIndex = afterStartIndex)
+
+        var title: String? = null
+        var author: String? = null
+        var language: String? = null
+
+        if (preamble.isNotEmpty()) {
+            for (line in preamble.split('\n')) {
+                val trimmed = line.trim()
+                if (title == null) {
+                    TITLE_LINE.matchEntire(trimmed)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        title = it
+                    }
+                }
+                if (author == null) {
+                    AUTHOR_LINE.matchEntire(trimmed)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        author = it
+                    }
+                }
+                if (language == null) {
+                    LANGUAGE_LINE.matchEntire(trimmed)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        language = normalizeLanguage(it)
+                    }
+                }
+            }
+        }
+
+        val sliced =
+            if (startMatch != null || endMatch != null) {
+                val endIndex = endMatch?.range?.first ?: text.length
+                text.substring(afterStartIndex, endIndex).trim()
+            } else {
+                ""
+            }
+
+        val finalBody = if (sliced.isNotEmpty()) sliced else text
+        return GutenbergResult(
+            body = finalBody,
+            title = title,
+            author = author,
+            language = language,
+        )
+    }
+
+    private fun normalizeLanguage(raw: String): String {
+        val cleaned = raw.substringBefore(',').substringBefore(';').trim()
+        val mapped = LANGUAGE_MAP[cleaned.lowercase(Locale.US)]
+        return mapped ?: cleaned
+    }
+}
+
+internal object TxtParagraphFormatter {
+    private const val HARD_WRAP_MIN_LENGTH = 50
+    private const val HARD_WRAP_MAX_LENGTH = 85
+    private const val HARD_WRAP_RATIO_THRESHOLD = 0.45
+    private const val SHORT_INTENTIONAL_LINE_LIMIT = 45
+
+    private val PARAGRAPH_SPLIT_REGEX = Regex("""\n\s*\n+""")
+    private val SCENE_BREAK_REGEX = Regex("""^\s*(?:\*(?:\s*\*){2,}|-(?:\s*-){2,}|~(?:\s*~){2,})\s*$""")
+    private val SENTENCE_END_CHARS = setOf('.', '?', '!', ':', '»', '”', '"')
+    private val DIALOGUE_START_CHARS = setOf('—', '-', '"', '«', '“', '–')
+
+    fun isHardWrapped(text: String): Boolean {
+        val blocks = PARAGRAPH_SPLIT_REGEX.split(text.trim())
+        var totalNonFinal = 0
+        var hardWrappedCount = 0
+
+        for (block in blocks) {
+            val lines = block.split('\n').filter { it.isNotBlank() }
+            if (lines.size < 2) continue
+            for (i in 0 until lines.lastIndex) {
+                val line = lines[i].trimEnd()
+                totalNonFinal++
+                val endsWithSentencePunctuation = line.isNotEmpty() && line.last() in SENTENCE_END_CHARS
+                if (line.length in HARD_WRAP_MIN_LENGTH..HARD_WRAP_MAX_LENGTH && !endsWithSentencePunctuation) {
+                    hardWrappedCount++
+                }
+            }
+        }
+
+        return totalNonFinal > 0 &&
+            (hardWrappedCount.toDouble() / totalNonFinal.toDouble()) >= HARD_WRAP_RATIO_THRESHOLD
+    }
+
+    fun formatBlocksToXhtml(
+        text: String,
+        reflowHardWraps: Boolean,
+    ): String =
+        PARAGRAPH_SPLIT_REGEX
+            .split(text.trim())
+            .map { it.trim('\n', '\r') }
+            .filter { it.isNotBlank() }
+            .joinToString("\n") { block ->
+                if (SCENE_BREAK_REGEX.matches(block.trim())) {
+                    """<hr class="scene-break"/>"""
+                } else {
+                    renderParagraphBlock(block, reflowHardWraps)
+                }
+            }
+
+    private fun renderParagraphBlock(
+        block: String,
+        reflowHardWraps: Boolean,
+    ): String {
+        val rawLines = block.split('\n')
+        if (!reflowHardWraps) {
+            val content = rawLines.joinToString("<br/>\n") { line -> escapeXml(line.trimEnd()) }
+            return "<p>$content</p>"
+        }
+
+        val rendered = StringBuilder()
+        for (i in rawLines.indices) {
+            val curr = rawLines[i].trimEnd()
+            if (i == 0) {
+                rendered.append(escapeXml(curr))
+                continue
+            }
+            val prev = rawLines[i - 1].trimEnd()
+            if (shouldPreserveLineBreak(prev, curr)) {
+                rendered.append("<br/>\n")
+                rendered.append(escapeXml(curr))
+            } else {
+                rendered.append(' ')
+                rendered.append(escapeXml(curr.trimStart()))
+            }
+        }
+        return "<p>$rendered</p>"
+    }
+
+    private fun shouldPreserveLineBreak(
+        prevLine: String,
+        currLine: String,
+    ): Boolean {
+        val currTrimmedStart = currLine.trimStart()
+        val startsWithDialogue = currTrimmedStart.isNotEmpty() && currTrimmedStart.first() in DIALOGUE_START_CHARS
+        val currIndented = isIndentedLine(currLine)
+        val prevIndented = isIndentedLine(prevLine)
+        val prevIsShort = prevLine.trim().length < SHORT_INTENTIONAL_LINE_LIMIT
+        return startsWithDialogue || currIndented || prevIndented || prevIsShort
+    }
+
+    private fun isIndentedLine(line: String): Boolean = line.startsWith("  ") || line.startsWith("\t")
+}
 
 internal object TxtConverter {
     private const val MAX_HEADING_LENGTH = 100
     private const val MIN_SETEXT_UNDERLINE_LENGTH = 3
-    private const val MIN_TIER4_AVG_BODY_CHARS = 100
+    private const val MIN_AVG_BODY_CHARS = 100
     private const val LARGE_TEXT_THRESHOLD_CHARS = 50_000
     private const val TARGET_CHUNK_CHARS = 45_000
 
-    private val EXPLICIT_HEADING_REGEX =
-        Regex(
-            """^(Capítulo|Capitulo|Cap\.?|Chapter|Ch\.?|Parte|Part|Libro|Book|Tomo|Volumen|Vol\.?|Acto|Act|Sección|Seccion|Section)\s+(\d+|[IVXLCDM]+|Uno|Dos|Tres|Cuatro|Cinco|Seis|Siete|Ocho|Nueve|Diez|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)(?:\s*[:.\-—–]\s*.*)?$""",
-            RegexOption.IGNORE_CASE,
-        )
-    private val CJK_HEADING_REGEX = Regex("""^第[0-9零一二三四五六七八九十百千]+[章回节卷部篇册].*$""")
-    private val SPECIAL_SECTION_REGEX =
-        Regex(
-            """^(Prólogo|Prologo|Prologue|Prefacio|Preface|Introducción|Introduccion|Introduction|Epílogo|Epilogo|Epilogue|Postfacio|Afterword|Apéndice|Apendice|Appendix|Nota del autor|Author'?s Note)(?:\s*[:.\-—–]\s*.*)?$""",
-            RegexOption.IGNORE_CASE,
-        )
+    private val TEMPLATE_A_REGEX =
+        Regex("""^(\p{L}[\p{L}.]{0,20})\s+(\d+|[IVXLCDMivxlcdm]+)(?:\s*[:.\-—–]\s*.*)?$""")
+    private val TEMPLATE_B_REGEX =
+        Regex("""^(\p{L})\s*(\d+|[零〇一二三四五六七八九十百千]+)\s*(\p{L})(?:\s*[:.\-—–：]?\s*.*)?$""")
+    private val STRICT_ROMAN_REGEX =
+        Regex("""^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$""")
     private val SETEXT_UNDERLINE_REGEX = Regex("""^(=+|-+)$""")
     private val BARE_NUMERAL_REGEX = Regex("""^(?:[IVXLCDM]{1,7}|\d{1,4})\.?$""")
     private val PARAGRAPH_SPLIT_REGEX = Regex("""\n\s*\n+""")
@@ -37,52 +221,106 @@ internal object TxtConverter {
         val title: String,
     )
 
+    private data class StructuralMatch(
+        val key: String,
+        val number: Int,
+        val heading: DetectedHeading,
+    )
+
     fun convert(
         text: String,
         fallbackTitle: String,
     ): PackagedDocument {
-        val lines = text.split('\n')
+        val gutenberg = GutenbergPreprocessor.preprocess(text)
+        val body = gutenberg.body
+        val effectiveTitle = gutenberg.title ?: fallbackTitle
+        val reflowHardWraps = TxtParagraphFormatter.isHardWrapped(body)
+
+        val lines = body.split('\n')
         val headings = detectHeadings(lines)
-        if (headings.size >= 2) {
-            return buildMultiChapterDocument(lines, headings, fallbackTitle)
-        }
-        if (text.length > LARGE_TEXT_THRESHOLD_CHARS) {
-            return buildChunkedDocument(text, fallbackTitle)
-        }
-        val fileName = chapterFileName(0)
-        return PackagedDocument(
-            title = fallbackTitle,
-            chapters = listOf(PackagedChapter(fileName, fallbackTitle, paragraphsToXhtml(text))),
-            tocEntries = listOf(TocEntry(fallbackTitle, fileName)),
+        val baseDoc =
+            when {
+                headings.size >= 2 -> buildMultiChapterDocument(lines, headings, effectiveTitle, reflowHardWraps)
+                body.length > LARGE_TEXT_THRESHOLD_CHARS -> buildChunkedDocument(body, effectiveTitle, reflowHardWraps)
+                else -> {
+                    val fileName = chapterFileName(0)
+                    val bodyXhtml = TxtParagraphFormatter.formatBlocksToXhtml(body, reflowHardWraps)
+                    PackagedDocument(
+                        title = effectiveTitle,
+                        chapters = listOf(PackagedChapter(fileName, effectiveTitle, bodyXhtml)),
+                        tocEntries = listOf(TocEntry(effectiveTitle, fileName)),
+                    )
+                }
+            }
+        return baseDoc.copy(
+            author = gutenberg.author,
+            language = gutenberg.language,
         )
     }
 
     private fun detectHeadings(lines: List<String>): List<DetectedHeading> {
-        val tier1And2 = detectTier1And2Headings(lines)
-        if (tier1And2.size >= 2) return tier1And2
+        val tier1 = detectStructuralSequenceHeadings(lines)
+        if (tier1.size >= 2) return tier1
 
-        val tier3 = detectSetextHeadings(lines)
+        val tier2 = detectSetextHeadings(lines)
+        if (tier2.size >= 2) return tier2
+
+        val tier3 = detectBareNumeralHeadings(lines)
         if (tier3.size >= 2) return tier3
-
-        val tier4 = detectBareNumeralHeadings(lines)
-        if (tier4.size >= 2) return tier4
 
         return emptyList()
     }
 
-    private fun detectTier1And2Headings(lines: List<String>): List<DetectedHeading> =
-        lines.indices.mapNotNull { index ->
+    private fun detectStructuralSequenceHeadings(lines: List<String>): List<DetectedHeading> {
+        val groups = linkedMapOf<String, MutableList<StructuralMatch>>()
+
+        for (index in lines.indices) {
             val trimmed = lines[index].trim()
-            val matchesPattern =
-                EXPLICIT_HEADING_REGEX.matches(trimmed) ||
-                    CJK_HEADING_REGEX.matches(trimmed) ||
-                    SPECIAL_SECTION_REGEX.matches(trimmed)
-            if (isIsolatedCandidate(lines, index, trimmed) && matchesPattern) {
-                DetectedHeading(index, index + 1, trimmed)
-            } else {
-                null
-            }
+            if (!isIsolatedCandidate(lines, index, trimmed)) continue
+
+            val match = matchStructuralTemplate(index, trimmed) ?: continue
+            groups.getOrPut(match.key) { mutableListOf() }.add(match)
         }
+
+        val validHeadings = mutableListOf<DetectedHeading>()
+        for (matches in groups.values) {
+            if (matches.size < 2) continue
+            if (!isMonotonicIncreasing(matches.map { it.number })) continue
+            val groupHeadings = matches.map { it.heading }
+            if (!hasSubstantialAverageBody(lines, groupHeadings)) continue
+            validHeadings.addAll(groupHeadings)
+        }
+
+        return validHeadings.sortedBy { it.headingLineIndex }
+    }
+
+    private fun matchStructuralTemplate(
+        lineIndex: Int,
+        trimmed: String,
+    ): StructuralMatch? {
+        TEMPLATE_A_REGEX.matchEntire(trimmed)?.let { result ->
+            val prefix = result.groupValues[1].lowercase(Locale.ROOT)
+            val number = parseRomanOrArabic(result.groupValues[2]) ?: return null
+            return StructuralMatch(
+                key = "A:$prefix",
+                number = number,
+                heading = DetectedHeading(lineIndex, lineIndex + 1, trimmed),
+            )
+        }
+
+        TEMPLATE_B_REGEX.matchEntire(trimmed)?.let { result ->
+            val prefix = result.groupValues[1].lowercase(Locale.ROOT)
+            val number = parseCjkOrArabic(result.groupValues[2]) ?: return null
+            val suffix = result.groupValues[3].lowercase(Locale.ROOT)
+            return StructuralMatch(
+                key = "B:$prefix:$suffix",
+                number = number,
+                heading = DetectedHeading(lineIndex, lineIndex + 1, trimmed),
+            )
+        }
+
+        return null
+    }
 
     private fun detectSetextHeadings(lines: List<String>): List<DetectedHeading> =
         lines.indices.mapNotNull { index ->
@@ -110,31 +348,141 @@ internal object TxtConverter {
         val candidates =
             lines.indices.mapNotNull { index ->
                 val trimmed = lines[index].trim()
-                if (isIsolatedCandidate(lines, index, trimmed) && BARE_NUMERAL_REGEX.matches(trimmed)) {
-                    DetectedHeading(index, index + 1, trimmed)
-                } else {
-                    null
+                if (!isIsolatedCandidate(lines, index, trimmed) || !BARE_NUMERAL_REGEX.matches(trimmed)) {
+                    return@mapNotNull null
                 }
+                val number = parseRomanOrArabic(trimmed.removeSuffix(".")) ?: return@mapNotNull null
+                number to DetectedHeading(index, index + 1, trimmed)
             }
         if (candidates.size < 2) return emptyList()
 
-        val bodyLengths =
-            candidates.indices.map { pos ->
-                val bodyStart = candidates[pos].bodyStartLineIndex
-                val bodyEnd = if (pos + 1 < candidates.size) candidates[pos + 1].headingLineIndex else lines.size
-                if (bodyStart >= bodyEnd) {
-                    0
-                } else {
-                    lines
-                        .subList(bodyStart, bodyEnd)
-                        .joinToString("\n")
-                        .trim()
-                        .length
-                }
-            }
-        val avgBodyChars = bodyLengths.average()
-        return if (avgBodyChars >= MIN_TIER4_AVG_BODY_CHARS) candidates else emptyList()
+        val numbers = candidates.map { it.first }
+        if (!isStrictlyIncreasing(numbers)) return emptyList()
+
+        val headings = candidates.map { it.second }
+        return if (hasSubstantialAverageBody(lines, headings)) headings else emptyList()
     }
+
+    private fun isMonotonicIncreasing(numbers: List<Int>): Boolean {
+        if (numbers.size < 2) return false
+        var hasIncrease = false
+        for (i in 1 until numbers.size) {
+            if (numbers[i] < numbers[i - 1]) return false
+            if (numbers[i] > numbers[i - 1]) hasIncrease = true
+        }
+        return hasIncrease
+    }
+
+    private fun isStrictlyIncreasing(numbers: List<Int>): Boolean {
+        if (numbers.size < 2) return false
+        for (i in 1 until numbers.size) {
+            if (numbers[i] <= numbers[i - 1]) return false
+        }
+        return true
+    }
+
+    private fun hasSubstantialAverageBody(
+        lines: List<String>,
+        headings: List<DetectedHeading>,
+    ): Boolean {
+        if (headings.isEmpty()) return false
+        val avgBodyChars =
+            headings.indices
+                .map { pos ->
+                    val bodyStart = headings[pos].bodyStartLineIndex
+                    val bodyEnd = if (pos + 1 < headings.size) headings[pos + 1].headingLineIndex else lines.size
+                    if (bodyStart >= bodyEnd) {
+                        0
+                    } else {
+                        lines
+                            .subList(bodyStart, bodyEnd)
+                            .joinToString("\n")
+                            .trim()
+                            .length
+                    }
+                }.average()
+        return avgBodyChars >= MIN_AVG_BODY_CHARS
+    }
+
+    private fun parseRomanOrArabic(token: String): Int? = token.toIntOrNull()?.takeIf { it >= 0 } ?: parseRoman(token)
+
+    private fun parseRoman(raw: String): Int? {
+        val upper = raw.uppercase(Locale.US)
+        if (upper.isEmpty() || !STRICT_ROMAN_REGEX.matches(upper)) return null
+        var total = 0
+        var prev = 0
+        for (i in upper.lastIndex downTo 0) {
+            val value =
+                when (upper[i]) {
+                    'I' -> 1
+                    'V' -> 5
+                    'X' -> 10
+                    'L' -> 50
+                    'C' -> 100
+                    'D' -> 500
+                    'M' -> 1000
+                    else -> return null
+                }
+            if (value < prev) {
+                total -= value
+            } else {
+                total += value
+                prev = value
+            }
+        }
+        return total.takeIf { it > 0 }
+    }
+
+    private fun parseCjkOrArabic(token: String): Int? {
+        token.toIntOrNull()?.takeIf { it >= 0 }?.let { return it }
+        if (token.isEmpty()) return null
+
+        val hasUnit = token.any { it == '十' || it == '百' || it == '千' }
+        if (!hasUnit) {
+            var value = 0
+            for (ch in token) {
+                val digit = cjkDigit(ch) ?: return null
+                value = value * 10 + digit
+            }
+            return value
+        }
+
+        var total = 0
+        var current = 0
+        for (ch in token) {
+            val digit = cjkDigit(ch)
+            if (digit != null) {
+                current = digit
+            } else {
+                val unit =
+                    when (ch) {
+                        '十' -> 10
+                        '百' -> 100
+                        '千' -> 1000
+                        else -> return null
+                    }
+                val factor = if (current == 0) 1 else current
+                total += factor * unit
+                current = 0
+            }
+        }
+        return total + current
+    }
+
+    private fun cjkDigit(ch: Char): Int? =
+        when (ch) {
+            '零', '〇' -> 0
+            '一' -> 1
+            '二' -> 2
+            '三' -> 3
+            '四' -> 4
+            '五' -> 5
+            '六' -> 6
+            '七' -> 7
+            '八' -> 8
+            '九' -> 9
+            else -> null
+        }
 
     private fun isIsolatedCandidate(
         lines: List<String>,
@@ -156,7 +504,8 @@ internal object TxtConverter {
     private fun buildMultiChapterDocument(
         lines: List<String>,
         headings: List<DetectedHeading>,
-        fallbackTitle: String,
+        title: String,
+        reflowHardWraps: Boolean,
     ): PackagedDocument {
         val chapters = mutableListOf<PackagedChapter>()
         val toc = mutableListOf<TocEntry>()
@@ -164,8 +513,9 @@ internal object TxtConverter {
         val preface = lines.subList(0, headings.first().headingLineIndex).joinToString("\n").trim()
         if (preface.isNotEmpty()) {
             val fileName = chapterFileName(chapters.size)
-            chapters.add(PackagedChapter(fileName, fallbackTitle, paragraphsToXhtml(preface)))
-            toc.add(TocEntry(fallbackTitle, fileName))
+            val xhtml = TxtParagraphFormatter.formatBlocksToXhtml(preface, reflowHardWraps)
+            chapters.add(PackagedChapter(fileName, title, xhtml))
+            toc.add(TocEntry(title, fileName))
         }
 
         headings.forEachIndexed { pos, heading ->
@@ -181,7 +531,7 @@ internal object TxtConverter {
             val bodyHtml =
                 buildString {
                     append("""<h1 id="$headingId">${escapeXml(heading.title)}</h1>""")
-                    val paragraphs = paragraphsToXhtml(sectionBody)
+                    val paragraphs = TxtParagraphFormatter.formatBlocksToXhtml(sectionBody, reflowHardWraps)
                     if (paragraphs.isNotEmpty()) {
                         append('\n')
                         append(paragraphs)
@@ -192,7 +542,7 @@ internal object TxtConverter {
         }
 
         return PackagedDocument(
-            title = fallbackTitle,
+            title = title,
             chapters = chapters,
             tocEntries = toc,
         )
@@ -200,13 +550,14 @@ internal object TxtConverter {
 
     private fun buildChunkedDocument(
         text: String,
-        fallbackTitle: String,
+        title: String,
+        reflowHardWraps: Boolean,
     ): PackagedDocument {
         val paragraphs =
             PARAGRAPH_SPLIT_REGEX
                 .split(text.trim())
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
+                .map { it.trim('\n', '\r') }
+                .filter { it.isNotBlank() }
 
         val chunks = mutableListOf<String>()
         val current = StringBuilder()
@@ -224,30 +575,18 @@ internal object TxtConverter {
         val toc = mutableListOf<TocEntry>()
         chunks.forEachIndexed { index, chunk ->
             val fileName = chapterFileName(index)
-            val chunkTitle = "$fallbackTitle (${index + 1})"
-            chapters.add(PackagedChapter(fileName, chunkTitle, paragraphsToXhtml(chunk)))
+            val chunkTitle = "$title (${index + 1})"
+            val xhtml = TxtParagraphFormatter.formatBlocksToXhtml(chunk, reflowHardWraps)
+            chapters.add(PackagedChapter(fileName, chunkTitle, xhtml))
             toc.add(TocEntry(chunkTitle, fileName))
         }
 
         return PackagedDocument(
-            title = fallbackTitle,
+            title = title,
             chapters = chapters,
             tocEntries = toc,
         )
     }
-
-    private fun paragraphsToXhtml(text: String): String =
-        PARAGRAPH_SPLIT_REGEX
-            .split(text.trim())
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString("\n") { block ->
-                val content =
-                    block
-                        .split('\n')
-                        .joinToString("<br/>\n") { line -> escapeXml(line.trimEnd()) }
-                "<p>$content</p>"
-            }
 }
 
 internal object MarkdownConverter {
@@ -259,29 +598,125 @@ internal object MarkdownConverter {
     fun convert(
         text: String,
         fallbackTitle: String,
+        baseDir: File? = null,
     ): PackagedDocument {
         val (frontmatter, body) = extractFrontmatter(text)
         val renderedHtml = RENDERER.render(PARSER.parse(body))
-        val fileName = chapterFileName(0)
-        val sanitized = XhtmlSanitizer.cleanAndIndexHeadings(renderedHtml, fileName)
+        val fragmentDoc = XhtmlSanitizer.parseCleanedBody(renderedHtml)
+        val bodyEl = fragmentDoc.body()
 
+        val embedder = SimpleFormatImageEmbedder(baseDir)
+        val cover = extractMarkdownCover(frontmatter, bodyEl, embedder)
+        embedder.embedImagesInElement(bodyEl)
+
+        val firstH1 =
+            bodyEl
+                .selectFirst("h1")
+                ?.text()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
         val title =
             frontmatter["title"]?.takeIf { it.isNotBlank() }
-                ?: sanitized.firstH1
+                ?: firstH1
                 ?: fallbackTitle
         val author = frontmatter["author"]?.takeIf { it.isNotBlank() }
         val language = (frontmatter["language"] ?: frontmatter["lang"])?.takeIf { it.isNotBlank() }
         val description = frontmatter["description"]?.takeIf { it.isNotBlank() }
+
+        val topLevelH1Count = bodyEl.children().count { it.tagName().equals("h1", ignoreCase = true) }
+        val (chapters, tocEntries) =
+            if (topLevelH1Count >= 2) {
+                splitByTopLevelH1(bodyEl, title)
+            } else {
+                val fileName = chapterFileName(0)
+                val indexed = XhtmlSanitizer.indexHeadingsInBody(bodyEl, fileName)
+                listOf(PackagedChapter(fileName, title, indexed.bodyXhtml)) to
+                    indexed.tocEntries.ifEmpty { listOf(TocEntry(title, fileName)) }
+            }
 
         return PackagedDocument(
             title = title,
             author = author,
             language = language,
             description = description,
-            chapters = listOf(PackagedChapter(fileName, title, sanitized.bodyXhtml)),
-            tocEntries = sanitized.tocEntries.ifEmpty { listOf(TocEntry(title, fileName)) },
+            chapters = chapters,
+            tocEntries = tocEntries,
+            assets = embedder.assets,
+            cover = cover,
         )
     }
+
+    private fun extractMarkdownCover(
+        frontmatter: Map<String, String>,
+        bodyEl: Element,
+        embedder: SimpleFormatImageEmbedder,
+    ): PackagedCover? {
+        embedder.resolveCover(frontmatter["cover"])?.let { return it }
+
+        val firstChild = bodyEl.children().firstOrNull() ?: return null
+        val topImg =
+            when {
+                firstChild.tagName().equals("img", ignoreCase = true) -> firstChild
+                firstChild.tagName().equals("p", ignoreCase = true) &&
+                    firstChild.text().isBlank() &&
+                    firstChild.select("img").size == 1 -> firstChild.selectFirst("img")
+                else -> null
+            }
+        return topImg?.let { embedder.resolveCover(it.attr("src")) }
+    }
+
+    private fun splitByTopLevelH1(
+        bodyEl: Element,
+        documentTitle: String,
+    ): Pair<List<PackagedChapter>, List<TocEntry>> {
+        val preambleNodes = mutableListOf<Node>()
+        val sections = mutableListOf<Pair<String, MutableList<Node>>>()
+
+        for (node in bodyEl.childNodes().toList()) {
+            val isH1 = node is Element && node.tagName().equals("h1", ignoreCase = true)
+            if (isH1) {
+                val headingTitle = (node as Element).text().trim().ifEmpty { documentTitle }
+                sections.add(headingTitle to mutableListOf(node))
+            } else if (sections.isEmpty()) {
+                preambleNodes.add(node)
+            } else {
+                sections.last().second.add(node)
+            }
+        }
+
+        val chapters = mutableListOf<PackagedChapter>()
+        val toc = mutableListOf<TocEntry>()
+
+        if (hasMeaningfulContent(preambleNodes)) {
+            val fileName = chapterFileName(chapters.size)
+            val sectionDoc = XhtmlSanitizer.createEmptyBodyDocument()
+            preambleNodes.forEach { sectionDoc.body().appendChild(it.clone()) }
+            val indexed = XhtmlSanitizer.indexHeadingsInBody(sectionDoc.body(), fileName)
+            chapters.add(PackagedChapter(fileName, documentTitle, indexed.bodyXhtml))
+            toc.add(TocEntry(documentTitle, fileName))
+            toc.addAll(indexed.tocEntries)
+        }
+
+        for ((headingTitle, nodes) in sections) {
+            val fileName = chapterFileName(chapters.size)
+            val sectionDoc = XhtmlSanitizer.createEmptyBodyDocument()
+            nodes.forEach { sectionDoc.body().appendChild(it.clone()) }
+            val indexed = XhtmlSanitizer.indexHeadingsInBody(sectionDoc.body(), fileName, linkFirstH1ToFile = true)
+            chapters.add(PackagedChapter(fileName, headingTitle, indexed.bodyXhtml))
+            toc.addAll(indexed.tocEntries.ifEmpty { listOf(TocEntry(headingTitle, fileName)) })
+        }
+
+        return chapters to toc
+    }
+
+    private fun hasMeaningfulContent(nodes: List<Node>): Boolean =
+        nodes.any { node ->
+            when (node) {
+                is TextNode -> node.text().isNotBlank()
+                is Element -> true
+                else -> false
+            }
+        }
 
     private fun extractFrontmatter(text: String): Pair<Map<String, String>, String> {
         if (!text.startsWith("---\n")) return emptyMap<String, String>() to text
@@ -299,7 +734,7 @@ internal object MarkdownConverter {
         val metadata = mutableMapOf<String, String>()
         for (i in 1 until closingIndex) {
             val match = FRONTMATTER_KEY_VALUE.matchEntire(lines[i].trim()) ?: continue
-            val key = match.groupValues[1].lowercase()
+            val key = match.groupValues[1].lowercase(Locale.US)
             val value = stripQuotes(match.groupValues[2].trim())
             if (value.isNotEmpty()) metadata[key] = value
         }
@@ -320,9 +755,12 @@ internal object MarkdownConverter {
 }
 
 internal object HtmlConverter {
+    private val COVER_HINT_KEYWORDS = listOf("cover", "portada", "cubierta")
+
     fun convert(
         html: String,
         fallbackTitle: String,
+        baseDir: File? = null,
     ): PackagedDocument {
         val doc = Jsoup.parse(html)
         val title = doc.title().trim().takeIf { it.isNotEmpty() } ?: fallbackTitle
@@ -343,8 +781,15 @@ internal object HtmlConverter {
             htmlEl?.attr("lang")?.trim()?.takeIf { it.isNotEmpty() }
                 ?: htmlEl?.attr("xml:lang")?.trim()?.takeIf { it.isNotEmpty() }
 
+        val embedder = SimpleFormatImageEmbedder(baseDir)
+        val cover = extractHtmlCover(doc, embedder)
+
+        val fragmentDoc = XhtmlSanitizer.parseCleanedBody(doc.body().html())
+        val bodyEl = fragmentDoc.body()
+        embedder.embedImagesInElement(bodyEl)
+
         val fileName = chapterFileName(0)
-        val sanitized = XhtmlSanitizer.cleanAndIndexHeadings(doc.body().html(), fileName)
+        val sanitized = XhtmlSanitizer.indexHeadingsInBody(bodyEl, fileName)
 
         return PackagedDocument(
             title = title,
@@ -353,7 +798,40 @@ internal object HtmlConverter {
             description = description,
             chapters = listOf(PackagedChapter(fileName, title, sanitized.bodyXhtml)),
             tocEntries = sanitized.tocEntries.ifEmpty { listOf(TocEntry(title, fileName)) },
+            assets = embedder.assets,
+            cover = cover,
         )
+    }
+
+    private fun extractHtmlCover(
+        doc: Document,
+        embedder: SimpleFormatImageEmbedder,
+    ): PackagedCover? {
+        val ogImage =
+            doc
+                .selectFirst("meta[property~=(?i)^og:image$]")
+                ?.attr("content")
+        embedder.resolveCover(ogImage)?.let { return it }
+
+        val metaCover =
+            doc
+                .selectFirst("meta[name~=(?i)^cover$]")
+                ?.attr("content")
+        embedder.resolveCover(metaCover)?.let { return it }
+
+        for (img in doc.body().select("img[src]")) {
+            val hints =
+                listOf(
+                    img.attr("alt"),
+                    img.attr("src"),
+                    img.attr("class"),
+                    img.attr("id"),
+                ).joinToString(" ").lowercase(Locale.US)
+            if (COVER_HINT_KEYWORDS.any { keyword -> hints.contains(keyword) }) {
+                embedder.resolveCover(img.attr("src"))?.let { return it }
+            }
+        }
+        return null
     }
 }
 
@@ -371,30 +849,37 @@ internal object XhtmlSanitizer {
             .addAttributes(":all", "id", "class", "lang", "dir")
             .addAttributes("a", "href", "title")
             .addAttributes("img", "src", "alt", "title", "width", "height")
+            .addProtocols("img", "src", "data")
             .addAttributes("td", "colspan", "rowspan")
             .addAttributes("th", "colspan", "rowspan", "scope")
             .preserveRelativeLinks(true)
 
-    fun cleanAndIndexHeadings(
-        rawBodyHtml: String,
-        chapterFileName: String,
-    ): SanitizedXhtml {
+    fun parseCleanedBody(rawBodyHtml: String): Document {
         val cleanedHtml = Jsoup.clean(rawBodyHtml, "https://nexo.local/", READER_SAFELIST)
-        val fragmentDoc = Jsoup.parseBodyFragment(cleanedHtml)
-        fragmentDoc
-            .outputSettings()
-            .syntax(Document.OutputSettings.Syntax.xml)
-            .escapeMode(Entities.EscapeMode.xhtml)
-            .charset(Charsets.UTF_8)
-            .prettyPrint(false)
+        return Jsoup.parseBodyFragment(cleanedHtml).apply {
+            configureXhtmlOutput(this)
+        }
+    }
 
+    fun createEmptyBodyDocument(): Document =
+        Jsoup.parseBodyFragment("").apply {
+            configureXhtmlOutput(this)
+        }
+
+    fun indexHeadingsInBody(
+        body: Element,
+        chapterFileName: String,
+        linkFirstH1ToFile: Boolean = false,
+    ): SanitizedXhtml {
         val toc = mutableListOf<TocEntry>()
         var firstH1: String? = null
+        var linkedFirstH1 = false
         var headingCounter = 0
 
-        for (heading in fragmentDoc.body().select("h1, h2, h3")) {
+        for (heading in body.select("h1, h2, h3")) {
             val text = heading.text().trim()
-            if (heading.tagName().equals("h1", ignoreCase = true) && firstH1 == null && text.isNotEmpty()) {
+            val isH1 = heading.tagName().equals("h1", ignoreCase = true)
+            if (isH1 && firstH1 == null && text.isNotEmpty()) {
                 firstH1 = text
             }
             val id =
@@ -403,14 +888,30 @@ internal object XhtmlSanitizer {
                     "h-$headingCounter".also { generated -> heading.attr("id", generated) }
                 }
             if (text.isNotEmpty()) {
-                toc.add(TocEntry(text, "$chapterFileName#$id"))
+                val href =
+                    if (linkFirstH1ToFile && isH1 && !linkedFirstH1) {
+                        linkedFirstH1 = true
+                        chapterFileName
+                    } else {
+                        "$chapterFileName#$id"
+                    }
+                toc.add(TocEntry(text, href))
             }
         }
 
         return SanitizedXhtml(
-            bodyXhtml = fragmentDoc.body().html(),
+            bodyXhtml = body.html(),
             tocEntries = toc,
             firstH1 = firstH1,
         )
+    }
+
+    private fun configureXhtmlOutput(document: Document) {
+        document
+            .outputSettings()
+            .syntax(Document.OutputSettings.Syntax.xml)
+            .escapeMode(Entities.EscapeMode.xhtml)
+            .charset(Charsets.UTF_8)
+            .prettyPrint(false)
     }
 }

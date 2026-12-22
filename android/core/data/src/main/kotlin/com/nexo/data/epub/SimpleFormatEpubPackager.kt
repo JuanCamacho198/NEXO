@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -20,10 +21,13 @@ import java.util.zip.ZipOutputStream
  * archive at import time so they inherit the full EPUB reader, highlight, TTS,
  * and cross-device CFI sync pipeline.
  */
-enum class SimpleBookFormat {
-    TXT,
-    MARKDOWN,
-    HTML,
+enum class SimpleBookFormat(
+    internal val sourceTag: String,
+    internal val badgeLabel: String,
+) {
+    TXT(sourceTag = "txt", badgeLabel = "TXT"),
+    MARKDOWN(sourceTag = "md", badgeLabel = "MD"),
+    HTML(sourceTag = "html", badgeLabel = "HTML"),
 }
 
 /**
@@ -41,21 +45,42 @@ object SimpleFormatEpubPackager {
     private const val CSS_ENTRY = "OEBPS/style.css"
     private const val DEFAULT_LANGUAGE = "en"
     private const val DEFAULT_TITLE = "Untitled"
+    private const val UUID_BYTE_COUNT = 16
+    private const val UUID_VERSION_INDEX = 6
+    private const val UUID_VARIANT_INDEX = 8
+    private const val UUID_VERSION_MASK = 0x0F
+    private const val UUID_VERSION_5_BITS = 0x50
+    private const val UUID_VARIANT_MASK = 0x3F
+    private const val UUID_VARIANT_RFC4122_BITS = 0x80
 
     fun packageToBytes(
         input: ByteArray,
         format: SimpleBookFormat,
         fallbackTitle: String,
+        baseDir: File? = null,
     ): ByteArray {
         val text = decodeTextWithFallback(input)
         val safeFallback = fallbackTitle.trim().ifEmpty { DEFAULT_TITLE }
         val document =
             when (format) {
                 SimpleBookFormat.TXT -> TxtConverter.convert(text, safeFallback)
-                SimpleBookFormat.MARKDOWN -> MarkdownConverter.convert(text, safeFallback)
-                SimpleBookFormat.HTML -> HtmlConverter.convert(text, safeFallback)
+                SimpleBookFormat.MARKDOWN -> MarkdownConverter.convert(text, safeFallback, baseDir)
+                SimpleBookFormat.HTML -> HtmlConverter.convert(text, safeFallback, baseDir)
             }
-        return assembleEpub(document)
+        val bookUid = deterministicBookUid(input)
+        val cover =
+            document.cover
+                ?: PackagedCover(
+                    extension = "png",
+                    mediaType = "image/png",
+                    bytes =
+                        SimpleFormatCoverGenerator.generatePngCover(
+                            title = document.title,
+                            author = document.author,
+                            format = format,
+                        ),
+                )
+        return assembleEpub(document, format, bookUid, cover)
     }
 
     fun packageToFile(
@@ -63,15 +88,32 @@ object SimpleFormatEpubPackager {
         format: SimpleBookFormat,
         fallbackTitle: String,
         outputFile: File,
+        baseDir: File? = null,
     ) {
         val inputBytes = inputStream.use { it.readBytes() }
-        val epubBytes = packageToBytes(inputBytes, format, fallbackTitle)
+        val epubBytes = packageToBytes(inputBytes, format, fallbackTitle, baseDir)
         outputFile.parentFile?.mkdirs()
         outputFile.writeBytes(epubBytes)
     }
 
-    private fun assembleEpub(document: PackagedDocument): ByteArray {
-        val bookUid = "urn:uuid:${UUID.randomUUID()}"
+    internal fun deterministicBookUid(input: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input)
+        val uuidBytes = digest.copyOf(UUID_BYTE_COUNT)
+        uuidBytes[UUID_VERSION_INDEX] =
+            ((uuidBytes[UUID_VERSION_INDEX].toInt() and UUID_VERSION_MASK) or UUID_VERSION_5_BITS).toByte()
+        uuidBytes[UUID_VARIANT_INDEX] =
+            ((uuidBytes[UUID_VARIANT_INDEX].toInt() and UUID_VARIANT_MASK) or UUID_VARIANT_RFC4122_BITS).toByte()
+        val buffer = ByteBuffer.wrap(uuidBytes)
+        val uuid = UUID(buffer.long, buffer.long)
+        return "urn:uuid:$uuid"
+    }
+
+    private fun assembleEpub(
+        document: PackagedDocument,
+        format: SimpleBookFormat,
+        bookUid: String,
+        cover: PackagedCover,
+    ): ByteArray {
         val language = document.language?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_LANGUAGE
         val modified = utcTimestamp()
         val chapters =
@@ -95,7 +137,7 @@ object SimpleFormatEpubPackager {
             writeDeflatedEntry(
                 zos,
                 OPF_ENTRY,
-                buildOpf(document, bookUid, language, modified, chapters),
+                buildOpf(document, format, bookUid, language, modified, chapters, cover),
             )
 
             // 4. OEBPS/nav.xhtml & OEBPS/toc.ncx
@@ -105,7 +147,13 @@ object SimpleFormatEpubPackager {
             // 5. OEBPS/style.css
             writeDeflatedEntry(zos, CSS_ENTRY, DEFAULT_STYLESHEET)
 
-            // 6. Chapter XHTML files
+            // 6. Cover image & embedded image assets
+            writeDeflatedBytes(zos, "OEBPS/images/cover.${cover.extension}", cover.bytes)
+            document.assets.forEach { asset ->
+                writeDeflatedBytes(zos, "OEBPS/${asset.href}", asset.bytes)
+            }
+
+            // 7. Chapter XHTML files
             chapters.forEach { chapter ->
                 writeDeflatedEntry(
                     zos,
@@ -140,7 +188,14 @@ object SimpleFormatEpubPackager {
         name: String,
         content: String,
     ) {
-        val bytes = content.toByteArray(Charsets.UTF_8)
+        writeDeflatedBytes(zos, name, content.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun writeDeflatedBytes(
+        zos: ZipOutputStream,
+        name: String,
+        bytes: ByteArray,
+    ) {
         zos.putNextEntry(ZipEntry(name))
         zos.write(bytes)
         zos.closeEntry()
@@ -156,12 +211,15 @@ object SimpleFormatEpubPackager {
         </container>
         """.trimIndent()
 
+    @Suppress("LongParameterList")
     private fun buildOpf(
         document: PackagedDocument,
+        format: SimpleBookFormat,
         bookUid: String,
         language: String,
         modified: String,
         chapters: List<PackagedChapter>,
+        cover: PackagedCover,
     ): String =
         buildString {
             appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
@@ -177,11 +235,23 @@ object SimpleFormatEpubPackager {
                 appendLine("""    <dc:description>${escapeXml(description)}</dc:description>""")
             }
             appendLine("""    <meta property="dcterms:modified">$modified</meta>""")
+            appendLine("""    <meta name="nexo:source-format" content="${escapeXmlAttr(format.sourceTag)}"/>""")
+            appendLine("""    <meta name="cover" content="cover-image"/>""")
             appendLine("""  </metadata>""")
             appendLine("""  <manifest>""")
             appendLine("""    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>""")
             appendLine("""    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>""")
             appendLine("""    <item id="css" href="style.css" media-type="text/css"/>""")
+            appendLine(
+                """    <item id="cover-image" href="images/cover.${escapeXmlAttr(cover.extension)}" """ +
+                    """media-type="${escapeXmlAttr(cover.mediaType)}" properties="cover-image"/>""",
+            )
+            document.assets.forEach { asset ->
+                appendLine(
+                    """    <item id="${escapeXmlAttr(asset.id)}" href="${escapeXmlAttr(asset.href)}" """ +
+                        """media-type="${escapeXmlAttr(asset.mediaType)}"/>""",
+                )
+            }
             chapters.forEachIndexed { index, chapter ->
                 val id = chapterId(index)
                 appendLine("""    <item id="$id" href="${escapeXmlAttr(chapter.fileName)}" media-type="application/xhtml+xml"/>""")
@@ -312,6 +382,13 @@ object SimpleFormatEpubPackager {
           border-top: 1px solid rgba(128, 128, 128, 0.35);
           margin: 1.5em 0;
         }
+        hr.scene-break {
+          border: 0;
+          height: 1px;
+          width: 30%;
+          margin: 1.75em auto;
+          background: rgba(128, 128, 128, 0.45);
+        }
         img {
           max-width: 100%;
           height: auto;
@@ -326,6 +403,8 @@ internal data class PackagedDocument(
     val description: String? = null,
     val chapters: List<PackagedChapter>,
     val tocEntries: List<TocEntry>,
+    val assets: List<PackagedAsset> = emptyList(),
+    val cover: PackagedCover? = null,
 )
 
 internal data class PackagedChapter(

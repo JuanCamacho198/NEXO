@@ -8,6 +8,7 @@ import com.nexo.data.remote.catalog.PagedResult
 import com.nexo.domain.discover.DiscoverDetailStatus
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
 import com.nexo.domain.session.ActiveUserProvider
@@ -176,6 +177,38 @@ class DiscoverSectionViewModelTest {
 
             vm.openDetail(card.id)
             vm.startDownload()
+
+            assertEquals(DownloadImportState.Importing, vm.uiState.value.download)
+        }
+
+    @Test
+    fun startDownload_forwardsSelectedDownloadOptionToUseCase() =
+        runTest {
+            val txtOption =
+                CatalogDownloadOption(
+                    format = "txt",
+                    url = "https://www.gutenberg.org/ebooks/1.txt.utf-8",
+                    label = "TXT",
+                )
+            val card =
+                book("gutendex:1", "One").copy(
+                    downloadUrl = "https://www.gutenberg.org/ebooks/1.epub3.images",
+                    downloadOptions = listOf(txtOption),
+                )
+            val useCase = mockk<DownloadAndImportBookUseCase>()
+            coEvery { useCase.invoke("account-1", card, txtOption) } returns flowOf(DownloadImportState.Importing)
+            val vm =
+                DiscoverSectionViewModelFactory(
+                    catalogProvider = FakeSectionProvider(firstPage = PagedResult(listOf(card), null, 1)),
+                    sectionTitle = "Gutendex",
+                    sort = null,
+                    sourceId = "builtin:gutendex",
+                    downloadAndImportBookUseCase = useCase,
+                    activeUser = ActiveUserProvider().apply { set("account-1") },
+                ).create(DiscoverSectionViewModel::class.java)
+
+            vm.openDetail(card.id)
+            vm.startDownload(txtOption)
 
             assertEquals(DownloadImportState.Importing, vm.uiState.value.download)
         }

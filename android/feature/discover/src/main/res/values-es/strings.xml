@@ -33,6 +33,7 @@
     <string name="discover_detail_subjects_label">TEMAS</string>
     <string name="discover_dismiss">Cerrar</string>
     <string name="discover_download">Descargar EPUB</string>
+    <string name="discover_download_format">Descargar %1$s</string>
     <string name="discover_download_cancel">Cancelar descarga</string>
     <string name="discover_download_failed">No pudimos descargar el libro. Intenta de nuevo.</string>
     <string name="discover_duplicate">Este libro ya está en tu biblioteca.</string>
@@ -48,7 +49,11 @@
     <string name="discover_error_upstream">El catálogo no está disponible ahora. Inténtalo más tarde.</string>
     <string name="discover_format_epub">EPUB</string>
     <string name="discover_format_html">HTML</string>
+    <string name="discover_format_md">MD</string>
     <string name="discover_format_mobi">MOBI</string>
+    <string name="discover_format_pdf">PDF</string>
+    <string name="discover_format_recommended">%1$s · Recomendado</string>
+    <string name="discover_format_selector_label">FORMATO</string>
     <string name="discover_format_txt">TXT</string>
     <string name="discover_idle_source_empty">No hay destacados de %1$s. Elige otra fuente para ver las estanterías.</string>
     <string name="discover_imported">Ya está en tu estantería</string>

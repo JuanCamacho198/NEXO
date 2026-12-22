@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +43,7 @@ import com.nexo.data.remote.catalog.CatalogSources
 import com.nexo.domain.access.resolveAccess
 import com.nexo.domain.discover.DiscoverDetailStatus
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.feature.discover.R
 import com.nexo.ui.components.BookSynopsis
@@ -84,7 +86,7 @@ fun DiscoverDetailSheet(
     detail: CatalogBook?,
     detailStatus: DiscoverDetailStatus,
     download: DownloadImportState = DownloadImportState.Idle,
-    onDownload: (() -> Unit)? = null,
+    onDownload: ((CatalogDownloadOption?) -> Unit)? = null,
     onCancelDownload: () -> Unit = {},
     onDismiss: () -> Unit,
     /**
@@ -119,6 +121,8 @@ fun DiscoverDetailSheet(
     if (detailStatus == DiscoverDetailStatus.CLOSED) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showReadAccess by remember(detailStatus) { mutableStateOf(false) }
+    var selectedOptionIndex by remember(detail?.id, detail?.downloadOptions) { mutableIntStateOf(0) }
+    val selectedOption = detail?.downloadOptions?.getOrNull(selectedOptionIndex) ?: detail?.downloadOptions?.firstOrNull()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -154,6 +158,8 @@ fun DiscoverDetailSheet(
                 DiscoverDetailContent(
                     detail = detail,
                     download = download,
+                    selectedOptionIndex = selectedOptionIndex,
+                    onSelectOption = { index -> selectedOptionIndex = index },
                     onDownload = onDownload,
                     onCancelDownload = onCancelDownload,
                     accessState = accessState,
@@ -176,7 +182,7 @@ fun DiscoverDetailSheet(
         ReadAccessSheet(
             state = accessState ?: remember(detail) { derivedAccess(detail) },
             download = download,
-            onDownloadInApp = { onDownload?.invoke() },
+            onDownloadInApp = { onDownload?.invoke(selectedOption) },
             onCancelDownload = onCancelDownload,
             onRetry = onRetryAccess,
             onAllowConsent = onAllowAccessConsent,
@@ -215,7 +221,9 @@ private fun derivedAccess(detail: CatalogBook): AccessResolverState =
 private fun DiscoverDetailContent(
     detail: CatalogBook,
     download: DownloadImportState,
-    onDownload: (() -> Unit)?,
+    selectedOptionIndex: Int,
+    onSelectOption: (Int) -> Unit,
+    onDownload: ((CatalogDownloadOption?) -> Unit)?,
     onCancelDownload: () -> Unit,
     accessState: AccessResolverState?,
     addonName: String?,
@@ -230,6 +238,10 @@ private fun DiscoverDetailContent(
     val uriHandler = LocalUriHandler.current
     val externalLink = discoverExternalLink(detail)
     val effectiveAccess = accessState ?: remember(detail) { derivedAccess(detail) }
+    val showsInteractiveFormatSelector =
+        effectiveAccess is AccessResolverState.Loaded &&
+            effectiveAccess.access.canDownloadInApp &&
+            detail.downloadOptions.isNotEmpty()
     Column(
         modifier =
             Modifier
@@ -245,9 +257,11 @@ private fun DiscoverDetailContent(
 
         BookSynopsis(text = detail.description, fadeColor = colors.surface)
 
-        val formatLabels = discoverFormatLabels(detail.formats)
-        if (formatLabels.isNotEmpty()) {
-            DiscoverDetailChipRow(labels = formatLabels.map { stringResource(it) })
+        if (!showsInteractiveFormatSelector) {
+            val formatLabels = discoverFormatLabels(detail.formats)
+            if (formatLabels.isNotEmpty()) {
+                DiscoverDetailChipRow(labels = formatLabels.map { stringResource(it) })
+            }
         }
 
         NexoDivider()
@@ -255,6 +269,8 @@ private fun DiscoverDetailContent(
         DiscoverAccessSection(
             detail = detail,
             download = download,
+            selectedOptionIndex = selectedOptionIndex,
+            onSelectOption = onSelectOption,
             onDownload = onDownload,
             onCancelDownload = onCancelDownload,
             accessState = effectiveAccess,
@@ -302,7 +318,9 @@ private fun DiscoverDetailContent(
 private fun DiscoverAccessSection(
     detail: CatalogBook,
     download: DownloadImportState,
-    onDownload: (() -> Unit)?,
+    selectedOptionIndex: Int,
+    onSelectOption: (Int) -> Unit,
+    onDownload: ((CatalogDownloadOption?) -> Unit)?,
     onCancelDownload: () -> Unit,
     accessState: AccessResolverState,
     addonName: String?,
@@ -315,6 +333,11 @@ private fun DiscoverAccessSection(
 ) {
     val colors = nexoColors
     val addonId = remember(detail) { CatalogSources.addonIdOf(detail.provider) }
+    val selectedOption = detail.downloadOptions.getOrNull(selectedOptionIndex) ?: detail.downloadOptions.firstOrNull()
+    val canSelectFormat =
+        detail.downloadOptions.isNotEmpty() &&
+            download !is DownloadImportState.Success &&
+            download !is DownloadImportState.Duplicate
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -337,10 +360,19 @@ private fun DiscoverAccessSection(
             }
             is AccessResolverState.Loaded -> {
                 if (accessState.access.canDownloadInApp) {
+                    if (canSelectFormat) {
+                        DiscoverFormatSelector(
+                            options = detail.downloadOptions,
+                            selectedIndex = selectedOptionIndex,
+                            enabled = download !is DownloadImportState.Downloading && download !is DownloadImportState.Importing,
+                            onSelect = onSelectOption,
+                        )
+                    }
                     if (onDownload != null) {
                         DiscoverDownloadCta(
                             download = download,
-                            onDownload = onDownload,
+                            selectedOption = selectedOption,
+                            onDownload = { onDownload(selectedOption) },
                             onCancelDownload = onCancelDownload,
                             formatBytes = formatBytes,
                         )
@@ -348,7 +380,7 @@ private fun DiscoverAccessSection(
                         // Host without the download bridge (the "Ver todo"
                         // section screen): preserve the external-open CTA for
                         // the gated PD download rather than a dead one.
-                        val gatedUrl = accessState.access.downloadUrl
+                        val gatedUrl = selectedOption?.url ?: accessState.access.downloadUrl
                         if (gatedUrl != null) {
                             val uriHandler = LocalUriHandler.current
                             NexoButton(
@@ -357,7 +389,7 @@ private fun DiscoverAccessSection(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = stringResource(R.string.discover_download),
+                                    text = downloadCtaLabel(selectedOption),
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
@@ -448,6 +480,56 @@ private fun DiscoverAccessSection(
 }
 
 /**
+ * Selectable format pills shown when a catalog book exposes downloadable
+ * formats (`EPUB · Recommended`, `PDF`, `HTML`, `TXT`, `MD`).
+ */
+@Composable
+private fun DiscoverFormatSelector(
+    options: List<CatalogDownloadOption>,
+    selectedIndex: Int,
+    enabled: Boolean,
+    onSelect: (Int) -> Unit,
+) {
+    val chips =
+        options.mapIndexed { index, option ->
+            val baseLabel = formatOptionBaseLabel(option)
+            val label =
+                if (option.isRecommended) {
+                    stringResource(R.string.discover_format_recommended, baseLabel)
+                } else {
+                    baseLabel
+                }
+            DiscoverChip(label = label, selected = index == selectedIndex)
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        DiscoverDetailLabel(text = stringResource(R.string.discover_format_selector_label))
+        DiscoverChipRow(
+            chips = chips,
+            onChipClick = { index -> if (enabled) onSelect(index) },
+        )
+    }
+}
+
+@Composable
+private fun formatOptionBaseLabel(option: CatalogDownloadOption): String =
+    when (option.format.lowercase()) {
+        "epub" -> stringResource(R.string.discover_format_epub)
+        "pdf" -> stringResource(R.string.discover_format_pdf)
+        "html" -> stringResource(R.string.discover_format_html)
+        "txt" -> stringResource(R.string.discover_format_txt)
+        "md" -> stringResource(R.string.discover_format_md)
+        else -> option.label
+    }
+
+@Composable
+private fun downloadCtaLabel(selectedOption: CatalogDownloadOption?): String =
+    if (selectedOption != null) {
+        stringResource(R.string.discover_download_format, formatOptionBaseLabel(selectedOption))
+    } else {
+        stringResource(R.string.discover_download)
+    }
+
+/**
  * State-driven download CTA: `Idle` enables the download, in-flight states show
  * progress plus an explicit cancel, `Success` is a disabled confirmation,
  * `Duplicate` is a neutral message and `Failure` is an inline error with retry.
@@ -455,6 +537,7 @@ private fun DiscoverAccessSection(
 @Composable
 private fun DiscoverDownloadCta(
     download: DownloadImportState,
+    selectedOption: CatalogDownloadOption?,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     formatBytes: (Long) -> String,
@@ -472,7 +555,7 @@ private fun DiscoverDownloadCta(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = stringResource(R.string.discover_download),
+                        text = downloadCtaLabel(selectedOption),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
