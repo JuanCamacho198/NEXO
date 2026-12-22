@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -104,6 +105,7 @@ fun ReaderScreen(
     val voicePackStatuses by viewModel.voicePackManager.statuses.collectAsStateWithLifecycle()
     val totalTtsStorageBytes by viewModel.voicePackManager.totalStorageBytes.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val view = LocalView.current
     val uiScope = rememberCoroutineScope()
 
@@ -556,7 +558,7 @@ fun ReaderScreen(
                         }
                         if (freed > 0L) {
                             val msg =
-                                context.getString(
+                                resources.getString(
                                     com.nexo.feature.reader.R.string.read_aloud_delete_freed,
                                     formatMegabytes(freed),
                                 )
