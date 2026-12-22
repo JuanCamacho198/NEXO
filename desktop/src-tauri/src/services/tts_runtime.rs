@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use libloading::Library;
@@ -28,6 +28,8 @@ const TTS_RUNTIME_DIR: &str = "tts-runtime";
 const SHERPA_ONNX_VERSION: &str = "v1.11.5";
 const RUNTIME_USER_AGENT: &str = "Nexo/Desktop (ReadAloudRuntime)";
 const MAX_RUNTIME_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB safety cap
+const RUNTIME_PROGRESS_THROTTLE_MS: u128 = 150;
+const RUNTIME_PROGRESS_MIN_BYTES: u64 = 131_072; // 128 KiB
 
 // ============================================================================
 // Official `sherpa-onnx` v1.11.5 C-API FFI definitions (`sherpa-onnx/c-api/c-api.h`)
@@ -196,6 +198,7 @@ pub struct TtsRuntimeStatusDto {
     pub runtime_dir: String,
     pub library_path: Option<String>,
     pub error: Option<String>,
+    pub estimated_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -218,6 +221,8 @@ pub enum TtsRuntimeError {
     SynthesisFailed(String),
     #[error("Runtime download already in progress")]
     DownloadInProgress,
+    #[error("Runtime download cancelled")]
+    Cancelled,
     #[error("Unsupported platform for automatic runtime download: {0}")]
     UnsupportedPlatform(String),
     #[error("Runtime download failed: {0}")]
@@ -236,6 +241,7 @@ impl TtsRuntimeError {
             Self::EngineInit(_) => "TTS_ENGINE_INIT_ERROR",
             Self::SynthesisFailed(_) => "TTS_SYNTHESIS_ERROR",
             Self::DownloadInProgress => "TTS_RUNTIME_DOWNLOADING",
+            Self::Cancelled => "TTS_DOWNLOAD_CANCELLED",
             Self::UnsupportedPlatform(_) => "TTS_RUNTIME_UNSUPPORTED_PLATFORM",
             Self::DownloadFailed(_) => "TTS_RUNTIME_DOWNLOAD_ERROR",
             Self::Pack(err) => err.code(),
@@ -361,12 +367,14 @@ impl TtsRuntimeManager {
 
     pub fn runtime_status(&self, app_data_dir: &Path) -> TtsRuntimeStatusDto {
         let dir = Self::runtime_dir(app_data_dir);
+        let estimated_bytes = platform_runtime_estimated_bytes();
         match discover_library_path(app_data_dir) {
             Some(path) => TtsRuntimeStatusDto {
                 available: true,
                 runtime_dir: dir.to_string_lossy().into_owned(),
                 library_path: Some(path.to_string_lossy().into_owned()),
                 error: None,
+                estimated_bytes,
             },
             None => TtsRuntimeStatusDto {
                 available: false,
@@ -377,6 +385,7 @@ impl TtsRuntimeManager {
                     platform_library_filename(),
                     dir.display()
                 )),
+                estimated_bytes,
             },
         }
     }
@@ -395,8 +404,27 @@ impl TtsRuntimeManager {
         &self,
         app_data_dir: &Path,
     ) -> Result<TtsRuntimeStatusDto, TtsRuntimeError> {
+        self.ensure_runtime_with_progress(app_data_dir, None, |_, _, _| {}).await
+    }
+
+    /// Download and extract the platform `sherpa-onnx` shared runtime archive with
+    /// optional cancellation and throttled progress callbacks `(bytes_downloaded, total_bytes, stage)`.
+    /// `stage` is `"downloading"` during HTTP transfer and `"extracting"` during archive extraction.
+    pub async fn ensure_runtime_with_progress<F>(
+        &self,
+        app_data_dir: &Path,
+        cancel: Option<Arc<AtomicBool>>,
+        mut on_progress: F,
+    ) -> Result<TtsRuntimeStatusDto, TtsRuntimeError>
+    where
+        F: FnMut(u64, u64, &str),
+    {
         if discover_library_path(app_data_dir).is_some() {
             return Ok(self.runtime_status(app_data_dir));
+        }
+
+        if cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
+            return Err(TtsRuntimeError::Cancelled);
         }
 
         if self
@@ -407,7 +435,12 @@ impl TtsRuntimeManager {
             return Err(TtsRuntimeError::DownloadInProgress);
         }
 
-        let result = download_and_extract_runtime(app_data_dir).await;
+        let result = download_and_extract_runtime_with_progress(
+            app_data_dir,
+            cancel.as_deref(),
+            &mut on_progress,
+        )
+        .await;
         self.downloading.store(false, Ordering::SeqCst);
         result?;
 
@@ -625,6 +658,29 @@ pub fn platform_library_filename() -> &'static str {
     }
 }
 
+pub fn platform_runtime_estimated_bytes() -> u64 {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        22_927_777 // ~22 MB (sherpa-onnx-v1.11.5-win-x64-shared.tar.bz2)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        36_082_364 // ~34 MB (sherpa-onnx-v1.11.5-osx-universal2-shared.tar.bz2)
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        23_413_973 // ~22 MB (sherpa-onnx-v1.11.5-linux-x64-shared.tar.bz2)
+    }
+    #[cfg(not(any(
+        all(target_os = "windows", target_arch = "x86_64"),
+        target_os = "macos",
+        all(target_os = "linux", target_arch = "x86_64"),
+    )))]
+    {
+        25_165_824 // ~24 MB fallback estimate
+    }
+}
+
 pub fn platform_runtime_download_url() -> Result<&'static str, TtsRuntimeError> {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
@@ -690,13 +746,24 @@ pub fn discover_library_path(app_data_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-async fn download_and_extract_runtime(app_data_dir: &Path) -> Result<(), TtsRuntimeError> {
+async fn download_and_extract_runtime_with_progress<F>(
+    app_data_dir: &Path,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut F,
+) -> Result<(), TtsRuntimeError>
+where
+    F: FnMut(u64, u64, &str),
+{
     let url = platform_runtime_download_url()?;
     let runtime_dir = TtsRuntimeManager::runtime_dir(app_data_dir);
     fs::create_dir_all(&runtime_dir).map_err(|e| TtsRuntimeError::Io(e.to_string()))?;
 
     let part_path = runtime_dir.join(format!("sherpa-onnx-{SHERPA_ONNX_VERSION}.part"));
     let _ = fs::remove_file(&part_path);
+
+    if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+        return Err(TtsRuntimeError::Cancelled);
+    }
 
     let client = reqwest::Client::builder()
         .user_agent(RUNTIME_USER_AGENT)
@@ -716,10 +783,26 @@ async fn download_and_extract_runtime(app_data_dir: &Path) -> Result<(), TtsRunt
         )));
     }
 
+    let total_bytes = response.content_length().unwrap_or_else(platform_runtime_estimated_bytes);
+    if total_bytes > MAX_RUNTIME_DOWNLOAD_BYTES {
+        return Err(TtsRuntimeError::DownloadFailed(
+            "Runtime archive exceeded safety size limit".to_string(),
+        ));
+    }
+
+    on_progress(0, total_bytes, "downloading");
+
     let mut file = File::create(&part_path).map_err(|e| TtsRuntimeError::Io(e.to_string()))?;
     let mut downloaded: u64 = 0;
+    let mut last_emit = Instant::now();
+    let mut last_emitted_bytes: u64 = 0;
     let mut stream = response.bytes_stream();
     while let Some(chunk_res) = stream.next().await {
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            drop(file);
+            let _ = fs::remove_file(&part_path);
+            return Err(TtsRuntimeError::Cancelled);
+        }
         let chunk = match chunk_res {
             Ok(c) => c,
             Err(e) => {
@@ -741,9 +824,27 @@ async fn download_and_extract_runtime(app_data_dir: &Path) -> Result<(), TtsRunt
             let _ = fs::remove_file(&part_path);
             return Err(TtsRuntimeError::Io(e.to_string()));
         }
+
+        let bytes_delta = downloaded.saturating_sub(last_emitted_bytes);
+        if last_emit.elapsed().as_millis() >= RUNTIME_PROGRESS_THROTTLE_MS
+            || bytes_delta >= RUNTIME_PROGRESS_MIN_BYTES
+        {
+            on_progress(downloaded, total_bytes, "downloading");
+            last_emit = Instant::now();
+            last_emitted_bytes = downloaded;
+        }
     }
+
+    if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+        drop(file);
+        let _ = fs::remove_file(&part_path);
+        return Err(TtsRuntimeError::Cancelled);
+    }
+
     file.flush().map_err(|e| TtsRuntimeError::Io(e.to_string()))?;
     drop(file);
+
+    on_progress(downloaded, total_bytes, "extracting");
 
     let extract_res = tokio::task::spawn_blocking({
         let part_path = part_path.clone();
@@ -909,5 +1010,47 @@ mod tests {
         assert_eq!(cfg.model.num_threads, 2);
         assert!(std::mem::size_of::<SherpaOnnxOfflineTtsConfig>() > 0);
         assert!(std::mem::size_of::<SherpaOnnxGeneratedAudio>() > 0);
+    }
+
+    #[test]
+    fn platform_runtime_estimated_bytes_is_positive_and_within_limit() {
+        let estimated = platform_runtime_estimated_bytes();
+        assert!(estimated >= 10 * 1024 * 1024);
+        assert!(estimated < MAX_RUNTIME_DOWNLOAD_BYTES);
+    }
+
+    #[tokio::test]
+    async fn ensure_runtime_with_progress_skips_download_when_library_present() {
+        let dir = tempdir().unwrap();
+        let lib_dir = TtsRuntimeManager::runtime_dir(dir.path()).join("lib");
+        fs::create_dir_all(&lib_dir).unwrap();
+        fs::write(lib_dir.join(platform_library_filename()), b"stub-lib").unwrap();
+
+        let mgr = TtsRuntimeManager::new();
+        let mut progress_calls = 0usize;
+        let status = mgr
+            .ensure_runtime_with_progress(dir.path(), None, |_, _, _| {
+                progress_calls += 1;
+            })
+            .await
+            .unwrap();
+        assert!(status.available);
+        assert_eq!(progress_calls, 0);
+    }
+
+    #[tokio::test]
+    async fn ensure_runtime_with_progress_aborts_when_pre_cancelled() {
+        if std::env::var("SHERPA_ONNX_LIB_DIR").is_ok() {
+            return;
+        }
+        let dir = tempdir().unwrap();
+        let mgr = TtsRuntimeManager::new();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let err = mgr
+            .ensure_runtime_with_progress(dir.path(), Some(cancel), |_, _, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TtsRuntimeError::Cancelled));
+        assert_eq!(err.code(), "TTS_DOWNLOAD_CANCELLED");
     }
 }

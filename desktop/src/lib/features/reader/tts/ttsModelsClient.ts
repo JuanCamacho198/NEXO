@@ -55,7 +55,7 @@ export const FALLBACK_VOICE_PACKS: VoicePack[] = [
     badgeEn: 'Recommended',
     language: 'es',
     region: 'neutral',
-    sizeBytes: 89_128_960,
+    sizeBytes: 349_886_476,
     sha256: '',
     downloadUrl: '',
     license: 'Apache-2.0',
@@ -79,7 +79,7 @@ export const FALLBACK_VOICE_PACKS: VoicePack[] = [
     badgeEn: 'MX Accent',
     language: 'es',
     region: 'mx',
-    sizeBytes: 36_700_160,
+    sizeBytes: 67_207_890,
     sha256: '',
     downloadUrl: '',
     license: 'MIT',
@@ -98,7 +98,7 @@ export const FALLBACK_VOICE_PACKS: VoicePack[] = [
     badgeEn: 'ES Accent',
     language: 'es',
     region: 'es',
-    sizeBytes: 36_700_160,
+    sizeBytes: 67_184_952,
     sha256: '',
     downloadUrl: '',
     license: 'MIT',
@@ -117,7 +117,7 @@ export const FALLBACK_VOICE_PACKS: VoicePack[] = [
     badgeEn: 'AR Accent',
     language: 'es',
     region: 'ar',
-    sizeBytes: 36_700_160,
+    sizeBytes: 115_562_134,
     sha256: '',
     downloadUrl: '',
     license: 'MIT',
@@ -184,6 +184,7 @@ export async function getRuntimeStatus(): Promise<TtsRuntimeStatus> {
       runtimeDir: '',
       libraryPath: null,
       error: 'Neural TTS runtime requires the Tauri desktop app.',
+      estimatedBytes: 22_927_777,
     };
   }
   return await invoke<TtsRuntimeStatus>('tts_runtime_status');

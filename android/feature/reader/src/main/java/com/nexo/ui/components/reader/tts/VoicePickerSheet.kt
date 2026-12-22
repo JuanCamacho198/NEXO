@@ -142,7 +142,7 @@ fun VoicePickerSheet(
                 items(packs, key = { it.id }) { pack ->
                     val status =
                         statuses[pack.id]
-                            ?: if (pack.isBuiltIn) VoicePackStatus.Installed else VoicePackStatus.NotInstalled
+                            ?: if (pack.isBuiltIn) VoicePackStatus.Installed() else VoicePackStatus.NotInstalled
                     val isSelected = pack.id == selectedPackId
 
                     VoicePackCard(
@@ -281,10 +281,13 @@ private fun VoicePackCard(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text =
-                            if (pack.sizeBytes <= 0L) {
-                                stringResource(R.string.read_aloud_size_zero)
-                            } else {
-                                stringResource(R.string.read_aloud_size_approx, pack.sizeMb)
+                            when {
+                                pack.isBuiltIn || (pack.sizeBytes <= 0L && (status as? VoicePackStatus.Installed)?.installedBytes ?: 0L <= 0L) ->
+                                    stringResource(R.string.read_aloud_size_zero)
+                                status is VoicePackStatus.Installed && status.installedBytes > 0L ->
+                                    formatMegabytes(status.installedBytes)
+                                else ->
+                                    stringResource(R.string.read_aloud_size_approx, pack.sizeMb)
                             },
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textSecondary,
@@ -386,7 +389,11 @@ private fun VoicePackCard(
                     }
                 }
 
-                VoicePackStatus.Installed -> {
+                is VoicePackStatus.Installed -> {
+                    val installedSizeLabel =
+                        formatMegabytes(
+                            if (status.installedBytes > 0L) status.installedBytes else pack.sizeBytes,
+                        )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -439,7 +446,7 @@ private fun VoicePackCard(
                                         stringResource(
                                             R.string.read_aloud_delete_with_size,
                                             stringResource(R.string.read_aloud_delete),
-                                            pack.sizeMb,
+                                            installedSizeLabel,
                                         ),
                                     color = colors.errorSoft,
                                     style = MaterialTheme.typography.labelMedium,

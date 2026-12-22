@@ -37,6 +37,12 @@ class VoicePackManagerTest {
         val kokoro = VoicePackCatalog.findById("kokoro-hd")!!
         assertEquals(4, kokoro.speakers.size)
         assertTrue(VoicePackCatalog.findById("device")!!.isBuiltIn)
+
+        // Honest real HTTP Content-Length sizes (not understated placeholders)
+        assertEquals(334, kokoro.sizeMb)
+        assertEquals(64, VoicePackCatalog.findById("piper-es-mx")!!.sizeMb)
+        assertEquals(64, VoicePackCatalog.findById("piper-es-es")!!.sizeMb)
+        assertEquals(110, VoicePackCatalog.findById("piper-es-ar")!!.sizeMb)
     }
 
     @Test
@@ -47,7 +53,7 @@ class VoicePackManagerTest {
             val manager = VoicePackManager(modelsRootDir = root, scope = this, ioDispatcher = dispatcher)
 
             val statuses = manager.statuses.value
-            assertEquals(VoicePackStatus.Installed, statuses[VoicePackCatalog.DEVICE_ID])
+            assertEquals(VoicePackStatus.Installed(installedBytes = 0L), statuses[VoicePackCatalog.DEVICE_ID])
             assertEquals(VoicePackStatus.NotInstalled, statuses[VoicePackCatalog.KOKORO_HD_ID])
             assertEquals(VoicePackStatus.NotInstalled, statuses[VoicePackCatalog.PIPER_ES_MX_ID])
             assertEquals(0L, manager.totalStorageBytes.value)
@@ -92,10 +98,21 @@ class VoicePackManagerTest {
             manager.downloadPack(VoicePackCatalog.PIPER_ES_MX_ID)?.join()
             advanceUntilIdle()
 
-            assertEquals(VoicePackStatus.Installed, manager.statuses.value[VoicePackCatalog.PIPER_ES_MX_ID])
+            val installedStatus = manager.statuses.value[VoicePackCatalog.PIPER_ES_MX_ID]
+            assertTrue("Expected Installed status, got $installedStatus", installedStatus is VoicePackStatus.Installed)
+            val expectedBytes = manager.packStorageBytes(VoicePackCatalog.PIPER_ES_MX_ID)
+            assertTrue(expectedBytes > 0L)
+            assertEquals(expectedBytes, (installedStatus as VoicePackStatus.Installed).installedBytes)
+            assertEquals(expectedBytes, manager.totalStorageBytes.value)
             assertTrue(manager.isInstalled(VoicePackCatalog.PIPER_ES_MX_ID))
             assertTrue(File(manager.packDir(VoicePackCatalog.PIPER_ES_MX_ID), VoicePackManager.MANIFEST_FILE_NAME).isFile)
-            assertTrue(manager.totalStorageBytes.value > 0L)
+
+            // Re-scanning on disk reports the same installedBytes
+            manager.refreshStatuses()
+            assertEquals(
+                VoicePackStatus.Installed(installedBytes = expectedBytes),
+                manager.statuses.value[VoicePackCatalog.PIPER_ES_MX_ID],
+            )
 
             val resolved = manager.resolveModelFiles(VoicePackCatalog.PIPER_ES_MX_ID)
             assertTrue("Expected InstalledModelFiles.Piper, got $resolved", resolved is InstalledModelFiles.Piper)
@@ -146,7 +163,12 @@ class VoicePackManagerTest {
             manager.downloadPack(VoicePackCatalog.KOKORO_HD_ID)?.join()
             advanceUntilIdle()
 
-            assertEquals(VoicePackStatus.Installed, manager.statuses.value[VoicePackCatalog.KOKORO_HD_ID])
+            val kokoroStatus = manager.statuses.value[VoicePackCatalog.KOKORO_HD_ID]
+            assertTrue("Expected Installed status, got $kokoroStatus", kokoroStatus is VoicePackStatus.Installed)
+            assertEquals(
+                manager.packStorageBytes(VoicePackCatalog.KOKORO_HD_ID),
+                (kokoroStatus as VoicePackStatus.Installed).installedBytes,
+            )
             val resolved = manager.resolveModelFiles(VoicePackCatalog.KOKORO_HD_ID)
             assertNotNull(resolved)
             assertTrue(resolved is InstalledModelFiles.Kokoro)
@@ -200,7 +222,12 @@ class VoicePackManagerTest {
             manager.downloadPack(VoicePackCatalog.PIPER_ES_AR_ID)?.join()
             advanceUntilIdle()
 
-            assertEquals(VoicePackStatus.Installed, manager.statuses.value[VoicePackCatalog.PIPER_ES_AR_ID])
+            val arStatus = manager.statuses.value[VoicePackCatalog.PIPER_ES_AR_ID]
+            assertTrue("Expected Installed status, got $arStatus", arStatus is VoicePackStatus.Installed)
+            assertEquals(
+                manager.packStorageBytes(VoicePackCatalog.PIPER_ES_AR_ID),
+                (arStatus as VoicePackStatus.Installed).installedBytes,
+            )
             val resolved = manager.resolveModelFiles(VoicePackCatalog.PIPER_ES_AR_ID)
             assertTrue(resolved is InstalledModelFiles.Piper)
         }

@@ -20,6 +20,8 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::tts_runtime::{platform_runtime_estimated_bytes, TtsRuntimeError, TtsRuntimeManager};
+
 pub const TTS_DOWNLOAD_PROGRESS_EVENT: &str = "tts://download-progress";
 const TTS_MODELS_DIR: &str = "tts-models";
 const MANIFEST_FILENAME: &str = "manifest.json";
@@ -180,7 +182,7 @@ pub fn catalog_entries() -> Vec<CatalogEntry> {
             badge_en: "Recommended",
             language: "es",
             region: "neutral",
-            size_bytes: 89_128_960,
+            size_bytes: 349_886_476,
             sha256: "",
             download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
             license: "Apache-2.0",
@@ -198,7 +200,7 @@ pub fn catalog_entries() -> Vec<CatalogEntry> {
             badge_en: "MX Accent",
             language: "es",
             region: "mx",
-            size_bytes: 36_700_160,
+            size_bytes: 67_207_890,
             sha256: "",
             download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_MX-claude-high.tar.bz2",
             license: "MIT",
@@ -216,7 +218,7 @@ pub fn catalog_entries() -> Vec<CatalogEntry> {
             badge_en: "ES Accent",
             language: "es",
             region: "es",
-            size_bytes: 36_700_160,
+            size_bytes: 67_184_952,
             sha256: "",
             download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_ES-davefx-medium.tar.bz2",
             license: "MIT",
@@ -234,7 +236,7 @@ pub fn catalog_entries() -> Vec<CatalogEntry> {
             badge_en: "AR Accent",
             language: "es",
             region: "ar",
-            size_bytes: 36_700_160,
+            size_bytes: 115_562_134,
             sha256: "",
             download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_AR-daniela-high.tar.bz2",
             license: "MIT",
@@ -394,6 +396,21 @@ impl TtsModelManager {
         &self,
         app_data_dir: &Path,
         pack_id: &str,
+        emit: F,
+    ) -> Result<VoicePackDto, TtsModelError>
+    where
+        F: FnMut(TtsDownloadProgressEvent),
+    {
+        self.download_voice_pack_with_runtime(app_data_dir, pack_id, None, emit).await
+    }
+
+    /// Download a voice pack, automatically installing the `sherpa-onnx` TTS runtime first
+    /// when `runtime` is provided and the runtime library is not yet installed.
+    pub async fn download_voice_pack_with_runtime<F>(
+        &self,
+        app_data_dir: &Path,
+        pack_id: &str,
+        runtime: Option<&TtsRuntimeManager>,
         mut emit: F,
     ) -> Result<VoicePackDto, TtsModelError>
     where
@@ -409,6 +426,76 @@ impl TtsModelManager {
         }
 
         let cancel = self.register_active_download(pack_id, entry.size_bytes)?;
+
+        if let Some(rt) = runtime {
+            if !rt.runtime_status(app_data_dir).available {
+                let runtime_est = platform_runtime_estimated_bytes();
+                self.update_active_progress(pack_id, 0, runtime_est, false);
+                emit(TtsDownloadProgressEvent {
+                    pack_id: pack_id.to_string(),
+                    phase: "downloading_runtime".to_string(),
+                    bytes_downloaded: 0,
+                    total_bytes: runtime_est,
+                    message: None,
+                });
+
+                let rt_res = rt
+                    .ensure_runtime_with_progress(
+                        app_data_dir,
+                        Some(cancel.clone()),
+                        |downloaded, total, stage| {
+                            let is_extracting = stage == "extracting";
+                            self.update_active_progress(pack_id, downloaded, total, is_extracting);
+                            emit(TtsDownloadProgressEvent {
+                                pack_id: pack_id.to_string(),
+                                phase: if is_extracting {
+                                    "verifying_runtime".to_string()
+                                } else {
+                                    "downloading_runtime".to_string()
+                                },
+                                bytes_downloaded: downloaded,
+                                total_bytes: total,
+                                message: None,
+                            });
+                        },
+                    )
+                    .await;
+
+                if let Err(rt_err) = rt_res {
+                    self.unregister_active_download(pack_id);
+                    let mapped = match rt_err {
+                        TtsRuntimeError::Cancelled => TtsModelError::Cancelled,
+                        other => TtsModelError::Network(other.to_string()),
+                    };
+                    let phase = if matches!(mapped, TtsModelError::Cancelled) {
+                        "cancelled"
+                    } else {
+                        "error"
+                    };
+                    emit(TtsDownloadProgressEvent {
+                        pack_id: pack_id.to_string(),
+                        phase: phase.to_string(),
+                        bytes_downloaded: 0,
+                        total_bytes: entry.size_bytes,
+                        message: Some(mapped.to_string()),
+                    });
+                    return Err(mapped);
+                }
+            }
+        }
+
+        if cancel.load(Ordering::SeqCst) {
+            self.unregister_active_download(pack_id);
+            emit(TtsDownloadProgressEvent {
+                pack_id: pack_id.to_string(),
+                phase: "cancelled".to_string(),
+                bytes_downloaded: 0,
+                total_bytes: entry.size_bytes,
+                message: Some(TtsModelError::Cancelled.to_string()),
+            });
+            return Err(TtsModelError::Cancelled);
+        }
+
         let result = self.run_download(app_data_dir, &entry, cancel, &mut emit).await;
         self.unregister_active_download(pack_id);
 
@@ -1156,6 +1243,12 @@ mod tests {
         let kokoro = entries.iter().find(|e| e.id == "kokoro-hd").unwrap();
         assert_eq!(kokoro.engine, "sherpa-kokoro");
         assert!(kokoro.speakers.len() >= 4);
+        // Real measured HTTP Content-Length sizes, comfortably under MAX_PACK_DOWNLOAD_BYTES.
+        assert_eq!(kokoro.size_bytes, 349_886_476);
+        assert!(kokoro.size_bytes < MAX_PACK_DOWNLOAD_BYTES);
+        assert_eq!(entries.iter().find(|e| e.id == "piper-es-mx").unwrap().size_bytes, 67_207_890);
+        assert_eq!(entries.iter().find(|e| e.id == "piper-es-es").unwrap().size_bytes, 67_184_952);
+        assert_eq!(entries.iter().find(|e| e.id == "piper-es-ar").unwrap().size_bytes, 115_562_134);
     }
 
     #[test]

@@ -18,9 +18,16 @@ export interface VoiceSpeaker {
   label: string;
 }
 
+export type VoiceDownloadPhase = 'downloading_runtime' | 'verifying_runtime' | 'downloading';
+
 export type VoicePackStatus =
   | { status: 'not_installed' }
-  | { status: 'downloading'; bytesDownloaded: number; totalBytes: number }
+  | {
+      status: 'downloading';
+      bytesDownloaded: number;
+      totalBytes: number;
+      phase?: VoiceDownloadPhase;
+    }
   | { status: 'verifying' }
   | { status: 'installed'; installedBytes: number }
   | { status: 'error'; message: string };
@@ -47,7 +54,15 @@ export interface VoicePack {
 
 export interface TtsDownloadProgressEvent {
   packId: string;
-  phase: 'downloading' | 'verifying' | 'installed' | 'cancelled' | 'error' | string;
+  phase:
+    | 'downloading_runtime'
+    | 'verifying_runtime'
+    | 'downloading'
+    | 'verifying'
+    | 'installed'
+    | 'cancelled'
+    | 'error'
+    | string;
   bytesDownloaded: number;
   totalBytes: number;
   message?: string | null;
@@ -78,6 +93,7 @@ export interface TtsRuntimeStatus {
   runtimeDir: string;
   libraryPath?: string | null;
   error?: string | null;
+  estimatedBytes?: number;
 }
 
 export interface SynthesizedAudio {

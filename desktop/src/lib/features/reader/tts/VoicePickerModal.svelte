@@ -18,11 +18,32 @@
   let { controller, locale = 'es' }: Props = $props();
 
   const isEs = $derived(locale.toLowerCase().startsWith('es'));
+  const needsRuntimeDownload = $derived(
+    controller.runtimeStatus !== null && !controller.runtimeStatus.available,
+  );
+  const runtimeEstimatedBytes = $derived(controller.runtimeStatus?.estimatedBytes ?? 22_927_777);
 
   function formatMb(bytes: number): string {
     if (bytes <= 0) return '0 MB';
     const mb = bytes / (1024 * 1024);
     return mb < 1 ? '< 1 MB' : `${Math.round(mb)} MB`;
+  }
+
+  function formatDownloadProgress(bytesDownloaded: number, totalBytes: number): string {
+    if (totalBytes <= 0) return formatMb(bytesDownloaded);
+    const downloadedMb = Math.round(bytesDownloaded / (1024 * 1024));
+    return `${downloadedMb} / ${formatMb(totalBytes)}`;
+  }
+
+  function downloadPhaseLabel(pack: VoicePack): string {
+    if (pack.status.status !== 'downloading') return '';
+    if (pack.status.phase === 'downloading_runtime') {
+      return isEs ? 'Descargando motor de voz…' : 'Downloading voice engine…';
+    }
+    if (pack.status.phase === 'verifying_runtime') {
+      return isEs ? 'Instalando motor de voz…' : 'Installing voice engine…';
+    }
+    return isEs ? 'Descargando modelo…' : 'Downloading voice model…';
   }
 
   function downloadPercent(pack: VoicePack): number {
@@ -69,6 +90,16 @@
               ? 'Elige una voz integrada o descarga modelos neuronales 100% locales.'
               : 'Use the built-in voice or download 100% local neural voice models.'}
           </p>
+          {#if needsRuntimeDownload}
+            <p
+              data-testid="voice-picker-runtime-note"
+              class="mt-1 text-[11px] text-(--color-brand-text)"
+            >
+              {isEs
+                ? `La primera descarga incluye el motor de voz (~${formatMb(runtimeEstimatedBytes)}, una sola vez).`
+                : `First download includes the voice engine (~${formatMb(runtimeEstimatedBytes)}, one-time).`}
+            </p>
+          {/if}
         </div>
         <button
           type="button"
@@ -105,8 +136,17 @@
                   >
                     {isEs ? pack.badgeEs : pack.badgeEn}
                   </span>
-                  <span class="text-[11px] tabular-nums text-(--color-text-muted)">
-                    {pack.sizeBytes === 0 ? '0 MB' : `~${formatMb(pack.sizeBytes)}`}
+                  <span
+                    data-testid="voice-pack-size-{pack.id}"
+                    class="text-[11px] tabular-nums text-(--color-text-muted)"
+                  >
+                    {#if pack.id === 'device' || pack.sizeBytes === 0}
+                      0 MB
+                    {:else if pack.status.status === 'installed' && pack.status.installedBytes > 0}
+                      {formatMb(pack.status.installedBytes)}
+                    {:else}
+                      ~{formatMb(pack.sizeBytes)}
+                    {/if}
                   </span>
                 </div>
                 <p class="mt-1 text-xs leading-relaxed text-(--color-text-muted)">
@@ -172,6 +212,19 @@
                 <div class="flex flex-1 items-center gap-3">
                   <div class="flex-1">
                     <div
+                      class="mb-1 flex items-center justify-between gap-2 text-[11px] text-(--color-text-muted)"
+                    >
+                      <span data-testid="voice-pack-phase-{pack.id}" class="font-medium">
+                        {downloadPhaseLabel(pack)}
+                      </span>
+                      <span class="tabular-nums">
+                        {formatDownloadProgress(
+                          pack.status.bytesDownloaded,
+                          pack.status.totalBytes,
+                        )}
+                      </span>
+                    </div>
+                    <div
                       class="h-1.5 w-full overflow-hidden rounded-full bg-(--color-chrome-track)"
                     >
                       <div
@@ -180,12 +233,9 @@
                       ></div>
                     </div>
                     <div
-                      class="mt-1 flex justify-between text-[11px] tabular-nums text-(--color-text-muted)"
+                      class="mt-1 flex justify-end text-[11px] tabular-nums text-(--color-text-muted)"
                     >
                       <span>{pct}%</span>
-                      <span>
-                        {formatMb(pack.status.bytesDownloaded)} / {formatMb(pack.status.totalBytes)}
-                      </span>
                     </div>
                   </div>
                   <button

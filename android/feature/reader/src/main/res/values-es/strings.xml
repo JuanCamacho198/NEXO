@@ -54,7 +54,7 @@
     <string name="read_aloud_selected">Seleccionada</string>
     <string name="read_aloud_use">Usar</string>
     <string name="read_aloud_delete">Eliminar</string>
-    <string name="read_aloud_delete_with_size">%1$s (%2$d MB)</string>
+    <string name="read_aloud_delete_with_size">%1$s (%2$s)</string>
     <string name="read_aloud_delete_freed">Eliminada (%1$s liberados)</string>
     <string name="read_aloud_retry">Reintentar</string>
     <string name="read_aloud_storage_used">Espacio usado: %1$s</string>

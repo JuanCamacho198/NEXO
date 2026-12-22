@@ -264,13 +264,18 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       unlistenProgress = await onTtsDownloadProgress((ev: TtsDownloadProgressEvent) => {
         voicePacks = voicePacks.map((pack) => {
           if (pack.id !== ev.packId) return pack;
-          if (ev.phase === 'downloading') {
+          if (
+            ev.phase === 'downloading_runtime' ||
+            ev.phase === 'verifying_runtime' ||
+            ev.phase === 'downloading'
+          ) {
             return {
               ...pack,
               status: {
                 status: 'downloading',
                 bytesDownloaded: ev.bytesDownloaded,
                 totalBytes: ev.totalBytes,
+                phase: ev.phase,
               },
             };
           }
@@ -297,10 +302,26 @@ export function createReadAloud(host: ReadAloudHostBridge) {
           }
           return pack;
         });
+        if (ev.phase === 'downloading' && runtimeStatus && !runtimeStatus.available) {
+          void getRuntimeStatus()
+            .then((rt) => {
+              runtimeStatus = rt;
+              if (rt.available) runtimeMissingNotice = false;
+            })
+            .catch(() => {});
+        }
         if (ev.phase === 'installed' || ev.phase === 'cancelled') {
           void getTtsStorageUsage()
             .then((u) => (storageUsage = u))
             .catch(() => {});
+          if (ev.phase === 'installed') {
+            void getRuntimeStatus()
+              .then((rt) => {
+                runtimeStatus = rt;
+                if (rt.available) runtimeMissingNotice = false;
+              })
+              .catch(() => {});
+          }
         }
       });
     } catch {
@@ -685,15 +706,35 @@ export function createReadAloud(host: ReadAloudHostBridge) {
 
   async function startDownloadPack(packId: string): Promise<void> {
     await ensureProgressListener();
+    const needsRuntime = runtimeStatus !== null && !runtimeStatus.available;
+    const runtimeEstimate = runtimeStatus?.estimatedBytes ?? 22_927_777;
     voicePacks = voicePacks.map((p) =>
       p.id === packId
-        ? { ...p, status: { status: 'downloading', bytesDownloaded: 0, totalBytes: p.sizeBytes } }
+        ? {
+            ...p,
+            status: {
+              status: 'downloading',
+              bytesDownloaded: 0,
+              totalBytes: needsRuntime ? runtimeEstimate : p.sizeBytes,
+              phase: needsRuntime ? 'downloading_runtime' : 'downloading',
+            },
+          }
         : p,
     );
     try {
       const updated = await downloadVoicePack(packId);
       voicePacks = voicePacks.map((p) => (p.id === packId ? updated : p));
-      storageUsage = await getTtsStorageUsage();
+      const [usage, rtStatus] = await Promise.all([
+        getTtsStorageUsage(),
+        getRuntimeStatus().catch(() => null),
+      ]);
+      storageUsage = usage;
+      if (rtStatus) {
+        runtimeStatus = rtStatus;
+        if (rtStatus.available) {
+          runtimeMissingNotice = false;
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       logger.warn('tts: downloadVoicePack failed', { packId, error: msg }, 'reader');
