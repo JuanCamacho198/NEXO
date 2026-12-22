@@ -7,7 +7,9 @@ import {
   REQUEST_DEADLINE_MS,
   type CatalogBook,
   type CatalogErrorCode,
+  type CatalogFilterOptions,
   type CatalogProvider,
+  type CatalogSortOrder,
   type CatalogSource,
 } from '$lib/shared/services/catalog';
 import type { MessageKey } from '$lib/shared/i18n/messages.en';
@@ -190,6 +192,10 @@ export class DiscoverRailsDomainState {
    * issues a second round of rail requests.
    */
   private inFlight: Promise<void> | null = null;
+  /** Optional language filter forwarded to rail fetches (topic, popular, opds). */
+  private railFilters: CatalogFilterOptions | undefined = undefined;
+  /** Sort order applied when paging an open rail scope. */
+  private scopeSort: CatalogSortOrder = 'relevance';
 
   constructor(deps: DiscoverRailsDeps = {}) {
     this.provider = deps.provider ?? liveCatalogProvider;
@@ -263,6 +269,37 @@ export class DiscoverRailsDomainState {
     });
     this.recomputeConnectivity();
     this.publishFailedGroups();
+  }
+
+  /** Update the language filter applied to home rails and scoped sections. */
+  setFilters(filters: CatalogFilterOptions | undefined): void {
+    this.railFilters = filters;
+  }
+
+  /** Update the sort order applied to scoped section pagination. */
+  setScopeSort(sort: CatalogSortOrder): void {
+    this.scopeSort = sort;
+  }
+
+  /**
+   * Force a fresh rail reload after a filter change (e.g. language switched),
+   * superseding any previous load in flight so stale-language rails never
+   * overwrite the new selection.
+   */
+  async reloadForFilterChange(): Promise<void> {
+    const run = this.runRefresh();
+    this.inFlight = run;
+    try {
+      await run;
+    } finally {
+      if (this.inFlight === run) this.inFlight = null;
+    }
+  }
+
+  /** Re-fetch the currently open rail scope from page 1 under the active filters/sort. */
+  async reloadScope(): Promise<void> {
+    if (!this.scope) return;
+    await this.openScope(this.scope);
   }
 
   /**
@@ -376,11 +413,16 @@ export class DiscoverRailsDomainState {
     this.scopeLoading = true;
     this.scopeError = null;
     try {
+      const scopeFilters = this.activeScopeFilters();
       // A topic scope keeps asking the `?topic=` selector the rail used; every
       // other scope pages its own source's free-text search.
       const request = scope.topic
-        ? this.provider.topic(scope.term, this.scopePage + 1)
-        : this.provider.searchSource(scope.sourceId, scope.term, this.scopePage + 1);
+        ? scopeFilters !== undefined
+          ? this.provider.topic(scope.term, this.scopePage + 1, scopeFilters)
+          : this.provider.topic(scope.term, this.scopePage + 1)
+        : scopeFilters !== undefined
+          ? this.provider.searchSource(scope.sourceId, scope.term, this.scopePage + 1, scopeFilters)
+          : this.provider.searchSource(scope.sourceId, scope.term, this.scopePage + 1);
       const page = await withDeadline(request, this.timeoutMs);
       if (this.scope !== scope) return;
       const seen = new Set(this.scopeBooks.map((book) => book.id));
@@ -512,12 +554,22 @@ export class DiscoverRailsDomainState {
     });
   };
 
+  private activeScopeFilters(): CatalogFilterOptions | undefined {
+    const language = this.railFilters?.language ?? null;
+    const sort = this.scopeSort !== 'relevance' ? this.scopeSort : undefined;
+    if (!language && !sort) return undefined;
+    return {
+      ...(language ? { language } : {}),
+      ...(sort ? { sort } : {}),
+    };
+  }
+
   private async loadOne(spec: DiscoverRailSpec): Promise<DiscoverRailState> {
     try {
       // TOTAL rail bound: one attempt — including its single delayed retry — can
       // never leave the rail `Loading`, even for a provider that ignores signals.
       const page = await withDeadline(
-        loadRail(this.provider, spec, DISCOVER_RAIL_FETCH_LIMIT),
+        loadRail(this.provider, spec, DISCOVER_RAIL_FETCH_LIMIT, this.railFilters),
         this.timeoutMs,
       );
       const bounded = boundRailPage(page, DISCOVER_RAIL_FETCH_LIMIT);

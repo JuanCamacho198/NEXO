@@ -11,6 +11,8 @@ import {
 } from './CatalogProvider';
 import type {
   CatalogBook,
+  CatalogLanguageCode,
+  DiscoverFormatFilter,
   DownloadFormat,
   DownloadFormatOption,
   PagedResult,
@@ -562,4 +564,125 @@ export function mapStandardEbooksAtomFeed(xml: string, parser: DOMParser): Catal
     });
   }
   return books;
+}
+
+// ── Discover filter helpers (language, downloadability, format) ─────
+
+/** ISO-639-1 → Open Library ISO-639-2/B language code mapping. */
+export const ISO1_TO_ISO2_LANGUAGE: Readonly<Record<CatalogLanguageCode, string>> = {
+  es: 'spa',
+  en: 'eng',
+  fr: 'fre',
+  de: 'ger',
+  pt: 'por',
+  it: 'ita',
+};
+
+/** Reverse lookup for ISO-639-2 (both B and T variants) → ISO-639-1. */
+const ISO2_TO_ISO1_LANGUAGE: Readonly<Record<string, CatalogLanguageCode>> = {
+  spa: 'es',
+  eng: 'en',
+  fre: 'fr',
+  fra: 'fr',
+  ger: 'de',
+  deu: 'de',
+  por: 'pt',
+  ita: 'it',
+};
+
+const SUPPORTED_ISO1_SET: ReadonlySet<string> = new Set<CatalogLanguageCode>([
+  'es',
+  'en',
+  'fr',
+  'de',
+  'pt',
+  'it',
+]);
+
+/** Map ISO-639-1 code to Open Library's ISO-639-2 parameter value. */
+export function toIso639_2(code: CatalogLanguageCode): string {
+  return ISO1_TO_ISO2_LANGUAGE[code];
+}
+
+/** Normalize a raw language tag (`en-US`, `spa`, `ES`) to a 2-letter lowercase code when recognized. */
+export function normalizeLanguageTag(raw: string): string {
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned === '') return '';
+  const primary = cleaned.split(/[-_]/, 1)[0] ?? cleaned;
+  return ISO2_TO_ISO1_LANGUAGE[primary] ?? primary;
+}
+
+/**
+ * True when a book matches the selected ISO-639-1 language filter.
+ *
+ * - Null/undefined language matches every book.
+ * - Standard Ebooks is an English-only catalog even though its Atom feed omits
+ *   `<dc:language>`, so it matches `'en'` and rejects other languages.
+ * - For other providers with an empty `languages` array, returns `true` so
+ *   unlabelled results from server-filtered or addon catalogs are not dropped.
+ */
+export function matchesBookLanguage(
+  book: CatalogBook,
+  language: CatalogLanguageCode | null | undefined,
+): boolean {
+  if (!language) return true;
+  if (book.provider === BUILTIN_STANDARD_EBOOKS) {
+    return language === 'en';
+  }
+  if (book.languages.length === 0) return true;
+  return book.languages.some((tag) => normalizeLanguageTag(tag) === language);
+}
+
+/** True when the book exposes at least one verified in-app download option or URL. */
+export function isBookDownloadable(book: CatalogBook): boolean {
+  if (resolveDownloadOptions(book.formats).length > 0) return true;
+  return typeof book.downloadUrl === 'string' && book.downloadUrl.trim() !== '';
+}
+
+function inferFormatFromUrl(url: string): DownloadFormat | null {
+  const path = (url.split(/[?#]/, 1)[0] ?? '').toLowerCase();
+  if (path.endsWith('.epub')) return 'epub';
+  if (path.endsWith('.pdf')) return 'pdf';
+  if (path.endsWith('.html') || path.endsWith('.htm') || path.endsWith('.xhtml')) return 'html';
+  if (path.endsWith('.txt')) return 'txt';
+  if (path.endsWith('.md')) return 'md';
+  return null;
+}
+
+/**
+ * True when the book offers the selected downloadable format. Checks
+ * `resolveDownloadOptions(book.formats)` first, and falls back to the URL
+ * extension of `book.downloadUrl` (e.g. Standard Ebooks `.epub` enclosures).
+ */
+export function matchesBookFormat(book: CatalogBook, format: DiscoverFormatFilter): boolean {
+  if (format === 'all') return true;
+  const options = resolveDownloadOptions(book.formats);
+  if (options.some((option) => option.format === format)) return true;
+  if (typeof book.downloadUrl === 'string' && book.downloadUrl.trim() !== '') {
+    return inferFormatFromUrl(book.downloadUrl) === format;
+  }
+  return false;
+}
+
+/** Short 2-letter uppercase language label for card badges (e.g. `'ES'`, `'EN'`), or null. */
+export function primaryBookLanguageBadge(book: CatalogBook): string | null {
+  for (const raw of book.languages) {
+    const normalized = normalizeLanguageTag(raw);
+    if (normalized.length === 2 || SUPPORTED_ISO1_SET.has(normalized)) {
+      return normalized.toUpperCase();
+    }
+  }
+  if (book.provider === BUILTIN_STANDARD_EBOOKS) return 'EN';
+  return null;
+}
+
+/** Primary downloadable format label for card badges (e.g. `'EPUB'`, `'PDF'`), or null. */
+export function primaryBookFormatLabel(book: CatalogBook): string | null {
+  const options = resolveDownloadOptions(book.formats);
+  if (options.length > 0) return options[0]!.label;
+  if (typeof book.downloadUrl === 'string' && book.downloadUrl.trim() !== '') {
+    const inferred = inferFormatFromUrl(book.downloadUrl);
+    return inferred ? DOWNLOAD_FORMAT_LABELS[inferred] : null;
+  }
+  return null;
 }

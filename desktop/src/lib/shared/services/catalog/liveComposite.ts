@@ -23,6 +23,7 @@ import {
   BUILTIN_GUTENDEX,
   type CatalogBook,
   type CatalogFeaturedSort,
+  type CatalogFilterOptions,
   type CatalogProvider,
   type CatalogSource,
   type CatalogSourceInfo,
@@ -209,32 +210,41 @@ void bindBackendTorrentTransferController();
 class LiveCatalogProvider implements CatalogProvider {
   constructor(private readonly supplier: CatalogProviderSupplier) {}
 
-  search(query: string, page: number): Promise<PagedResult> {
-    return supplier.current().then((c) => c.search(query, page));
+  search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    return supplier.current().then((c) => c.search(query, page, filters));
   }
 
   getDetails(id: string, opts?: DetailRequestOptions): Promise<CatalogBook> {
     return supplier.current().then((c) => c.getDetails(id, opts));
   }
 
-  featured(sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {
-    return supplier.current().then((c) => c.featured(sort, limit));
+  featured(
+    sort: CatalogFeaturedSort,
+    limit: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    return supplier.current().then((c) => c.featured(sort, limit, filters));
   }
 
   supportsFeatured(sort: CatalogFeaturedSort): boolean {
     return supplier.peek()?.supportsFeatured(sort) ?? false;
   }
 
-  topic(term: string, page: number): Promise<PagedResult> {
-    return supplier.current().then((c) => c.topic(term, page));
+  topic(term: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    return supplier.current().then((c) => c.topic(term, page, filters));
   }
 
   supportsTopic(): boolean {
     return supplier.peek()?.supportsTopic() ?? false;
   }
 
-  searchSource(sourceId: CatalogSource, query: string, page: number): Promise<PagedResult> {
-    return supplier.current().then((c) => c.searchSource(sourceId, query, page));
+  searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    return supplier.current().then((c) => c.searchSource(sourceId, query, page, filters));
   }
 
   resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {

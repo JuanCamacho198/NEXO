@@ -21,6 +21,7 @@ import {
 import type {
   CatalogBook,
   CatalogFeaturedSort,
+  CatalogFilterOptions,
   CatalogProvider,
   CatalogSource,
   CatalogSourceInfo,
@@ -30,7 +31,7 @@ import type {
 import type { AddonAccessResolution, TorrentAccessOption } from '../catalog/CatalogProvider';
 import type { AccessGroup, AccessOption, AccessType } from '../catalog/accessResolver';
 import { addonSource } from '../catalog/CatalogProvider';
-import { computeNextPage, resolveDownloadUrl } from '../catalog/mappers';
+import { computeNextPage, matchesBookLanguage, resolveDownloadUrl } from '../catalog/mappers';
 import { MAX_MANIFEST_BYTES, type AddonManifest } from '@nexo/manifest-validator';
 import {
   TYPE_BOOK,
@@ -337,14 +338,17 @@ export class AddonCatalogProvider implements CatalogProvider {
     return [this.source];
   }
 
-  async search(query: string, page: number): Promise<PagedResult> {
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
     if (!this.searchUrl) return EMPTY_PAGE;
     const url = renderTemplate(
       this.searchUrl,
       templateParams({ search: encodeURIComponent(query), skip: String(page) }),
     );
     const payload = await this.fetchJson(url);
-    return parseSearchPayload(payload, this.source.sourceId, page);
+    const parsed = parseSearchPayload(payload, this.source.sourceId, page);
+    if (!filters?.language) return parsed;
+    const filtered = parsed.results.filter((book) => matchesBookLanguage(book, filters.language));
+    return { ...parsed, results: filtered };
   }
 
   async getDetails(id: string): Promise<CatalogBook> {
@@ -390,11 +394,16 @@ export class AddonCatalogProvider implements CatalogProvider {
    * Per-source search scoped to this addon's own source; anything else fails
    * closed with an empty page (never a crash, never a silent composite search).
    */
-  async searchSource(sourceId: CatalogSource, query: string, page: number): Promise<PagedResult> {
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     if (sourceId !== this.source.sourceId) {
       return EMPTY_PAGE;
     }
-    return this.search(query, page);
+    return this.search(query, page, filters);
   }
 
   /**
@@ -742,23 +751,38 @@ export class AddonFanoutCatalogProvider implements CatalogProvider {
     }));
   }
 
-  async search(query: string, page: number): Promise<PagedResult> {
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
     if (!Number.isInteger(page) || page < 1) {
       throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
     }
     await this.ready();
-    return this.fanOut(this.catalogCandidates(), query, page);
+    const result = await this.fanOut(this.catalogCandidates(), query, page);
+    if (!filters?.language) return result;
+    return {
+      ...result,
+      results: result.results.filter((book) => matchesBookLanguage(book, filters.language)),
+    };
   }
 
   /**
    * Per-source search: the source chip filter. An unknown or disabled source
    * fails closed with an empty page and zero I/O.
    */
-  async searchSource(sourceId: CatalogSource, query: string, page: number): Promise<PagedResult> {
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
     await this.ready();
     const target = this.catalogCandidates().filter((addon) => addonSource(addon.id) === sourceId);
     if (target.length === 0) return EMPTY_PAGE;
-    return this.fanOut(target, query, page);
+    const result = await this.fanOut(target, query, page);
+    if (!filters?.language) return result;
+    return {
+      ...result,
+      results: result.results.filter((book) => matchesBookLanguage(book, filters.language)),
+    };
   }
 
   /** Addons opt out of featured rails; the rail auto-hides (fail-closed). */

@@ -1,6 +1,7 @@
 import {
   BUILTIN_STANDARD_EBOOKS,
   catalogError,
+  type CatalogFilterOptions,
   type CatalogProvider,
   type PagedResult,
 } from '$lib/shared/services/catalog';
@@ -151,6 +152,7 @@ export function loadRail(
   provider: CatalogProvider,
   spec: DiscoverRailSpec,
   limit: number = DISCOVER_RAIL_FETCH_LIMIT,
+  filters?: CatalogFilterOptions,
 ): Promise<PagedResult> {
   switch (spec.kind) {
     case 'topic':
@@ -160,17 +162,23 @@ export function loadRail(
       // free-text door turns a full shelf into an empty one. `topic()` caches
       // read-through under its own `t:` namespace, so a cold fan-out of two topic
       // rails never multiplies upstream pressure.
-      return provider.topic(spec.term, 1);
+      return filters !== undefined
+        ? provider.topic(spec.term, 1, filters)
+        : provider.topic(spec.term, 1);
     case 'popular':
       // The featured POPULAR ordering, never an empty term search: measured
       // against the live API, `?search=&page=1` is an unfiltered full scan that
       // took 64s, while `?sort=popular` answers in ~250ms. The rail deadline is
       // 15s, so the search shape would time out every time.
-      return provider.featured('POPULAR', limit);
+      return filters !== undefined
+        ? provider.featured('POPULAR', limit, filters)
+        : provider.featured('POPULAR', limit);
     case 'opds':
       // Standard Ebooks publishes one newest-releases feed; the provider maps
       // that shelf to a page and slices it to the requested row width.
-      return provider.searchSource(BUILTIN_STANDARD_EBOOKS, STANDARD_EBOOKS_RAIL_QUERY, 1);
+      return filters !== undefined
+        ? provider.searchSource(BUILTIN_STANDARD_EBOOKS, STANDARD_EBOOKS_RAIL_QUERY, 1, filters)
+        : provider.searchSource(BUILTIN_STANDARD_EBOOKS, STANDARD_EBOOKS_RAIL_QUERY, 1);
   }
 }
 

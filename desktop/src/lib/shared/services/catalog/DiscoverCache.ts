@@ -14,7 +14,7 @@
  * preload (once per composite build).
  */
 import { discoverCachePut, discoverCacheRead } from '$lib/shared/api/discoverCacheApi';
-import type { CatalogFeaturedSort } from './CatalogProvider';
+import type { CatalogFeaturedSort, CatalogFilterOptions } from './CatalogProvider';
 
 export const PAGE_TTL_S = 86_400;
 export const DETAIL_TTL_S = 604_800;
@@ -39,9 +39,23 @@ const FEATURED_KEY_PREFIX = `f:${DISCOVER_CACHE_VERSION}:`;
  */
 const TOPIC_KEY_PREFIX = `t:${DISCOVER_CACHE_VERSION}:`;
 
-/** Page cache key: `p:v2:{sourceId}:{query}:{page}` (24h). Query is normalized. */
-export function pageCacheKey(sourceId: string, query: string, page: number): string {
-  return `${PAGE_KEY_PREFIX}${sourceId}:${query.trim().toLowerCase()}:${page}`;
+/** Deterministic suffix for non-default filters; empty string keeps existing keys byte-for-byte. */
+function filterKeySuffix(filters?: CatalogFilterOptions): string {
+  if (!filters) return '';
+  const parts: string[] = [];
+  if (filters.language) parts.push(`lang=${filters.language}`);
+  if (filters.sort && filters.sort !== 'relevance') parts.push(`sort=${filters.sort}`);
+  return parts.length === 0 ? '' : `:${parts.join(',')}`;
+}
+
+/** Page cache key: `p:v2:{sourceId}:{query}:{page}[:filters]` (24h). Query is normalized. */
+export function pageCacheKey(
+  sourceId: string,
+  query: string,
+  page: number,
+  filters?: CatalogFilterOptions,
+): string {
+  return `${PAGE_KEY_PREFIX}${sourceId}:${query.trim().toLowerCase()}:${page}${filterKeySuffix(filters)}`;
 }
 
 /** Detail cache key: `d:v2:{sourceId}:{id}` (7d). */
@@ -49,18 +63,27 @@ export function detailCacheKey(sourceId: string, id: string): string {
   return `${DETAIL_KEY_PREFIX}${sourceId}:${id}`;
 }
 
-/** Featured rail cache key: `f:v2:{sourceId}:{sort}` (6h, stale-while-revalidate). */
-export function featuredCacheKey(sourceId: string, sort: CatalogFeaturedSort): string {
-  return `${FEATURED_KEY_PREFIX}${sourceId}:${sort}`;
+/** Featured rail cache key: `f:v2:{sourceId}:{sort}[:filters]` (6h, stale-while-revalidate). */
+export function featuredCacheKey(
+  sourceId: string,
+  sort: CatalogFeaturedSort,
+  filters?: CatalogFilterOptions,
+): string {
+  return `${FEATURED_KEY_PREFIX}${sourceId}:${sort}${filterKeySuffix(filters)}`;
 }
 
 /**
- * Topic rail cache key: `t:v2:{sourceId}:{term}:{page}` (6h, same TTL as a
+ * Topic rail cache key: `t:v2:{sourceId}:{term}:{page}[:filters]` (6h, same TTL as a
  * featured rail). The term is normalized exactly like `pageCacheKey` so a
  * rotation entry always maps to one row.
  */
-export function topicCacheKey(sourceId: string, term: string, page: number): string {
-  return `${TOPIC_KEY_PREFIX}${sourceId}:${term.trim().toLowerCase()}:${page}`;
+export function topicCacheKey(
+  sourceId: string,
+  term: string,
+  page: number,
+  filters?: CatalogFilterOptions,
+): string {
+  return `${TOPIC_KEY_PREFIX}${sourceId}:${term.trim().toLowerCase()}:${page}${filterKeySuffix(filters)}`;
 }
 
 /**

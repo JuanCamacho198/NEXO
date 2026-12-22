@@ -23,7 +23,7 @@ import {
   type GoogleBooksSearchResponse,
   type GoogleBooksVolumeItem,
 } from './mappers';
-import type { CatalogBook } from './CatalogProvider';
+import type { CatalogBook, CatalogFilterOptions } from './CatalogProvider';
 
 export const GOOGLE_BOOKS_BASE_URL = 'https://www.googleapis.com/books/v1';
 
@@ -115,6 +115,7 @@ export class GoogleBooksDataSource {
     query: string,
     page: number,
     pageSize = 24,
+    filters?: CatalogFilterOptions,
   ): Promise<{
     books: CatalogBook[];
     totalCount: number;
@@ -125,7 +126,11 @@ export class GoogleBooksDataSource {
       return { books: [], totalCount: 0 };
     }
     const q = encodeURIComponent(buildGoogleBooksQuery(query));
-    const url = `${GOOGLE_BOOKS_BASE_URL}/volumes?q=${q}&startIndex=${startIndex}&maxResults=${size}&fields=${GOOGLE_BOOKS_SEARCH_FIELDS}${this.keyParam()}`;
+    const langParam = filters?.language
+      ? `&langRestrict=${encodeURIComponent(filters.language)}`
+      : '';
+    const orderParam = filters?.sort === 'newest' ? '&orderBy=newest' : '';
+    const url = `${GOOGLE_BOOKS_BASE_URL}/volumes?q=${q}&startIndex=${startIndex}&maxResults=${size}&fields=${GOOGLE_BOOKS_SEARCH_FIELDS}${langParam}${orderParam}${this.keyParam()}`;
     const data = (await this.getJson(url, SEARCH_DEADLINE_MS)) as GoogleBooksSearchResponse;
     const books = (data.items ?? [])
       .map(mapGoogleBooksVolume)
