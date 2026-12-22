@@ -309,6 +309,8 @@ fun ReaderScreen(
                             bookId = sessionUiState.selectedBookId,
                             publication = sessionUiState.readiumPublication,
                             currentLocator = sessionUiState.readiumLocator,
+                            bookFilePath = sessionUiState.bookFilePath,
+                            currentPdfPage = sessionUiState.currentPdfPage,
                         )
                     },
                     isReadAloudActive = readAloudUiState.isBarVisible,
@@ -510,6 +512,8 @@ fun ReaderScreen(
                     viewModel.readAloudManager.togglePlayPause(
                         publication = sessionUiState.readiumPublication,
                         currentLocator = sessionUiState.readiumLocator,
+                        bookFilePath = sessionUiState.bookFilePath,
+                        currentPdfPage = sessionUiState.currentPdfPage,
                     )
                 },
                 onNextSentence = { viewModel.readAloudManager.nextSentence() },

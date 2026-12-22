@@ -203,6 +203,8 @@ interface PcmAudioPlayer {
     fun resume()
 
     fun stop()
+
+    fun setVolume(gain: Float) = Unit
 }
 
 /**
@@ -222,6 +224,9 @@ class AndroidAudioTrackPcmPlayer(
 
     @Volatile
     private var isStopped: Boolean = false
+
+    @Volatile
+    private var currentVolume: Float = 1.0f
 
     override suspend fun play(
         audio: SynthesizedAudio,
@@ -277,6 +282,7 @@ class AndroidAudioTrackPcmPlayer(
 
             synchronized(trackLock) {
                 activeTrack = track
+                runCatching { track.setVolume(currentVolume) }
             }
 
             try {
@@ -354,6 +360,14 @@ class AndroidAudioTrackPcmPlayer(
                 runCatching { track.flush() }
                 runCatching { track.stop() }
             }
+        }
+    }
+
+    override fun setVolume(gain: Float) {
+        val clamped = gain.coerceIn(0f, 1f)
+        currentVolume = clamped
+        synchronized(trackLock) {
+            runCatching { activeTrack?.setVolume(clamped) }
         }
     }
 
@@ -486,6 +500,10 @@ class SherpaOnnxTtsEngine(
 
     override fun stop() {
         pcmPlayer.stop()
+    }
+
+    override fun setVolume(gain: Float) {
+        pcmPlayer.setVolume(gain)
     }
 
     override fun shutdown() {

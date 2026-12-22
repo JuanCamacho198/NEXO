@@ -71,6 +71,7 @@ export interface ReadAloudHostBridge {
   getBookLanguage: () => string | null;
   getUiLocale: () => string;
   isSupportedFormat: () => boolean;
+  getFormat?: () => 'epub' | 'pdf' | string | null;
   extractChapterSentences: () => { sentences: SpokenSentence[]; firstVisibleIndex: number };
   highlightSentence: (sentence: SpokenSentence | null) => void;
   clearHighlight: () => void;
@@ -423,6 +424,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
   }
 
   async function handleChapterEnd(): Promise<void> {
+    const isPdf = host.getFormat?.() === 'pdf';
     if (sleepTimerMode === 'end-of-chapter') {
       sleepTimerMode = 'off';
       sleepTimerRemainingSec = null;
@@ -430,7 +432,13 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       const isEs = host.getUiLocale().toLowerCase().startsWith('es');
       host.onNotify?.(
         'info',
-        isEs ? 'Lectura pausada al final del capítulo.' : 'Read aloud paused at end of chapter.',
+        isPdf
+          ? isEs
+            ? 'Lectura pausada al final de la página.'
+            : 'Read aloud paused at end of page.'
+          : isEs
+            ? 'Lectura pausada al final del capítulo.'
+            : 'Read aloud paused at end of chapter.',
       );
       return;
     }
@@ -439,36 +447,42 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     status = 'loading';
     host.clearHighlight();
 
-    const moved = await host.advanceToNextChapter();
-    if (gen !== playbackGeneration || !active) return;
+    // Advance automatically, skipping up to 5 consecutive empty/image-only pages.
+    const maxEmptySkips = 5;
+    for (let attempt = 0; attempt < maxEmptySkips; attempt++) {
+      const moved = await host.advanceToNextChapter();
+      if (gen !== playbackGeneration || !active) return;
 
-    if (!moved) {
-      status = 'idle';
-      const isEs = host.getUiLocale().toLowerCase().startsWith('es');
-      host.onNotify?.(
-        'info',
-        isEs ? 'Has llegado al final del libro.' : 'Reached the end of the book.',
-      );
-      return;
+      if (!moved) {
+        status = 'idle';
+        const isEs = host.getUiLocale().toLowerCase().startsWith('es');
+        host.onNotify?.(
+          'info',
+          isEs ? 'Has llegado al final del libro.' : 'Reached the end of the book.',
+        );
+        return;
+      }
+
+      const extracted = host.extractChapterSentences();
+      if (gen !== playbackGeneration || !active) return;
+      if (extracted.sentences.length > 0) {
+        sentences = extracted.sentences;
+        currentSentenceIndex = 0;
+        speakCurrentSentence();
+        return;
+      }
     }
 
-    const extracted = host.extractChapterSentences();
-    if (gen !== playbackGeneration || !active) return;
-    sentences = extracted.sentences;
-    currentSentenceIndex = 0;
-    if (sentences.length === 0) {
-      status = 'idle';
-      return;
-    }
-    speakCurrentSentence();
+    status = 'idle';
   }
 
   function startFromCurrentPosition(): void {
     const isEs = host.getUiLocale().toLowerCase().startsWith('es');
+    const isPdf = host.getFormat?.() === 'pdf';
     if (!host.isSupportedFormat()) {
       const msg = isEs
-        ? 'La lectura en voz alta está disponible actualmente para libros EPUB.'
-        : 'Read aloud is currently available for EPUB books.';
+        ? 'La lectura en voz alta está disponible para libros EPUB y PDF.'
+        : 'Read aloud is available for EPUB and PDF books.';
       errorMessage = msg;
       status = 'error';
       host.onNotify?.('info', msg);
@@ -487,9 +501,13 @@ export function createReadAloud(host: ReadAloudHostBridge) {
 
     const extracted = host.extractChapterSentences();
     if (extracted.sentences.length === 0) {
-      const msg = isEs
-        ? 'No hay texto legible en este capítulo.'
-        : 'No readable text found in this chapter.';
+      const msg = isPdf
+        ? isEs
+          ? 'No hay texto legible en esta página.'
+          : 'No readable text found on this page.'
+        : isEs
+          ? 'No hay texto legible en este capítulo.'
+          : 'No readable text found in this chapter.';
       errorMessage = msg;
       status = 'error';
       host.onNotify?.('info', msg);

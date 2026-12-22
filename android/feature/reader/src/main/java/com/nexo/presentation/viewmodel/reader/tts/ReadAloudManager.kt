@@ -17,18 +17,32 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.services.content.Content
+import org.readium.r2.shared.publication.services.content.content
+import org.readium.r2.shared.publication.services.positions
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.mediatype.MediaType
 
 /**
+ * Lightweight display metadata supplied by the reader to populate the
+ * lock-screen [ReadAloudPlaybackService] notification.
+ */
+data class ReadAloudMetadata(
+    val bookTitle: String = "",
+    val sectionTitle: String = "",
+)
+
+/**
  * Orchestrates Read Aloud playback state, sentence progression, 1-sentence neural
  * lookahead prefetch, Readium ephemeral highlight locator, auto-page-turn,
- * chapter advancement, voice selection, and [SleepTimerManager] integration
- * (`docs/READ-ALOUD-CONTRACT.md` §2, §4).
+ * chapter/PDF-page advancement, voice selection, audio focus, foreground media
+ * notification, and [SleepTimerManager] integration (`docs/READ-ALOUD-CONTRACT.md` §2, §4, §6).
  */
+@OptIn(ExperimentalReadiumApi::class)
 class ReadAloudManager(
     private val scope: CoroutineScope,
     private val ttsEngine: TtsEngine,
@@ -37,9 +51,13 @@ class ReadAloudManager(
     private val preferences: ReadAloudPreferences? = null,
     private val neuralEngine: PcmTtsEngine? = null,
     private val onNavigateToLocator: (Locator) -> Unit = {},
+    private val onGoToPdfPage: (Int) -> Unit = {},
     private val onAdvanceChapter: () -> Boolean = { false },
     private val onPreviousChapter: () -> Boolean = { false },
     private val onNotice: (String) -> Unit = {},
+    private val onPlaybackNotificationChange: (ReadAloudNotificationState?) -> Unit = {},
+    private val openPdfPublication: (suspend (String) -> Publication?)? = null,
+    private val metadataProvider: () -> ReadAloudMetadata = { ReadAloudMetadata() },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _state =
@@ -74,13 +92,19 @@ class ReadAloudManager(
 
     private var sentences: List<SpokenSentence> = emptyList()
     private var activePublication: Publication? = null
+    private var ownedPdfPublication: Publication? = null
+    private var ownedPdfFilePath: String? = null
     private var activeChapterLink: Link? = null
     private var activeChapterIndex: Int = -1
+    private var isPdfMode: Boolean = false
+    private var pdfPositions: List<Locator> = emptyList()
+    private var activePdfPageIndex: Int = -1
     private var playbackJob: Job? = null
     private var previewJob: Job? = null
     private var prefetchSlot: PrefetchSlot? = null
     private var lastLoadedBookId: String? = null
     private var neuralFallbackNotified: Boolean = false
+    private var audioFocusHandler: ReadAloudAudioFocusHandler? = null
 
     init {
         // Hook into existing SleepTimerManager: when the sleep timer finishes,
@@ -95,6 +119,29 @@ class ReadAloudManager(
     }
 
     /**
+     * Attaches the platform [ReadAloudAudioFocusHandler] so playback requests/abandons
+     * audio focus and pauses cleanly on phone calls or Bluetooth/headphone disconnect.
+     */
+    fun attachAudioFocusHandler(handler: ReadAloudAudioFocusHandler) {
+        audioFocusHandler = handler
+    }
+
+    /**
+     * Called by [ReadAloudAudioFocusHandler] on `AUDIOFOCUS_LOSS_TRANSIENT` (e.g. incoming
+     * phone call). Pauses playback without abandoning focus so `AUDIOFOCUS_GAIN` can resume.
+     */
+    fun pauseForTransientFocusLoss() {
+        pauseInternal(abandonFocus = false)
+    }
+
+    /**
+     * Adjusts playback ducking gain when `AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK` is active.
+     */
+    fun setDucked(ducked: Boolean) {
+        neuralEngine?.setVolume(if (ducked) DUCK_VOLUME_GAIN else FULL_VOLUME_GAIN)
+    }
+
+    /**
      * Toggles the Read Aloud bar from the reader top bar button (§2.1).
      * Opening starts reading from the first visible sentence on the current page
      * (or resumes if paused on the same book).
@@ -103,6 +150,8 @@ class ReadAloudManager(
         bookId: String?,
         publication: Publication?,
         currentLocator: Locator?,
+        bookFilePath: String? = null,
+        currentPdfPage: Int = 0,
     ) {
         if (_state.value.isBarVisible) {
             close()
@@ -113,13 +162,20 @@ class ReadAloudManager(
             resume()
         } else {
             lastLoadedBookId = bookId
-            startFromLocator(publication, currentLocator)
+            startFromLocator(
+                publication = publication,
+                currentLocator = currentLocator,
+                bookFilePath = bookFilePath,
+                currentPdfPage = currentPdfPage,
+            )
         }
     }
 
     fun togglePlayPause(
         publication: Publication?,
         currentLocator: Locator?,
+        bookFilePath: String? = null,
+        currentPdfPage: Int = 0,
     ) {
         when (_state.value.status) {
             ReadAloudStatus.PLAYING -> pause()
@@ -127,10 +183,21 @@ class ReadAloudManager(
                 if (sentences.isNotEmpty()) {
                     resume()
                 } else {
-                    startFromLocator(publication, currentLocator)
+                    startFromLocator(
+                        publication = publication,
+                        currentLocator = currentLocator,
+                        bookFilePath = bookFilePath,
+                        currentPdfPage = currentPdfPage,
+                    )
                 }
             }
-            ReadAloudStatus.IDLE, ReadAloudStatus.ERROR -> startFromLocator(publication, currentLocator)
+            ReadAloudStatus.IDLE, ReadAloudStatus.ERROR ->
+                startFromLocator(
+                    publication = publication,
+                    currentLocator = currentLocator,
+                    bookFilePath = bookFilePath,
+                    currentPdfPage = currentPdfPage,
+                )
             ReadAloudStatus.LOADING -> Unit
         }
     }
@@ -138,35 +205,61 @@ class ReadAloudManager(
     fun startFromLocator(
         publication: Publication?,
         currentLocator: Locator?,
+        bookFilePath: String? = null,
+        currentPdfPage: Int = 0,
     ) {
-        if (publication == null) {
-            setError("No readable EPUB chapter available yet.")
+        val canOpenPdfFile =
+            publication == null &&
+                !bookFilePath.isNullOrBlank() &&
+                bookFilePath.endsWith(".pdf", ignoreCase = true) &&
+                openPdfPublication != null
+
+        if (publication == null && !canOpenPdfFile) {
+            setError("No readable chapter or PDF page available yet.")
             return
         }
         playbackJob?.cancel()
         cancelPrefetch()
         stopAllEngines()
-        activePublication = publication
 
         playbackJob =
             scope.launch {
                 _state.update { it.copy(status = ReadAloudStatus.LOADING, errorMessage = null) }
-                val loaded = loadChapterSentences(publication, currentLocator)
-                if (loaded == null || loaded.sentences.isEmpty()) {
-                    setError("No readable text found on this chapter.")
+                publishNotificationState()
+
+                val resolvedPublication =
+                    publication ?: resolveOwnedPdfPublication(bookFilePath!!)
+                if (resolvedPublication == null) {
+                    setError("Unable to open PDF for Read Aloud.")
                     return@launch
                 }
-                activeChapterLink = loaded.link
-                activeChapterIndex = loaded.readingOrderIndex
-                sentences = loaded.sentences
-                playFromIndex(loaded.startIndex)
+
+                activePublication = resolvedPublication
+                val pdf = isPdfPublication(resolvedPublication)
+                isPdfMode = pdf
+
+                if (pdf) {
+                    startPdfPlayback(resolvedPublication, currentLocator, currentPdfPage)
+                } else {
+                    pdfPositions = emptyList()
+                    activePdfPageIndex = -1
+                    val loaded = loadChapterSentences(resolvedPublication, currentLocator)
+                    if (loaded == null || loaded.sentences.isEmpty()) {
+                        setError("No readable text found on this chapter.")
+                        return@launch
+                    }
+                    activeChapterLink = loaded.link
+                    activeChapterIndex = loaded.readingOrderIndex
+                    sentences = loaded.sentences
+                    playFromIndex(loaded.startIndex)
+                }
             }
     }
 
     /**
      * Starts playback directly from a pre-segmented sentence list.
      * Used by unit tests to exercise the prefetch & playback state machine
-     * deterministically without a Readium EPUB publication.
+     * deterministically without a Readium EPUB/PDF publication.
      */
     internal fun startWithSentences(
         sentenceList: List<SpokenSentence>,
@@ -179,6 +272,9 @@ class ReadAloudManager(
         activePublication = null
         activeChapterLink = null
         activeChapterIndex = chapterIndex
+        isPdfMode = false
+        pdfPositions = emptyList()
+        activePdfPageIndex = -1
         sentences = sentenceList
         if (sentenceList.isEmpty()) return
         val clampedStart = startIndex.coerceIn(sentenceList.indices)
@@ -187,10 +283,17 @@ class ReadAloudManager(
     }
 
     fun pause() {
+        pauseInternal(abandonFocus = true)
+    }
+
+    private fun pauseInternal(abandonFocus: Boolean) {
         playbackJob?.cancel()
         playbackJob = null
         cancelPrefetch()
         stopAllEngines()
+        if (abandonFocus) {
+            audioFocusHandler?.abandonFocus()
+        }
         _state.update {
             if (it.status == ReadAloudStatus.PLAYING || it.status == ReadAloudStatus.LOADING) {
                 it.copy(status = ReadAloudStatus.PAUSED)
@@ -198,6 +301,7 @@ class ReadAloudManager(
                 it
             }
         }
+        publishNotificationState()
     }
 
     fun resume() {
@@ -214,6 +318,8 @@ class ReadAloudManager(
         val nextIdx = _state.value.currentSentenceIndex + 1
         if (nextIdx < sentences.size) {
             jumpToSentence(nextIdx)
+        } else if (isPdfMode) {
+            advanceToNextPdfPage(autoPlay = _state.value.isPlaying)
         } else {
             advanceToNextChapter(autoPlay = _state.value.isPlaying)
         }
@@ -225,6 +331,8 @@ class ReadAloudManager(
         val curIdx = _state.value.currentSentenceIndex
         if (curIdx > 0) {
             jumpToSentence(curIdx - 1)
+        } else if (isPdfMode) {
+            goToPreviousPdfPage(autoPlay = _state.value.isPlaying)
         } else {
             val pub = activePublication ?: return
             val prevChapterIdx = activeChapterIndex - 1
@@ -258,6 +366,7 @@ class ReadAloudManager(
         cancelPrefetch()
         val wasPlaying = _state.value.isPlaying
         _state.update { it.copy(speed = clamped) }
+        publishNotificationState()
         if (wasPlaying) {
             val curIdx = _state.value.currentSentenceIndex
             jumpToSentence(curIdx)
@@ -364,6 +473,7 @@ class ReadAloudManager(
         previewJob = null
         cancelPrefetch()
         stopAllEngines()
+        audioFocusHandler?.abandonFocus()
         sentences = emptyList()
         _state.update {
             it.copy(
@@ -377,10 +487,13 @@ class ReadAloudManager(
                 showVoicePicker = false,
             )
         }
+        onPlaybackNotificationChange(null)
     }
 
     fun onCleared() {
         close()
+        audioFocusHandler?.release()
+        closeOwnedPdfPublication()
         ttsEngine.shutdown()
         neuralEngine?.shutdown()
     }
@@ -412,7 +525,7 @@ class ReadAloudManager(
 
     private fun showPausedSentence(index: Int) {
         val sentence = sentences.getOrNull(index) ?: return
-        val locator = activeChapterLink?.let { buildSentenceLocator(it, sentence) }
+        val locator = resolveSentenceLocator(sentence)
         _state.update {
             it.copy(
                 status = ReadAloudStatus.PAUSED,
@@ -423,16 +536,25 @@ class ReadAloudManager(
                 errorMessage = null,
             )
         }
-        if (locator != null) {
+        publishNotificationState()
+        if (locator != null && !isPdfMode) {
             onNavigateToLocator(locator)
         }
     }
 
     private suspend fun playFromIndex(startIndex: Int) {
+        val focusGranted = audioFocusHandler?.requestFocus() ?: true
+        if (!focusGranted) {
+            _state.update { it.copy(status = ReadAloudStatus.PAUSED) }
+            publishNotificationState()
+            onNotice("Audio focus unavailable; playback paused.")
+            return
+        }
+
         var idx = startIndex
         while (scope.isActive && idx in sentences.indices) {
             val sentence = sentences[idx]
-            val locator = activeChapterLink?.let { buildSentenceLocator(it, sentence) }
+            val locator = resolveSentenceLocator(sentence)
             _state.update {
                 it.copy(
                     status = ReadAloudStatus.PLAYING,
@@ -443,7 +565,8 @@ class ReadAloudManager(
                     errorMessage = null,
                 )
             }
-            if (locator != null) {
+            publishNotificationState()
+            if (locator != null && !isPdfMode) {
                 onNavigateToLocator(locator)
             }
 
@@ -456,7 +579,9 @@ class ReadAloudManager(
 
             if (sleepTimerManager.state.value.isFinished) {
                 cancelPrefetch()
+                audioFocusHandler?.abandonFocus()
                 _state.update { it.copy(status = ReadAloudStatus.PAUSED) }
+                publishNotificationState()
                 return
             }
 
@@ -465,14 +590,20 @@ class ReadAloudManager(
 
         cancelPrefetch()
 
-        // End of chapter reached
+        // End of chapter / PDF page reached
         if (sleepTimerManager.state.value.isEndOfChapter) {
             sleepTimerManager.onChapterChanged()
+            audioFocusHandler?.abandonFocus()
             _state.update { it.copy(status = ReadAloudStatus.PAUSED) }
+            publishNotificationState()
             return
         }
 
-        advanceToNextChapter(autoPlay = true)
+        if (isPdfMode) {
+            advanceToNextPdfPage(autoPlay = true)
+        } else {
+            advanceToNextChapter(autoPlay = true)
+        }
     }
 
     private suspend fun speakSentenceWithPrefetch(
@@ -493,7 +624,7 @@ class ReadAloudManager(
             val speakerIndex = resolveSpeakerIndex(pack, currentState.selectedSpeakerId)
             val key =
                 PrefetchKey(
-                    chapterIndex = activeChapterIndex,
+                    chapterIndex = if (isPdfMode) activePdfPageIndex else activeChapterIndex,
                     sentenceIndex = idx,
                     packId = pack.id,
                     speakerIndex = speakerIndex,
@@ -566,7 +697,7 @@ class ReadAloudManager(
         val nextSentence = sentences.getOrNull(nextIndex) ?: return
         val nextKey =
             PrefetchKey(
-                chapterIndex = activeChapterIndex,
+                chapterIndex = if (isPdfMode) activePdfPageIndex else activeChapterIndex,
                 sentenceIndex = nextIndex,
                 packId = packId,
                 speakerIndex = speakerIndex,
@@ -600,16 +731,255 @@ class ReadAloudManager(
         }
     }
 
-    private fun advanceToNextChapter(autoPlay: Boolean) {
+    // ── PDF Read Aloud support (§6 Phase 3) ─────────────────────────────
+
+    private fun isPdfPublication(publication: Publication): Boolean =
+        publication.conformsTo(Publication.Profile.PDF) ||
+            publication.readingOrder.firstOrNull()?.mediaType == MediaType.PDF
+
+    private suspend fun resolveOwnedPdfPublication(filePath: String): Publication? {
+        if (ownedPdfFilePath == filePath && ownedPdfPublication != null) {
+            return ownedPdfPublication
+        }
+        closeOwnedPdfPublication()
+        val opened =
+            withContext(ioDispatcher) {
+                runCatching { openPdfPublication?.invoke(filePath) }.getOrNull()
+            }
+        if (opened != null) {
+            ownedPdfPublication = opened
+            ownedPdfFilePath = filePath
+        }
+        return opened
+    }
+
+    private fun closeOwnedPdfPublication() {
+        val toClose = ownedPdfPublication
+        ownedPdfPublication = null
+        ownedPdfFilePath = null
+        runCatching { toClose?.close() }
+    }
+
+    private suspend fun startPdfPlayback(
+        publication: Publication,
+        currentLocator: Locator?,
+        currentPdfPage: Int,
+    ) {
+        val positions =
+            withContext(ioDispatcher) {
+                runCatching { publication.positions() }.getOrDefault(emptyList())
+            }
+        if (positions.isEmpty()) {
+            setError("No readable PDF pages found.")
+            return
+        }
+        pdfPositions = positions
+
+        val locatorPageIdx =
+            currentLocator
+                ?.locations
+                ?.position
+                ?.minus(1)
+                ?.takeIf { it in positions.indices }
+        val startPageIdx = (locatorPageIdx ?: currentPdfPage).coerceIn(positions.indices)
+
+        val loaded = loadNextNonEmptyPdfPage(publication, startPageIdx, direction = 1, startAtEnd = false)
+        if (loaded == null) {
+            setError("No selectable text found in this PDF.")
+            return
+        }
+        activePdfPageIndex = loaded.pageIndex
+        activeChapterIndex = loaded.pageIndex
+        activeChapterLink = publication.readingOrder.firstOrNull()
+        sentences = loaded.sentences
+        navigatePdfPage(loaded.pageIndex)
+        playFromIndex(loaded.startIndex)
+    }
+
+    private fun advanceToNextPdfPage(autoPlay: Boolean) {
         val pub = activePublication
-        val nextChapterIdx = activeChapterIndex + 1
-        if (pub == null || nextChapterIdx !in pub.readingOrder.indices) {
+        val nextPage = activePdfPageIndex + 1
+        if (pub == null || nextPage !in pdfPositions.indices) {
+            audioFocusHandler?.abandonFocus()
             _state.update {
                 it.copy(
                     status = ReadAloudStatus.PAUSED,
                     activeHighlightLocator = null,
                 )
             }
+            publishNotificationState()
+            return
+        }
+
+        playbackJob?.cancel()
+        cancelPrefetch()
+        stopAllEngines()
+        playbackJob =
+            scope.launch {
+                val loaded = loadNextNonEmptyPdfPage(pub, nextPage, direction = 1, startAtEnd = false)
+                if (loaded != null && loaded.sentences.isNotEmpty()) {
+                    activePdfPageIndex = loaded.pageIndex
+                    activeChapterIndex = loaded.pageIndex
+                    sentences = loaded.sentences
+                    navigatePdfPage(loaded.pageIndex)
+                    if (autoPlay) {
+                        playFromIndex(0)
+                    } else {
+                        showPausedSentence(0)
+                    }
+                } else {
+                    audioFocusHandler?.abandonFocus()
+                    _state.update { it.copy(status = ReadAloudStatus.PAUSED) }
+                    publishNotificationState()
+                }
+            }
+    }
+
+    private fun goToPreviousPdfPage(autoPlay: Boolean) {
+        val pub = activePublication
+        val prevPage = activePdfPageIndex - 1
+        if (pub == null || prevPage !in pdfPositions.indices) return
+
+        playbackJob?.cancel()
+        cancelPrefetch()
+        stopAllEngines()
+        playbackJob =
+            scope.launch {
+                val loaded = loadNextNonEmptyPdfPage(pub, prevPage, direction = -1, startAtEnd = true)
+                if (loaded != null && loaded.sentences.isNotEmpty()) {
+                    activePdfPageIndex = loaded.pageIndex
+                    activeChapterIndex = loaded.pageIndex
+                    sentences = loaded.sentences
+                    navigatePdfPage(loaded.pageIndex)
+                    if (autoPlay) {
+                        playFromIndex(loaded.startIndex)
+                    } else {
+                        showPausedSentence(loaded.startIndex)
+                    }
+                }
+            }
+    }
+
+    private fun navigatePdfPage(pageIndex: Int) {
+        onGoToPdfPage(pageIndex)
+        pdfPositions.getOrNull(pageIndex)?.let { onNavigateToLocator(it) }
+    }
+
+    private data class LoadedPdfPage(
+        val pageIndex: Int,
+        val sentences: List<SpokenSentence>,
+        val startIndex: Int,
+    )
+
+    private suspend fun loadNextNonEmptyPdfPage(
+        publication: Publication,
+        startPageIndex: Int,
+        direction: Int,
+        startAtEnd: Boolean,
+    ): LoadedPdfPage? =
+        withContext(ioDispatcher) {
+            var pageIdx = startPageIndex
+            var scanned = 0
+            while (pageIdx in pdfPositions.indices && scanned < MAX_EMPTY_PDF_PAGES_SKIP) {
+                val cleaned = extractCleanedPdfPageText(publication, pageIdx)
+                if (cleaned.isNotBlank()) {
+                    val pageLocator = pdfPositions[pageIdx]
+                    val pageSentences =
+                        SentenceSegmenter.segment(
+                            cleaned,
+                            chapterHref = pageLocator.href.toString(),
+                        )
+                    if (pageSentences.isNotEmpty()) {
+                        return@withContext LoadedPdfPage(
+                            pageIndex = pageIdx,
+                            sentences = pageSentences,
+                            startIndex = if (startAtEnd) pageSentences.lastIndex else 0,
+                        )
+                    }
+                }
+                pageIdx += direction
+                scanned++
+            }
+            null
+        }
+
+    private suspend fun extractCleanedPdfPageText(
+        publication: Publication,
+        pageIndex: Int,
+    ): String {
+        val rawPage = extractRawPdfPageText(publication, pageIndex)
+        if (rawPage.isBlank()) return ""
+
+        // Sample a small window around this page to detect & strip repeated running headers/footers.
+        val windowStart = (pageIndex - 2).coerceAtLeast(0)
+        val windowEnd = (pageIndex + 2).coerceAtMost(pdfPositions.lastIndex)
+        val samplePages = mutableListOf<String>()
+        for (i in windowStart..windowEnd) {
+            val text = if (i == pageIndex) rawPage else extractRawPdfPageText(publication, i)
+            if (text.isNotBlank()) {
+                samplePages.add(text)
+            }
+        }
+        val running = PdfTextCleaner.detectRunningHeadersAndFooters(samplePages)
+        return PdfTextCleaner.clean(rawPage, runningHeadersFooters = running)
+    }
+
+    private suspend fun extractRawPdfPageText(
+        publication: Publication,
+        pageIndex: Int,
+    ): String {
+        val pageLocator = pdfPositions.getOrNull(pageIndex) ?: return ""
+        val targetPosition = pageLocator.locations.position ?: (pageIndex + 1)
+        val targetHref = pageLocator.href.toString().substringBefore('#')
+
+        val content = runCatching { publication.content(pageLocator) }.getOrNull() ?: return ""
+        val iterator = content.iterator()
+        val builder = StringBuilder()
+        var collectedAny = false
+
+        while (true) {
+            val element = runCatching { iterator.nextOrNull() }.getOrNull() ?: break
+            val elemPosition = element.locator.locations.position
+            val elemHref =
+                element.locator.href
+                    .toString()
+                    .substringBefore('#')
+
+            if (elemPosition != null && elemPosition != targetPosition) {
+                if (collectedAny || elemPosition > targetPosition) break
+                continue
+            }
+            if (elemPosition == null && elemHref != targetHref) {
+                if (collectedAny) break
+                continue
+            }
+
+            if (element is Content.TextualElement) {
+                val text = element.text?.trimEnd().orEmpty()
+                if (text.isNotBlank()) {
+                    if (builder.isNotEmpty()) builder.append('\n')
+                    builder.append(text)
+                    collectedAny = true
+                }
+            }
+        }
+        return builder.toString()
+    }
+
+    // ── EPUB chapter progression ────────────────────────────────────────
+
+    private fun advanceToNextChapter(autoPlay: Boolean) {
+        val pub = activePublication
+        val nextChapterIdx = activeChapterIndex + 1
+        if (pub == null || nextChapterIdx !in pub.readingOrder.indices) {
+            audioFocusHandler?.abandonFocus()
+            _state.update {
+                it.copy(
+                    status = ReadAloudStatus.PAUSED,
+                    activeHighlightLocator = null,
+                )
+            }
+            publishNotificationState()
             return
         }
 
@@ -631,7 +1001,9 @@ class ReadAloudManager(
                         showPausedSentence(0)
                     }
                 } else {
+                    audioFocusHandler?.abandonFocus()
                     _state.update { it.copy(status = ReadAloudStatus.PAUSED) }
+                    publishNotificationState()
                 }
             }
     }
@@ -646,13 +1018,52 @@ class ReadAloudManager(
 
     private fun setError(message: String) {
         runCatching { Log.w(TAG, "ReadAloud error: $message") }
+        audioFocusHandler?.abandonFocus()
         _state.update {
             it.copy(
                 status = ReadAloudStatus.ERROR,
                 errorMessage = message,
             )
         }
+        onPlaybackNotificationChange(null)
         onNotice(message)
+    }
+
+    private fun publishNotificationState() {
+        val s = _state.value
+        if (!s.isBarVisible || s.status == ReadAloudStatus.IDLE || s.status == ReadAloudStatus.ERROR) {
+            onPlaybackNotificationChange(null)
+            return
+        }
+        val meta = metadataProvider()
+        val title =
+            meta.bookTitle
+                .ifBlank { activePublication?.metadata?.title.orEmpty() }
+        val progressPart =
+            if (s.totalSentences > 0) {
+                "${s.currentSentenceIndex + 1} / ${s.totalSentences}"
+            } else {
+                ""
+            }
+        val sectionPart =
+            when {
+                isPdfMode && pdfPositions.isNotEmpty() && activePdfPageIndex >= 0 ->
+                    "p. ${activePdfPageIndex + 1} / ${pdfPositions.size}"
+                meta.sectionTitle.isNotBlank() -> meta.sectionTitle
+                else -> activeChapterLink?.title.orEmpty()
+            }
+        val subtitle = listOf(sectionPart, progressPart).filter { it.isNotBlank() }.joinToString(" · ")
+        onPlaybackNotificationChange(
+            ReadAloudNotificationState(
+                title = title,
+                subtitle = subtitle,
+                isPlaying = s.isPlaying,
+                isLoading = s.isLoading,
+                speed = s.speed,
+                currentSentenceIndex = s.currentSentenceIndex,
+                totalSentences = s.totalSentences,
+            ),
+        )
     }
 
     private data class LoadedChapter(
@@ -716,6 +1127,15 @@ class ReadAloudManager(
             )
         }
 
+    private fun resolveSentenceLocator(sentence: SpokenSentence): Locator? =
+        if (isPdfMode) {
+            pdfPositions.getOrNull(activePdfPageIndex)?.copy(
+                text = Locator.Text(highlight = sentence.text),
+            )
+        } else {
+            activeChapterLink?.let { buildSentenceLocator(it, sentence) }
+        }
+
     private fun buildSentenceLocator(
         link: Link,
         sentence: SpokenSentence,
@@ -733,6 +1153,9 @@ class ReadAloudManager(
     companion object {
         private const val TAG = "ReadAloudManager"
         private const val PROGRESSION_TOLERANCE = 0.02
+        private const val MAX_EMPTY_PDF_PAGES_SKIP = 10
+        private const val DUCK_VOLUME_GAIN = 0.25f
+        private const val FULL_VOLUME_GAIN = 1.0f
 
         /** Separate ephemeral Readium decoration group so TTS highlight never touches user highlights. */
         const val TTS_DECORATION_GROUP = "com.nexo.tts.active"

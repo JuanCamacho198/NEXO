@@ -259,17 +259,37 @@
     getBookId: () => activeReadingBook?.id ?? null,
     getBookLanguage: () => activeReadingBook?.language ?? null,
     getUiLocale: () => settingsState.locale ?? 'es',
-    isSupportedFormat: () => viewer.kind === 'epub',
-    extractChapterSentences: () =>
-      epubRef?.extractTtsChapterSentences?.() ?? { sentences: [], firstVisibleIndex: 0 },
+    isSupportedFormat: () => viewer.kind === 'epub' || viewer.kind === 'pdf',
+    getFormat: () => viewer.kind,
+    extractChapterSentences: () => {
+      if (viewer.kind === 'pdf') {
+        return pdfRef?.extractTtsPageSentences?.() ?? { sentences: [], firstVisibleIndex: 0 };
+      }
+      return epubRef?.extractTtsChapterSentences?.() ?? { sentences: [], firstVisibleIndex: 0 };
+    },
     highlightSentence: (sentence) => {
-      epubRef?.highlightTtsSentence?.(sentence);
+      if (viewer.kind === 'pdf') {
+        pdfRef?.highlightTtsSentence?.(sentence);
+      } else {
+        epubRef?.highlightTtsSentence?.(sentence);
+      }
     },
     clearHighlight: () => {
+      pdfRef?.clearTtsHighlight?.();
       epubRef?.clearTtsHighlight?.();
     },
-    advanceToNextChapter: async () => (await epubRef?.advanceTtsChapter?.()) ?? false,
-    goToPreviousChapter: async () => (await epubRef?.retreatTtsChapter?.()) ?? false,
+    advanceToNextChapter: async () => {
+      if (viewer.kind === 'pdf') {
+        return (await pdfRef?.advanceTtsPage?.()) ?? false;
+      }
+      return (await epubRef?.advanceTtsChapter?.()) ?? false;
+    },
+    goToPreviousChapter: async () => {
+      if (viewer.kind === 'pdf') {
+        return (await pdfRef?.retreatTtsPage?.()) ?? false;
+      }
+      return (await epubRef?.retreatTtsChapter?.()) ?? false;
+    },
     onNotify: (kind, message) => pushToast(kind, message),
   });
 
@@ -1267,6 +1287,7 @@
               onHighlightAction={handleHighlightAction}
               onTocReady={nav.handleTocReady}
               externalTocNavigate={nav.tocNavigate}
+              onManualPageTurn={() => readAloud.onManualNavigation()}
               {isFullscreen}
               tocOpen={nav.showTocPanel}
               persistedHighlights={highlightsState.persistedHighlights}

@@ -78,4 +78,9 @@ interface PcmTtsEngine : TtsEngine {
     fun pause()
 
     fun resume()
+
+    /**
+     * Adjusts output gain in `[0f, 1f]` (used for `AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK`).
+     */
+    fun setVolume(gain: Float) = Unit
 }

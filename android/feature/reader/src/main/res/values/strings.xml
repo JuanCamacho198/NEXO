@@ -63,4 +63,10 @@
     <string name="read_aloud_size_zero">0 MB</string>
     <string name="read_aloud_size_approx">~%1$d MB</string>
     <string name="read_aloud_sentence_progress">%1$d / %2$d</string>
+
+    <!-- Read Aloud Notification & MediaSession (Phase 3) -->
+    <string name="read_aloud_notification_channel_name">Read aloud</string>
+    <string name="read_aloud_notification_channel_description">Playback controls while NEXO reads your book aloud.</string>
+    <string name="read_aloud_notification_stop">Stop</string>
+    <string name="read_aloud_notification_page">Page %1$d of %2$d</string>
 </resources>
