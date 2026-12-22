@@ -317,11 +317,7 @@ class DiscoverDomainState {
    * temp file is discarded best-effort on success and on a failed import, so
    * retries never accumulate leftovers.
    */
-  async startDownloadUrl(
-    book: CatalogBook,
-    url: string,
-    format: string = 'epub',
-  ): Promise<void> {
+  async startDownloadUrl(book: CatalogBook, url: string, format: string = 'epub'): Promise<void> {
     if (this.downloadState === 'downloading' || this.downloadState === 'importing') return;
     const trimmed = typeof url === 'string' ? url.trim() : '';
     if (!book || trimmed === '') {

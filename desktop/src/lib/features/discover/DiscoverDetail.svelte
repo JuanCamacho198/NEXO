@@ -120,7 +120,9 @@
   });
 
   const selectedOption = $derived(
-    downloadOptions.find((option) => option.format === selectedFormat) ?? downloadOptions[0] ?? null,
+    downloadOptions.find((option) => option.format === selectedFormat) ??
+      downloadOptions[0] ??
+      null,
   );
   const showCover = $derived(
     detail !== null && detail.coverUrl !== null && detail.coverUrl !== undefined && !coverFailed,
