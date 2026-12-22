@@ -1031,4 +1031,5 @@
         <item quantity="other">%d entries in this collection can\'t be imported.</item>
     </plurals>
     <string name="highlights_export_action">Export highlights</string>
+    <string name="reader_read_aloud">Read aloud</string>
 </resources>

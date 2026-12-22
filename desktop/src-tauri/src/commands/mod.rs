@@ -77,6 +77,7 @@ pub mod torrent_settings;
 pub mod torrent_transfers;
 pub mod translate;
 pub mod translation;
+pub mod tts;
 pub mod update_feed;
 pub mod wiktionary;
 
@@ -150,6 +151,8 @@ pub use torrent_transfers::*;
 pub use translate::*;
 #[allow(unused_imports)]
 pub use translation::*;
+#[allow(unused_imports)]
+pub use tts::*;
 #[allow(unused_imports)]
 pub use update_feed::*;
 #[allow(unused_imports)]

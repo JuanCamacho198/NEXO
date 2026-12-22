@@ -1035,4 +1035,5 @@
         <item quantity="other">%d entradas de esta colección no se pueden importar.</item>
     </plurals>
     <string name="highlights_export_action">Exportar subrayados</string>
+    <string name="reader_read_aloud">Leer en voz alta</string>
 </resources>

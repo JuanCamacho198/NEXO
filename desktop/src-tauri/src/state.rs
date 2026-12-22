@@ -9,6 +9,7 @@ use crate::queue::types::WorkerConfig;
 use crate::queue::worker::QueueWorkerRuntime;
 use crate::repository::LibraryRepository;
 use crate::services::job_service::JobService;
+use crate::services::tts_models::TtsModelManager;
 
 pub struct AppState {
     pub repository: Arc<Mutex<LibraryRepository>>,
@@ -22,6 +23,8 @@ pub struct AppState {
     pub torrent_poller: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     /// Lazy, shared embedded torrent engine instance (T6).
     pub torrent_engine: EmbeddedEngineManager,
+    /// Read Aloud voice pack catalog & download manager.
+    pub tts_models: Arc<TtsModelManager>,
 }
 
 /// Single source of truth for which account is active on the desktop.
@@ -106,6 +109,7 @@ impl AppState {
             app_data_dir,
             torrent_poller: Arc::new(Mutex::new(None)),
             torrent_engine: EmbeddedEngineManager::new(),
+            tts_models: Arc::new(TtsModelManager::new()),
         }
     }
 

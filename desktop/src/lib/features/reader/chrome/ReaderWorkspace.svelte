@@ -87,6 +87,10 @@
     type DictionaryActions,
     type DictionaryCaptureFeedback,
   } from '$lib/shared/dictionary/captureFromSelection';
+  import { hasEditableContext } from '../viewer-epub/keyboardNav';
+  import { createReadAloud } from '../tts/useReadAloud.svelte';
+  import ReadAloudBar from '../tts/ReadAloudBar.svelte';
+  import VoicePickerModal from '../tts/VoicePickerModal.svelte';
 
   type ActiveBook = LibraryBookDto & { filePath: string };
   type Props = {
@@ -251,6 +255,24 @@
     onEpubLocationChange: (cfi, pct) => onEpubLocationChange?.(cfi, pct),
   });
 
+  const readAloud = createReadAloud({
+    getBookId: () => activeReadingBook?.id ?? null,
+    getBookLanguage: () => activeReadingBook?.language ?? null,
+    getUiLocale: () => settingsState.locale ?? 'es',
+    isSupportedFormat: () => viewer.kind === 'epub',
+    extractChapterSentences: () =>
+      epubRef?.extractTtsChapterSentences?.() ?? { sentences: [], firstVisibleIndex: 0 },
+    highlightSentence: (sentence) => {
+      epubRef?.highlightTtsSentence?.(sentence);
+    },
+    clearHighlight: () => {
+      epubRef?.clearTtsHighlight?.();
+    },
+    advanceToNextChapter: async () => (await epubRef?.advanceTtsChapter?.()) ?? false,
+    goToPreviousChapter: async () => (await epubRef?.retreatTtsChapter?.()) ?? false,
+    onNotify: (kind, message) => pushToast(kind, message),
+  });
+
   // Search results and bookmarks both send the viewer to a locator; the latest
   // request wins.
   let jumpTarget = $state<string | null>(null);
@@ -340,7 +362,14 @@
       highlightMenuState.cleanup();
       bookmarksPanel.cleanup();
       nav.cleanup();
+      readAloud.cleanup();
     };
+  });
+  $effect(() => {
+    void activeReadingBook?.id;
+    untrack(() => {
+      if (readAloud.active) readAloud.stopAndClose();
+    });
   });
   $effect(() => {
     if (activeReadingBook) highlightsState.reloadHighlights();
@@ -508,6 +537,35 @@
     window.addEventListener('keydown', chrome.handleGlobalKeydown as EventListener);
     window.addEventListener('keydown', zoom.handleGlobalKeydown as EventListener);
     window.addEventListener('keydown', readerShortcuts.handleGlobalKeydown as EventListener);
+    const handleReadAloudKeydown = (ev: KeyboardEvent): void => {
+      if (hasEditableContext(ev.target as Element | null)) return;
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && ev.key.toLowerCase() === 'r') {
+        ev.preventDefault();
+        readAloud.toggleReadAloud();
+        return;
+      }
+      if (!readAloud.active || readAloud.showVoicePicker) return;
+      if (ev.key === ' ' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        ev.preventDefault();
+        readAloud.togglePlayPause();
+        return;
+      }
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        void readAloud.prevSentence();
+        return;
+      }
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        void readAloud.nextSentence();
+        return;
+      }
+      if (ev.key === 'Escape' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        ev.preventDefault();
+        readAloud.stopAndClose();
+      }
+    };
+    window.addEventListener('keydown', handleReadAloudKeydown as EventListener);
     return () => {
       root.removeEventListener('mousemove', chrome.handleWorkspaceMouseMove);
       unregisterZoomStep();
@@ -522,6 +580,7 @@
       window.removeEventListener('keydown', chrome.handleGlobalKeydown as EventListener);
       window.removeEventListener('keydown', zoom.handleGlobalKeydown as EventListener);
       window.removeEventListener('keydown', readerShortcuts.handleGlobalKeydown as EventListener);
+      window.removeEventListener('keydown', handleReadAloudKeydown as EventListener);
       chrome.cleanup();
       zoom.cleanup();
     };
@@ -598,14 +657,17 @@
     // U2: navigation invalidates the selection anchor — never carry the menu
     // into the next chapter.
     dismissToolbar('header-goto-page');
+    readAloud.onManualNavigation();
     return nav.handleHeaderGoToPage(page);
   }
   function goPrevPage(): void {
     dismissToolbar('prev-page');
+    readAloud.onManualNavigation();
     nav.goPrev();
   }
   function goNextPage(): void {
     dismissToolbar('next-page');
+    readAloud.onManualNavigation();
     nav.goNext();
   }
   // U4: lateral tercile paging as fallback when chevrons rest faded.
@@ -620,6 +682,7 @@
   }
   function handleTocNavigate(entry: TocEntry): void {
     dismissToolbar('toc-navigate');
+    readAloud.onManualNavigation();
     nav.handleTocNavigate(entry);
   }
 
@@ -1162,6 +1225,7 @@
     visible={isFullscreen ? chrome.topBarVisible : true}
     isOffline={connectionStatus.offline}
     highlightCount={exportableReaderItems.length}
+    readAloudActive={readAloud.active}
     {t}
     {onBackToHome}
     onToggleToc={toggleTocPanel}
@@ -1169,6 +1233,7 @@
     onToggleTextSettings={toggleTextSettings}
     onToggleFullscreen={toggleFullscreen}
     onExportHighlights={() => void handleOpenExportHighlights()}
+    onToggleReadAloud={() => readAloud.toggleReadAloud()}
   />
   <div class="flex flex-1 min-h-0 items-stretch justify-center" class:p-0={isFullscreen}>
     {#if getReaderErrorFn()}
@@ -1453,3 +1518,5 @@
   open={bookmarksPanel.showBookmarks && activeReadingBook !== null}
   {t}
 />
+<ReadAloudBar controller={readAloud} locale={settingsState.locale} {isFullscreen} />
+<VoicePickerModal controller={readAloud} locale={settingsState.locale} />

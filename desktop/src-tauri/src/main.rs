@@ -433,7 +433,12 @@ fn main() {
             commands::stopAddonTorrentTransfers,
             commands::stopAllTorrentTransfers,
             commands::importFinishedTorrentTransfer,
-            commands::getAddonHealth
+            commands::getAddonHealth,
+            commands::tts_list_voice_packs,
+            commands::tts_download_voice_pack,
+            commands::tts_cancel_voice_download,
+            commands::tts_delete_voice_pack,
+            commands::tts_get_storage_usage
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

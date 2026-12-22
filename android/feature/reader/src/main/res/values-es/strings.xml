@@ -33,4 +33,34 @@
     <string name="reader_unsupported_format">El formato de este libro no es compatible.</string>
     <string name="error_unknown">Error inesperado. Intenta de nuevo.</string>
     <string name="highlights_snackbar_copied">Copiado al portapapeles</string>
+
+    <!-- Lectura en voz alta (Fase 1) -->
+    <string name="read_aloud_title">Leer en voz alta</string>
+    <string name="read_aloud_prev_sentence">Oración anterior</string>
+    <string name="read_aloud_next_sentence">Oración siguiente</string>
+    <string name="read_aloud_play">Reproducir</string>
+    <string name="read_aloud_pause">Pausar</string>
+    <string name="read_aloud_speed">Velocidad</string>
+    <string name="read_aloud_voices">Voces</string>
+    <string name="read_aloud_sleep_timer">Temporizador</string>
+    <string name="read_aloud_close">Cerrar</string>
+    <string name="read_aloud_voice_picker_title">Voces de lectura</string>
+    <string name="read_aloud_voice_picker_subtitle">Voces offline bajo demanda. Sin aumentar el tamaño de la app.</string>
+    <string name="read_aloud_preview">Escuchar muestra</string>
+    <string name="read_aloud_sample_phrase">Así suena tu lectura en NEXO.</string>
+    <string name="read_aloud_download">Descargar (%1$d MB)</string>
+    <string name="read_aloud_cancel">Cancelar</string>
+    <string name="read_aloud_verifying">Verificando…</string>
+    <string name="read_aloud_selected">Seleccionada</string>
+    <string name="read_aloud_use">Usar</string>
+    <string name="read_aloud_delete">Eliminar</string>
+    <string name="read_aloud_delete_freed">Eliminada (%1$s liberados)</string>
+    <string name="read_aloud_retry">Reintentar</string>
+    <string name="read_aloud_storage_used">Espacio usado: %1$s</string>
+    <string name="read_aloud_cellular_title">¿Descargar con datos móviles?</string>
+    <string name="read_aloud_cellular_message">Este paquete de voz pesa %1$d MB. ¿Continuar con la descarga usando tu red medida?</string>
+    <string name="read_aloud_cellular_confirm">Descargar igual</string>
+    <string name="read_aloud_size_zero">0 MB</string>
+    <string name="read_aloud_size_approx">~%1$d MB</string>
+    <string name="read_aloud_sentence_progress">%1$d / %2$d</string>
 </resources>

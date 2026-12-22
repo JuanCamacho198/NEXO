@@ -47,6 +47,11 @@ import com.nexo.presentation.viewmodel.reader.SessionUiState
 import com.nexo.presentation.viewmodel.reader.SettingsUiState
 import com.nexo.presentation.viewmodel.reader.SleepTimerManager
 import com.nexo.presentation.viewmodel.reader.SleepTimerUiState
+import com.nexo.presentation.viewmodel.reader.tts.AndroidDeviceTtsEngine
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudManager
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudUiState
+import com.nexo.presentation.viewmodel.reader.tts.SharedPrefsReadAloudPreferences
+import com.nexo.presentation.viewmodel.reader.tts.VoicePackManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,6 +67,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.readium.r2.shared.publication.Locator
+import java.io.File
 
 typealias BookChapter = com.nexo.presentation.viewmodel.reader.BookChapter
 
@@ -318,6 +324,55 @@ class ReaderViewModel(
      * for active/remaining/finished/EOC state.
      */
     val sleepTimerUiState: StateFlow<SleepTimerUiState> = sleepTimerManager.state
+
+    /**
+     * Voice pack download & storage manager for Read Aloud (`docs/READ-ALOUD-CONTRACT.md`).
+     */
+    val voicePackManager: VoicePackManager =
+        VoicePackManager(
+            modelsRootDir =
+                runCatching { File(application.filesDir, VoicePackManager.MODELS_DIR_NAME) }
+                    .getOrElse { File(System.getProperty("java.io.tmpdir"), VoicePackManager.MODELS_DIR_NAME) },
+            scope = viewModelScope,
+        )
+
+    /**
+     * Read Aloud playback & Readium sync orchestrator (`docs/READ-ALOUD-CONTRACT.md`).
+     */
+    val readAloudManager: ReadAloudManager =
+        ReadAloudManager(
+            scope = viewModelScope,
+            ttsEngine = AndroidDeviceTtsEngine(application),
+            voicePackManager = voicePackManager,
+            sleepTimerManager = sleepTimerManager,
+            preferences = runCatching { SharedPrefsReadAloudPreferences(application) }.getOrNull(),
+            onNavigateToLocator = { loc -> viewModelScope.launch { _navigateToLocator.emit(loc) } },
+            onAdvanceChapter = {
+                val cur = lifecycleHolder.state.value.currentChapterIndex
+                val total = lifecycleHolder.state.value.chapters.size
+                if (cur + 1 < total) {
+                    lifecycleHolder.goToNextChapter()
+                    true
+                } else {
+                    false
+                }
+            },
+            onPreviousChapter = {
+                val cur = lifecycleHolder.state.value.currentChapterIndex
+                if (cur > 0) {
+                    lifecycleHolder.goToPreviousChapter()
+                    true
+                } else {
+                    false
+                }
+            },
+            onNotice = { msg -> _uiEvent.tryEmit(UiEvent.ShowSnackbar(msg)) },
+        )
+
+    /**
+     * Read Aloud slice re-export.
+     */
+    val readAloudUiState: StateFlow<ReadAloudUiState> = readAloudManager.state
 
     /**
      * Session slice re-export (SDD reader-facade-split, slice 4).
@@ -942,6 +997,7 @@ class ReaderViewModel(
     // (`viewModel.lifecycleHolder.goToChapter(...)` and friends).
 
     override fun onCleared() {
+        readAloudManager.onCleared()
         lifecycleHolder.onCleared()
         interactionHolder.onCleared()
         super.onCleared()
