@@ -24,6 +24,7 @@
     formatNextIntervalLabel,
     maskWordInQuote,
     nextIntervalDaysForRating,
+    splitQuoteByWord,
     type ReviewMode,
     type ReviewRating,
   } from '../dictionarySrs';
@@ -512,28 +513,28 @@
   {:else if currentWord}
     <div class="mx-auto flex w-full max-w-2xl flex-col gap-4">
       <article
-        class="flex flex-col gap-6 {panelClass} p-7"
+        class="flex flex-col gap-4 {panelClass} px-6 py-5"
         data-testid={isFlipped ? 'review-card-back' : 'review-card-front'}
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
             {#if currentPartOfSpeech && (isFlipped || showWordOnFront)}
               <span
-                class="rounded-full bg-(--color-accent-fill) px-2.5 py-1 text-xs font-semibold text-(--color-brand-text)"
+                class="rounded-full bg-(--color-surface-hover) px-2.5 py-0.5 text-xs font-medium text-(--color-secondary)"
                 data-testid="review-card-pos"
               >
                 {currentPartOfSpeech}
               </span>
             {/if}
             {#if currentPhonetic && (isFlipped || showWordOnFront)}
-              <span class="text-sm text-(--color-text-muted)" data-testid="review-card-phonetic">
+              <span class="text-xs text-(--color-text-muted)" data-testid="review-card-phonetic">
                 {currentPhonetic}
               </span>
             {/if}
           </div>
 
           <span
-            class="rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-2.5 py-1 text-xs font-semibold text-(--color-secondary)"
+            class="ms-auto rounded-full border border-(--color-edge) bg-(--color-panel-input) px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-(--color-text-muted)"
             data-testid="review-card-stage"
           >
             {t('dictionary.reviewStage', { stage: currentStage })}
@@ -543,7 +544,7 @@
         {#if !isFlipped}
           {#if activeMode === 'cloze' && currentCanCloze}
             <div
-              class="flex flex-col gap-2 rounded-(--radius-md) border border-(--color-panel-border) bg-(--color-panel) p-5 text-center"
+              class="flex flex-col gap-2 rounded-(--radius-md) border border-(--color-edge) bg-(--color-panel-input) p-5 text-center"
               data-testid="review-card-cloze-quote"
             >
               <p
@@ -553,14 +554,17 @@
                 &ldquo;{currentClozeQuote}&rdquo;
               </p>
               {#if currentBookTitle}
-                <p class="text-xs font-medium text-(--color-text-muted)">
+                <p
+                  class="truncate text-xs font-medium text-(--color-text-muted)"
+                  title={currentBookTitle}
+                >
                   {currentBookTitle}
                 </p>
               {/if}
             </div>
           {:else if activeMode === 'reverse'}
             <div
-              class="flex flex-col items-center gap-4 text-center"
+              class="flex flex-col items-center gap-3 py-1 text-center"
               data-testid="review-card-reverse-front"
             >
               <p class="text-xs font-semibold uppercase tracking-wide text-(--color-text-muted)">
@@ -571,7 +575,7 @@
                 <img
                   src={currentImageUrl}
                   alt={t('dictionary.imageLabel')}
-                  class="max-h-48 w-auto max-w-full rounded-(--radius-md) border border-(--color-panel-border) object-contain"
+                  class="max-h-48 w-auto max-w-full rounded-(--radius-md) border border-(--color-edge) object-contain"
                   data-testid="review-reverse-image"
                 />
               {/if}
@@ -587,7 +591,7 @@
 
               {#if currentTranslation}
                 <p
-                  class="text-base font-semibold text-(--color-brand-text)"
+                  class="text-base font-semibold text-(--color-secondary)"
                   data-testid="review-reverse-translation"
                 >
                   {currentTranslation}
@@ -601,10 +605,10 @@
               {/if}
             </div>
           {:else}
-            <div class="flex flex-col items-center gap-2">
+            <div class="flex flex-col items-center gap-1.5 py-2">
               <div class="flex items-center justify-center gap-2.5">
                 <h2
-                  class="text-center text-[2.75rem] leading-tight tracking-[-0.01em] text-(--color-primary)"
+                  class="text-center text-[2.5rem] leading-tight tracking-[-0.015em] text-(--color-primary)"
                   style="font-family: var(--font-serif)"
                   data-testid="review-card-word"
                 >
@@ -613,7 +617,7 @@
                 {#if speechSupported}
                   <button
                     type="button"
-                    class="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-(--color-panel-border) bg-(--color-panel-input) text-(--color-secondary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text)"
+                    class="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-(--color-edge) bg-(--color-panel-input) text-(--color-secondary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text)"
                     aria-label={t('dictionary.speakWord')}
                     data-testid="review-card-speak"
                     onclick={() => void speakCurrentWord()}
@@ -662,19 +666,27 @@
 
             {#if showHint && currentHasQuote}
               <div
-                class="w-full rounded-(--radius-md) border border-(--color-panel-border) bg-(--color-panel) p-4 text-left"
+                class="w-full rounded-(--radius-md) border border-(--color-edge) bg-(--color-panel-input) p-3.5 text-left"
                 data-testid="review-hint"
               >
                 <p
                   class="text-base leading-relaxed text-(--color-primary)"
                   style="font-family: var(--font-serif)"
                 >
-                  &ldquo;{activeMode === 'reverse'
-                    ? maskWordInQuote(currentQuote, currentWord.word)
-                    : currentQuote}&rdquo;
+                  {#if activeMode === 'reverse'}
+                    &ldquo;{maskWordInQuote(currentQuote, currentWord.word)}&rdquo;
+                  {:else}
+                    &ldquo;{#each splitQuoteByWord(currentQuote, currentWord.word) as seg, idx (idx)}{#if seg.matched}<mark
+                          class="rounded-xs bg-(--color-brand-soft) px-0.5 font-semibold text-(--color-primary) underline decoration-(--color-brand)/40 underline-offset-2"
+                          >{seg.text}</mark
+                        >{:else}{seg.text}{/if}{/each}&rdquo;
+                  {/if}
                 </p>
                 {#if currentBookTitle}
-                  <p class="mt-1.5 text-xs font-medium text-(--color-text-muted)">
+                  <p
+                    class="mt-1.5 truncate text-xs font-medium text-(--color-text-muted)"
+                    title={currentBookTitle}
+                  >
                     {currentBookTitle}
                   </p>
                 {/if}
@@ -683,7 +695,7 @@
 
             {#if showImageHint && currentHasImage && activeMode !== 'reverse'}
               <div
-                class="flex flex-col items-center gap-1.5 rounded-(--radius-md) border border-(--color-panel-border) bg-(--color-panel) p-3"
+                class="flex flex-col items-center gap-1.5 rounded-(--radius-md) border border-(--color-edge) bg-(--color-panel-input) p-3"
                 data-testid="review-image-hint"
               >
                 <img
@@ -701,7 +713,7 @@
             <Button
               variant="accent"
               size="lg"
-              class="mt-2 gap-2"
+              class="mt-1 gap-2"
               data-testid="review-show-answer"
               onclick={() => (isFlipped = true)}
             >
@@ -715,9 +727,9 @@
             </Button>
           </div>
         {:else}
-          <div class="flex items-center justify-center gap-2.5">
+          <div class="flex items-center justify-center gap-2.5 pb-1">
             <h2
-              class="text-center text-[2.75rem] leading-tight tracking-[-0.01em] text-(--color-primary)"
+              class="text-center text-[2.5rem] leading-tight tracking-[-0.015em] text-(--color-primary)"
               style="font-family: var(--font-serif)"
               data-testid="review-card-word"
             >
@@ -726,7 +738,7 @@
             {#if speechSupported}
               <button
                 type="button"
-                class="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-(--color-panel-border) bg-(--color-panel-input) text-(--color-secondary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text)"
+                class="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-(--color-edge) bg-(--color-panel-input) text-(--color-secondary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text)"
                 aria-label={t('dictionary.speakWord')}
                 data-testid="review-card-speak"
                 onclick={() => void speakCurrentWord()}
@@ -736,13 +748,13 @@
             {/if}
           </div>
 
-          <div class="flex flex-col gap-4 border-t border-(--color-panel-border) pt-5">
+          <div class="flex flex-col gap-4 border-t border-(--color-edge) pt-4">
             {#if currentHasImage}
               <figure class="flex flex-col items-center gap-1.5" data-testid="review-card-image">
                 <img
                   src={currentImageUrl}
                   alt={currentWord.word}
-                  class="max-h-48 w-auto max-w-full rounded-(--radius-md) border border-(--color-panel-border) object-contain"
+                  class="max-h-48 w-auto max-w-full rounded-(--radius-md) border border-(--color-edge) object-contain"
                 />
                 {#if currentImageAttribution}
                   <figcaption class="text-micro text-(--color-text-muted)">
@@ -753,14 +765,17 @@
             {/if}
 
             {#if currentDefinition}
-              <div class="flex flex-col gap-1.5">
+              <div class="flex flex-col gap-1">
                 <span
-                  class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)"
+                  class="flex items-center gap-1.5 text-xs font-semibold text-(--color-text-muted)"
                 >
                   <BookText size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
                   {t('dictionary.description')}
                 </span>
-                <p class="text-sm text-(--color-primary)" data-testid="review-card-definition">
+                <p
+                  class="text-sm leading-relaxed text-(--color-primary)"
+                  data-testid="review-card-definition"
+                >
                   {currentDefinition}
                 </p>
               </div>
@@ -781,9 +796,9 @@
             {/if}
 
             {#if currentTranslation}
-              <div class="flex flex-col gap-1.5">
+              <div class="flex flex-col gap-1">
                 <span
-                  class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)"
+                  class="flex items-center gap-1.5 text-xs font-semibold text-(--color-text-muted)"
                 >
                   <Languages size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
                   {t('dictionary.translationLabel')}
@@ -798,9 +813,9 @@
             {/if}
 
             {#if currentExample}
-              <div class="flex flex-col gap-1.5">
+              <div class="flex flex-col gap-1">
                 <span
-                  class="flex items-center gap-1.5 text-xs font-semibold text-(--color-brand-text)"
+                  class="flex items-center gap-1.5 text-xs font-semibold text-(--color-text-muted)"
                 >
                   <Quote size={14} strokeWidth={1.8} class="h-3.5 w-3.5" aria-hidden="true" />
                   {t('dictionary.personalExample')}
@@ -817,64 +832,72 @@
 
             {#if currentHasQuote || currentBookTarget}
               <div
-                class="flex flex-col gap-2 rounded-(--radius-md) border border-(--color-panel-border) bg-(--color-panel) p-4"
+                class="flex flex-col gap-2.5 rounded-(--radius-md) border border-(--color-edge) bg-(--color-panel-input) p-3.5"
                 data-testid="review-card-source"
               >
                 {#if currentHasQuote}
                   <p
-                    class="text-sm leading-relaxed text-(--color-primary)"
+                    class="text-sm leading-relaxed text-(--color-secondary)"
                     style="font-family: var(--font-serif)"
                     data-testid="review-card-quote"
                   >
-                    &ldquo;{currentQuote}&rdquo;
+                    &ldquo;{#each splitQuoteByWord(currentQuote, currentWord.word) as seg, idx (idx)}{#if seg.matched}<mark
+                          class="rounded-xs bg-(--color-brand-soft) px-0.5 font-semibold text-(--color-primary) underline decoration-(--color-brand)/40 underline-offset-2"
+                          >{seg.text}</mark
+                        >{:else}{seg.text}{/if}{/each}&rdquo;
                   </p>
                 {/if}
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  {#if currentBookTitle}
-                    <span class="text-xs font-medium text-(--color-text-muted)">
-                      {currentBookTitle}
-                    </span>
-                  {/if}
-                  {#if currentBookTarget && onViewBook}
-                    <button
-                      type="button"
-                      class="ms-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--color-panel-border) bg-(--color-panel-input) px-3 py-1.5 text-xs font-semibold text-(--color-secondary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text)"
-                      data-testid="review-card-view-book"
-                      onclick={() => {
-                        if (currentBookTarget) onViewBook(currentBookTarget);
-                      }}
-                    >
-                      <BookOpen size={13} strokeWidth={1.8} aria-hidden="true" />
-                      <span>{t('dictionary.viewBook')}</span>
-                    </button>
-                  {/if}
-                </div>
+                {#if currentBookTitle || (currentBookTarget && onViewBook)}
+                  <div
+                    class={`flex items-center justify-between gap-3 ${currentHasQuote ? 'border-t border-(--color-edge)/60 pt-2.5' : ''}`}
+                  >
+                    {#if currentBookTitle}
+                      <span
+                        class="min-w-0 flex-1 truncate text-xs font-medium text-(--color-text-muted)"
+                        title={currentBookTitle}
+                      >
+                        {currentBookTitle}
+                      </span>
+                    {/if}
+                    {#if currentBookTarget && onViewBook}
+                      <button
+                        type="button"
+                        class="ms-auto inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-(--color-edge) bg-(--color-panel) px-2.5 py-1 text-xs font-semibold text-(--color-secondary) transition-colors hover:border-(--color-brand)/60 hover:text-(--color-brand-text)"
+                        data-testid="review-card-view-book"
+                        onclick={() => {
+                          if (currentBookTarget) onViewBook(currentBookTarget);
+                        }}
+                      >
+                        <BookOpen size={13} strokeWidth={1.8} aria-hidden="true" />
+                        <span>{t('dictionary.viewBook')}</span>
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
               </div>
             {/if}
 
-            <div class="grid grid-cols-3 gap-2.5 pt-2" data-testid="review-rating-actions">
+            <div class="grid grid-cols-3 gap-2.5 pt-1" data-testid="review-rating-actions">
               {#each ratingButtons as btn (btn.rating)}
                 <button
                   type="button"
-                  class={`flex cursor-pointer flex-col items-center gap-0.5 rounded-(--radius-md) border px-3 py-3 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) disabled:cursor-not-allowed disabled:opacity-50 ${
+                  class={`relative flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-(--radius-md) border border-(--color-edge) bg-(--color-panel-input) px-3 py-3 text-center text-(--color-primary) transition-colors focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50 ${
                     btn.rating === 'again'
-                      ? 'border-(--color-error)/40 bg-(--color-panel-input) text-(--color-primary) hover:border-(--color-error)'
-                      : btn.rating === 'easy'
-                        ? 'border-(--color-brand)/50 bg-(--color-accent-fill) text-(--color-brand-text) hover:border-(--color-brand)'
-                        : 'border-(--color-panel-border) bg-(--color-panel-input) text-(--color-primary) hover:border-(--color-brand)/60'
+                      ? 'hover:border-(--color-error)/60 hover:bg-(--color-error)/10 hover:text-(--color-error) focus-visible:ring-(--color-error)'
+                      : btn.rating === 'good'
+                        ? 'hover:border-(--color-success)/60 hover:bg-(--color-success)/10 hover:text-(--color-success) focus-visible:ring-(--color-success)'
+                        : 'hover:border-(--color-accent-blue)/60 hover:bg-(--color-accent-soft) hover:text-(--color-accent-blue) focus-visible:ring-(--color-accent-blue)'
                   }`}
                   data-testid={btn.testId}
                   disabled={isSubmitting}
                   onclick={() => void handleRate(btn.rating)}
                 >
-                  <span class="flex items-center gap-1.5 text-sm font-semibold">
-                    <span>{btn.label}</span>
-                    <kbd
-                      class="rounded border border-(--color-panel-border) px-1 py-0.5 font-sans text-[10px] font-medium text-(--color-text-muted)"
-                    >
-                      {btn.key}
-                    </kbd>
-                  </span>
+                  <kbd
+                    class="pointer-events-none absolute top-1.5 right-2 rounded border border-(--color-edge) bg-(--color-panel) px-1 py-0.5 font-sans text-[10px] leading-none font-medium text-(--color-text-muted)"
+                  >
+                    {btn.key}
+                  </kbd>
+                  <span class="text-sm font-semibold">{btn.label}</span>
                   <span class="text-micro font-medium text-(--color-text-muted)">
                     {btn.interval}
                   </span>

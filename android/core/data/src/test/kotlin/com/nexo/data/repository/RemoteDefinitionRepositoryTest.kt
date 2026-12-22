@@ -148,6 +148,45 @@ class RemoteDefinitionRepositoryTest {
         }
 
     @Test
+    fun `es form-of entry follows one hop through WiktionaryClient to base lemma`() =
+        runTest {
+            val estrategicosPage =
+                """
+                == {{lengua|es}} ==
+                === Forma adjetiva ===
+                ;1: {{forma adjetivo|estratégico|g=m|n=p}}
+                """.trimIndent()
+            val estrategicoPage =
+                """
+                == {{lengua|es}} ==
+                === {{adjetivo|es}} ===
+                ;1: Perteneciente o relativo a la estrategia.
+                """.trimIndent()
+            val wiki =
+                WikiTransport { url ->
+                    when {
+                        url.contains("page=estrat%C3%A9gicos") ->
+                            WiktionaryHttpResponse(200, parseEnvelope(estrategicosPage))
+                        url.contains("page=estrat%C3%A9gico") ->
+                            WiktionaryHttpResponse(200, parseEnvelope(estrategicoPage))
+                        else -> WiktionaryHttpResponse(200, """{"error":{"code":"missingtitle"}}""")
+                    }
+                }
+            val result =
+                repo(wiki).define(
+                    DefinitionRequest(
+                        word = "estratégicos",
+                        readerLanguage = "es",
+                        wordLanguage = WordLanguage.known("es"),
+                    ),
+                )
+
+            assertEquals(DefinitionSource.Native, result.source)
+            assertEquals(2, wiki.urls.size)
+            assertEquals("Perteneciente o relativo a la estrategia", result.definitions.single().text)
+        }
+
+    @Test
     fun `a word absent everywhere is empty and not a failure`() =
         runTest {
             val wiki =

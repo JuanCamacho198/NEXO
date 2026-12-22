@@ -205,13 +205,9 @@ function buildNormalizedIndex(text: string): IndexedChar[] {
   return out;
 }
 
-/**
- * Replaces every whole-word occurrence of `word` inside `quote` with `'______'`
- * using case-insensitive, accent-insensitive Unicode matching.
- */
-export function maskWordInQuote(quote: string, word: string): string {
+function findWordMatchRanges(quote: string, word: string): Array<[number, number]> {
   const normWord = normalizeForMatch(word.trim());
-  if (!quote || normWord.length === 0) return quote;
+  if (!quote || normWord.length === 0) return [];
 
   const indexed = buildNormalizedIndex(quote);
   const normQuote = indexed.map((entry) => entry.norm).join('');
@@ -235,6 +231,47 @@ export function maskWordInQuote(quote: string, word: string): string {
     }
   }
 
+  return ranges;
+}
+
+export interface QuoteSegment {
+  text: string;
+  matched: boolean;
+}
+
+/**
+ * Splits `quote` into plain and matched segments for highlighting every
+ * whole-word occurrence of `word` using case-insensitive, diacritic-aware
+ * Unicode matching.
+ */
+export function splitQuoteByWord(quote: string, word: string): QuoteSegment[] {
+  const ranges = findWordMatchRanges(quote, word);
+  if (ranges.length === 0) {
+    return [{ text: quote, matched: false }];
+  }
+
+  const segments: QuoteSegment[] = [];
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    if (start < cursor) continue;
+    if (start > cursor) {
+      segments.push({ text: quote.slice(cursor, start), matched: false });
+    }
+    segments.push({ text: quote.slice(start, end), matched: true });
+    cursor = end;
+  }
+  if (cursor < quote.length) {
+    segments.push({ text: quote.slice(cursor), matched: false });
+  }
+  return segments;
+}
+
+/**
+ * Replaces every whole-word occurrence of `word` inside `quote` with `'______'`
+ * using case-insensitive, accent-insensitive Unicode matching.
+ */
+export function maskWordInQuote(quote: string, word: string): string {
+  const ranges = findWordMatchRanges(quote, word);
   if (ranges.length === 0) return quote;
 
   let result = '';

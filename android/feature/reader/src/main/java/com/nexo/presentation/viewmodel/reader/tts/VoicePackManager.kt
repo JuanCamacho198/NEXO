@@ -231,11 +231,13 @@ class VoicePackManager(
         val map = LinkedHashMap<String, VoicePackStatus>(catalog.size)
         for (pack in catalog) {
             val current = _statuses.value[pack.id]
+            val dir = packDir(pack.id)
             map[pack.id] =
                 when {
-                    pack.isBuiltIn -> VoicePackStatus.Installed
+                    pack.isBuiltIn -> VoicePackStatus.Installed(installedBytes = 0L)
                     current is VoicePackStatus.Downloading || current is VoicePackStatus.Verifying -> current
-                    File(packDir(pack.id), MANIFEST_FILE_NAME).isFile -> VoicePackStatus.Installed
+                    File(dir, MANIFEST_FILE_NAME).isFile ->
+                        VoicePackStatus.Installed(installedBytes = directorySizeBytes(dir))
                     else -> VoicePackStatus.NotInstalled
                 }
         }
@@ -327,7 +329,8 @@ class VoicePackManager(
                         manifestTmp.delete()
                     }
 
-                    updateStatus(packId, VoicePackStatus.Installed)
+                    val installedBytes = directorySizeBytes(dir)
+                    updateStatus(packId, VoicePackStatus.Installed(installedBytes = installedBytes))
                     _totalStorageBytes.value = computeTotalStorageBytes()
                 } catch (cancelled: CancellationException) {
                     runCatching { partFile.delete() }
@@ -335,7 +338,11 @@ class VoicePackManager(
                     runCatching { manifestTmp.delete() }
                     updateStatus(
                         packId,
-                        if (manifestFile.isFile) VoicePackStatus.Installed else VoicePackStatus.NotInstalled,
+                        if (manifestFile.isFile) {
+                            VoicePackStatus.Installed(installedBytes = directorySizeBytes(dir))
+                        } else {
+                            VoicePackStatus.NotInstalled
+                        },
                     )
                     _totalStorageBytes.value = computeTotalStorageBytes()
                     throw cancelled
@@ -365,7 +372,14 @@ class VoicePackManager(
         runCatching { File(dir, STAGING_DIR_NAME).deleteRecursively() }
         runCatching { File(dir, MANIFEST_TMP_FILE_NAME).delete() }
         val manifestExists = File(dir, MANIFEST_FILE_NAME).isFile
-        updateStatus(packId, if (manifestExists) VoicePackStatus.Installed else VoicePackStatus.NotInstalled)
+        updateStatus(
+            packId,
+            if (manifestExists) {
+                VoicePackStatus.Installed(installedBytes = directorySizeBytes(dir))
+            } else {
+                VoicePackStatus.NotInstalled
+            },
+        )
         _totalStorageBytes.value = computeTotalStorageBytes()
     }
 

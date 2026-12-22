@@ -22,9 +22,14 @@ pub async fn tts_download_voice_pack(
     let app_data_dir = state.app_data_dir.clone();
     state
         .tts_models
-        .download_voice_pack(&app_data_dir, &pack_id, |event| {
-            let _ = app.emit(TTS_DOWNLOAD_PROGRESS_EVENT, event);
-        })
+        .download_voice_pack_with_runtime(
+            &app_data_dir,
+            &pack_id,
+            Some(&state.tts_runtime),
+            |event| {
+                let _ = app.emit(TTS_DOWNLOAD_PROGRESS_EVENT, event);
+            },
+        )
         .await
         .map_err(|err| CommandError::coded(err.code(), err.to_string()))
 }

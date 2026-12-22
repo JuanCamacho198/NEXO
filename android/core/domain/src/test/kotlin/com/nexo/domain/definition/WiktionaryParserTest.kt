@@ -4,6 +4,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -197,6 +199,114 @@ class WiktionaryParserTest {
 
         assertTrue(defs.isNotEmpty())
         defs.forEach { assertTrue("leaked code in '${it.text}'", !it.text.startsWith("en ")) }
+    }
+
+    // ── Form-of / lemma redirect extraction ───────────────────────────────
+
+    @Test
+    fun es_forma_adjetivo_extracts_lemma_and_marks_form_of_only() {
+        val wikitext =
+            """
+            == {{lengua|es}} ==
+            === Forma adjetiva ===
+            ;1: {{forma adjetivo|estratégico|g=m|n=p}}
+            """.trimIndent()
+
+        val parsed = WiktionaryParser.parsePage(wikitext, "es", "es", queriedWord = "estratégicos")
+
+        assertTrue(parsed.isFormOfOnly)
+        assertEquals("estratégico", parsed.lemmaRedirect)
+        assertEquals("estratégico", WiktionaryParser.extractLemmaRedirect(wikitext, "es", "estratégicos"))
+    }
+
+    @Test
+    fun es_form_of_templates_extract_first_positional_lemma_skipping_named_args() {
+        val verbo =
+            """
+            == {{lengua|es}} ==
+            === Forma verbal ===
+            ;1: {{forma verbo|leng=es|hablar|p=3s|t=pres|m=ind}}
+            """.trimIndent()
+        val sustantivo =
+            """
+            == {{lengua|es}} ==
+            === Forma sustantiva ===
+            ;1: {{f.s|casa|g=f|n=p}}
+            """.trimIndent()
+        val plural =
+            """
+            == {{lengua|es}} ==
+            === Forma sustantiva ===
+            ;1: {{plural|libro}}.
+            """.trimIndent()
+
+        assertEquals("hablar", WiktionaryParser.extractLemmaRedirect(verbo, "es", "habla"))
+        assertEquals("casa", WiktionaryParser.extractLemmaRedirect(sustantivo, "es", "casas"))
+        assertEquals("libro", WiktionaryParser.extractLemmaRedirect(plural, "es", "libros"))
+    }
+
+    @Test
+    fun en_form_of_templates_extract_second_positional_lemma() {
+        val pluralOf =
+            """
+            ==English==
+            ===Adjective===
+            # {{plural of|en|strategic}}
+            """.trimIndent()
+        val inflectionOf =
+            """
+            ==Spanish==
+            ===Adjective===
+            # {{inflection of|es|estratégico||m|p}}
+            """.trimIndent()
+        val pastTenseOf =
+            """
+            ==English==
+            ===Verb===
+            # {{past tense of|en|walk}}
+            """.trimIndent()
+
+        assertEquals("strategic", WiktionaryParser.extractLemmaRedirect(pluralOf, "en", "strategics"))
+        assertEquals("estratégico", WiktionaryParser.extractLemmaRedirect(inflectionOf, "es", "estratégicos"))
+        assertEquals("walk", WiktionaryParser.extractLemmaRedirect(pastTenseOf, "en", "walked"))
+    }
+
+    @Test
+    fun forma_heading_with_single_word_stub_is_heuristic_lemma_redirect() {
+        val wikitext =
+            """
+            == {{lengua|es}} ==
+            === Forma adjetiva ===
+            ;1: [[estratégico]]
+            """.trimIndent()
+
+        val parsed = WiktionaryParser.parsePage(wikitext, "es", "es", queriedWord = "estratégicos")
+
+        assertTrue(parsed.isFormOfOnly)
+        assertEquals("estratégico", parsed.lemmaRedirect)
+
+        // Same word as queriedWord must NOT self-redirect.
+        val selfParsed = WiktionaryParser.parsePage(wikitext, "es", "es", queriedWord = "estratégico")
+        assertFalse(selfParsed.isFormOfOnly)
+        assertNull(selfParsed.lemmaRedirect)
+    }
+
+    @Test
+    fun mixed_entry_with_real_definition_and_form_of_does_not_redirect() {
+        val wikitext =
+            """
+            == {{lengua|es}} ==
+            === {{sustantivo masculino|es}} ===
+            ;1: Edificio destinado a vivienda.
+            === Forma verbal ===
+            ;1: {{forma verbo|casar|p=3s|t=pres|m=ind}}
+            """.trimIndent()
+
+        val parsed = WiktionaryParser.parsePage(wikitext, "es", "es", queriedWord = "casa")
+
+        assertFalse(parsed.isFormOfOnly)
+        assertNull(parsed.lemmaRedirect)
+        assertTrue(parsed.definitions.any { it.text.contains("Edificio destinado a vivienda") })
     }
 
     // ── Totality ──────────────────────────────────────────────────────────

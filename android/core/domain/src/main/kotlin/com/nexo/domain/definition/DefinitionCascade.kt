@@ -82,35 +82,20 @@ class DefinitionCascade(
         var nativeFailed = false
         var unreachable = false
         if (wordLanguage.known) {
-            when (val fetch = nativeSource.fetch(word, reader)) {
-                is WiktionaryFetch.Success -> {
-                    val defs =
-                        WiktionaryParser.definitions(fetch.wikitext, wordLanguage.wordLanguage, reader)
-                    if (defs.isNotEmpty()) {
-                        return nativeResult(word, defs, reader, wordLanguage)
-                    }
-                }
-                WiktionaryFetch.MissingPage -> Unit
-                is WiktionaryFetch.Failure -> {
-                    nativeFailed = true
-                    unreachable = unreachable || fetch.code == WiktionaryErrorCode.NETWORK
-                }
+            val nativeLookup = fetchWithLemmaHop(nativeSource, word, wordLanguage.wordLanguage, reader)
+            if (nativeLookup.definitions.isNotEmpty()) {
+                return nativeResult(word, nativeLookup.definitions, reader, wordLanguage)
             }
+            nativeFailed = nativeLookup.failed
+            unreachable = unreachable || nativeLookup.unreachable
         }
 
         // Step 2 — en.wiktionary, English gloss.
-        var englishFailed = false
-        val englishDefs: List<DefinitionItem> =
-            when (val fetch = englishSource.fetch(word, englishWikiLanguage)) {
-                is WiktionaryFetch.Success ->
-                    WiktionaryParser.definitions(fetch.wikitext, wordLanguage.wordLanguage, englishWikiLanguage)
-                WiktionaryFetch.MissingPage -> emptyList()
-                is WiktionaryFetch.Failure -> {
-                    englishFailed = true
-                    unreachable = unreachable || fetch.code == WiktionaryErrorCode.NETWORK
-                    emptyList()
-                }
-            }
+        val englishLookup =
+            fetchWithLemmaHop(englishSource, word, wordLanguage.wordLanguage, englishWikiLanguage)
+        val englishFailed = englishLookup.failed
+        unreachable = unreachable || englishLookup.unreachable
+        val englishDefs: List<DefinitionItem> = englishLookup.definitions
 
         // Step 3 — translate the English gloss into the reader's language. Every
         // sense is attempted; a partial success is still shown.
@@ -166,6 +151,80 @@ class DefinitionCascade(
                 },
         )
     }
+
+    private suspend fun fetchWithLemmaHop(
+        source: WikitextSource,
+        word: String,
+        wordLanguage: String,
+        wikiLanguage: String,
+    ): SourceLookup {
+        val fetch = source.fetch(word, wikiLanguage)
+        return when (fetch) {
+            is WiktionaryFetch.Success -> {
+                val parsed =
+                    WiktionaryParser.parsePage(
+                        wikitext = fetch.wikitext,
+                        wordLanguage = wordLanguage,
+                        wikiLanguage = wikiLanguage,
+                        queriedWord = word,
+                    )
+                if (!parsed.isFormOfOnly) {
+                    SourceLookup(definitions = parsed.definitions)
+                } else {
+                    followLemmaHop(source, word, parsed.lemmaRedirect, wordLanguage, wikiLanguage)
+                }
+            }
+            WiktionaryFetch.MissingPage -> SourceLookup(emptyList())
+            is WiktionaryFetch.Failure ->
+                SourceLookup(
+                    definitions = emptyList(),
+                    failed = true,
+                    unreachable = fetch.code == WiktionaryErrorCode.NETWORK,
+                )
+        }
+    }
+
+    /**
+     * Follows at most ONE hop from a form-of-only entry to its base [lemma].
+     * Never loops; if the lemma page is missing, fails, or is itself only a
+     * form-of entry, returns empty so the cascade falls through cleanly instead
+     * of displaying a 1-word stub.
+     */
+    private suspend fun followLemmaHop(
+        source: WikitextSource,
+        originalWord: String,
+        lemma: String?,
+        wordLanguage: String,
+        wikiLanguage: String,
+    ): SourceLookup {
+        val target = lemma?.trim().orEmpty()
+        if (target.isEmpty() || target.equals(originalWord, ignoreCase = true)) {
+            return SourceLookup(emptyList())
+        }
+        return when (val hop = source.fetch(target, wikiLanguage)) {
+            is WiktionaryFetch.Success -> {
+                val hopParsed =
+                    WiktionaryParser.parsePage(
+                        wikitext = hop.wikitext,
+                        wordLanguage = wordLanguage,
+                        wikiLanguage = wikiLanguage,
+                        queriedWord = target,
+                    )
+                if (!hopParsed.isFormOfOnly && hopParsed.definitions.isNotEmpty()) {
+                    SourceLookup(definitions = hopParsed.definitions)
+                } else {
+                    SourceLookup(emptyList())
+                }
+            }
+            WiktionaryFetch.MissingPage, is WiktionaryFetch.Failure -> SourceLookup(emptyList())
+        }
+    }
+
+    private data class SourceLookup(
+        val definitions: List<DefinitionItem>,
+        val failed: Boolean = false,
+        val unreachable: Boolean = false,
+    )
 
     private fun nativeResult(
         word: String,

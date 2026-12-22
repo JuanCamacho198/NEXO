@@ -396,6 +396,49 @@ fn cache_definition_best_effort(
         repo.cache_definition(user_id, word, reader_lang, word_lang.word_lang, &to_stored(result));
 }
 
+/// Resolve definitions from a single Wiktionary source, following at most one
+/// lemma redirect hop when the initial entry contains only form-of /
+/// inflection senses and no standalone definitions.
+async fn fetch_definitions_with_lemma_hop<F, Fut>(
+    word: &str,
+    word_lang: &str,
+    wiki_lang: &str,
+    fetch: &mut F,
+    unreachable: &mut bool,
+) -> Vec<Definition>
+where
+    F: FnMut(&str) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<String>, String>>,
+{
+    let wikitext = match fetch(word).await {
+        Ok(Some(wt)) => wt,
+        Ok(None) => return Vec::new(),
+        Err(e) => {
+            *unreachable |= is_unreachable(&e);
+            return Vec::new();
+        }
+    };
+
+    let parsed = wiktionary::parse_entry(&wikitext, word, word_lang, wiki_lang);
+    if let Some(lemma) = parsed.lemma_redirect {
+        let lemma_wt = match fetch(&lemma).await {
+            Ok(Some(wt)) => wt,
+            Ok(None) => return Vec::new(),
+            Err(e) => {
+                *unreachable |= is_unreachable(&e);
+                return Vec::new();
+            }
+        };
+        let lemma_parsed = wiktionary::parse_entry(&lemma_wt, &lemma, word_lang, wiki_lang);
+        if lemma_parsed.lemma_redirect.is_none() {
+            return lemma_parsed.definitions;
+        }
+        return Vec::new();
+    }
+
+    parsed.definitions
+}
+
 /// The cascade, with every data source injected.
 ///
 /// `native_fetch` returns the wikitext of `word` on the reader's-language wiki
@@ -437,34 +480,35 @@ where
     // language is unknown, because the `{{lengua|XX}}` block cannot be chosen.
     let mut unreachable = false;
     if word_lang.known {
-        let native = native_fetch(word).await;
-        if let Err(e) = &native {
-            unreachable |= is_unreachable(e);
-        }
-        if let Ok(Some(wikitext)) = native {
-            let defs = wiktionary::definitions(&wikitext, word_lang.word_lang, reader_lang);
-            if !defs.is_empty() {
-                return DefinitionResult {
-                    word: word.to_string(),
-                    definitions: to_items(defs),
-                    source: Some(DefinitionSource::Native),
-                    attribution: WIKTIONARY_ATTRIBUTION.to_string(),
-                    offline: false,
-                };
-            }
+        let defs = fetch_definitions_with_lemma_hop(
+            word,
+            word_lang.word_lang,
+            reader_lang,
+            &mut native_fetch,
+            &mut unreachable,
+        )
+        .await;
+        if !defs.is_empty() {
+            return DefinitionResult {
+                word: word.to_string(),
+                definitions: to_items(defs),
+                source: Some(DefinitionSource::Native),
+                attribution: WIKTIONARY_ATTRIBUTION.to_string(),
+                offline: false,
+            };
         }
     }
 
     // Step 2 — en.wiktionary, English gloss. Coverage for words the reader's
     // wiki lacks. Only reached when step 1 produced nothing usable.
-    let english_defs = match english_fetch(word).await {
-        Ok(Some(wikitext)) => wiktionary::definitions(&wikitext, word_lang.word_lang, "en"),
-        Ok(None) => Vec::new(),
-        Err(e) => {
-            unreachable |= is_unreachable(&e);
-            Vec::new()
-        }
-    };
+    let english_defs = fetch_definitions_with_lemma_hop(
+        word,
+        word_lang.word_lang,
+        "en",
+        &mut english_fetch,
+        &mut unreachable,
+    )
+    .await;
 
     // Step 3 — translate the English gloss into the reader's language. The
     // first sense is translated; the rest ride along untranslated ONLY IF the
@@ -1475,5 +1519,183 @@ mod define_dto_tests {
     fn a_translated_result_serialises_its_source_distinctly() {
         let json = serde_json::to_value(DefinitionSource::Translated).unwrap();
         assert_eq!(json, "translated");
+    }
+}
+
+#[cfg(test)]
+mod define_lemma_redirect_tests {
+    use super::*;
+
+    const ES_ESTRATEGICOS: &str = "== {{lengua|es}} ==\n\
+                                   === Forma adjetiva ===\n\
+                                   ;1: {{forma adjetivo|estratégico|g=m|n=p}}\n";
+
+    const ES_ESTRATEGICO: &str = "== {{lengua|es}} ==\n\
+                                  === {{adjetivo|es}} ===\n\
+                                  ;1: Perteneciente o relativo a la estrategia.\n";
+
+    #[test]
+    fn es_inflected_word_follows_one_hop_to_lemma_real_definition() {
+        let mut native_calls = Vec::new();
+
+        let result = tauri::async_runtime::block_on(run_cascade(
+            "estratégicos",
+            "es",
+            SourceLanguage::known("es"),
+            |w| {
+                native_calls.push(w.to_string());
+                let response = match w {
+                    "estratégicos" => Some(ES_ESTRATEGICOS.to_string()),
+                    "estratégico" => Some(ES_ESTRATEGICO.to_string()),
+                    _ => None,
+                };
+                async move { Ok(response) }
+            },
+            |_| async { panic!("step 2 must not run when 1-hop native lookup succeeds") },
+            |_, _| async { panic!("step 3 must not run when 1-hop native lookup succeeds") },
+        ));
+
+        assert_eq!(native_calls, vec!["estratégicos".to_string(), "estratégico".to_string()]);
+        assert_eq!(result.word, "estratégicos");
+        assert_eq!(result.source, Some(DefinitionSource::Native));
+        assert_eq!(result.definitions.len(), 1);
+        assert_eq!(result.definitions[0].text, "Perteneciente o relativo a la estrategia");
+    }
+
+    #[test]
+    fn en_inflected_word_follows_one_hop_and_translates_lemma_definition() {
+        let mut english_calls = Vec::new();
+
+        let result = tauri::async_runtime::block_on(run_cascade(
+            "strategics",
+            "es",
+            SourceLanguage::known("en"),
+            |_| async { Ok(None) },
+            |w| {
+                english_calls.push(w.to_string());
+                let response = match w {
+                    "strategics" => {
+                        Some("==English==\n===Noun===\n# {{plural of|en|strategic}}\n".to_string())
+                    }
+                    "strategic" => {
+                        Some("==English==\n===Adjective===\n# Relating to strategy.\n".to_string())
+                    }
+                    _ => None,
+                };
+                async move { Ok(response) }
+            },
+            |gloss, _| {
+                let translated = format!("ES({gloss})");
+                async move { Ok(translated) }
+            },
+        ));
+
+        assert_eq!(english_calls, vec!["strategics".to_string(), "strategic".to_string()]);
+        assert_eq!(result.source, Some(DefinitionSource::Translated));
+        assert_eq!(result.definitions.len(), 1);
+        assert_eq!(result.definitions[0].text, "ES(Relating to strategy)");
+    }
+
+    #[test]
+    fn mixed_entry_keeps_real_definitions_without_redirecting() {
+        let mut native_calls = Vec::new();
+        let mixed = "== {{lengua|es}} ==\n\
+                     === Forma adjetiva ===\n\
+                     ;1: {{forma adjetivo|estratégico|g=m|n=p}}\n\
+                     === Sustantivo ===\n\
+                     ;1: Planes de largo alcance.\n";
+
+        let result = tauri::async_runtime::block_on(run_cascade(
+            "estratégicos",
+            "es",
+            SourceLanguage::known("es"),
+            |w| {
+                native_calls.push(w.to_string());
+                let wt = mixed.to_string();
+                async move { Ok(Some(wt)) }
+            },
+            |_| async { panic!("step 2 must not run") },
+            |_, _| async { panic!("step 3 must not run") },
+        ));
+
+        assert_eq!(native_calls, vec!["estratégicos".to_string()]);
+        assert_eq!(result.source, Some(DefinitionSource::Native));
+        assert!(result.definitions.iter().any(|d| d.text == "Planes de largo alcance"));
+    }
+
+    #[test]
+    fn lemma_redirect_loop_stops_after_one_hop_and_falls_through_cleanly() {
+        let mut native_calls = Vec::new();
+        let a_to_b =
+            "== {{lengua|es}} ==\n=== Forma adjetiva ===\n;1: {{forma adjetivo|beta|g=m}}\n";
+        let b_to_a =
+            "== {{lengua|es}} ==\n=== Forma adjetiva ===\n;1: {{forma adjetivo|alfa|g=m}}\n";
+
+        let result = tauri::async_runtime::block_on(run_cascade(
+            "alfa",
+            "es",
+            SourceLanguage::known("es"),
+            |w| {
+                native_calls.push(w.to_string());
+                let response = match w {
+                    "alfa" => Some(a_to_b.to_string()),
+                    "beta" => Some(b_to_a.to_string()),
+                    _ => None,
+                };
+                async move { Ok(response) }
+            },
+            |_| async { Ok(None) },
+            |_, _| async { panic!("step 3 must not run") },
+        ));
+
+        // Exactly 1 hop: alfa -> beta, then stops without looping back to alfa.
+        assert_eq!(native_calls, vec!["alfa".to_string(), "beta".to_string()]);
+        assert!(result.definitions.is_empty());
+        assert_eq!(result.source, None);
+    }
+
+    #[test]
+    fn missing_lemma_on_native_falls_through_to_english_cascade() {
+        let mut native_calls = Vec::new();
+        let mut english_calls = Vec::new();
+
+        let result = tauri::async_runtime::block_on(run_cascade(
+            "estratégicos",
+            "es",
+            SourceLanguage::known("es"),
+            |w| {
+                native_calls.push(w.to_string());
+                let response = match w {
+                    "estratégicos" => Some(ES_ESTRATEGICOS.to_string()),
+                    // Lemma page missing on es.wiktionary.
+                    _ => None,
+                };
+                async move { Ok(response) }
+            },
+            |w| {
+                english_calls.push(w.to_string());
+                let response = match w {
+                    "estratégicos" => Some(
+                        "==Spanish==\n===Adjective===\n# {{inflection of|es|estratégico||m|p}}\n"
+                            .to_string(),
+                    ),
+                    "estratégico" => {
+                        Some("==Spanish==\n===Adjective===\n# Strategic.\n".to_string())
+                    }
+                    _ => None,
+                };
+                async move { Ok(response) }
+            },
+            |gloss, _| {
+                let translated = format!("ES({gloss})");
+                async move { Ok(translated) }
+            },
+        ));
+
+        assert_eq!(native_calls, vec!["estratégicos".to_string(), "estratégico".to_string()]);
+        assert_eq!(english_calls, vec!["estratégicos".to_string(), "estratégico".to_string()]);
+        assert_eq!(result.source, Some(DefinitionSource::Translated));
+        assert_eq!(result.definitions.len(), 1);
+        assert_eq!(result.definitions[0].text, "ES(Strategic)");
     }
 }

@@ -73,7 +73,9 @@ sealed interface VoicePackStatus {
 
     data object Verifying : VoicePackStatus
 
-    data object Installed : VoicePackStatus
+    data class Installed(
+        val installedBytes: Long = 0L,
+    ) : VoicePackStatus
 
     data class Error(
         val message: String,
@@ -160,7 +162,7 @@ object VoicePackCatalog {
                 badgeEn = "Recommended",
                 language = "es",
                 region = "neutral",
-                sizeBytes = 89_128_960L,
+                sizeBytes = 349_886_476L,
                 sha256 = "",
                 downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
                 license = "Apache-2.0",
@@ -184,7 +186,7 @@ object VoicePackCatalog {
                 badgeEn = "MX Accent",
                 language = "es",
                 region = "MX",
-                sizeBytes = 36_700_160L,
+                sizeBytes = 67_196_497L,
                 sha256 = "",
                 downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_MX-ald-medium.tar.bz2",
                 license = "MIT",
@@ -205,7 +207,7 @@ object VoicePackCatalog {
                 badgeEn = "ES Accent",
                 language = "es",
                 region = "ES",
-                sizeBytes = 36_700_160L,
+                sizeBytes = 67_184_952L,
                 sha256 = "",
                 downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_ES-davefx-medium.tar.bz2",
                 license = "MIT",
@@ -226,7 +228,7 @@ object VoicePackCatalog {
                 badgeEn = "AR Accent",
                 language = "es",
                 region = "AR",
-                sizeBytes = 36_700_160L,
+                sizeBytes = 115_562_134L,
                 sha256 = "",
                 downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_AR-daniela-high.tar.bz2",
                 license = "MIT",
