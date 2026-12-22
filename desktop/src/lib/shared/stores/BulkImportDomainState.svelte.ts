@@ -1,4 +1,5 @@
 import { importBook, type ImportProgress } from '$lib/shared/services/BookImportService';
+import { enrichLibraryBookAfterImport } from '$lib/shared/services/addons/libraryMetadata';
 import { BulkImportService, type BulkImportProgress } from '$lib/shared/services/BulkImportService';
 import { pickFile, pickFolder } from '$lib/shared/services/FilePicker';
 import { extractPdfMetadata } from '$lib/shared/services/pdfThumbnail';
@@ -214,25 +215,21 @@ class BulkImportDomainState {
         },
         'import',
       );
-      if (!title) title = fileStem;
-
       // Genre resolution: prefer the embedded subject (EPUB <dc:subject>
       // or PDF info-dict Subject/Keywords) verbatim. Fall back to the
       // keyword heuristic over title + author so the book lands in a
       // sensible bucket when no metadata is present.
-      const genre = subject ?? inferGenreFromText({ title, author: author ?? null });
+      const displayName = title ?? fileStem;
+      const genre = subject ?? inferGenreFromText({ title: displayName, author: author ?? null });
 
-      // What the user sees in the import banner / success / error notice.
-      // Prefer the metadata title (shorter, cleaner); otherwise the file
-      // stem (filename without extension) which can be long but is still
-      // meaningful.
-      const displayName = title;
-
+      // Only pass `title` when extracted from embedded metadata — never pass
+      // the raw filename stem so Rust's authoritative local metadata extractor
+      // (OPF / XMP / smart filename parser) is never overwritten.
       const imported = await importBook(
         {
           sourcePath: file.path,
-          title,
-          author,
+          ...(title ? { title } : {}),
+          ...(author ? { author } : {}),
           format,
           genre,
         },
@@ -259,6 +256,16 @@ class BulkImportDomainState {
           }
         },
       );
+
+      enrichLibraryBookAfterImport({
+        id: imported.id,
+        title: imported.title,
+        isbn13: imported.isbn13 ?? null,
+        sourceItemId: imported.sourceItemId ?? null,
+        language: imported.language ?? null,
+        genre: imported.genre ?? null,
+        publishedDate: imported.publicationDate ?? null,
+      });
 
       const finalDisplayName = imported.title?.trim() || displayName;
 

@@ -8,9 +8,10 @@ use crate::models::{
     BookDeleteInput, BookDto, BookFormat, BookImportInput, ImportableFormat, LibraryBookDto,
     ScanFolderResultDto, ScannedBookFileDto,
 };
-use crate::services::book_metadata::read_descriptive_from_path;
+use crate::services::book_metadata::{
+    extract_local_book_metadata, is_junk_title, normalize_author_name,
+};
 use chrono::Utc;
-use epub::doc::EpubDoc;
 use rusqlite::{params, OptionalExtension};
 use std::fs;
 use std::path::PathBuf;
@@ -177,18 +178,29 @@ pub fn import_book(
         };
 
     let now = Utc::now().to_rfc3339();
-    let input_title = input.title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    let title = match (&input_title, &packaged_meta) {
-        (None, Some(meta)) => meta.title.clone(),
-        (Some(t), Some(meta)) if t == &stem => meta.title.clone(),
-        (Some(t), _) => t.clone(),
-        (None, None) => stem.clone(),
+    let original_filename = source_path.file_name().and_then(|n| n.to_str());
+    let local_meta = extract_local_book_metadata(&dest_path, original_filename);
+
+    let input_title =
+        input.title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty() && !is_junk_title(t));
+    // Prefer an explicit caller title ONLY when it is not just the raw filename stem;
+    // otherwise Rust's authoritative local extractor (embedded metadata + smart filename
+    // parser) wins.
+    let title = match (&input_title, &local_meta.title, &packaged_meta) {
+        (Some(t), _, _) if t != &stem => t.clone(),
+        (_, Some(extracted), _) => extracted.clone(),
+        (_, None, Some(meta)) => meta.title.clone(),
+        (Some(t), None, None) => t.clone(),
+        (None, None, None) => stem.clone(),
     };
-    let input_author = input.author.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+
+    let input_author = input.author.as_deref().and_then(normalize_author_name);
     let author = input_author
+        .or_else(|| local_meta.author.clone())
         .or_else(|| packaged_meta.as_ref().and_then(|m| m.author.clone()))
         .unwrap_or_default();
-    let genre = input.genre.and_then(|value| {
+
+    let input_genre = input.genre.and_then(|value| {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             None
@@ -196,60 +208,24 @@ pub fn import_book(
             Some(trimmed.to_string())
         }
     });
+    let genre = local_meta.genre.clone().or(input_genre);
 
-    // Extract language and publication_date from EPUB or PDF metadata
-    let (language, publication_date): (Option<String>, Option<String>) =
-        match BookFormat::parse(&format) {
-            Some(BookFormat::Epub) => match EpubDoc::new(&dest_path) {
-                Ok(doc) => {
-                    let lang = doc.mdata("language").and_then(|v| {
-                        let trimmed = v.value.trim().to_string();
-                        if trimmed.is_empty() {
-                            None
-                        } else {
-                            Some(trimmed)
-                        }
-                    });
-                    let date = doc.mdata("date").and_then(|v| {
-                        let trimmed = v.value.trim().to_string();
-                        if trimmed.is_empty() {
-                            None
-                        } else {
-                            Some(trimmed)
-                        }
-                    });
-                    (lang, date)
-                }
-                Err(_) => (None, None),
-            },
-            Some(BookFormat::Pdf) => {
-                let date = lopdf::Document::load(&dest_path).ok().and_then(|doc| {
-                    doc.trailer.get(b"Info").ok().and_then(|info| {
-                        if let Ok(info_dict) = info.as_dict() {
-                            info_dict.get(b"/CreationDate").ok().and_then(|v| match v {
-                                lopdf::Object::String(s, _) => {
-                                    let s = String::from_utf8_lossy(s).to_string();
-                                    if s.is_empty() {
-                                        None
-                                    } else {
-                                        Some(s)
-                                    }
-                                }
-                                _ => None,
-                            })
-                        } else {
-                            None
-                        }
-                    })
-                });
-                (None, date)
-            }
-            None => (None, None),
-        };
+    let language = local_meta.language.clone();
+    let publication_date = local_meta.publication_date.clone();
+    let isbn13 =
+        local_meta.isbn13.clone().or_else(|| packaged_meta.as_ref().and_then(|m| m.isbn13.clone()));
 
-    let descriptive = match BookFormat::parse(&format) {
-        Some(BookFormat::Epub) => read_descriptive_from_path(&dest_path),
-        _ => None,
+    let descriptive = {
+        let desc = local_meta.to_descriptive();
+        if desc.description.is_some()
+            || desc.publisher.is_some()
+            || !desc.tags.is_empty()
+            || desc.chapter_count > 0
+        {
+            Some(desc)
+        } else {
+            None
+        }
     };
 
     let book = BookDto {
@@ -268,7 +244,7 @@ pub fn import_book(
         publication_date: publication_date.clone(),
         source_addon_id: None,
         source_item_id: None,
-        isbn13: None,
+        isbn13,
     };
 
     repo.connection.execute(

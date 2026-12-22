@@ -399,4 +399,35 @@ describe('LibraryMetadataService', () => {
     expect(result.candidates).toEqual([CANDIDATE]);
     expect(fake.getMeta).toHaveBeenCalledWith([expect.anything()], { id: CANDIDATE });
   });
+
+  it('orders isbn13 before source_item_id for cascading enrichment and never overwrites existing fields', async () => {
+    const fake = fakeClient({
+      id: CANDIDATE,
+      type: 'book',
+      name: 'Pride and Prejudice',
+      description: 'Remote synopsis.',
+      languages: ['fr'],
+      subjects: ['Romance'],
+    });
+    const { enrich, persist } = service({ client: fake });
+
+    const result = await enrich(
+      book({
+        id: 'local-uuid',
+        isbn13: ISBN,
+        sourceItemId: 'gutenberg:1342',
+        language: 'en',
+        genre: 'Classic',
+      }),
+    );
+
+    expect(result.candidates).toEqual([CANDIDATE, 'gutenberg:1342']);
+    expect(result.changed.description).toBe('Remote synopsis.');
+    expect(result.changed.language).toBeUndefined();
+    expect(result.changed.genre).toBeUndefined();
+    expect(persist.updateFields).toHaveBeenCalledWith(
+      'local-uuid',
+      expect.not.objectContaining({ language: expect.anything(), genre: expect.anything() }),
+    );
+  });
 });

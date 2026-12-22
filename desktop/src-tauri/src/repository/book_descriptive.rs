@@ -308,12 +308,12 @@ mod tests {
             first.changed,
             vec![BackfilledBook {
                 book_id: "a".into(),
-                description: Some("<p>Hola</p>".into()),
+                description: Some("Hola".into()),
                 publisher: Some("Mine".into()),
                 tags: vec!["Novela".into()],
             }]
         );
-        assert_eq!(column(&repo, "a", "description").as_deref(), Some("<p>Hola</p>"));
+        assert_eq!(column(&repo, "a", "description").as_deref(), Some("Hola"));
         assert_eq!(column(&repo, "a", "publisher").as_deref(), Some("Mine"));
         assert_eq!(column(&repo, "a", "tags_json").as_deref(), Some(r#"["Novela"]"#));
         let chapters: Option<i64> = repo

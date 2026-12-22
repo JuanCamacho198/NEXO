@@ -1,4 +1,5 @@
 import { importBook as importSingleBook } from './BookImportService';
+import { enrichLibraryBookAfterImport } from '$lib/shared/services/addons/libraryMetadata';
 import { stripImportableBookExtension } from '$lib/shared/books/bookFormat';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
@@ -130,9 +131,11 @@ export class BulkImportService {
 
     try {
       const stem = stripKnownExtension(result.file.fileName);
+      // Do not pass the raw filename stem as `title`: Rust's unified local
+      // metadata extractor reads embedded EPUB/PDF/MD/HTML/TXT metadata and
+      // applies the smart filename parser fallback authoritatively.
       const candidate = {
         sourcePath: result.file.fullPath,
-        title: stem,
         format: result.file.format,
         genre: inferGenreFromText({ title: stem }),
       };
@@ -146,11 +149,16 @@ export class BulkImportService {
         });
         return result;
       }
-      const importedBook = await importSingleBook({
-        sourcePath: result.file.fullPath,
-        title: stem,
-        format: result.file.format,
-        genre: inferGenreFromText({ title: stem }),
+      const importedBook = await importSingleBook(candidate);
+
+      enrichLibraryBookAfterImport({
+        id: importedBook.id,
+        title: importedBook.title,
+        isbn13: importedBook.isbn13 ?? null,
+        sourceItemId: importedBook.sourceItemId ?? null,
+        language: importedBook.language ?? null,
+        genre: importedBook.genre ?? null,
+        publishedDate: importedBook.publicationDate ?? null,
       });
 
       result.status = BULK_IMPORT_ITEM_STATUS.SUCCESS;

@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { BulkImportDomainState } from '$lib/shared/stores/BulkImportDomainState.svelte';
 import { pickFile, pickFolder } from '$lib/shared/services/FilePicker';
 import { importBook } from '$lib/shared/services/BookImportService';
+import { enrichLibraryBookAfterImport } from '$lib/shared/services/addons/libraryMetadata';
 import { extractPdfMetadata } from '$lib/shared/services/pdfThumbnail';
 import { extractEpubImportMetadata } from '$lib/shared/services/epubImportMetadata';
 
@@ -22,6 +23,9 @@ vi.mock('$lib/shared/services/FilePicker', () => ({
 }));
 vi.mock('$lib/shared/services/BookImportService', () => ({
   importBook: vi.fn(),
+}));
+vi.mock('$lib/shared/services/addons/libraryMetadata', () => ({
+  enrichLibraryBookAfterImport: vi.fn(),
 }));
 vi.mock('$lib/shared/services/pdfThumbnail', () => ({
   extractPdfMetadata: vi.fn(async () => ({})),
@@ -242,13 +246,16 @@ describe('single-file import accepts Wave 1 simple formats', () => {
     ['article.html', 'article'],
     ['page.htm', 'page'],
   ])(
-    'imports %s as epub without running raw EPUB/PDF metadata extractors',
-    async (fileName, expectedStem) => {
+    'imports %s as epub without running raw EPUB/PDF metadata extractors or overwriting Rust title',
+    async (fileName) => {
       const state = freshState();
       pickFileMock.mockResolvedValue({ name: fileName, path: `/tmp/${fileName}` });
       importBookMock.mockResolvedValue({
         id: 'book-packaged',
         title: 'Extracted Title',
+        isbn13: '9780141439518',
+        language: 'en',
+        genre: 'Fiction',
       } as never);
 
       await state.handleImportFile();
@@ -258,10 +265,19 @@ describe('single-file import accepts Wave 1 simple formats', () => {
       expect(importBookMock).toHaveBeenCalledWith(
         expect.objectContaining({
           sourcePath: `/tmp/${fileName}`,
-          title: expectedStem,
           format: 'epub',
         }),
         expect.any(Function),
+      );
+      expect(importBookMock.mock.calls[0]?.[0]?.title).toBeUndefined();
+      expect(vi.mocked(enrichLibraryBookAfterImport)).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'book-packaged',
+          title: 'Extracted Title',
+          isbn13: '9780141439518',
+          language: 'en',
+          genre: 'Fiction',
+        }),
       );
       expect(state.importNotice?.status).toBe('success');
       expect(state.importNotice?.fileName).toBe('Extracted Title');

@@ -19,6 +19,10 @@ use zip::{CompressionMethod, ZipWriter};
 
 use crate::error::{AppError, AppResult};
 use crate::models::ImportableFormat;
+use crate::services::book_metadata::{normalize_author_name, parse_filename_metadata};
+use crate::services::isbn::{extract_isbn_from_text, normalize_isbn_candidate};
+
+const ISBN_SCAN_CHARS: usize = 15_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackagedMetadata {
@@ -26,6 +30,7 @@ pub struct PackagedMetadata {
     pub author: Option<String>,
     pub language: String,
     pub description: Option<String>,
+    pub isbn13: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -168,7 +173,10 @@ pub fn package_bytes_to_epub_bytes(
     }
 
     let text = decode_text_bytes(bytes);
-    let safe_fallback = if fallback_title.trim().is_empty() {
+    let parsed_fallback = parse_filename_metadata(fallback_title);
+    let safe_fallback = if !parsed_fallback.title.trim().is_empty() {
+        parsed_fallback.title.clone()
+    } else if fallback_title.trim().is_empty() {
         "Untitled".to_string()
     } else {
         fallback_title.trim().to_string()
@@ -186,7 +194,7 @@ pub fn package_bytes_to_epub_bytes(
 
     if metadata.author.is_none() {
         metadata.author =
-            fallback_author.map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
+            fallback_author.and_then(normalize_author_name).or(parsed_fallback.author);
     }
 
     let cover = extracted_cover.unwrap_or_else(|| {
@@ -231,14 +239,22 @@ pub fn package_file_to_epub(
     })?;
 
     let text = decode_text_bytes(&bytes);
-    let safe_fallback = if fallback_title.trim().is_empty() {
+    let fallback_input = if !fallback_title.trim().is_empty() {
+        fallback_title
+    } else {
+        source_path.file_name().and_then(|n| n.to_str()).unwrap_or_default()
+    };
+    let parsed_fallback = parse_filename_metadata(fallback_input);
+    let safe_fallback = if !parsed_fallback.title.trim().is_empty() {
+        parsed_fallback.title.clone()
+    } else if fallback_title.trim().is_empty() {
         "Untitled".to_string()
     } else {
         fallback_title.trim().to_string()
     };
     let base_dir = source_path.parent();
 
-    let (metadata, chapters, toc, assets, extracted_cover) = match format {
+    let (mut metadata, chapters, toc, assets, extracted_cover) = match format {
         ImportableFormat::Txt => {
             let (meta, ch, t) = convert_txt(&text, &safe_fallback);
             (meta, ch, t, Vec::new(), None)
@@ -247,6 +263,10 @@ pub fn package_file_to_epub(
         ImportableFormat::Html => convert_html(&text, &safe_fallback, base_dir),
         ImportableFormat::Epub | ImportableFormat::Pdf => unreachable!(),
     };
+
+    if metadata.author.is_none() {
+        metadata.author = parsed_fallback.author;
+    }
 
     let cover = extracted_cover.unwrap_or_else(|| {
         generate_typographic_svg_cover(&metadata.title, metadata.author.as_deref(), format)
@@ -1174,11 +1194,15 @@ fn convert_txt(
         toc.push(TocEntry { level: 1, title: resolved_title.clone(), href });
     }
 
+    let isbn_scan_slice: String = text.chars().take(ISBN_SCAN_CHARS).collect();
+    let isbn13 = extract_isbn_from_text(&isbn_scan_slice);
+
     let metadata = PackagedMetadata {
         title: resolved_title,
-        author: gutenberg.author,
+        author: gutenberg.author.as_deref().and_then(normalize_author_name),
         language: resolved_language,
         description: None,
+        isbn13,
     };
 
     (metadata, chapters, toc)
@@ -1281,6 +1305,7 @@ struct Frontmatter {
     language: Option<String>,
     description: Option<String>,
     cover: Option<String>,
+    isbn13: Option<String>,
 }
 
 fn parse_yaml_frontmatter(text: &str) -> (Frontmatter, &str) {
@@ -1324,6 +1349,9 @@ fn parse_yaml_frontmatter(text: &str) -> (Frontmatter, &str) {
                 "language" | "lang" => fm.language = Some(val),
                 "description" | "summary" => fm.description = Some(val),
                 "cover" | "cover-image" | "cover_image" => fm.cover = Some(val),
+                "isbn" | "isbn13" | "isbn-13" | "isbn10" | "isbn-10" if fm.isbn13.is_none() => {
+                    fm.isbn13 = normalize_isbn_candidate(&val);
+                }
                 _ => {}
             }
         }
@@ -1595,11 +1623,17 @@ fn convert_markdown(
         resolved_title
     };
 
+    let isbn13 = fm.isbn13.or_else(|| {
+        let head: String = body.chars().take(ISBN_SCAN_CHARS).collect();
+        extract_isbn_from_text(&head)
+    });
+
     let metadata = PackagedMetadata {
         title,
-        author: fm.author.filter(|s| !s.is_empty()),
+        author: fm.author.as_deref().and_then(normalize_author_name),
         language,
         description: fm.description.filter(|s| !s.is_empty()),
+        isbn13,
     };
 
     (metadata, chapters, toc, assets.into_assets(), extracted_cover)
@@ -1709,6 +1743,7 @@ fn convert_html(
     let mut author: Option<String> = None;
     let mut description: Option<String> = None;
     let mut meta_cover_candidate: Option<String> = None;
+    let mut isbn13: Option<String> = None;
     for m in meta_re.find_iter(text) {
         let tag = m.as_str();
         let attrs = parse_html_attributes(tag);
@@ -1728,17 +1763,23 @@ fn convert_html(
         if let Some(content) = content {
             if let Some(name) = name.as_deref() {
                 if name == "author" && author.is_none() {
-                    author = Some(content.clone());
+                    author = normalize_author_name(&content);
                 } else if name == "description" && description.is_none() {
                     description = Some(content.clone());
                 } else if (name == "cover" || name == "og:image") && meta_cover_candidate.is_none()
                 {
                     meta_cover_candidate = Some(content.clone());
+                } else if matches!(name, "isbn" | "citation_isbn" | "dc.identifier" | "book:isbn")
+                    && isbn13.is_none()
+                {
+                    isbn13 = normalize_isbn_candidate(&content);
                 }
             }
             if let Some(prop) = property.as_deref() {
                 if prop == "og:image" && meta_cover_candidate.is_none() {
-                    meta_cover_candidate = Some(content);
+                    meta_cover_candidate = Some(content.clone());
+                } else if prop == "book:isbn" && isbn13.is_none() {
+                    isbn13 = normalize_isbn_candidate(&content);
                 }
             }
         }
@@ -1794,7 +1835,14 @@ fn convert_html(
         body_xhtml: if body_xhtml.trim().is_empty() { "<p></p>\n".to_string() } else { body_xhtml },
     };
 
-    let metadata = PackagedMetadata { title: resolved_title, author, language, description };
+    let isbn13 = isbn13.or_else(|| {
+        let plain = strip_tags_to_plain_text(&raw_body);
+        let head: String = plain.chars().take(ISBN_SCAN_CHARS).collect();
+        extract_isbn_from_text(&head)
+    });
+
+    let metadata =
+        PackagedMetadata { title: resolved_title, author, language, description, isbn13 };
 
     (metadata, vec![chapter], toc, assets.into_assets(), extracted_cover)
 }
@@ -2771,6 +2819,12 @@ fn build_content_opf(
         "    <dc:identifier id=\"bookid\">{}</dc:identifier>\n",
         escape_xml(book_uuid)
     ));
+    if let Some(isbn13) = &metadata.isbn13 {
+        xml.push_str(&format!(
+            "    <dc:identifier>urn:isbn:{}</dc:identifier>\n",
+            escape_xml(isbn13)
+        ));
+    }
     xml.push_str(&format!("    <dc:title>{}</dc:title>\n", escape_xml(&metadata.title)));
     if let Some(author) = &metadata.author {
         xml.push_str(&format!("    <dc:creator>{}</dc:creator>\n", escape_xml(author)));
@@ -3586,5 +3640,61 @@ Nested note in chapter two.
 
         let opf = read_zip_entry_string(&dest1, "OEBPS/content.opf");
         assert!(opf.contains("<meta name=\"nexo:source-format\" content=\"md\"/>"));
+    }
+
+    #[test]
+    fn packaged_txt_md_and_html_extract_isbn_emit_opf_identifier_and_use_filename_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // 1. Markdown YAML frontmatter isbn + Last, First author normalization
+        let md_src = dir.path().join("md_book.md");
+        let md_dest = dir.path().join("md_book.epub");
+        std::fs::write(
+            &md_src,
+            "---\ntitle: El Aleph\nauthor: Borges, Jorge Luis\nisbn: 0-14-143951-3\n---\n\n# El Aleph\n\nTexto.\n",
+        )
+        .unwrap();
+        let md_res =
+            package_file_to_epub(&md_src, &md_dest, ImportableFormat::Markdown, "md_book").unwrap();
+        assert_eq!(md_res.metadata.author.as_deref(), Some("Jorge Luis Borges"));
+        assert_eq!(md_res.metadata.isbn13.as_deref(), Some("9780141439518"));
+        let md_opf = read_zip_entry_string(&md_dest, "OEBPS/content.opf");
+        assert!(md_opf.contains("<dc:identifier>urn:isbn:9780141439518</dc:identifier>"));
+
+        // 2. HTML <meta name="isbn">
+        let html_src = dir.path().join("html_book.html");
+        let html_dest = dir.path().join("html_book.epub");
+        std::fs::write(
+            &html_src,
+            "<html><head><title>Web Essay</title><meta name=\"isbn\" content=\"978-0-306-40615-7\"></head><body><p>Hello</p></body></html>",
+        )
+        .unwrap();
+        let html_res =
+            package_file_to_epub(&html_src, &html_dest, ImportableFormat::Html, "html_book")
+                .unwrap();
+        assert_eq!(html_res.metadata.isbn13.as_deref(), Some("9780306406157"));
+        let html_opf = read_zip_entry_string(&html_dest, "OEBPS/content.opf");
+        assert!(html_opf.contains("<dc:identifier>urn:isbn:9780306406157</dc:identifier>"));
+
+        // 3. TXT first-pages ISBN scan + smart filename fallback
+        let txt_src = dir.path().join("Ursula_Le_Guin_-_Earthsea_(1968)_(z-lib.org).txt");
+        let txt_dest = dir.path().join("earthsea.epub");
+        std::fs::write(
+            &txt_src,
+            "Copyright 1968. ISBN-13: 978-0-7653-2635-5.\n\nOnly in silence the word.\n",
+        )
+        .unwrap();
+        let txt_res = package_file_to_epub(
+            &txt_src,
+            &txt_dest,
+            ImportableFormat::Txt,
+            "Ursula_Le_Guin_-_Earthsea_(1968)_(z-lib.org)",
+        )
+        .unwrap();
+        assert_eq!(txt_res.metadata.title, "Earthsea");
+        assert_eq!(txt_res.metadata.author.as_deref(), Some("Ursula Le Guin"));
+        assert_eq!(txt_res.metadata.isbn13.as_deref(), Some("9780765326355"));
+        let txt_opf = read_zip_entry_string(&txt_dest, "OEBPS/content.opf");
+        assert!(txt_opf.contains("<dc:identifier>urn:isbn:9780765326355</dc:identifier>"));
     }
 }

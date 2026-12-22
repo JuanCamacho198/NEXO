@@ -2,6 +2,7 @@ use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
 use crate::filename::{book_path_segment, canonical_extension, canonical_stem};
 use crate::models::BookFormat;
+use crate::services::book_metadata::extract_metadata_from_bytes;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -11,44 +12,42 @@ use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 /// Result of reading a book file's declared metadata, at the seam where the
-/// bytes are already in memory. The three-way shape is the point:
-///
-/// - `NotApplicable` — nothing to read: a non-EPUB format, or bytes that are
-///   not a readable EPUB. The file was not (or could not be) inspected.
-/// - `Read(None)` — the OPF WAS read and declares no `<dc:language>`. The book
-///   genuinely has no language, and storing NULL is the CORRECT answer.
-/// - `Read(Some(tag))` — the OPF declares a language, already normalised.
-///
-/// The distinction between the last two is what keeps a book with no language
-/// out of the "we could not read it" bucket, so the sync path never invents a
-/// language it did not find.
+/// bytes are already in memory.
 enum DeclaredLanguage {
     NotApplicable,
     Read(Option<String>),
 }
 
-/// Extract the language declared by an EPUB's OPF.
-///
-/// The bytes are read through [`Cursor`], a seekable in-memory reader, so the
-/// ZIP index is walkable without touching the filesystem: the sync/download
-/// path has the bytes in memory at the seam this is called from, not a path.
-/// The extraction itself is the same `EpubDoc::mdata("language")` call the
-/// manual-import path uses — there is deliberately no second parser here.
+/// Extract the language declared by an EPUB's OPF from in-memory bytes.
 fn read_declared_language(format: &str, data: &[u8]) -> DeclaredLanguage {
     if BookFormat::parse(format) != Some(BookFormat::Epub) {
         return DeclaredLanguage::NotApplicable;
     }
-    // `from_reader` parses the ZIP from a reader that implements `Read + Seek`;
-    // `Cursor` over the in-memory bytes is exactly that, so no file is opened.
     let Ok(doc) = epub::doc::EpubDoc::from_reader(Cursor::new(data)) else {
-        // Unreadable bytes are "not inspected", NOT "no language": the two must
-        // never collapse into one, or an unreadable file would be written with a
-        // language it does not declare.
         return DeclaredLanguage::NotApplicable;
     };
     DeclaredLanguage::Read(
         doc.mdata("language").map(|meta| meta.value.trim().to_string()).filter(|v| !v.is_empty()),
     )
+}
+
+struct DeclaredFileMetadata {
+    language: Option<String>,
+    isbn13: Option<String>,
+}
+
+/// Extract language and ISBN-13 declared by an EPUB or PDF from the in-memory
+/// bytes already held at the sync/download seam.
+fn read_declared_file_metadata(format: &str, data: &[u8]) -> DeclaredFileMetadata {
+    let language = match read_declared_language(format, data) {
+        DeclaredLanguage::Read(lang) => lang,
+        DeclaredLanguage::NotApplicable => None,
+    };
+    let extracted = extract_metadata_from_bytes(format, data);
+    DeclaredFileMetadata {
+        language: language.or_else(|| extracted.as_ref().and_then(|m| m.language.clone())),
+        isbn13: extracted.and_then(|m| m.isbn13),
+    }
 }
 
 pub fn update_book_progress(
@@ -237,15 +236,7 @@ pub(crate) fn save_book_file_with_provenance_under(
 
     write_book_file(&destination, effective_data.as_ref())?;
 
-    // The OPF language is read HERE, from the bytes already in memory, because
-    // the sync/download path (`saveBookFile` over IPC) never supplies it as
-    // metadata. `Cursor` makes those bytes a seekable reader, so the ZIP is
-    // walkable without a second open of the file we just wrote. Manual import
-    // does not route through here, so its own extraction is unaffected.
-    let declared_language = match read_declared_language(fmt, effective_data.as_ref()) {
-        DeclaredLanguage::Read(language) => language,
-        DeclaredLanguage::NotApplicable => None,
-    };
+    let declared = read_declared_file_metadata(fmt, effective_data.as_ref());
 
     if let Err(err) = commit_book_file_row(
         repo,
@@ -256,7 +247,8 @@ pub(crate) fn save_book_file_with_provenance_under(
             title,
             author,
             fmt,
-            language: declared_language,
+            language: declared.language,
+            isbn13: declared.isbn13,
             source_addon_id,
             source_item_id,
         },
@@ -381,6 +373,7 @@ struct BookFileRow<'a> {
     author: Option<&'a str>,
     fmt: &'a str,
     language: Option<String>,
+    isbn13: Option<String>,
     source_addon_id: Option<&'a str>,
     source_item_id: Option<&'a str>,
 }
@@ -394,6 +387,7 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
         author,
         fmt,
         language,
+        isbn13,
         source_addon_id,
         source_item_id,
     } = row;
@@ -403,10 +397,11 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
     let supplied_title = title.map(str::trim).filter(|v| !v.is_empty());
     let supplied_author = author.map(str::trim).filter(|v| !v.is_empty());
     let supplied_language = language.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    let supplied_isbn13 = isbn13.as_deref().map(str::trim).filter(|v| !v.is_empty());
     let transaction = repo.connection.unchecked_transaction()?;
     transaction.execute(
-        "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, language, source_addon_id, source_item_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'local', 0, 0, ?6, ?6, 1, ?9, ?10, ?11)
+        "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, language, source_addon_id, source_item_id, isbn13)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'local', 0, 0, ?6, ?6, 1, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                  file_path = excluded.file_path,
                  format = excluded.format,
@@ -415,6 +410,7 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
                  language = CASE WHEN ?9 IS NOT NULL THEN ?9 ELSE books.language END,
                  source_addon_id = COALESCE(?10, books.source_addon_id),
                  source_item_id = COALESCE(?11, books.source_item_id),
+                 isbn13 = COALESCE(?12, books.isbn13),
                  updated_at = excluded.updated_at,
                  version = version + 1",
         params![
@@ -428,7 +424,8 @@ fn commit_book_file_row(repo: &LibraryRepository, row: BookFileRow<'_>) -> AppRe
             supplied_author,
             supplied_language,
             source_addon_id,
-            source_item_id
+            source_item_id,
+            supplied_isbn13
         ],
     )?;
     // A cleared flag is warranted only for a repair: a legacy row created before
