@@ -286,7 +286,10 @@ export function highlightTtsSentenceInIframe(
       const topInContainer = rect.top + iframeOffsetTop;
       const bottomInContainer = rect.bottom + iframeOffsetTop;
       const margin = 72;
-      if (topInContainer < scrollTop + margin || bottomInContainer > scrollTop + containerHeight - margin) {
+      if (
+        topInContainer < scrollTop + margin ||
+        bottomInContainer > scrollTop + containerHeight - margin
+      ) {
         const targetTop = Math.max(0, topInContainer - Math.floor(containerHeight * 0.35));
         scrollContainer.scrollTo({ top: targetTop, behavior: 'smooth' });
       }

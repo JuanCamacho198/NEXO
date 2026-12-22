@@ -100,7 +100,11 @@ function isInitialDot(text: string, dotIndex: number): boolean {
     return true;
   }
   // Followed directly by a capitalized surname after an initial (`J. Rowling`)
-  if (/^\p{Lu}$/u.test(nextChar) && dotIndex + 1 < text.length && isWhitespace(text[dotIndex + 1]!)) {
+  if (
+    /^\p{Lu}$/u.test(nextChar) &&
+    dotIndex + 1 < text.length &&
+    isWhitespace(text[dotIndex + 1]!)
+  ) {
     // Only if preceded by another initial or at start of phrase
     const prevSlice = text.slice(Math.max(0, dotIndex - 4), dotIndex - 1);
     if (/\p{Lu}\.\s*$/u.test(prevSlice) || dotIndex === 1) {
@@ -255,7 +259,13 @@ export function segmentText(
         let end = i + 3;
         while (end < len && text[end] === '.') end++;
         while (end < len && CLOSING_DELIMITERS.has(text[end]!)) end++;
-        if (end >= len || isWhitespace(text[end]!) || text[end] === '¿' || text[end] === '¡' || text[end] === '—') {
+        if (
+          end >= len ||
+          isWhitespace(text[end]!) ||
+          text[end] === '¿' ||
+          text[end] === '¡' ||
+          text[end] === '—'
+        ) {
           pushSegment(segStart, end);
           segStart = end;
           i = end;
@@ -280,11 +290,7 @@ export function segmentText(
       const atEnd = end >= len;
       const nextChar = atEnd ? '' : text[end]!;
       const validBoundary =
-        atEnd ||
-        isWhitespace(nextChar) ||
-        nextChar === '¿' ||
-        nextChar === '¡' ||
-        nextChar === '—';
+        atEnd || isWhitespace(nextChar) || nextChar === '¿' || nextChar === '¡' || nextChar === '—';
 
       if (validBoundary) {
         pushSegment(segStart, end);

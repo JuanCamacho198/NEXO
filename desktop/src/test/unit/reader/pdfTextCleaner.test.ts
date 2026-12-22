@@ -11,9 +11,7 @@ describe('pdfTextCleaner', () => {
   describe('hyphenated line-break rejoining', () => {
     it('rejoins soft hyphenated Spanish and English words split across lines', () => {
       const raw = 'Esta es una pala-\nbra dividida y también extraor-\ndinaria.';
-      expect(cleanPdfPageText(raw)).toBe(
-        'Esta es una palabra dividida y también extraordinaria.',
-      );
+      expect(cleanPdfPageText(raw)).toBe('Esta es una palabra dividida y también extraordinaria.');
     });
 
     it('rejoins Unicode soft hyphens (\\u00AD) across line breaks and inside words', () => {
@@ -27,18 +25,12 @@ describe('pdfTextCleaner', () => {
     });
 
     it('preserves real compound hyphens (capitalized, numeric, multi-part, known prefixes)', () => {
-      expect(cleanPdfPageText('Ruta Madrid-\nBarcelona hoy.')).toBe(
-        'Ruta Madrid-Barcelona hoy.',
-      );
+      expect(cleanPdfPageText('Ruta Madrid-\nBarcelona hoy.')).toBe('Ruta Madrid-Barcelona hoy.');
       expect(cleanPdfPageText('El virus COVID-\n19 cambió todo.')).toBe(
         'El virus COVID-19 cambió todo.',
       );
-      expect(cleanPdfPageText('Periodo 2020-\n2025 completo.')).toBe(
-        'Periodo 2020-2025 completo.',
-      );
-      expect(cleanPdfPageText('Keep up-to-\ndate with news.')).toBe(
-        'Keep up-to-date with news.',
-      );
+      expect(cleanPdfPageText('Periodo 2020-\n2025 completo.')).toBe('Periodo 2020-2025 completo.');
+      expect(cleanPdfPageText('Keep up-to-\ndate with news.')).toBe('Keep up-to-date with news.');
       expect(cleanPdfPageText('She has strong self-\nesteem and is well-\nknown.')).toBe(
         'She has strong self-esteem and is well-known.',
       );

@@ -200,8 +200,8 @@ export function createReadAloud(host: ReadAloudHostBridge) {
   function isNeuralPackInstalled(pack: VoicePack | null): pack is VoicePack {
     return Boolean(
       pack &&
-        (pack.engine === 'sherpa-kokoro' || pack.engine === 'sherpa-piper') &&
-        pack.status.status === 'installed',
+      (pack.engine === 'sherpa-kokoro' || pack.engine === 'sherpa-piper') &&
+      pack.status.status === 'installed',
     );
   }
 
@@ -489,7 +489,10 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       return;
     }
 
-    if (!deviceEngine.isAvailable() && !(isNeuralPackInstalled(selectedPack) && neuralEngine.isAvailable())) {
+    if (
+      !deviceEngine.isAvailable() &&
+      !(isNeuralPackInstalled(selectedPack) && neuralEngine.isAvailable())
+    ) {
       const msg = isEs
         ? 'El motor de voz del dispositivo no está disponible en este sistema.'
         : 'Device speech synthesis is not available on this system.';
@@ -695,7 +698,8 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       const msg = err instanceof Error ? err.message : String(err);
       logger.warn('tts: downloadVoicePack failed', { packId, error: msg }, 'reader');
       // Refresh status from backend (cancellation resets to not_installed).
-      const cancelled = msg.includes('TTS_DOWNLOAD_CANCELLED') || msg.toLowerCase().includes('cancel');
+      const cancelled =
+        msg.includes('TTS_DOWNLOAD_CANCELLED') || msg.toLowerCase().includes('cancel');
       voicePacks = voicePacks.map((p) =>
         p.id === packId
           ? {

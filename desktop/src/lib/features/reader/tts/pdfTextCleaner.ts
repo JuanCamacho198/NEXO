@@ -62,8 +62,7 @@ const STANDALONE_PAGE_NUMBER_PATTERNS: readonly RegExp[] = [
   /^(?:p[aá]gina|p[aá]g\.?|page|pp?\.?)\s*\d{1,5}(?:\s*(?:\/|de|of)\s*\d{1,5})?$/i,
 ];
 
-const ROMAN_NUMERAL_REGEX =
-  /^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/i;
+const ROMAN_NUMERAL_REGEX = /^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/i;
 
 /**
  * Returns true if `line` is a standalone page number (digits, decorated digits,
@@ -81,7 +80,10 @@ export function isStandalonePageNumber(line: string, isEdgeLine = false): boolea
 
   if (isEdgeLine) {
     // Strip optional symmetric dashes around Roman numerals: "- iv -"
-    const unwrapped = trimmed.replace(/^[-–—|•·]\s*/, '').replace(/\s*[-–—|•·]$/, '').trim();
+    const unwrapped = trimmed
+      .replace(/^[-–—|•·]\s*/, '')
+      .replace(/\s*[-–—|•·]$/, '')
+      .trim();
     if (unwrapped.length > 0 && unwrapped.length <= 12 && ROMAN_NUMERAL_REGEX.test(unwrapped)) {
       return true;
     }
@@ -329,10 +331,7 @@ export function cleanPdfPageText(rawText: string, options?: CleanPdfTextOptions)
  * Clean an array of PDF pages, optionally auto-detecting and stripping repeating
  * running headers and footers across pages.
  */
-export function cleanPdfPages(
-  pages: readonly string[],
-  options?: CleanPdfPagesOptions,
-): string[] {
+export function cleanPdfPages(pages: readonly string[], options?: CleanPdfPagesOptions): string[] {
   if (pages.length === 0) return [];
   const shouldStrip = options?.stripRunningHeadersFooters !== false && pages.length >= 2;
   const detected = shouldStrip ? detectRunningHeadersAndFooters(pages, options) : null;

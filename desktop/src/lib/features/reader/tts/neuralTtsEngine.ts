@@ -167,7 +167,12 @@ export class NeuralTtsEngine implements TtsEngine {
     } else {
       // Stale prefetch for a different sentence/voice/speed — drop it.
       this.clearPrefetch();
-      audioPromise = this.synthesizeFn(parsedVoice.packId, parsedVoice.speakerIndex, trimmed, speed);
+      audioPromise = this.synthesizeFn(
+        parsedVoice.packId,
+        parsedVoice.speakerIndex,
+        trimmed,
+        speed,
+      );
     }
 
     void this.runPlayback(gen, audioPromise, options);

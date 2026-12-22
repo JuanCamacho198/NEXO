@@ -125,7 +125,12 @@
                 {#if isPreviewing}
                   <Square size={12} strokeWidth={2.4} class="fill-current" aria-hidden="true" />
                 {:else}
-                  <Play size={13} strokeWidth={2.2} class="translate-x-0.5 fill-current" aria-hidden="true" />
+                  <Play
+                    size={13}
+                    strokeWidth={2.2}
+                    class="translate-x-0.5 fill-current"
+                    aria-hidden="true"
+                  />
                 {/if}
               </button>
             </div>
@@ -166,13 +171,17 @@
               {:else if pack.status.status === 'downloading'}
                 <div class="flex flex-1 items-center gap-3">
                   <div class="flex-1">
-                    <div class="h-1.5 w-full overflow-hidden rounded-full bg-(--color-chrome-track)">
+                    <div
+                      class="h-1.5 w-full overflow-hidden rounded-full bg-(--color-chrome-track)"
+                    >
                       <div
                         class="h-full rounded-full bg-(--color-brand) transition-all duration-150"
                         style="width: {pct}%"
                       ></div>
                     </div>
-                    <div class="mt-1 flex justify-between text-[11px] tabular-nums text-(--color-text-muted)">
+                    <div
+                      class="mt-1 flex justify-between text-[11px] tabular-nums text-(--color-text-muted)"
+                    >
                       <span>{pct}%</span>
                       <span>
                         {formatMb(pack.status.bytesDownloaded)} / {formatMb(pack.status.totalBytes)}
@@ -189,7 +198,12 @@
                 </div>
               {:else if pack.status.status === 'verifying'}
                 <div class="flex items-center gap-2 text-xs text-(--color-text-muted)">
-                  <LoaderCircle size={14} strokeWidth={2} class="animate-spin text-(--color-brand)" aria-hidden="true" />
+                  <LoaderCircle
+                    size={14}
+                    strokeWidth={2}
+                    class="animate-spin text-(--color-brand)"
+                    aria-hidden="true"
+                  />
                   <span>{isEs ? 'Verificando…' : 'Verifying…'}</span>
                 </div>
               {:else if pack.status.status === 'installed'}
@@ -229,7 +243,10 @@
                 </div>
               {:else if pack.status.status === 'error'}
                 <div class="flex w-full items-center justify-between gap-2">
-                  <span class="min-w-0 flex-1 truncate text-xs text-red-500" title={pack.status.message}>
+                  <span
+                    class="min-w-0 flex-1 truncate text-xs text-red-500"
+                    title={pack.status.message}
+                  >
                     {pack.status.message}
                   </span>
                   <button

@@ -189,9 +189,7 @@ export function extractPdfPageSentences(
   try {
     if (scrollContainer && scrollContainer.scrollTop > 16) {
       const containerRect = scrollContainer.getBoundingClientRect();
-      const firstVisibleLine = lines.find(
-        (l) => l.height > 0 && l.bottom > containerRect.top + 8,
-      );
+      const firstVisibleLine = lines.find((l) => l.height > 0 && l.bottom > containerRect.top + 8);
       if (firstVisibleLine) {
         const probe = firstVisibleLine.text.replace(/\s+/g, ' ').trim().slice(0, 24).toLowerCase();
         if (probe.length >= 4) {
@@ -428,7 +426,10 @@ export function highlightTtsSentenceInPdf(
         const margin = 72;
         if (rect.top < containerRect.top + margin || rect.bottom > containerRect.bottom - margin) {
           const offsetFromTop = rect.top - containerRect.top + scrollContainer.scrollTop;
-          const targetTop = Math.max(0, offsetFromTop - Math.floor(scrollContainer.clientHeight * 0.35));
+          const targetTop = Math.max(
+            0,
+            offsetFromTop - Math.floor(scrollContainer.clientHeight * 0.35),
+          );
           scrollContainer.scrollTo({ top: targetTop, behavior: 'smooth' });
         }
       }

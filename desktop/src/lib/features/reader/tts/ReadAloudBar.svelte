@@ -150,7 +150,13 @@
           onclick={() => controller.togglePlayPause()}
           class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-(--color-brand) text-(--color-brand-on) shadow-sm transition-transform hover:opacity-95 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
           aria-label={isPlaying ? (isEs ? 'Pausar' : 'Pause') : isEs ? 'Reproducir' : 'Play'}
-          title={isPlaying ? (isEs ? 'Pausar (Espacio)' : 'Pause (Space)') : isEs ? 'Reproducir (Espacio)' : 'Play (Space)'}
+          title={isPlaying
+            ? isEs
+              ? 'Pausar (Espacio)'
+              : 'Pause (Space)'
+            : isEs
+              ? 'Reproducir (Espacio)'
+              : 'Play (Space)'}
           data-testid="read-aloud-play-pause"
         >
           {#if isLoading}
@@ -176,7 +182,9 @@
       <!-- Center: sentence progress + voice pill -->
       <div class="flex min-w-0 flex-1 items-center justify-center gap-2 px-1">
         {#if controller.totalSentences > 0}
-          <span class="hidden shrink-0 font-inter text-xs tabular-nums text-(--color-text-muted) sm:inline">
+          <span
+            class="hidden shrink-0 font-inter text-xs tabular-nums text-(--color-text-muted) sm:inline"
+          >
             {controller.currentSentenceIndex + 1} / {controller.totalSentences}
           </span>
         {/if}
@@ -193,7 +201,12 @@
           title={isEs ? 'Cambiar voz' : 'Change voice'}
           data-testid="read-aloud-voice-button"
         >
-          <Volume2 size={14} strokeWidth={2} class="shrink-0 text-(--color-brand)" aria-hidden="true" />
+          <Volume2
+            size={14}
+            strokeWidth={2}
+            class="shrink-0 text-(--color-brand)"
+            aria-hidden="true"
+          />
           <span class="truncate">{controller.activeVoiceLabel}</span>
           <ChevronDown size={13} strokeWidth={2} class="shrink-0 opacity-60" aria-hidden="true" />
         </button>
@@ -229,7 +242,8 @@
                   role="menuitemradio"
                   aria-checked={controller.speed === sp}
                   onclick={() => selectSpeed(sp)}
-                  class="flex min-w-20 cursor-pointer items-center justify-between rounded-sm px-2.5 py-1.5 text-xs font-medium tabular-nums transition-colors {controller.speed === sp
+                  class="flex min-w-20 cursor-pointer items-center justify-between rounded-sm px-2.5 py-1.5 text-xs font-medium tabular-nums transition-colors {controller.speed ===
+                  sp
                     ? 'bg-(--color-brand-soft) text-(--color-brand-text)'
                     : 'text-(--color-primary) hover:bg-(--color-surface-hover)'}"
                 >
@@ -251,7 +265,8 @@
               showSpeedMenu = false;
               showTimerMenu = !showTimerMenu;
             }}
-            class="flex h-9 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) {controller.sleepTimerMode !== 'off'
+            class="flex h-9 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) {controller.sleepTimerMode !==
+            'off'
               ? 'bg-(--color-brand-soft) text-(--color-brand-text)'
               : 'text-(--color-text-muted) hover:bg-(--color-surface-hover) hover:text-(--color-primary)'}"
             aria-label={isEs ? 'Temporizador' : 'Sleep timer'}
@@ -276,7 +291,8 @@
                   role="menuitemradio"
                   aria-checked={controller.sleepTimerMode === opt.mode}
                   onclick={() => selectTimer(opt.mode)}
-                  class="flex cursor-pointer items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs font-medium transition-colors {controller.sleepTimerMode === opt.mode
+                  class="flex cursor-pointer items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-xs font-medium transition-colors {controller.sleepTimerMode ===
+                  opt.mode
                     ? 'bg-(--color-brand-soft) text-(--color-brand-text)'
                     : 'text-(--color-primary) hover:bg-(--color-surface-hover)'}"
                 >
