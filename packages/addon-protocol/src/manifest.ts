@@ -18,6 +18,7 @@ import {
   MAX_NEXO_CHARS,
   RESERVED_TYPES,
   SHAPES,
+  TYPE_AUDIOBOOK,
   TYPE_BOOK,
 } from './constants';
 
@@ -220,8 +221,10 @@ function parseCatalogEntry(value: unknown): AddonCatalogEntryV3 | null {
     invalid('catalog entry must be an object');
   }
   const type = parseBoundedString(value.type, 'catalog type', MAX_CATALOG_ENTRY_CHARS);
-  // Other declared types install successfully and contribute nothing.
-  if (type !== TYPE_BOOK) return null;
+  assertSupportedType(type);
+  // Supported catalog types are book and audiobook; other declared types
+  // install successfully and contribute nothing.
+  if (type !== TYPE_BOOK && type !== TYPE_AUDIOBOOK) return null;
 
   const entry: AddonCatalogEntryV3 = {
     type,

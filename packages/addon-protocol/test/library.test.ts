@@ -95,11 +95,19 @@ describe('shouldConsultLibraryMeta', () => {
     expect(shouldConsultLibraryMeta(declared, ['tmdb:603'])).toBe(true);
   });
 
-  it('a meta resource that does not serve books is not consulted', () => {
+  it('a meta resource that does not serve books or audiobooks is not consulted', () => {
     const declared = manifest({
       resources: [{ name: 'meta', types: ['movie'], idPrefixes: ['isbn:'] }],
     });
     expect(shouldConsultLibraryMeta(declared, ['isbn:9780141439518'])).toBe(false);
+  });
+
+  it('a meta resource serving audiobooks is consulted', () => {
+    const declared = manifest({
+      resources: [{ name: 'meta', types: ['audiobook'], idPrefixes: ['librivox:', 'archive:'] }],
+    });
+    expect(shouldConsultLibraryMeta(declared, ['librivox:123'])).toBe(true);
+    expect(shouldConsultLibraryMeta(declared, ['archive:pride'])).toBe(true);
   });
 
   it('no meta resource, no candidates, or a disabled addon is not consulted', () => {

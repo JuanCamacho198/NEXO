@@ -1,0 +1,20 @@
+{
+  "id": "org.example.audiobooks",
+  "version": "3.0.0",
+  "name": "Audiobooks",
+  "description": "Public-domain audiobook catalog",
+  "types": ["audiobook"],
+  "catalogs": [
+    {
+      "type": "audiobook",
+      "id": "popular",
+      "name": "Popular",
+      "extra": [{ "name": "search", "isRequired": false }]
+    }
+  ],
+  "resources": [
+    "catalog",
+    { "name": "meta", "types": ["audiobook"] },
+    { "name": "stream", "types": ["audiobook"], "idPrefixes": ["librivox:", "archive:"] }
+  ]
+}

@@ -110,6 +110,21 @@
       "configurationRequired": false,
       "configure": "https://settings.example.org/configurable-books"
     },
+    "audiobook-basic.json": {
+      "ok": true,
+      "shape": null,
+      "types": ["audiobook"],
+      "catalogIds": ["popular"],
+      "catalogExtras": { "popular": ["search"] },
+      "resourceNames": ["catalog", "meta", "stream"],
+      "resourceTypes": { "meta": ["audiobook"], "stream": ["audiobook"] },
+      "resourceIdPrefixes": { "stream": ["librivox:", "archive:"] },
+      "idPrefixes": null,
+      "templates": null,
+      "configurable": false,
+      "configurationRequired": false,
+      "configure": null
+    },
     "reserved-type.json": {
       "ok": false,
       "error": "ADDON_FETCH_UNSUPPORTED_TYPE"

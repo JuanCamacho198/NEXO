@@ -4,9 +4,10 @@
  */
 
 export const TYPE_BOOK = 'book';
+export const TYPE_AUDIOBOOK = 'audiobook';
 
 /** Declared and rejected at install; implemented in a later protocol revision. */
-export const RESERVED_TYPES = ['audiobook', 'comic'] as const;
+export const RESERVED_TYPES = ['comic'] as const;
 
 /** Frozen id prefixes understood by book provenance. */
 export const ID_PREFIXES = [

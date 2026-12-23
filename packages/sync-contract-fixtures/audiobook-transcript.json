@@ -1,0 +1,207 @@
+{
+  "about": "Canonical on-demand audiobook transcription model registry and the `public.audiobook_transcripts` sync contract shared by Desktop and Android. `syncRow.columns` documents the snake_case Supabase columns; `syncRow.sample` is the camelCase payload both clients exchange. LWW compares `updatedAt` for the same (userId, bookId, trackIndex): a strictly newer remote timestamp wins, while equal or unparseable timestamps keep local. `vttRoundtripCases` are canonical parser outputs for sample WebVTT strings.",
+  "defaultModelId": "whisper-base-q5_0",
+  "models": [
+    {
+      "id": "whisper-base-q5_0",
+      "engine": "whisper",
+      "label": "Whisper Base (Fast)",
+      "approxSizeBytes": 59768832,
+      "languages": ["es", "en", "multi"],
+      "downloadUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_0.bin",
+      "default": true
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3-int8",
+      "engine": "parakeet",
+      "label": "Parakeet TDT 0.6B v3 (High Accuracy)",
+      "approxSizeBytes": 640000000,
+      "languages": ["es", "en", "eu-25"],
+      "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+      "default": false
+    }
+  ],
+  "syncRow": {
+    "table": "public.audiobook_transcripts",
+    "primaryKey": ["userId", "bookId", "trackIndex"],
+    "conflictKey": ["userId", "bookId", "trackIndex"],
+    "lwwField": "updatedAt",
+    "lwwColumn": "updated_at",
+    "columns": {
+      "userId": { "sql": "user_id", "type": "uuid", "nullable": false },
+      "bookId": { "sql": "book_id", "type": "text", "nullable": false },
+      "trackIndex": {
+        "sql": "track_index",
+        "type": "int",
+        "nullable": false,
+        "constraint": "track_index >= 0"
+      },
+      "vttContent": { "sql": "vtt_content", "type": "text", "nullable": false },
+      "engine": { "sql": "engine", "type": "text", "nullable": false },
+      "modelId": { "sql": "model_id", "type": "text", "nullable": false },
+      "language": { "sql": "language", "type": "text", "nullable": true },
+      "updatedAt": {
+        "sql": "updated_at",
+        "type": "timestamptz",
+        "nullable": false,
+        "default": "now()"
+      }
+    },
+    "sample": {
+      "userId": "11111111-1111-1111-1111-111111111111",
+      "bookId": "book-1",
+      "trackIndex": 0,
+      "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nChapter one begins.\n",
+      "engine": "whisper",
+      "modelId": "whisper-base-q5_0",
+      "language": "en",
+      "updatedAt": "2026-12-23T00:00:00.000Z"
+    }
+  },
+  "lwwCases": [
+    {
+      "name": "no local transcript takes the remote row",
+      "input": {
+        "local": null,
+        "remote": {
+          "userId": "11111111-1111-1111-1111-111111111111",
+          "bookId": "book-1",
+          "trackIndex": 0,
+          "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nRemote row.\n",
+          "engine": "whisper",
+          "modelId": "whisper-base-q5_0",
+          "language": "en",
+          "updatedAt": "2026-12-23T00:00:00.000Z"
+        }
+      },
+      "expected": "remote"
+    },
+    {
+      "name": "a strictly newer remote transcript wins",
+      "input": {
+        "local": {
+          "userId": "11111111-1111-1111-1111-111111111111",
+          "bookId": "book-1",
+          "trackIndex": 0,
+          "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nLocal older.\n",
+          "engine": "whisper",
+          "modelId": "whisper-base-q5_0",
+          "language": "en",
+          "updatedAt": "2026-12-23T00:00:00.000Z"
+        },
+        "remote": {
+          "userId": "11111111-1111-1111-1111-111111111111",
+          "bookId": "book-1",
+          "trackIndex": 0,
+          "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nRemote newer.\n",
+          "engine": "parakeet",
+          "modelId": "parakeet-tdt-0.6b-v3-int8",
+          "language": "en",
+          "updatedAt": "2026-12-23T00:05:00.000Z"
+        }
+      },
+      "expected": "remote"
+    },
+    {
+      "name": "a strictly newer local transcript wins",
+      "input": {
+        "local": {
+          "userId": "11111111-1111-1111-1111-111111111111",
+          "bookId": "book-1",
+          "trackIndex": 0,
+          "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nLocal newer.\n",
+          "engine": "parakeet",
+          "modelId": "parakeet-tdt-0.6b-v3-int8",
+          "language": "en",
+          "updatedAt": "2026-12-23T00:05:00.000Z"
+        },
+        "remote": {
+          "userId": "11111111-1111-1111-1111-111111111111",
+          "bookId": "book-1",
+          "trackIndex": 0,
+          "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nRemote older.\n",
+          "engine": "whisper",
+          "modelId": "whisper-base-q5_0",
+          "language": "en",
+          "updatedAt": "2026-12-23T00:00:00.000Z"
+        }
+      },
+      "expected": "local"
+    },
+    {
+      "name": "equal timestamps keep the local transcript",
+      "input": {
+        "local": {
+          "userId": "11111111-1111-1111-1111-111111111111",
+          "bookId": "book-1",
+          "trackIndex": 0,
+          "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nLocal equal.\n",
+          "engine": "whisper",
+          "modelId": "whisper-base-q5_0",
+          "language": "en",
+          "updatedAt": "2026-12-23T00:00:00.000Z"
+        },
+        "remote": {
+          "userId": "11111111-1111-1111-1111-111111111111",
+          "bookId": "book-1",
+          "trackIndex": 0,
+          "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nRemote equal.\n",
+          "engine": "parakeet",
+          "modelId": "parakeet-tdt-0.6b-v3-int8",
+          "language": "es",
+          "updatedAt": "2026-12-23T00:00:00.000Z"
+        }
+      },
+      "expected": "local"
+    },
+    {
+      "name": "an unparseable remote timestamp keeps local",
+      "input": {
+        "local": {
+          "userId": "11111111-1111-1111-1111-111111111111",
+          "bookId": "book-1",
+          "trackIndex": 0,
+          "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nLocal stable.\n",
+          "engine": "whisper",
+          "modelId": "whisper-base-q5_0",
+          "language": "en",
+          "updatedAt": "2026-12-23T00:00:00.000Z"
+        },
+        "remote": {
+          "userId": "11111111-1111-1111-1111-111111111111",
+          "bookId": "book-1",
+          "trackIndex": 0,
+          "vttContent": "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nRemote broken stamp.\n",
+          "engine": "whisper",
+          "modelId": "whisper-base-q5_0",
+          "language": "en",
+          "updatedAt": "not-a-timestamp"
+        }
+      },
+      "expected": "local"
+    }
+  ],
+  "vttRoundtripCases": [
+    {
+      "name": "two timed English cues",
+      "vtt": "WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nChapter one begins.\n\n00:00:02.500 --> 00:00:05.000\nSecond sentence.\n",
+      "cues": [
+        { "startMs": 0, "endMs": 2500, "text": "Chapter one begins." },
+        { "startMs": 2500, "endMs": 5000, "text": "Second sentence." }
+      ]
+    },
+    {
+      "name": "short MM:SS timestamps and cue identifiers",
+      "vtt": "WEBVTT\n\nintro\n00:01.000 --> 00:03.500\nHola mundo.\n\n00:03.500 --> 00:04.000\nSegunda frase.\n",
+      "cues": [
+        { "startMs": 1000, "endMs": 3500, "text": "Hola mundo." },
+        { "startMs": 3500, "endMs": 4000, "text": "Segunda frase." }
+      ]
+    },
+    {
+      "name": "long chapter timestamp and stripped inline markup",
+      "vtt": "WEBVTT\n\n01:00:00.000 --> 01:00:06.000\n<v Narrator>The final <i>chapter</i>.\n",
+      "cues": [{ "startMs": 3600000, "endMs": 3606000, "text": "The final chapter." }]
+    }
+  ]
+}

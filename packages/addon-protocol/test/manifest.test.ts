@@ -10,6 +10,7 @@ import {
   MAX_NEXO_CHARS,
   RESERVED_TYPES,
   SHAPES,
+  TYPE_AUDIOBOOK,
   TYPE_BOOK,
 } from '../src/constants';
 import { isManifestV3, parseManifestV3 } from '../src/manifest';
@@ -237,25 +238,52 @@ describe('parseManifestV3', () => {
     expect(code).toBe(AddonFetchErrorCode.INVALID_MANIFEST);
   });
 
-  it('rejects a reserved type', () => {
-    const code = errorCodeOf(() => parse(manifest({ types: ['book', 'audiobook'] })));
+  it('accepts audiobook as a first-class supported type and catalog type', () => {
+    const parsed = parse(
+      manifest({
+        types: [TYPE_BOOK, TYPE_AUDIOBOOK],
+        catalogs: [
+          { type: TYPE_AUDIOBOOK, id: 'audiobooks', name: 'Audiobooks' },
+          { type: TYPE_BOOK, id: 'popular', name: 'Popular' },
+        ],
+        resources: [
+          'catalog',
+          { name: 'meta', types: [TYPE_BOOK, TYPE_AUDIOBOOK] },
+          { name: 'stream', types: [TYPE_AUDIOBOOK] },
+        ],
+      }),
+    );
 
-    expect(RESERVED_TYPES).toContain('audiobook');
-    expect(code).toBe(AddonFetchErrorCode.UNSUPPORTED_TYPE);
+    expect(parsed.types).toEqual(['book', 'audiobook']);
+    expect(parsed.catalogs.map((entry) => entry.id)).toEqual(['audiobooks', 'popular']);
+    expect(parsed.resources[1]?.types).toEqual(['book', 'audiobook']);
+    expect(parsed.resources[2]?.types).toEqual(['audiobook']);
   });
 
-  it('drops a non-book catalog entry without failing', () => {
+  it('rejects the still-reserved comic type in manifest types and catalogs', () => {
+    expect(RESERVED_TYPES).toEqual(['comic']);
+    expect(errorCodeOf(() => parse(manifest({ types: ['book', 'comic'] })))).toBe(
+      AddonFetchErrorCode.UNSUPPORTED_TYPE,
+    );
+    expect(
+      errorCodeOf(() =>
+        parse(manifest({ catalogs: [{ type: 'comic', id: 'comics', name: 'Comics' }] })),
+      ),
+    ).toBe(AddonFetchErrorCode.UNSUPPORTED_TYPE);
+  });
+
+  it('drops a non-supported catalog entry without failing', () => {
     const parsed = parse(
       manifest({
         catalogs: [
           { type: 'movie', id: 'films', name: 'Films' },
           { type: 'book', id: 'popular', name: 'Popular' },
+          { type: 'audiobook', id: 'audio', name: 'Audio' },
         ],
       }),
     );
 
-    expect(parsed.catalogs).toHaveLength(1);
-    expect(parsed.catalogs[0]?.id).toBe('popular');
+    expect(parsed.catalogs.map((entry) => entry.id)).toEqual(['popular', 'audio']);
     expect(parse(manifest({ catalogs: [{ type: 'series', id: 's', name: 'S' }] })).catalogs).toEqual(
       [],
     );
@@ -284,7 +312,8 @@ describe('parseManifestV3', () => {
 describe('constants', () => {
   it('freezes the id prefix list', () => {
     expect(TYPE_BOOK).toBe('book');
-    expect([...RESERVED_TYPES]).toEqual(['audiobook', 'comic']);
+    expect(TYPE_AUDIOBOOK).toBe('audiobook');
+    expect([...RESERVED_TYPES]).toEqual(['comic']);
     expect([...ID_PREFIXES]).toEqual([
       'gutenberg:',
       'isbn:',
