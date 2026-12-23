@@ -18,6 +18,7 @@
     "src/test/unit/components/DictionaryIcons.test.ts",
     "src/test/unit/components/DictionaryReviewView.test.ts",
     "src/test/unit/components/DictionaryView.test.ts",
+    "src/test/unit/components/DiscoverFilterBar.test.ts",
     "src/test/unit/components/DiscoverHero.test.ts",
     "src/test/unit/components/DropMenu.test.ts",
     "src/test/unit/components/Dropdown.test.ts",

@@ -40,6 +40,12 @@
      * the call sites that live inside a floating menu opt in.
      */
     markAsFloatingMenu?: boolean;
+    /** Visual treatment for the trigger button. `'default'` preserves every existing caller. */
+    variant?: 'default' | 'pill';
+    /** Highlights a `'pill'` trigger when a non-default filter is active. */
+    active?: boolean;
+    'aria-label'?: string;
+    'data-testid'?: string;
     trigger?: Snippet;
     option?: Snippet<[Option]>;
   };
@@ -53,6 +59,10 @@
     class: className = '',
     contentClass = '',
     markAsFloatingMenu = false,
+    variant = 'default',
+    active = false,
+    'aria-label': ariaLabel,
+    'data-testid': testId,
     trigger,
     option,
   }: Props = $props();
@@ -116,6 +126,16 @@
   // did before the swap.
   const selectedLabel = $derived(options.find((o) => o.value === value)?.label ?? placeholder);
 
+  const triggerClasses = $derived(
+    variant === 'pill'
+      ? `inline-flex h-8 shrink-0 cursor-pointer items-center justify-between gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color] duration-(--duration-fast) ease-(--ease-smooth) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background) disabled:cursor-not-allowed disabled:opacity-50 ${
+          active
+            ? 'border-(--color-brand)/60 bg-(--color-brand-soft) text-(--color-primary)'
+            : 'border-(--color-edge) bg-(--color-home-card) text-(--color-secondary) hover:border-(--color-edge-strong) hover:text-(--color-primary)'
+        }`
+      : 'inline-flex items-center justify-between rounded-lg border border-(--color-border) bg-(--color-surface) px-3 py-2 text-sm text-(--color-primary) hover:bg-(--color-surface-hover) disabled:cursor-not-allowed disabled:opacity-50',
+  );
+
   // `onValueChange` is the single writer of the bound value: measured to fire
   // once per change, where `bind:value` plus the callback would deliver the same
   // change twice. `onchange` therefore fires exactly once per real change.
@@ -139,13 +159,23 @@
        call site. -->
   <div class="relative inline-block">
     <Select.Trigger
-      class="inline-flex items-center justify-between rounded-lg border border-(--color-border) bg-(--color-surface) px-3 py-2 text-sm text-(--color-primary) hover:bg-(--color-surface-hover) disabled:cursor-not-allowed disabled:opacity-50 {className}"
+      aria-label={ariaLabel}
+      data-testid={testId}
+      class="{triggerClasses} {className}"
     >
       {#if trigger}
         {@render trigger()}
       {:else}
         <Select.Value {placeholder}>{selectedLabel}</Select.Value>
-        <svg class="ml-2 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg
+          class={variant === 'pill'
+            ? 'size-3.5 shrink-0 text-(--color-text-muted)'
+            : 'ml-2 h-4 w-4'}
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
           <path
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -170,7 +200,7 @@
         <Select.Item
           value={opt.value}
           label={opt.label}
-          class="w-full px-3 py-2 text-left text-sm text-(--color-primary) hover:bg-(--color-surface-hover) data-[highlighted]:bg-(--color-surface-hover)"
+          class="w-full cursor-pointer px-3 py-2 text-left text-sm text-(--color-primary) hover:bg-(--color-surface-hover) data-[highlighted]:bg-(--color-surface-hover)"
         >
           {#if option}
             {@render option(opt)}

@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { ChevronDown, Download, X } from 'lucide-svelte';
+  import { Download, X } from 'lucide-svelte';
   import { i18n } from '$lib/shared/i18n';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
+  import Button from '$lib/shared/ui/forms/Button.svelte';
+  import FilterChip from '$lib/shared/ui/forms/FilterChip.svelte';
+  import Dropdown, { type Option } from '$lib/shared/ui/navigation/Dropdown.svelte';
   import type {
     CatalogLanguageCode,
     CatalogSortOrder,
@@ -77,31 +80,29 @@
     return [primary, ...LANGUAGE_OPTIONS.filter((opt) => opt.code !== current)];
   });
 
-  const selectBase =
-    'h-8 appearance-none rounded-full border pl-3 pr-7 text-xs font-medium transition-[background-color,border-color,color] duration-(--duration-fast) ease-(--ease-smooth) cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background)';
-  const selectIdle =
-    'border-(--color-edge) bg-(--color-home-card) text-(--color-secondary) hover:border-(--color-edge-strong) hover:text-(--color-primary)';
-  const selectActive = 'border-(--color-brand)/60 bg-(--color-brand-soft) text-(--color-primary)';
+  const languageOptions: Option[] = $derived([
+    { value: 'all', label: t('discover.filter.languageAll') },
+    ...orderedLanguages.map((opt) => ({ value: opt.code, label: opt.label })),
+  ]);
 
-  function handleLanguageSelect(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value as DiscoverLanguageFilter;
-    onLanguageChange(value);
-  }
+  const sourceOptions: Option[] = $derived([
+    { value: '', label: t('discover.sourceFilter.all') },
+    ...sources.map((source) => ({
+      value: source.sourceId,
+      label: providerLabel(source.sourceId),
+    })),
+  ]);
 
-  function handleSourceSelect(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value;
-    onSourceChange(value === '' ? ALL_SOURCES : value);
-  }
+  const formatOptions: Option[] = $derived([
+    { value: 'all', label: t('discover.filter.formatAll') },
+    ...FORMAT_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+  ]);
 
-  function handleFormatSelect(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value as DiscoverFormatFilter;
-    onFormatChange(value);
-  }
-
-  function handleSortSelect(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value as CatalogSortOrder;
-    onSortChange(value);
-  }
+  const sortOptions: Option[] = $derived([
+    { value: 'relevance', label: t('discover.filter.sortRelevance') },
+    { value: 'popular', label: t('discover.filter.sortPopular') },
+    { value: 'newest', label: t('discover.filter.sortNewest') },
+  ]);
 </script>
 
 <div
@@ -110,106 +111,77 @@
   class="flex flex-wrap items-center gap-2"
 >
   <!-- Language dropdown -->
-  <div class="relative inline-flex items-center">
-    <select
-      aria-label={t('discover.filter.languageLabel')}
-      value={language}
-      onchange={handleLanguageSelect}
-      class="{selectBase} {language !== 'all' ? selectActive : selectIdle}"
-    >
-      <option value="all">{t('discover.filter.languageAll')}</option>
-      {#each orderedLanguages as option (option.code)}
-        <option value={option.code}>{option.label}</option>
-      {/each}
-    </select>
-    <ChevronDown
-      class="pointer-events-none absolute right-2.5 size-3.5 text-(--color-text-muted)"
-      aria-hidden="true"
-    />
-  </div>
+  <Dropdown
+    variant="pill"
+    active={language !== 'all'}
+    aria-label={t('discover.filter.languageLabel')}
+    data-testid="discover-filter-language"
+    options={languageOptions}
+    value={language}
+    onchange={({ value }) => onLanguageChange(value as DiscoverLanguageFilter)}
+  />
 
   <!-- Source dropdown -->
   {#if sources.length > 0}
-    <div class="relative inline-flex items-center">
-      <select
-        aria-label={t('discover.filter.sourceLabel')}
-        value={selectedSource ?? ''}
-        onchange={handleSourceSelect}
-        class="{selectBase} {selectedSource !== ALL_SOURCES ? selectActive : selectIdle}"
-      >
-        <option value="">{t('discover.sourceFilter.all')}</option>
-        {#each sources as source (source.sourceId)}
-          <option value={source.sourceId}>{providerLabel(source.sourceId)}</option>
-        {/each}
-      </select>
-      <ChevronDown
-        class="pointer-events-none absolute right-2.5 size-3.5 text-(--color-text-muted)"
-        aria-hidden="true"
-      />
-    </div>
+    <Dropdown
+      variant="pill"
+      active={selectedSource !== ALL_SOURCES}
+      aria-label={t('discover.filter.sourceLabel')}
+      data-testid="discover-filter-source"
+      options={sourceOptions}
+      value={selectedSource ?? ''}
+      onchange={({ value }) => onSourceChange(value === '' ? ALL_SOURCES : value)}
+    />
   {/if}
 
   <!-- Downloadable-only 1-click toggle pill -->
-  <button
-    type="button"
-    aria-pressed={downloadableOnly}
+  <FilterChip
+    selected={downloadableOnly}
     onclick={() => onDownloadableOnlyChange(!downloadableOnly)}
-    class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color] duration-(--duration-fast) ease-(--ease-smooth) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background) {downloadableOnly
-      ? selectActive
-      : selectIdle}"
+    data-testid="discover-filter-downloadable"
+    class="inline-flex cursor-pointer items-center gap-1.5 px-3! text-xs!"
   >
     <Download class="size-3.5 shrink-0" aria-hidden="true" />
     {t('discover.filter.downloadableOnly')}
-  </button>
+  </FilterChip>
 
   <!-- Format dropdown -->
-  <div class="relative inline-flex items-center">
-    <select
-      aria-label={t('discover.filter.formatLabel')}
-      value={format}
-      onchange={handleFormatSelect}
-      class="{selectBase} {format !== 'all' ? selectActive : selectIdle}"
-    >
-      <option value="all">{t('discover.filter.formatAll')}</option>
-      {#each FORMAT_OPTIONS as option (option.value)}
-        <option value={option.value}>{option.label}</option>
-      {/each}
-    </select>
-    <ChevronDown
-      class="pointer-events-none absolute right-2.5 size-3.5 text-(--color-text-muted)"
-      aria-hidden="true"
-    />
-  </div>
+  <Dropdown
+    variant="pill"
+    active={format !== 'all'}
+    aria-label={t('discover.filter.formatLabel')}
+    data-testid="discover-filter-format"
+    options={formatOptions}
+    value={format}
+    onchange={({ value }) => onFormatChange(value as DiscoverFormatFilter)}
+  />
 
   <!-- Sort dropdown (search results and opened sections only, never home rails) -->
   {#if showSort}
-    <div class="relative inline-flex items-center">
-      <select
-        aria-label={t('discover.filter.sortLabel')}
-        value={sort}
-        onchange={handleSortSelect}
-        class="{selectBase} {sort !== 'relevance' ? selectActive : selectIdle}"
-      >
-        <option value="relevance">{t('discover.filter.sortRelevance')}</option>
-        <option value="popular">{t('discover.filter.sortPopular')}</option>
-        <option value="newest">{t('discover.filter.sortNewest')}</option>
-      </select>
-      <ChevronDown
-        class="pointer-events-none absolute right-2.5 size-3.5 text-(--color-text-muted)"
-        aria-hidden="true"
-      />
-    </div>
+    <Dropdown
+      variant="pill"
+      active={sort !== 'relevance'}
+      aria-label={t('discover.filter.sortLabel')}
+      data-testid="discover-filter-sort"
+      options={sortOptions}
+      value={sort}
+      onchange={({ value }) => onSortChange(value as CatalogSortOrder)}
+    />
   {/if}
 
   <!-- Discreet Clear button shown only when at least one filter is active -->
   {#if activeFilterCount > 0}
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="sm"
       onclick={onClearFilters}
-      class="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium text-(--color-text-muted) transition-colors duration-(--duration-fast) hover:bg-(--color-surface-subtle) hover:text-(--color-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background)"
+      data-testid="discover-filter-clear"
+      class="h-8 px-2.5! text-xs! text-(--color-text-muted) hover:text-(--color-primary)"
     >
-      <X class="size-3.5 shrink-0" aria-hidden="true" />
+      {#snippet leadingIcon()}
+        <X class="size-3.5 shrink-0" aria-hidden="true" />
+      {/snippet}
       {t('discover.filter.clear')}
-    </button>
+    </Button>
   {/if}
 </div>
