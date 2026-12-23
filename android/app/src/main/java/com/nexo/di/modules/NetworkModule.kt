@@ -39,6 +39,8 @@ import com.nexo.data.remote.catalog.CompositeCatalogProvider
 import com.nexo.data.remote.catalog.GoogleBooksCatalogProvider
 import com.nexo.data.remote.catalog.GutendexCatalogProvider
 import com.nexo.data.remote.catalog.GutendexDataSource
+import com.nexo.data.remote.catalog.InternetArchiveCatalogProvider
+import com.nexo.data.remote.catalog.InternetArchiveDataSource
 import com.nexo.data.remote.catalog.KtorCatalogFileDownloader
 import com.nexo.data.remote.catalog.KtorCatalogHttpTransport
 import com.nexo.data.remote.catalog.LibriVoxCatalogProvider
@@ -720,6 +722,12 @@ object NetworkModule {
         transport: CatalogHttpTransport,
     ): LibriVoxDataSource = LibriVoxDataSource(transport)
 
+    @Provides
+    @Singleton
+    fun provideInternetArchiveDataSource(
+        transport: CatalogHttpTransport,
+    ): InternetArchiveDataSource = InternetArchiveDataSource(transport)
+
     /**
      * Google Books (U2, fail-closed): null when `GOOGLE_BOOKS_KEY` is
      * absent/blank so the composite fan-out simply never sees the source.
@@ -755,6 +763,7 @@ object NetworkModule {
         googleBooks: GoogleBooksCatalogProvider?,
         standardEbooks: StandardEbooksDataSource,
         libriVox: LibriVoxDataSource,
+        internetArchive: InternetArchiveDataSource,
         discoverCacheDao: DiscoverCacheDao,
         addonTransport: KtorAddonHttpTransport,
         addonRegistry: AddonRegistry,
@@ -778,6 +787,7 @@ object NetworkModule {
                                 // occurrence wins in `listSources()`.
                                 StandardEbooksCatalogProvider(standardEbooks),
                                 LibriVoxCatalogProvider(libriVox),
+                                InternetArchiveCatalogProvider(internetArchive),
                             ),
                         curated = CuratedCatalogProvider(context),
                         installedAddons = addonRegistry.listInstalled(),

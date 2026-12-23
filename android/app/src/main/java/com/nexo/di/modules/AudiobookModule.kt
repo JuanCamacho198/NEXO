@@ -1,6 +1,7 @@
 package com.nexo.di.modules
 
 import android.content.Context
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.domain.repository.LibraryRepository
@@ -45,6 +46,7 @@ object AudiobookModule {
         activeUserProvider: ActiveUserProvider,
         remoteProgress: AudiobookRemoteProgressSource,
         engine: AudiobookPlaybackEngine,
+        audiobookDownloader: AudiobookDownloader,
     ): AudiobookPlayerController =
         AudiobookPlayerController(
             trackDao = trackDao,
@@ -54,5 +56,6 @@ object AudiobookModule {
             remoteProgress = remoteProgress,
             engine = engine,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            offlineDownloader = audiobookDownloader,
         )
 }

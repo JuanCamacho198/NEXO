@@ -18,9 +18,12 @@ fun formatAudiobookClock(ms: Long): String {
     }
 }
 
-/** Compact multiplier label: `1` -> `1`, `0.75` -> `0.75`, `1.5` -> `1.5`. */
-fun formatAudiobookSpeed(speed: Float): String =
-    BigDecimal
-        .valueOf(speed.toDouble())
-        .stripTrailingZeros()
-        .toPlainString()
+/** Multiplier label with at least one decimal: `1.0`, `0.75`, `1.5`, `2.0`. */
+fun formatAudiobookSpeed(speed: Float): String {
+    val plain =
+        BigDecimal
+            .valueOf(speed.toDouble())
+            .stripTrailingZeros()
+            .toPlainString()
+    return if (plain.contains('.')) plain else "$plain.0"
+}

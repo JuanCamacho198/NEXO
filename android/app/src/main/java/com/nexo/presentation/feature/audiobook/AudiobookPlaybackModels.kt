@@ -1,6 +1,7 @@
 package com.nexo.presentation.feature.audiobook
 
 import com.nexo.domain.model.AudiobookTrack
+import com.nexo.domain.model.Bookmark
 import kotlinx.coroutines.flow.StateFlow
 
 val AUDIOBOOK_PLAYBACK_SPEEDS: List<Float> = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f)
@@ -31,7 +32,15 @@ data class AudiobookPlaybackUiState(
     val sleepTimerEndOfChapter: Boolean = false,
     val sleepTimerPresetMinutes: Int? = null,
     val isLoading: Boolean = false,
+    val narrator: String? = null,
+    val bookmarks: List<Bookmark> = emptyList(),
+    val sourceItemId: String? = null,
+    val bookProvider: String? = null,
+    val isDownloadingOffline: Boolean = false,
+    val isOfflineDownloaded: Boolean = false,
+    val offlineDownloadError: Boolean = false,
 ) {
+    val hasStreamingTracks: Boolean get() = tracks.any { it.localPath.isNullOrBlank() }
     val currentTrack: AudiobookTrack? get() = tracks.getOrNull(currentTrackIndex)
 
     val overallProgress: Float
@@ -52,6 +61,7 @@ data class AudiobookPlaybackItem(
     val coverPath: String?,
     val filePath: String,
     val durationMs: Long,
+    val remoteUrl: String? = null,
 )
 
 data class AudiobookPlaybackRequest(
@@ -73,6 +83,13 @@ data class AudiobookPlaybackEngineState(
     val playbackSpeed: Float = DEFAULT_AUDIOBOOK_PLAYBACK_SPEED,
     val ended: Boolean = false,
 )
+
+/** One-shot player events consumed by the screen (for example the bookmark snackbar). */
+sealed interface AudiobookPlayerEvent {
+    data class BookmarkSaved(
+        val bookmarkId: String,
+    ) : AudiobookPlayerEvent
+}
 
 /** Thin seam over Media3 so the controller's state, timers and persistence are unit-testable. */
 interface AudiobookPlaybackEngine {

@@ -1,5 +1,6 @@
 package com.nexo.presentation.feature.audiobook
 
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.entity.AudiobookTrackEntity
 import com.nexo.data.sync.AudiobookProgressCodec
@@ -13,8 +14,11 @@ import com.nexo.domain.session.ActiveUserProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -50,9 +54,32 @@ class AudiobookPlayerController(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val persistIntervalMs: Long = DEFAULT_AUDIOBOOK_PERSIST_INTERVAL_MS,
+    offlineDownloader: AudiobookDownloader? = null,
 ) {
     private val _state = MutableStateFlow(AudiobookPlaybackUiState())
     val state: StateFlow<AudiobookPlaybackUiState> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<AudiobookPlayerEvent>(extraBufferCapacity = 1)
+    val events: SharedFlow<AudiobookPlayerEvent> = _events.asSharedFlow()
+
+    internal val bookmarks =
+        AudiobookPlayerBookmarks(
+            readerRepository = readerRepository,
+            activeUserProvider = activeUserProvider,
+            scope = scope,
+            state = _state,
+            events = _events,
+            seekTo = { index, positionMs -> seekTo(index, positionMs) },
+        )
+
+    internal val offlineDownload =
+        AudiobookPlayerOfflineDownload(
+            downloader = offlineDownloader,
+            activeUserProvider = activeUserProvider,
+            scope = scope,
+            state = _state,
+            trackDao = trackDao,
+        )
 
     private val persistMutex = Mutex()
     private var sleepTimerJob: Job? = null
@@ -88,7 +115,7 @@ class AudiobookPlayerController(
                 runCatching { trackDao.getTracksForBook(bookId) }
                     .getOrDefault(emptyList())
                     .map { it.toDomain() }
-                    .filter { !it.localPath.isNullOrBlank() }
+                    .filter { !it.localPath.isNullOrBlank() || !it.remoteUrl.isNullOrBlank() }
                     .sortedBy { it.trackIndex }
             if (tracks.isEmpty()) {
                 _state.update { it.copy(isLoading = false) }
@@ -128,7 +155,11 @@ class AudiobookPlayerController(
                     sleepTimerRemainingMs = null,
                     sleepTimerEndOfChapter = false,
                     isLoading = false,
+                    narrator = null,
+                    sourceItemId = book?.sourceItemId,
+                    bookProvider = book?.sourceAddonId,
                 )
+            bookmarks.observe(bookId, userId)
             engine.load(
                 AudiobookPlaybackRequest(
                     items =
@@ -141,6 +172,7 @@ class AudiobookPlayerController(
                                 coverPath = book?.coverPath,
                                 filePath = track.localPath.orEmpty(),
                                 durationMs = track.durationMs,
+                                remoteUrl = track.remoteUrl,
                             )
                         },
                     startIndex = startIndex,

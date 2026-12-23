@@ -136,6 +136,8 @@
     <string name="discover_audiobook_downloading">Downloading %1$d of %2$d chapters</string>
     <string name="discover_audiobook_failed">The audiobook download failed. Try again.</string>
     <string name="discover_audiobook_listen">Listen</string>
+    <string name="discover_audiobook_listen_now">Listen now</string>
+    <string name="discover_audiobook_download_offline">Download offline</string>
     <string name="discover_audiobook_open_library">Open in Library</string>
     <plurals name="discover_audiobook_chapters">
         <item quantity="one">%1$d chapter</item>

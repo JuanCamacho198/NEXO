@@ -889,6 +889,34 @@ class DiscoverViewModel(
         }
     }
 
+    /**
+     * Saves the open audiobook (book + remote track manifest) for instant
+     * streaming and invokes [onReady] with the local book id.
+     */
+    fun listenNow(onReady: (String) -> Unit) {
+        val downloader = audiobookDownloader
+        if (downloader == null) {
+            DebugLog.warn(TAG, "listenNow ignored: downloader unavailable")
+            return
+        }
+        val book = _uiState.value.detail
+        if (book == null || !book.isAudiobook() || book.tracks.isEmpty()) {
+            DebugLog.warn(TAG, "listenNow ignored: no streamable audiobook detail open")
+            return
+        }
+        val userId =
+            try {
+                activeUser.requireUserId()
+            } catch (_: Throwable) {
+                return
+            }
+        viewModelScope.launch(mainDispatcher) {
+            val saved = runCatching { downloader.saveForStreaming(userId, book) }.getOrNull() ?: return@launch
+            _uiState.update { it.copy(ownedAudiobook = saved) }
+            onReady(saved.id)
+        }
+    }
+
     /** Starts the offline multi-track download for the open audiobook detail. */
     fun startAudiobookDownload() {
         val downloader = audiobookDownloader

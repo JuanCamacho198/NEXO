@@ -6,6 +6,7 @@ import com.nexo.data.sync.AudiobookProgressCodec
 import com.nexo.data.sync.AudiobookProgressRow
 import com.nexo.data.sync.AudiobookProgressTrack
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.Bookmark
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
@@ -144,6 +145,7 @@ class AudiobookPlayerControllerTest {
         val engine: FakePlaybackEngine,
         val scope: CoroutineScope,
         val persisted: MutableList<ReadingProgress>,
+        val persistedBookmarks: MutableList<Bookmark>,
         val remote: MutableStateFlow<AudiobookProgressRow?>,
         val readerRepository: ReaderRepository,
     )
@@ -152,17 +154,26 @@ class AudiobookPlayerControllerTest {
         testScheduler: kotlinx.coroutines.test.TestCoroutineScheduler,
         localProgress: ReadingProgress? = null,
         remoteRow: AudiobookProgressRow? = null,
+        bookmarks: List<Bookmark> = emptyList(),
     ): Harness {
         val trackDao = mockk<AudiobookTrackDao>()
         coEvery { trackDao.getTracksForBook(bookId) } returns trackEntities
         val libraryRepository = mockk<LibraryRepository>()
         coEvery { libraryRepository.getBookById(bookId, TEST_USER_ID) } returns book
         val persisted = mutableListOf<ReadingProgress>()
+        val persistedBookmarks = mutableListOf<Bookmark>()
+        val bookmarksFlow = MutableStateFlow(bookmarks)
         val readerRepository = mockk<ReaderRepository>()
         every { readerRepository.stampNowMillis() } returns 1_000L
+        every { readerRepository.observeBookmarks(bookId, TEST_USER_ID) } returns bookmarksFlow
         coEvery { readerRepository.getProgressForBook(bookId, TEST_USER_ID) } returns localProgress
         coEvery { readerRepository.upsertProgress(any(), any()) } coAnswers {
             persisted += firstArg<ReadingProgress>()
+        }
+        coEvery { readerRepository.upsertBookmark(any(), any()) } coAnswers {
+            val saved = firstArg<Bookmark>()
+            persistedBookmarks += saved
+            bookmarksFlow.value = bookmarksFlow.value.filterNot { it.id == saved.id } + saved
         }
         coEvery { readerRepository.updateBookReadingState(any(), any(), any(), any()) } returns Unit
         val remote = MutableStateFlow(remoteRow)
@@ -184,7 +195,7 @@ class AudiobookPlayerControllerTest {
                 clock = { testScheduler.currentTime },
                 persistIntervalMs = 10_000L,
             )
-        return Harness(controller, engine, scope, persisted, remote, readerRepository)
+        return Harness(controller, engine, scope, persisted, persistedBookmarks, remote, readerRepository)
     }
 
     private fun expectedWrite(
@@ -516,6 +527,77 @@ class AudiobookPlayerControllerTest {
                 advanceTimeBy(20 * 60_000L)
                 runCurrent()
                 assertTrue(harness.controller.state.value.isPlaying)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `addBookmark stores the current audio position and updates state`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 1, positionMs = 30_000L)
+
+                harness.controller.bookmarks.addBookmark()
+                runCurrent()
+
+                val saved = harness.persistedBookmarks.single()
+                assertEquals(bookId, saved.bookId)
+                assertEquals("audio:1:30000", saved.cfiLocation)
+                assertEquals("Chapter 2 · 0:30", saved.titleOrSnippet)
+                assertNull(saved.deletedAtEpochMillis)
+                assertEquals(
+                    listOf(saved.id),
+                    harness.controller.state.value.bookmarks
+                        .map { it.id },
+                )
+                coVerify { harness.readerRepository.upsertBookmark(saved, TEST_USER_ID) }
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `seekToBookmark jumps to the saved audio position and filters non-audio bookmarks`() =
+        runTest {
+            val bookmark =
+                Bookmark(
+                    id = "bookmark-1",
+                    bookId = bookId,
+                    cfiLocation = "audio:1:45000",
+                    titleOrSnippet = "Chapter 2 · 0:45",
+                    updatedAtEpochMillis = 2_000L,
+                    deletedAtEpochMillis = null,
+                )
+            val textBookmark =
+                Bookmark(
+                    id = "bookmark-text",
+                    bookId = bookId,
+                    cfiLocation = "epubcfi(/6/4)",
+                    titleOrSnippet = "Chapter 1",
+                    updatedAtEpochMillis = 3_000L,
+                    deletedAtEpochMillis = null,
+                )
+            val harness = createHarness(testScheduler, bookmarks = listOf(bookmark, textBookmark))
+            try {
+                harness.controller.playBook(bookId)
+                runCurrent()
+                assertEquals(
+                    listOf("bookmark-1"),
+                    harness.controller.state.value.bookmarks
+                        .map { it.id },
+                )
+
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 5_000L)
+                harness.controller.bookmarks.seekToBookmark(bookmark)
+                runCurrent()
+
+                val state = harness.controller.state.value
+                assertEquals(1, state.currentTrackIndex)
+                assertEquals(45_000L, state.positionMs)
+                assertEquals("audio:1:45000", harness.persisted.last().cfiLocation)
             } finally {
                 harness.scope.cancel()
             }

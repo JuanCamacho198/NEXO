@@ -114,10 +114,18 @@ class Media3PlaybackEngine(
             val uri = if (path.startsWith("http://") || path.startsWith("https://")) Uri.parse(path) else Uri.fromFile(File(path))
             metadataBuilder.setArtworkUri(uri)
         }
+        val localFile = item.filePath.takeIf { it.isNotBlank() }?.let(::File)
+        val mediaUri =
+            when {
+                localFile != null && localFile.exists() -> Uri.fromFile(localFile)
+                !item.remoteUrl.isNullOrBlank() -> Uri.parse(item.remoteUrl)
+                localFile != null -> Uri.fromFile(localFile)
+                else -> Uri.EMPTY
+            }
         return MediaItem
             .Builder()
             .setMediaId(item.trackId)
-            .setUri(Uri.fromFile(File(item.filePath)))
+            .setUri(mediaUri)
             .setMediaMetadata(metadataBuilder.build())
             .build()
     }

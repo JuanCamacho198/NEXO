@@ -107,6 +107,14 @@ object RepositoryModule {
                 stampClock = clockOffset::serverNowMillis,
                 drainScheduler = drainScheduler,
                 libraryMeta = { libraryMetadata },
+                localAudiobookImporter =
+                    com.nexo.data.audiobook.LocalAudiobookImporter(
+                        bookDao = bookDao,
+                        trackDao = audiobookTrackDao,
+                        outboxDao = outboxDao,
+                        coverStorage = coverStorage,
+                        audiobooksDir = java.io.File(context.filesDir, "audiobooks"),
+                    ),
             )
         timings.recordEpubImportInit(System.currentTimeMillis() - start)
         return repository
