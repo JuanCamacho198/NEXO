@@ -1,0 +1,316 @@
+package com.nexo.presentation.feature.audiobook
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.nexo.R
+import com.nexo.domain.model.AudiobookTrack
+import com.nexo.domain.model.formatAudiobookDuration
+import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.theme.nexoColors
+import kotlin.math.abs
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SleepTimerSheet(
+    state: AudiobookPlaybackUiState,
+    onSelectMinutes: (Int) -> Unit,
+    onSelectEndOfChapter: () -> Unit,
+    onTurnOff: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = nexoColors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 32.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.audiobook_player_sleep_timer_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = NexoIcons.Close,
+                        contentDescription = stringResource(R.string.reader_settings_close),
+                        tint = colors.textPrimary,
+                    )
+                }
+            }
+            state.sleepTimerRemainingMs?.let { remaining ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.audiobook_player_sleep_timer_remaining, formatAudiobookClock(remaining)),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.accentOrange,
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            val timerActive = state.sleepTimerRemainingMs != null
+            SleepTimerOption(
+                label = stringResource(R.string.audiobook_player_sleep_timer_off),
+                selected = !timerActive,
+                onClick = onTurnOff,
+            )
+            SLEEP_TIMER_MINUTES.forEach { minutes ->
+                SleepTimerOption(
+                    label = stringResource(R.string.audiobook_player_sleep_timer_minutes, minutes),
+                    selected = timerActive && !state.sleepTimerEndOfChapter && state.sleepTimerPresetMinutes == minutes,
+                    onClick = { onSelectMinutes(minutes) },
+                )
+            }
+            SleepTimerOption(
+                label = stringResource(R.string.audiobook_player_sleep_timer_end_of_chapter),
+                selected = timerActive && state.sleepTimerEndOfChapter,
+                onClick = onSelectEndOfChapter,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = nexoColors
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Timer,
+            contentDescription = null,
+            tint = if (selected) colors.accentOrange else colors.textSecondary,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) colors.accentOrange else colors.textPrimary,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SpeedPickerSheet(
+    currentSpeed: Float,
+    onSelectSpeed: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = nexoColors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 32.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.audiobook_player_speed_menu_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = NexoIcons.Close,
+                        contentDescription = stringResource(R.string.reader_settings_close),
+                        tint = colors.textPrimary,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            AUDIOBOOK_PLAYBACK_SPEEDS.forEach { speed ->
+                val selected = abs(speed - currentSpeed) < 0.001f
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectSpeed(speed) }
+                            .padding(horizontal = 8.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Speed,
+                        contentDescription = null,
+                        tint = if (selected) colors.accentOrange else colors.textSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(R.string.audiobook_player_speed_option, formatAudiobookSpeed(speed)),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) colors.accentOrange else colors.textPrimary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChapterListSheet(
+    state: AudiobookPlaybackUiState,
+    onSelectTrack: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = nexoColors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.audiobook_player_chapters),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = NexoIcons.Close,
+                        contentDescription = stringResource(R.string.reader_settings_close),
+                        tint = colors.textPrimary,
+                    )
+                }
+            }
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 8.dp),
+            ) {
+                state.tracks.forEachIndexed { index, track ->
+                    ChapterRow(
+                        track = track,
+                        index = index,
+                        current = index == state.currentTrackIndex,
+                        onClick = { onSelectTrack(index) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChapterRow(
+    track: AudiobookTrack,
+    index: Int,
+    current: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = nexoColors
+    Surface(
+        color = if (current) colors.surfaceVariant else Color.Transparent,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.audiobook_player_chapter_item, index + 1, track.title),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (current) colors.accentOrange else colors.textPrimary,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (current) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = colors.accentOrange,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Text(
+                text = formatAudiobookDuration(track.durationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+    }
+}

@@ -13,8 +13,11 @@ import com.nexo.domain.session.ActiveUserProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -53,6 +56,19 @@ class AudiobookPlayerController(
 ) {
     private val _state = MutableStateFlow(AudiobookPlaybackUiState())
     val state: StateFlow<AudiobookPlaybackUiState> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<AudiobookPlayerEvent>(extraBufferCapacity = 1)
+    val events: SharedFlow<AudiobookPlayerEvent> = _events.asSharedFlow()
+
+    internal val bookmarks =
+        AudiobookPlayerBookmarks(
+            readerRepository = readerRepository,
+            activeUserProvider = activeUserProvider,
+            scope = scope,
+            state = _state,
+            events = _events,
+            seekTo = { index, positionMs -> seekTo(index, positionMs) },
+        )
 
     private val persistMutex = Mutex()
     private var sleepTimerJob: Job? = null
@@ -128,7 +144,9 @@ class AudiobookPlayerController(
                     sleepTimerRemainingMs = null,
                     sleepTimerEndOfChapter = false,
                     isLoading = false,
+                    narrator = null,
                 )
+            bookmarks.observe(bookId, userId)
             engine.load(
                 AudiobookPlaybackRequest(
                     items =

@@ -1051,6 +1051,7 @@
     <string name="audiobook_player_chapter_item">%1$d. %2$s</string>
     <string name="audiobook_player_remaining">-%1$s restante</string>
     <string name="audiobook_player_overall_progress">%1$d%% del libro</string>
+    <string name="audiobook_player_total_time">%1$s / %2$s</string>
     <string name="audiobook_player_play">Reproducir</string>
     <string name="audiobook_player_pause">Pausar</string>
     <string name="audiobook_player_skip_back">Retroceder 15 segundos</string>
@@ -1068,4 +1069,27 @@
     <string name="audiobook_player_sleep_timer_minutes">%1$d min</string>
     <string name="audiobook_player_sleep_timer_end_of_chapter">Fin del capítulo</string>
     <string name="audiobook_player_chapters_short">Capítulos</string>
+    <string name="audiobook_player_close">Cerrar reproductor</string>
+    <string name="audiobook_player_now_playing">Reproduciendo ahora</string>
+    <string name="audiobook_player_layout_menu">Diseño del reproductor</string>
+    <string name="audiobook_player_layout_audio">Solo audio</string>
+    <string name="audiobook_player_layout_split">División 50-50</string>
+    <string name="audiobook_player_layout_fullscreen">Pantalla completa</string>
+    <string name="audiobook_player_narrated_by">Narrado por %1$s</string>
+    <string name="audiobook_player_waveform_description">Forma de onda de reproducción</string>
+    <string name="audiobook_player_quick_chapters">Capítulos</string>
+    <string name="audiobook_player_quick_timer">Temporizador</string>
+    <string name="audiobook_player_quick_speed">Velocidad</string>
+    <string name="audiobook_player_quick_bookmark">Marcador</string>
+    <string name="audiobook_player_bookmark_saved">Marcador guardado</string>
+    <string name="audiobook_player_follow_along">Seguir leyendo</string>
+    <string name="audiobook_player_follow_tab_audio">Audio</string>
+    <string name="audiobook_player_follow_tab_text">Texto</string>
+    <string name="audiobook_player_companion_bookmarks">Marcadores de audio</string>
+    <string name="audiobook_player_companion_no_bookmarks">Aún no hay marcadores de audio</string>
+    <string name="audiobook_player_companion_expand">Expandir panel</string>
+    <string name="audiobook_player_companion_collapse">Contraer panel</string>
+    <string name="audiobook_player_companion_fullscreen">Panel a pantalla completa</string>
+    <string name="audiobook_player_follow_text_title">Texto de seguimiento</string>
+    <string name="audiobook_player_follow_text_placeholder">La transcripción y el texto sincronizado aparecerán aquí en una próxima actualización.</string>
 </resources>
