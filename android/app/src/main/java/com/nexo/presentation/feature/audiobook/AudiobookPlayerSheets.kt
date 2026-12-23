@@ -24,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -151,7 +152,11 @@ private fun SleepTimerOption(
 @Composable
 internal fun SpeedPickerSheet(
     currentSpeed: Float,
+    skipSilence: Boolean,
+    volumeBoost: AudiobookVolumeBoost,
     onSelectSpeed: (Float) -> Unit,
+    onToggleSkipSilence: (Boolean) -> Unit,
+    onSelectVolumeBoost: (AudiobookVolumeBoost) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = nexoColors
@@ -205,6 +210,73 @@ internal fun SpeedPickerSheet(
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
                         text = stringResource(R.string.audiobook_player_speed_option, formatAudiobookSpeed(speed)),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) colors.accentOrange else colors.textPrimary,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.audiobook_player_audio_settings_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.audiobook_player_skip_silence),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textPrimary,
+                )
+                Switch(
+                    checked = skipSilence,
+                    onCheckedChange = onToggleSkipSilence,
+                )
+            }
+            Text(
+                text = stringResource(R.string.audiobook_player_volume_boost_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+            )
+            AudiobookVolumeBoost.entries.forEach { level ->
+                val selected = level == volumeBoost
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectVolumeBoost(level) }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = colors.accentOrange,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text =
+                            stringResource(
+                                when (level) {
+                                    AudiobookVolumeBoost.OFF -> R.string.audiobook_player_volume_boost_off
+                                    AudiobookVolumeBoost.MEDIUM -> R.string.audiobook_player_volume_boost_medium
+                                    AudiobookVolumeBoost.HIGH -> R.string.audiobook_player_volume_boost_high
+                                },
+                            ),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (selected) colors.accentOrange else colors.textPrimary,

@@ -157,7 +157,10 @@ internal fun ReadAlongTranscriptSection(
     transcript: LoadedTranscript?,
     positionMs: Long,
     expanded: Boolean,
+    statusMessage: String?,
+    syncing: Boolean,
     onLoadTranscript: () -> Unit,
+    onGenerateTranscript: () -> Unit,
     onSeekToCue: (AudiobookCue) -> Unit,
 ) {
     val colors = nexoColors
@@ -182,14 +185,24 @@ internal fun ReadAlongTranscriptSection(
                     color = colors.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
-                transcript?.let { loaded ->
+                if (syncing) {
                     Text(
-                        text = loaded.name,
+                        text = stringResource(R.string.audiobook_player_transcript_syncing),
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
+                        color = colors.accentOrange,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                } else {
+                    transcript?.let { loaded ->
+                        Text(
+                            text = loaded.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -207,6 +220,16 @@ internal fun ReadAlongTranscriptSection(
                 ) {
                     Text(
                         text = stringResource(R.string.audiobook_player_transcript_load),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FilledTonalButton(
+                    onClick = onGenerateTranscript,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.audiobook_player_transcript_generate),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -241,6 +264,14 @@ internal fun ReadAlongTranscriptSection(
                         )
                     }
                 }
+            }
+            statusMessage?.takeIf { it.isNotBlank() }?.let { message ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.errorSoft,
+                )
             }
         }
     }

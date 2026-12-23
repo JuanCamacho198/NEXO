@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.util.Locale
 import kotlin.math.roundToLong
 
 data class AudiobookCue(
@@ -162,6 +163,34 @@ object AudiobookCueParser {
     ): AudiobookCue? =
         cues.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs }
             ?: cues.lastOrNull { positionMs >= it.startMs }
+
+    /** Serializes cues to canonical WebVTT for sidecar files and Supabase sync. */
+    fun toVtt(cues: List<AudiobookCue>): String =
+        buildString {
+            append("WEBVTT\n\n")
+            for (cue in cues) {
+                append(formatVttTimestamp(cue.startMs))
+                append(" --> ")
+                append(formatVttTimestamp(cue.endMs))
+                append('\n')
+                append(
+                    cue.text
+                        .replace("\r\n", " ")
+                        .replace('\n', ' ')
+                        .trim(),
+                )
+                append("\n\n")
+            }
+        }
+
+    fun formatVttTimestamp(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val hours = safe / 3_600_000L
+        val minutes = (safe % 3_600_000L) / 60_000L
+        val seconds = (safe % 60_000L) / 1_000L
+        val millis = safe % 1_000L
+        return String.format(Locale.US, "%02d:%02d:%02d.%03d", hours, minutes, seconds, millis)
+    }
 
     private fun JsonObject.stringField(vararg names: String): String? =
         names.firstNotNullOfOrNull { name ->

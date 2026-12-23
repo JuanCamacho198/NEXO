@@ -152,6 +152,14 @@ class Media3PlaybackEngine(
         controller?.setPlaybackSpeed(speed)
     }
 
+    override fun setSkipSilence(enabled: Boolean) {
+        AudiobookPlaybackService.setSkipSilenceEnabled(enabled)
+    }
+
+    override fun setVolumeBoost(gainMillibels: Int) {
+        AudiobookPlaybackService.setVolumeBoostMillibels(gainMillibels)
+    }
+
     private fun publish(player: Player) {
         val index =
             if (player.mediaItemCount == 0) {

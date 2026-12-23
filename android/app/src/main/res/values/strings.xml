@@ -1094,4 +1094,23 @@
     <string name="audiobook_player_follow_text_placeholder">Transcript and synchronized text will appear here in a future update.</string>
     <string name="audiobook_player_transcript_empty">No transcript loaded for this chapter yet.</string>
     <string name="audiobook_player_transcript_load">Load transcript (.vtt / .txt)</string>
+    <string name="audiobook_player_transcript_generate">Generate transcript</string>
+    <string name="audiobook_player_transcript_syncing">Syncing transcript...</string>
+    <string name="audiobook_player_audio_settings_title">Audio settings</string>
+    <string name="audiobook_player_skip_silence">Skip silence</string>
+    <string name="audiobook_player_volume_boost_title">Volume boost</string>
+    <string name="audiobook_player_volume_boost_off">Off</string>
+    <string name="audiobook_player_volume_boost_medium">Medium (+6 dB)</string>
+    <string name="audiobook_player_volume_boost_high">High (+12 dB)</string>
+    <string name="settings_transcription_title">Synced Transcripts (Local AI)</string>
+    <string name="settings_transcription_subtitle">Download an on-device model to generate chapter transcripts. Desktop .vtt transcripts sync automatically.</string>
+    <string name="settings_transcription_active">Active model</string>
+    <string name="settings_transcription_download">Download</string>
+    <string name="settings_transcription_cancel">Cancel</string>
+    <string name="settings_transcription_delete">Delete</string>
+    <string name="settings_transcription_downloading">Downloading %1$d%%</string>
+    <string name="settings_transcription_installed">Installed · %1$s</string>
+    <string name="settings_transcription_size">~%1$s</string>
+    <string name="settings_transcription_active_badge">Active</string>
+    <string name="settings_transcription_failed">Download failed</string>
 </resources>

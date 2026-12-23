@@ -6,9 +6,10 @@ package com.nexo.data.remote.addons.protocol
  */
 object AddonProtocolConstants {
     val TYPE_BOOK: String = "book"
+    val TYPE_AUDIOBOOK: String = "audiobook"
 
     /** Declared and rejected at install; implemented in a later protocol revision. */
-    val RESERVED_TYPES: List<String> = listOf("audiobook", "comic")
+    val RESERVED_TYPES: List<String> = listOf("comic")
 
     /** Frozen id prefixes understood by book provenance. */
     val ID_PREFIXES: List<String> =
