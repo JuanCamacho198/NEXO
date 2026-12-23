@@ -93,6 +93,7 @@ fun rememberImportLauncher(
                                         fallbackTitle = plan.fallbackTitle,
                                         inputStreamProvider = { bookFile.inputStream() },
                                     )
+                                BookFormat.AUDIOBOOK -> showToast(context, unsupportedMessage)
                             }
                         }
                         is ImportPlan.PackageToEpub -> {
@@ -166,6 +167,7 @@ internal fun planImport(
             when (nativeFormat) {
                 BookFormat.PDF -> AccountStorageLayout.PDFS_DIR
                 BookFormat.EPUB -> AccountStorageLayout.EPUBS_DIR
+                BookFormat.AUDIOBOOK -> return ImportPlan.Unsupported
             }
         return ImportPlan.Copy(
             format = nativeFormat,

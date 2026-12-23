@@ -62,6 +62,21 @@ class ReadingPositionTest {
     }
 
     @Test
+    fun `audio positions encode and decode non-negative track and offset`() {
+        assertEquals("audio:3:142500", ReadingPosition.AudioPosition(3, 142500).encode())
+        assertEquals(ReadingPosition.AudioPosition(3, 142500), ReadingPosition.decode("audio:3:142500"))
+        assertEquals(ReadingPosition.AudioPosition(0, 0), ReadingPosition.decode("audio:0:0"))
+    }
+
+    @Test
+    fun `malformed audio positions decode to null`() {
+        assertNull(ReadingPosition.decode("audio:-1:0"))
+        assertNull(ReadingPosition.decode("audio:abc:100"))
+        assertNull(ReadingPosition.decode("audio:1"))
+        assertNull(ReadingPosition.decode("audio:1:2:3"))
+    }
+
+    @Test
     fun `unknown or malformed values decode to null`() {
         assertNull(ReadingPosition.decode("pdfpage:x"))
         assertNull(ReadingPosition.decode("no-pdfpage-prefix"))

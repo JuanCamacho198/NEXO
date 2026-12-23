@@ -64,7 +64,7 @@ fun highlightsToDecorations(
                                 when (ReadingPosition.decode(h.cfiRange)) {
                                     is ReadingPosition.EpubCfi -> "epubcfi parse failed"
                                     is ReadingPosition.ReadiumHref -> "readium href not resolved"
-                                    is ReadingPosition.PdfPage, null -> "fallback returned null"
+                                    is ReadingPosition.PdfPage, is ReadingPosition.AudioPosition, null -> "fallback returned null"
                                 }
                             }
                         DebugLog.warn(

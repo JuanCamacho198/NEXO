@@ -224,7 +224,7 @@ internal class ReadingProgressTracker(
         val savedHref =
             when (val position = ReadingPosition.decode(saved.cfiLocation)) {
                 is ReadingPosition.ReadiumHref -> position.href
-                is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, null -> saved.cfiLocation
+                is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, is ReadingPosition.AudioPosition, null -> saved.cfiLocation
             }
         val locatorHref = locator.href.toString()
         if (savedHref.isBlank() || locatorHref.isBlank()) return saved.cfiLocation.isBlank()
@@ -342,7 +342,7 @@ internal class ReadingProgressTracker(
                                         newState = newState.copy(currentChapterIndex = chapterIndex)
                                     }
                                 }
-                                null -> Unit
+                                is ReadingPosition.AudioPosition, null -> Unit
                             }
                         }
                         newState
@@ -754,5 +754,5 @@ internal class ReadingProgressTracker(
 fun pdfStartPageIndex(cfiLocation: String?): Int =
     when (val position = cfiLocation?.let(ReadingPosition::decode)) {
         is ReadingPosition.PdfPage -> position.pageIndex.coerceAtLeast(0)
-        is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> 0
+        is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> 0
     }

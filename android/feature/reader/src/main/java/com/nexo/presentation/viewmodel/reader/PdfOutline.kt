@@ -42,7 +42,7 @@ object PdfChapters {
     fun pageIndexFrom(href: String): Int? =
         when (val position = ReadingPosition.decode(href)) {
             is ReadingPosition.PdfPage -> position.pageIndex.takeIf { it >= 0 }
-            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> null
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> null
         }
 
     /** The outline as chapter rows, in outline order, each pointing at its page. */

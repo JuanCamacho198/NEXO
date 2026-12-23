@@ -1,6 +1,31 @@
 package com.nexo.domain.model
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+
+/** What kind of catalog item a [CatalogBook] describes. Serialized as lowercase. */
+@Serializable
+enum class CatalogMediaType {
+    @SerialName("book")
+    BOOK,
+
+    @SerialName("audiobook")
+    AUDIOBOOK,
+}
+
+/**
+ * One audio track published by an audiobook catalog source. [index] is the
+ * zero-based position in the book, [remoteUrl] is the upstream enclosure and
+ * [byteSize] is its declared length; [durationMs] is parsed from the feed.
+ */
+@Serializable
+data class CatalogAudioTrack(
+    val index: Int,
+    val title: String,
+    val remoteUrl: String,
+    val durationMs: Long,
+    val byteSize: Long,
+)
 
 /**
  * One downloadable format exposed by a catalog source (e.g. Gutendex or
@@ -56,4 +81,13 @@ data class CatalogBook(
     val openLibraryWorkId: String? = null,
     val internetArchiveId: String? = null,
     val googleBooksId: String? = null,
+    /**
+     * Audiobook fields (all additive + defaulted): existing text-book payloads
+     * keep decoding as [CatalogMediaType.BOOK] with no tracks.
+     */
+    val mediaType: CatalogMediaType = CatalogMediaType.BOOK,
+    val durationSeconds: Int? = null,
+    val narrators: List<String> = emptyList(),
+    val chapterCount: Int? = null,
+    val tracks: List<CatalogAudioTrack> = emptyList(),
 )

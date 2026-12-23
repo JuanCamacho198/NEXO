@@ -1404,6 +1404,27 @@ object AppDatabaseMigrations {
             }
         }
 
+    /**
+     * Audiobook track manifest: per-book ordered tracks with a cascade FK to
+     * `books` and a unique `(book_id, track_index)` index. Additive only.
+     */
+    val MIGRATION_46_47 =
+        object : Migration(46, 47) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `audiobook_tracks` (" +
+                        "`id` TEXT NOT NULL, `book_id` TEXT NOT NULL, `track_index` INTEGER NOT NULL, " +
+                        "`title` TEXT NOT NULL, `local_path` TEXT, `remote_url` TEXT, " +
+                        "`duration_ms` INTEGER NOT NULL, `byte_size` INTEGER NOT NULL, PRIMARY KEY(`id`), " +
+                        "FOREIGN KEY(`book_id`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                connection.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_audiobook_tracks_book_id_track_index` " +
+                        "ON `audiobook_tracks` (`book_id`, `track_index`)",
+                )
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1451,5 +1472,6 @@ object AppDatabaseMigrations {
             MIGRATION_43_44,
             MIGRATION_44_45,
             MIGRATION_45_46,
+            MIGRATION_46_47,
         )
 }

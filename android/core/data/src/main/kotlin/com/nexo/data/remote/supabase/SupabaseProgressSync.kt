@@ -1140,7 +1140,7 @@ class SupabaseProgressSync(
                         ),
                     )
                 }
-                is ReadingPosition.PdfPage, is ReadingPosition.ReadiumHref, null -> null
+                is ReadingPosition.PdfPage, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> null
             }
     }
 }
