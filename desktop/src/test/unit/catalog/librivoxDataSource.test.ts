@@ -1,0 +1,219 @@
+/**
+ * Runs the LibriVox normalization rule cases in
+ * `packages/sync-contract-fixtures/librivox-catalog.json` against
+ * `LibriVoxDataSource.ts`, plus the routing and language-filter seams the
+ * composite depends on. The fixture is loaded directly: all cases must pass.
+ */
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  BUILTIN_LIBRIVOX,
+  LIBRIVOX_API_BASE_URL,
+  LIBRIVOX_LANGUAGES,
+  LibriVoxCatalogProvider,
+  LibriVoxDataSource,
+  CompositeCatalogProvider,
+  mapLibriVoxBook,
+  parseCatalogSource,
+  parseItunesDuration,
+  type CatalogBook,
+  type LibriVoxBookRecord,
+} from '$lib/shared/services/catalog';
+import { CatalogError } from '$lib/shared/services/catalog/errors';
+
+interface LibriVoxCase {
+  name: string;
+  input: { json: LibriVoxBookRecord; rss: string };
+  expected: unknown;
+}
+
+function locateFixture(file: string): string {
+  let dir = resolve(process.cwd());
+  for (;;) {
+    const candidate = join(dir, 'packages', 'sync-contract-fixtures', file);
+    try {
+      statSync(candidate);
+      return candidate;
+    } catch {
+      const parent = dirname(dir);
+      if (parent === dir) throw new Error(`${file} not found above ${process.cwd()}`);
+      dir = parent;
+    }
+  }
+}
+
+const cases = (
+  JSON.parse(readFileSync(locateFixture('librivox-catalog.json'), 'utf-8')) as {
+    cases: LibriVoxCase[];
+  }
+).cases;
+
+const parser = (): DOMParser => new DOMParser();
+
+/** The contract fields the fixture pins, in its exact key set. */
+function contractShape(book: CatalogBook): Record<string, unknown> {
+  const {
+    id,
+    provider,
+    mediaType,
+    title,
+    authors,
+    languages,
+    coverUrl,
+    durationSeconds,
+    chapterCount,
+    tracks,
+  } = book;
+  return {
+    id,
+    provider,
+    mediaType,
+    title,
+    authors,
+    languages,
+    coverUrl,
+    durationSeconds,
+    chapterCount,
+    tracks,
+  };
+}
+
+describe('sync contract: LibriVox catalog normalization', () => {
+  it('loads every committed case', () => {
+    expect(cases).toHaveLength(3);
+  });
+
+  for (const contractCase of cases) {
+    it(contractCase.name, () => {
+      const book = mapLibriVoxBook(contractCase.input.json, contractCase.input.rss, parser);
+      expect(book).not.toBeNull();
+      expect(contractShape(book!)).toEqual(contractCase.expected);
+      // The required CatalogBook fields the audio fixture omits keep their
+      // empty defaults: an audiobook has no downloadable text and no subjects.
+      expect(book!.subjects).toEqual([]);
+      expect(book!.downloadUrl).toBeNull();
+    });
+  }
+});
+
+describe('LibriVox normalization helpers', () => {
+  it('parses HH:MM:SS, MM:SS and raw-second durations', () => {
+    expect(parseItunesDuration('01:02:03')).toBe(3_723_000);
+    expect(parseItunesDuration('58:07')).toBe(3_487_000);
+    expect(parseItunesDuration('3600')).toBe(3_600_000);
+    expect(parseItunesDuration('')).toBe(0);
+    expect(parseItunesDuration('abc')).toBe(0);
+  });
+
+  it('maps every supported language filter to its LibriVox selector literal', () => {
+    expect(LIBRIVOX_LANGUAGES).toEqual({
+      es: 'Spanish',
+      en: 'English',
+      fr: 'French',
+      de: 'German',
+      pt: 'Portuguese',
+      it: 'Italian',
+    });
+  });
+
+  it('accepts the built-in source id now that a provider answers it', () => {
+    expect(parseCatalogSource('builtin:librivox')).toBe(BUILTIN_LIBRIVOX);
+  });
+
+  it('search sends the extended JSON page and the mapped language selector', async () => {
+    const seen: string[] = [];
+    const fetchFn = (async (url: string) => {
+      seen.push(url);
+      return { ok: true, status: 200, text: async () => '{"books":[]}' } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    await new LibriVoxDataSource(fetchFn).search('quijote', 2, 24, { language: 'es' });
+    const params = new URL(seen[0]!).searchParams;
+    expect(seen[0]!.startsWith(LIBRIVOX_API_BASE_URL)).toBe(true);
+    expect(params.get('format')).toBe('json');
+    expect(params.get('extended')).toBe('1');
+    expect(params.get('limit')).toBe('24');
+    expect(params.get('offset')).toBe('24');
+    expect(params.get('title')).toBe('quijote');
+    expect(params.get('lang')).toBe('Spanish');
+  });
+});
+
+describe('LibriVoxCatalogProvider routing', () => {
+  const emptyFetch = (async () =>
+    ({
+      ok: true,
+      status: 200,
+      text: async () => '{"books":[]}',
+    }) as unknown as Response) as unknown as typeof fetch;
+
+  it('lists exactly the built-in librivox source', () => {
+    const provider = new LibriVoxCatalogProvider(new LibriVoxDataSource(emptyFetch));
+    expect(provider.listSources()).toEqual([
+      { sourceId: BUILTIN_LIBRIVOX, name: 'LibriVox', kind: 'builtin' },
+    ]);
+  });
+
+  it('rejects malformed or foreign ids with NOT_FOUND and no I/O', async () => {
+    let calls = 0;
+    const fetchFn = (async () => {
+      calls += 1;
+      return { ok: true, status: 200, text: async () => '{"books":[]}' } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const provider = new LibriVoxCatalogProvider(new LibriVoxDataSource(fetchFn));
+    await expect(provider.getDetails('gutendex:17')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(provider.getDetails('librivox:abc')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    expect(calls).toBe(0);
+  });
+
+  it('stays out of the keyword fan-out but routes searchSource and details', async () => {
+    const book: LibriVoxBookRecord = {
+      id: '17',
+      title: 'The Adventures of Sherlock Holmes',
+      language: 'English',
+      num_sections: '1',
+      url_rss: 'https://librivox.org/rss/17',
+      url_iarchive: 'https://www.archive.org/details/adventures_holmes_1108_librivox',
+      totaltimesecs: 3723,
+      authors: [{ first_name: 'Arthur Conan', last_name: 'Doyle' }],
+    };
+    const rss =
+      '<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>' +
+      '<item><title>I. A Scandal in Bohemia</title>' +
+      '<enclosure url="https://archive.org/download/x/a.mp3" length="1000" type="audio/mpeg"/>' +
+      '<itunes:duration>01:02:03</itunes:duration></item></channel></rss>';
+    const fetchFn = (async (url: string) => {
+      const body = url.includes('/rss/') ? rss : JSON.stringify({ books: [book] });
+      return { ok: true, status: 200, text: async () => body } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const composite = new CompositeCatalogProvider(
+      [new LibriVoxCatalogProvider(new LibriVoxDataSource(fetchFn))],
+      { debounceMs: 0 },
+    );
+    const page = await composite.searchSource(BUILTIN_LIBRIVOX, 'sherlock', 1);
+    expect(page.results).toHaveLength(1);
+    expect(page.results[0]!.id).toBe('librivox:17');
+
+    const detail = await composite.getDetails('librivox:17');
+    expect(detail.mediaType).toBe('audiobook');
+    expect(detail.tracks).toHaveLength(1);
+    expect(detail.tracks![0]!.durationMs).toBe(3_723_000);
+  });
+
+  it('surfaces an upstream failure instead of an empty catalog', async () => {
+    const failing = (async () =>
+      ({
+        ok: false,
+        status: 502,
+        text: async () => '',
+      }) as unknown as Response) as unknown as typeof fetch;
+    const provider = new LibriVoxCatalogProvider(new LibriVoxDataSource(failing));
+    await expect(provider.getDetails('librivox:17')).rejects.toBeInstanceOf(CatalogError);
+  });
+});

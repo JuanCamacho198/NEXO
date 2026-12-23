@@ -379,7 +379,8 @@ describe('AddonCatalogProvider + dynamic composite', () => {
     expect(addons).toHaveLength(1);
     expect(addons[0].sourceId).toBe(`addon:${store.rows[1].id}`);
     expect(sources.map((s) => s.kind)).toEqual([
-      // Gutendex, Open Library, Standard Ebooks (first-party providers).
+      // Gutendex, Open Library, Standard Ebooks, LibriVox (first-party providers).
+      'builtin',
       'builtin',
       'builtin',
       'builtin',
@@ -403,17 +404,18 @@ describe('AddonCatalogProvider + dynamic composite', () => {
 
     const rows = await registry.listInstalled();
     const sources = defaultCatalogProviders(rows).flatMap((p) => p.listSources());
-    expect(sources.filter((s) => s.kind === 'builtin')).toHaveLength(3);
+    expect(sources.filter((s) => s.kind === 'builtin')).toHaveLength(4);
     expect(sources.filter((s) => s.kind === 'curated')).toHaveLength(3);
     expect(sources.filter((s) => s.kind === 'addon')).toHaveLength(1);
     expect(sources.some((s) => s.sourceId === 'builtin:gutendex')).toBe(true);
   });
 
-  it('defaultCatalogProviders with zero addons keeps three real built-in sources', () => {
+  it('defaultCatalogProviders with zero addons keeps four real built-in sources', () => {
     const providers = defaultCatalogProviders([]);
     const kinds = providers.flatMap((p) => p.listSources()).map((s) => s.kind);
     expect(kinds).toEqual([
-      // Gutendex, Open Library, Standard Ebooks.
+      // Gutendex, Open Library, Standard Ebooks, LibriVox.
+      'builtin',
       'builtin',
       'builtin',
       'builtin',
@@ -425,11 +427,12 @@ describe('AddonCatalogProvider + dynamic composite', () => {
     // The composite dedupes the shared `standard-ebooks` id down to one source,
     // and the first-party provider wins that dedupe.
     const deduped = new CompositeCatalogProvider(providers).listSources();
-    expect(deduped.map((s) => s.kind)).toEqual(['builtin', 'builtin', 'builtin']);
+    expect(deduped.map((s) => s.kind)).toEqual(['builtin', 'builtin', 'builtin', 'builtin']);
     expect(deduped.map((s) => s.sourceId)).toEqual([
       'builtin:gutendex',
       'builtin:openlibrary',
       'builtin:standard-ebooks',
+      'builtin:librivox',
     ]);
   });
 });

@@ -1,6 +1,7 @@
 export {
   BUILTIN_GUTENDEX,
   BUILTIN_GOOGLEBOOKS,
+  BUILTIN_LIBRIVOX,
   BUILTIN_OPENLIBRARY,
   BUILTIN_STANDARD_EBOOKS,
   addonSource,
@@ -8,6 +9,7 @@ export {
   parseCatalogSource,
 } from './CatalogProvider';
 export type {
+  CatalogAudioTrack,
   CatalogBook,
   CatalogFeaturedSort,
   CatalogFilterOptions,
@@ -42,6 +44,22 @@ export {
   standardEbooksXmlParser,
 } from './StandardEbooksDataSource';
 export {
+  LibriVoxDataSource,
+  LIBRIVOX_API_BASE_URL,
+  LIBRIVOX_ID_PREFIX,
+  LIBRIVOX_LANGUAGES,
+  librivoxCoverUrl,
+  librivoxLanguageCode,
+  librivoxXmlParser,
+  mapLibriVoxBook,
+  parseItunesDuration,
+} from './LibriVoxDataSource';
+export type {
+  LibriVoxAuthorRecord,
+  LibriVoxBookRecord,
+  LibriVoxFeedResponse,
+} from './LibriVoxDataSource';
+export {
   GoogleBooksDataSource,
   GOOGLE_BOOKS_BASE_URL,
   GOOGLE_BOOKS_MAX_START_INDEX,
@@ -51,6 +69,7 @@ export {
 export {
   GoogleBooksCatalogProvider,
   GutendexCatalogProvider,
+  LibriVoxCatalogProvider,
   StandardEbooksCatalogProvider,
   googleBooksKeyFromEnv,
   googleBooksProviderOrNull,

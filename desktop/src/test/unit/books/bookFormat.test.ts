@@ -20,6 +20,7 @@ describe('parseBookFormat', () => {
   it('reads the stored lowercase names', () => {
     expect(parseBookFormat('epub')).toBe('epub');
     expect(parseBookFormat('pdf')).toBe('pdf');
+    expect(parseBookFormat('audiobook')).toBe('audiobook');
   });
 
   it('ignores case and surrounding space', () => {
@@ -64,7 +65,7 @@ describe('bookFormatFromMimeType', () => {
 
 describe('helpers', () => {
   it('lists one extension per format', () => {
-    expect(BOOK_FILE_EXTENSIONS).toEqual(['epub', 'pdf']);
+    expect(BOOK_FILE_EXTENSIONS).toEqual(['epub', 'pdf', 'm4b']);
     expect(BOOK_FORMATS.every(isBookFormat)).toBe(true);
     expect(isBookFormat('EPUB')).toBe(false);
   });
@@ -72,6 +73,7 @@ describe('helpers', () => {
   it('strips only a recognised book extension', () => {
     expect(stripBookExtension('Dune.EPUB')).toBe('Dune');
     expect(stripBookExtension('Manual.pdf')).toBe('Manual');
+    expect(stripBookExtension('novela.m4b')).toBe('novela');
     expect(stripBookExtension('notes.txt')).toBe('notes.txt');
   });
 });
@@ -81,8 +83,8 @@ describe('getFormatCapabilities', () => {
     expect(Object.keys(BOOK_FORMAT_CAPABILITIES).sort()).toEqual([...BOOK_FORMATS].sort());
     for (const format of BOOK_FORMATS) {
       const capabilities = getFormatCapabilities(format);
-      expect(['scale', 'fontSize']).toContain(capabilities.zoomKind);
-      expect(['page', 'cfi']).toContain(capabilities.positionScheme);
+      expect(['scale', 'fontSize', 'none']).toContain(capabilities.zoomKind);
+      expect(['page', 'cfi', 'audio']).toContain(capabilities.positionScheme);
       expect(typeof capabilities.knowsCurrentChapter).toBe('boolean');
     }
   });
@@ -97,6 +99,14 @@ describe('getFormatCapabilities', () => {
       zoomKind: 'scale',
       positionScheme: 'page',
       knowsCurrentChapter: false,
+    });
+  });
+
+  it('gives the audiobook an audio position scheme and no zoom', () => {
+    expect(getFormatCapabilities('audiobook')).toEqual({
+      zoomKind: 'none',
+      positionScheme: 'audio',
+      knowsCurrentChapter: true,
     });
   });
 
@@ -142,5 +152,14 @@ describe('importable book formats (Wave 1 simple formats)', () => {
     expect(stripImportableBookExtension('article.htm')).toBe('article');
     expect(stripImportableBookExtension('Dune.epub')).toBe('Dune');
     expect(stripImportableBookExtension('paper.docx')).toBe('paper.docx');
+  });
+
+  it('does not offer an audiobook through the file import pipeline', () => {
+    // `.m4b` is a recognised book format, but the import pipeline cannot
+    // deliver one: it arrives from the audiobook provider instead.
+    expect(bookFormatFromFileName('novela.m4b')).toBe('audiobook');
+    expect(isImportableBookFileName('novela.m4b')).toBe(false);
+    expect(importSourceFormatFromFileName('novela.m4b')).toBeNull();
+    expect(isPackagedOnImportFileName('novela.m4b')).toBe(false);
   });
 });

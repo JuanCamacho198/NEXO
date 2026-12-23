@@ -56,6 +56,8 @@ export type BookmarkHereDeps = {
   navigatePdf: (page: number) => void;
   navigateEpub: (cfi: string) => void;
   navigateChapter: (index: number) => void;
+  /** Where the audiobook player is, once it exists (WU4A); absent otherwise. */
+  getAudioPosition?: () => { trackIndex: number; positionMs: number };
   closeDelayMs?: number;
 };
 
@@ -93,6 +95,8 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
   const findHere: Record<ReaderFormat, (list: BookmarkItem[]) => BookmarkItem | null> = {
     pdf: (list) => bookmarkOnPdfPage(list, deps.getPdfPage()),
     epub: (list) => list.find((b) => b.id === epubHitId) ?? null,
+    // Audiobooks open in their own player (WU4A), which owns "here" for them.
+    audiobook: () => null,
   };
 
   const pageBookmark = $derived.by((): BookmarkItem | null => {
@@ -122,6 +126,14 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
         locatorJson: cfi ? bookmarkLocator(deps.getReaderLocatorJson(), cfi, percent) : null,
       };
     },
+    // The player reports its own place once it exists (WU4A); the reader never
+    // marks an audiobook, so the fallback is never written today.
+    audiobook: () => ({
+      position: {
+        format: 'audiobook',
+        ...(deps.getAudioPosition?.() ?? { trackIndex: 0, positionMs: 0 }),
+      },
+    }),
   };
 
   function addHere(bookId: string, format: ReaderFormat): void {
@@ -155,6 +167,9 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
       case 'epub':
         if (position.cfi?.startsWith('epubcfi(')) deps.navigateEpub(position.cfi);
         else deps.navigateChapter(Math.max(0, position.chapter - 1));
+        return;
+      case 'audiobook':
+        // The player owns navigation once it exists (WU4A).
         return;
       default:
         unreachable(position);

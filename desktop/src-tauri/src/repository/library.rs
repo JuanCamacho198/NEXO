@@ -340,6 +340,15 @@ pub fn delete_book(
     }
 
     let _ = repo.run_deferred_cover_cleanup(&app);
+
+    // The audio files of an audiobook are not tracked by book_covers-style
+    // metadata, so the shelf delete must drop their directory too. Absent is
+    // the normal case (no audio was ever downloaded) and never fails the
+    // delete; `remove_audiobook_dir` swallows anything else after logging it.
+    if let Ok(root) = app.path().app_data_dir() {
+        super::audiobook_tracks::remove_audiobook_dir(&root, book_id);
+    }
+
     Ok(())
 }
 

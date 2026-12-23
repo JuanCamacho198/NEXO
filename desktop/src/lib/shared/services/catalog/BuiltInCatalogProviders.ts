@@ -3,14 +3,17 @@
  * Open Library enriches + cover fallback; Google Books is a key-gated metadata
  * enrichment source (never a download source). Gutendex is the download/metadata
  * authority and the composite-search fallback when Google Books is absent.
- * Standard Ebooks serves a real OPDS/Atom acquisition shelf.
+ * Standard Ebooks serves a real OPDS/Atom acquisition shelf. LibriVox serves
+ * public-domain audiobooks (`mediaType: 'audiobook'`) from its feed API + RSS.
  * Book-id formats stay byte-for-byte: `gutendex:<numericId>` /
- * `openlibrary:<key>` / `googlebooks:<volumeId>` / `standard-ebooks:<slug>`.
+ * `openlibrary:<key>` / `googlebooks:<volumeId>` / `standard-ebooks:<slug>` /
+ * `librivox:<numericId>`.
  */
 import { catalogError } from './errors';
 import {
   BUILTIN_GUTENDEX,
   BUILTIN_GOOGLEBOOKS,
+  BUILTIN_LIBRIVOX,
   BUILTIN_OPENLIBRARY,
   BUILTIN_STANDARD_EBOOKS,
 } from './CatalogProvider';
@@ -25,6 +28,7 @@ import type {
 } from './CatalogProvider';
 import { GutendexDataSource } from './GutendexDataSource';
 import { GOOGLE_BOOKS_MAX_START_INDEX, GoogleBooksDataSource } from './GoogleBooksDataSource';
+import { LibriVoxDataSource, LIBRIVOX_ID_PREFIX } from './LibriVoxDataSource';
 import { OpenLibraryDataSource } from './OpenLibraryDataSource';
 import { StandardEbooksDataSource } from './StandardEbooksDataSource';
 import { resolveDownloadUrl, toPagedResult } from './mappers';
@@ -405,6 +409,85 @@ export class StandardEbooksCatalogProvider implements CatalogProvider {
 
   listSources(): CatalogSourceInfo[] {
     return [{ sourceId: BUILTIN_STANDARD_EBOOKS, name: 'Standard Ebooks', kind: 'builtin' }];
+  }
+}
+
+/**
+ * LibriVox: public-domain audiobooks. It owns `builtin:librivox` and answers
+ * `librivox:<numericId>` details (API record + RSS track list), but it opts out
+ * of the composite keyword-search fan-out so no existing search waits on a
+ * third upstream; `searchSource` still serves it on demand.
+ */
+export class LibriVoxCatalogProvider implements CatalogProvider {
+  constructor(private readonly ds: LibriVoxDataSource = new LibriVoxDataSource()) {}
+
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    const { books, totalCount } = await this.ds.search(query, page, undefined, filters);
+    return toPagedResult(books, page, totalCount);
+  }
+
+  /** Detail by `librivox:<numericId>`; malformed or unknown ids reject NOT_FOUND. */
+  async getDetails(id: string): Promise<CatalogBook> {
+    if (!id.startsWith(LIBRIVOX_ID_PREFIX)) {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    const rawId = id.slice(LIBRIVOX_ID_PREFIX.length);
+    if (!/^\d+$/.test(rawId)) {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    return this.ds.getBookDetail(Number(rawId));
+  }
+
+  // `featured` / `supportsFeatured` are deliberately fail-closed: LibriVox
+  // exposes no verified ordered rail, so a rail auto-hides instead of erroring.
+  async featured(_sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw catalogError('INVALID_PAGE', `limit must be >= 1, got ${limit}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsFeatured(_sort: CatalogFeaturedSort): boolean {
+    return false;
+  }
+
+  /** No topic capability: the LibriVox API has no Gutendex-style topic selector. */
+  async topic(_term: string, page: number): Promise<PagedResult> {
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsTopic(): boolean {
+    return false;
+  }
+
+  /** Opts out of the keyword-search fan-out; details and `searchSource` still route. */
+  supportsCompositeSearch(): boolean {
+    return false;
+  }
+
+  /** Owns exactly one source; anything else fails closed with an empty page. */
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    if (sourceId !== BUILTIN_LIBRIVOX) return EMPTY_PAGE;
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    return this.search(query, page, filters);
+  }
+
+  resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
+    return resolveDownloadUrl(formats, preferEpub);
+  }
+
+  listSources(): CatalogSourceInfo[] {
+    return [{ sourceId: BUILTIN_LIBRIVOX, name: 'LibriVox', kind: 'builtin' }];
   }
 }
 

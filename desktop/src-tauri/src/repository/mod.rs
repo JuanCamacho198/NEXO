@@ -1,6 +1,7 @@
 // TRANSITION FACADE: LibraryRepository remains the stable public API while domain slices are extracted.
 // REMOVE ONLY AFTER VERIFY: remove facade delegation only when parity + serde contract checks are green in verify.
 
+pub mod audiobook_tracks;
 pub mod book_descriptive;
 pub mod book_user_state;
 pub mod bookmarks;
@@ -32,14 +33,14 @@ use rusqlite::Connection;
 
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    ActivityPoint, AddDictionaryWordInput, AppSettingDto, BookCoverDto, BookDeleteInput, BookDto,
-    BookImportInput, BookTranslationSourceDto, BookmarkDto, CollectionDto, CreateTagInput,
-    DefinitionCacheEntryDto, DictionaryWordDto, HighlightDto, IndexBookTextInput, LibraryBookDto,
-    NotificationDto, ReadingProgressDto, ReadingSessionInput, ReadingSessionSavedDto,
-    ReadingStatsSummaryDto, RemoteHighlightRow, RemoteReadingSessionRow, SaveBookmarkInput,
-    SaveHighlightInput, SaveHighlightTagsInput, SaveProgressInput, ScanFolderResultDto,
-    SearchBookTextInput, SearchBookTextResponse, SessionDayDto, TagDto, TranslationCacheEntryDto,
-    TranslationPreferencesDto, UpdateHighlightInput, UpsertRemoteSummary,
+    ActivityPoint, AddDictionaryWordInput, AppSettingDto, AudiobookTrackDto, AudiobookTrackInput,
+    BookCoverDto, BookDeleteInput, BookDto, BookImportInput, BookTranslationSourceDto, BookmarkDto,
+    CollectionDto, CreateTagInput, DefinitionCacheEntryDto, DictionaryWordDto, HighlightDto,
+    IndexBookTextInput, LibraryBookDto, NotificationDto, ReadingProgressDto, ReadingSessionInput,
+    ReadingSessionSavedDto, ReadingStatsSummaryDto, RemoteHighlightRow, RemoteReadingSessionRow,
+    SaveBookmarkInput, SaveHighlightInput, SaveHighlightTagsInput, SaveProgressInput,
+    ScanFolderResultDto, SearchBookTextInput, SearchBookTextResponse, SessionDayDto, TagDto,
+    TranslationCacheEntryDto, TranslationPreferencesDto, UpdateHighlightInput, UpsertRemoteSummary,
 };
 pub use crate::models::{LibraryDefinitionResult, LibraryDefinitionSource};
 
@@ -437,6 +438,22 @@ impl LibraryRepository {
 
     pub fn delete_book_metadata(&mut self, book_id: &str) -> AppResult<Option<String>> {
         library::delete_book_metadata(self, book_id)
+    }
+
+    pub fn save_audiobook_tracks(
+        &mut self,
+        book_id: &str,
+        tracks: Vec<AudiobookTrackInput>,
+    ) -> AppResult<()> {
+        audiobook_tracks::save_audiobook_tracks(self, book_id, &tracks)
+    }
+
+    pub fn get_audiobook_tracks(&self, book_id: &str) -> AppResult<Vec<AudiobookTrackDto>> {
+        audiobook_tracks::get_audiobook_tracks(self, book_id)
+    }
+
+    pub fn delete_audiobook_tracks(&self, book_id: &str) -> AppResult<()> {
+        audiobook_tracks::delete_audiobook_tracks(self, book_id)
     }
 
     pub fn upsert_book_cover_from_file(
@@ -871,6 +888,9 @@ pub(crate) mod tests {
             .unwrap();
         connection
             .execute_batch(include_str!("../../migrations/0042_dictionary_images.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0043_audiobook_tracks.sql"))
             .unwrap();
     }
 

@@ -36,6 +36,7 @@ import {
 } from './DiscoverCache';
 import { GutendexCatalogProvider } from './BuiltInCatalogProviders';
 import { GoogleBooksCatalogProvider, googleBooksProviderOrNull } from './BuiltInCatalogProviders';
+import { LibriVoxCatalogProvider } from './BuiltInCatalogProviders';
 import { OpenLibraryCatalogProvider } from './BuiltInCatalogProviders';
 import { StandardEbooksCatalogProvider } from './BuiltInCatalogProviders';
 import { mergeResults, resolveDownloadUrl, resolveTotalCount, toPagedResult } from './mappers';
@@ -155,6 +156,9 @@ export function defaultCatalogProviders(
     // the bundle lists the same `builtin:standard-ebooks` id with `kind:
     // 'curated'`, and first occurrence wins in `listSources()`.
     new StandardEbooksCatalogProvider(),
+    // Public-domain audiobooks: routable by `builtin:librivox` and
+    // `librivox:<id>`, but opted out of the keyword-search fan-out.
+    new LibriVoxCatalogProvider(),
     new CuratedCatalogProvider(),
     ...addonProviders,
   ];

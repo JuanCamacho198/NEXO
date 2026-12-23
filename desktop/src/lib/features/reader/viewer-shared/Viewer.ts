@@ -63,6 +63,24 @@ export type FormatViewerHandle = Required<ViewerHandle>;
 type ViewerRefs = { pdf: PdfViewer | null; epub: EpubNativeViewer | null };
 
 /**
+ * The answers when a format has no mounted engine. For an audiobook the kind
+ * still names the format so the reader can say it is not supported yet.
+ */
+const AUDIOBOOK_VIEWER: FormatViewerHandle = {
+  kind: 'audiobook',
+  navigatePrev: () => false,
+  navigateNext: () => false,
+  goToPage: () => Promise.resolve(false),
+  setScaleOrZoom: () => {},
+  getScaleOrZoom: () => 100,
+  getCurrentPage: () => 1,
+  getTotalForHeader: () => 0,
+  getCanGoNext: () => false,
+  getCanGoPrev: () => false,
+  getChapterPagesLeft: () => null,
+};
+
+/**
  * The viewer each format opens in. A `Record` over `BookFormat`, so a format
  * added there does not compile until it names its viewer here.
  */
@@ -71,6 +89,10 @@ export const VIEWER_FACTORIES: Readonly<
 > = {
   pdf: (getRefs) => createPdfViewerHandle(() => getRefs().pdf),
   epub: (getRefs) => createEpubViewerHandle(() => getRefs().epub),
+  // Audiobooks play in their own player (WU4A), not the paged reader. Until
+  // that player exists the reader's format branch already falls through to
+  // "unsupported format", so this inert handle is never rendered.
+  audiobook: () => AUDIOBOOK_VIEWER,
 };
 
 /** The answers when no viewer is mounted for a format that did not parse. */
