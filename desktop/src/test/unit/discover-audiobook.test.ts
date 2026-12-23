@@ -5,6 +5,7 @@ import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibra
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import {
   BUILTIN_GUTENDEX,
+  BUILTIN_INTERNET_ARCHIVE,
   BUILTIN_LIBRIVOX,
   type CatalogBook,
   type CatalogProvider,
@@ -14,6 +15,7 @@ import {
   audiobookDownloadErrorCode,
   createTauriAudiobookDownload,
   importDiscoverAudiobook,
+  importDiscoverAudiobookStreaming,
   isAudiobookDownloadCancelled,
   setDiscoverAudiobookLibraryPort,
   type AudiobookDownloadOutcome,
@@ -335,6 +337,44 @@ describe('audiobook import persistence', () => {
     expect(mocks.saveAudiobookTracks).not.toHaveBeenCalled();
     expect(saveTracks).toHaveBeenCalledTimes(1);
   });
+
+  it('saves remote-only tracks for instant streaming', async () => {
+    vi.spyOn(authState, 'userId', 'get').mockReturnValue(null);
+    const saveTracks = vi.fn(async () => undefined);
+    const result = await importDiscoverAudiobookStreaming(
+      fakeAudiobook(),
+      { saveTracks },
+      'book-stream',
+    );
+    expect(result).toEqual({ ok: true, error: null, bookId: 'book-stream' });
+    expect(library.upsertBook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'book-stream',
+        format: 'audiobook',
+        filePath: 'audiobooks/book-stream',
+        sourceItemId: 'librivox:123',
+      }),
+    );
+    expect(saveTracks).toHaveBeenCalledWith('book-stream', [
+      {
+        trackIndex: 0,
+        title: 'Chapter 1',
+        localPath: '',
+        remoteUrl: 'https://archive.org/download/pride/001.mp3',
+        durationMs: 1800000,
+        byteSize: 5000,
+      },
+      {
+        trackIndex: 1,
+        title: 'Chapter 2',
+        localPath: '',
+        remoteUrl: 'https://archive.org/download/pride/002.mp3',
+        durationMs: 1800000,
+        byteSize: 6000,
+      },
+    ]);
+    expect(library.upsertBookCover).not.toHaveBeenCalled();
+  });
 });
 
 describe('DiscoverDomainState audiobook browsing and download', () => {
@@ -352,7 +392,10 @@ describe('DiscoverDomainState audiobook browsing and download', () => {
     vi.restoreAllMocks();
   });
 
-  function recordingProvider(book: CatalogBook): {
+  function recordingProvider(
+    book: CatalogBook,
+    archiveBooks: CatalogBook[] = [],
+  ): {
     provider: CatalogProvider;
     searchSourceCalls: Array<{ sourceId: string; query: string; page: number; filters?: unknown }>;
     searchCalls: Array<{ query: string; filters?: unknown }>;
@@ -408,6 +451,9 @@ describe('DiscoverDomainState audiobook browsing and download', () => {
       },
       async searchSource(sourceId, query, page, filters) {
         searchSourceCalls.push({ sourceId, query, page, filters });
+        if (sourceId === BUILTIN_INTERNET_ARCHIVE) {
+          return { results: archiveBooks, nexoPage: null, totalCount: archiveBooks.length };
+        }
         if (sourceId !== BUILTIN_LIBRIVOX) {
           return { results: [], nexoPage: null, totalCount: 0 };
         }
@@ -442,6 +488,78 @@ describe('DiscoverDomainState audiobook browsing and download', () => {
     state.clearFilters();
     expect(state.mediaFilter).toBe('all');
     expect(state.activeFilterCount).toBe(0);
+    state.dispose();
+  });
+
+  it('merges Internet Archive audiobook results and forwards the language filter', async () => {
+    const libriBook = fakeAudiobook();
+    const archiveBook = fakeAudiobook({
+      id: 'archive:item-1',
+      provider: BUILTIN_INTERNET_ARCHIVE,
+      title: 'Archive Audiobook',
+      authors: ['Archive Author'],
+      coverUrl: 'https://archive.org/services/img/item-1',
+    });
+    const { provider, searchSourceCalls } = recordingProvider(libriBook, [archiveBook]);
+    const state = new DiscoverDomainState(provider);
+
+    state.setMediaFilter('audiobook');
+    await vi.waitFor(() => expect(state.status).toBe('loaded'));
+    expect(state.books.map((book) => book.id)).toEqual(['librivox:123', 'archive:item-1']);
+
+    state.setLanguageFilter('it');
+    await vi.waitFor(() =>
+      expect(
+        searchSourceCalls.some(
+          (call) =>
+            call.sourceId === BUILTIN_INTERNET_ARCHIVE &&
+            (call.filters as { language?: string } | undefined)?.language === 'it',
+        ),
+      ).toBe(true),
+    );
+    state.dispose();
+  });
+
+  it('saves streamed tracks on listenNow and refreshes the library', async () => {
+    const book = fakeAudiobook();
+    const { provider } = recordingProvider(book);
+    const saveTracks = vi.fn(async () => undefined);
+    const refresh = vi.fn(async () => undefined);
+    const state = new DiscoverDomainState(provider, {
+      audiobookImport: { saveTracks, syncBook: vi.fn(async () => undefined) },
+    });
+    state.onLibraryRefreshNeeded = refresh;
+
+    await state.openDetail(book);
+    const localId = await state.listenNow();
+
+    expect(localId).not.toBeNull();
+    expect(localId).toBe((library.upsertBook.mock.calls[0] as unknown as [{ id: string }])[0].id);
+    expect(library.upsertBook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: localId,
+        format: 'audiobook',
+        filePath: `audiobooks/${localId}`,
+        sourceItemId: 'librivox:123',
+      }),
+    );
+    expect(saveTracks).toHaveBeenCalledWith(
+      localId,
+      expect.arrayContaining([
+        expect.objectContaining({
+          trackIndex: 0,
+          localPath: '',
+          remoteUrl: 'https://archive.org/download/pride/001.mp3',
+        }),
+        expect.objectContaining({
+          trackIndex: 1,
+          localPath: '',
+          remoteUrl: 'https://archive.org/download/pride/002.mp3',
+        }),
+      ]),
+    );
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(state.listenNowInFlight).toBe(false);
     state.dispose();
   });
 

@@ -117,10 +117,12 @@ describe('getFormatCapabilities', () => {
 });
 
 describe('importable book formats (Wave 1 simple formats)', () => {
-  it('lists epub, pdf, and simple packaged extensions', () => {
+  it('lists epub, pdf, audiobook audio files, and simple packaged extensions', () => {
     expect(IMPORTABLE_BOOK_EXTENSIONS).toEqual([
       'epub',
       'pdf',
+      'm4b',
+      'mp3',
       'txt',
       'md',
       'markdown',
@@ -154,12 +156,13 @@ describe('importable book formats (Wave 1 simple formats)', () => {
     expect(stripImportableBookExtension('paper.docx')).toBe('paper.docx');
   });
 
-  it('does not offer an audiobook through the file import pipeline', () => {
-    // `.m4b` is a recognised book format, but the import pipeline cannot
-    // deliver one: it arrives from the audiobook provider instead.
-    expect(bookFormatFromFileName('novela.m4b')).toBe('audiobook');
-    expect(isImportableBookFileName('novela.m4b')).toBe(false);
-    expect(importSourceFormatFromFileName('novela.m4b')).toBeNull();
-    expect(isPackagedOnImportFileName('novela.m4b')).toBe(false);
+  it('offers m4b and mp3 files through the audiobook import pipeline', () => {
+    for (const file of ['novela.m4b', 'chapter 01.mp3', 'Track.MP3']) {
+      expect(bookFormatFromFileName(file)).toBe('audiobook');
+      expect(isImportableBookFileName(file)).toBe(true);
+      expect(importSourceFormatFromFileName(file)).toBe('audiobook');
+      expect(isPackagedOnImportFileName(file)).toBe(false);
+    }
+    expect(stripImportableBookExtension('chapter 01.mp3')).toBe('chapter 01');
   });
 });

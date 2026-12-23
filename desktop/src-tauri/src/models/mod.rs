@@ -363,6 +363,8 @@ pub struct BookDto {
 #[serde(rename_all = "camelCase")]
 pub struct BookImportInput {
     pub source_path: String,
+    #[serde(default)]
+    pub source_paths: Vec<String>,
     pub title: Option<String>,
     pub author: Option<String>,
     pub format: String,
@@ -376,6 +378,8 @@ pub struct ScannedBookFileDto {
     pub file_name: String,
     pub format: String,
     pub is_duplicate: bool,
+    #[serde(default)]
+    pub source_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

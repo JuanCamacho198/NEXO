@@ -13,6 +13,7 @@
 import { catalogError } from './errors';
 import {
   BUILTIN_GUTENDEX,
+  BUILTIN_INTERNET_ARCHIVE,
   type CatalogBook,
   type CatalogFeaturedSort,
   type CatalogFilterOptions,
@@ -37,6 +38,7 @@ import {
 import { GutendexCatalogProvider } from './BuiltInCatalogProviders';
 import { GoogleBooksCatalogProvider, googleBooksProviderOrNull } from './BuiltInCatalogProviders';
 import { LibriVoxCatalogProvider } from './BuiltInCatalogProviders';
+import { InternetArchiveCatalogProvider } from './BuiltInCatalogProviders';
 import { OpenLibraryCatalogProvider } from './BuiltInCatalogProviders';
 import { StandardEbooksCatalogProvider } from './BuiltInCatalogProviders';
 import { mergeResults, resolveDownloadUrl, resolveTotalCount, toPagedResult } from './mappers';
@@ -59,6 +61,9 @@ export interface CompositeOptions {
  * (`addon:<id>` -> `addon:<id>:`).
  */
 function bookIdPrefixForSource(sourceId: string): string | null {
+  // Internet Archive book ids use the conventional `archive:<identifier>`
+  // prefix rather than repeating the full builtin slug.
+  if (sourceId === BUILTIN_INTERNET_ARCHIVE) return 'archive:';
   if (sourceId.startsWith('builtin:')) return `${sourceId.slice('builtin:'.length)}:`;
   if (sourceId.startsWith('addon:')) return `${sourceId}:`;
   return null;
@@ -159,6 +164,7 @@ export function defaultCatalogProviders(
     // Public-domain audiobooks: routable by `builtin:librivox` and
     // `librivox:<id>`, but opted out of the keyword-search fan-out.
     new LibriVoxCatalogProvider(),
+    new InternetArchiveCatalogProvider(),
     new CuratedCatalogProvider(),
     ...addonProviders,
   ];

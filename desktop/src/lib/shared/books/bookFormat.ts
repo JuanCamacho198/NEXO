@@ -66,8 +66,19 @@ export function parseBookFormat(value: string | null | undefined): BookFormat | 
   return isBookFormat(normalized) ? normalized : null;
 }
 
+export const AUDIOBOOK_EXTENSIONS = ['m4b', 'mp3'] as const;
+
+export function isAudiobookFileName(name: string | null | undefined): boolean {
+  if (typeof name !== 'string') return false;
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  const extension = name.slice(dot + 1).toLowerCase();
+  return (AUDIOBOOK_EXTENSIONS as readonly string[]).includes(extension);
+}
+
 export function bookFormatFromFileName(name: string | null | undefined): BookFormat | null {
   if (typeof name !== 'string') return null;
+  if (isAudiobookFileName(name)) return 'audiobook';
   const dot = name.lastIndexOf('.');
   if (dot < 0) return null;
   const extension = name.slice(dot + 1).toLowerCase();
@@ -97,12 +108,9 @@ export const SIMPLE_IMPORT_EXTENSIONS = ['txt', 'md', 'markdown', 'html', 'htm']
 export type SimpleImportExtension = (typeof SIMPLE_IMPORT_EXTENSIONS)[number];
 
 export const IMPORTABLE_BOOK_EXTENSIONS: readonly string[] = [
-  // Deliberately not derived from `BOOK_FILE_EXTENSIONS`: an audiobook is
-  // acquired through its provider's download path, and neither the file picker
-  // nor the bulk-import scanner can deliver one, so `.m4b` stays out of the
-  // import surface while still being a recognised book extension.
   BOOK_FORMAT_INFO.epub.extension,
   BOOK_FORMAT_INFO.pdf.extension,
+  ...AUDIOBOOK_EXTENSIONS,
   ...SIMPLE_IMPORT_EXTENSIONS,
 ];
 
@@ -121,8 +129,7 @@ export function isImportableBookFileName(name: string | null | undefined): boole
 /**
  * Maps any importable file name to the stored `BookFormat` it will become
  * (`epub` for `.epub`, `.txt`, `.md`, `.markdown`, `.html`, `.htm`; `pdf` for
- * `.pdf`). A recognised book extension the import pipeline cannot deliver
- * (`.m4b`) is not importable, so it maps to null.
+ * `.pdf`; `audiobook` for `.m4b` and `.mp3`). An unknown extension maps to null.
  */
 export function importSourceFormatFromFileName(name: string | null | undefined): BookFormat | null {
   if (!isImportableBookFileName(name)) return null;

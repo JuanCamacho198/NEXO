@@ -1,9 +1,11 @@
 import {
+  BUILTIN_INTERNET_ARCHIVE,
   BUILTIN_LIBRIVOX,
   isBookDownloadable,
   liveCatalogProvider,
   matchesBookFormat,
   matchesBookLanguage,
+  mergeResults,
   resolveDownloadOptions,
   type CatalogBook,
   type CatalogErrorCode,
@@ -21,6 +23,7 @@ import { importDiscoverFile, type DiscoverDownloadPorts } from './discoverDownlo
 import {
   createTauriAudiobookDownload,
   importDiscoverAudiobook,
+  importDiscoverAudiobookStreaming,
   isAudiobookDownloadCancelled,
   resolveAudiobookLocalId,
   type AudiobookDownloadPort,
@@ -144,6 +147,9 @@ class DiscoverDomainState {
   progressChaptersTotal = $state(0);
   /** Overall progress fraction (0..1) for either transfer kind. */
   progressFraction = $state(0);
+  /** Listen-now (save streamed tracks) lifecycle for the open audiobook detail. */
+  listenNowInFlight = $state(false);
+  listenNowError = $state<string | null>(null);
   /** Selected media-type filter (`all` | `book` | `audiobook`). */
   mediaFilter = $state<DiscoverMediaFilter>(ALL_MEDIA);
   /** Static chip labels for client-side filtering over loaded rails. */
@@ -230,10 +236,11 @@ class DiscoverDomainState {
   }
 
   /**
-   * One page of the active media-type branch. Audiobooks route to LibriVox's
-   * per-source door (passing the language filter through); Books keeps the
-   * composite keyword search; All merges the LibriVox audiobook page with the
-   * text catalog so audiobooks are discoverable without switching filters.
+   * One page of the active media-type branch. Audiobooks query LibriVox and
+   * Internet Archive through their per-source doors (forwarding the language
+   * filter); Books keeps the composite keyword search; All merges the
+   * audiobook page with the text catalog so audiobooks are discoverable
+   * without switching filters.
    */
   private async fetchSearchPage(page: number): Promise<PagedResult> {
     const filters = this.activeCatalogFilters();
@@ -241,13 +248,24 @@ class DiscoverDomainState {
       filters !== undefined
         ? this.provider.search(this.query, page, filters)
         : this.provider.search(this.query, page);
-    const searchAudiobooks = (): Promise<PagedResult> => {
+    const searchAudiobooks = async (): Promise<PagedResult> => {
       if (typeof this.provider.searchSource !== 'function') {
-        return Promise.resolve({ results: [], nexoPage: null, totalCount: 0 });
+        return { results: [], nexoPage: null, totalCount: 0 };
       }
-      return filters !== undefined
-        ? this.provider.searchSource(BUILTIN_LIBRIVOX, this.query, page, filters)
-        : this.provider.searchSource(BUILTIN_LIBRIVOX, this.query, page);
+      const searchSource = (sourceId: typeof BUILTIN_LIBRIVOX): Promise<PagedResult> =>
+        filters !== undefined
+          ? this.provider.searchSource!(sourceId, this.query, page, filters)
+          : this.provider.searchSource!(sourceId, this.query, page);
+      const empty: PagedResult = { results: [], nexoPage: null, totalCount: 0 };
+      const [libriVoxPage, archivePage] = await Promise.all([
+        searchSource(BUILTIN_LIBRIVOX),
+        searchSource(BUILTIN_INTERNET_ARCHIVE).catch(() => empty),
+      ]);
+      return {
+        results: mergeResults(libriVoxPage.results, archivePage.results),
+        totalCount: libriVoxPage.totalCount + archivePage.totalCount,
+        nexoPage: libriVoxPage.nexoPage ?? archivePage.nexoPage,
+      };
     };
 
     if (this.mediaFilter === 'audiobook') {
@@ -325,6 +343,7 @@ class DiscoverDomainState {
     // Opening a book supersedes any transfer in flight for the previous one.
     this.cancelDownload();
     this.resetDownload();
+    this.listenNowError = null;
     const seed = typeof bookOrId === 'string' ? null : bookOrId;
     const id = typeof bookOrId === 'string' ? bookOrId : bookOrId.id;
     this.lastDetailId = id;
@@ -404,6 +423,37 @@ class DiscoverDomainState {
     this.detailStatus = 'closed';
     this.lastDetailSeed = null;
     this.resetDownload();
+  }
+
+  /**
+   * Save the open audiobook into the library with empty local paths and remote
+   * URLs only, then refresh the library so the caller can open the player and
+   * stream immediately. Returns the local library book id on success.
+   */
+  async listenNow(): Promise<string | null> {
+    const book = this.detail;
+    if (!book || book.mediaType !== 'audiobook' || this.listenNowInFlight) return null;
+    if ((book.tracks ?? []).length === 0) {
+      this.listenNowError = 'UNAVAILABLE_DOWNLOAD';
+      return null;
+    }
+    this.listenNowInFlight = true;
+    this.listenNowError = null;
+    this.resetDownload();
+    try {
+      const result = await importDiscoverAudiobookStreaming(
+        book,
+        this.downloadPorts.audiobookImport,
+      );
+      if (!result.ok || !result.bookId) {
+        this.listenNowError = result.error;
+        return null;
+      }
+      await this.refreshLibraryAfterImport();
+      return result.bookId;
+    } finally {
+      this.listenNowInFlight = false;
+    }
   }
 
   /**

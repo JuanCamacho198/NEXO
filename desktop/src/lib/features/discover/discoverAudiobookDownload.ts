@@ -189,6 +189,17 @@ function buildAudiobookRow(
   };
 }
 
+function buildStreamingTrackInputs(book: CatalogBook): SaveAudiobookTrackInput[] {
+  return (book.tracks ?? []).map((track) => ({
+    trackIndex: track.index,
+    title: track.title,
+    localPath: '',
+    remoteUrl: track.remoteUrl,
+    durationMs: track.durationMs,
+    byteSize: track.byteSize,
+  }));
+}
+
 function buildTrackInputs(
   book: CatalogBook,
   outcome: AudiobookDownloadOutcome,
@@ -231,10 +242,90 @@ export interface DiscoverAudiobookImportPorts {
   syncBook?: (row: SupabaseUserBookRow) => Promise<void>;
 }
 
+async function persistAudiobookDescription(book: CatalogBook, localId: string): Promise<void> {
+  const description = book.description?.trim() ?? '';
+  if (description === '') return;
+  const port = discoverLibraryPort as Partial<LibraryPort>;
+  if (typeof port.updateBookDescriptiveMetadata !== 'function') return;
+  try {
+    await port.updateBookDescriptiveMetadata(localId, {
+      description,
+      publisher: null,
+      tags: [],
+    });
+  } catch (err) {
+    logger.warn(
+      '[Discover] audiobook description persistence failed (non-fatal)',
+      { bookId: localId, error: describeError(err) },
+      'import',
+    );
+  }
+}
+
 export interface DiscoverAudiobookImportResult {
   ok: boolean;
   error: string | null;
   bookId: string | null;
+}
+
+/**
+ * Save a streamed audiobook into the library without downloading audio: the
+ * row lands immediately and every track keeps `localPath = ''` with its
+ * `remoteUrl`, so the player streams from `remote_url` until an offline
+ * download fills the local files later.
+ */
+export async function importDiscoverAudiobookStreaming(
+  book: CatalogBook,
+  ports: DiscoverAudiobookImportPorts = {},
+  presetLocalId?: string,
+): Promise<DiscoverAudiobookImportResult> {
+  if (book.mediaType !== 'audiobook') {
+    return { ok: false, error: 'NOT_AN_AUDIOBOOK', bookId: null };
+  }
+  const tracks = book.tracks ?? [];
+  if (tracks.length === 0) {
+    return { ok: false, error: 'UNAVAILABLE_DOWNLOAD', bookId: null };
+  }
+  const userId = authState.userId ?? '';
+  const localId = presetLocalId ?? (await resolveAudiobookLocalId(book));
+  const now = new Date().toISOString();
+  const directory = `audiobooks/${localId}`;
+  try {
+    await discoverLibraryPort.upsertBook({
+      id: localId,
+      title: book.title,
+      author: book.authors[0] ?? '',
+      filePath: directory,
+      format: 'audiobook',
+      createdAt: now,
+      updatedAt: now,
+      language: book.languages[0] ?? null,
+      sourceAddonId: addonSourceIdOf(book.provider),
+      sourceItemId: book.id,
+    });
+    const saveTracks = ports.saveTracks ?? saveAudiobookTracks;
+    await saveTracks(localId, buildStreamingTrackInputs(book));
+    await persistAudiobookDescription(book, localId);
+    if (userId) {
+      const row = buildAudiobookRow(book, localId, directory, userId);
+      try {
+        if (ports.syncBook) {
+          await ports.syncBook(row);
+        } else {
+          await new SupabaseBookCatalogSync(userId).upsertBook(row);
+        }
+      } catch (err) {
+        logger.error(
+          '[Discover] cloud catalog update after audiobook streaming import failed (non-fatal)',
+          { bookId: localId, error: describeError(err) },
+          'import',
+        );
+      }
+    }
+    return { ok: true, error: null, bookId: localId };
+  } catch (err) {
+    return { ok: false, error: describeError(err), bookId: null };
+  }
 }
 
 /**
@@ -270,6 +361,7 @@ export async function importDiscoverAudiobook(
     });
     const saveTracks = ports.saveTracks ?? saveAudiobookTracks;
     await saveTracks(localId, buildTrackInputs(book, outcome));
+    await persistAudiobookDescription(book, localId);
 
     const readFile = ports.readFile ?? ((path: string) => discoverLibraryPort.getFileBytes(path));
     if (outcome.coverPath) {

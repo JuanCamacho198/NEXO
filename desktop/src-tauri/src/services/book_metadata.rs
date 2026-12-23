@@ -1367,7 +1367,7 @@ pub fn extract_metadata_from_bytes(format: &str, bytes: &[u8]) -> Option<LocalBo
     match BookFormat::parse(format) {
         Some(BookFormat::Epub) => extract_epub_metadata_from_bytes(bytes),
         Some(BookFormat::Pdf) => extract_pdf_metadata_from_bytes(bytes),
-        None => None,
+        Some(BookFormat::Audiobook) | None => None,
     }
 }
 
@@ -1387,7 +1387,7 @@ pub fn extract_local_book_metadata(
         .and_then(|bytes| match format {
             Some(BookFormat::Epub) => extract_epub_metadata_from_bytes(&bytes),
             Some(BookFormat::Pdf) => extract_pdf_metadata_from_bytes(&bytes),
-            None => None,
+            Some(BookFormat::Audiobook) | None => None,
         })
         .unwrap_or_default();
 

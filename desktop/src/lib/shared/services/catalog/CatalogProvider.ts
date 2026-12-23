@@ -33,6 +33,8 @@ export const BUILTIN_STANDARD_EBOOKS = 'builtin:standard-ebooks' as CatalogSourc
  * that plays them arrives in WU4A.
  */
 export const BUILTIN_LIBRIVOX = 'builtin:librivox' as CatalogSource;
+/** Internet Archive public-domain audiobooks (excluding librivoxaudio). */
+export const BUILTIN_INTERNET_ARCHIVE = 'builtin:internet-archive' as CatalogSource;
 
 /**
  * Closed registry of first-party built-in source names (curated bundle included).
@@ -47,6 +49,7 @@ const KNOWN_BUILTIN_NAMES = [
   'googlebooks',
   'standard-ebooks',
   'librivox',
+  'internet-archive',
 ] as const;
 
 /** addonId = sha256(url) first 16 hex chars (design A6) — lowercase only. */

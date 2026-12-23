@@ -9,6 +9,7 @@ import {
   type BookmarkItem,
 } from '$lib/features/reader/chrome/bookmarksState.svelte';
 import { cleanupPlayerHarnesses, createPlayerHarness } from '../audiobook/audiobookTestDoubles';
+import type { AudiobookTranscriptPort } from '$lib/features/audiobook/useAudiobookTranscript.svelte';
 
 type AudiobookBook = ReaderBook & {
   narrator?: string | null;
@@ -259,8 +260,9 @@ describe('AudiobookPlayerShell', () => {
     await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
     expect(screen.getByTestId('audiobook-player-follow-along')).toBeInTheDocument();
     expect(screen.getByTestId('audiobook-player-follow-along')).toHaveTextContent(
-      'audiobook.player.followAlong',
+      'audiobook.player.chapterNotes',
     );
+    expect(screen.getByTestId('audiobook-player-transcript-input')).toBeInTheDocument();
 
     await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-chapters'));
     expect(screen.getByTestId('audiobook-player-chapters')).toBeInTheDocument();
@@ -395,6 +397,183 @@ describe('AudiobookPlayerShell', () => {
     expect(harness.store.positionMs).toBe(50_000);
     await fireEvent.click(bookmarkRow);
     expect(harness.store.positionMs).toBe(20_000);
+  });
+
+  it('shows streaming status and downloads missing tracks for offline listening', async () => {
+    const harness = createPlayerHarness({
+      tracks: [
+        {
+          id: 'book-1#0',
+          bookId: 'book-1',
+          trackIndex: 0,
+          title: 'Chapter One',
+          localPath: '/data/books/audiobooks/book-1/001.mp3',
+          remoteUrl: 'https://archive.org/download/item/001.mp3',
+          durationMs: 60_000,
+          byteSize: 1000,
+        },
+        {
+          id: 'book-1#1',
+          bookId: 'book-1',
+          trackIndex: 1,
+          title: 'Chapter Two',
+          localPath: '',
+          remoteUrl: 'https://archive.org/download/item/002.mp3',
+          durationMs: 30_000,
+          byteSize: 2000,
+        },
+      ],
+      downloadTracks: async () => ({
+        bookId: 'book-1',
+        directory: '/data/books/audiobooks/book-1',
+        chaptersCompleted: 1,
+        totalChapters: 1,
+        bytesDownloaded: 2000,
+        totalBytes: 2000,
+        tracks: [
+          {
+            index: 1,
+            localPath: '/data/books/audiobooks/book-1/002.mp3',
+            bytes: 2000,
+          },
+        ],
+        coverPath: null,
+      }),
+    });
+    const bookmarks = createFakeBookmarks();
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook(),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: bookmarks.state,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('audiobook-player-streaming')).toBeInTheDocument();
+    expect(screen.queryByTestId('audiobook-player-offline-ready')).not.toBeInTheDocument();
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-download-offline'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-offline-ready')).toBeInTheDocument(),
+    );
+    expect(harness.downloadTracks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        preserveExisting: true,
+        tracks: [
+          {
+            index: 1,
+            remoteUrl: 'https://archive.org/download/item/002.mp3',
+            byteSize: 2000,
+          },
+        ],
+      }),
+    );
+    expect(harness.store.isFullyOffline).toBe(true);
+  });
+
+  it('loads sidecar cues, highlights the active sentence and seeks when clicked', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const transcriptPort: AudiobookTranscriptPort = {
+      fileExists: async (path) => path === '/data/books/audiobooks/book-1/transcript.vtt',
+      readText: async () => `WEBVTT
+
+00:00:00.000 --> 00:00:10.000
+First sentence.
+
+00:00:10.000 --> 00:00:20.000
+Second sentence.
+
+00:00:20.000 --> 00:00:40.000
+Third sentence.
+`,
+    };
+    const bookmarks = createFakeBookmarks();
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook({ description: 'A classic novel.' }),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: bookmarks.state,
+        transcriptPort,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
+    await waitFor(() => expect(screen.getByTestId('audiobook-player-cues')).toBeInTheDocument());
+
+    expect(screen.getByTestId('audiobook-player-cue-2')).toHaveAttribute('data-active', 'true');
+    expect(screen.getByTestId('audiobook-player-cue-0')).toHaveAttribute('data-active', 'false');
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-cue-0'));
+    expect(harness.store.positionMs).toBe(0);
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-cue-0')).toHaveAttribute('data-active', 'true'),
+    );
+  });
+
+  it('shows chapter notes and accepts a manually loaded VTT transcript', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const transcriptPort: AudiobookTranscriptPort = {
+      fileExists: async () => false,
+      readText: async () => '',
+    };
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook({ description: 'Chapter notes from the catalog.' }),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: createFakeBookmarks().state,
+        transcriptPort,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
+    expect(screen.getByTestId('audiobook-player-follow-along')).toHaveTextContent(
+      'Chapter notes from the catalog.',
+    );
+
+    const input = screen.getByTestId('audiobook-player-transcript-input') as HTMLInputElement;
+    const fakeFile = {
+      name: 'chapter.vtt',
+      text: async () =>
+        `WEBVTT
+
+00:00:00.000 --> 00:00:10.000
+Loaded sentence one.
+
+00:00:10.000 --> 00:00:30.000
+Loaded sentence two.
+`,
+    } as unknown as File;
+    Object.defineProperty(input, 'files', { value: [fakeFile], configurable: true });
+    await fireEvent.change(input);
+
+    await waitFor(() => expect(screen.getByTestId('audiobook-player-cues')).toBeInTheDocument());
+    expect(screen.getByTestId('audiobook-player-cue-1')).toHaveAttribute('data-active', 'true');
+    await fireEvent.click(screen.getByTestId('audiobook-player-cue-0'));
+    expect(harness.store.positionMs).toBe(0);
   });
 
   it('supports Space, ArrowLeft and ArrowRight keyboard shortcuts', async () => {

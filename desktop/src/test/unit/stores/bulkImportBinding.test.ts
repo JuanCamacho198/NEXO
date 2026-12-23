@@ -11,14 +11,14 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { BulkImportDomainState } from '$lib/shared/stores/BulkImportDomainState.svelte';
-import { pickFile, pickFolder } from '$lib/shared/services/FilePicker';
+import { pickFiles, pickFolder } from '$lib/shared/services/FilePicker';
 import { importBook } from '$lib/shared/services/BookImportService';
 import { enrichLibraryBookAfterImport } from '$lib/shared/services/addons/libraryMetadata';
 import { extractPdfMetadata } from '$lib/shared/services/pdfThumbnail';
 import { extractEpubImportMetadata } from '$lib/shared/services/epubImportMetadata';
 
 vi.mock('$lib/shared/services/FilePicker', () => ({
-  pickFile: vi.fn(),
+  pickFiles: vi.fn(),
   pickFolder: vi.fn(),
 }));
 vi.mock('$lib/shared/services/BookImportService', () => ({
@@ -37,7 +37,7 @@ vi.mock('$lib/shared/services/genreHeuristic', () => ({
   inferGenreFromText: vi.fn(() => 'Fiction'),
 }));
 
-const pickFileMock = vi.mocked(pickFile);
+const pickFilesMock = vi.mocked(pickFiles);
 const pickFolderMock = vi.mocked(pickFolder);
 const importBookMock = vi.mocked(importBook);
 
@@ -56,7 +56,7 @@ function freshState(): BulkImportDomainState {
 }
 
 function mockPickedFile(): void {
-  pickFileMock.mockResolvedValue({ name: 'book.pdf', path: '/tmp/book.pdf' });
+  pickFilesMock.mockResolvedValue([{ name: 'book.pdf', path: '/tmp/book.pdf' }]);
 }
 
 beforeEach(() => {
@@ -226,7 +226,7 @@ describe('FR-BI2 — error banner auto-dismiss and dedup', () => {
 describe('single-file import rejects an unknown format', () => {
   it('shows an error and never imports a file whose extension is not a book format', async () => {
     const state = freshState();
-    pickFileMock.mockResolvedValue({ name: 'notes.docx', path: '/tmp/notes.docx' });
+    pickFilesMock.mockResolvedValue([{ name: 'notes.docx', path: '/tmp/notes.docx' }]);
 
     await state.handleImportFile();
 
@@ -249,7 +249,7 @@ describe('single-file import accepts Wave 1 simple formats', () => {
     'imports %s as epub without running raw EPUB/PDF metadata extractors or overwriting Rust title',
     async (fileName) => {
       const state = freshState();
-      pickFileMock.mockResolvedValue({ name: fileName, path: `/tmp/${fileName}` });
+      pickFilesMock.mockResolvedValue([{ name: fileName, path: `/tmp/${fileName}` }]);
       importBookMock.mockResolvedValue({
         id: 'book-packaged',
         title: 'Extracted Title',
@@ -283,4 +283,27 @@ describe('single-file import accepts Wave 1 simple formats', () => {
       expect(state.importNotice?.fileName).toBe('Extracted Title');
     },
   );
+
+  it('imports multiple mp3 files selected together as one audiobook', async () => {
+    const state = freshState();
+    pickFilesMock.mockResolvedValue([
+      { name: '01.mp3', path: '/tmp/My Audiobook/01.mp3' },
+      { name: '02.mp3', path: '/tmp/My Audiobook/02.mp3' },
+    ]);
+    importBookMock.mockResolvedValue({ id: 'audio-1', title: 'My Audiobook' } as never);
+
+    await state.handleImportFile();
+
+    expect(importBookMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourcePath: '/tmp/My Audiobook/01.mp3',
+        sourcePaths: ['/tmp/My Audiobook/01.mp3', '/tmp/My Audiobook/02.mp3'],
+        format: 'audiobook',
+      }),
+      expect.any(Function),
+    );
+    expect(vi.mocked(extractEpubImportMetadata)).not.toHaveBeenCalled();
+    expect(vi.mocked(extractPdfMetadata)).not.toHaveBeenCalled();
+    expect(state.importNotice?.status).toBe('success');
+  });
 });

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Check from 'lucide-svelte/icons/check';
+  import Download from 'lucide-svelte/icons/download';
   import Headphones from 'lucide-svelte/icons/headphones';
   import Pause from 'lucide-svelte/icons/pause';
   import Play from 'lucide-svelte/icons/play';
@@ -6,6 +8,7 @@
   import RotateCw from 'lucide-svelte/icons/rotate-cw';
   import SkipBack from 'lucide-svelte/icons/skip-back';
   import SkipForward from 'lucide-svelte/icons/skip-forward';
+  import Wifi from 'lucide-svelte/icons/wifi';
   import SafeCover from '$lib/features/library/components/SafeCover.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import type { ReaderBook } from '$lib/shared/types';
@@ -34,6 +37,7 @@
     onSetSleepTimer,
     onSetPlaybackRate,
     onAddBookmark,
+    onDownloadOffline,
   }: {
     book: ReaderBook;
     t: Translate;
@@ -48,6 +52,7 @@
     onSetSleepTimer: (mode: SleepTimerMode, minutes?: number) => void;
     onSetPlaybackRate: (rate: AudiobookPlaybackRate) => void;
     onAddBookmark: () => void;
+    onDownloadOffline: () => void;
   } = $props();
 
   const currentTrack = $derived(player.currentTrack);
@@ -225,6 +230,51 @@
         {onSetPlaybackRate}
         {onAddBookmark}
       />
+    </div>
+
+    <div
+      class="flex min-h-5 flex-wrap items-center justify-center gap-2 text-xs"
+      data-testid="audiobook-player-offline-status"
+    >
+      {#if player.isDownloadingOffline}
+        <span
+          data-testid="audiobook-player-offline-downloading"
+          class="inline-flex items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-2.5 py-1 text-(--color-secondary) backdrop-blur-md"
+        >
+          <Download size={13} strokeWidth={2} aria-hidden="true" />
+          {t('audiobook.player.downloadingOffline')}
+        </span>
+      {:else if player.isFullyOffline}
+        <span
+          data-testid="audiobook-player-offline-ready"
+          class="inline-flex items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-2.5 py-1 text-(--color-secondary) backdrop-blur-md"
+        >
+          <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+          {t('audiobook.player.offlineReady')}
+        </span>
+      {:else if player.missingOfflineCount > 0}
+        <span
+          data-testid="audiobook-player-streaming"
+          class="inline-flex items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-2.5 py-1 text-(--color-secondary) backdrop-blur-md"
+        >
+          <Wifi size={13} strokeWidth={2} aria-hidden="true" />
+          {t('audiobook.player.streaming')}
+        </span>
+        <button
+          type="button"
+          onclick={onDownloadOffline}
+          data-testid="audiobook-player-download-offline"
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-(--audiobook-accent) px-3 py-1 text-xs font-semibold text-(--audiobook-accent-ink) transition-transform hover:scale-[1.03] focus-visible:outline-none"
+        >
+          <Download size={13} strokeWidth={2.2} aria-hidden="true" />
+          {t('audiobook.player.downloadOffline')}
+        </button>
+      {/if}
+      {#if player.offlineDownloadError}
+        <span role="alert" class="text-(--color-danger)">
+          {t('audiobook.player.downloadOfflineFailed')}
+        </span>
+      {/if}
     </div>
   {/if}
 </div>

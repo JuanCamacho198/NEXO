@@ -1,7 +1,7 @@
 import { importBook, type ImportProgress } from '$lib/shared/services/BookImportService';
 import { enrichLibraryBookAfterImport } from '$lib/shared/services/addons/libraryMetadata';
 import { BulkImportService, type BulkImportProgress } from '$lib/shared/services/BulkImportService';
-import { pickFile, pickFolder } from '$lib/shared/services/FilePicker';
+import { pickFiles, pickFolder } from '$lib/shared/services/FilePicker';
 import { extractPdfMetadata } from '$lib/shared/services/pdfThumbnail';
 import { extractEpubImportMetadata } from '$lib/shared/services/epubImportMetadata';
 import { inferGenreFromText } from '$lib/shared/services/genreHeuristic';
@@ -139,25 +139,54 @@ class BulkImportDomainState {
   // ─── Single file import ───
 
   async handleImportFile(): Promise<void> {
-    const file = await pickFile();
-    if (!file) {
+    const files = await pickFiles();
+    if (files.length === 0) {
       return;
     }
-
-    const format = importSourceFormatFromFileName(file.name);
-    if (!format) {
+    const file = files[0]!;
+    const formats = files.map((candidate) => importSourceFormatFromFileName(candidate.name));
+    const invalidIndex = formats.findIndex((candidate) => candidate === null);
+    if (invalidIndex >= 0) {
+      const invalid = files[invalidIndex]!;
+      this.reportImportError(
+        invalid.path,
+        i18n.t(get(i18n.locale), 'import.unsupportedFormat'),
+        invalid.name,
+      );
+      return;
+    }
+    const firstFormat = formats[0]!;
+    if (firstFormat === 'audiobook') {
+      const mixedIndex = formats.findIndex((candidate) => candidate !== 'audiobook');
+      if (mixedIndex >= 0) {
+        const mixed = files[mixedIndex]!;
+        this.reportImportError(
+          mixed.path,
+          i18n.t(get(i18n.locale), 'import.unsupportedFormat'),
+          mixed.name,
+        );
+        return;
+      }
+    }
+    const format = firstFormat;
+    if (format !== 'audiobook' && files.length > 1) {
       this.reportImportError(
         file.path,
-        i18n.t(get(i18n.locale), 'import.unsupportedFormat'),
+        i18n.t(get(i18n.locale), 'import.multipleUnsupported'),
         file.name,
       );
       return;
     }
-    const isPackagedOnImport = isPackagedOnImportFileName(file.name);
-    // Fallback title (filename without extension) used when no metadata is
-    // available. Kept here so the import notice can render something useful
-    // before metadata extraction completes.
-    const fileStem = stripImportableBookExtension(file.name);
+    const isMultipleAudio = format === 'audiobook' && files.length > 1;
+    const sourcePaths = files.length > 1 ? files.map((candidate) => candidate.path) : undefined;
+    const isPackagedOnImport = format !== 'audiobook' && isPackagedOnImportFileName(file.name);
+    const folderParts = file.path.split(/[\\/]/).filter((part) => part.length > 0);
+    const folderName = folderParts.length >= 2 ? folderParts[folderParts.length - 2]! : '';
+    // Fallback title (filename without extension, or the containing folder for
+    // a multi-track MP3 selection) used until metadata extraction completes.
+    const fileStem = isMultipleAudio
+      ? folderName || stripImportableBookExtension(file.name)
+      : stripImportableBookExtension(file.name);
 
     this.isImporting = true;
     this.setImportNotice({
@@ -228,6 +257,7 @@ class BulkImportDomainState {
       const imported = await importBook(
         {
           sourcePath: file.path,
+          ...(sourcePaths ? { sourcePaths } : {}),
           ...(title ? { title } : {}),
           ...(author ? { author } : {}),
           format,

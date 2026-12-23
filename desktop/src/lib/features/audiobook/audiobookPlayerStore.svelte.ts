@@ -1,6 +1,14 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { getAudiobookTracks } from '$lib/shared/api/audiobookApi';
+import {
+  downloadAudiobook,
+  getAudiobookTracks,
+  saveAudiobookTracks,
+  type DownloadAudiobookInput,
+  type DownloadAudiobookResult,
+  type SaveAudiobookTrackInput,
+} from '$lib/shared/api/audiobookApi';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
+import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewerAdapter';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { correctedNowIso } from '$lib/shared/stores/clockOffset.svelte';
@@ -37,7 +45,7 @@ export type AudiobookTrackDtoLike = {
   bookId?: string;
   trackIndex: number;
   title: string;
-  localPath: string;
+  localPath?: string | null;
   remoteUrl?: string | null;
   durationMs: number;
   byteSize?: number;
@@ -48,6 +56,7 @@ export type AudiobookTrackItem = {
   trackIndex: number;
   title: string;
   localPath: string;
+  remoteUrl: string | null;
   fileName: string;
   url: string;
   durationMs: number;
@@ -107,6 +116,9 @@ export type AudiobookPlayerDeps = {
   saveReadingSession: (bookId: string, event: AudiobookSessionEvent) => Promise<void> | void;
   createAudio: () => AudioEngine;
   convertFileSrc: (path: string) => string | Promise<string>;
+  fileExists?: (path: string) => Promise<boolean> | boolean;
+  downloadTracks?: (input: DownloadAudiobookInput) => Promise<DownloadAudiobookResult>;
+  saveTracks?: (bookId: string, tracks: SaveAudiobookTrackInput[]) => Promise<void>;
   now?: () => number;
   getMediaSession?: () => MediaSessionLike | null;
 };
@@ -155,6 +167,20 @@ export class AudiobookPlayerStore {
   sleepTimerMinutes = $state<number | null>(null);
   error = $state<string | null>(null);
   isLoading = $state(false);
+  isDownloadingOffline = $state(false);
+  offlineDownloadError = $state<string | null>(null);
+
+  get isFullyOffline(): boolean {
+    return (
+      this.tracks.length > 0 && this.tracks.every((track) => track.localPath.trim().length > 0)
+    );
+  }
+
+  get missingOfflineCount(): number {
+    return this.tracks.filter(
+      (track) => track.localPath.trim() === '' && (track.remoteUrl ?? '').trim() !== '',
+    ).length;
+  }
 
   totalDurationMs = $derived.by(() =>
     this.tracks.reduce((sum, track) => sum + Math.max(0, toTrackDuration(track.durationMs)), 0),
@@ -224,18 +250,15 @@ export class AudiobookPlayerStore {
       const convert = this.deps.convertFileSrc;
       const tracks = await Promise.all(
         sorted.map(async (dto, index): Promise<AudiobookTrackItem> => {
-          const localPath = dto.localPath;
-          let url = localPath;
-          try {
-            url = await convert(localPath);
-          } catch {
-            url = localPath;
-          }
+          const localPath = (dto.localPath ?? '').trim();
+          const remoteUrl = (dto.remoteUrl ?? '').trim() || null;
+          const url = await this.resolveTrackUrl(localPath, remoteUrl, convert);
           return {
             id: dto.id ?? `${bookId}#${dto.trackIndex ?? index}`,
             trackIndex: index,
             title: dto.title,
             localPath,
+            remoteUrl,
             fileName: fileNameFromPath(localPath) || `${String(index + 1).padStart(3, '0')}.mp3`,
             url,
             durationMs: toTrackDuration(dto.durationMs),
@@ -292,6 +315,95 @@ export class AudiobookPlayerStore {
       this.isPlaying = false;
     } finally {
       if (token === this.openToken) this.isLoading = false;
+    }
+  }
+
+  private async resolveTrackUrl(
+    localPath: string,
+    remoteUrl: string | null,
+    convert: (path: string) => string | Promise<string>,
+  ): Promise<string> {
+    if (localPath !== '') {
+      let localExists = true;
+      if (this.deps.fileExists) {
+        try {
+          localExists = await this.deps.fileExists(localPath);
+        } catch {
+          localExists = false;
+        }
+      }
+      if (localExists) {
+        try {
+          return await convert(localPath);
+        } catch {
+          // fall through to the remote URL when conversion fails
+        }
+      }
+    }
+    if (remoteUrl) return remoteUrl;
+    return localPath;
+  }
+
+  async applyLocalTrackPaths(
+    updates: ReadonlyArray<{ index: number; localPath: string }>,
+  ): Promise<void> {
+    const convert = this.deps.convertFileSrc;
+    for (const update of updates) {
+      const track = this.tracks.find((candidate) => candidate.trackIndex === update.index);
+      if (!track || update.localPath.trim() === '') continue;
+      track.localPath = update.localPath;
+      try {
+        track.url = await convert(update.localPath);
+      } catch {
+        track.url = update.localPath;
+      }
+    }
+  }
+
+  async downloadMissingTracks(): Promise<void> {
+    if (!this.bookId || this.isDownloadingOffline) return;
+    const bookId = this.bookId;
+    const missing = this.tracks.filter(
+      (track) => track.localPath.trim() === '' && (track.remoteUrl ?? '').trim() !== '',
+    );
+    if (missing.length === 0) return;
+    const downloadTracks = this.deps.downloadTracks;
+    const saveTracks = this.deps.saveTracks;
+    if (!downloadTracks || !saveTracks) return;
+    this.isDownloadingOffline = true;
+    this.offlineDownloadError = null;
+    try {
+      const result = await downloadTracks({
+        transferId: crypto.randomUUID(),
+        bookId,
+        tracks: missing.map((track) => ({
+          index: track.trackIndex,
+          remoteUrl: track.remoteUrl ?? '',
+          byteSize: track.byteSize,
+        })),
+        coverUrl: null,
+        preserveExisting: true,
+      });
+      const downloadedByIndex = new Map(result.tracks.map((track) => [track.index, track]));
+      const merged: SaveAudiobookTrackInput[] = this.tracks.map((track) => {
+        const downloaded = downloadedByIndex.get(track.trackIndex);
+        return {
+          trackIndex: track.trackIndex,
+          title: track.title,
+          localPath: downloaded?.localPath ?? track.localPath,
+          remoteUrl: track.remoteUrl,
+          durationMs: track.durationMs,
+          byteSize: downloaded?.bytes ?? track.byteSize,
+        };
+      });
+      await saveTracks(bookId, merged);
+      await this.applyLocalTrackPaths(
+        result.tracks.map((track) => ({ index: track.index, localPath: track.localPath })),
+      );
+    } catch (err) {
+      this.offlineDownloadError = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.isDownloadingOffline = false;
     }
   }
 
@@ -465,6 +577,8 @@ export class AudiobookPlayerStore {
     this.playbackRate = 1;
     this.error = null;
     this.isLoading = false;
+    this.isDownloadingOffline = false;
+    this.offlineDownloadError = null;
     this.sleepTimerMode = 'off';
     this.sleepTimerRemainingMs = null;
     this.sleepTimerMinutes = null;
@@ -877,6 +991,7 @@ export class AudiobookPlayerStore {
 
 const viewerPort = new TauriViewerAdapter();
 const outboxDao = new SyncOutboxDao();
+const libraryAdapter = new TauriLibraryAdapter();
 
 const defaultDeps: AudiobookPlayerDeps = {
   loadBook: (bookId) => {
@@ -928,6 +1043,9 @@ const defaultDeps: AudiobookPlayerDeps = {
   saveReadingSession: (bookId, event) => readerState.saveReadingSession(bookId, event),
   createAudio: () => new Audio() as unknown as AudioEngine,
   convertFileSrc: (path) => convertFileSrc(path),
+  fileExists: (path) => libraryAdapter.fileExists(path),
+  downloadTracks: (input) => downloadAudiobook(input),
+  saveTracks: (bookId, tracks) => saveAudiobookTracks(bookId, tracks),
   getMediaSession: () => {
     if (typeof navigator === 'undefined') return null;
     return (navigator as unknown as { mediaSession?: MediaSessionLike }).mediaSession ?? null;

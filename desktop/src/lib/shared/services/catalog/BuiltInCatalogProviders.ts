@@ -13,6 +13,7 @@ import { catalogError } from './errors';
 import {
   BUILTIN_GUTENDEX,
   BUILTIN_GOOGLEBOOKS,
+  BUILTIN_INTERNET_ARCHIVE,
   BUILTIN_LIBRIVOX,
   BUILTIN_OPENLIBRARY,
   BUILTIN_STANDARD_EBOOKS,
@@ -29,6 +30,7 @@ import type {
 import { GutendexDataSource } from './GutendexDataSource';
 import { GOOGLE_BOOKS_MAX_START_INDEX, GoogleBooksDataSource } from './GoogleBooksDataSource';
 import { LibriVoxDataSource, LIBRIVOX_ID_PREFIX } from './LibriVoxDataSource';
+import { InternetArchiveDataSource, INTERNET_ARCHIVE_ID_PREFIX } from './InternetArchiveDataSource';
 import { OpenLibraryDataSource } from './OpenLibraryDataSource';
 import { StandardEbooksDataSource } from './StandardEbooksDataSource';
 import { resolveDownloadUrl, toPagedResult } from './mappers';
@@ -488,6 +490,79 @@ export class LibriVoxCatalogProvider implements CatalogProvider {
 
   listSources(): CatalogSourceInfo[] {
     return [{ sourceId: BUILTIN_LIBRIVOX, name: 'LibriVox', kind: 'builtin' }];
+  }
+}
+
+/**
+ * Internet Archive: public-domain audiobooks under `audio_bookspoetry`,
+ * excluding `librivoxaudio` (LibriVox owns those items). Book ids are
+ * `archive:<identifier>`; like LibriVox it answers `searchSource` on demand and
+ * opts out of the composite text-search fan-out.
+ */
+export class InternetArchiveCatalogProvider implements CatalogProvider {
+  constructor(private readonly ds: InternetArchiveDataSource = new InternetArchiveDataSource()) {}
+
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    const { books, totalCount } = await this.ds.search(query, page, undefined, filters);
+    return toPagedResult(books, page, totalCount);
+  }
+
+  async getDetails(id: string): Promise<CatalogBook> {
+    if (!id.startsWith(INTERNET_ARCHIVE_ID_PREFIX)) {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    const identifier = id.slice(INTERNET_ARCHIVE_ID_PREFIX.length).trim();
+    if (identifier === '') {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    return this.ds.getBookDetail(identifier);
+  }
+
+  async featured(_sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw catalogError('INVALID_PAGE', `limit must be >= 1, got ${limit}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsFeatured(_sort: CatalogFeaturedSort): boolean {
+    return false;
+  }
+
+  async topic(_term: string, page: number): Promise<PagedResult> {
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsTopic(): boolean {
+    return false;
+  }
+
+  supportsCompositeSearch(): boolean {
+    return false;
+  }
+
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    if (sourceId !== BUILTIN_INTERNET_ARCHIVE) return EMPTY_PAGE;
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    return this.search(query, page, filters);
+  }
+
+  resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
+    return resolveDownloadUrl(formats, preferEpub);
+  }
+
+  listSources(): CatalogSourceInfo[] {
+    return [{ sourceId: BUILTIN_INTERNET_ARCHIVE, name: 'Internet Archive', kind: 'builtin' }];
   }
 }
 

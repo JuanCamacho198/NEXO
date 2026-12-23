@@ -1,6 +1,5 @@
 <script lang="ts">
   import Bookmark from 'lucide-svelte/icons/bookmark';
-  import FileText from 'lucide-svelte/icons/file-text';
   import Headphones from 'lucide-svelte/icons/headphones';
   import ListMusic from 'lucide-svelte/icons/list-music';
   import Trash2 from 'lucide-svelte/icons/trash-2';
@@ -9,6 +8,8 @@
   import { parseAudioPosition, type AudioPosition } from '$lib/shared/sync/audiobookProgress';
   import type { BookmarkItem } from '$lib/features/reader/chrome/bookmarksState.svelte';
   import type { AudiobookTrackItem } from './audiobookPlayerStore.svelte';
+  import type { AudiobookCue } from './audiobookCueParser';
+  import AudiobookReadAlong from './AudiobookReadAlong.svelte';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
   type CompanionTab = 'chapters' | 'text';
@@ -25,6 +26,13 @@
     onSelectChapter,
     onSelectBookmark,
     onDeleteBookmark,
+    cues,
+    positionMs,
+    description,
+    transcriptSource,
+    transcriptError,
+    onSeekCue,
+    onTranscriptFile,
     fullscreen = false,
   }: {
     t: Translate;
@@ -38,6 +46,13 @@
     onSelectChapter: (index: number) => void;
     onSelectBookmark: (position: AudioPosition) => void;
     onDeleteBookmark: (id: string) => void;
+    cues: AudiobookCue[];
+    positionMs: number;
+    description: string | null;
+    transcriptSource: string | null;
+    transcriptError: string | null;
+    onSeekCue: (startMs: number) => void;
+    onTranscriptFile: (file: File) => void;
     fullscreen?: boolean;
   } = $props();
 
@@ -265,33 +280,18 @@
         role="tabpanel"
         id="audiobook-companion-panel-text"
         aria-labelledby="audiobook-companion-tab-text"
-        class="mx-auto flex h-full w-full max-w-2xl flex-col justify-center py-6"
+        class="mx-auto flex h-full w-full max-w-2xl flex-col py-2"
       >
-        <div
-          data-testid="audiobook-player-follow-along"
-          class="rounded-(--radius-2xl) border border-dashed border-(--audiobook-glass-border) bg-(--audiobook-tile) px-6 py-10 text-center"
-        >
-          <span
-            class="mx-auto flex size-12 items-center justify-center rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) text-(--color-primary)"
-          >
-            <FileText size={20} strokeWidth={1.8} aria-hidden="true" />
-          </span>
-          <h2
-            class="mt-4 mb-1.5 font-serif text-xl font-semibold text-(--color-primary)"
-            style="font-family: var(--font-serif)"
-          >
-            {t('audiobook.player.followAlong')}
-          </h2>
-          <p class="mx-auto m-0 max-w-sm text-sm text-(--color-text-muted)">
-            {t('audiobook.player.followAlongHint')}
-          </p>
-          <div aria-hidden="true" class="mx-auto mt-7 flex max-w-sm flex-col gap-2.5">
-            <span class="h-2.5 w-full rounded-full bg-(--audiobook-wave-muted)"></span>
-            <span class="h-2.5 w-11/12 rounded-full bg-(--audiobook-wave-muted)"></span>
-            <span class="h-2.5 w-4/5 rounded-full bg-(--audiobook-wave-muted)"></span>
-            <span class="h-2.5 w-2/3 rounded-full bg-(--audiobook-wave-muted)"></span>
-          </div>
-        </div>
+        <AudiobookReadAlong
+          {t}
+          {cues}
+          {positionMs}
+          {description}
+          {transcriptSource}
+          {transcriptError}
+          {onSeekCue}
+          {onTranscriptFile}
+        />
       </div>
     {/if}
   </div>

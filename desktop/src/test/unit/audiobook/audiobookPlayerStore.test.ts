@@ -10,7 +10,7 @@ const BOOK_ID = 'book-1';
 
 function progressTracks() {
   return smallTracks().map((track) => ({
-    fileName: track.localPath.split('/').pop()!,
+    fileName: (track.localPath ?? '').split('/').pop()!,
     durationMs: track.durationMs,
   }));
 }
@@ -442,5 +442,130 @@ describe('AudiobookPlayerStore', () => {
     expect(harness.store.error).toBe('empty');
     expect(harness.store.bookId).toBeNull();
     expect(harness.store.isLoading).toBe(false);
+  });
+
+  it('streams remote_url when localPath is empty instead of converting an empty path', async () => {
+    const harness = createPlayerHarness({
+      tracks: [
+        {
+          id: 'book-1#0',
+          bookId: 'book-1',
+          trackIndex: 0,
+          title: 'Chapter One',
+          localPath: '',
+          remoteUrl: 'https://archive.org/download/item/001.mp3',
+          durationMs: 60_000,
+          byteSize: 1024,
+        },
+      ],
+    });
+    await harness.store.openAndPlay(BOOK_ID);
+
+    expect(harness.store.tracks[0]!.localPath).toBe('');
+    expect(harness.store.tracks[0]!.remoteUrl).toBe('https://archive.org/download/item/001.mp3');
+    expect(harness.store.tracks[0]!.url).toBe('https://archive.org/download/item/001.mp3');
+    expect(harness.audio.src).toBe('https://archive.org/download/item/001.mp3');
+    expect(harness.convertFileSrc).not.toHaveBeenCalledWith('');
+    expect(harness.store.isFullyOffline).toBe(false);
+    expect(harness.store.missingOfflineCount).toBe(1);
+  });
+
+  it('falls back to remote_url when the recorded local file no longer exists', async () => {
+    const harness = createPlayerHarness({
+      tracks: [
+        {
+          id: 'book-1#0',
+          bookId: 'book-1',
+          trackIndex: 0,
+          title: 'Chapter One',
+          localPath: '/data/books/audiobooks/book-1/001.mp3',
+          remoteUrl: 'https://archive.org/download/item/001.mp3',
+          durationMs: 60_000,
+          byteSize: 1024,
+        },
+      ],
+      fileExists: async () => false,
+    });
+    await harness.store.openAndPlay(BOOK_ID);
+
+    expect(harness.store.tracks[0]!.url).toBe('https://archive.org/download/item/001.mp3');
+    expect(harness.audio.src).toBe('https://archive.org/download/item/001.mp3');
+  });
+
+  it('downloads only missing tracks and persists merged local paths', async () => {
+    const harness = createPlayerHarness({
+      tracks: [
+        {
+          id: 'book-1#0',
+          bookId: 'book-1',
+          trackIndex: 0,
+          title: 'Chapter One',
+          localPath: '/data/books/audiobooks/book-1/001.mp3',
+          remoteUrl: 'https://archive.org/download/item/001.mp3',
+          durationMs: 60_000,
+          byteSize: 1024,
+        },
+        {
+          id: 'book-1#1',
+          bookId: 'book-1',
+          trackIndex: 1,
+          title: 'Chapter Two',
+          localPath: '',
+          remoteUrl: 'https://archive.org/download/item/002.mp3',
+          durationMs: 30_000,
+          byteSize: 2048,
+        },
+      ],
+      downloadTracks: async () => ({
+        bookId: BOOK_ID,
+        directory: '/data/books/audiobooks/book-1',
+        chaptersCompleted: 1,
+        totalChapters: 1,
+        bytesDownloaded: 2048,
+        totalBytes: 2048,
+        tracks: [
+          {
+            index: 1,
+            localPath: '/data/books/audiobooks/book-1/002.mp3',
+            bytes: 2048,
+          },
+        ],
+        coverPath: null,
+      }),
+    });
+    await harness.store.openAndPlay(BOOK_ID);
+
+    expect(harness.store.missingOfflineCount).toBe(1);
+    await harness.store.downloadMissingTracks();
+
+    expect(harness.downloadTracks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookId: BOOK_ID,
+        preserveExisting: true,
+        tracks: [
+          {
+            index: 1,
+            remoteUrl: 'https://archive.org/download/item/002.mp3',
+            byteSize: 2048,
+          },
+        ],
+      }),
+    );
+    expect(harness.saveTracks).toHaveBeenCalledWith(BOOK_ID, [
+      expect.objectContaining({
+        trackIndex: 0,
+        localPath: '/data/books/audiobooks/book-1/001.mp3',
+      }),
+      expect.objectContaining({
+        trackIndex: 1,
+        localPath: '/data/books/audiobooks/book-1/002.mp3',
+      }),
+    ]);
+    expect(harness.store.tracks[1]!.localPath).toBe('/data/books/audiobooks/book-1/002.mp3');
+    expect(harness.store.tracks[1]!.url).toBe(
+      'asset://localhost/%2Fdata%2Fbooks%2Faudiobooks%2Fbook-1%2F002.mp3',
+    );
+    expect(harness.store.isFullyOffline).toBe(true);
+    expect(harness.store.isDownloadingOffline).toBe(false);
   });
 });

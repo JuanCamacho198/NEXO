@@ -109,6 +109,10 @@ pub struct DownloadAudiobookInput {
     pub tracks: Vec<AudiobookTrackDownloadInput>,
     #[serde(default)]
     pub cover_url: Option<String>,
+    /// True for a library player filling in missing offline tracks: keep
+    /// existing files in the book directory and only write the requested ones.
+    #[serde(default)]
+    pub preserve_existing: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -195,6 +199,12 @@ fn track_file_name(position: usize) -> String {
 fn cleanup_dir(dir: &Path) {
     if dir.exists() {
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+fn cleanup_transfer_dir(dir: &Path, preserve_existing: bool) {
+    if !preserve_existing {
+        cleanup_dir(dir);
     }
 }
 
@@ -315,6 +325,7 @@ async fn perform_audiobook_transfer(
     let transfer_id = normalize_transfer_id(&input.transfer_id);
     let book_id = input.book_id.trim().to_string();
     let dir = audiobook_download_dir(app_data_dir, &book_id);
+    let preserve_existing = input.preserve_existing;
     let cancel_flag = super::download::register_transfer(&input.transfer_id);
     let _guard = TransferGuard { transfer_id: input.transfer_id.clone() };
 
@@ -323,8 +334,9 @@ async fn perform_audiobook_transfer(
     let mut bytes_downloaded: u64 = 0;
     let mut chapters_completed: u32 = 0;
 
-    // Retry safety: any previous partial/complete book dir is replaced.
-    cleanup_dir(&dir);
+    // Retry safety: a fresh Discover download replaces any previous dir; a
+    // library top-up keeps the already-offline tracks beside the new ones.
+    cleanup_transfer_dir(&dir, preserve_existing);
     if let Err(err) = std::fs::create_dir_all(&dir) {
         emit_progress(
             progress,
@@ -354,9 +366,9 @@ async fn perform_audiobook_transfer(
 
     let mut downloaded_tracks: Vec<DownloadedAudiobookTrack> =
         Vec::with_capacity(input.tracks.len());
-    for (position, track) in input.tracks.iter().enumerate() {
+    for track in &input.tracks {
         if cancel_flag.load(Ordering::SeqCst) {
-            cleanup_dir(&dir);
+            cleanup_transfer_dir(&dir, preserve_existing);
             emit_progress(
                 progress,
                 &transfer_id,
@@ -370,13 +382,13 @@ async fn perform_audiobook_transfer(
             return Err(AudiobookDownloadError::cancelled());
         }
 
-        let final_path = dir.join(track_file_name(position));
+        let final_path = dir.join(track_file_name(track.index as usize));
         let part_path = final_path.with_extension("mp3.part");
 
         let response = match client.get(&track.remote_url).send().await {
             Ok(response) => response,
             Err(err) => {
-                cleanup_dir(&dir);
+                cleanup_transfer_dir(&dir, preserve_existing);
                 emit_progress(
                     progress,
                     &transfer_id,
@@ -393,7 +405,7 @@ async fn perform_audiobook_transfer(
             }
         };
         if !response.status().is_success() {
-            cleanup_dir(&dir);
+            cleanup_transfer_dir(&dir, preserve_existing);
             emit_progress(
                 progress,
                 &transfer_id,
@@ -407,7 +419,7 @@ async fn perform_audiobook_transfer(
             return Err(AudiobookDownloadError::http(response.status().as_u16()));
         }
         if response.content_length().is_some_and(|len| len > MAX_AUDIOBOOK_TRACK_BYTES) {
-            cleanup_dir(&dir);
+            cleanup_transfer_dir(&dir, preserve_existing);
             emit_progress(
                 progress,
                 &transfer_id,
@@ -424,7 +436,7 @@ async fn perform_audiobook_transfer(
         let mut file = match std::fs::File::create(&part_path) {
             Ok(file) => file,
             Err(err) => {
-                cleanup_dir(&dir);
+                cleanup_transfer_dir(&dir, preserve_existing);
                 emit_progress(
                     progress,
                     &transfer_id,
@@ -504,7 +516,7 @@ async fn perform_audiobook_transfer(
         drop(file); // Windows: close handle before rename/cleanup
 
         if was_cancelled {
-            cleanup_dir(&dir);
+            cleanup_transfer_dir(&dir, preserve_existing);
             emit_progress(
                 progress,
                 &transfer_id,
@@ -518,7 +530,7 @@ async fn perform_audiobook_transfer(
             return Err(AudiobookDownloadError::cancelled());
         }
         if let Some(err) = failed {
-            cleanup_dir(&dir);
+            cleanup_transfer_dir(&dir, preserve_existing);
             emit_progress(
                 progress,
                 &transfer_id,
@@ -532,7 +544,7 @@ async fn perform_audiobook_transfer(
             return Err(err);
         }
         if let Err(err) = std::fs::rename(&part_path, &final_path) {
-            cleanup_dir(&dir);
+            cleanup_transfer_dir(&dir, preserve_existing);
             emit_progress(
                 progress,
                 &transfer_id,
@@ -662,6 +674,7 @@ mod tests {
                 byte_size: 10,
             }],
             cover_url: None,
+            preserve_existing: false,
         };
         let root = std::env::temp_dir().join("nexo-audiobook-https-test");
         let err = tauri::async_runtime::block_on(async {

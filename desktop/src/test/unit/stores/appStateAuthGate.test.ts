@@ -166,6 +166,7 @@ vi.mock('$lib/shared/i18n', () => ({
 
 vi.mock('$lib/shared/services/FilePicker', () => ({
   pickFile: vi.fn(),
+  pickFiles: vi.fn(async () => []),
   pickFolder: vi.fn(),
 }));
 

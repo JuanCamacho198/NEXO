@@ -136,6 +136,9 @@ export class BulkImportService {
       // applies the smart filename parser fallback authoritatively.
       const candidate = {
         sourcePath: result.file.fullPath,
+        ...(result.file.sourcePaths && result.file.sourcePaths.length > 0
+          ? { sourcePaths: result.file.sourcePaths }
+          : {}),
         format: result.file.format,
         genre: inferGenreFromText({ title: stem }),
       };

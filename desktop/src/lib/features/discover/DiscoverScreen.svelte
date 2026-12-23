@@ -71,6 +71,13 @@
     if (libraryBook) onOpenBook?.(libraryBook);
   }
 
+  async function startListeningNow(): Promise<void> {
+    const bookId = await discoverState.listenNow();
+    if (!bookId) return;
+    const book = libraryState.getBookById(bookId);
+    if (book) onOpenBook?.(book);
+  }
+
   const addonReadSheet = createDiscoverAddonReadSheet((key) => t(key));
   let openedAddonDetailKey: string | null = null;
 
@@ -287,6 +294,9 @@
       {t}
       onDismiss={() => discoverState.dismissDetail()}
       onDownload={(option) => void discoverState.startDownload(option)}
+      onListenNow={() => void startListeningNow()}
+      listenNowInFlight={discoverState.listenNowInFlight}
+      listenNowError={discoverState.listenNowError}
       onCancelDownload={() => discoverState.cancelDownload()}
       onRetryDownload={() => void discoverState.retryDownload()}
       onRetryDetail={() => void discoverState.retryDetail()}

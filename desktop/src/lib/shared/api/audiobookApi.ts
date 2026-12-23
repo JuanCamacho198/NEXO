@@ -11,6 +11,7 @@ export interface DownloadAudiobookInput {
   bookId: string;
   tracks: AudiobookTrackDownloadInput[];
   coverUrl?: string | null;
+  preserveExisting?: boolean;
 }
 
 export interface DownloadedAudiobookTrack {

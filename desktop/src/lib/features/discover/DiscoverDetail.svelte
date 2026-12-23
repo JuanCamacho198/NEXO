@@ -46,6 +46,9 @@
     progressChaptersCompleted = 0,
     progressChaptersTotal = 0,
     onDownload = () => {},
+    onListenNow = () => {},
+    listenNowInFlight = false,
+    listenNowError = null,
     onCancelDownload = () => {},
     onRetryDownload = () => {},
     onRetryDetail = () => {},
@@ -73,6 +76,10 @@
     progressChaptersCompleted?: number;
     progressChaptersTotal?: number;
     onDownload?: (option?: DownloadFormatOption) => void;
+    /** Save the audiobook with remote-only tracks and open it in the player. */
+    onListenNow?: () => void;
+    listenNowInFlight?: boolean;
+    listenNowError?: string | null;
     onCancelDownload?: () => void;
     onRetryDownload?: () => void;
     onRetryDetail?: () => void;
@@ -439,6 +446,47 @@
                           {t('discover.openBook')}
                         {/if}
                       </Button>
+                    </div>
+                  {:else if isAudiobook}
+                    <div class="flex flex-col gap-2">
+                      <div class="flex flex-wrap items-center gap-2.5">
+                        <Button
+                          variant="accent"
+                          size="lg"
+                          disabled={listenNowInFlight || audioTracks.length === 0}
+                          onclick={onListenNow}
+                          data-testid="discover-audiobook-listen-now"
+                        >
+                          {#snippet leadingIcon()}
+                            <Play
+                              size={16}
+                              strokeWidth={2.2}
+                              fill="currentColor"
+                              aria-hidden="true"
+                            />
+                          {/snippet}
+                          {listenNowInFlight
+                            ? t('discover.listenNowPreparing')
+                            : t('discover.listenNow')}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="lg"
+                          disabled={downloadInFlight || audioTracks.length === 0}
+                          onclick={() => onDownload(selectedOption ?? undefined)}
+                          data-testid="discover-audiobook-download-offline"
+                        >
+                          {#snippet leadingIcon()}
+                            <Download size={16} strokeWidth={2.2} aria-hidden="true" />
+                          {/snippet}
+                          {t('discover.downloadOffline')}
+                        </Button>
+                      </div>
+                      {#if listenNowError !== null}
+                        <p role="alert" class="m-0 text-sm text-(--color-danger)">
+                          {t('discover.downloadFailed')} ({listenNowError})
+                        </p>
+                      {/if}
                     </div>
                   {:else}
                     <Button

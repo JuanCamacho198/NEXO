@@ -25,6 +25,10 @@
     type AudiobookBookmarksState,
   } from './useAudiobookBookmarks.svelte';
   import { useAudiobookKeyboardShortcuts } from './useAudiobookKeyboardShortcuts.svelte';
+  import {
+    useAudiobookTranscript,
+    type AudiobookTranscriptPort,
+  } from './useAudiobookTranscript.svelte';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
   type PlayerLayout = 'audio' | 'split' | 'fullscreen';
@@ -40,12 +44,14 @@
     onBack,
     player = audiobookPlayerStore,
     bookmarks = createBookmarksState(),
+    transcriptPort = undefined,
   }: {
     book: AudiobookBook | null;
     t: Translate;
     onBack: () => void;
     player?: AudiobookPlayerStore;
     bookmarks?: AudiobookBookmarksState;
+    transcriptPort?: AudiobookTranscriptPort;
   } = $props();
 
   let layoutMode = $state<PlayerLayout>('audio');
@@ -81,6 +87,21 @@
     getPlayer: () => player,
     getBookmarks: () => bookmarks,
     getT: () => t,
+  });
+
+  const transcript = useAudiobookTranscript({
+    getBook: () => {
+      if (!book) return null;
+      const bookPath = (book.filePath ?? '').trim();
+      const firstLocalTrack = player.tracks.find((track) => track.localPath.trim() !== '');
+      const resolvedPath =
+        bookPath.startsWith('audiobooks/') && firstLocalTrack
+          ? firstLocalTrack.localPath
+          : bookPath;
+      return { id: book.id, filePath: resolvedPath };
+    },
+    getPlayer: () => player,
+    getPort: () => transcriptPort,
   });
 
   $effect(() => {
@@ -174,6 +195,7 @@
     onSetSleepTimer={handleSetSleepTimer}
     onSetPlaybackRate={handleSetPlaybackRate}
     onAddBookmark={() => void bookmarkUi.addBookmark()}
+    onDownloadOffline={() => void player.downloadMissingTracks()}
   />
 {/snippet}
 
@@ -194,6 +216,13 @@
       onSelectChapter={handleSelectChapter}
       onSelectBookmark={handleSelectBookmark}
       onDeleteBookmark={bookmarkUi.removeBookmark}
+      cues={transcript.cues}
+      positionMs={player.positionMs}
+      description={book?.description ?? null}
+      transcriptSource={transcript.transcriptSource}
+      transcriptError={transcript.transcriptError}
+      onSeekCue={(startMs) => player.seekTo(player.currentTrackIndex, startMs)}
+      onTranscriptFile={(file) => void transcript.loadTranscriptFile(file)}
       {fullscreen}
     />
   </div>
