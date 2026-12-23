@@ -1,0 +1,58 @@
+package com.nexo.di.modules
+
+import android.content.Context
+import com.nexo.data.local.dao.AudiobookTrackDao
+import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.domain.repository.LibraryRepository
+import com.nexo.domain.repository.ReaderRepository
+import com.nexo.domain.session.ActiveUserProvider
+import com.nexo.presentation.feature.audiobook.AudiobookPlaybackEngine
+import com.nexo.presentation.feature.audiobook.AudiobookPlayerController
+import com.nexo.presentation.feature.audiobook.AudiobookRemoteProgressSource
+import com.nexo.presentation.feature.audiobook.Media3PlaybackEngine
+import com.nexo.presentation.feature.audiobook.SupabaseAudiobookRemoteProgressSource
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AudiobookModule {
+    @Provides
+    @Singleton
+    fun provideAudiobookPlaybackEngine(
+        @ApplicationContext context: Context,
+    ): AudiobookPlaybackEngine = Media3PlaybackEngine(context)
+
+    @Provides
+    @Singleton
+    fun provideAudiobookRemoteProgressSource(
+        sync: SupabaseProgressSync,
+    ): AudiobookRemoteProgressSource = SupabaseAudiobookRemoteProgressSource(sync)
+
+    @Provides
+    @Singleton
+    fun provideAudiobookPlayerController(
+        trackDao: AudiobookTrackDao,
+        libraryRepository: LibraryRepository,
+        readerRepository: ReaderRepository,
+        activeUserProvider: ActiveUserProvider,
+        remoteProgress: AudiobookRemoteProgressSource,
+        engine: AudiobookPlaybackEngine,
+    ): AudiobookPlayerController =
+        AudiobookPlayerController(
+            trackDao = trackDao,
+            libraryRepository = libraryRepository,
+            readerRepository = readerRepository,
+            activeUserProvider = activeUserProvider,
+            remoteProgress = remoteProgress,
+            engine = engine,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        )
+}

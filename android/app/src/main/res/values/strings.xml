@@ -495,6 +495,7 @@
     <!-- Library -->
     <string name="library_empty">No local books yet.</string>
     <string name="library_filter_format_all">All</string>
+    <string name="library_filter_format_audiobook">Audiobook</string>
     <string name="library_filter_format_label">Format</string>
     <string name="library_filter_label">Filter</string>
     <string name="library_import_book">Import book</string>
@@ -1032,4 +1033,35 @@
     </plurals>
     <string name="highlights_export_action">Export highlights</string>
     <string name="reader_read_aloud">Read aloud</string>
+    <string name="audiobook_player_title">Audiobook</string>
+    <string name="audiobook_player_ready">Player ready for WU4B</string>
+    <string name="audiobook_player_chapters">Chapters</string>
+    <string name="audiobook_player_no_book">Audiobook not found</string>
+    <string name="library_audiobook_content_description">Audiobook</string>
+    <plurals name="library_audiobook_chapters">
+        <item quantity="one">%d chapter</item>
+        <item quantity="other">%d chapters</item>
+    </plurals>
+    <string name="audiobook_player_cover_description">Audiobook cover</string>
+    <string name="audiobook_player_chapter_of">Chapter %1$d of %2$d</string>
+    <string name="audiobook_player_chapter_item">%1$d. %2$s</string>
+    <string name="audiobook_player_remaining">-%1$s remaining</string>
+    <string name="audiobook_player_overall_progress">%1$d%% of the book</string>
+    <string name="audiobook_player_play">Play</string>
+    <string name="audiobook_player_pause">Pause</string>
+    <string name="audiobook_player_skip_back">Skip back 15 seconds</string>
+    <string name="audiobook_player_skip_back_seconds">15</string>
+    <string name="audiobook_player_skip_forward">Skip forward 30 seconds</string>
+    <string name="audiobook_player_previous_chapter">Previous chapter</string>
+    <string name="audiobook_player_next_chapter">Next chapter</string>
+    <string name="audiobook_player_speed_button">%1$sx</string>
+    <string name="audiobook_player_speed_menu_title">Playback speed</string>
+    <string name="audiobook_player_speed_option">%1$sx</string>
+    <string name="audiobook_player_sleep_timer_short">Sleep timer</string>
+    <string name="audiobook_player_sleep_timer_title">Sleep timer</string>
+    <string name="audiobook_player_sleep_timer_remaining">Remaining: %1$s</string>
+    <string name="audiobook_player_sleep_timer_off">Off</string>
+    <string name="audiobook_player_sleep_timer_minutes">%1$dm</string>
+    <string name="audiobook_player_sleep_timer_end_of_chapter">End of chapter</string>
+    <string name="audiobook_player_chapters_short">Chapters</string>
 </resources>

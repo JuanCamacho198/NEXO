@@ -47,6 +47,16 @@ enum class DiscoverFormatFilter(
 }
 
 /**
+ * Media-type filter for Discover search results. [ALL] keeps every catalog
+ * item, [BOOKS] hides audiobooks, and [AUDIOBOOKS] keeps only audiobook items.
+ */
+enum class DiscoverMediaTypeFilter {
+    ALL,
+    BOOKS,
+    AUDIOBOOKS,
+}
+
+/**
  * Sort order for Discover search results and section views.
  * Not applied on idle home rails (each rail has its own fixed ordering).
  */
@@ -65,6 +75,7 @@ data class DiscoverFilters(
     val downloadableOnly: Boolean = false,
     val format: DiscoverFormatFilter = DiscoverFormatFilter.ALL,
     val sort: DiscoverSortOrder = DiscoverSortOrder.RELEVANCE,
+    val mediaType: DiscoverMediaTypeFilter = DiscoverMediaTypeFilter.ALL,
 ) {
     /** Number of filters that differ from their default value. */
     val activeCount: Int
@@ -74,6 +85,7 @@ data class DiscoverFilters(
             if (downloadableOnly) count++
             if (format != DiscoverFormatFilter.ALL) count++
             if (sort != DiscoverSortOrder.RELEVANCE) count++
+            if (mediaType != DiscoverMediaTypeFilter.ALL) count++
             return count
         }
 
@@ -82,8 +94,19 @@ data class DiscoverFilters(
         get() = activeCount > 0
 }
 
-/** True when the book exposes at least one in-app downloadable option or direct download URL. */
-fun CatalogBook.isDownloadable(): Boolean = downloadOptions.isNotEmpty() || !downloadUrl.isNullOrBlank()
+/** True when the book exposes at least one in-app downloadable option, direct download URL, or is an audiobook. */
+fun CatalogBook.isDownloadable(): Boolean =
+    downloadOptions.isNotEmpty() ||
+        !downloadUrl.isNullOrBlank() ||
+        mediaType == com.nexo.domain.model.CatalogMediaType.AUDIOBOOK
+
+/** True when the book matches [filter]. */
+fun CatalogBook.matchesMediaType(filter: DiscoverMediaTypeFilter): Boolean =
+    when (filter) {
+        DiscoverMediaTypeFilter.ALL -> true
+        DiscoverMediaTypeFilter.BOOKS -> mediaType != com.nexo.domain.model.CatalogMediaType.AUDIOBOOK
+        DiscoverMediaTypeFilter.AUDIOBOOKS -> mediaType == com.nexo.domain.model.CatalogMediaType.AUDIOBOOK
+    }
 
 /** True when the book offers a download option matching [format] (or [format] is [DiscoverFormatFilter.ALL]). */
 fun CatalogBook.matchesFormat(format: DiscoverFormatFilter): Boolean {
@@ -112,11 +135,17 @@ fun CatalogBook.matchesLanguage(languageCode: String?): Boolean {
     }
 }
 
-/** Applies the client-side [DiscoverFilters.downloadableOnly] and [DiscoverFilters.format] rules. */
+/** Applies the client-side downloadable, format, and media-type rules. */
 fun List<CatalogBook>.applyClientFilters(filters: DiscoverFilters): List<CatalogBook> {
-    if (!filters.downloadableOnly && filters.format == DiscoverFormatFilter.ALL) return this
+    if (!filters.downloadableOnly &&
+        filters.format == DiscoverFormatFilter.ALL &&
+        filters.mediaType == DiscoverMediaTypeFilter.ALL
+    ) {
+        return this
+    }
     return filter { book ->
         (!filters.downloadableOnly || book.isDownloadable()) &&
-            book.matchesFormat(filters.format)
+            book.matchesFormat(filters.format) &&
+            book.matchesMediaType(filters.mediaType)
     }
 }

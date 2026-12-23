@@ -203,6 +203,8 @@ class DownloadAndImportBookUseCase(
                     when (targetFormat) {
                         BookFormat.EPUB -> importEpubBookUseCase(userId, request) { libraryFile.inputStream() }
                         BookFormat.PDF -> libraryRepository.importBookFromPdf(userId, request, libraryFile)
+                        BookFormat.AUDIOBOOK ->
+                            throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "audiobook import is not supported yet")
                     }
                 result.fold(
                     onSuccess = { imported ->

@@ -190,6 +190,17 @@ class SupabaseProgressSync(
         applyPendingProgressForBook(bookId)?.let { onProgressApplied(it) }
     }
 
+    /**
+     * Fetches the remote `reading_progress` row for [bookId] without applying
+     * it locally. The audiobook player combines it with the local row through
+     * `AudiobookProgressCodec.open(local, remote)` to pick the newer position.
+     * Returns null when offline, signed out, or the row does not exist.
+     */
+    suspend fun fetchRemoteProgressRow(bookId: String): ReadingProgressRow? {
+        val session = sessionManager.ensureFreshSession().getOrNull() ?: return null
+        return runCatching { dataSource.getProgress(session.userId, bookId) }.getOrNull()
+    }
+
     /** Fire-and-forget [catchUp] for lifecycle triggers (foreground, network back, realtime reconnect). */
     fun requestCatchUp() {
         scope.launch { catchUp() }
@@ -1140,7 +1151,7 @@ class SupabaseProgressSync(
                         ),
                     )
                 }
-                is ReadingPosition.PdfPage, is ReadingPosition.ReadiumHref, null -> null
+                is ReadingPosition.PdfPage, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> null
             }
     }
 }

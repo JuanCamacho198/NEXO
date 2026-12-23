@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +33,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.isAudiobook
 import com.nexo.ui.components.atoms.CoverThumbnail
 import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.components.molecules.BookContextMenuTrigger
@@ -118,6 +122,7 @@ fun BookListCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            AudiobookCardMeta(book = book, modifier = Modifier.padding(top = 4.dp))
             BookProgressLine(fraction = fraction, minutesRead = minutesRead, modifier = Modifier.padding(top = 6.dp))
         }
         BookContextMenuTrigger(
@@ -203,7 +208,39 @@ fun BookGridCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        AudiobookCardMeta(book = book, modifier = Modifier.padding(top = 4.dp))
         BookProgressLine(fraction = fraction, minutesRead = minutesRead, modifier = Modifier.padding(top = 8.dp))
+    }
+}
+
+/** Subtle headphones + chapter count shown only for downloaded audiobooks. */
+@Composable
+private fun AudiobookCardMeta(
+    book: Book,
+    modifier: Modifier = Modifier,
+) {
+    if (!book.isAudiobook()) return
+    val colors = nexoColors
+    val chapters = book.chapterCount ?: book.totalPages ?: 0
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Headphones,
+            contentDescription = stringResource(R.string.library_audiobook_content_description),
+            tint = colors.accentOrange,
+            modifier = Modifier.size(14.dp),
+        )
+        if (chapters > 0) {
+            Text(
+                text = pluralStringResource(R.plurals.library_audiobook_chapters, chapters, chapters),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+            )
+        }
     }
 }
 

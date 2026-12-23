@@ -1,5 +1,8 @@
 package com.nexo.presentation.viewmodel
 
+import com.nexo.data.audiobook.AudiobookDownloadProgress
+import com.nexo.data.audiobook.AudiobookDownloadState
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.catalog.BUILTIN_GUTENDEX
 import com.nexo.data.remote.catalog.BUILTIN_OPENLIBRARY
 import com.nexo.data.remote.catalog.BUILTIN_STANDARD_EBOOKS
@@ -18,6 +21,7 @@ import com.nexo.domain.connectivity.FakeConnectivityObserver
 import com.nexo.domain.discover.DiscoverDetailStatus
 import com.nexo.domain.discover.DiscoverFormatFilter
 import com.nexo.domain.discover.DiscoverLanguageFilter
+import com.nexo.domain.discover.DiscoverMediaTypeFilter
 import com.nexo.domain.discover.DiscoverRailGroup
 import com.nexo.domain.discover.DiscoverRailState
 import com.nexo.domain.discover.DiscoverSortOrder
@@ -25,10 +29,12 @@ import com.nexo.domain.discover.DiscoverSourceFilter
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.discover.entriesFor
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.CatalogAudioTrack
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
+import com.nexo.domain.model.CatalogMediaType
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.DownloadImportState
@@ -37,6 +43,7 @@ import com.nexo.presentation.feature.discover.AddonReadState
 import com.nexo.testutil.MainDispatcherRule
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
@@ -68,6 +75,7 @@ class DiscoverViewModelTest {
         val detailCalls = mutableListOf<String>()
         var searchError: CatalogErrorCode? = null
         var detailError: CatalogErrorCode? = null
+        var detailBook: CatalogBook? = null
         var page1Results: List<CatalogBook> =
             listOf(
                 book("gutendex:1342", "Pride and Prejudice"),
@@ -96,7 +104,7 @@ class DiscoverViewModelTest {
         override suspend fun getDetails(id: String): CatalogBook {
             detailCalls.add(id)
             detailError?.let { throw CatalogException(it, "injected") }
-            return book(id, "Detail of $id")
+            return detailBook ?: book(id, "Detail of $id")
         }
 
         override fun resolveDownloadUrl(
@@ -494,8 +502,8 @@ class DiscoverViewModelTest {
     fun constructorSurfaceTakesCatalogProviderAndConnectivityPorts() {
         val ctor =
             DiscoverViewModel::class.java.constructors
-                .firstOrNull { it.parameterTypes.size == 14 }
-        assertTrue("expected a 14-arg constructor", ctor != null)
+                .firstOrNull { it.parameterTypes.size == 16 }
+        assertTrue("expected a 16-arg constructor", ctor != null)
         assertEquals(CatalogProvider::class.java, ctor!!.parameterTypes[0])
         assertEquals(ConnectivityObserver::class.java, ctor.parameterTypes[1])
         assertEquals(CoroutineDispatcher::class.java, ctor.parameterTypes[2])
@@ -514,6 +522,9 @@ class DiscoverViewModelTest {
         // Persisted language filter preference + change callback.
         assertEquals(DiscoverLanguageFilter::class.java, ctor.parameterTypes[12])
         assertEquals(kotlin.jvm.functions.Function1::class.java, ctor.parameterTypes[13])
+        // WU3B: offline audiobook downloader + ownership lookup, additive at the end.
+        assertEquals(AudiobookDownloader::class.java, ctor.parameterTypes[14])
+        assertEquals(com.nexo.domain.repository.LibraryRepository::class.java, ctor.parameterTypes[15])
     }
 
     /**
@@ -1484,6 +1495,149 @@ class DiscoverViewModelTest {
             downloadUrl = null,
         )
     }
+
+    // ── WU3B: media-type filter + audiobook download state ───────────────
+
+    private fun audiobookCatalogBook() =
+        CatalogBook(
+            id = "librivox:123",
+            provider = "builtin:librivox",
+            title = "Audiobook Demo",
+            authors = listOf("Author A"),
+            coverUrl = null,
+            languages = listOf("en"),
+            subjects = emptyList(),
+            downloadUrl = null,
+            mediaType = CatalogMediaType.AUDIOBOOK,
+            durationSeconds = 120,
+            chapterCount = 2,
+            tracks =
+                listOf(
+                    CatalogAudioTrack(
+                        index = 0,
+                        title = "Chapter 1",
+                        remoteUrl = "https://cdn.test/001.mp3",
+                        durationMs = 60_000L,
+                        byteSize = 100L,
+                    ),
+                    CatalogAudioTrack(
+                        index = 1,
+                        title = "Chapter 2",
+                        remoteUrl = "https://cdn.test/002.mp3",
+                        durationMs = 60_000L,
+                        byteSize = 100L,
+                    ),
+                ),
+        )
+
+    @Test
+    fun mediaTypeFilter_showsOnlyAudiobooksOrBooks() =
+        runTest {
+            val provider = FakeCatalogProvider()
+            provider.page1Results =
+                listOf(
+                    FakeCatalogProvider.book("gutendex:1342", "Pride and Prejudice"),
+                    audiobookCatalogBook(),
+                )
+            val vm = DiscoverViewModel(provider)
+            vm.onQueryChange("demo")
+            vm.searchFirstPage()
+            assertEquals(2, vm.uiState.value.visibleBooks.size)
+
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.AUDIOBOOKS)
+            assertEquals(
+                listOf("librivox:123"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
+            assertEquals(DiscoverMediaTypeFilter.AUDIOBOOKS, vm.uiState.value.filters.mediaType)
+            assertTrue(vm.uiState.value.activeFilterCount >= 1)
+
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.BOOKS)
+            assertEquals(
+                listOf("gutendex:1342"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
+        }
+
+    @Test
+    fun audiobookDownload_relaysProgressAndSuccessIntoUiState() =
+        runTest {
+            val provider = FakeCatalogProvider().apply { detailBook = audiobookCatalogBook() }
+            val downloader = mockk<AudiobookDownloader>()
+            val downloadedBook =
+                Book(
+                    id = "audio-book-1",
+                    title = "Audiobook Demo",
+                    author = "Author A",
+                    coverPath = null,
+                    filePath = "/data/audiobooks/audio-book-1",
+                    format = "audiobook",
+                    totalPages = 2,
+                    chapterCount = 2,
+                    updatedAtEpochMillis = 0L,
+                )
+            val progress =
+                AudiobookDownloadProgress(
+                    chaptersCompleted = 1,
+                    totalChapters = 2,
+                    bytesDownloaded = 100L,
+                    totalBytes = 200L,
+                    fraction = 0.5f,
+                )
+            every { downloader.download(any(), any()) } returns
+                flowOf(
+                    AudiobookDownloadState.Idle,
+                    AudiobookDownloadState.Downloading(progress),
+                    AudiobookDownloadState.Success(downloadedBook),
+                )
+            val vm =
+                DiscoverViewModel(
+                    catalogProvider = provider,
+                    audiobookDownloader = downloader,
+                    libraryRepository = mockk(relaxed = true),
+                    activeUser = ActiveUserProvider().apply { set("account-1") },
+                )
+            vm.openDetail("librivox:123")
+            advanceUntilIdle()
+            assertEquals(
+                "librivox:123",
+                vm.uiState.value.detail
+                    ?.id,
+            )
+
+            vm.startAudiobookDownload()
+            val state = vm.uiState.value.audiobookDownload
+            assertTrue(state is AudiobookDownloadState.Success)
+            assertEquals(downloadedBook, (state as AudiobookDownloadState.Success).book)
+            assertEquals(downloadedBook, vm.uiState.value.ownedAudiobook)
+        }
+
+    @Test
+    fun cancelAudiobookDownload_resetsToIdle() =
+        runTest {
+            val provider = FakeCatalogProvider().apply { detailBook = audiobookCatalogBook() }
+            val downloader = mockk<AudiobookDownloader>()
+            every { downloader.download(any(), any()) } returns
+                flow {
+                    awaitCancellation()
+                }
+            val vm =
+                DiscoverViewModel(
+                    catalogProvider = provider,
+                    audiobookDownloader = downloader,
+                    libraryRepository = mockk(relaxed = true),
+                    activeUser = ActiveUserProvider().apply { set("account-1") },
+                )
+            vm.openDetail("librivox:123")
+            advanceUntilIdle()
+            vm.startAudiobookDownload()
+            assertTrue(vm.uiState.value.audiobookDownload is AudiobookDownloadState.Downloading)
+
+            vm.cancelAudiobookDownload()
+            assertEquals(AudiobookDownloadState.Idle, vm.uiState.value.audiobookDownload)
+        }
 
     // ── discover-screen U3a: in-app download → import ─────────────────────
 

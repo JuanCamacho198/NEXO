@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.nexo.R
 import com.nexo.ui.icons.NexoIcons
 
+/** Route pattern for the dedicated audiobook player destination. */
+fun audiobookPlayerRoute(bookId: String): String = "audiobookPlayer/$bookId"
+
 sealed class NexoDestination(
     val route: String,
     @param:StringRes val labelRes: Int = -1,
@@ -45,6 +48,8 @@ sealed class NexoDestination(
     data object Statistics : NexoDestination("statistics", R.string.nav_statistics, NexoIcons.Statistics)
 
     data object BookDetail : NexoDestination("book_detail/{bookId}", R.string.nav_book_detail, NexoIcons.Book)
+
+    data object AudiobookPlayer : NexoDestination("audiobookPlayer/{bookId}")
 
     data object BookEdit : NexoDestination("book_edit/{bookId}")
 

@@ -41,7 +41,7 @@ object HighlightLocationResolver {
     fun pdfPageNumber(cfiRange: String): Int? =
         when (val position = ReadingPosition.decode(cfiRange)) {
             is ReadingPosition.PdfPage -> position.pageIndex
-            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> null
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> null
         }
 
     /**
@@ -51,7 +51,7 @@ object HighlightLocationResolver {
     fun readiumHref(cfiRange: String): String? =
         when (val position = ReadingPosition.decode(cfiRange)) {
             is ReadingPosition.ReadiumHref -> position.href.trim().takeIf { it.isNotEmpty() }
-            is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, null -> null
+            is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, is ReadingPosition.AudioPosition, null -> null
         }
 
     /**

@@ -20,6 +20,9 @@ interface LibraryRepository {
         userId: String,
     ): Flow<ReadingProgress?>
 
+    /** Ordered audiobook tracks for [bookId]; empty for non-audio books or unwired fakes. */
+    fun observeAudiobookTracks(bookId: String): Flow<List<com.nexo.domain.model.AudiobookTrack>> = kotlinx.coroutines.flow.flowOf(emptyList())
+
     fun observeTotalReadingTime(userId: String): Flow<Long>
 
     fun observeReadingTimeByBook(userId: String): Flow<Map<String, Long>>

@@ -124,4 +124,21 @@
     <string name="discover_filter_clear_all">Clear filters</string>
     <string name="discover_filter_empty_title">No matches for your filters</string>
     <string name="discover_filter_empty_body">Active filters narrowed the catalog to zero books. Clear them to see all results.</string>
+
+    <string name="discover_filter_media_all">Type: All</string>
+    <string name="discover_filter_media_prefix">Type: %1$s</string>
+    <string name="discover_filter_media_option_all">All types</string>
+    <string name="discover_media_books">Books</string>
+    <string name="discover_media_audiobooks">Audiobooks</string>
+    <string name="discover_audiobook_narrated_by">Narrated by %1$s</string>
+    <string name="discover_audiobook_estimated_size">Estimated size: %1$s</string>
+    <string name="discover_audiobook_download">Download audiobook</string>
+    <string name="discover_audiobook_downloading">Downloading %1$d of %2$d chapters</string>
+    <string name="discover_audiobook_failed">The audiobook download failed. Try again.</string>
+    <string name="discover_audiobook_listen">Listen</string>
+    <string name="discover_audiobook_open_library">Open in Library</string>
+    <plurals name="discover_audiobook_chapters">
+        <item quantity="one">%1$d chapter</item>
+        <item quantity="other">%1$d chapters</item>
+    </plurals>
 </resources>

@@ -7,6 +7,7 @@ import com.nexo.BuildConfig
 import com.nexo.data.local.AppDatabase
 import com.nexo.data.local.AppDatabaseMigrations
 import com.nexo.data.local.dao.AddonDao
+import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.BookmarkDao
 import com.nexo.data.local.dao.DefinitionCacheDao
@@ -69,6 +70,9 @@ object DatabaseModule {
 
     @Provides @Singleton
     fun provideBookDao(db: AppDatabase): BookDao = db.bookDao()
+
+    @Provides @Singleton
+    fun provideAudiobookTrackDao(db: AppDatabase): AudiobookTrackDao = db.audiobookTrackDao()
 
     @Provides @Singleton
     fun provideCollectionDao(db: AppDatabase): com.nexo.data.local.dao.CollectionDao = db.collectionDao()

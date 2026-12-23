@@ -33,6 +33,7 @@ import com.nexo.data.remote.catalog.CatalogSourceInfo
 import com.nexo.domain.discover.DiscoverFilters
 import com.nexo.domain.discover.DiscoverFormatFilter
 import com.nexo.domain.discover.DiscoverLanguageFilter
+import com.nexo.domain.discover.DiscoverMediaTypeFilter
 import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverSourceFilter
 import com.nexo.feature.discover.R
@@ -52,11 +53,12 @@ private val FilterChipGap = 5.dp
  *
  * Order:
  * 1. Language dropdown chip (Español first when device locale is Spanish)
- * 2. Source dropdown chip (when [sources] is non-empty and [onSourceChange] is provided)
- * 3. 1-tap "Downloadable only" toggle chip
- * 4. Format dropdown chip (All / EPUB / PDF / HTML / TXT)
- * 5. Sort dropdown chip (Relevance / Popular / Newest) — ONLY when [showSort] is true
- * 6. Discreet "Clear" chip — ONLY when [activeFilterCount] > 0
+ * 2. Media-type dropdown chip (All / Books / Audiobooks) when [onMediaTypeChange] is provided
+ * 3. Source dropdown chip (when [sources] is non-empty and [onSourceChange] is provided)
+ * 4. 1-tap "Downloadable only" toggle chip
+ * 5. Format dropdown chip (All / EPUB / PDF / HTML / TXT)
+ * 6. Sort dropdown chip (Relevance / Popular / Newest) — ONLY when [showSort] is true
+ * 7. Discreet "Clear" chip — ONLY when [activeFilterCount] > 0
  */
 @Composable
 fun DiscoverFilterBar(
@@ -72,6 +74,7 @@ fun DiscoverFilterBar(
     showSort: Boolean = false,
     onSortChange: ((DiscoverSortOrder) -> Unit)? = null,
     activeFilterCount: Int = filters.activeCount + if (sourceFilter is DiscoverSourceFilter.Source) 1 else 0,
+    onMediaTypeChange: ((DiscoverMediaTypeFilter) -> Unit)? = null,
 ) {
     val colors = nexoColors
     LazyRow(
@@ -84,6 +87,15 @@ fun DiscoverFilterBar(
                 selected = filters.language,
                 onSelect = onLanguageChange,
             )
+        }
+
+        if (onMediaTypeChange != null) {
+            item(key = "filter_media_type") {
+                MediaTypeFilterChip(
+                    selected = filters.mediaType,
+                    onSelect = onMediaTypeChange,
+                )
+            }
         }
 
         if (sources.isNotEmpty() && onSourceChange != null) {
@@ -178,6 +190,51 @@ private fun LanguageFilterChip(
                     },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MediaTypeFilterChip(
+    selected: DiscoverMediaTypeFilter,
+    onSelect: (DiscoverMediaTypeFilter) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val active = selected != DiscoverMediaTypeFilter.ALL
+    val label =
+        if (active) {
+            stringResource(R.string.discover_filter_media_prefix, mediaTypeDisplayLabel(selected))
+        } else {
+            stringResource(R.string.discover_filter_media_all)
+        }
+    Box {
+        DropdownFilterChip(
+            label = label,
+            selected = active,
+            leadingIcon = NexoIcons.Book,
+            onClick = { expanded = true },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            FilterDropdownItem(
+                label = stringResource(R.string.discover_filter_media_option_all),
+                checked = selected == DiscoverMediaTypeFilter.ALL,
+                onClick = {
+                    expanded = false
+                    onSelect(DiscoverMediaTypeFilter.ALL)
+                },
+            )
+            DiscoverMediaTypeFilter.entries
+                .filter { it != DiscoverMediaTypeFilter.ALL }
+                .forEach { mediaType ->
+                    FilterDropdownItem(
+                        label = mediaTypeDisplayLabel(mediaType),
+                        checked = selected == mediaType,
+                        onClick = {
+                            expanded = false
+                            onSelect(mediaType)
+                        },
+                    )
+                }
         }
     }
 }
@@ -406,6 +463,14 @@ private fun languageNativeName(filter: DiscoverLanguageFilter): String =
         DiscoverLanguageFilter.DE -> "Deutsch"
         DiscoverLanguageFilter.PT -> "Português"
         DiscoverLanguageFilter.IT -> "Italiano"
+    }
+
+@Composable
+private fun mediaTypeDisplayLabel(mediaType: DiscoverMediaTypeFilter): String =
+    when (mediaType) {
+        DiscoverMediaTypeFilter.ALL -> stringResource(R.string.discover_filter_media_option_all)
+        DiscoverMediaTypeFilter.BOOKS -> stringResource(R.string.discover_media_books)
+        DiscoverMediaTypeFilter.AUDIOBOOKS -> stringResource(R.string.discover_media_audiobooks)
     }
 
 @Composable

@@ -491,6 +491,7 @@
     <!-- Library / Bookshelf - New Pencil design -->
     <string name="library_empty">Todavía no hay libros locales.</string>
     <string name="library_filter_format_all">Todos</string>
+    <string name="library_filter_format_audiobook">Audiolibro</string>
     <string name="library_filter_format_label">Formato</string>
     <string name="library_filter_label">Filtrar</string>
     <string name="library_import_book">Importar libro</string>
@@ -1036,4 +1037,35 @@
     </plurals>
     <string name="highlights_export_action">Exportar subrayados</string>
     <string name="reader_read_aloud">Leer en voz alta</string>
+    <string name="audiobook_player_title">Audiolibro</string>
+    <string name="audiobook_player_ready">Reproductor listo para WU4B</string>
+    <string name="audiobook_player_chapters">Capítulos</string>
+    <string name="audiobook_player_no_book">Audiolibro no encontrado</string>
+    <string name="library_audiobook_content_description">Audiolibro</string>
+    <plurals name="library_audiobook_chapters">
+        <item quantity="one">%d capítulo</item>
+        <item quantity="other">%d capítulos</item>
+    </plurals>
+    <string name="audiobook_player_cover_description">Portada del audiolibro</string>
+    <string name="audiobook_player_chapter_of">Capítulo %1$d de %2$d</string>
+    <string name="audiobook_player_chapter_item">%1$d. %2$s</string>
+    <string name="audiobook_player_remaining">-%1$s restante</string>
+    <string name="audiobook_player_overall_progress">%1$d%% del libro</string>
+    <string name="audiobook_player_play">Reproducir</string>
+    <string name="audiobook_player_pause">Pausar</string>
+    <string name="audiobook_player_skip_back">Retroceder 15 segundos</string>
+    <string name="audiobook_player_skip_back_seconds">15</string>
+    <string name="audiobook_player_skip_forward">Avanzar 30 segundos</string>
+    <string name="audiobook_player_previous_chapter">Capítulo anterior</string>
+    <string name="audiobook_player_next_chapter">Capítulo siguiente</string>
+    <string name="audiobook_player_speed_button">%1$sx</string>
+    <string name="audiobook_player_speed_menu_title">Velocidad de reproducción</string>
+    <string name="audiobook_player_speed_option">%1$sx</string>
+    <string name="audiobook_player_sleep_timer_short">Temporizador</string>
+    <string name="audiobook_player_sleep_timer_title">Temporizador de apagado</string>
+    <string name="audiobook_player_sleep_timer_remaining">Restante: %1$s</string>
+    <string name="audiobook_player_sleep_timer_off">Desactivado</string>
+    <string name="audiobook_player_sleep_timer_minutes">%1$d min</string>
+    <string name="audiobook_player_sleep_timer_end_of_chapter">Fin del capítulo</string>
+    <string name="audiobook_player_chapters_short">Capítulos</string>
 </resources>

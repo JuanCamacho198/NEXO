@@ -202,7 +202,7 @@ class SearchStateHolder(
             ReaderEngine.PDF_JS -> {
                 when (val position = ReadingPosition.decode(result.cfi)) {
                     is ReadingPosition.PdfPage -> onGoToPdfPage(position.pageIndex)
-                    is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> return
+                    is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> return
                 }
             }
             ReaderEngine.READIUM, null -> {

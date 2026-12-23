@@ -3,7 +3,9 @@ package com.nexo.di.modules
 import android.content.Context
 import androidx.appcompat.app.AppCompatDelegate
 import com.nexo.BuildConfig
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.local.dao.AddonDao
+import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.BookmarkDao
 import com.nexo.data.local.dao.DictionaryWordDao
@@ -39,6 +41,8 @@ import com.nexo.data.remote.catalog.GutendexCatalogProvider
 import com.nexo.data.remote.catalog.GutendexDataSource
 import com.nexo.data.remote.catalog.KtorCatalogFileDownloader
 import com.nexo.data.remote.catalog.KtorCatalogHttpTransport
+import com.nexo.data.remote.catalog.LibriVoxCatalogProvider
+import com.nexo.data.remote.catalog.LibriVoxDataSource
 import com.nexo.data.remote.catalog.LiveCatalogProvider
 import com.nexo.data.remote.catalog.OpenLibraryCatalogProvider
 import com.nexo.data.remote.catalog.OpenLibraryDataSource
@@ -710,6 +714,12 @@ object NetworkModule {
         transport: CatalogHttpTransport,
     ): StandardEbooksDataSource = StandardEbooksDataSource(transport)
 
+    @Provides
+    @Singleton
+    fun provideLibriVoxDataSource(
+        transport: CatalogHttpTransport,
+    ): LibriVoxDataSource = LibriVoxDataSource(transport)
+
     /**
      * Google Books (U2, fail-closed): null when `GOOGLE_BOOKS_KEY` is
      * absent/blank so the composite fan-out simply never sees the source.
@@ -744,6 +754,7 @@ object NetworkModule {
         openLibrary: OpenLibraryDataSource,
         googleBooks: GoogleBooksCatalogProvider?,
         standardEbooks: StandardEbooksDataSource,
+        libriVox: LibriVoxDataSource,
         discoverCacheDao: DiscoverCacheDao,
         addonTransport: KtorAddonHttpTransport,
         addonRegistry: AddonRegistry,
@@ -766,6 +777,7 @@ object NetworkModule {
                                 // `builtin:standard-ebooks` id as CURATED, and first
                                 // occurrence wins in `listSources()`.
                                 StandardEbooksCatalogProvider(standardEbooks),
+                                LibriVoxCatalogProvider(libriVox),
                             ),
                         curated = CuratedCatalogProvider(context),
                         installedAddons = addonRegistry.listInstalled(),
@@ -913,6 +925,25 @@ object NetworkModule {
                         )
                     }
                 },
+        )
+
+    @Provides
+    @Singleton
+    fun provideAudiobookDownloader(
+        @ApplicationContext context: Context,
+        @Named(CATALOG_HTTP_CLIENT) client: HttpClient,
+        bookDao: BookDao,
+        audiobookTrackDao: AudiobookTrackDao,
+        outboxDao: SyncOutboxDao,
+        coverStorage: CoverStorage,
+    ): AudiobookDownloader =
+        AudiobookDownloader(
+            fileSource = KtorCatalogFileDownloader(client),
+            bookDao = bookDao,
+            trackDao = audiobookTrackDao,
+            outboxDao = outboxDao,
+            coverStorage = coverStorage,
+            audiobooksDir = java.io.File(context.filesDir, "audiobooks"),
         )
 
     // ── Reader-selection translation + definition ───────────────────────

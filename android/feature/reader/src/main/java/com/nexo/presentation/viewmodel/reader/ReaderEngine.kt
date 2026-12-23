@@ -25,4 +25,5 @@ val BookFormat.readerEngine: ReaderEngine
         when (this) {
             BookFormat.EPUB -> ReaderEngine.READIUM
             BookFormat.PDF -> ReaderEngine.PDF_JS
+            BookFormat.AUDIOBOOK -> error("audiobook playback engine is not implemented yet")
         }

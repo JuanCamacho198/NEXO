@@ -9,6 +9,17 @@ class BookFormatTest {
     fun `persisted ids stay the exact lowercase strings`() {
         assertEquals("epub", BookFormat.EPUB.id)
         assertEquals("pdf", BookFormat.PDF.id)
+        assertEquals("audiobook", BookFormat.AUDIOBOOK.id)
+    }
+
+    @Test
+    fun `audiobook declares extension mime and audio capabilities`() {
+        assertEquals("m4b", BookFormat.AUDIOBOOK.extension)
+        assertEquals("audio/mpeg", BookFormat.AUDIOBOOK.mimeType)
+        assertEquals(
+            BookFormatCapabilities(layout = BookLayout.AUDIO, pageCountIsExact = false, supportsTextSettings = false),
+            BookFormat.AUDIOBOOK.capabilities,
+        )
     }
 
     @Test
