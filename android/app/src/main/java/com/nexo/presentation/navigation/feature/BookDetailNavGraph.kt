@@ -11,6 +11,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.nexo.data.storage.CoverStorage
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.repository.CollectionRepository
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
@@ -18,6 +19,7 @@ import com.nexo.presentation.feature.bookdetail.BookDetailScreen
 import com.nexo.presentation.feature.editmetadata.EditBookMetadataScreen
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.navigation.ReaderRoute
+import com.nexo.presentation.navigation.audiobookPlayerRoute
 import com.nexo.presentation.navigation.rememberBookDetailViewModel
 import com.nexo.presentation.navigation.rememberEditBookMetadataViewModel
 import com.nexo.presentation.viewmodel.ReaderViewModel
@@ -64,8 +66,12 @@ fun NavGraphBuilder.bookDetailGraph(
             onEditBook = { navController.navigate("book_edit/$bookId") },
             onContinueReading = { id, filePath, format ->
                 onSelectBook(id, filePath, format)
-                navController.navigate(ReaderRoute(id, filePath, format)) {
-                    popUpTo<ReaderRoute> { inclusive = true }
+                if (format == BookFormat.AUDIOBOOK.id) {
+                    navController.navigate(audiobookPlayerRoute(id)) { launchSingleTop = true }
+                } else {
+                    navController.navigate(ReaderRoute(id, filePath, format)) {
+                        popUpTo<ReaderRoute> { inclusive = true }
+                    }
                 }
             },
         )

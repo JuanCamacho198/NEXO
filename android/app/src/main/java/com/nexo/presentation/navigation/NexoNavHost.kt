@@ -32,10 +32,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
@@ -80,6 +83,7 @@ import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
 import com.nexo.presentation.debug.DebugPanel
+import com.nexo.presentation.feature.audiobook.AudiobookPlayerScreen
 import com.nexo.presentation.feature.highlights.HighlightsScreen
 import com.nexo.presentation.feature.streak.StreakSheet
 import com.nexo.presentation.navigation.InstallDeepLinkController
@@ -175,6 +179,7 @@ fun NexoNavHost(
     catalogProvider: CatalogProvider,
     connectivityObserver: ConnectivityObserver,
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase,
+    audiobookDownloader: AudiobookDownloader? = null,
     addonRegistry: AddonRegistry,
     addonNetworkPolicyStore: AddonNetworkPolicyStore,
     addonAccessResolver: AddonAccessResolver,
@@ -246,6 +251,7 @@ fun NexoNavHost(
             catalogProvider = catalogProvider,
             connectivityObserver = connectivityObserver,
             downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+            audiobookDownloader = audiobookDownloader,
             addonRegistry = addonRegistry,
             addonAccessResolver = addonAccessResolver,
         )
@@ -665,6 +671,24 @@ fun NexoNavHost(
                                 topBarIdentity = topBarIdentity,
                                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                             )
+
+                            composable(
+                                route = NexoDestination.AudiobookPlayer.route,
+                                arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
+                                enterTransition = { fadeIn() },
+                                exitTransition = { fadeOut() },
+                                popEnterTransition = { fadeIn() },
+                                popExitTransition = { fadeOut() },
+                            ) { backStackEntry ->
+                                val audiobookId = backStackEntry.arguments?.getString("bookId") ?: return@composable
+                                AudiobookPlayerScreen(
+                                    contentPadding = innerPadding,
+                                    bookId = audiobookId,
+                                    libraryRepository = libraryRepository,
+                                    activeUserProvider = activeUserProvider,
+                                    onNavigateBack = { navController.popBackStack() },
+                                )
+                            }
 
                             libraryGraph(
                                 navController = navController,

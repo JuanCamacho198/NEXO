@@ -144,6 +144,8 @@ class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var downloadAndImportBookUseCase: DownloadAndImportBookUseCase
 
+    @Inject lateinit var audiobookDownloader: com.nexo.data.audiobook.AudiobookDownloader
+
     @Inject lateinit var addonRegistry: AddonRegistry
 
     @Inject lateinit var addonNetworkPolicyStore: AddonNetworkPolicyStore
@@ -328,6 +330,7 @@ class MainActivity : AppCompatActivity() {
                             catalogProvider = catalogProvider,
                             connectivityObserver = connectivityObserver,
                             downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+                            audiobookDownloader = audiobookDownloader,
                             addonRegistry = addonRegistry,
                             addonNetworkPolicyStore = addonNetworkPolicyStore,
                             addonAccessResolver = addonAccessResolver,

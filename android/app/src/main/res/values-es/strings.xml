@@ -491,6 +491,7 @@
     <!-- Library / Bookshelf - New Pencil design -->
     <string name="library_empty">Todavía no hay libros locales.</string>
     <string name="library_filter_format_all">Todos</string>
+    <string name="library_filter_format_audiobook">Audiolibro</string>
     <string name="library_filter_format_label">Formato</string>
     <string name="library_filter_label">Filtrar</string>
     <string name="library_import_book">Importar libro</string>
@@ -1036,4 +1037,13 @@
     </plurals>
     <string name="highlights_export_action">Exportar subrayados</string>
     <string name="reader_read_aloud">Leer en voz alta</string>
+    <string name="audiobook_player_title">Audiolibro</string>
+    <string name="audiobook_player_ready">Reproductor listo para WU4B</string>
+    <string name="audiobook_player_chapters">Capítulos</string>
+    <string name="audiobook_player_no_book">Audiolibro no encontrado</string>
+    <string name="library_audiobook_content_description">Audiolibro</string>
+    <plurals name="library_audiobook_chapters">
+        <item quantity="one">%d capítulo</item>
+        <item quantity="other">%d capítulos</item>
+    </plurals>
 </resources>

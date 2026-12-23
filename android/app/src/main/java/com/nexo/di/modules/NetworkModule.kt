@@ -3,7 +3,9 @@ package com.nexo.di.modules
 import android.content.Context
 import androidx.appcompat.app.AppCompatDelegate
 import com.nexo.BuildConfig
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.local.dao.AddonDao
+import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.BookmarkDao
 import com.nexo.data.local.dao.DictionaryWordDao
@@ -923,6 +925,25 @@ object NetworkModule {
                         )
                     }
                 },
+        )
+
+    @Provides
+    @Singleton
+    fun provideAudiobookDownloader(
+        @ApplicationContext context: Context,
+        @Named(CATALOG_HTTP_CLIENT) client: HttpClient,
+        bookDao: BookDao,
+        audiobookTrackDao: AudiobookTrackDao,
+        outboxDao: SyncOutboxDao,
+        coverStorage: CoverStorage,
+    ): AudiobookDownloader =
+        AudiobookDownloader(
+            fileSource = KtorCatalogFileDownloader(client),
+            bookDao = bookDao,
+            trackDao = audiobookTrackDao,
+            outboxDao = outboxDao,
+            coverStorage = coverStorage,
+            audiobooksDir = java.io.File(context.filesDir, "audiobooks"),
         )
 
     // ── Reader-selection translation + definition ───────────────────────

@@ -94,7 +94,12 @@ fun FilterBottomSheet(
                 )
                 BookFormat.entries.forEach { format ->
                     FormatChip(
-                        label = format.id.uppercase(),
+                        label =
+                            if (format == BookFormat.AUDIOBOOK) {
+                                stringResource(R.string.library_filter_format_audiobook)
+                            } else {
+                                format.id.uppercase()
+                            },
                         isSelected = selectedFormat == format.id,
                         onClick = { onFormatSelected(format.id) },
                     )

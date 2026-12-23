@@ -4,12 +4,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,8 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
@@ -31,6 +39,10 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nexo.debug.SentryMetrics
 import com.nexo.domain.model.CatalogBook
+import com.nexo.domain.model.CatalogMediaType
+import com.nexo.domain.model.formatAudiobookDuration
+import com.nexo.domain.model.totalDurationMs
+import com.nexo.feature.discover.R
 import com.nexo.ui.motion.pressScaleClickable
 import com.nexo.ui.theme.nexoColors
 
@@ -210,6 +222,9 @@ fun DiscoverCard(
             overflow = TextOverflow.Ellipsis,
             color = colors.textSecondary,
         )
+        if (book.mediaType == CatalogMediaType.AUDIOBOOK) {
+            AudiobookMetaLine(book = book)
+        }
         SourceAttributionBadge(
             provider = book.provider,
             attributionNames = attributionNames,
@@ -218,6 +233,63 @@ fun DiscoverCard(
         AccessBadge(book = book)
     }
 }
+
+/** Subtle audio metadata line shared by Discover cards and the detail head. */
+@Composable
+internal fun AudiobookMetaLine(
+    book: CatalogBook,
+    modifier: Modifier = Modifier,
+    showNarrators: Boolean = false,
+    color: Color = nexoColors.textSecondary,
+) {
+    val chapters = audiobookChapterCount(book)
+    val duration = formatAudiobookDuration(book.totalDurationMs())
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Headphones,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+                tint = color,
+            )
+            Text(
+                text = duration,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (chapters > 0) {
+                Text(
+                    text = "·",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = color,
+                )
+                Text(
+                    text = pluralStringResource(R.plurals.discover_audiobook_chapters, chapters, chapters),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = color,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (showNarrators && book.narrators.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.discover_audiobook_narrated_by, book.narrators.joinToString(", ")),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = color,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+internal fun audiobookChapterCount(book: CatalogBook): Int = book.chapterCount ?: book.tracks.size
 
 /**
  * Pure formatting for the subtle card language/format badge (e.g. `ES · EPUB`).

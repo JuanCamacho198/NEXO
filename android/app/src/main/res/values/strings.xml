@@ -495,6 +495,7 @@
     <!-- Library -->
     <string name="library_empty">No local books yet.</string>
     <string name="library_filter_format_all">All</string>
+    <string name="library_filter_format_audiobook">Audiobook</string>
     <string name="library_filter_format_label">Format</string>
     <string name="library_filter_label">Filter</string>
     <string name="library_import_book">Import book</string>
@@ -1032,4 +1033,13 @@
     </plurals>
     <string name="highlights_export_action">Export highlights</string>
     <string name="reader_read_aloud">Read aloud</string>
+    <string name="audiobook_player_title">Audiobook</string>
+    <string name="audiobook_player_ready">Player ready for WU4B</string>
+    <string name="audiobook_player_chapters">Chapters</string>
+    <string name="audiobook_player_no_book">Audiobook not found</string>
+    <string name="library_audiobook_content_description">Audiobook</string>
+    <plurals name="library_audiobook_chapters">
+        <item quantity="one">%d chapter</item>
+        <item quantity="other">%d chapters</item>
+    </plurals>
 </resources>

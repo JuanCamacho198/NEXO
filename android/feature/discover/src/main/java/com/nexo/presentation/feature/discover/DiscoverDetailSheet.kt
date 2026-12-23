@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -37,13 +38,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nexo.data.audiobook.AudiobookDownloadState
 import com.nexo.data.remote.catalog.BUILTIN_GUTENDEX
 import com.nexo.data.remote.catalog.BUILTIN_OPENLIBRARY
 import com.nexo.data.remote.catalog.CatalogSources
 import com.nexo.domain.access.resolveAccess
 import com.nexo.domain.discover.DiscoverDetailStatus
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogDownloadOption
+import com.nexo.domain.model.CatalogMediaType
+import com.nexo.domain.model.estimatedDownloadBytes
 import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.feature.discover.R
 import com.nexo.ui.components.BookSynopsis
@@ -116,6 +121,11 @@ fun DiscoverDetailSheet(
      * text instead of the feature importing an `:app`-only helper.
      */
     formatBytes: (Long) -> String = { "$it B" },
+    audiobookDownload: AudiobookDownloadState = AudiobookDownloadState.Idle,
+    ownedAudiobook: Book? = null,
+    onStartAudiobookDownload: (() -> Unit)? = null,
+    onCancelAudiobookDownload: () -> Unit = {},
+    onOpenAudiobook: (String) -> Unit = {},
 ) {
     val colors = nexoColors
     if (detailStatus == DiscoverDetailStatus.CLOSED) return
@@ -170,6 +180,11 @@ fun DiscoverDetailSheet(
                     onDenyAccessConsent = onDenyAccessConsent,
                     onRetryAccess = onRetryAccess,
                     formatBytes = formatBytes,
+                    audiobookDownload = audiobookDownload,
+                    ownedAudiobook = ownedAudiobook,
+                    onStartAudiobookDownload = onStartAudiobookDownload,
+                    onCancelAudiobookDownload = onCancelAudiobookDownload,
+                    onOpenAudiobook = onOpenAudiobook,
                 )
         }
     }
@@ -233,6 +248,11 @@ private fun DiscoverDetailContent(
     onDenyAccessConsent: () -> Unit,
     onRetryAccess: () -> Unit,
     formatBytes: (Long) -> String,
+    audiobookDownload: AudiobookDownloadState,
+    ownedAudiobook: Book?,
+    onStartAudiobookDownload: (() -> Unit)?,
+    onCancelAudiobookDownload: () -> Unit,
+    onOpenAudiobook: (String) -> Unit,
 ) {
     val colors = nexoColors
     val uriHandler = LocalUriHandler.current
@@ -257,6 +277,18 @@ private fun DiscoverDetailContent(
 
         BookSynopsis(text = detail.description, fadeColor = colors.surface)
 
+        if (detail.mediaType == CatalogMediaType.AUDIOBOOK) {
+            DiscoverAudiobookSection(
+                detail = detail,
+                audiobookDownload = audiobookDownload,
+                ownedAudiobook = ownedAudiobook,
+                onStartDownload = onStartAudiobookDownload,
+                onCancelDownload = onCancelAudiobookDownload,
+                onOpenAudiobook = onOpenAudiobook,
+                formatBytes = formatBytes,
+            )
+        }
+
         if (!showsInteractiveFormatSelector) {
             val formatLabels = discoverFormatLabels(detail.formats)
             if (formatLabels.isNotEmpty()) {
@@ -264,24 +296,26 @@ private fun DiscoverDetailContent(
             }
         }
 
-        NexoDivider()
+        if (detail.mediaType != CatalogMediaType.AUDIOBOOK) {
+            NexoDivider()
 
-        DiscoverAccessSection(
-            detail = detail,
-            download = download,
-            selectedOptionIndex = selectedOptionIndex,
-            onSelectOption = onSelectOption,
-            onDownload = onDownload,
-            onCancelDownload = onCancelDownload,
-            accessState = effectiveAccess,
-            addonName = addonName,
-            onOpenReadAccess = onOpenReadAccess,
-            onOpenAddonRead = onOpenAddonRead,
-            onAllowAccessConsent = onAllowAccessConsent,
-            onDenyAccessConsent = onDenyAccessConsent,
-            onRetryAccess = onRetryAccess,
-            formatBytes = formatBytes,
-        )
+            DiscoverAccessSection(
+                detail = detail,
+                download = download,
+                selectedOptionIndex = selectedOptionIndex,
+                onSelectOption = onSelectOption,
+                onDownload = onDownload,
+                onCancelDownload = onCancelDownload,
+                accessState = effectiveAccess,
+                addonName = addonName,
+                onOpenReadAccess = onOpenReadAccess,
+                onOpenAddonRead = onOpenAddonRead,
+                onAllowAccessConsent = onAllowAccessConsent,
+                onDenyAccessConsent = onDenyAccessConsent,
+                onRetryAccess = onRetryAccess,
+                formatBytes = formatBytes,
+            )
+        }
 
         externalLink?.let { link ->
             NexoButton(
@@ -645,6 +679,162 @@ private fun DiscoverDownloadCta(
                         text = stringResource(R.string.discover_retry),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                }
+            }
+        }
+    }
+}
+
+/** Audiobook metadata + offline download CTA inside the detail sheet. */
+@Composable
+private fun DiscoverAudiobookSection(
+    detail: CatalogBook,
+    audiobookDownload: AudiobookDownloadState,
+    ownedAudiobook: Book?,
+    onStartDownload: (() -> Unit)?,
+    onCancelDownload: () -> Unit,
+    onOpenAudiobook: (String) -> Unit,
+    formatBytes: (Long) -> String,
+) {
+    val colors = nexoColors
+    val estimatedBytes = detail.estimatedDownloadBytes()
+    val ownedBookId =
+        ownedAudiobook?.id
+            ?: (audiobookDownload as? AudiobookDownloadState.Success)?.book?.id
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.surface)
+                .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Headphones,
+                contentDescription = null,
+                tint = colors.accentOrange,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(R.string.discover_media_audiobooks),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+            )
+        }
+        AudiobookMetaLine(
+            book = detail,
+            showNarrators = true,
+            color = colors.textSecondary,
+        )
+        if (estimatedBytes > 0L) {
+            Text(
+                text =
+                    stringResource(
+                        R.string.discover_audiobook_estimated_size,
+                        formatBytes(estimatedBytes),
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+        }
+        when (audiobookDownload) {
+            is AudiobookDownloadState.Downloading -> {
+                val progress = audiobookDownload.progress
+                NexoProgressBar(
+                    progress = progress.fraction,
+                    showPercentage = true,
+                )
+                Text(
+                    text =
+                        stringResource(
+                            R.string.discover_audiobook_downloading,
+                            progress.chaptersCompleted,
+                            progress.totalChapters,
+                        ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+                Text(
+                    text =
+                        if (progress.totalBytes > 0L) {
+                            "${formatBytes(progress.bytesDownloaded)} / ${formatBytes(progress.totalBytes)}"
+                        } else {
+                            formatBytes(progress.bytesDownloaded)
+                        },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                )
+                NexoButton(
+                    onClick = onCancelDownload,
+                    variant = NexoButtonVariant.OUTLINED,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.discover_download_cancel),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            is AudiobookDownloadState.Failure -> {
+                Text(
+                    text = stringResource(R.string.discover_audiobook_failed),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.errorSoft,
+                )
+                if (onStartDownload != null) {
+                    NexoButton(
+                        onClick = onStartDownload,
+                        variant = NexoButtonVariant.OUTLINED,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.discover_retry),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+            AudiobookDownloadState.Idle,
+            is AudiobookDownloadState.Success,
+            -> {
+                if (ownedBookId != null) {
+                    NexoButton(
+                        onClick = { onOpenAudiobook(ownedBookId) },
+                        variant = NexoButtonVariant.FILLED,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.discover_audiobook_listen),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    NexoButton(
+                        onClick = { onOpenAudiobook(ownedBookId) },
+                        variant = NexoButtonVariant.OUTLINED,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.discover_audiobook_open_library),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                } else if (onStartDownload != null) {
+                    NexoButton(
+                        onClick = onStartDownload,
+                        variant = NexoButtonVariant.FILLED,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.discover_audiobook_download),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
             }
         }
