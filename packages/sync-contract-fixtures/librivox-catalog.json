@@ -1,0 +1,188 @@
+{
+  "about": "Normalization of LibriVox audiobooks into a NEXO audiobook catalog entry (`CatalogBook` + `CatalogAudioTrack[]`). `input.json` is one raw book object from the LibriVox JSON API (`/api/feed/audiobooks/?format=json&extended=1`, an element of `books`); `input.rss` is the raw RSS XML feed fetched from that book's `url_rss`. `expected` is the full normalized object: id `librivox:<json.id>`, provider `builtin:librivox`, mediaType `audiobook`, title from `json.title`, authors as `<first_name> <last_name>` strings in payload order, languages as ISO-639-1 codes mapped from `json.language` (`English` -> `en`, `Spanish` -> `es`), coverUrl `https://archive.org/services/img/<identifier>` with the identifier after `/details/` in `json.url_iarchive` (null when `url_iarchive` is missing), durationSeconds from `json.totaltimesecs`, and chapterCount/tracks from the RSS `<item>` elements in feed order with zero-based `index`. Each track takes its `title` from `<item><title>`, `remoteUrl` from `<enclosure url>`, `byteSize` from `<enclosure length>` as an integer, and `durationMs` from `<itunes:duration>` parsed as HH:MM:SS, MM:SS, or raw seconds. Desktop: LibriVoxDataSource.ts. Android: LibriVoxDataSource.kt.",
+  "cases": [
+    {
+      "name": "The Adventures of Sherlock Holmes (English) maps to a three-track audiobook",
+      "input": {
+        "json": {
+          "id": "17",
+          "title": "The Adventures of Sherlock Holmes",
+          "description": "The Adventures of Sherlock Holmes is a collection of twelve short stories by Arthur Conan Doyle, featuring the detective Sherlock Holmes.",
+          "copyright_year": "1892",
+          "language": "English",
+          "num_sections": "3",
+          "url_rss": "https://librivox.org/rss/17",
+          "url_librivox": "https://librivox.org/the-adventures-of-sherlock-holmes-by-arthur-conan-doyle/",
+          "url_iarchive": "https://www.archive.org/details/adventures_holmes_1108_librivox",
+          "totaltime": "03:00:10",
+          "totaltimesecs": 10810,
+          "authors": [
+            {
+              "id": "305",
+              "first_name": "Arthur Conan",
+              "last_name": "Doyle",
+              "dob": "1859",
+              "dod": "1930"
+            }
+          ]
+        },
+        "rss": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n  <channel>\n    <title>The Adventures of Sherlock Holmes</title>\n    <item>\n      <title>I. A Scandal in Bohemia</title>\n      <enclosure url=\"https://archive.org/download/adventures_holmes_1108_librivox/adventuresholmes_01_doyle_64kb.mp3\" length=\"29784000\" type=\"audio/mpeg\"/>\n      <itunes:duration>01:02:03</itunes:duration>\n    </item>\n    <item>\n      <title>II. The Red-Headed League</title>\n      <enclosure url=\"https://archive.org/download/adventures_holmes_1108_librivox/adventuresholmes_02_doyle_64kb.mp3\" length=\"27896000\" type=\"audio/mpeg\"/>\n      <itunes:duration>58:07</itunes:duration>\n    </item>\n    <item>\n      <title>III. A Case of Identity</title>\n      <enclosure url=\"https://archive.org/download/adventures_holmes_1108_librivox/adventuresholmes_03_doyle_64kb.mp3\" length=\"28800000\" type=\"audio/mpeg\"/>\n      <itunes:duration>3600</itunes:duration>\n    </item>\n  </channel>\n</rss>"
+      },
+      "expected": {
+        "id": "librivox:17",
+        "provider": "builtin:librivox",
+        "mediaType": "audiobook",
+        "title": "The Adventures of Sherlock Holmes",
+        "authors": [
+          "Arthur Conan Doyle"
+        ],
+        "languages": [
+          "en"
+        ],
+        "coverUrl": "https://archive.org/services/img/adventures_holmes_1108_librivox",
+        "durationSeconds": 10810,
+        "chapterCount": 3,
+        "tracks": [
+          {
+            "index": 0,
+            "title": "I. A Scandal in Bohemia",
+            "remoteUrl": "https://archive.org/download/adventures_holmes_1108_librivox/adventuresholmes_01_doyle_64kb.mp3",
+            "durationMs": 3723000,
+            "byteSize": 29784000
+          },
+          {
+            "index": 1,
+            "title": "II. The Red-Headed League",
+            "remoteUrl": "https://archive.org/download/adventures_holmes_1108_librivox/adventuresholmes_02_doyle_64kb.mp3",
+            "durationMs": 3487000,
+            "byteSize": 27896000
+          },
+          {
+            "index": 2,
+            "title": "III. A Case of Identity",
+            "remoteUrl": "https://archive.org/download/adventures_holmes_1108_librivox/adventuresholmes_03_doyle_64kb.mp3",
+            "durationMs": 3600000,
+            "byteSize": 28800000
+          }
+        ]
+      }
+    },
+    {
+      "name": "Don Quijote de la Mancha (Spanish) maps to a two-track audiobook",
+      "input": {
+        "json": {
+          "id": "12659",
+          "title": "Don Quijote de la Mancha",
+          "description": "Don Quijote de la Mancha es una novela escrita por el español Miguel de Cervantes Saavedra, publicada en dos partes en 1605 y 1615.",
+          "copyright_year": "1605",
+          "language": "Spanish",
+          "num_sections": "2",
+          "url_rss": "https://librivox.org/rss/12659",
+          "url_librivox": "https://librivox.org/don-quijote-de-la-mancha-by-miguel-de-cervantes-saavedra/",
+          "url_iarchive": "https://www.archive.org/details/don_quijote_1207_librivox",
+          "totaltime": "02:00:05",
+          "totaltimesecs": 7205,
+          "authors": [
+            {
+              "id": "126",
+              "first_name": "Miguel de",
+              "last_name": "Cervantes Saavedra",
+              "dob": "1547",
+              "dod": "1616"
+            }
+          ]
+        },
+        "rss": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n  <channel>\n    <title>Don Quijote de la Mancha</title>\n    <item>\n      <title>Capítulo I</title>\n      <enclosure url=\"https://archive.org/download/don_quijote_1207_librivox/quijote_01_cervantes_64kb.mp3\" length=\"28840000\" type=\"audio/mpeg\"/>\n      <itunes:duration>01:00:05</itunes:duration>\n    </item>\n    <item>\n      <title>Capítulo II</title>\n      <enclosure url=\"https://archive.org/download/don_quijote_1207_librivox/quijote_02_cervantes_64kb.mp3\" length=\"28800000\" type=\"audio/mpeg\"/>\n      <itunes:duration>01:00:00</itunes:duration>\n    </item>\n  </channel>\n</rss>"
+      },
+      "expected": {
+        "id": "librivox:12659",
+        "provider": "builtin:librivox",
+        "mediaType": "audiobook",
+        "title": "Don Quijote de la Mancha",
+        "authors": [
+          "Miguel de Cervantes Saavedra"
+        ],
+        "languages": [
+          "es"
+        ],
+        "coverUrl": "https://archive.org/services/img/don_quijote_1207_librivox",
+        "durationSeconds": 7205,
+        "chapterCount": 2,
+        "tracks": [
+          {
+            "index": 0,
+            "title": "Capítulo I",
+            "remoteUrl": "https://archive.org/download/don_quijote_1207_librivox/quijote_01_cervantes_64kb.mp3",
+            "durationMs": 3605000,
+            "byteSize": 28840000
+          },
+          {
+            "index": 1,
+            "title": "Capítulo II",
+            "remoteUrl": "https://archive.org/download/don_quijote_1207_librivox/quijote_02_cervantes_64kb.mp3",
+            "durationMs": 3600000,
+            "byteSize": 28800000
+          }
+        ]
+      }
+    },
+    {
+      "name": "a book without url_iarchive has no cover and accepts MM:SS and raw-second durations",
+      "input": {
+        "json": {
+          "id": "9999",
+          "title": "Rimas y leyendas",
+          "description": "Selección de rimas y leyendas de Gustavo Adolfo Bécquer, narrada en español.",
+          "copyright_year": "1871",
+          "language": "Spanish",
+          "num_sections": "2",
+          "url_rss": "https://librivox.org/rss/9999",
+          "url_librivox": "https://librivox.org/rimas-y-leyendas-by-gustavo-adolfo-becquer/",
+          "totaltime": "00:17:04",
+          "totaltimesecs": 1024,
+          "authors": [
+            {
+              "id": "2048",
+              "first_name": "Gustavo Adolfo",
+              "last_name": "Bécquer",
+              "dob": "1836",
+              "dod": "1870"
+            }
+          ]
+        },
+        "rss": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">\n  <channel>\n    <title>Rimas y leyendas</title>\n    <item>\n      <title>Rima I</title>\n      <enclosure url=\"https://archive.org/download/rimas_leyendas_0000_librivox/rimas_01_becquer_64kb.mp3\" length=\"4992000\" type=\"audio/mpeg\"/>\n      <itunes:duration>10:24</itunes:duration>\n    </item>\n    <item>\n      <title>Rima II</title>\n      <enclosure url=\"https://archive.org/download/rimas_leyendas_0000_librivox/rimas_02_becquer_64kb.mp3\" length=\"3200000\" type=\"audio/mpeg\"/>\n      <itunes:duration>400</itunes:duration>\n    </item>\n  </channel>\n</rss>"
+      },
+      "expected": {
+        "id": "librivox:9999",
+        "provider": "builtin:librivox",
+        "mediaType": "audiobook",
+        "title": "Rimas y leyendas",
+        "authors": [
+          "Gustavo Adolfo Bécquer"
+        ],
+        "languages": [
+          "es"
+        ],
+        "coverUrl": null,
+        "durationSeconds": 1024,
+        "chapterCount": 2,
+        "tracks": [
+          {
+            "index": 0,
+            "title": "Rima I",
+            "remoteUrl": "https://archive.org/download/rimas_leyendas_0000_librivox/rimas_01_becquer_64kb.mp3",
+            "durationMs": 624000,
+            "byteSize": 4992000
+          },
+          {
+            "index": 1,
+            "title": "Rima II",
+            "remoteUrl": "https://archive.org/download/rimas_leyendas_0000_librivox/rimas_02_becquer_64kb.mp3",
+            "durationMs": 400000,
+            "byteSize": 3200000
+          }
+        ]
+      }
+    }
+  ]
+}
