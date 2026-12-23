@@ -72,13 +72,13 @@ each entry carries a download `url` and a cryptographic `signature`.
 
 ```json
 {
-  "version": "0.8.6",
+  "version": "0.8.7",
   "notes": "Example release notes.",
   "pub_date": "2026-09-28T12:00:00Z",
   "channel": "stable",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/<owner>/<repo>/releases/download/desktop-v0.8.6/Nexo.Desktop_0.8.6_x64-setup.exe",
+      "url": "https://github.com/<owner>/<repo>/releases/download/desktop-v0.8.7/Nexo.Desktop_0.8.7_x64-setup.exe",
       "signature": "<tauri-action signature>"
     }
   }
@@ -139,11 +139,11 @@ reference exactly these names.
   `productName` (`Nexo Desktop`) and the version. The released asset name
   replaces the space in the local bundle name with a dot (the release asset's
   `label` keeps the space), so a bundle built as
-  `Nexo Desktop_0.8.6_amd64.AppImage` is published as
-  `Nexo.Desktop_0.8.6_amd64.AppImage`. Published shapes:
-  `Nexo.Desktop_0.8.6_x64_en-US.msi`, `Nexo.Desktop_0.8.6_x64-setup.exe`,
-  `Nexo.Desktop_0.8.6_universal.dmg`, `Nexo.Desktop_0.8.6_amd64.AppImage`,
-  `Nexo.Desktop_0.8.6_amd64.deb`, `Nexo.Desktop-0.8.6-1.x86_64.rpm`.
+  `Nexo Desktop_0.8.7_amd64.AppImage` is published as
+  `Nexo.Desktop_0.8.7_amd64.AppImage`. Published shapes:
+  `Nexo.Desktop_0.8.7_x64_en-US.msi`, `Nexo.Desktop_0.8.7_x64-setup.exe`,
+  `Nexo.Desktop_0.8.7_universal.dmg`, `Nexo.Desktop_0.8.7_amd64.AppImage`,
+  `Nexo.Desktop_0.8.7_amd64.deb`, `Nexo.Desktop-0.8.7-1.x86_64.rpm`.
   The desktop feed (`latest.json`) is authoritative for desktop download URLs —
   clients MUST follow the feed's per-platform `url` fields, not a filename
   convention.
