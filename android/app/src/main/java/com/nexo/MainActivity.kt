@@ -72,6 +72,7 @@ import com.nexo.domain.update.UpdateNetworkGate
 import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
+import com.nexo.presentation.feature.audiobook.AudiobookPlayerController
 import com.nexo.presentation.navigation.CollectionDeepLinkParser
 import com.nexo.presentation.navigation.CollectionInstallController
 import com.nexo.presentation.navigation.DeepLinkSchemes
@@ -145,6 +146,8 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var downloadAndImportBookUseCase: DownloadAndImportBookUseCase
 
     @Inject lateinit var audiobookDownloader: com.nexo.data.audiobook.AudiobookDownloader
+
+    @Inject lateinit var audiobookPlayerController: AudiobookPlayerController
 
     @Inject lateinit var addonRegistry: AddonRegistry
 
@@ -331,6 +334,7 @@ class MainActivity : AppCompatActivity() {
                             connectivityObserver = connectivityObserver,
                             downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                             audiobookDownloader = audiobookDownloader,
+                            audiobookPlayerController = audiobookPlayerController,
                             addonRegistry = addonRegistry,
                             addonNetworkPolicyStore = addonNetworkPolicyStore,
                             addonAccessResolver = addonAccessResolver,

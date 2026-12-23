@@ -1,0 +1,549 @@
+package com.nexo.presentation.feature.audiobook
+
+import com.nexo.data.local.dao.AudiobookTrackDao
+import com.nexo.data.local.entity.AudiobookTrackEntity
+import com.nexo.data.sync.AudiobookProgressCodec
+import com.nexo.data.sync.AudiobookProgressRow
+import com.nexo.data.sync.AudiobookProgressTrack
+import com.nexo.domain.model.Book
+import com.nexo.domain.model.ReadingProgress
+import com.nexo.domain.repository.LibraryRepository
+import com.nexo.domain.repository.ReaderRepository
+import com.nexo.testutil.TEST_USER_ID
+import com.nexo.testutil.activeUserProviderFor
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AudiobookPlayerControllerTest {
+    private val bookId = "book-audio-1"
+    private val book =
+        Book(
+            id = bookId,
+            title = "The Odyssey",
+            author = "Homer",
+            coverPath = "/covers/odyssey.jpg",
+            filePath = "/audiobooks/book-audio-1",
+            format = "audiobook",
+            updatedAtEpochMillis = 1_000L,
+        )
+    private val trackEntities =
+        listOf(
+            AudiobookTrackEntity(
+                id = "$bookId:0",
+                bookId = bookId,
+                trackIndex = 0,
+                title = "Chapter 1",
+                localPath = "/audiobooks/$bookId/001.mp3",
+                remoteUrl = "https://example.invalid/001.mp3",
+                durationMs = 60_000L,
+                byteSize = 1_000L,
+            ),
+            AudiobookTrackEntity(
+                id = "$bookId:1",
+                bookId = bookId,
+                trackIndex = 1,
+                title = "Chapter 2",
+                localPath = "/audiobooks/$bookId/002.mp3",
+                remoteUrl = "https://example.invalid/002.mp3",
+                durationMs = 120_000L,
+                byteSize = 2_000L,
+            ),
+        )
+
+    private class FakePlaybackEngine : AudiobookPlaybackEngine {
+        private val _state = MutableStateFlow(AudiobookPlaybackEngineState())
+        override val state: StateFlow<AudiobookPlaybackEngineState> = _state.asStateFlow()
+
+        var lastRequest: AudiobookPlaybackRequest? = null
+        val speedCalls = mutableListOf<Float>()
+        val seekCalls = mutableListOf<Pair<Int, Long>>()
+        private var durations: List<Long> = emptyList()
+
+        override fun load(request: AudiobookPlaybackRequest) {
+            lastRequest = request
+            durations = request.items.map { it.durationMs }
+            _state.value =
+                AudiobookPlaybackEngineState(
+                    isConnected = true,
+                    currentTrackIndex = request.startIndex,
+                    positionMs = request.startPositionMs,
+                    durationMs = durations.getOrElse(request.startIndex) { 0L },
+                    totalDurationMs = durations.sum(),
+                    isPlaying = request.playWhenReady,
+                    playbackSpeed = request.playbackSpeed,
+                )
+        }
+
+        override fun play() {
+            _state.update { it.copy(isPlaying = true, ended = false) }
+        }
+
+        override fun pause() {
+            _state.update { it.copy(isPlaying = false) }
+        }
+
+        override fun seekTo(
+            trackIndex: Int,
+            positionMs: Long,
+        ) {
+            seekCalls += trackIndex to positionMs
+            _state.update { state ->
+                state.copy(
+                    currentTrackIndex = trackIndex,
+                    positionMs = positionMs,
+                    durationMs = durations.getOrElse(trackIndex) { state.durationMs },
+                    ended = false,
+                )
+            }
+        }
+
+        override fun setSpeed(speed: Float) {
+            speedCalls += speed
+            _state.update { it.copy(playbackSpeed = speed) }
+        }
+
+        fun simulateProgress(
+            trackIndex: Int,
+            positionMs: Long,
+            isPlaying: Boolean = _state.value.isPlaying,
+        ) {
+            _state.update { state ->
+                state.copy(
+                    currentTrackIndex = trackIndex,
+                    positionMs = positionMs,
+                    durationMs = durations.getOrElse(trackIndex) { state.durationMs },
+                    isPlaying = isPlaying,
+                )
+            }
+        }
+    }
+
+    private class Harness(
+        val controller: AudiobookPlayerController,
+        val engine: FakePlaybackEngine,
+        val scope: CoroutineScope,
+        val persisted: MutableList<ReadingProgress>,
+        val remote: MutableStateFlow<AudiobookProgressRow?>,
+        val readerRepository: ReaderRepository,
+    )
+
+    private fun createHarness(
+        testScheduler: kotlinx.coroutines.test.TestCoroutineScheduler,
+        localProgress: ReadingProgress? = null,
+        remoteRow: AudiobookProgressRow? = null,
+    ): Harness {
+        val trackDao = mockk<AudiobookTrackDao>()
+        coEvery { trackDao.getTracksForBook(bookId) } returns trackEntities
+        val libraryRepository = mockk<LibraryRepository>()
+        coEvery { libraryRepository.getBookById(bookId, TEST_USER_ID) } returns book
+        val persisted = mutableListOf<ReadingProgress>()
+        val readerRepository = mockk<ReaderRepository>()
+        every { readerRepository.stampNowMillis() } returns 1_000L
+        coEvery { readerRepository.getProgressForBook(bookId, TEST_USER_ID) } returns localProgress
+        coEvery { readerRepository.upsertProgress(any(), any()) } coAnswers {
+            persisted += firstArg<ReadingProgress>()
+        }
+        coEvery { readerRepository.updateBookReadingState(any(), any(), any(), any()) } returns Unit
+        val remote = MutableStateFlow(remoteRow)
+        val remoteSource =
+            object : AudiobookRemoteProgressSource {
+                override suspend fun fetch(id: String): AudiobookProgressRow? = if (id == bookId) remote.value else null
+            }
+        val engine = FakePlaybackEngine()
+        val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val controller =
+            AudiobookPlayerController(
+                trackDao = trackDao,
+                libraryRepository = libraryRepository,
+                readerRepository = readerRepository,
+                activeUserProvider = activeUserProviderFor(TEST_USER_ID),
+                remoteProgress = remoteSource,
+                engine = engine,
+                scope = scope,
+                clock = { testScheduler.currentTime },
+                persistIntervalMs = 10_000L,
+            )
+        return Harness(controller, engine, scope, persisted, remote, readerRepository)
+    }
+
+    private fun expectedWrite(
+        trackIndex: Int,
+        positionMs: Long,
+    ) = AudiobookProgressCodec.write(
+        trackIndex = trackIndex,
+        positionMs = positionMs,
+        tracks = trackEntities.map { AudiobookProgressTrack(java.io.File(it.localPath.orEmpty()).name, it.durationMs) },
+    )!!
+
+    private fun ReadingProgress.toRow() =
+        AudiobookProgressRow(
+            cfiLocation = cfiLocation,
+            updatedAt = Instant.ofEpochMilli(updatedAtEpochMillis).toString(),
+        )
+
+    @Test
+    fun `playBook loads offline tracks and resumes the codec local position`() =
+        runTest {
+            val local =
+                ReadingProgress(
+                    id = "progress-$bookId",
+                    bookId = bookId,
+                    cfiLocation = "audio:1:30000",
+                    percentage = 66.6f,
+                    updatedAtEpochMillis = 2_000L,
+                )
+            val harness = createHarness(testScheduler, localProgress = local)
+            try {
+                harness.controller.playBook(bookId)
+
+                val state = harness.controller.state.value
+                assertEquals(bookId, state.bookId)
+                assertEquals("The Odyssey", state.title)
+                assertEquals("Homer", state.author)
+                assertEquals("/covers/odyssey.jpg", state.coverPath)
+                assertEquals(2, state.tracks.size)
+                assertEquals(1, state.currentTrackIndex)
+                assertEquals(30_000L, state.positionMs)
+                assertEquals(120_000L, state.durationMs)
+                assertEquals(180_000L, state.totalDurationMs)
+                assertEquals(90_000L, state.totalElapsedMs)
+                assertTrue(state.isPlaying)
+                assertEquals(1.0f, state.playbackSpeed)
+                assertNull(state.sleepTimerRemainingMs)
+
+                val request = harness.engine.lastRequest!!
+                assertEquals(1, request.startIndex)
+                assertEquals(30_000L, request.startPositionMs)
+                assertEquals(2, request.items.size)
+                assertEquals("/audiobooks/$bookId/001.mp3", request.items[0].filePath)
+                assertEquals("Chapter 1", request.items[0].title)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `playBook prefers a strictly newer remote progress row`() =
+        runTest {
+            val local =
+                ReadingProgress(
+                    id = "progress-$bookId",
+                    bookId = bookId,
+                    cfiLocation = "audio:0:1000",
+                    percentage = 0.5f,
+                    updatedAtEpochMillis = 1_000L,
+                )
+            val remote =
+                AudiobookProgressRow(
+                    cfiLocation = "audio:1:5000",
+                    updatedAt = Instant.ofEpochMilli(5_000L).toString(),
+                )
+            val harness = createHarness(testScheduler, localProgress = local, remoteRow = remote)
+            try {
+                harness.controller.playBook(bookId)
+
+                val state = harness.controller.state.value
+                assertEquals(1, state.currentTrackIndex)
+                assertEquals(5_000L, state.positionMs)
+                assertEquals(65_000L, state.totalElapsedMs)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `playBook starts at the beginning when no progress exists`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+
+                val state = harness.controller.state.value
+                assertEquals(0, state.currentTrackIndex)
+                assertEquals(0L, state.positionMs)
+                assertEquals(0L, state.totalElapsedMs)
+                assertEquals(0f, state.overallProgress, 0.0001f)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `togglePlayPause pauses playback and persists progress immediately`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 12_000L)
+                assertTrue(harness.persisted.isEmpty())
+
+                harness.controller.togglePlayPause()
+
+                assertFalse(harness.controller.state.value.isPlaying)
+                assertEquals(1, harness.persisted.size)
+                val expected = expectedWrite(0, 12_000L)
+                val saved = harness.persisted.single()
+                assertEquals("progress-$bookId", saved.id)
+                assertEquals("audio:0:12000", saved.cfiLocation)
+                assertEquals(expected.cfiLocation, saved.cfiLocation)
+                assertEquals(expected.percentage.toFloat(), saved.percentage, 0.0001f)
+                assertEquals(expected.locatorJson, saved.locatorJson)
+                coVerify {
+                    harness.readerRepository.updateBookReadingState(bookId, TEST_USER_ID, expected.percentage.toFloat(), 1_000L)
+                }
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `periodic persistence saves every ten seconds while playing and stops when paused`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 4_000L)
+
+                advanceTimeBy(9_000L)
+                runCurrent()
+                assertTrue(harness.persisted.isEmpty())
+
+                advanceTimeBy(1_000L)
+                runCurrent()
+                assertEquals(1, harness.persisted.size)
+                assertEquals("audio:0:4000", harness.persisted.single().cfiLocation)
+
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 8_000L)
+                advanceTimeBy(10_000L)
+                runCurrent()
+                assertEquals(2, harness.persisted.size)
+                assertEquals("audio:0:8000", harness.persisted.last().cfiLocation)
+
+                harness.controller.togglePlayPause()
+                harness.persisted.clear()
+                advanceTimeBy(60_000L)
+                runCurrent()
+                assertTrue("no periodic writes while paused", harness.persisted.isEmpty())
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `seekTo clamps to the track and persists immediately`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+
+                harness.controller.seekTo(trackIndex = 1, positionMs = 999_999L)
+
+                val state = harness.controller.state.value
+                assertEquals(1, state.currentTrackIndex)
+                assertEquals(120_000L, state.positionMs)
+                assertEquals(180_000L, state.totalElapsedMs)
+                assertEquals(1 to 120_000L, harness.engine.seekCalls.last())
+                assertEquals("audio:1:120000", harness.persisted.last().cfiLocation)
+
+                harness.controller.seekTo(trackIndex = 5, positionMs = -20L)
+
+                val clamped = harness.controller.state.value
+                assertEquals(1, clamped.currentTrackIndex)
+                assertEquals(0L, clamped.positionMs)
+                assertEquals("audio:1:0", harness.persisted.last().cfiLocation)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `skip back and skip forward clamp within the current chapter`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 10_000L)
+
+                harness.controller.skipBack15s()
+                assertEquals(0L, harness.controller.state.value.positionMs)
+                assertEquals(0 to 0L, harness.engine.seekCalls.last())
+
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 20_000L)
+                harness.controller.skipForward30s()
+                assertEquals(50_000L, harness.controller.state.value.positionMs)
+                assertEquals(0 to 50_000L, harness.engine.seekCalls.last())
+
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 50_000L)
+                harness.controller.skipForward30s()
+                assertEquals(60_000L, harness.controller.state.value.positionMs)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `chapter navigation moves between tracks and persists the new chapter`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+
+                harness.controller.nextChapter()
+                assertEquals(1, harness.controller.state.value.currentTrackIndex)
+                assertEquals(0L, harness.controller.state.value.positionMs)
+                assertEquals("audio:1:0", harness.persisted.last().cfiLocation)
+
+                harness.controller.nextChapter()
+                assertEquals(1, harness.controller.state.value.currentTrackIndex)
+
+                harness.controller.previousChapter()
+                assertEquals(0, harness.controller.state.value.currentTrackIndex)
+                assertEquals("audio:0:0", harness.persisted.last().cfiLocation)
+
+                harness.controller.previousChapter()
+                assertEquals(0, harness.controller.state.value.currentTrackIndex)
+                assertEquals(0L, harness.controller.state.value.positionMs)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `a natural chapter transition persists the new track`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                assertTrue(harness.persisted.isEmpty())
+
+                harness.engine.simulateProgress(trackIndex = 1, positionMs = 0L)
+
+                assertEquals(1, harness.controller.state.value.currentTrackIndex)
+                assertEquals("audio:1:0", harness.persisted.single().cfiLocation)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `speed control accepts supported speeds and ignores unsupported ones`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                assertEquals(listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f), AUDIOBOOK_PLAYBACK_SPEEDS)
+
+                for (speed in AUDIOBOOK_PLAYBACK_SPEEDS) {
+                    harness.controller.setPlaybackSpeed(speed)
+                    assertEquals(speed, harness.controller.state.value.playbackSpeed)
+                    assertEquals(speed, harness.engine.speedCalls.last())
+                }
+
+                harness.controller.setPlaybackSpeed(3.0f)
+                assertEquals(2.5f, harness.controller.state.value.playbackSpeed)
+                assertEquals(AUDIOBOOK_PLAYBACK_SPEEDS.size, harness.engine.speedCalls.size)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `sleep timer counts down and pauses with progress persisted at expiry`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 20_000L)
+                harness.controller.setSleepTimer(15)
+
+                assertEquals(15 * 60_000L, harness.controller.state.value.sleepTimerRemainingMs)
+                assertEquals(15, harness.controller.state.value.sleepTimerPresetMinutes)
+                assertFalse(harness.controller.state.value.sleepTimerEndOfChapter)
+
+                advanceTimeBy(60_000L)
+                runCurrent()
+                assertEquals(14 * 60_000L, harness.controller.state.value.sleepTimerRemainingMs)
+                assertTrue(harness.controller.state.value.isPlaying)
+
+                val beforeExpiry = harness.persisted.size
+                advanceTimeBy(14 * 60_000L)
+                runCurrent()
+
+                val state = harness.controller.state.value
+                assertFalse(state.isPlaying)
+                assertNull(state.sleepTimerRemainingMs)
+                assertNull(state.sleepTimerPresetMinutes)
+                assertTrue(harness.persisted.size > beforeExpiry)
+                assertEquals("audio:0:20000", harness.persisted.last().cfiLocation)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `sleep timer can be turned off before expiry`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.controller.setSleepTimer(15)
+                harness.controller.setSleepTimer(null)
+
+                assertNull(harness.controller.state.value.sleepTimerRemainingMs)
+                assertNull(harness.controller.state.value.sleepTimerPresetMinutes)
+
+                advanceTimeBy(20 * 60_000L)
+                runCurrent()
+                assertTrue(harness.controller.state.value.isPlaying)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `end of chapter sleep timer pauses when the chapter changes`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 30_000L)
+                harness.controller.setSleepTimerEndOfChapter()
+
+                assertTrue(harness.controller.state.value.sleepTimerEndOfChapter)
+                assertEquals(30_000L, harness.controller.state.value.sleepTimerRemainingMs)
+
+                harness.engine.simulateProgress(trackIndex = 1, positionMs = 0L)
+                advanceTimeBy(1_000L)
+                runCurrent()
+
+                val state = harness.controller.state.value
+                assertFalse(state.isPlaying)
+                assertNull(state.sleepTimerRemainingMs)
+                assertFalse(state.sleepTimerEndOfChapter)
+                assertEquals("audio:1:0", harness.persisted.last().cfiLocation)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+}

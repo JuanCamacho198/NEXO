@@ -3,6 +3,7 @@ package com.nexo.presentation.navigation
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,7 +84,9 @@ import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.GetStatisticsUseCase
 import com.nexo.presentation.debug.DebugPanel
+import com.nexo.presentation.feature.audiobook.AudiobookPlayerController
 import com.nexo.presentation.feature.audiobook.AudiobookPlayerScreen
+import com.nexo.presentation.feature.audiobook.MiniAudiobookPlayer
 import com.nexo.presentation.feature.highlights.HighlightsScreen
 import com.nexo.presentation.feature.streak.StreakSheet
 import com.nexo.presentation.navigation.InstallDeepLinkController
@@ -180,6 +183,7 @@ fun NexoNavHost(
     connectivityObserver: ConnectivityObserver,
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase,
     audiobookDownloader: AudiobookDownloader? = null,
+    audiobookPlayerController: AudiobookPlayerController,
     addonRegistry: AddonRegistry,
     addonNetworkPolicyStore: AddonNetworkPolicyStore,
     addonAccessResolver: AddonAccessResolver,
@@ -555,10 +559,23 @@ fun NexoNavHost(
                         }
                     },
                     bottomBar = {
-                        if (isAuthenticated) {
-                            val currentBackStack = navController.currentBackStackEntryAsState().value
-                            val currentRoute = currentBackStack?.destination?.route
-                            if (currentRoute != null && currentRoute in bottomNavRoutes) {
+                        val currentBackStack = navController.currentBackStackEntryAsState().value
+                        val currentRoute = currentBackStack?.destination?.route
+                        val audiobookState by audiobookPlayerController.state.collectAsStateWithLifecycle()
+                        Column {
+                            if (audiobookState.bookId != null && currentRoute != NexoDestination.AudiobookPlayer.route) {
+                                MiniAudiobookPlayer(
+                                    state = audiobookState,
+                                    onOpen = {
+                                        audiobookState.bookId?.let { id ->
+                                            navController.navigate(audiobookPlayerRoute(id)) { launchSingleTop = true }
+                                        }
+                                    },
+                                    onTogglePlayPause = audiobookPlayerController::togglePlayPause,
+                                    onSkipBack = audiobookPlayerController::skipBack15s,
+                                )
+                            }
+                            if (isAuthenticated && currentRoute != null && currentRoute in bottomNavRoutes) {
                                 val bottomNavItems =
                                     bottomNavDestinations.map { dest ->
                                         BottomNavItem(dest.route, dest.labelRes, checkNotNull(dest.icon), dest.selectedIcon ?: checkNotNull(dest.icon))
@@ -684,8 +701,7 @@ fun NexoNavHost(
                                 AudiobookPlayerScreen(
                                     contentPadding = innerPadding,
                                     bookId = audiobookId,
-                                    libraryRepository = libraryRepository,
-                                    activeUserProvider = activeUserProvider,
+                                    controller = audiobookPlayerController,
                                     onNavigateBack = { navController.popBackStack() },
                                 )
                             }

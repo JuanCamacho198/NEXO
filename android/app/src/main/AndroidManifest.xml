@@ -199,6 +199,18 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- WU4B: Media3 MediaSessionService for offline audiobook playback.
+             The intent-filter exposes the session to system media controls
+             (notification, lockscreen, Bluetooth/headphones). -->
+        <service
+            android:name="com.nexo.presentation.feature.audiobook.AudiobookPlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
