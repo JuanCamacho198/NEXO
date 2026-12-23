@@ -1,0 +1,298 @@
+<script lang="ts">
+  import Bookmark from 'lucide-svelte/icons/bookmark';
+  import FileText from 'lucide-svelte/icons/file-text';
+  import Headphones from 'lucide-svelte/icons/headphones';
+  import ListMusic from 'lucide-svelte/icons/list-music';
+  import Trash2 from 'lucide-svelte/icons/trash-2';
+  import type { MessageKey } from '$lib/shared/i18n/messages.en';
+  import { formatTrackDuration } from '$lib/shared/books/audiobookFormat';
+  import { parseAudioPosition, type AudioPosition } from '$lib/shared/sync/audiobookProgress';
+  import type { BookmarkItem } from '$lib/features/reader/chrome/bookmarksState.svelte';
+  import type { AudiobookTrackItem } from './audiobookPlayerStore.svelte';
+
+  type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+  type CompanionTab = 'chapters' | 'text';
+
+  let {
+    t,
+    tracks,
+    currentTrackIndex,
+    loading,
+    bookmarks,
+    bookmarksLoading,
+    activeTab,
+    onTabChange,
+    onSelectChapter,
+    onSelectBookmark,
+    onDeleteBookmark,
+    fullscreen = false,
+  }: {
+    t: Translate;
+    tracks: AudiobookTrackItem[];
+    currentTrackIndex: number;
+    loading: boolean;
+    bookmarks: BookmarkItem[];
+    bookmarksLoading: boolean;
+    activeTab: CompanionTab;
+    onTabChange: (tab: CompanionTab) => void;
+    onSelectChapter: (index: number) => void;
+    onSelectBookmark: (position: AudioPosition) => void;
+    onDeleteBookmark: (id: string) => void;
+    fullscreen?: boolean;
+  } = $props();
+
+  const audioBookmarks = $derived.by(() => {
+    return bookmarks
+      .map((bookmark) => ({ bookmark, position: parseAudioPosition(bookmark.cfiLocation) }))
+      .filter(
+        (entry): entry is { bookmark: BookmarkItem; position: AudioPosition } =>
+          entry.position !== null,
+      )
+      .sort(
+        (first, second) =>
+          first.position.trackIndex - second.position.trackIndex ||
+          first.position.positionMs - second.position.positionMs,
+      );
+  });
+
+  function bookmarkTitle(bookmark: BookmarkItem, trackIndex: number): string {
+    const own = bookmark.title?.trim();
+    if (own && !/^Page \d+$/.test(own)) return own;
+    const track =
+      tracks.find((item, index) => (item.trackIndex ?? index) === trackIndex) ?? tracks[trackIndex];
+    return track?.title ?? t('audiobook.player.chapterNumber', { number: trackIndex + 1 });
+  }
+</script>
+
+{#snippet tabButton(tab: CompanionTab, labelKey: MessageKey, controls: string)}
+  <button
+    type="button"
+    role="tab"
+    id="audiobook-companion-tab-{tab}"
+    aria-selected={activeTab === tab}
+    aria-controls={controls}
+    data-testid="audiobook-player-companion-tab-{tab}"
+    onclick={() => onTabChange(tab)}
+    class="cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none {activeTab ===
+    tab
+      ? 'bg-(--audiobook-accent) text-(--audiobook-accent-ink) shadow-sm'
+      : 'text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
+  >
+    {t(labelKey)}
+  </button>
+{/snippet}
+
+<aside
+  data-testid="audiobook-player-companion"
+  aria-label={t('audiobook.player.companion')}
+  class="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-(--radius-2xl) border border-(--audiobook-glass-border) bg-(--audiobook-glass) backdrop-blur-2xl"
+>
+  <div
+    class="flex shrink-0 items-center justify-between gap-3 border-b border-(--audiobook-glass-border) px-4 py-3 sm:px-5"
+  >
+    <div
+      role="tablist"
+      aria-label={t('audiobook.player.companion')}
+      class="inline-flex items-center gap-0.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) p-1"
+    >
+      {@render tabButton(
+        'chapters',
+        'audiobook.player.chapters',
+        'audiobook-companion-panel-chapters',
+      )}
+      {@render tabButton('text', 'audiobook.player.textTab', 'audiobook-companion-panel-text')}
+    </div>
+    <span class="hidden text-xs text-(--color-text-muted) sm:inline">
+      {t('audiobook.chapterCount', { count: tracks.length })}
+    </span>
+  </div>
+
+  <div class="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5 {fullscreen ? 'pb-28' : ''}">
+    {#if activeTab === 'chapters'}
+      <div
+        role="tabpanel"
+        id="audiobook-companion-panel-chapters"
+        aria-labelledby="audiobook-companion-tab-chapters"
+        class="mx-auto flex w-full max-w-2xl flex-col gap-7"
+      >
+        <section aria-labelledby="audiobook-companion-chapters-heading">
+          <div class="mb-2 flex items-center justify-between gap-2 px-1">
+            <h2
+              id="audiobook-companion-chapters-heading"
+              class="m-0 flex items-center gap-2 text-sm font-semibold text-(--color-primary)"
+            >
+              <ListMusic size={16} strokeWidth={2} aria-hidden="true" />
+              {t('audiobook.player.chapters')}
+            </h2>
+          </div>
+
+          {#if loading}
+            <p role="status" class="px-1 text-sm text-(--color-text-muted)">
+              {t('audiobook.player.loading')}
+            </p>
+          {:else if tracks.length === 0}
+            <p class="px-1 text-sm text-(--color-text-muted)">{t('audiobook.player.empty')}</p>
+          {:else}
+            <ol
+              class="m-0 flex list-none flex-col gap-1 p-0"
+              data-testid="audiobook-player-chapters"
+            >
+              {#each tracks as track, index (track.id)}
+                {@const active = index === currentTrackIndex}
+                <li>
+                  <button
+                    type="button"
+                    data-testid={`audiobook-player-chapter-${index}`}
+                    aria-current={active ? 'true' : undefined}
+                    onclick={() => onSelectChapter(index)}
+                    style={active
+                      ? 'background: color-mix(in srgb, var(--audiobook-accent) 16%, transparent);'
+                      : undefined}
+                    class="flex w-full cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-none {active
+                      ? 'text-(--color-primary)'
+                      : 'text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
+                  >
+                    <span
+                      class="flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums {active
+                        ? 'bg-(--audiobook-accent) text-(--audiobook-accent-ink)'
+                        : 'bg-(--audiobook-tile) text-(--color-text-muted)'}"
+                    >
+                      {index + 1}
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate font-medium">{track.title}</span>
+                      <span class="mt-0.5 block text-xs tabular-nums text-(--color-text-muted)">
+                        {formatTrackDuration(track.durationMs)}
+                      </span>
+                    </span>
+                    {#if active}
+                      <Headphones
+                        size={16}
+                        strokeWidth={1.9}
+                        class="shrink-0 text-(--color-primary)"
+                        aria-hidden="true"
+                      />
+                    {/if}
+                  </button>
+                </li>
+              {/each}
+            </ol>
+          {/if}
+        </section>
+
+        <section
+          aria-labelledby="audiobook-companion-bookmarks-heading"
+          data-testid="audiobook-player-bookmarks"
+        >
+          <div class="mb-2 flex items-center justify-between gap-2 px-1">
+            <h2
+              id="audiobook-companion-bookmarks-heading"
+              class="m-0 flex items-center gap-2 text-sm font-semibold text-(--color-primary)"
+            >
+              <Bookmark size={16} strokeWidth={2} aria-hidden="true" />
+              {t('audiobook.player.audioBookmarks')}
+            </h2>
+            {#if audioBookmarks.length > 0}
+              <span class="text-xs tabular-nums text-(--color-text-muted)">
+                {audioBookmarks.length}
+              </span>
+            {/if}
+          </div>
+
+          {#if bookmarksLoading && audioBookmarks.length === 0}
+            <p role="status" class="px-1 text-sm text-(--color-text-muted)">
+              {t('settings.loadingBookmarks')}
+            </p>
+          {:else if audioBookmarks.length === 0}
+            <div
+              class="rounded-2xl border border-dashed border-(--audiobook-glass-border) bg-(--audiobook-tile) px-4 py-4"
+              data-testid="audiobook-player-bookmarks-empty"
+            >
+              <p class="m-0 text-sm font-medium text-(--color-primary)">
+                {t('audiobook.player.noBookmarks')}
+              </p>
+              <p class="mt-1 text-xs text-(--color-text-muted)">
+                {t('audiobook.player.bookmarkHint')}
+              </p>
+            </div>
+          {:else}
+            <ul
+              class="m-0 flex list-none flex-col gap-1 p-0"
+              data-testid="audiobook-player-bookmark-list"
+            >
+              {#each audioBookmarks as entry (entry.bookmark.id)}
+                <li
+                  class="group flex items-center gap-1 rounded-2xl transition-colors hover:bg-(--audiobook-tile-hover)"
+                >
+                  <button
+                    type="button"
+                    data-testid={`audiobook-player-bookmark-${entry.bookmark.id}`}
+                    onclick={() => onSelectBookmark(entry.position)}
+                    class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none"
+                  >
+                    <span
+                      class="flex size-8 shrink-0 items-center justify-center rounded-full bg-(--audiobook-tile) text-(--color-primary)"
+                    >
+                      <Bookmark size={15} strokeWidth={1.9} aria-hidden="true" />
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate text-sm font-medium text-(--color-primary)">
+                        {bookmarkTitle(entry.bookmark, entry.position.trackIndex)}
+                      </span>
+                      <span class="mt-0.5 block text-xs tabular-nums text-(--color-text-muted)">
+                        {formatTrackDuration(entry.position.positionMs)}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => onDeleteBookmark(entry.bookmark.id)}
+                    data-testid={`audiobook-player-bookmark-delete-${entry.bookmark.id}`}
+                    aria-label={t('settings.deleteBookmark')}
+                    title={t('settings.deleteBookmark')}
+                    class="mr-1 inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none"
+                  >
+                    <Trash2 size={15} strokeWidth={1.9} aria-hidden="true" />
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      </div>
+    {:else}
+      <div
+        role="tabpanel"
+        id="audiobook-companion-panel-text"
+        aria-labelledby="audiobook-companion-tab-text"
+        class="mx-auto flex h-full w-full max-w-2xl flex-col justify-center py-6"
+      >
+        <div
+          data-testid="audiobook-player-follow-along"
+          class="rounded-(--radius-2xl) border border-dashed border-(--audiobook-glass-border) bg-(--audiobook-tile) px-6 py-10 text-center"
+        >
+          <span
+            class="mx-auto flex size-12 items-center justify-center rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) text-(--color-primary)"
+          >
+            <FileText size={20} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          <h2
+            class="mt-4 mb-1.5 font-serif text-xl font-semibold text-(--color-primary)"
+            style="font-family: var(--font-serif)"
+          >
+            {t('audiobook.player.followAlong')}
+          </h2>
+          <p class="mx-auto m-0 max-w-sm text-sm text-(--color-text-muted)">
+            {t('audiobook.player.followAlongHint')}
+          </p>
+          <div aria-hidden="true" class="mx-auto mt-7 flex max-w-sm flex-col gap-2.5">
+            <span class="h-2.5 w-full rounded-full bg-(--audiobook-wave-muted)"></span>
+            <span class="h-2.5 w-11/12 rounded-full bg-(--audiobook-wave-muted)"></span>
+            <span class="h-2.5 w-4/5 rounded-full bg-(--audiobook-wave-muted)"></span>
+            <span class="h-2.5 w-2/3 rounded-full bg-(--audiobook-wave-muted)"></span>
+          </div>
+        </div>
+      </div>
+    {/if}
+  </div>
+</aside>

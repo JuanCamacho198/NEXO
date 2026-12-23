@@ -2,11 +2,22 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AudiobookPlayerShell from '$lib/features/audiobook/AudiobookPlayerShell.svelte';
 import type { ReaderBook } from '$lib/shared/types';
+import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
+import type { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
+import {
+  createBookmarksState,
+  type BookmarkItem,
+} from '$lib/features/reader/chrome/bookmarksState.svelte';
 import { cleanupPlayerHarnesses, createPlayerHarness } from '../audiobook/audiobookTestDoubles';
+
+type AudiobookBook = ReaderBook & {
+  narrator?: string | null;
+  narrators?: string[] | null;
+};
 
 const t = (key: string): string => key;
 
-function fakeBook(overrides: Partial<ReaderBook> = {}): ReaderBook {
+function fakeBook(overrides: Partial<AudiobookBook> = {}): AudiobookBook {
   return {
     id: 'book-1',
     title: 'Pride and Prejudice',
@@ -50,10 +61,32 @@ function fakeTracks() {
   ];
 }
 
+function createFakeBookmarks(initial: BookmarkItem[] = []) {
+  const rows = [...initial];
+  const listBookmarks = vi.fn(async (bookId?: string) =>
+    rows.filter((row) => !bookId || row.bookId === bookId).map((row) => ({ ...row })),
+  );
+  const saveBookmark = vi.fn(async (input: BookmarkItem) => {
+    rows.push({ ...input });
+  });
+  const deleteBookmark = vi.fn(async (id: string) => {
+    const index = rows.findIndex((row) => row.id === id);
+    if (index >= 0) rows.splice(index, 1);
+  });
+  const viewerPort = {
+    listBookmarks,
+    saveBookmark,
+    deleteBookmark,
+  } as unknown as ViewerPort;
+  const outboxDao = { add: vi.fn().mockResolvedValue('outbox-id') } as unknown as SyncOutboxDao;
+  const state = createBookmarksState({ viewerPort, outboxDao });
+  return { state, rows, listBookmarks, saveBookmark, deleteBookmark };
+}
+
 describe('AudiobookPlayerShell', () => {
   afterEach(() => cleanupPlayerHarnesses());
 
-  it('renders cover, title, author, chapter list and fires back', async () => {
+  it('renders cover, title, author, narrator, and fires back', async () => {
     const harness = createPlayerHarness({
       tracks: fakeTracks(),
       book: {
@@ -63,17 +96,33 @@ describe('AudiobookPlayerShell', () => {
         coverPath: '/covers/book-1.jpg',
       },
     });
+    const bookmarks = createFakeBookmarks();
     const onBack = vi.fn();
     render(AudiobookPlayerShell, {
-      props: { book: fakeBook(), t, onBack, player: harness.store },
+      props: {
+        book: fakeBook({ narrators: ['Rosalind Clarke'] }),
+        t,
+        onBack,
+        player: harness.store,
+        bookmarks: bookmarks.state,
+      },
     });
 
     expect(screen.getByText('Pride and Prejudice')).toBeInTheDocument();
     expect(screen.getByText('Jane Austen')).toBeInTheDocument();
+    expect(screen.getByTestId('audiobook-player-narrator')).toBeInTheDocument();
+    expect(screen.getByTestId('audiobook-player-cover')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-backdrop')).toBeInTheDocument(),
+    );
+    await waitFor(() => expect(screen.getByText('Chapter One')).toBeInTheDocument());
+    expect(screen.getByTestId('audiobook-player-shell')).toHaveAttribute('data-layout', 'audio');
+    expect(screen.queryByTestId('audiobook-player-companion')).not.toBeInTheDocument();
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    expect(screen.getByTestId('audiobook-player-shell')).toHaveAttribute('data-layout', 'split');
     await waitFor(() => expect(screen.getByText('Chapter Two')).toBeInTheDocument());
-    expect(screen.getAllByText('Chapter One').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('12:34').length).toBeGreaterThan(0);
-    expect(screen.getByText('1:02:03')).toBeInTheDocument();
+    expect(screen.getByTestId('audiobook-player-chapters')).toBeInTheDocument();
     expect(harness.loadTracks).toHaveBeenCalledWith('book-1');
     expect(harness.store.isPlaying).toBe(true);
 
@@ -84,26 +133,29 @@ describe('AudiobookPlayerShell', () => {
 
   it('shows the not-found copy when the book row vanished', () => {
     const harness = createPlayerHarness();
+    const bookmarks = createFakeBookmarks();
     render(AudiobookPlayerShell, {
-      props: { book: null, t, onBack: vi.fn(), player: harness.store },
+      props: { book: null, t, onBack: vi.fn(), player: harness.store, bookmarks: bookmarks.state },
     });
     expect(screen.getByText('audiobook.player.notFound')).toBeInTheDocument();
     expect(harness.loadTracks).not.toHaveBeenCalled();
   });
 
-  it('wires transport, scrubber, selects and chapter jump to the store', async () => {
+  it('wires transport, waveform scrubber, quick actions and chapter jump to the store', async () => {
     const harness = createPlayerHarness({
       tracks: fakeTracks(),
       local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
     });
+    const bookmarks = createFakeBookmarks();
     const { store } = harness;
     render(AudiobookPlayerShell, {
-      props: { book: fakeBook(), t, onBack: vi.fn(), player: store },
+      props: { book: fakeBook(), t, onBack: vi.fn(), player: store, bookmarks: bookmarks.state },
     });
 
     await waitFor(() =>
       expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
     );
+    expect(screen.getByTestId('audiobook-player-waveform')).toBeInTheDocument();
     expect(store.positionMs).toBe(20_000);
     expect(screen.getByTestId('audiobook-player-elapsed')).toHaveTextContent('0:20');
     expect(screen.getByTestId('audiobook-player-remaining')).toHaveTextContent('-12:14');
@@ -126,22 +178,43 @@ describe('AudiobookPlayerShell', () => {
     await fireEvent.click(screen.getByTestId('audiobook-player-toggle'));
     await waitFor(() => expect(store.isPlaying).toBe(true));
 
-    const speed = screen.getByTestId('audiobook-player-speed');
-    await fireEvent.change(speed, { target: { value: '1.5' } });
+    const speedAction = screen.getByTestId('audiobook-player-action-speed');
+    expect(speedAction).toHaveTextContent('1.0x');
+    await fireEvent.click(speedAction);
+    expect(screen.getByTestId('audiobook-player-speed-menu')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('audiobook-player-speed-1.5'));
     expect(store.playbackRate).toBe(1.5);
+    expect(screen.getByTestId('audiobook-player-action-speed')).toHaveTextContent('1.5x');
 
-    const sleep = screen.getByTestId('audiobook-player-sleep-timer');
-    await fireEvent.change(sleep, { target: { value: '15' } });
+    await fireEvent.click(screen.getByTestId('audiobook-player-action-sleep'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-sleep-15'));
     expect(store.sleepTimerMode).toBe('minutes');
     expect(store.sleepTimerMinutes).toBe(15);
-    await fireEvent.change(sleep, { target: { value: '60' } });
+    expect(screen.getByTestId('audiobook-player-sleep-badge')).toHaveTextContent('15:00');
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-action-sleep'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-sleep-60'));
     expect(store.sleepTimerMinutes).toBe(60);
-    await fireEvent.change(sleep, { target: { value: 'end_of_chapter' } });
+    expect(screen.getByTestId('audiobook-player-sleep-badge')).toHaveTextContent('1:00:00');
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-action-sleep'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-sleep-end_of_chapter'));
     expect(store.sleepTimerMode).toBe('end_of_chapter');
     expect(store.sleepTimerRemainingMs).toBeNull();
-    await fireEvent.change(sleep, { target: { value: 'off' } });
-    expect(store.sleepTimerMode).toBe('off');
+    expect(screen.getByTestId('audiobook-player-sleep-badge')).toHaveTextContent(
+      'audiobook.player.endOfChapterBadge',
+    );
 
+    await fireEvent.click(screen.getByTestId('audiobook-player-action-sleep'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-sleep-off'));
+    expect(store.sleepTimerMode).toBe('off');
+    expect(screen.queryByTestId('audiobook-player-sleep-badge')).not.toBeInTheDocument();
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-action-chapters'));
+    expect(screen.getByTestId('audiobook-player-shell')).toHaveAttribute('data-layout', 'split');
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-chapter-1')).toBeInTheDocument(),
+    );
     await fireEvent.click(screen.getByTestId('audiobook-player-chapter-1'));
     expect(store.currentTrackIndex).toBe(1);
     expect(store.positionMs).toBe(0);
@@ -152,14 +225,187 @@ describe('AudiobookPlayerShell', () => {
     expect(store.currentTrackIndex).toBe(0);
   });
 
+  it('switches between audio, 50/50 split, text placeholder and fullscreen modes', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const bookmarks = createFakeBookmarks();
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook(),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: bookmarks.state,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('audiobook-player-layout-audio')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.queryByTestId('audiobook-player-companion')).not.toBeInTheDocument();
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    expect(screen.getByTestId('audiobook-player-shell')).toHaveAttribute('data-layout', 'split');
+    expect(screen.getByTestId('audiobook-player-companion')).toBeInTheDocument();
+    expect(screen.getByTestId('audiobook-player-bookmarks')).toBeInTheDocument();
+    expect(screen.getByTestId('audiobook-player-bookmarks-empty')).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
+    expect(screen.getByTestId('audiobook-player-follow-along')).toBeInTheDocument();
+    expect(screen.getByTestId('audiobook-player-follow-along')).toHaveTextContent(
+      'audiobook.player.followAlong',
+    );
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-chapters'));
+    expect(screen.getByTestId('audiobook-player-chapters')).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-fullscreen'));
+    expect(screen.getByTestId('audiobook-player-shell')).toHaveAttribute(
+      'data-layout',
+      'fullscreen',
+    );
+    expect(screen.getByTestId('audiobook-player-companion')).toBeInTheDocument();
+    const fullscreenBar = screen.getByTestId('audiobook-player-fullscreen-bar');
+    expect(fullscreenBar).toBeInTheDocument();
+    expect(screen.getByTestId('audiobook-player-fullscreen-skip-back')).toBeInTheDocument();
+    expect(screen.getByTestId('audiobook-player-fullscreen-toggle')).toBeInTheDocument();
+    expect(screen.getByTestId('audiobook-player-fullscreen-skip-forward')).toBeInTheDocument();
+    expect(fullscreenBar).toHaveTextContent('Chapter One');
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-exit-fullscreen'));
+    expect(screen.getByTestId('audiobook-player-shell')).toHaveAttribute('data-layout', 'split');
+    expect(screen.queryByTestId('audiobook-player-fullscreen-bar')).not.toBeInTheDocument();
+  });
+
+  it('highlights waveform bars for the current chapter and respects reduced motion', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const bookmarks = createFakeBookmarks();
+    const { unmount } = render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook(),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: bookmarks.state,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-waveform')).toBeInTheDocument(),
+    );
+    const waveform = screen.getByTestId('audiobook-player-waveform');
+    const bars = Array.from(waveform.querySelectorAll<HTMLElement>('[data-wave-active]'));
+    expect(bars).toHaveLength(48);
+    const activeBars = () => bars.filter((bar) => bar.dataset.waveActive === 'true');
+    expect(activeBars()).toHaveLength(1);
+    expect(activeBars()[0]?.className).toContain('animate-[audiobook-wave-pulse');
+
+    const scrubber = screen.getByTestId('audiobook-player-scrubber');
+    await fireEvent.input(scrubber, { target: { value: '60000' } });
+    await waitFor(() => expect(activeBars()).toHaveLength(4));
+
+    unmount();
+
+    const originalMatchMedia = globalThis.matchMedia;
+    globalThis.matchMedia = ((query: string) => ({
+      matches: true,
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      const reducedHarness = createPlayerHarness({
+        tracks: fakeTracks(),
+        local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+      });
+      render(AudiobookPlayerShell, {
+        props: {
+          book: fakeBook(),
+          t,
+          onBack: vi.fn(),
+          player: reducedHarness.store,
+          bookmarks: createFakeBookmarks().state,
+        },
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('audiobook-player-waveform')).toBeInTheDocument(),
+      );
+      const reducedWaveform = screen.getByTestId('audiobook-player-waveform');
+      const reducedActive = Array.from(
+        reducedWaveform.querySelectorAll<HTMLElement>('[data-wave-active="true"]'),
+      );
+      expect(reducedActive[0]?.className).not.toContain('animate-[audiobook-wave-pulse');
+    } finally {
+      globalThis.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('saves an audio bookmark, confirms it and lists it in the companion panel', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const bookmarks = createFakeBookmarks();
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook(),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: bookmarks.state,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-action-bookmark'));
+
+    await waitFor(() => expect(bookmarks.saveBookmark).toHaveBeenCalledTimes(1));
+    const saved = bookmarks.saveBookmark.mock.calls[0]![0] as BookmarkItem;
+    expect(saved.bookId).toBe('book-1');
+    expect(saved.pageNumber).toBe(0);
+    expect(saved.title).toBe('Chapter One');
+    expect(saved.cfiLocation).toBe('audio:0:20000');
+    expect(saved.locatorJson).toContain('"positionMs":20000');
+
+    const toast = await screen.findByTestId('audiobook-player-bookmark-toast');
+    expect(toast).toHaveTextContent('audiobook.player.bookmarkSaved');
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    await waitFor(() => expect(bookmarks.listBookmarks).toHaveBeenCalledTimes(2));
+    const bookmarkRow = await screen.findByTestId(`audiobook-player-bookmark-${saved.id}`);
+    expect(bookmarkRow).toHaveTextContent('Chapter One');
+    expect(bookmarkRow).toHaveTextContent('0:20');
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-skip-forward'));
+    expect(harness.store.positionMs).toBe(50_000);
+    await fireEvent.click(bookmarkRow);
+    expect(harness.store.positionMs).toBe(20_000);
+  });
+
   it('supports Space, ArrowLeft and ArrowRight keyboard shortcuts', async () => {
     const harness = createPlayerHarness({
       tracks: fakeTracks(),
       local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
     });
+    const bookmarks = createFakeBookmarks();
     const { store } = harness;
     render(AudiobookPlayerShell, {
-      props: { book: fakeBook(), t, onBack: vi.fn(), player: store },
+      props: { book: fakeBook(), t, onBack: vi.fn(), player: store, bookmarks: bookmarks.state },
     });
 
     await waitFor(() =>

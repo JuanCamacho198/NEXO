@@ -32,9 +32,11 @@ describe('AudiobookMiniPlayer', () => {
     expect(screen.getByText('Pride and Prejudice')).toBeInTheDocument();
     expect(screen.getByText('Chapter One')).toBeInTheDocument();
     expect(screen.getByTestId('audiobook-mini-progress')).toHaveAttribute('aria-valuenow', '33');
-    expect(screen.getByTestId('audiobook-mini-player').querySelector('img')).toHaveAttribute(
-      'src',
-      store.coverUrl,
+    expect(screen.getByTestId('audiobook-mini-cover')).toHaveAttribute('src', store.coverUrl);
+    expect(screen.getByTestId('audiobook-mini-backdrop')).toHaveAttribute('src', store.coverUrl);
+    expect(screen.getByTestId('audiobook-mini-progress-fill')).toHaveAttribute(
+      'style',
+      expect.stringContaining('width: 33'),
     );
 
     await fireEvent.click(screen.getByTestId('audiobook-mini-open'));
