@@ -956,6 +956,34 @@ object NetworkModule {
             audiobooksDir = java.io.File(context.filesDir, "audiobooks"),
         )
 
+    @Provides
+    @Singleton
+    fun provideTranscriptionModelManager(
+        @ApplicationContext context: Context,
+        @Named(CATALOG_HTTP_CLIENT) client: HttpClient,
+    ): com.nexo.data.audiobook.TranscriptionModelManager =
+        com.nexo.data.audiobook.TranscriptionModelManager(
+            fileSource = KtorCatalogFileDownloader(client),
+            modelsDir = java.io.File(context.filesDir, "models/transcription"),
+        )
+
+    @Provides
+    @Singleton
+    fun provideAudiobookTranscriptRemoteSource(): com.nexo.data.remote.supabase.AudiobookTranscriptRemoteSource =
+        com.nexo.data.remote.supabase
+            .SupabaseAudiobookTranscriptRemoteSource()
+
+    @Provides
+    @Singleton
+    fun provideSupabaseAudiobookTranscriptSync(
+        remote: com.nexo.data.remote.supabase.AudiobookTranscriptRemoteSource,
+        sessionManager: SessionManager,
+    ): com.nexo.data.remote.supabase.SupabaseAudiobookTranscriptSync =
+        com.nexo.data.remote.supabase.SupabaseAudiobookTranscriptSync(
+            remote = remote,
+            currentUserId = { sessionManager.ensureFreshSession().getOrNull()?.userId },
+        )
+
     // ── Reader-selection translation + definition ───────────────────────
 
     @Provides

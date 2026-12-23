@@ -2,15 +2,19 @@ package com.nexo.di.modules
 
 import android.content.Context
 import com.nexo.data.audiobook.AudiobookDownloader
+import com.nexo.data.audiobook.TranscriptionModelManager
 import com.nexo.data.local.dao.AudiobookTrackDao
+import com.nexo.data.remote.supabase.SupabaseAudiobookTranscriptSync
 import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
+import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.feature.audiobook.AudiobookPlaybackEngine
 import com.nexo.presentation.feature.audiobook.AudiobookPlayerController
 import com.nexo.presentation.feature.audiobook.AudiobookRemoteProgressSource
 import com.nexo.presentation.feature.audiobook.Media3PlaybackEngine
+import com.nexo.presentation.feature.audiobook.SharedPreferencesAudiobookAudioSettingsStore
 import com.nexo.presentation.feature.audiobook.SupabaseAudiobookRemoteProgressSource
 import dagger.Module
 import dagger.Provides
@@ -40,13 +44,17 @@ object AudiobookModule {
     @Provides
     @Singleton
     fun provideAudiobookPlayerController(
+        @ApplicationContext context: Context,
         trackDao: AudiobookTrackDao,
         libraryRepository: LibraryRepository,
         readerRepository: ReaderRepository,
+        readingStatsRepository: ReadingStatsRepository,
         activeUserProvider: ActiveUserProvider,
         remoteProgress: AudiobookRemoteProgressSource,
         engine: AudiobookPlaybackEngine,
         audiobookDownloader: AudiobookDownloader,
+        transcriptionModelManager: TranscriptionModelManager,
+        transcriptSync: SupabaseAudiobookTranscriptSync,
     ): AudiobookPlayerController =
         AudiobookPlayerController(
             trackDao = trackDao,
@@ -57,5 +65,9 @@ object AudiobookModule {
             engine = engine,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             offlineDownloader = audiobookDownloader,
+            audioSettingsStore = SharedPreferencesAudiobookAudioSettingsStore(context),
+            readingStatsRepository = readingStatsRepository,
+            transcriptionModelManager = transcriptionModelManager,
+            transcriptSync = transcriptSync,
         )
 }

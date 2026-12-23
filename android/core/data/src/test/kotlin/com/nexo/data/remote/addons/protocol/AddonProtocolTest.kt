@@ -299,7 +299,8 @@ class AddonProtocolTest {
     @Test
     fun `constants freeze the protocol values`() {
         assertEquals("book", AddonProtocolConstants.TYPE_BOOK)
-        assertEquals(listOf("audiobook", "comic"), AddonProtocolConstants.RESERVED_TYPES)
+        assertEquals("audiobook", AddonProtocolConstants.TYPE_AUDIOBOOK)
+        assertEquals(listOf("comic"), AddonProtocolConstants.RESERVED_TYPES)
         assertEquals(
             listOf(
                 "gutenberg:",
@@ -459,13 +460,28 @@ class AddonProtocolTest {
 
     @Test
     fun `parseManifestV3 rejects a reserved type`() {
-        val source = manifestObject().put("types", JSONArray().put("book").put("audiobook"))
+        val source = manifestObject().put("types", JSONArray().put("book").put("comic"))
 
-        assertTrue(AddonProtocolConstants.RESERVED_TYPES.contains("audiobook"))
+        assertTrue(AddonProtocolConstants.RESERVED_TYPES.contains("comic"))
         assertEquals(
             AddonFetchErrorCode.UNSUPPORTED_TYPE,
             codeOf { parseManifest(source.toString()) },
         )
+    }
+
+    @Test
+    fun `parseManifestV3 accepts the audiobook type and catalog`() {
+        val parsed =
+            parseManifest(
+                manifestObject()
+                    .put("types", JSONArray().put("audiobook"))
+                    .put(
+                        "catalogs",
+                        JSONArray().put(JSONObject().put("type", "audiobook").put("id", "popular").put("name", "Popular")),
+                    ).toString(),
+            )
+        assertEquals(listOf("audiobook"), parsed.types)
+        assertEquals(listOf("audiobook"), parsed.catalogs.map { it.type })
     }
 
     @Test

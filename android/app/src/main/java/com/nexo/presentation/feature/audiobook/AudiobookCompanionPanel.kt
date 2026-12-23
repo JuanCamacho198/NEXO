@@ -188,7 +188,10 @@ internal fun CompanionPanel(
     onLayoutChange: (CompanionLayout) -> Unit,
     transcript: LoadedTranscript?,
     transcriptPositionMs: Long,
+    transcriptStatus: String?,
+    transcriptSyncing: Boolean,
     onLoadTranscript: () -> Unit,
+    onGenerateTranscript: () -> Unit,
     onSeekToCue: (AudiobookCue) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -291,7 +294,10 @@ internal fun CompanionPanel(
                             transcript = transcript,
                             positionMs = transcriptPositionMs,
                             expanded = false,
+                            statusMessage = transcriptStatus,
+                            syncing = transcriptSyncing,
                             onLoadTranscript = onLoadTranscript,
+                            onGenerateTranscript = onGenerateTranscript,
                             onSeekToCue = onSeekToCue,
                         )
                     }
@@ -301,7 +307,10 @@ internal fun CompanionPanel(
                             transcript = transcript,
                             positionMs = transcriptPositionMs,
                             expanded = true,
+                            statusMessage = transcriptStatus,
+                            syncing = transcriptSyncing,
                             onLoadTranscript = onLoadTranscript,
+                            onGenerateTranscript = onGenerateTranscript,
                             onSeekToCue = onSeekToCue,
                         )
                         Spacer(modifier = Modifier.height(18.dp))

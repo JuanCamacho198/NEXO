@@ -73,6 +73,7 @@ import com.nexo.presentation.screen.settings.SettingsThemeScreen
 import com.nexo.presentation.screen.settings.SettingsTranslationScreen
 import com.nexo.presentation.screen.settings.StorageScreen
 import com.nexo.presentation.screen.settings.SyncScreen
+import com.nexo.presentation.screen.settings.SyncedTranscriptsSection
 import com.nexo.presentation.screen.settings.TermsScreen
 import com.nexo.presentation.viewmodel.StatisticsViewModel
 import com.nexo.presentation.viewmodel.UpdateViewModel
@@ -335,6 +336,7 @@ private fun SettingsScreenContent(
                     },
                     onNavigateToAddons = onNavigateToAddons,
                     onShowToursAgain = LocalShowToursAgain.current,
+                    extraContent = { SyncedTranscriptsSection() },
                 )
             }
 

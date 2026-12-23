@@ -39,6 +39,8 @@ data class AudiobookPlaybackUiState(
     val isDownloadingOffline: Boolean = false,
     val isOfflineDownloaded: Boolean = false,
     val offlineDownloadError: Boolean = false,
+    val skipSilence: Boolean = false,
+    val volumeBoost: AudiobookVolumeBoost = AudiobookVolumeBoost.OFF,
 ) {
     val hasStreamingTracks: Boolean get() = tracks.any { it.localPath.isNullOrBlank() }
     val currentTrack: AudiobookTrack? get() = tracks.getOrNull(currentTrackIndex)
@@ -107,4 +109,8 @@ interface AudiobookPlaybackEngine {
     )
 
     fun setSpeed(speed: Float)
+
+    fun setSkipSilence(enabled: Boolean) {}
+
+    fun setVolumeBoost(gainMillibels: Int) {}
 }

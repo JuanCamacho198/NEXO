@@ -10,6 +10,7 @@ import com.nexo.domain.model.Bookmark
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
+import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.testutil.TEST_USER_ID
 import com.nexo.testutil.activeUserProviderFor
 import io.mockk.coEvery
@@ -79,6 +80,8 @@ class AudiobookPlayerControllerTest {
         var lastRequest: AudiobookPlaybackRequest? = null
         val speedCalls = mutableListOf<Float>()
         val seekCalls = mutableListOf<Pair<Int, Long>>()
+        val skipSilenceCalls = mutableListOf<Boolean>()
+        val volumeBoostCalls = mutableListOf<Int>()
         private var durations: List<Long> = emptyList()
 
         override fun load(request: AudiobookPlaybackRequest) {
@@ -124,6 +127,14 @@ class AudiobookPlayerControllerTest {
             _state.update { it.copy(playbackSpeed = speed) }
         }
 
+        override fun setSkipSilence(enabled: Boolean) {
+            skipSilenceCalls += enabled
+        }
+
+        override fun setVolumeBoost(gainMillibels: Int) {
+            volumeBoostCalls += gainMillibels
+        }
+
         fun simulateProgress(
             trackIndex: Int,
             positionMs: Long,
@@ -140,6 +151,20 @@ class AudiobookPlayerControllerTest {
         }
     }
 
+    private class FakeAudioSettingsStore(
+        initial: AudiobookAudioSettings = AudiobookAudioSettings(),
+    ) : AudiobookAudioSettingsStore {
+        var current: AudiobookAudioSettings = initial
+        val saved = mutableListOf<AudiobookAudioSettings>()
+
+        override fun load(): AudiobookAudioSettings = current
+
+        override fun save(settings: AudiobookAudioSettings) {
+            current = settings
+            saved += settings
+        }
+    }
+
     private class Harness(
         val controller: AudiobookPlayerController,
         val engine: FakePlaybackEngine,
@@ -148,6 +173,8 @@ class AudiobookPlayerControllerTest {
         val persistedBookmarks: MutableList<Bookmark>,
         val remote: MutableStateFlow<AudiobookProgressRow?>,
         val readerRepository: ReaderRepository,
+        val statsRepository: ReadingStatsRepository,
+        val audioSettingsStore: FakeAudioSettingsStore,
     )
 
     private fun createHarness(
@@ -155,6 +182,7 @@ class AudiobookPlayerControllerTest {
         localProgress: ReadingProgress? = null,
         remoteRow: AudiobookProgressRow? = null,
         bookmarks: List<Bookmark> = emptyList(),
+        audioSettings: AudiobookAudioSettings = AudiobookAudioSettings(),
     ): Harness {
         val trackDao = mockk<AudiobookTrackDao>()
         coEvery { trackDao.getTracksForBook(bookId) } returns trackEntities
@@ -182,6 +210,10 @@ class AudiobookPlayerControllerTest {
                 override suspend fun fetch(id: String): AudiobookProgressRow? = if (id == bookId) remote.value else null
             }
         val engine = FakePlaybackEngine()
+        val statsRepository = mockk<ReadingStatsRepository>()
+        coEvery { statsRepository.updateReadingTime(any(), any(), any()) } returns Unit
+        coEvery { statsRepository.recordReadingSession(any(), any(), any(), any()) } returns Unit
+        val audioSettingsStore = FakeAudioSettingsStore(audioSettings)
         val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
         val controller =
             AudiobookPlayerController(
@@ -194,8 +226,20 @@ class AudiobookPlayerControllerTest {
                 scope = scope,
                 clock = { testScheduler.currentTime },
                 persistIntervalMs = 10_000L,
+                audioSettingsStore = audioSettingsStore,
+                readingStatsRepository = statsRepository,
             )
-        return Harness(controller, engine, scope, persisted, persistedBookmarks, remote, readerRepository)
+        return Harness(
+            controller,
+            engine,
+            scope,
+            persisted,
+            persistedBookmarks,
+            remote,
+            readerRepository,
+            statsRepository,
+            audioSettingsStore,
+        )
     }
 
     private fun expectedWrite(
@@ -527,6 +571,70 @@ class AudiobookPlayerControllerTest {
                 advanceTimeBy(20 * 60_000L)
                 runCurrent()
                 assertTrue(harness.controller.state.value.isPlaying)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `skip silence and volume boost load, apply, persist and survive book load`() =
+        runTest {
+            val harness =
+                createHarness(
+                    testScheduler,
+                    audioSettings = AudiobookAudioSettings(skipSilence = true, volumeBoost = AudiobookVolumeBoost.MEDIUM),
+                )
+            try {
+                assertTrue(harness.controller.state.value.skipSilence)
+                assertEquals(AudiobookVolumeBoost.MEDIUM, harness.controller.state.value.volumeBoost)
+                assertTrue(harness.engine.skipSilenceCalls.last())
+                assertEquals(600, harness.engine.volumeBoostCalls.last())
+
+                harness.controller.setSkipSilence(false)
+                harness.controller.setVolumeBoost(AudiobookVolumeBoost.HIGH)
+
+                assertFalse(harness.controller.state.value.skipSilence)
+                assertEquals(AudiobookVolumeBoost.HIGH, harness.controller.state.value.volumeBoost)
+                assertFalse(harness.engine.skipSilenceCalls.last())
+                assertEquals(1200, harness.engine.volumeBoostCalls.last())
+                assertEquals(
+                    listOf(
+                        AudiobookAudioSettings(skipSilence = false, volumeBoost = AudiobookVolumeBoost.MEDIUM),
+                        AudiobookAudioSettings(skipSilence = false, volumeBoost = AudiobookVolumeBoost.HIGH),
+                    ),
+                    harness.audioSettingsStore.saved,
+                )
+
+                harness.controller.playBook(bookId)
+                assertFalse(harness.controller.state.value.skipSilence)
+                assertEquals(AudiobookVolumeBoost.HIGH, harness.controller.state.value.volumeBoost)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `listening sessions tick every minute while playing and flush on pause`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                advanceTimeBy(60_000L)
+                runCurrent()
+
+                coVerify { harness.statsRepository.updateReadingTime(bookId, TEST_USER_ID, 1L) }
+                coVerify { harness.statsRepository.recordReadingSession(bookId, 0L, 1, TEST_USER_ID) }
+
+                advanceTimeBy(30_000L)
+                runCurrent()
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 90_000L, isPlaying = false)
+                runCurrent()
+
+                coVerify { harness.statsRepository.recordReadingSession(bookId, 60_000L, 1, TEST_USER_ID) }
+
+                advanceTimeBy(120_000L)
+                runCurrent()
+                coVerify(exactly = 2) { harness.statsRepository.recordReadingSession(any(), any(), any(), any()) }
             } finally {
                 harness.scope.cancel()
             }

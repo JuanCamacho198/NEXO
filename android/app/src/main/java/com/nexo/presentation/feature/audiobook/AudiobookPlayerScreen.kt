@@ -53,8 +53,13 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.nexo.R
+import com.nexo.data.audiobook.ParakeetTranscriptionEngine
+import com.nexo.data.audiobook.TranscriptionModels
+import com.nexo.data.audiobook.TranscriptionRuntimeUnavailableException
+import com.nexo.data.audiobook.WhisperTranscriptionEngine
 import com.nexo.ui.layout.withoutBottom
 import com.nexo.ui.theme.nexoColors
+import kotlinx.coroutines.launch
 
 internal val COVER_WIDTH = 200.dp
 internal val COVER_HEIGHT = 280.dp
@@ -151,7 +156,16 @@ private fun AudiobookPlayerContent(
     var showSpeedSheet by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val transcriptStore = remember(controller) { ReadAlongTranscriptStore(context, scope) }
+    val activeBookId = state.bookId.orEmpty()
+    val transcriptStore =
+        remember(controller, activeBookId) {
+            ReadAlongTranscriptStore(
+                context = context,
+                scope = scope,
+                bookId = activeBookId,
+                transcriptSync = controller.transcriptSync,
+            )
+        }
     val currentTrack = state.currentTrack
     LaunchedEffect(currentTrack?.id, currentTrack?.localPath, currentTrack?.durationMs) {
         transcriptStore.ensureSidecar(currentTrack)
@@ -163,6 +177,29 @@ private fun AudiobookPlayerContent(
     val currentTranscript = transcriptStore.transcriptFor(currentTrack)
     val transcriptPositionMs = state.positionMs
     val loadTranscript: () -> Unit = { transcriptPicker.launch("*/*") }
+    val generateTranscript: () -> Unit = {
+        val track = controller.state.value.currentTrack
+        val manager = controller.transcriptionManager
+        if (track == null || manager == null) {
+            transcriptStore.statusMessage = TranscriptionRuntimeUnavailableException("whisper").message
+        } else {
+            val model = TranscriptionModels.resolveOrDefault(TranscriptionPreferences(context).activeModelId())
+            val engine =
+                if (model.engine == "parakeet") {
+                    ParakeetTranscriptionEngine()
+                } else {
+                    WhisperTranscriptionEngine()
+                }
+            scope.launch {
+                transcriptStore.generateTranscript(
+                    track = track,
+                    engine = engine,
+                    modelDir = manager.modelDir(model.id),
+                    language = null,
+                )
+            }
+        }
+    }
     val seekToCue: (com.nexo.data.audiobook.AudiobookCue) -> Unit = { cue ->
         controller.seekTo(controller.state.value.currentTrackIndex, cue.startMs)
     }
@@ -223,7 +260,10 @@ private fun AudiobookPlayerContent(
                         onLayoutChange = { companionLayout = it },
                         transcript = currentTranscript,
                         transcriptPositionMs = transcriptPositionMs,
+                        transcriptStatus = transcriptStore.statusMessage,
+                        transcriptSyncing = transcriptStore.syncing,
                         onLoadTranscript = loadTranscript,
+                        onGenerateTranscript = generateTranscript,
                         onSeekToCue = seekToCue,
                         modifier = Modifier.weight(0.56f).fillMaxWidth(),
                     )
@@ -240,7 +280,10 @@ private fun AudiobookPlayerContent(
                     onLayoutChange = { companionLayout = it },
                     transcript = currentTranscript,
                     transcriptPositionMs = transcriptPositionMs,
+                    transcriptStatus = transcriptStore.statusMessage,
+                    transcriptSyncing = transcriptStore.syncing,
                     onLoadTranscript = loadTranscript,
+                    onGenerateTranscript = generateTranscript,
                     onSeekToCue = seekToCue,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -294,10 +337,14 @@ private fun AudiobookPlayerContent(
     if (showSpeedSheet) {
         SpeedPickerSheet(
             currentSpeed = state.playbackSpeed,
+            skipSilence = state.skipSilence,
+            volumeBoost = state.volumeBoost,
             onSelectSpeed = { speed ->
                 controller.setPlaybackSpeed(speed)
                 showSpeedSheet = false
             },
+            onToggleSkipSilence = controller::setSkipSilence,
+            onSelectVolumeBoost = controller::setVolumeBoost,
             onDismiss = { showSpeedSheet = false },
         )
     }

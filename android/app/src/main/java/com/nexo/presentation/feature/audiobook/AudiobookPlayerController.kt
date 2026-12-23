@@ -1,8 +1,10 @@
 package com.nexo.presentation.feature.audiobook
 
 import com.nexo.data.audiobook.AudiobookDownloader
+import com.nexo.data.audiobook.TranscriptionModelManager
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.entity.AudiobookTrackEntity
+import com.nexo.data.remote.supabase.SupabaseAudiobookTranscriptSync
 import com.nexo.data.sync.AudiobookProgressCodec
 import com.nexo.data.sync.AudiobookProgressRow
 import com.nexo.data.sync.AudiobookProgressTrack
@@ -10,6 +12,7 @@ import com.nexo.domain.model.AudiobookTrack
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
+import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.domain.session.ActiveUserProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -44,6 +47,7 @@ interface AudiobookRemoteProgressSource {
  * full player and persistent mini-player, and writes canonical progress
  * (`AudiobookProgressCodec` + `reading_progress`) at every persistence point.
  */
+@Suppress("TooManyFunctions")
 class AudiobookPlayerController(
     private val trackDao: AudiobookTrackDao,
     private val libraryRepository: LibraryRepository,
@@ -55,9 +59,33 @@ class AudiobookPlayerController(
     private val clock: () -> Long = System::currentTimeMillis,
     private val persistIntervalMs: Long = DEFAULT_AUDIOBOOK_PERSIST_INTERVAL_MS,
     offlineDownloader: AudiobookDownloader? = null,
+    private val audioSettingsStore: AudiobookAudioSettingsStore? = null,
+    readingStatsRepository: ReadingStatsRepository? = null,
+    transcriptionModelManager: TranscriptionModelManager? = null,
+    transcriptSync: SupabaseAudiobookTranscriptSync? = null,
 ) {
-    private val _state = MutableStateFlow(AudiobookPlaybackUiState())
+    private val initialAudioSettings = audioSettingsStore?.load() ?: AudiobookAudioSettings()
+
+    private val _state =
+        MutableStateFlow(
+            AudiobookPlaybackUiState(
+                skipSilence = initialAudioSettings.skipSilence,
+                volumeBoost = initialAudioSettings.volumeBoost,
+            ),
+        )
     val state: StateFlow<AudiobookPlaybackUiState> = _state.asStateFlow()
+
+    internal val transcriptionManager: TranscriptionModelManager? = transcriptionModelManager
+
+    internal val transcriptSync: SupabaseAudiobookTranscriptSync? = transcriptSync
+
+    internal val listeningSessions =
+        AudiobookListeningSessionRecorder(
+            readingStatsRepository = readingStatsRepository,
+            activeUserProvider = activeUserProvider,
+            scope = scope,
+            clock = clock,
+        )
 
     private val _events = MutableSharedFlow<AudiobookPlayerEvent>(extraBufferCapacity = 1)
     val events: SharedFlow<AudiobookPlayerEvent> = _events.asSharedFlow()
@@ -85,6 +113,8 @@ class AudiobookPlayerController(
     private var sleepTimerJob: Job? = null
 
     init {
+        engine.setSkipSilence(initialAudioSettings.skipSilence)
+        engine.setVolumeBoost(initialAudioSettings.volumeBoost.gainMillibels)
         scope.launch {
             engine.state.collect { snapshot -> onEngineState(snapshot) }
         }
@@ -104,6 +134,8 @@ class AudiobookPlayerController(
             engine.play()
             return
         }
+        listeningSessions.stop()
+        val audioSettings = _state.value
         _state.update { it.copy(isLoading = true) }
         scope.launch {
             val previous = _state.value
@@ -158,6 +190,8 @@ class AudiobookPlayerController(
                     narrator = null,
                     sourceItemId = book?.sourceItemId,
                     bookProvider = book?.sourceAddonId,
+                    skipSilence = audioSettings.skipSilence,
+                    volumeBoost = audioSettings.volumeBoost,
                 )
             bookmarks.observe(bookId, userId)
             engine.load(
@@ -244,6 +278,28 @@ class AudiobookPlayerController(
         if (_state.value.bookId == null) return
         _state.update { it.copy(playbackSpeed = speed) }
         engine.setSpeed(speed)
+    }
+
+    fun setSkipSilence(enabled: Boolean) {
+        _state.update { it.copy(skipSilence = enabled) }
+        engine.setSkipSilence(enabled)
+        persistAudioSettings()
+    }
+
+    fun setVolumeBoost(level: AudiobookVolumeBoost) {
+        _state.update { it.copy(volumeBoost = level) }
+        engine.setVolumeBoost(level.gainMillibels)
+        persistAudioSettings()
+    }
+
+    private fun persistAudioSettings() {
+        val current = _state.value
+        audioSettingsStore?.save(
+            AudiobookAudioSettings(
+                skipSilence = current.skipSilence,
+                volumeBoost = current.volumeBoost,
+            ),
+        )
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -356,6 +412,7 @@ class AudiobookPlayerController(
         val before = _state.value
         val tracks = before.tracks
         if (before.bookId == null || tracks.isEmpty()) {
+            listeningSessions.onPlaybackChanged(null, false)
             _state.update {
                 it.copy(
                     isPlaying = engineState.isPlaying && !engineState.ended,
@@ -381,6 +438,7 @@ class AudiobookPlayerController(
                 isPlaying = isPlaying,
                 playbackSpeed = engineState.playbackSpeed.takeIf { it > 0f } ?: before.playbackSpeed,
             )
+        listeningSessions.onPlaybackChanged(before.bookId, isPlaying)
         val chapterChanged = index != before.currentTrackIndex
         val paused = before.isPlaying && !isPlaying
         if (chapterChanged || paused) {
