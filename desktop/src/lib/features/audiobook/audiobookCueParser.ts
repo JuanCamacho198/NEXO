@@ -159,6 +159,31 @@ export function parseAudiobookCues(source: string, options: CueParseOptions = {}
   return parsePlainTextCues(trimmed, options.durationMs ?? 0);
 }
 
+function formatVttTimestamp(ms: number): string {
+  const total = Math.max(0, Math.round(ms));
+  const hours = Math.floor(total / 3_600_000);
+  const minutes = Math.floor((total % 3_600_000) / 60_000);
+  const seconds = Math.floor((total % 60_000) / 1000);
+  const millis = total % 1000;
+  const two = (value: number): string => String(value).padStart(2, '0');
+  return `${two(hours)}:${two(minutes)}:${two(seconds)}.${String(millis).padStart(3, '0')}`;
+}
+
+export function cuesToWebVtt(cues: readonly AudiobookCue[]): string {
+  if (cues.length === 0) return 'WEBVTT\n';
+  const body = cues
+    .map(
+      (cue) =>
+        `${formatVttTimestamp(cue.startMs)} --> ${formatVttTimestamp(cue.endMs)}\n${cue.text}`,
+    )
+    .join('\n\n');
+  return `WEBVTT\n\n${body}\n`;
+}
+
+export function parseAudiobookCuesAsWebVtt(source: string, options: CueParseOptions = {}): string {
+  return cuesToWebVtt(parseAudiobookCues(source, options));
+}
+
 export function findActiveCueIndex(cues: readonly AudiobookCue[], positionMs: number): number {
   let lastStarted = -1;
   for (let index = 0; index < cues.length; index += 1) {

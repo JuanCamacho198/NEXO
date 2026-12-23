@@ -576,6 +576,46 @@ Loaded sentence two.
     expect(harness.store.positionMs).toBe(0);
   });
 
+  it('shows the generate transcript CTA and guides to model setup when no model is installed', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const transcriptPort: AudiobookTranscriptPort = {
+      fileExists: async () => false,
+      readText: async () => '',
+    };
+    const onOpenTranscriptionSettings = vi.fn();
+    const transcribeChapter = vi.fn(async () => '');
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook({ description: 'No transcript yet.' }),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: createFakeBookmarks().state,
+        transcriptPort,
+        transcriptionPort: { transcribeChapter },
+        onOpenTranscriptionSettings,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
+    const cta = await screen.findByTestId('audiobook-player-generate-transcript');
+    expect(cta).toHaveTextContent('audiobook.player.generateTranscript');
+
+    await fireEvent.click(cta);
+    expect(transcribeChapter).not.toHaveBeenCalled();
+    expect(screen.getByTestId('audiobook-player-transcript-model-guide')).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-open-transcription-settings'));
+    expect(onOpenTranscriptionSettings).toHaveBeenCalledTimes(1);
+  });
+
   it('supports Space, ArrowLeft and ArrowRight keyboard shortcuts', async () => {
     const harness = createPlayerHarness({
       tracks: fakeTracks(),

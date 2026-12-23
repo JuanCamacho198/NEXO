@@ -31,8 +31,14 @@
     description,
     transcriptSource,
     transcriptError,
+    isGeneratingTranscript = false,
+    transcriptionError = null,
+    activeTranscriptionModelLabel = null,
+    activeTranscriptionModelInstalled = false,
     onSeekCue,
     onTranscriptFile,
+    onGenerateTranscript = () => {},
+    onRequestTranscriptionSettings = undefined,
     fullscreen = false,
   }: {
     t: Translate;
@@ -51,8 +57,14 @@
     description: string | null;
     transcriptSource: string | null;
     transcriptError: string | null;
+    isGeneratingTranscript?: boolean;
+    transcriptionError?: string | null;
+    activeTranscriptionModelLabel?: string | null;
+    activeTranscriptionModelInstalled?: boolean;
     onSeekCue: (startMs: number) => void;
     onTranscriptFile: (file: File) => void;
+    onGenerateTranscript?: () => void;
+    onRequestTranscriptionSettings?: () => void;
     fullscreen?: boolean;
   } = $props();
 
@@ -289,8 +301,14 @@
           {description}
           {transcriptSource}
           {transcriptError}
+          {isGeneratingTranscript}
+          {transcriptionError}
+          activeModelLabel={activeTranscriptionModelLabel}
+          activeModelInstalled={activeTranscriptionModelInstalled}
           {onSeekCue}
           {onTranscriptFile}
+          {onGenerateTranscript}
+          onRequestModelSetup={onRequestTranscriptionSettings}
         />
       </div>
     {/if}

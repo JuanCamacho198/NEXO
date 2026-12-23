@@ -125,6 +125,8 @@ export type HarnessOverrides = {
   fileExists?: (path: string) => Promise<boolean> | boolean;
   downloadTracks?: NonNullable<AudiobookPlayerDeps['downloadTracks']>;
   saveTracks?: NonNullable<AudiobookPlayerDeps['saveTracks']>;
+  createAudioGraph?: NonNullable<AudiobookPlayerDeps['createAudioGraph']>;
+  saveReadingSession?: AudiobookPlayerDeps['saveReadingSession'];
 };
 
 const activeStores: AudiobookPlayerStore[] = [];
@@ -149,7 +151,7 @@ export function createPlayerHarness(overrides: HarnessOverrides = {}) {
   const loadLocalProgress = vi.fn(async () => overrides.local ?? null);
   const loadRemoteProgress = vi.fn(async () => overrides.remote ?? null);
   const saveProgress = vi.fn(async () => {});
-  const saveReadingSession = vi.fn(async () => {});
+  const saveReadingSession = vi.fn(overrides.saveReadingSession ?? (async () => {}));
   const convertFileSrc = vi.fn(
     overrides.convertFileSrc ??
       ((path: string): string => `asset://localhost/${encodeURIComponent(path)}`),
@@ -162,6 +164,7 @@ export function createPlayerHarness(overrides: HarnessOverrides = {}) {
       }),
   );
   const saveTracks = vi.fn(overrides.saveTracks ?? (async () => {}));
+  const createAudioGraph = vi.fn(overrides.createAudioGraph ?? (() => null));
 
   const deps: AudiobookPlayerDeps = {
     loadBook,
@@ -175,6 +178,7 @@ export function createPlayerHarness(overrides: HarnessOverrides = {}) {
     fileExists,
     downloadTracks,
     saveTracks,
+    createAudioGraph,
     getMediaSession: () => mediaSession,
     ...(overrides.now ? { now: overrides.now } : {}),
   };
@@ -197,5 +201,6 @@ export function createPlayerHarness(overrides: HarnessOverrides = {}) {
     fileExists,
     downloadTracks,
     saveTracks,
+    createAudioGraph,
   };
 }

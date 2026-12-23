@@ -4,6 +4,13 @@ import {
   AUDIOBOOK_PLAYBACK_RATES,
   PROGRESS_SYNC_INTERVAL_MS,
 } from '$lib/features/audiobook/audiobookPlayerStore.svelte';
+import {
+  AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY,
+  SILENCE_BOOST_PLAYBACK_RATE,
+  type AudioEffectGraph,
+} from '$lib/features/audiobook/audiobookAudioEffects';
+import { ReaderDomainState } from '$lib/shared/stores/ReaderDomainState.svelte';
+import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
 import { cleanupPlayerHarnesses, createPlayerHarness, smallTracks } from './audiobookTestDoubles';
 
 const BOOK_ID = 'book-1';
@@ -18,10 +25,12 @@ function progressTracks() {
 describe('AudiobookPlayerStore', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    globalThis.localStorage?.removeItem(AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY);
   });
 
   afterEach(() => {
     cleanupPlayerHarnesses();
+    globalThis.localStorage?.removeItem(AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY);
     vi.clearAllTimers();
     vi.useRealTimers();
   });
@@ -567,5 +576,138 @@ describe('AudiobookPlayerStore', () => {
     );
     expect(harness.store.isFullyOffline).toBe(true);
     expect(harness.store.isDownloadingOffline).toBe(false);
+  });
+
+  it('cycles Voice Boost levels through the gain graph and degrades cleanly without Web Audio', async () => {
+    const graph: AudioEffectGraph = {
+      setGain: vi.fn(),
+      setSkipSilenceEnabled: vi.fn(),
+      resume: vi.fn(),
+      resetSilence: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const harness = createPlayerHarness({ createAudioGraph: () => graph });
+    await harness.store.openAndPlay(BOOK_ID);
+
+    expect(harness.createAudioGraph).toHaveBeenCalledWith(
+      harness.audio,
+      expect.any(Function),
+      expect.objectContaining({ initialGain: 1, skipSilenceEnabled: false }),
+    );
+    expect(harness.store.volumeBoost).toBe(1);
+    expect(harness.store.hasAudioEffectGraph).toBe(true);
+
+    harness.store.setVolumeBoost(1.5);
+    expect(harness.store.volumeBoost).toBe(1.5);
+    expect(graph.setGain).toHaveBeenLastCalledWith(1.5);
+
+    harness.store.cycleVolumeBoost();
+    expect(harness.store.volumeBoost).toBe(2);
+    expect(graph.setGain).toHaveBeenLastCalledWith(2);
+    expect(harness.audio.playbackRate).toBe(1);
+
+    harness.store.cycleVolumeBoost();
+    expect(harness.store.volumeBoost).toBe(1);
+    harness.store.setVolumeBoost(99);
+    expect(harness.store.volumeBoost).toBe(1);
+
+    cleanupPlayerHarnesses();
+    const noGraphHarness = createPlayerHarness();
+    await noGraphHarness.store.openAndPlay(BOOK_ID);
+    expect(noGraphHarness.store.hasAudioEffectGraph).toBe(false);
+    expect(() => noGraphHarness.store.setVolumeBoost(2)).not.toThrow();
+    expect(noGraphHarness.store.volumeBoost).toBe(2);
+    expect(noGraphHarness.store.isPlaying).toBe(true);
+  });
+
+  it('boosts playback to 2.5x during sustained silence and restores the user rate immediately', async () => {
+    globalThis.localStorage?.setItem(AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY, 'true');
+    let silenceCallback: ((silent: boolean) => void) | null = null;
+    const graph: AudioEffectGraph = {
+      setGain: vi.fn(),
+      setSkipSilenceEnabled: vi.fn(),
+      resume: vi.fn(),
+      resetSilence: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const harness = createPlayerHarness({
+      createAudioGraph: (_audio, callback) => {
+        silenceCallback = callback;
+        return graph;
+      },
+    });
+
+    expect(harness.store.skipSilence).toBe(true);
+    await harness.store.openAndPlay(BOOK_ID);
+    expect(harness.createAudioGraph).toHaveBeenCalledWith(
+      harness.audio,
+      expect.any(Function),
+      expect.objectContaining({ skipSilenceEnabled: true }),
+    );
+    expect(graph.setSkipSilenceEnabled).toHaveBeenLastCalledWith(true);
+
+    harness.store.setPlaybackRate(1.5);
+    expect(harness.audio.playbackRate).toBe(1.5);
+    expect(silenceCallback).not.toBeNull();
+    silenceCallback!(true);
+    expect(harness.store.isSilenceBoosted).toBe(true);
+    expect(harness.audio.playbackRate).toBe(SILENCE_BOOST_PLAYBACK_RATE);
+    expect(harness.store.playbackRate).toBe(1.5);
+
+    harness.store.setPlaybackRate(2);
+    expect(harness.audio.playbackRate).toBe(SILENCE_BOOST_PLAYBACK_RATE);
+
+    silenceCallback!(false);
+    expect(harness.store.isSilenceBoosted).toBe(false);
+    expect(harness.audio.playbackRate).toBe(2);
+
+    silenceCallback!(true);
+    expect(harness.audio.playbackRate).toBe(SILENCE_BOOST_PLAYBACK_RATE);
+    harness.store.toggleSkipSilence();
+    expect(harness.store.skipSilence).toBe(false);
+    expect(globalThis.localStorage?.getItem(AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY)).toBe('false');
+    expect(graph.setSkipSilenceEnabled).toHaveBeenLastCalledWith(false);
+    expect(harness.store.isSilenceBoosted).toBe(false);
+    expect(harness.audio.playbackRate).toBe(2);
+
+    harness.store.setSkipSilence(true);
+    silenceCallback!(true);
+    expect(harness.store.isSilenceBoosted).toBe(true);
+    harness.store.pausePlayback();
+    expect(harness.store.isSilenceBoosted).toBe(false);
+    expect(harness.audio.playbackRate).toBe(2);
+  });
+
+  it('feeds audiobook listening sessions through ReaderDomainState into reading session persistence', async () => {
+    const saveSession = vi.fn(async () => ({
+      id: 'audio-session-1',
+      durationMinutes: 1,
+      date: '2026-12-23',
+      updatedAtEpochMillis: 1,
+    }));
+    const viewerPort = {
+      saveReadingSession: saveSession,
+    } as unknown as ViewerPort;
+    const reader = new ReaderDomainState({ viewerPort });
+    const statsRefresh = vi.fn(async () => {});
+    reader.onStatsRefreshNeeded = statsRefresh;
+    const harness = createPlayerHarness({
+      saveReadingSession: (bookId, event) => reader.saveReadingSession(bookId, event),
+    });
+
+    await harness.store.openAndPlay(BOOK_ID);
+    await vi.advanceTimersByTimeAsync(60_000);
+    harness.store.pausePlayback();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(saveSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookId: BOOK_ID,
+        durationSeconds: 60,
+        startPercentage: 0,
+        endPercentage: expect.any(Number),
+      }),
+    );
+    expect(statsRefresh).toHaveBeenCalledWith(BOOK_ID);
   });
 });

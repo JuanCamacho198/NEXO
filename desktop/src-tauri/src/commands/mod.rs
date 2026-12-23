@@ -46,6 +46,7 @@ pub mod addon_health;
 pub mod addon_registry;
 pub mod audiobook_download;
 pub mod audiobook_tracks;
+pub mod audiobook_transcription;
 pub mod book_descriptive;
 pub mod book_user_state;
 pub mod bookmarks;
@@ -95,6 +96,8 @@ pub use addon_registry::*;
 pub use audiobook_download::*;
 #[allow(unused_imports)]
 pub use audiobook_tracks::*;
+#[allow(unused_imports)]
+pub use audiobook_transcription::*;
 #[allow(unused_imports)]
 pub use book_descriptive::*;
 #[allow(unused_imports)]

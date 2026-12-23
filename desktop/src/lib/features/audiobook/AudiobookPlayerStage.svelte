@@ -225,9 +225,13 @@
         sleepTimerMode={player.sleepTimerMode}
         sleepTimerMinutes={player.sleepTimerMinutes}
         sleepTimerRemainingMs={player.sleepTimerRemainingMs}
+        skipSilence={player.skipSilence}
+        volumeBoost={player.volumeBoost}
         {onOpenChapters}
         {onSetSleepTimer}
         {onSetPlaybackRate}
+        onToggleSkipSilence={() => player.toggleSkipSilence()}
+        onCycleVolumeBoost={() => player.cycleVolumeBoost()}
         {onAddBookmark}
       />
     </div>

@@ -36,8 +36,7 @@
   type LibraryShelfModule =
     typeof import('$lib/features/library/components/LibraryShelfScreen.svelte');
   type ReaderWorkspaceModule = typeof import('$lib/features/reader/chrome/ReaderWorkspace.svelte');
-  type AudiobookPlayerModule =
-    typeof import('$lib/features/audiobook/AudiobookPlayerShell.svelte');
+  type AudiobookPlayerModule = typeof import('$lib/features/audiobook/AudiobookPlayerShell.svelte');
   type HighlightsViewModule =
     typeof import('$lib/features/highlights/components/HighlightsView.svelte');
   type StatsViewModule =
@@ -66,8 +65,7 @@
   const loadReaderWorkspace = (): Promise<ReaderWorkspaceModule> =>
     (readerWorkspacePromise ??= import('$lib/features/reader/chrome/ReaderWorkspace.svelte'));
   const loadAudiobookPlayer = (): Promise<AudiobookPlayerModule> =>
-    (audiobookPlayerPromise ??=
-      import('$lib/features/audiobook/AudiobookPlayerShell.svelte'));
+    (audiobookPlayerPromise ??= import('$lib/features/audiobook/AudiobookPlayerShell.svelte'));
   const loadHighlightsView = (): Promise<HighlightsViewModule> =>
     (highlightsViewPromise ??= import('$lib/features/highlights/components/HighlightsView.svelte'));
   const loadStatsView = (): Promise<StatsViewModule> =>
@@ -425,6 +423,8 @@
                   book={libraryState.getBookById(navigationState.audiobookBookId ?? '') ?? null}
                   t={appState.t}
                   onBack={() => navigationState.closeAudiobook()}
+                  onOpenTranscriptionSettings={() =>
+                    navigationState.navigateToSettings('almacenamiento')}
                 />
               {/await}
             </div>

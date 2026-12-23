@@ -21,9 +21,13 @@
     sleepTimerMode,
     sleepTimerMinutes,
     sleepTimerRemainingMs,
+    skipSilence,
+    volumeBoost,
     onOpenChapters,
     onSetSleepTimer,
     onSetPlaybackRate,
+    onToggleSkipSilence,
+    onCycleVolumeBoost,
     onAddBookmark,
   }: {
     t: Translate;
@@ -31,9 +35,13 @@
     sleepTimerMode: SleepTimerMode;
     sleepTimerMinutes: number | null;
     sleepTimerRemainingMs: number | null;
+    skipSilence: boolean;
+    volumeBoost: number;
     onOpenChapters: () => void;
     onSetSleepTimer: (mode: SleepTimerMode, minutes?: number) => void;
     onSetPlaybackRate: (rate: AudiobookPlaybackRate) => void;
+    onToggleSkipSilence: () => void;
+    onCycleVolumeBoost: () => void;
     onAddBookmark: () => void;
   } = $props();
 
@@ -72,6 +80,10 @@
 
   function formatSpeed(rate: AudiobookPlaybackRate): string {
     return Number.isInteger(rate) ? `${rate.toFixed(1)}x` : `${rate}x`;
+  }
+
+  function formatBoost(level: number): string {
+    return `${level.toFixed(1)}x`;
   }
 
   function selectSleep(mode: SleepTimerMode, minutes?: number): void {
@@ -224,7 +236,7 @@
         role="menu"
         aria-label={t('audiobook.player.speed')}
         data-testid="audiobook-player-speed-menu"
-        class="absolute bottom-full left-1/2 z-40 mb-2 grid w-36 -translate-x-1/2 grid-cols-2 gap-0.5 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-glass-strong) p-1.5 backdrop-blur-2xl"
+        class="absolute bottom-full left-1/2 z-40 mb-2 grid w-44 -translate-x-1/2 grid-cols-2 gap-0.5 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-glass-strong) p-1.5 backdrop-blur-2xl"
         style="box-shadow: var(--shadow-panel);"
       >
         {#each AUDIOBOOK_PLAYBACK_RATES as rate (rate)}
@@ -245,6 +257,46 @@
             {/if}
           </button>
         {/each}
+
+        <div
+          class="col-span-2 mt-1 flex flex-col gap-0.5 border-t border-(--audiobook-glass-border) pt-1.5"
+        >
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={skipSilence}
+            data-testid="audiobook-player-skip-silence"
+            onclick={onToggleSkipSilence}
+            class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+          >
+            <span>{t('audiobook.player.skipSilence')}</span>
+            <span
+              class="rounded-full px-1.5 py-0.5 text-micro font-semibold {skipSilence
+                ? 'bg-(--audiobook-accent) text-(--audiobook-accent-ink)'
+                : 'bg-(--audiobook-tile) text-(--color-text-muted)'}"
+            >
+              {skipSilence ? t('audiobook.player.on') : t('audiobook.player.off')}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={volumeBoost > 1}
+            data-testid="audiobook-player-volume-boost"
+            onclick={onCycleVolumeBoost}
+            class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+          >
+            <span>{t('audiobook.player.voiceBoost')}</span>
+            <span
+              class="rounded-full px-1.5 py-0.5 text-micro font-semibold tabular-nums {volumeBoost >
+              1
+                ? 'bg-(--audiobook-accent) text-(--audiobook-accent-ink)'
+                : 'bg-(--audiobook-tile) text-(--color-text-muted)'}"
+            >
+              {formatBoost(volumeBoost)}
+            </span>
+          </button>
+        </div>
       </div>
     {/if}
   </div>

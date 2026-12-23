@@ -29,6 +29,10 @@
     useAudiobookTranscript,
     type AudiobookTranscriptPort,
   } from './useAudiobookTranscript.svelte';
+  import { audiobookTranscriptionStore } from './audiobookTranscriptionStore.svelte';
+  import { formatTranscriptionModelSize } from './audiobookTranscription';
+  import type { AudiobookTranscriptSyncPort } from './audiobookTranscriptSync';
+  import type { AudiobookTranscriptionManagerPort } from './audiobookTranscriptionStore.svelte';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
   type PlayerLayout = 'audio' | 'split' | 'fullscreen';
@@ -45,6 +49,9 @@
     player = audiobookPlayerStore,
     bookmarks = createBookmarksState(),
     transcriptPort = undefined,
+    transcriptSyncPort = undefined,
+    transcriptionPort = undefined,
+    onOpenTranscriptionSettings = undefined,
   }: {
     book: AudiobookBook | null;
     t: Translate;
@@ -52,6 +59,9 @@
     player?: AudiobookPlayerStore;
     bookmarks?: AudiobookBookmarksState;
     transcriptPort?: AudiobookTranscriptPort;
+    transcriptSyncPort?: AudiobookTranscriptSyncPort | null;
+    transcriptionPort?: Pick<AudiobookTranscriptionManagerPort, 'transcribeChapter'>;
+    onOpenTranscriptionSettings?: () => void;
   } = $props();
 
   let layoutMode = $state<PlayerLayout>('audio');
@@ -102,7 +112,25 @@
     },
     getPlayer: () => player,
     getPort: () => transcriptPort,
+    getSync: () => transcriptSyncPort,
+    getTranscription: () => transcriptionPort,
   });
+
+  const activeTranscriptionModel = $derived(audiobookTranscriptionStore.activeModel);
+
+  $effect(() => {
+    void audiobookTranscriptionStore.loadModels();
+  });
+
+  function handleGenerateTranscript(): void {
+    const model = audiobookTranscriptionStore.activeModel;
+    if (!model.installed) return;
+    const language = (book?.language ?? '').trim().toLowerCase();
+    void transcript.generateTranscript(
+      model.id,
+      language === 'es' || language === 'en' ? language : null,
+    );
+  }
 
   $effect(() => {
     const target = book;
@@ -221,8 +249,14 @@
       description={book?.description ?? null}
       transcriptSource={transcript.transcriptSource}
       transcriptError={transcript.transcriptError}
+      isGeneratingTranscript={transcript.isGenerating}
+      transcriptionError={transcript.generationError}
+      activeTranscriptionModelLabel={`${activeTranscriptionModel.label} · ${formatTranscriptionModelSize(activeTranscriptionModel.approxSizeBytes)}`}
+      activeTranscriptionModelInstalled={activeTranscriptionModel.installed}
       onSeekCue={(startMs) => player.seekTo(player.currentTrackIndex, startMs)}
       onTranscriptFile={(file) => void transcript.loadTranscriptFile(file)}
+      onGenerateTranscript={handleGenerateTranscript}
+      onRequestTranscriptionSettings={onOpenTranscriptionSettings}
       {fullscreen}
     />
   </div>
