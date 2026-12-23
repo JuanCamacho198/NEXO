@@ -5,7 +5,9 @@
   import { getSafeProgressPercentage } from '$lib/shared/stores/HomeState';
   import SafeCover from './SafeCover.svelte';
   import FileText from 'lucide-svelte/icons/file-text';
+  import Headphones from 'lucide-svelte/icons/headphones';
   import Play from 'lucide-svelte/icons/play';
+  import { audiobookBadgeKey, isAudiobookFormat } from '$lib/shared/books/audiobookFormat';
 
   type Variant = 'shelf' | 'continue-reading';
 
@@ -34,6 +36,7 @@
   }: Props = $props();
 
   const progress = $derived(Math.round(getSafeProgressPercentage(book)));
+  const isAudiobook = $derived(isAudiobookFormat(book.format));
   const isContinue = $derived(variant === 'continue-reading');
   const showProgress = $derived(isContinue || book.readingStatus === 'completed');
   // The Continue Reading variant consumes the dedicated carousel key
@@ -131,10 +134,20 @@
               isContinue ? 'mt-2 text-sm' : 'mt-1.5 text-xs font-medium tracking-wide'
             }`}
           >
-            {#if isContinue}
-              <FileText size={15} strokeWidth={1.8} aria-hidden="true" />
+            {#if isAudiobook}
+              <Headphones size={15} strokeWidth={1.8} aria-hidden="true" />
+              <span
+                data-testid="library-card-audio-badge"
+                class="inline-flex items-center rounded-full border border-(--color-edge) px-2 py-0.5 text-micro font-semibold tracking-[0.08em] text-(--color-secondary) uppercase"
+              >
+                {t(audiobookBadgeKey(book.chapterCount), { count: book.chapterCount ?? 0 })}
+              </span>
+            {:else}
+              {#if isContinue}
+                <FileText size={15} strokeWidth={1.8} aria-hidden="true" />
+              {/if}
+              {book.format.toUpperCase()}
             {/if}
-            {book.format.toUpperCase()}
           </p>
 
           {#if showProgress}

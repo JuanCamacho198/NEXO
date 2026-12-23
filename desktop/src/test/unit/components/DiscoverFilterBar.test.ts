@@ -121,6 +121,22 @@ describe('DiscoverFilterBar', () => {
     expect(onSortChange).toHaveBeenCalledWith('newest');
   });
 
+  it('renders the media-type dropdown and forwards All/Books/Audiobooks selections', async () => {
+    const onMediaChange = vi.fn();
+    renderFilterBar({ mediaFilter: 'all', onMediaChange });
+
+    const media = screen.getByTestId('discover-filter-media');
+    expect(media).toHaveAttribute('aria-label', 'discover.filter.mediaLabel');
+
+    await openDropdown(media);
+    await pickOption('discover.filter.mediaAudiobooks');
+    expect(onMediaChange).toHaveBeenCalledWith('audiobook');
+
+    await openDropdown(screen.getByTestId('discover-filter-media'));
+    await pickOption('discover.filter.mediaBooks');
+    expect(onMediaChange).toHaveBeenCalledWith('book');
+  });
+
   it('maps the "All sources" option back to null (ALL_SOURCES)', async () => {
     const { onSourceChange } = renderFilterBar({ selectedSource: BUILTIN_GUTENDEX });
 

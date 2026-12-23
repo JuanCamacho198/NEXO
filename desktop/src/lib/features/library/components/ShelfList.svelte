@@ -1,6 +1,8 @@
 <script lang="ts">
   import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
+  import Headphones from 'lucide-svelte/icons/headphones';
   import Play from 'lucide-svelte/icons/play';
+  import { audiobookBadgeKey, isAudiobookFormat } from '$lib/shared/books/audiobookFormat';
   import SafeCover from './SafeCover.svelte';
   import ShelfBookActions from './ShelfBookActions.svelte';
   import {
@@ -62,6 +64,7 @@
   <ul class="m-0 list-none space-y-3 p-0">
     {#each books as book}
       {@const progress = getSafeProgressPercentage(book)}
+      {@const isAudiobook = isAudiobookFormat(book.format)}
       <li class="content-auto [contain-intrinsic-size:auto_128px]">
         <article
           class="group/row flex flex-col gap-4 rounded-(--radius-lg) border border-(--color-edge) bg-(--color-home-card) p-3 pr-4 transition-colors duration-(--duration-fast) ease-(--ease-smooth) hover:border-(--color-edge-strong) md:flex-row md:items-center"
@@ -102,6 +105,19 @@
               <p class="mt-0.5 text-sm text-(--color-text-muted)">
                 {book.author || t('shelf.unknownAuthor')}
               </p>
+              {#if isAudiobook}
+                <p
+                  data-testid="library-card-audio-badge"
+                  class="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-(--color-brand-text)"
+                >
+                  <Headphones size={14} strokeWidth={1.8} aria-hidden="true" />
+                  <span
+                    >{t(audiobookBadgeKey(book.chapterCount), {
+                      count: book.chapterCount ?? 0,
+                    })}</span
+                  >
+                </p>
+              {/if}
 
               <div
                 class="mt-3 max-w-xl space-y-1.5"

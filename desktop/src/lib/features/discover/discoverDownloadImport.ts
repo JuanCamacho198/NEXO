@@ -25,6 +25,10 @@ import {
 import { logger } from '$lib/shared/logger/Logger';
 import { describeError } from '$lib/shared/utils/describeError';
 import type { DownloadTransferPort } from './downloadTransfer';
+import type {
+  AudiobookDownloadPort,
+  DiscoverAudiobookImportPorts,
+} from './discoverAudiobookDownload';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
 
 export type { DiscoverProgressFn } from './downloadTransfer';
@@ -32,6 +36,10 @@ export type { DiscoverProgressFn } from './downloadTransfer';
 export interface DiscoverDownloadPorts {
   /** Backend transfer port; defaults to the Tauri command-backed port. */
   transfer?: DownloadTransferPort;
+  /** Multi-track native download port for audiobooks. */
+  audiobookTransfer?: AudiobookDownloadPort;
+  /** Persistence ports/overrides for the audiobook import step. */
+  audiobookImport?: DiscoverAudiobookImportPorts;
   importFn?: typeof importRecoveredBook;
   persist?: ImportDeps['persist'];
   markImported?: ImportDeps['markImported'];

@@ -24,6 +24,7 @@ const ROUTE_LAYOUTS: Readonly<Partial<Record<AppRoute, RouteLayout>>> = {
   library: 'contained',
   stats: 'contained',
   highlights: 'contained',
+  audiobook: 'contained',
   dictionary: 'contained',
   discover: 'full',
   addons: 'full',

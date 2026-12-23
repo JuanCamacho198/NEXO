@@ -1,6 +1,8 @@
 <script lang="ts">
   import Download from 'lucide-svelte/icons/download';
   import ExternalLink from 'lucide-svelte/icons/external-link';
+  import Headphones from 'lucide-svelte/icons/headphones';
+  import Play from 'lucide-svelte/icons/play';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Modal from '$lib/shared/ui/layout/Modal.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
@@ -20,6 +22,14 @@
   import BookSynopsis from '$lib/shared/ui/books/BookSynopsis.svelte';
   import { discoverExternalLink, discoverFormatLabels } from './discoverDetailFormat';
   import { providerLabel } from './discoverProviderLabel';
+  import {
+    audiobookChapterCount,
+    audiobookDurationSeconds,
+    audiobookSizeBytes,
+    formatAudioDuration,
+    formatFileSize,
+    formatTrackDuration,
+  } from '$lib/shared/books/audiobookFormat';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
@@ -32,6 +42,9 @@
     downloadError = null,
     progressBytes = 0,
     progressTotal = null,
+    progressFraction = 0,
+    progressChaptersCompleted = 0,
+    progressChaptersTotal = 0,
     onDownload = () => {},
     onCancelDownload = () => {},
     onRetryDownload = () => {},
@@ -56,6 +69,9 @@
     downloadError?: string | null;
     progressBytes?: number;
     progressTotal?: number | null;
+    progressFraction?: number;
+    progressChaptersCompleted?: number;
+    progressChaptersTotal?: number;
     onDownload?: (option?: DownloadFormatOption) => void;
     onCancelDownload?: () => void;
     onRetryDownload?: () => void;
@@ -99,6 +115,20 @@
   let lastDetailId: string | null = $state(null);
   let selectedFormat = $state<DownloadFormat | null>(null);
   const downloadOptions = $derived(detail?.formats ? resolveDownloadOptions(detail.formats) : []);
+  const isAudiobook = $derived(detail?.mediaType === 'audiobook');
+  const audioTracks = $derived(detail?.tracks ?? []);
+  const audioDurationSeconds = $derived(audiobookDurationSeconds(detail));
+  const audioDurationLabel = $derived(formatAudioDuration(audioDurationSeconds));
+  const audioChapterCount = $derived(audiobookChapterCount(detail));
+  const audioSizeBytes = $derived(audiobookSizeBytes(detail));
+  const audioSizeLabel = $derived(formatFileSize(audioSizeBytes));
+  const audioNarrators = $derived(
+    (detail?.narrators ?? [])
+      .map((name) => name.trim())
+      .filter(Boolean)
+      .join(', '),
+  );
+  const audioChapterPreview = $derived(audioTracks.slice(0, 8));
 
   $effect(() => {
     const id = detail?.id ?? null;
@@ -140,18 +170,22 @@
   const access = $derived(detail ? resolveAccess(detail) : null);
   // The in-app download is offered only for public-domain https downloads, so a
   // non-PD book with a catalog URL never surfaces an in-app transfer CTA.
-  const showDownloadCta = $derived(access?.canDownloadInApp === true);
+  // Audiobooks download through the native multi-track command instead.
+  const showDownloadCta = $derived(isAudiobook || access?.canDownloadInApp === true);
   const canSelectDownloadFormat = $derived(
-    showDownloadCta && !inLibrary && downloadOptions.length > 0,
+    showDownloadCta && !isAudiobook && !inLibrary && downloadOptions.length > 0,
   );
   const downloadInFlight = $derived(
     downloadState === 'downloading' || downloadState === 'importing',
   );
-  const progressPct = $derived(
-    progressTotal !== null && progressTotal > 0
+  const progressPct = $derived.by(() => {
+    if (isAudiobook) {
+      return progressFraction > 0 ? Math.min(100, Math.round(progressFraction * 100)) : 0;
+    }
+    return progressTotal !== null && progressTotal > 0
       ? Math.min(100, Math.round((progressBytes / progressTotal) * 100))
-      : null,
-  );
+      : null;
+  });
 </script>
 
 <!-- The header names the context; the book's title is the body's own heading,
@@ -222,6 +256,44 @@
                 </dt>
                 <dd class="m-0 text-(--color-primary) uppercase">{detail.languages.join(', ')}</dd>
               </div>
+            {/if}
+            {#if isAudiobook}
+              <div class="flex flex-wrap items-center gap-2 text-(--color-brand-text)">
+                <Headphones class="size-4 shrink-0" aria-hidden="true" />
+                <span class="text-sm font-medium">{t('discover.audiobooksTitle')}</span>
+              </div>
+              {#if audioDurationSeconds > 0}
+                <div class="flex items-baseline gap-2">
+                  <dt class="shrink-0 font-medium text-(--color-text-muted)">
+                    {t('discover.audiobook.duration')}
+                  </dt>
+                  <dd class="m-0 text-(--color-primary)">{audioDurationLabel}</dd>
+                </div>
+              {/if}
+              {#if audioChapterCount > 0}
+                <div class="flex items-baseline gap-2">
+                  <dt class="shrink-0 font-medium text-(--color-text-muted)">
+                    {t('discover.audiobook.chapters')}
+                  </dt>
+                  <dd class="m-0 text-(--color-primary)">{audioChapterCount}</dd>
+                </div>
+              {/if}
+              {#if audioSizeBytes > 0}
+                <div class="flex items-baseline gap-2">
+                  <dt class="shrink-0 font-medium text-(--color-text-muted)">
+                    {t('discover.audiobook.downloadSize')}
+                  </dt>
+                  <dd class="m-0 text-(--color-primary)">{audioSizeLabel}</dd>
+                </div>
+              {/if}
+              {#if audioNarrators !== ''}
+                <div class="flex items-baseline gap-2">
+                  <dt class="shrink-0 font-medium text-(--color-text-muted)">
+                    {t('discover.audiobook.narrators')}
+                  </dt>
+                  <dd class="m-0 text-(--color-primary)">{audioNarrators}</dd>
+                </div>
+              {/if}
             {/if}
             {#if canSelectDownloadFormat && downloadOptions.length > 1}
               <div class="flex flex-wrap items-center gap-1.5">
@@ -302,6 +374,37 @@
             </div>
           {/if}
 
+          {#if isAudiobook && audioChapterPreview.length > 0}
+            <div class="mt-4" data-testid="discover-audiobook-chapters">
+              <p
+                class="m-0 text-xs font-semibold tracking-wide text-(--color-text-muted) uppercase"
+              >
+                {t('discover.audiobook.chapterList')}
+              </p>
+              <ol class="m-0 mt-2 flex list-none flex-col gap-1 p-0 text-sm">
+                {#each audioChapterPreview as track (track.index)}
+                  <li class="flex items-baseline justify-between gap-3">
+                    <span class="min-w-0 truncate text-(--color-primary)">
+                      <span class="mr-1.5 tabular-nums text-(--color-text-muted)"
+                        >{track.index + 1}.</span
+                      >{track.title}
+                    </span>
+                    <span class="shrink-0 text-xs tabular-nums text-(--color-text-muted)"
+                      >{formatTrackDuration(track.durationMs)}</span
+                    >
+                  </li>
+                {/each}
+              </ol>
+              {#if audioTracks.length > audioChapterPreview.length}
+                <p class="m-0 mt-1.5 text-xs text-(--color-text-muted)">
+                  {t('discover.audiobook.moreChapters', {
+                    count: audioTracks.length - audioChapterPreview.length,
+                  })}
+                </p>
+              {/if}
+            </div>
+          {/if}
+
           <div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
             <!--
               An addon book has no in-app download CTA (its options live in the
@@ -322,13 +425,26 @@
                         {t('discover.inLibrary')}
                       </p>
                       <Button variant="secondary" size="sm" onclick={onOpenBook}>
-                        {t('discover.openBook')}
+                        {#if isAudiobook}
+                          <span class="inline-flex items-center gap-1.5">
+                            <Play
+                              size={13}
+                              strokeWidth={2}
+                              fill="currentColor"
+                              aria-hidden="true"
+                            />
+                            {t('discover.listen')}
+                          </span>
+                        {:else}
+                          {t('discover.openBook')}
+                        {/if}
                       </Button>
                     </div>
                   {:else}
                     <Button
                       variant="accent"
                       size="lg"
+                      disabled={isAudiobook && audioTracks.length === 0}
                       onclick={() => onDownload(selectedOption ?? undefined)}
                     >
                       {#snippet leadingIcon()}
@@ -341,6 +457,26 @@
                   <p role="status" class="text-sm text-(--color-text-muted)">
                     {t('discover.downloading')}
                   </p>
+                  {#if isAudiobook && progressChaptersTotal > 0}
+                    <p
+                      role="status"
+                      data-testid="discover-audiobook-download-progress"
+                      class="mt-1 text-sm text-(--color-text-muted)"
+                    >
+                      {t('discover.audiobook.downloadingChapters', {
+                        completed: progressChaptersCompleted,
+                        total: progressChaptersTotal,
+                      })}
+                    </p>
+                  {/if}
+                  {#if isAudiobook && progressBytes > 0}
+                    <p class="mt-1 text-xs tabular-nums text-(--color-text-muted)">
+                      {formatFileSize(
+                        progressBytes,
+                      )}{#if progressTotal !== null && progressTotal > 0}
+                        / {formatFileSize(progressTotal)}{/if}
+                    </p>
+                  {/if}
                   {#if progressPct !== null}
                     <div
                       role="progressbar"
@@ -419,7 +555,7 @@
           />
         </div>
       {/if}
-      {#if access !== null && !isAddonSourced}
+      {#if access !== null && !isAddonSourced && !isAudiobook}
         <DiscoverAccessSection {access} {t} />
       {/if}
     {/if}

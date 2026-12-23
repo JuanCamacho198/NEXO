@@ -13,6 +13,7 @@
     DiscoverLanguageFilter,
   } from '$lib/shared/services/catalog';
   import { ALL_SOURCES, type DiscoverSourceFilter } from './discoverSourceFilter';
+  import { ALL_MEDIA, type DiscoverMediaFilter } from './discoverMediaFilter';
   import { providerLabel } from './discoverProviderLabel';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -39,6 +40,7 @@
   let {
     t,
     sources,
+    mediaFilter = ALL_MEDIA,
     language,
     selectedSource,
     downloadableOnly,
@@ -46,6 +48,7 @@
     sort,
     showSort = false,
     activeFilterCount = 0,
+    onMediaChange = () => {},
     onLanguageChange,
     onSourceChange,
     onDownloadableOnlyChange,
@@ -55,6 +58,7 @@
   }: {
     t: Translate;
     sources: readonly CatalogSourceInfo[];
+    mediaFilter?: DiscoverMediaFilter;
     language: DiscoverLanguageFilter;
     selectedSource: DiscoverSourceFilter;
     downloadableOnly: boolean;
@@ -62,6 +66,7 @@
     sort: CatalogSortOrder;
     showSort?: boolean;
     activeFilterCount?: number;
+    onMediaChange?: (media: DiscoverMediaFilter) => void;
     onLanguageChange: (language: DiscoverLanguageFilter) => void;
     onSourceChange: (source: DiscoverSourceFilter) => void;
     onDownloadableOnlyChange: (enabled: boolean) => void;
@@ -79,6 +84,12 @@
     if (!primary) return LANGUAGE_OPTIONS;
     return [primary, ...LANGUAGE_OPTIONS.filter((opt) => opt.code !== current)];
   });
+
+  const mediaOptions: Option[] = $derived([
+    { value: 'all', label: t('discover.filter.mediaAll') },
+    { value: 'book', label: t('discover.filter.mediaBooks') },
+    { value: 'audiobook', label: t('discover.filter.mediaAudiobooks') },
+  ]);
 
   const languageOptions: Option[] = $derived([
     { value: 'all', label: t('discover.filter.languageAll') },
@@ -110,6 +121,17 @@
   aria-label={t('discover.filter.barAria')}
   class="flex flex-wrap items-center gap-2"
 >
+  <!-- Media type dropdown (All / Books / Audiobooks) -->
+  <Dropdown
+    variant="pill"
+    active={mediaFilter !== ALL_MEDIA}
+    aria-label={t('discover.filter.mediaLabel')}
+    data-testid="discover-filter-media"
+    options={mediaOptions}
+    value={mediaFilter}
+    onchange={({ value }) => onMediaChange(value as DiscoverMediaFilter)}
+  />
+
   <!-- Language dropdown -->
   <Dropdown
     variant="pill"

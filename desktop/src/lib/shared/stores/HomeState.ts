@@ -53,6 +53,7 @@ export type AppRoute =
   | 'addons'
   | 'stats'
   | 'reader'
+  | 'audiobook'
   | 'highlights'
   | 'settings'
   | 'dictionary'

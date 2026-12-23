@@ -303,6 +303,8 @@ fn main() {
             commands::saveAudiobookTracks,
             commands::getAudiobookTracks,
             commands::deleteAudiobookTracks,
+            commands::downloadAudiobook,
+            commands::cancelAudiobookDownload,
             commands::hideBookFromLibrary,
             commands::getFileBytes,
             commands::getFileSize,

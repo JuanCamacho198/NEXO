@@ -292,6 +292,8 @@ export const upsertBook = async (book: {
   genre?: string | null;
   language?: string | null;
   publicationDate?: string | null;
+  sourceAddonId?: string | null;
+  sourceItemId?: string | null;
 }): Promise<void> => {
   await invoke('upsertBook', { book });
 };

@@ -1,4 +1,5 @@
 import {
+  BUILTIN_LIBRIVOX,
   isBookDownloadable,
   liveCatalogProvider,
   matchesBookFormat,
@@ -14,8 +15,17 @@ import {
   type DiscoverFormatFilter,
   type DiscoverLanguageFilter,
   type DownloadFormatOption,
+  type PagedResult,
 } from '$lib/shared/services/catalog';
 import { importDiscoverFile, type DiscoverDownloadPorts } from './discoverDownloadImport';
+import {
+  createTauriAudiobookDownload,
+  importDiscoverAudiobook,
+  isAudiobookDownloadCancelled,
+  resolveAudiobookLocalId,
+  type AudiobookDownloadPort,
+} from './discoverAudiobookDownload';
+import { ALL_MEDIA, matchesMediaType, type DiscoverMediaFilter } from './discoverMediaFilter';
 import {
   createTauriDownloadTransfer,
   isDownloadCancelled,
@@ -61,12 +71,15 @@ export {
   reconcileSourceFilter,
   type DiscoverSourceFilter,
 } from './discoverSourceFilter';
+/** Media-type filter predicate/state helpers; re-exported for consumers. */
+export { ALL_MEDIA, matchesMediaType, type DiscoverMediaFilter } from './discoverMediaFilter';
 /** The 3-rail plan lives in `railPlan.ts`; re-exported so existing imports keep working. */
 export { DISCOVER_RAIL_COUNT, DISCOVER_RAIL_LIMIT, type DiscoverRailSpec } from './railPlan';
 export type { DiscoverBrowseScope, DiscoverRailState } from './DiscoverRailsDomainState.svelte';
 
 /** Single production transfer port; the Rust command owns the actual transfer. */
 const defaultDownloadTransfer: DownloadTransferPort = createTauriDownloadTransfer();
+const defaultAudiobookDownload: AudiobookDownloadPort = createTauriAudiobookDownload();
 
 /**
  * Cap on concurrent detail prefetches. A rail shows ~6-7 cards and a pointer
@@ -126,6 +139,13 @@ class DiscoverDomainState {
   progressBytes = $state(0);
   /** Total bytes from `content-length`, or null when the host omits it. */
   progressTotal = $state<number | null>(null);
+  /** Audiobook chapter progress reported by the native multi-track download. */
+  progressChaptersCompleted = $state(0);
+  progressChaptersTotal = $state(0);
+  /** Overall progress fraction (0..1) for either transfer kind. */
+  progressFraction = $state(0);
+  /** Selected media-type filter (`all` | `book` | `audiobook`). */
+  mediaFilter = $state<DiscoverMediaFilter>(ALL_MEDIA);
   /** Static chip labels for client-side filtering over loaded rails. */
   trending = $state<string[]>([...TRENDING_CHIPS]);
   /** Selected source filter; `null` = all sources. Derived client-side only. */
@@ -161,6 +181,8 @@ class DiscoverDomainState {
   private readonly prefetchInFlight = new Set<string>();
   /** Transfer id of the in-flight backend download, or null. */
   private activeTransferId: string | null = null;
+  /** Which backend transfer port owns `activeTransferId`. */
+  private activeTransferKind: 'book' | 'audiobook' | null = null;
   /** Set by `cancelDownload` so a late settle becomes `cancelled`, never `imported`. */
   private cancelRequested = false;
   /** Bumped by `resetDownload` so a superseded transfer cannot touch the machine. */
@@ -181,6 +203,7 @@ class DiscoverDomainState {
   /** Number of active non-default filters (controls the Clear button and empty-state hint). */
   get activeFilterCount(): number {
     let count = 0;
+    if (this.mediaFilter !== ALL_MEDIA) count += 1;
     if (this.languageFilter !== 'all') count += 1;
     if (this.selectedSource !== ALL_SOURCES) count += 1;
     if (this.downloadableOnly) count += 1;
@@ -201,13 +224,48 @@ class DiscoverDomainState {
 
   setQuery(query: string): void {
     this.query = query;
-    if (query.trim() === '') {
+    if (query.trim() === '' && this.mediaFilter !== 'audiobook') {
       this.resetToIdle();
     }
   }
 
+  /**
+   * One page of the active media-type branch. Audiobooks route to LibriVox's
+   * per-source door (passing the language filter through); Books keeps the
+   * composite keyword search; All merges the LibriVox audiobook page with the
+   * text catalog so audiobooks are discoverable without switching filters.
+   */
+  private async fetchSearchPage(page: number): Promise<PagedResult> {
+    const filters = this.activeCatalogFilters();
+    const searchText = (): Promise<PagedResult> =>
+      filters !== undefined
+        ? this.provider.search(this.query, page, filters)
+        : this.provider.search(this.query, page);
+    const searchAudiobooks = (): Promise<PagedResult> => {
+      if (typeof this.provider.searchSource !== 'function') {
+        return Promise.resolve({ results: [], nexoPage: null, totalCount: 0 });
+      }
+      return filters !== undefined
+        ? this.provider.searchSource(BUILTIN_LIBRIVOX, this.query, page, filters)
+        : this.provider.searchSource(BUILTIN_LIBRIVOX, this.query, page);
+    };
+
+    if (this.mediaFilter === 'audiobook') {
+      return searchAudiobooks();
+    }
+    if (this.mediaFilter === 'book') {
+      return searchText();
+    }
+    const [textPage, audioPage] = await Promise.all([searchText(), searchAudiobooks()]);
+    return {
+      results: [...textPage.results, ...audioPage.results],
+      totalCount: textPage.totalCount + audioPage.totalCount,
+      nexoPage: textPage.nexoPage ?? audioPage.nexoPage,
+    };
+  }
+
   async searchFirstPage(): Promise<void> {
-    if (this.query.trim() === '') {
+    if (this.query.trim() === '' && this.mediaFilter !== 'audiobook') {
       this.resetToIdle();
       return;
     }
@@ -215,11 +273,7 @@ class DiscoverDomainState {
     this.errorCode = null;
     this.lastAttemptedPage = 1;
     try {
-      const filters = this.activeCatalogFilters();
-      const page =
-        filters !== undefined
-          ? await this.provider.search(this.query, 1, filters)
-          : await this.provider.search(this.query, 1);
+      const page = await this.fetchSearchPage(1);
       this.books = page.results;
       this.totalCount = page.totalCount;
       this.nextPage = page.nexoPage;
@@ -240,11 +294,7 @@ class DiscoverDomainState {
     this.status = 'loadingMore';
     this.lastAttemptedPage = page;
     try {
-      const filters = this.activeCatalogFilters();
-      const result =
-        filters !== undefined
-          ? await this.provider.search(this.query, page, filters)
-          : await this.provider.search(this.query, page);
+      const result = await this.fetchSearchPage(page);
       const seen = new Set(this.books.map((b) => b.id));
       for (const book of result.results) {
         if (!seen.has(book.id)) {
@@ -366,6 +416,10 @@ class DiscoverDomainState {
   async startDownload(option?: DownloadFormatOption): Promise<void> {
     if (this.downloadState === 'downloading' || this.downloadState === 'importing') return;
     const book = this.detail;
+    if (book?.mediaType === 'audiobook') {
+      await this.startAudiobookDownload(book);
+      return;
+    }
     const url = option ? option.url : (book?.downloadUrl ?? null);
     if (!book || !url || url.trim() === '') {
       this.downloadState = 'error';
@@ -399,11 +453,15 @@ class DiscoverDomainState {
     const generation = this.transferGeneration;
     const transfer = this.downloadPorts.transfer ?? defaultDownloadTransfer;
     this.activeTransferId = transferId;
+    this.activeTransferKind = 'book';
     this.cancelRequested = false;
     this.downloadState = 'downloading';
     this.downloadError = null;
     this.progressBytes = 0;
     this.progressTotal = null;
+    this.progressFraction = 0;
+    this.progressChaptersCompleted = 0;
+    this.progressChaptersTotal = 0;
     try {
       const { filePath } = await transfer.download(
         { transferId, url: trimmed, format },
@@ -450,7 +508,99 @@ class DiscoverDomainState {
         this.downloadError = describeError(err);
       }
     } finally {
-      if (this.transferGeneration === generation) this.activeTransferId = null;
+      if (this.transferGeneration === generation) {
+        this.activeTransferId = null;
+        this.activeTransferKind = null;
+      }
+    }
+  }
+
+  /**
+   * Download every chapter of an audiobook through the native multi-track
+   * pipeline, then persist the row, tracks, cover and cloud mirror.
+   */
+  private async startAudiobookDownload(book: CatalogBook): Promise<void> {
+    if (this.downloadState === 'downloading' || this.downloadState === 'importing') return;
+    const tracks = book.tracks ?? [];
+    if (tracks.length === 0) {
+      this.downloadState = 'error';
+      this.downloadError = 'UNAVAILABLE_DOWNLOAD';
+      return;
+    }
+    const transferId = crypto.randomUUID();
+    const generation = this.transferGeneration;
+    const transfer = this.downloadPorts.audiobookTransfer ?? defaultAudiobookDownload;
+    this.activeTransferId = transferId;
+    this.activeTransferKind = 'audiobook';
+    this.cancelRequested = false;
+    this.downloadState = 'downloading';
+    this.downloadError = null;
+    this.progressBytes = 0;
+    this.progressTotal = null;
+    this.progressFraction = 0;
+    this.progressChaptersCompleted = 0;
+    this.progressChaptersTotal = tracks.length;
+    try {
+      const localId = await resolveAudiobookLocalId(book);
+      if (this.transferGeneration !== generation) return;
+      const outcome = await transfer.download(
+        {
+          transferId,
+          bookId: localId,
+          coverUrl: book.coverUrl,
+          tracks: tracks.map((track) => ({
+            index: track.index,
+            remoteUrl: track.remoteUrl,
+            byteSize: track.byteSize,
+          })),
+        },
+        (progress) => {
+          if (this.transferGeneration !== generation) return;
+          this.progressChaptersCompleted = progress.chaptersCompleted;
+          this.progressChaptersTotal = progress.totalChapters;
+          this.progressBytes = progress.bytesDownloaded;
+          this.progressTotal = progress.totalBytes > 0 ? progress.totalBytes : null;
+          this.progressFraction = progress.fraction;
+        },
+      );
+      if (this.transferGeneration !== generation) return;
+      if (this.cancelRequested) {
+        this.settleCancelled();
+        return;
+      }
+      this.downloadState = 'importing';
+      const result = await importDiscoverAudiobook(
+        book,
+        outcome,
+        this.downloadPorts.audiobookImport,
+        localId,
+      );
+      if (this.transferGeneration !== generation) {
+        if (result.ok) await this.refreshLibraryAfterImport();
+        return;
+      }
+      if (result.ok) {
+        this.downloadState = 'imported';
+        this.downloadError = null;
+        await this.refreshLibraryAfterImport();
+      } else {
+        this.downloadState = 'error';
+        this.downloadError = result.error;
+      }
+    } catch (err) {
+      if (this.transferGeneration !== generation) return;
+      if (this.cancelRequested || isAudiobookDownloadCancelled(err)) {
+        this.downloadState = 'cancelled';
+        this.downloadError = null;
+      } else {
+        this.downloadState = 'error';
+        this.downloadError = describeError(err);
+      }
+    } finally {
+      if (this.transferGeneration === generation) {
+        this.activeTransferId = null;
+        this.activeTransferKind = null;
+      }
     }
   }
 
@@ -463,7 +613,10 @@ class DiscoverDomainState {
     const transferId = this.activeTransferId;
     if (transferId === null) return;
     this.cancelRequested = true;
-    const transfer = this.downloadPorts.transfer ?? defaultDownloadTransfer;
+    const transfer =
+      this.activeTransferKind === 'audiobook'
+        ? (this.downloadPorts.audiobookTransfer ?? defaultAudiobookDownload)
+        : (this.downloadPorts.transfer ?? defaultDownloadTransfer);
     void transfer.cancel(transferId).catch(() => undefined);
   }
 
@@ -513,7 +666,7 @@ class DiscoverDomainState {
     writePersistedLanguageFilter(language);
     this.railsState.setFilters(this.railCatalogFilters());
     void this.railsState.reloadForFilterChange();
-    if (this.query.trim() !== '' && this.status !== 'idle') {
+    if ((this.query.trim() !== '' || this.mediaFilter === 'audiobook') && this.status !== 'idle') {
       void this.searchFirstPage();
     }
     if (this.railsState.scope !== null) {
@@ -529,6 +682,26 @@ class DiscoverDomainState {
   /** Select a downloadable format filter (`'all'` | `'epub'` | `'pdf'` | `'html'` | `'txt'`). */
   setFormatFilter(format: DiscoverFormatFilter): void {
     this.formatFilter = format;
+  }
+
+  /**
+   * Select the media-type filter. Audiobooks browse LibriVox directly (empty
+   * query lists the catalog); Books/All return to the text rails when no
+   * search query is active.
+   */
+  setMediaFilter(media: DiscoverMediaFilter): void {
+    if (this.mediaFilter === media) return;
+    this.mediaFilter = media;
+    const hasQuery = this.query.trim() !== '';
+    if (hasQuery || (media === 'audiobook' && this.status !== 'idle')) {
+      void this.searchFirstPage();
+      return;
+    }
+    if (media === 'audiobook') {
+      void this.searchFirstPage();
+      return;
+    }
+    this.resetToIdle();
   }
 
   /**
@@ -551,7 +724,9 @@ class DiscoverDomainState {
   clearFilters(): void {
     const languageChanged = this.languageFilter !== 'all';
     const sortChanged = this.sortOrder !== 'relevance';
+    const mediaChanged = this.mediaFilter !== ALL_MEDIA;
     this.languageFilter = 'all';
+    this.mediaFilter = ALL_MEDIA;
     this.selectedSource = ALL_SOURCES;
     this.downloadableOnly = false;
     this.formatFilter = 'all';
@@ -564,7 +739,10 @@ class DiscoverDomainState {
     if (sortChanged) {
       this.railsState.setScopeSort('relevance');
     }
-    if (languageChanged || sortChanged) {
+    if (mediaChanged && this.query.trim() === '' && this.status !== 'idle') {
+      this.resetToIdle();
+    }
+    if (languageChanged || sortChanged || mediaChanged) {
       if (this.query.trim() !== '' && this.status !== 'idle') {
         void this.searchFirstPage();
       }
@@ -579,7 +757,8 @@ class DiscoverDomainState {
    * downloadable-only, and format) to a list of books.
    */
   applyClientFilters(books: CatalogBook[]): CatalogBook[] {
-    let filtered = filterBooksBySource(books, this.selectedSource);
+    let filtered = books.filter((book) => matchesMediaType(book, this.mediaFilter));
+    filtered = filterBooksBySource(filtered, this.selectedSource);
     const lang: CatalogLanguageCode | null =
       this.languageFilter === 'all' ? null : this.languageFilter;
     if (lang !== null) {
@@ -711,21 +890,25 @@ class DiscoverDomainState {
   }
 
   /** Settle a transfer the user cancelled after the backend had finished it. */
-  private settleCancelled(filePath: string): void {
+  private settleCancelled(filePath?: string): void {
     this.downloadState = 'cancelled';
     this.downloadError = null;
-    this.discardDownloadedFile(filePath);
+    if (filePath) this.discardDownloadedFile(filePath);
   }
 
   private resetDownload(): void {
     this.transferGeneration += 1;
     this.activeTransferId = null;
+    this.activeTransferKind = null;
     this.cancelRequested = false;
     this.lastDownloadOption = null;
     this.downloadState = 'idle';
     this.downloadError = null;
     this.progressBytes = 0;
     this.progressTotal = null;
+    this.progressFraction = 0;
+    this.progressChaptersCompleted = 0;
+    this.progressChaptersTotal = 0;
   }
 }
 

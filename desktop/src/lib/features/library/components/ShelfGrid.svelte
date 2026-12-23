@@ -1,7 +1,9 @@
 <script lang="ts">
   import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import BookOpen from 'lucide-svelte/icons/book-open';
+  import Headphones from 'lucide-svelte/icons/headphones';
   import Play from 'lucide-svelte/icons/play';
+  import { audiobookBadgeKey, isAudiobookFormat } from '$lib/shared/books/audiobookFormat';
   import SafeCover from './SafeCover.svelte';
   import ShelfBookActions from './ShelfBookActions.svelte';
   import {
@@ -61,6 +63,7 @@
   <ul class={gridClass}>
     {#each books as book}
       {@const progress = getSafeProgressPercentage(book)}
+      {@const isAudiobook = isAudiobookFormat(book.format)}
       <li class="flex flex-col content-auto [contain-intrinsic-size:auto_360px]">
         <article class="group/book flex flex-1 flex-col">
           <div
@@ -141,6 +144,19 @@
             <p class="mt-0.5 line-clamp-1 text-xs text-(--color-text-muted)">
               {book.author || t('shelf.unknownAuthor')}
             </p>
+            {#if isAudiobook}
+              <p
+                data-testid="library-card-audio-badge"
+                class="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-(--color-brand-text)"
+              >
+                <Headphones size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span
+                  >{t(audiobookBadgeKey(book.chapterCount), {
+                    count: book.chapterCount ?? 0,
+                  })}</span
+                >
+              </p>
+            {/if}
             <p class="mt-1.5 text-xs text-(--color-text-muted) tabular-nums">
               {t('shelf.percentRead', { percent: formatPercent(book) })}
               <span aria-hidden="true">·</span>

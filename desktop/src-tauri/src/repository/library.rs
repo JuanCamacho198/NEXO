@@ -484,7 +484,12 @@ pub fn list_library_books(repo: &LibraryRepository) -> AppResult<Vec<LibraryBook
                 b.description,
                 b.publisher,
                 b.tags_json,
-                b.chapter_count,
+                CASE
+                  WHEN b.chapter_count IS NOT NULL THEN b.chapter_count
+                  WHEN EXISTS (SELECT 1 FROM audiobook_tracks at WHERE at.book_id = b.id)
+                    THEN (SELECT COUNT(*) FROM audiobook_tracks at WHERE at.book_id = b.id)
+                  ELSE NULL
+                END AS chapter_count,
                 rp.current_chapter,
                 b.source_addon_id,
                 b.source_item_id,

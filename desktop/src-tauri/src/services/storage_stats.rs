@@ -266,7 +266,9 @@ pub fn delete_book_data(
         .map_err(AppError::Database)?;
     if let Some(fp) = file_path {
         let p = PathBuf::from(&fp);
-        if p.exists() {
+        if p.is_dir() {
+            let _ = fs::remove_dir_all(&p);
+        } else if p.exists() {
             let _ = fs::remove_file(&p);
         }
         let cover_path: Option<String> = conn
@@ -287,6 +289,7 @@ pub fn delete_book_data(
             let _ = remove_book_cache_dir(&cache_dir);
         }
     }
+    crate::repository::audiobook_tracks::remove_audiobook_dir(app_data_dir, book_id);
     Ok(())
 }
 
