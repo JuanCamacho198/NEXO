@@ -1078,6 +1078,10 @@
     <string name="audiobook_player_quick_speed">Speed</string>
     <string name="audiobook_player_quick_bookmark">Bookmark</string>
     <string name="audiobook_player_bookmark_saved">Bookmark saved</string>
+    <string name="audiobook_player_download_offline">Download offline</string>
+    <string name="audiobook_player_downloading_offline">Downloading for offline...</string>
+    <string name="audiobook_player_download_failed">Download failed. Tap to retry.</string>
+    <string name="audiobook_player_available_offline">Available offline</string>
     <string name="audiobook_player_follow_along">Follow along</string>
     <string name="audiobook_player_follow_tab_audio">Audio</string>
     <string name="audiobook_player_follow_tab_text">Text</string>
@@ -1088,4 +1092,6 @@
     <string name="audiobook_player_companion_fullscreen">Fullscreen companion</string>
     <string name="audiobook_player_follow_text_title">Follow along text</string>
     <string name="audiobook_player_follow_text_placeholder">Transcript and synchronized text will appear here in a future update.</string>
+    <string name="audiobook_player_transcript_empty">No transcript loaded for this chapter yet.</string>
+    <string name="audiobook_player_transcript_load">Load transcript (.vtt / .txt)</string>
 </resources>

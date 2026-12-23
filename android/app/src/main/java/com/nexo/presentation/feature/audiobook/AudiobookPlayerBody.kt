@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -69,6 +70,7 @@ internal fun FullPlayerBody(
     onOpenChapters: () -> Unit,
     onOpenTimer: () -> Unit,
     onOpenSpeed: () -> Unit,
+    onDownloadOffline: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
@@ -154,6 +156,34 @@ internal fun FullPlayerBody(
             onSpeed = onOpenSpeed,
             onBookmark = controller.bookmarks::addBookmark,
         )
+        if (state.hasStreamingTracks || state.isOfflineDownloaded) {
+            Spacer(modifier = Modifier.height(12.dp))
+            if (state.isOfflineDownloaded) {
+                Text(
+                    text = stringResource(R.string.audiobook_player_available_offline),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.accentGreen,
+                )
+            } else {
+                FilledTonalButton(
+                    onClick = onDownloadOffline,
+                    enabled = !state.isDownloadingOffline,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                when {
+                                    state.isDownloadingOffline -> R.string.audiobook_player_downloading_offline
+                                    state.offlineDownloadError -> R.string.audiobook_player_download_failed
+                                    else -> R.string.audiobook_player_download_offline
+                                },
+                            ),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
     }
 }
 

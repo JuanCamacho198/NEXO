@@ -34,7 +34,13 @@ data class AudiobookPlaybackUiState(
     val isLoading: Boolean = false,
     val narrator: String? = null,
     val bookmarks: List<Bookmark> = emptyList(),
+    val sourceItemId: String? = null,
+    val bookProvider: String? = null,
+    val isDownloadingOffline: Boolean = false,
+    val isOfflineDownloaded: Boolean = false,
+    val offlineDownloadError: Boolean = false,
 ) {
+    val hasStreamingTracks: Boolean get() = tracks.any { it.localPath.isNullOrBlank() }
     val currentTrack: AudiobookTrack? get() = tracks.getOrNull(currentTrackIndex)
 
     val overallProgress: Float
@@ -55,6 +61,7 @@ data class AudiobookPlaybackItem(
     val coverPath: String?,
     val filePath: String,
     val durationMs: Long,
+    val remoteUrl: String? = null,
 )
 
 data class AudiobookPlaybackRequest(

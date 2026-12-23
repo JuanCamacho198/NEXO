@@ -1,5 +1,6 @@
 package com.nexo.presentation.feature.audiobook
 
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.entity.AudiobookTrackEntity
 import com.nexo.data.sync.AudiobookProgressCodec
@@ -53,6 +54,7 @@ class AudiobookPlayerController(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val persistIntervalMs: Long = DEFAULT_AUDIOBOOK_PERSIST_INTERVAL_MS,
+    offlineDownloader: AudiobookDownloader? = null,
 ) {
     private val _state = MutableStateFlow(AudiobookPlaybackUiState())
     val state: StateFlow<AudiobookPlaybackUiState> = _state.asStateFlow()
@@ -68,6 +70,15 @@ class AudiobookPlayerController(
             state = _state,
             events = _events,
             seekTo = { index, positionMs -> seekTo(index, positionMs) },
+        )
+
+    internal val offlineDownload =
+        AudiobookPlayerOfflineDownload(
+            downloader = offlineDownloader,
+            activeUserProvider = activeUserProvider,
+            scope = scope,
+            state = _state,
+            trackDao = trackDao,
         )
 
     private val persistMutex = Mutex()
@@ -104,7 +115,7 @@ class AudiobookPlayerController(
                 runCatching { trackDao.getTracksForBook(bookId) }
                     .getOrDefault(emptyList())
                     .map { it.toDomain() }
-                    .filter { !it.localPath.isNullOrBlank() }
+                    .filter { !it.localPath.isNullOrBlank() || !it.remoteUrl.isNullOrBlank() }
                     .sortedBy { it.trackIndex }
             if (tracks.isEmpty()) {
                 _state.update { it.copy(isLoading = false) }
@@ -145,6 +156,8 @@ class AudiobookPlayerController(
                     sleepTimerEndOfChapter = false,
                     isLoading = false,
                     narrator = null,
+                    sourceItemId = book?.sourceItemId,
+                    bookProvider = book?.sourceAddonId,
                 )
             bookmarks.observe(bookId, userId)
             engine.load(
@@ -159,6 +172,7 @@ class AudiobookPlayerController(
                                 coverPath = book?.coverPath,
                                 filePath = track.localPath.orEmpty(),
                                 durationMs = track.durationMs,
+                                remoteUrl = track.remoteUrl,
                             )
                         },
                     startIndex = startIndex,

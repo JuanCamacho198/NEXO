@@ -87,6 +87,7 @@ class LibraryRepositoryImpl(
      * said and nothing is ever asked over the network.
      */
     private val libraryMeta: () -> LibraryMetaSource? = { null },
+    private val localAudiobookImporter: com.nexo.data.audiobook.LocalAudiobookImporter? = null,
 ) : LibraryRepository {
     private val userState = BookUserStateWriter(bookDao, outboxDao, drainScheduler, stampClock)
 
@@ -745,6 +746,14 @@ class LibraryRepositoryImpl(
             durationMs = durationMs,
             byteSize = byteSize,
         )
+
+    override suspend fun importLocalAudiobook(
+        userId: String,
+        files: List<File>,
+        fallbackTitle: String?,
+    ): Result<Book> =
+        localAudiobookImporter?.importAudiobook(userId, files, fallbackTitle)
+            ?: Result.failure(UnsupportedOperationException("Local audiobook import unavailable"))
 
     private fun ReadingProgressEntity.toDomain(): ReadingProgress =
         ReadingProgress(

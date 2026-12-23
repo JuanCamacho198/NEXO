@@ -220,6 +220,74 @@ class AudiobookDownloader(
             }
         }
 
+    /**
+     * Saves an audiobook and its track manifest for instant streaming without
+     * downloading audio bytes. Existing owned tracks (including offline
+     * downloads) are preserved and returned as-is.
+     */
+    suspend fun saveForStreaming(
+        userId: String,
+        catalogBook: CatalogBook,
+    ): Book? =
+        withContext(ioDispatcher) {
+            if (userId.isBlank()) return@withContext null
+            val tracks = catalogBook.tracks
+            if (tracks.isEmpty() || tracks.any { it.remoteUrl.isBlank() }) return@withContext null
+            val existing = bookDao.getBySourceItemId(catalogBook.id)
+            if (existing != null) {
+                val existingTracks = trackDao.getTracksForBook(existing.id)
+                if (existingTracks.isNotEmpty()) return@withContext existing.toDomain()
+            }
+            val bookId = existing?.id ?: UUID.randomUUID().toString()
+            val now = clock()
+            val bookEntity =
+                BookEntity(
+                    id = bookId,
+                    title = catalogBook.title,
+                    author = catalogBook.authors.joinToString(", ").takeIf { it.isNotBlank() },
+                    coverPath = existing?.coverPath ?: catalogBook.coverUrl,
+                    filePath = File(audiobooksDir, bookId).absolutePath,
+                    format = BookFormat.AUDIOBOOK.id,
+                    totalPages = tracks.size,
+                    chapterCount = tracks.size,
+                    description = catalogBook.description,
+                    updatedAtEpochMillis = now,
+                    readingState = existing?.readingState ?: ReadingState.TO_READ,
+                    readingStatus = existing?.readingStatus,
+                    language = catalogBook.languages.firstOrNull(),
+                    userId = userId,
+                    sourceAddonId = addonSourceIdOf(catalogBook.provider),
+                    sourceItemId = catalogBook.id,
+                )
+            val trackEntities =
+                tracks.mapIndexed { index, track ->
+                    AudiobookTrackEntity(
+                        id = "$bookId:$index",
+                        bookId = bookId,
+                        trackIndex = index,
+                        title = track.title.ifBlank { "Chapter ${index + 1}" },
+                        localPath = "",
+                        remoteUrl = track.remoteUrl,
+                        durationMs = track.durationMs,
+                        byteSize = track.byteSize.coerceAtLeast(0L),
+                    )
+                }
+            bookDao.upsert(bookEntity)
+            trackDao.replaceTracksForBook(bookId, trackEntities)
+            outboxDao.insert(
+                SyncOutboxEntity(
+                    id = UUID.randomUUID().toString(),
+                    entityType = SyncEntityType.BOOK.name,
+                    entityId = bookId,
+                    operation = SyncOperation.CREATE.name,
+                    payloadJson = "{}",
+                    createdAtEpochMillis = now,
+                    userId = userId,
+                ),
+            )
+            bookEntity.toDomain()
+        }
+
     private suspend fun downloadCoverIfAvailable(
         bookId: String,
         stagingDir: File,

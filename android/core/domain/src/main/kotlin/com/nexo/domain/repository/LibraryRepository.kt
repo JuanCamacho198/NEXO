@@ -5,6 +5,7 @@ import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.model.ReadingStatus
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 import java.io.InputStream
 
 interface LibraryRepository {
@@ -141,4 +142,15 @@ interface LibraryRepository {
         bookId: String,
         userId: String,
     ): Result<Unit> = Result.success(Unit)
+
+    /**
+     * Imports local `.mp3` / `.m4b` files as one audiobook in the library.
+     * Default failure keeps lightweight fakes compiling; production copies
+     * files, extracts metadata, and enqueues the Supabase outbox entry.
+     */
+    suspend fun importLocalAudiobook(
+        userId: String,
+        files: List<File>,
+        fallbackTitle: String? = null,
+    ): Result<Book> = Result.failure(UnsupportedOperationException("Local audiobook import unavailable"))
 }

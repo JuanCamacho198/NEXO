@@ -237,6 +237,7 @@ fun DiscoverScreen(
         onStartAudiobookDownload = viewModel::startAudiobookDownload,
         onCancelAudiobookDownload = viewModel::cancelAudiobookDownload,
         onOpenAudiobook = onOpenAudiobook,
+        onListenAudiobookNow = { viewModel.listenNow(onOpenAudiobook) },
     )
 }
 

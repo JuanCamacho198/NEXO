@@ -2,7 +2,6 @@ package com.nexo.presentation.feature.audiobook
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,15 +10,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.data.audiobook.AudiobookCue
+import com.nexo.data.audiobook.AudiobookCueParser
 import com.nexo.domain.model.Bookmark
 import com.nexo.domain.model.formatAudiobookDuration
 import com.nexo.ui.theme.nexoColors
@@ -147,14 +153,20 @@ internal fun CompanionBookmarksSection(
 }
 
 @Composable
-internal fun FollowAlongTextCard(expanded: Boolean) {
+internal fun ReadAlongTranscriptSection(
+    transcript: LoadedTranscript?,
+    positionMs: Long,
+    expanded: Boolean,
+    onLoadTranscript: () -> Unit,
+    onSeekToCue: (AudiobookCue) -> Unit,
+) {
     val colors = nexoColors
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = colors.surfaceVariant.copy(alpha = 0.55f),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Rounded.Subtitles,
@@ -168,35 +180,68 @@ internal fun FollowAlongTextCard(expanded: Boolean) {
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.textPrimary,
+                    modifier = Modifier.weight(1f),
                 )
+                transcript?.let { loaded ->
+                    Text(
+                        text = loaded.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.audiobook_player_follow_text_placeholder),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary,
-            )
-            if (expanded) {
-                Spacer(modifier = Modifier.height(16.dp))
-                FollowAlongPlaceholderLines()
+            val cues = transcript?.cues.orEmpty()
+            if (cues.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.audiobook_player_transcript_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = onLoadTranscript,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.audiobook_player_transcript_load),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            } else {
+                val activeCue = AudiobookCueParser.activeCue(cues, positionMs)
+                val activeIndex = if (activeCue != null) cues.indexOfFirst { it === activeCue || it == activeCue } else -1
+                val listState = rememberLazyListState()
+                LaunchedEffect(activeIndex, transcript?.name) {
+                    if (activeIndex >= 0) {
+                        listState.animateScrollToItem(activeIndex)
+                    }
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth().height(if (expanded) 360.dp else 220.dp),
+                ) {
+                    itemsIndexed(cues) { index, cue ->
+                        val active = index == activeIndex
+                        Text(
+                            text = cue.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) colors.accentOrange else colors.textPrimary,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (active) colors.accentOrange.copy(alpha = 0.16f) else Color.Transparent)
+                                    .clickable { onSeekToCue(cue) }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                        )
+                    }
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun FollowAlongPlaceholderLines() {
-    val colors = nexoColors
-    val widths = listOf(1f, 0.92f, 0.78f, 1f, 0.86f, 0.64f)
-    widths.forEach { fraction ->
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth(fraction)
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(colors.borderSubtle.copy(alpha = 0.7f)),
-        )
-        Spacer(modifier = Modifier.height(10.dp))
     }
 }

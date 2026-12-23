@@ -81,13 +81,27 @@ class ImportPlanTest {
     }
 
     @Test
+    fun `a picked audiobook file plans local audiobook import`() {
+        assertEquals(
+            ImportPlan.LocalAudiobook("Odyssey"),
+            planImport(layout, "user-1", "Odyssey.m4b", "audio/mp4"),
+        )
+        assertEquals(
+            ImportPlan.LocalAudiobook("chapter_01"),
+            planImport(layout, "user-1", "chapter_01.mp3", "audio/mpeg"),
+        )
+    }
+
+    @Test
     fun `only the shared import launcher opens the book picker`() {
         val pickers =
             Konsist
                 .scopeFromProduction()
                 .files
-                .filter { it.text.contains("ActivityResultContracts.OpenDocument()") }
-                .map { it.path.replace('\\', '/').substringAfterLast("/") }
+                .filter {
+                    it.text.contains("ActivityResultContracts.OpenDocument()") ||
+                        it.text.contains("ActivityResultContracts.OpenMultipleDocuments()")
+                }.map { it.path.replace('\\', '/').substringAfterLast("/") }
 
         assertEquals(listOf("ImportLauncher.kt"), pickers)
     }

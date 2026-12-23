@@ -126,6 +126,7 @@ fun DiscoverDetailSheet(
     onStartAudiobookDownload: (() -> Unit)? = null,
     onCancelAudiobookDownload: () -> Unit = {},
     onOpenAudiobook: (String) -> Unit = {},
+    onListenAudiobookNow: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     if (detailStatus == DiscoverDetailStatus.CLOSED) return
@@ -185,6 +186,7 @@ fun DiscoverDetailSheet(
                     onStartAudiobookDownload = onStartAudiobookDownload,
                     onCancelAudiobookDownload = onCancelAudiobookDownload,
                     onOpenAudiobook = onOpenAudiobook,
+                    onListenAudiobookNow = onListenAudiobookNow,
                 )
         }
     }
@@ -253,6 +255,7 @@ private fun DiscoverDetailContent(
     onStartAudiobookDownload: (() -> Unit)?,
     onCancelAudiobookDownload: () -> Unit,
     onOpenAudiobook: (String) -> Unit,
+    onListenAudiobookNow: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     val uriHandler = LocalUriHandler.current
@@ -285,6 +288,7 @@ private fun DiscoverDetailContent(
                 onStartDownload = onStartAudiobookDownload,
                 onCancelDownload = onCancelAudiobookDownload,
                 onOpenAudiobook = onOpenAudiobook,
+                onListenNow = onListenAudiobookNow,
                 formatBytes = formatBytes,
             )
         }
@@ -694,6 +698,7 @@ private fun DiscoverAudiobookSection(
     onStartDownload: (() -> Unit)?,
     onCancelDownload: () -> Unit,
     onOpenAudiobook: (String) -> Unit,
+    onListenNow: (() -> Unit)? = null,
     formatBytes: (Long) -> String,
 ) {
     val colors = nexoColors
@@ -803,7 +808,19 @@ private fun DiscoverAudiobookSection(
             AudiobookDownloadState.Idle,
             is AudiobookDownloadState.Success,
             -> {
-                if (ownedBookId != null) {
+                val canStream = detail.tracks.isNotEmpty()
+                if (onListenNow != null && canStream) {
+                    NexoButton(
+                        onClick = onListenNow,
+                        variant = NexoButtonVariant.FILLED,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.discover_audiobook_listen_now),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                } else if (ownedBookId != null) {
                     NexoButton(
                         onClick = { onOpenAudiobook(ownedBookId) },
                         variant = NexoButtonVariant.FILLED,
@@ -814,6 +831,20 @@ private fun DiscoverAudiobookSection(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
+                }
+                if (onStartDownload != null && (canStream || onListenNow == null)) {
+                    NexoButton(
+                        onClick = onStartDownload,
+                        variant = if (onListenNow != null && canStream) NexoButtonVariant.OUTLINED else NexoButtonVariant.FILLED,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.discover_audiobook_download_offline),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                if (ownedBookId != null) {
                     NexoButton(
                         onClick = { onOpenAudiobook(ownedBookId) },
                         variant = NexoButtonVariant.OUTLINED,
@@ -821,17 +852,6 @@ private fun DiscoverAudiobookSection(
                     ) {
                         Text(
                             text = stringResource(R.string.discover_audiobook_open_library),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                } else if (onStartDownload != null) {
-                    NexoButton(
-                        onClick = onStartDownload,
-                        variant = NexoButtonVariant.FILLED,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.discover_audiobook_download),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }

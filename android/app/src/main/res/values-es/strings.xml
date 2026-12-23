@@ -1082,6 +1082,10 @@
     <string name="audiobook_player_quick_speed">Velocidad</string>
     <string name="audiobook_player_quick_bookmark">Marcador</string>
     <string name="audiobook_player_bookmark_saved">Marcador guardado</string>
+    <string name="audiobook_player_download_offline">Descargar para offline</string>
+    <string name="audiobook_player_downloading_offline">Descargando para offline...</string>
+    <string name="audiobook_player_download_failed">Error al descargar. Toca para reintentar.</string>
+    <string name="audiobook_player_available_offline">Disponible offline</string>
     <string name="audiobook_player_follow_along">Seguir leyendo</string>
     <string name="audiobook_player_follow_tab_audio">Audio</string>
     <string name="audiobook_player_follow_tab_text">Texto</string>
@@ -1092,4 +1096,6 @@
     <string name="audiobook_player_companion_fullscreen">Panel a pantalla completa</string>
     <string name="audiobook_player_follow_text_title">Texto de seguimiento</string>
     <string name="audiobook_player_follow_text_placeholder">La transcripción y el texto sincronizado aparecerán aquí en una próxima actualización.</string>
+    <string name="audiobook_player_transcript_empty">Aún no hay una transcripción para este capítulo.</string>
+    <string name="audiobook_player_transcript_load">Cargar transcripción (.vtt / .txt)</string>
 </resources>

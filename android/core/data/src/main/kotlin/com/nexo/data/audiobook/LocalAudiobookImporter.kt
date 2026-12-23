@@ -1,0 +1,275 @@
+package com.nexo.data.audiobook
+
+import android.media.MediaMetadataRetriever
+import com.nexo.data.local.dao.AudiobookTrackDao
+import com.nexo.data.local.dao.BookDao
+import com.nexo.data.local.dao.SyncOutboxDao
+import com.nexo.data.local.entity.AudiobookTrackEntity
+import com.nexo.data.local.entity.BookEntity
+import com.nexo.data.local.entity.SyncEntityType
+import com.nexo.data.local.entity.SyncOperation
+import com.nexo.data.local.entity.SyncOutboxEntity
+import com.nexo.data.storage.CoverStorage
+import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.ReadingState
+import com.nexo.domain.model.ReadingStatus
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+data class ExtractedAudiobookMetadata(
+    val title: String? = null,
+    val album: String? = null,
+    val artist: String? = null,
+    val durationMs: Long = 0L,
+    val coverBytes: ByteArray? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ExtractedAudiobookMetadata) return false
+        return title == other.title &&
+            album == other.album &&
+            artist == other.artist &&
+            durationMs == other.durationMs &&
+            coverBytes.contentEquals(other.coverBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = title?.hashCode() ?: 0
+        result = 31 * result + (album?.hashCode() ?: 0)
+        result = 31 * result + (artist?.hashCode() ?: 0)
+        result = 31 * result + durationMs.hashCode()
+        result = 31 * result + (coverBytes?.contentHashCode() ?: 0)
+        return result
+    }
+}
+
+fun interface AudiobookMetadataExtractor {
+    fun extract(file: File): ExtractedAudiobookMetadata
+}
+
+object AndroidAudiobookMetadataExtractor : AudiobookMetadataExtractor {
+    override fun extract(file: File): ExtractedAudiobookMetadata {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+
+            fun meta(key: Int): String? = retriever.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
+            val durationMs = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            val artist =
+                meta(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?: meta(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                    ?: meta(MediaMetadataRetriever.METADATA_KEY_AUTHOR)
+            ExtractedAudiobookMetadata(
+                title = meta(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                album = meta(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                artist = artist,
+                durationMs = durationMs,
+                coverBytes = retriever.embeddedPicture,
+            )
+        } catch (_: Throwable) {
+            ExtractedAudiobookMetadata()
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+}
+
+/** Supported local audiobook extensions. */
+fun isSupportedAudiobookFile(file: File): Boolean = file.extension.lowercase() in SUPPORTED_AUDIOBOOK_EXTENSIONS
+
+private val SUPPORTED_AUDIOBOOK_EXTENSIONS = setOf("mp3", "m4b")
+
+/** Natural filename order: `2.mp3` sorts before `10.mp3`. */
+fun orderAudiobookFiles(files: List<File>): List<File> =
+    files.sortedWith(
+        Comparator { left, right ->
+            val natural = naturalCompare(left.name, right.name)
+            if (natural != 0) natural else left.name.compareTo(right.name, ignoreCase = true)
+        },
+    )
+
+private fun naturalCompare(
+    left: String,
+    right: String,
+): Int {
+    val token = Regex("\\d+|\\D+")
+    val leftParts = token.findAll(left.lowercase()).map { it.value }.toList()
+    val rightParts = token.findAll(right.lowercase()).map { it.value }.toList()
+    val shared = minOf(leftParts.size, rightParts.size)
+    for (index in 0 until shared) {
+        val l = leftParts[index]
+        val r = rightParts[index]
+        val bothDigits = l.all(Char::isDigit) && r.all(Char::isDigit)
+        val result =
+            if (bothDigits) {
+                val lNumber = l.toLongOrNull() ?: Long.MAX_VALUE
+                val rNumber = r.toLongOrNull() ?: Long.MAX_VALUE
+                lNumber.compareTo(rNumber)
+            } else {
+                l.compareTo(r)
+            }
+        if (result != 0) return result
+    }
+    return leftParts.size.compareTo(rightParts.size)
+}
+
+fun fallbackAudiobookTitle(fileName: String): String = fileName.substringBeforeLast('.').trim().ifEmpty { "audiobook" }
+
+fun resolveLocalAudiobookTitle(
+    extracted: List<ExtractedAudiobookMetadata>,
+    sourceFiles: List<File>,
+    fallbackTitle: String?,
+): String =
+    extracted.firstNotNullOfOrNull { it.album?.takeIf { value -> value.isNotBlank() } }
+        ?: fallbackTitle?.takeIf { it.isNotBlank() }
+        ?: extracted.firstOrNull()?.title?.takeIf { it.isNotBlank() }
+        ?: sourceFiles.firstOrNull()?.let { fallbackAudiobookTitle(it.name) }
+        ?: "audiobook"
+
+fun resolveLocalTrackTitle(
+    metadata: ExtractedAudiobookMetadata,
+    fileName: String,
+    index: Int,
+): String =
+    metadata.title?.takeIf { it.isNotBlank() }
+        ?: fallbackAudiobookTitle(fileName).takeIf { it.isNotBlank() && it != "audiobook" }
+        ?: "Chapter ${index + 1}"
+
+/**
+ * Copies user-picked local `.mp3` / `.m4b` files into
+ * `<audiobooksDir>/<bookId>/001.ext` and persists the unified library row,
+ * ordered track manifest, embedded cover, and Supabase sync outbox entry.
+ */
+class LocalAudiobookImporter(
+    private val bookDao: BookDao,
+    private val trackDao: AudiobookTrackDao,
+    private val outboxDao: SyncOutboxDao,
+    private val coverStorage: CoverStorage? = null,
+    private val audiobooksDir: File,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val metadataExtractor: AudiobookMetadataExtractor? = null,
+) {
+    suspend fun importAudiobook(
+        userId: String,
+        sourceFiles: List<File>,
+        fallbackTitle: String? = null,
+    ): Result<Book> =
+        withContext(ioDispatcher) {
+            if (userId.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("User is required to import an audiobook"))
+            }
+            val ordered = orderAudiobookFiles(sourceFiles.filter { it.exists() && isSupportedAudiobookFile(it) })
+            if (ordered.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("No .mp3 or .m4b files were selected"))
+            }
+            val bookId = UUID.randomUUID().toString()
+            val finalDir = File(audiobooksDir, bookId)
+            try {
+                if (!finalDir.mkdirs()) error("Audiobook directory unavailable")
+                val extractor = metadataExtractor ?: AndroidAudiobookMetadataExtractor
+                val prepared =
+                    ordered.mapIndexed { index, source ->
+                        val extension = source.extension.lowercase().takeIf { it in SUPPORTED_AUDIOBOOK_EXTENSIONS } ?: "mp3"
+                        val destination = File(finalDir, "${(index + 1).toString().padStart(3, '0')}.$extension")
+                        source.copyTo(destination, overwrite = true)
+                        val metadata = extractor.extract(destination)
+                        Triple(source, destination, metadata)
+                    }
+                val now = clock()
+                val coverPath =
+                    prepared
+                        .firstNotNullOfOrNull { it.third.coverBytes }
+                        ?.let { bytes -> coverStorage?.saveCover(bookId, bytes)?.getOrNull() }
+                val bookTitle =
+                    resolveLocalAudiobookTitle(
+                        extracted = prepared.map { it.third },
+                        sourceFiles = ordered,
+                        fallbackTitle = fallbackTitle,
+                    )
+                val author =
+                    prepared
+                        .mapNotNull { it.third.artist?.takeIf { value -> value.isNotBlank() } }
+                        .firstOrNull()
+                val trackEntities =
+                    prepared.mapIndexed { index, (source, destination, metadata) ->
+                        AudiobookTrackEntity(
+                            id = "$bookId:$index",
+                            bookId = bookId,
+                            trackIndex = index,
+                            title = resolveLocalTrackTitle(metadata, source.name, index),
+                            localPath = destination.absolutePath,
+                            remoteUrl = "",
+                            durationMs = metadata.durationMs,
+                            byteSize = destination.length(),
+                        )
+                    }
+                val bookEntity =
+                    BookEntity(
+                        id = bookId,
+                        title = bookTitle,
+                        author = author,
+                        coverPath = coverPath,
+                        filePath = finalDir.absolutePath,
+                        format = BookFormat.AUDIOBOOK.id,
+                        totalPages = trackEntities.size,
+                        chapterCount = trackEntities.size,
+                        updatedAtEpochMillis = now,
+                        readingState = ReadingState.TO_READ,
+                        userId = userId,
+                    )
+                bookDao.upsert(bookEntity)
+                trackDao.replaceTracksForBook(bookId, trackEntities)
+                outboxDao.insert(
+                    SyncOutboxEntity(
+                        id = UUID.randomUUID().toString(),
+                        entityType = SyncEntityType.BOOK.name,
+                        entityId = bookId,
+                        operation = SyncOperation.CREATE.name,
+                        payloadJson = "{}",
+                        createdAtEpochMillis = now,
+                        userId = userId,
+                    ),
+                )
+                Result.success(bookEntity.toDomain())
+            } catch (err: Throwable) {
+                finalDir.deleteRecursively()
+                Result.failure(err)
+            }
+        }
+}
+
+private fun BookEntity.toDomain(): Book =
+    Book(
+        id = id,
+        title = title,
+        author = author,
+        description = description,
+        coverPath = coverPath,
+        filePath = filePath,
+        format = format,
+        totalPages = totalPages,
+        chapterCount = chapterCount,
+        userRating = userRating,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+        status = readingStatus,
+        manualStatus = ReadingStatus.fromWire(readingStatus),
+        isFavorite = isFavorite,
+        readingState = readingState,
+        startedAtEpochMillis = startedAtEpochMillis,
+        completedAtEpochMillis = completedAtEpochMillis,
+        progressUpdatedAtEpochMillis = progressUpdatedAtEpochMillis,
+        stateVersion = stateVersion,
+        genre = genre,
+        language = language,
+        publisher = publisher,
+        tags = tags,
+        publishedDate = publishedDate,
+        sourceAddonId = sourceAddonId,
+        sourceItemId = sourceItemId,
+        isbn13 = isbn13,
+    )

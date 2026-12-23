@@ -1,6 +1,8 @@
 package com.nexo.presentation.feature.audiobook
 
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -146,6 +149,23 @@ private fun AudiobookPlayerContent(
     var showSleepSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val transcriptStore = remember(controller) { ReadAlongTranscriptStore(context, scope) }
+    val currentTrack = state.currentTrack
+    LaunchedEffect(currentTrack?.id, currentTrack?.localPath, currentTrack?.durationMs) {
+        transcriptStore.ensureSidecar(currentTrack)
+    }
+    val transcriptPicker =
+        rememberLauncherForActivityResult(contract = ActivityResultContracts.GetContent()) { uri ->
+            transcriptStore.applyPickedTranscript(uri, controller.state.value.currentTrack)
+        }
+    val currentTranscript = transcriptStore.transcriptFor(currentTrack)
+    val transcriptPositionMs = state.positionMs
+    val loadTranscript: () -> Unit = { transcriptPicker.launch("*/*") }
+    val seekToCue: (com.nexo.data.audiobook.AudiobookCue) -> Unit = { cue ->
+        controller.seekTo(controller.state.value.currentTrackIndex, cue.startMs)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AmbientCoverBackdrop(
@@ -168,6 +188,7 @@ private fun AudiobookPlayerContent(
                         onOpenChapters = { showChaptersSheet = true },
                         onOpenTimer = { showSleepSheet = true },
                         onOpenSpeed = { showSpeedSheet = true },
+                        onDownloadOffline = controller.offlineDownload::download,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                     FollowAlongPeekCard(
@@ -200,6 +221,10 @@ private fun AudiobookPlayerContent(
                         layout = companionLayout,
                         onSelectTab = { companionTab = it },
                         onLayoutChange = { companionLayout = it },
+                        transcript = currentTranscript,
+                        transcriptPositionMs = transcriptPositionMs,
+                        onLoadTranscript = loadTranscript,
+                        onSeekToCue = seekToCue,
                         modifier = Modifier.weight(0.56f).fillMaxWidth(),
                     )
                 }
@@ -213,6 +238,10 @@ private fun AudiobookPlayerContent(
                     layout = companionLayout,
                     onSelectTab = { companionTab = it },
                     onLayoutChange = { companionLayout = it },
+                    transcript = currentTranscript,
+                    transcriptPositionMs = transcriptPositionMs,
+                    onLoadTranscript = loadTranscript,
+                    onSeekToCue = seekToCue,
                     modifier = Modifier.fillMaxSize(),
                 )
                 FloatingAudioBar(

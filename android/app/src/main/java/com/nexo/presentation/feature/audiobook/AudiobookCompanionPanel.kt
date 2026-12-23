@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.data.audiobook.AudiobookCue
 import com.nexo.domain.model.Bookmark
 import com.nexo.ui.theme.nexoColors
 
@@ -185,6 +186,10 @@ internal fun CompanionPanel(
     layout: CompanionLayout,
     onSelectTab: (FollowAlongTab) -> Unit,
     onLayoutChange: (CompanionLayout) -> Unit,
+    transcript: LoadedTranscript?,
+    transcriptPositionMs: Long,
+    onLoadTranscript: () -> Unit,
+    onSeekToCue: (AudiobookCue) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
@@ -282,11 +287,23 @@ internal fun CompanionPanel(
                             onOpenBookmark = controller.bookmarks::seekToBookmark,
                         )
                         Spacer(modifier = Modifier.height(18.dp))
-                        FollowAlongTextCard(expanded = false)
+                        ReadAlongTranscriptSection(
+                            transcript = transcript,
+                            positionMs = transcriptPositionMs,
+                            expanded = false,
+                            onLoadTranscript = onLoadTranscript,
+                            onSeekToCue = onSeekToCue,
+                        )
                     }
 
                     FollowAlongTab.TEXT -> {
-                        FollowAlongTextCard(expanded = true)
+                        ReadAlongTranscriptSection(
+                            transcript = transcript,
+                            positionMs = transcriptPositionMs,
+                            expanded = true,
+                            onLoadTranscript = onLoadTranscript,
+                            onSeekToCue = onSeekToCue,
+                        )
                         Spacer(modifier = Modifier.height(18.dp))
                         CompanionSectionTitle(
                             icon = Icons.Rounded.Bookmark,
