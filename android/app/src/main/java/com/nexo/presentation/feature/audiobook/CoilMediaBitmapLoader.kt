@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.media3.common.util.BitmapLoader
+import androidx.media3.common.util.UnstableApi
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
@@ -27,6 +29,7 @@ import java.io.IOException
  * Every failure resolves to a failed future instead of throwing into the
  * playback service.
  */
+@OptIn(UnstableApi::class)
 class CoilMediaBitmapLoader(
     context: Context,
     private val imageLoader: ImageLoader = SingletonImageLoader.get(context),
