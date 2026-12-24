@@ -79,6 +79,7 @@ import com.nexo.presentation.navigation.DeepLinkSchemes
 import com.nexo.presentation.navigation.InstallDeepLinkController
 import com.nexo.presentation.navigation.InstallDeepLinkParser
 import com.nexo.presentation.navigation.NexoNavHost
+import com.nexo.presentation.navigation.OpenAudiobookPlayerRequests
 import com.nexo.presentation.navigation.OpenBookRequests
 import com.nexo.presentation.notification.NotificationToastBus
 import com.nexo.presentation.notification.UpdatePromptRequests
@@ -453,6 +454,7 @@ class MainActivity : AppCompatActivity() {
         val source = intent?.getStringExtra(UpdatePromptRequests.EXTRA_NOTIFICATION_SOURCE)
         if (source == NotificationSource.UPDATE.name) UpdatePromptRequests.request()
         if (intent?.getBooleanExtra(UpdateDownloadWorker.EXTRA_OPEN_UPDATES, false) == true) UpdatesScreenRequests.request()
+        if (OpenAudiobookPlayerRequests.isOpenPlayerIntent(intent)) OpenAudiobookPlayerRequests.request()
         OpenBookRequests.request(intent?.getStringExtra(OpenBookRequests.EXTRA_BOOK_ID))
     }
 
