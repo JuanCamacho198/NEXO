@@ -89,8 +89,10 @@ fun NexoHighlightCard(
     accentColor: Color,
     modifier: Modifier = Modifier,
     attribution: String? = null,
+    locationChip: String? = null,
     note: String? = null,
     tag: String? = null,
+    onClick: (() -> Unit)? = null,
     onCopyText: (() -> Unit)? = null,
     onEditNote: (() -> Unit)? = null,
     onChangeColor: (() -> Unit)? = null,
@@ -109,7 +111,10 @@ fun NexoHighlightCard(
             onDelete != null
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
@@ -140,6 +145,24 @@ fun NexoHighlightCard(
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                if (!locationChip.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val colors = nexoColors
+                    Box(
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.accentOrange.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = locationChip,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.accentOrange,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
                 if (tag != null) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

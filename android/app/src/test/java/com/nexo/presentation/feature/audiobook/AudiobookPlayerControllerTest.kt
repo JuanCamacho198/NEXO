@@ -5,8 +5,10 @@ import com.nexo.data.local.entity.AudiobookTrackEntity
 import com.nexo.data.sync.AudiobookProgressCodec
 import com.nexo.data.sync.AudiobookProgressRow
 import com.nexo.data.sync.AudiobookProgressTrack
+import com.nexo.domain.model.AudiobookHighlightRange
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.Bookmark
+import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
@@ -187,6 +189,7 @@ class AudiobookPlayerControllerTest {
         val scope: CoroutineScope,
         val persisted: MutableList<ReadingProgress>,
         val persistedBookmarks: MutableList<Bookmark>,
+        val persistedHighlights: MutableList<Highlight>,
         val remote: MutableStateFlow<AudiobookProgressRow?>,
         val readerRepository: ReaderRepository,
         val statsRepository: ReadingStatsRepository,
@@ -210,11 +213,17 @@ class AudiobookPlayerControllerTest {
         coEvery { libraryRepository.getBookById(secondBookId, TEST_USER_ID) } returns secondBook
         val persisted = mutableListOf<ReadingProgress>()
         val persistedBookmarks = mutableListOf<Bookmark>()
+        val persistedHighlights = mutableListOf<Highlight>()
         val bookmarksFlow = MutableStateFlow(bookmarks)
         val readerRepository = mockk<ReaderRepository>()
         every { readerRepository.stampNowMillis() } returns 1_000L
         every { readerRepository.observeBookmarks(bookId, TEST_USER_ID) } returns bookmarksFlow
         every { readerRepository.observeBookmarks(secondBookId, TEST_USER_ID) } returns MutableStateFlow(emptyList())
+        every { readerRepository.observeHighlights(bookId, TEST_USER_ID) } returns MutableStateFlow(emptyList())
+        every { readerRepository.observeHighlights(secondBookId, TEST_USER_ID) } returns MutableStateFlow(emptyList())
+        coEvery { readerRepository.upsertHighlight(any(), any()) } coAnswers {
+            persistedHighlights += firstArg<Highlight>()
+        }
         coEvery { readerRepository.getProgressForBook(bookId, TEST_USER_ID) } returns localProgress
         coEvery { readerRepository.getProgressForBook(secondBookId, TEST_USER_ID) } returns null
         coEvery { readerRepository.upsertProgress(any(), any()) } coAnswers {
@@ -258,6 +267,7 @@ class AudiobookPlayerControllerTest {
             scope,
             persisted,
             persistedBookmarks,
+            persistedHighlights,
             remote,
             readerRepository,
             statsRepository,
@@ -784,6 +794,145 @@ class AudiobookPlayerControllerTest {
                 assertNull(state.sleepTimerRemainingMs)
                 assertFalse(state.sleepTimerEndOfChapter)
                 assertEquals("audio:1:0", harness.persisted.last().cfiLocation)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `pauseForOverlay pauses playing audio and resumeAfterOverlay resumes it`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                assertTrue(harness.controller.state.value.isPlaying)
+
+                harness.controller.pauseForOverlay()
+                assertFalse(harness.controller.state.value.isPlaying)
+                assertFalse(harness.engine.state.value.isPlaying)
+
+                harness.controller.resumeAfterOverlay()
+                assertTrue(harness.controller.state.value.isPlaying)
+                assertTrue(harness.engine.state.value.isPlaying)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `pauseForOverlay does not resume playback that was already paused`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.controller.togglePlayPause()
+                assertFalse(harness.controller.state.value.isPlaying)
+
+                harness.controller.pauseForOverlay()
+                harness.controller.resumeAfterOverlay()
+
+                assertFalse(harness.controller.state.value.isPlaying)
+                assertFalse(harness.engine.state.value.isPlaying)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `openAt seeks to the audiobook highlight timestamp on the loaded book`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                val range = AudiobookHighlightRange(trackIndex = 1, startMs = 42_000L, endMs = 45_000L)
+
+                harness.controller.seekToHighlight(bookId, range)
+                runCurrent()
+
+                val state = harness.controller.state.value
+                assertEquals(1, state.currentTrackIndex)
+                assertEquals(42_000L, state.positionMs)
+                assertEquals(1 to 42_000L, harness.engine.seekCalls.last())
+                assertEquals("audio:1:42000", harness.persisted.last().cfiLocation)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `openAt applies a pending highlight seek once another book finishes loading`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                val range = AudiobookHighlightRange(trackIndex = 1, startMs = 15_000L, endMs = 16_000L)
+                harness.controller.seekToHighlight(secondBookId, range)
+
+                harness.controller.playBook(secondBookId)
+                runCurrent()
+
+                val state = harness.controller.state.value
+                assertEquals(secondBookId, state.bookId)
+                assertEquals(1, state.currentTrackIndex)
+                assertEquals(15_000L, state.positionMs)
+                val request = harness.engine.lastRequest!!
+                assertEquals(1, request.startIndex)
+                assertEquals(15_000L, request.startPositionMs)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `playFrom seeks to a phrase and starts playback`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.controller.togglePlayPause()
+                assertFalse(harness.controller.state.value.isPlaying)
+
+                harness.controller.playFrom(1, 5_000L)
+                runCurrent()
+
+                val state = harness.controller.state.value
+                assertEquals(1, state.currentTrackIndex)
+                assertEquals(5_000L, state.positionMs)
+                assertTrue(state.isPlaying)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `addHighlight persists the canonical audio range with the book id`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                val range =
+                    AudiobookHighlightRange(
+                        trackIndex = 0,
+                        startMs = 1_000L,
+                        endMs = 2_500L,
+                        charStart = 2,
+                        charEnd = 8,
+                    )
+
+                harness.controller.addHighlight(range, "phrase", "#FACC15", note = "note")
+                runCurrent()
+
+                assertEquals(1, harness.persistedHighlights.size)
+                val saved = harness.persistedHighlights.single()
+                assertEquals(bookId, saved.bookId)
+                assertEquals("audio:0:1000-2500:2-8", saved.cfiRange)
+                assertEquals("phrase", saved.textContent)
+                assertEquals("#FACC15", saved.color)
+                assertEquals("note", saved.note)
+                assertEquals(
+                    listOf(saved.id),
+                    harness.controller.state.value.highlights
+                        .map { it.id },
+                )
             } finally {
                 harness.scope.cancel()
             }

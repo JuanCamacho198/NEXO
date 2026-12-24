@@ -9,4 +9,5 @@
     <string name="highlights_menu_edit_note">Editar nota</string>
     <string name="highlights_menu_view_in_book">Ver en el libro</string>
     <string name="context_menu_more">Más opciones</string>
+    <string name="highlights_audiobook_chip">Cap. %1$d · %2$s</string>
 </resources>

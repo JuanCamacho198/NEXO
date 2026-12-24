@@ -2,6 +2,7 @@ package com.nexo.presentation.feature.audiobook
 
 import com.nexo.domain.model.AudiobookTrack
 import com.nexo.domain.model.Bookmark
+import com.nexo.domain.model.Highlight
 import kotlinx.coroutines.flow.StateFlow
 
 val AUDIOBOOK_PLAYBACK_SPEEDS: List<Float> = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f)
@@ -33,7 +34,9 @@ data class AudiobookPlaybackUiState(
     val sleepTimerPresetMinutes: Int? = null,
     val isLoading: Boolean = false,
     val narrator: String? = null,
+    val language: String? = null,
     val bookmarks: List<Bookmark> = emptyList(),
+    val highlights: List<Highlight> = emptyList(),
     val sourceItemId: String? = null,
     val bookProvider: String? = null,
     val isDownloadingOffline: Boolean = false,
