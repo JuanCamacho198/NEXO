@@ -8,8 +8,8 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -28,8 +28,16 @@ use super::download::{
 use super::CommandError;
 
 pub const AUDIOBOOK_TRANSCRIPTION_PROGRESS_EVENT: &str = "audiobook-transcription-progress";
+pub const AUDIOBOOK_TRANSCRIPTION_RUNTIME_PROGRESS_EVENT: &str =
+    "audiobook-transcription-runtime-progress";
 pub const TRANSCRIPTION_MODELS_SUBDIR: &str = "models/transcription";
+pub const TRANSCRIPTION_RUNTIME_SUBDIR: &str = "bin/whisper";
+pub const WHISPER_RUNTIME_TRANSFER_ID: &str = "transcription:whisper-cli-runtime";
+pub const WHISPER_RUNTIME_ID: &str = "whisper-cli-runtime";
+pub const WHISPER_RUNTIME_APPROX_BYTES: u64 = 5_000_000;
+pub const MAX_TRANSCRIPTION_RUNTIME_BYTES: u64 = 250_000_000;
 pub const MAX_TRANSCRIPTION_MODEL_BYTES: u64 = 1_000_000_000;
+pub const ERR_RUNTIME_UNSUPPORTED: &str = "AUDIOBOOK_TRANSCRIPTION_RUNTIME_UNSUPPORTED";
 
 pub const ERR_INVALID_INPUT: &str = "AUDIOBOOK_TRANSCRIPTION_INVALID_INPUT";
 pub const ERR_UNKNOWN_MODEL: &str = "AUDIOBOOK_TRANSCRIPTION_UNKNOWN_MODEL";
@@ -160,6 +168,641 @@ pub struct TranscriptionDownloadProgress {
     pub total_bytes: u64,
     pub fraction: f64,
     pub phase: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionRuntimeStatus {
+    pub installed: bool,
+    pub binary_path: Option<String>,
+    pub platform: String,
+    pub arch: String,
+    pub asset_name: String,
+    pub approx_size_bytes: u64,
+    pub download_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionRuntimeProgress {
+    pub transfer_id: String,
+    pub bytes_downloaded: u64,
+    pub total_bytes: u64,
+    pub fraction: f64,
+    pub phase: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WhisperRuntimeAsset {
+    pub platform: &'static str,
+    pub arch: &'static str,
+    pub asset_name: &'static str,
+    pub download_url: String,
+    pub binary_name: &'static str,
+    pub archive: &'static str,
+    pub approx_size_bytes: u64,
+}
+
+const WHISPER_RELEASE_TAG: &str = "v1.9.2";
+const WHISPER_RELEASE_BASE: &str = "https://github.com/ggml-org/whisper.cpp/releases/download";
+
+fn normalize_target_os(os: &str) -> Option<&'static str> {
+    match os.trim().to_ascii_lowercase().as_str() {
+        "windows" | "win32" | "windows_nt" => Some("windows"),
+        "macos" | "darwin" | "mac" | "macosx" => Some("macos"),
+        "linux" | "linux-gnu" => Some("linux"),
+        _ => None,
+    }
+}
+
+fn normalize_target_arch(arch: &str) -> Option<&'static str> {
+    match arch.trim().to_ascii_lowercase().as_str() {
+        "x86_64" | "amd64" | "x64" => Some("x64"),
+        "aarch64" | "arm64" => Some("arm64"),
+        _ => None,
+    }
+}
+
+/// Picks the official whisper.cpp release asset for an OS/arch pair. Windows
+/// x64 uses the `whisper-bin-x64.zip` prebuilt bundle; Linux uses the official
+/// Ubuntu tarballs; macOS uses the published xcframework archive.
+pub fn whisper_runtime_asset_for(os: &str, arch: &str) -> Option<WhisperRuntimeAsset> {
+    let os = normalize_target_os(os)?;
+    let arch = normalize_target_arch(arch)?;
+    let (tag, asset_name, binary_name, archive) = match (os, arch) {
+        ("windows", "x64") => ("v1.9.2", "whisper-bin-x64.zip", "whisper-cli.exe", "zip"),
+        ("windows", "arm64") => {
+            ("b5907", "whisper-bin-win-cpu-arm64.zip", "whisper-cli.exe", "zip")
+        }
+        ("linux", "x64") => {
+            (WHISPER_RELEASE_TAG, "whisper-bin-ubuntu-x64.tar.gz", "whisper-cli", "tar.gz")
+        }
+        ("linux", "arm64") => {
+            (WHISPER_RELEASE_TAG, "whisper-bin-ubuntu-arm64.tar.gz", "whisper-cli", "tar.gz")
+        }
+        ("macos", "arm64") | ("macos", "x64") => {
+            (WHISPER_RELEASE_TAG, "whisper-v1.9.2-xcframework.zip", "whisper-cli", "zip")
+        }
+        _ => return None,
+    };
+    let tag = if tag.is_empty() { WHISPER_RELEASE_TAG } else { tag };
+    let download_url = format!("{WHISPER_RELEASE_BASE}/{tag}/{asset_name}");
+    Some(WhisperRuntimeAsset {
+        platform: os,
+        arch,
+        asset_name,
+        download_url,
+        binary_name,
+        archive,
+        approx_size_bytes: WHISPER_RUNTIME_APPROX_BYTES,
+    })
+}
+
+pub fn runtime_dir(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(TRANSCRIPTION_RUNTIME_SUBDIR)
+}
+
+pub fn runtime_binary_name() -> &'static str {
+    if cfg!(windows) {
+        "whisper-cli.exe"
+    } else {
+        "whisper-cli"
+    }
+}
+
+pub fn runtime_binary_path(app_data_dir: &Path) -> PathBuf {
+    runtime_dir(app_data_dir).join(runtime_binary_name())
+}
+
+fn managed_runtime_binary(app_data_dir: &Path) -> Option<PathBuf> {
+    let path = runtime_binary_path(app_data_dir);
+    if path.is_file() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+pub fn transcription_runtime_status_for(app_data_dir: &Path) -> TranscriptionRuntimeStatus {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    let asset = whisper_runtime_asset_for(os, arch);
+    let binary_path = managed_runtime_binary(app_data_dir).or_else(|| {
+        find_runtime_binary_with_managed("NEXO_WHISPER_BIN", &["whisper-cli", "whisper"], None)
+    });
+    TranscriptionRuntimeStatus {
+        installed: binary_path.is_some(),
+        binary_path: binary_path.map(|path| path.to_string_lossy().to_string()),
+        platform: asset
+            .as_ref()
+            .map(|value| value.platform.to_string())
+            .unwrap_or_else(|| normalize_target_os(os).unwrap_or(os).to_string()),
+        arch: asset
+            .as_ref()
+            .map(|value| value.arch.to_string())
+            .unwrap_or_else(|| normalize_target_arch(arch).unwrap_or(arch).to_string()),
+        asset_name: asset.as_ref().map(|value| value.asset_name.to_string()).unwrap_or_default(),
+        approx_size_bytes: WHISPER_RUNTIME_APPROX_BYTES,
+        download_url: asset.as_ref().map(|value| value.download_url.clone()).unwrap_or_default(),
+    }
+}
+
+/// Selects the executable entry from an archive's entry list, preferring the
+/// shallowest non-metadata path so a bundled DLL directory does not win over
+/// the real binary.
+pub fn select_runtime_binary_entry(entries: &[String], binary_names: &[&str]) -> Option<String> {
+    entries
+        .iter()
+        .filter_map(|raw| {
+            let normalized = raw.replace('\\', "/");
+            let trimmed = normalized.trim_start_matches("./");
+            if trimmed.is_empty() || trimmed.ends_with('/') {
+                return None;
+            }
+            let segments: Vec<&str> = trimmed.split('/').collect();
+            if segments
+                .iter()
+                .any(|segment| *segment == ".." || *segment == "." || segment.is_empty())
+            {
+                return None;
+            }
+            if segments.first().is_some_and(|first| first.eq_ignore_ascii_case("__MACOSX")) {
+                return None;
+            }
+            let base = *segments.last().unwrap_or(&"");
+            if !binary_names.iter().any(|name| base.eq_ignore_ascii_case(name)) {
+                return None;
+            }
+            let depth = segments.len();
+            Some((depth, trimmed.len(), raw.clone()))
+        })
+        .min_by_key(|(depth, len, _)| (*depth, *len))
+        .map(|(_, _, name)| name)
+}
+
+fn runtime_binary_aliases(binary_name: &str) -> Vec<&'static str> {
+    if binary_name.eq_ignore_ascii_case("whisper-cli.exe") {
+        vec!["whisper-cli.exe", "whisper-cli"]
+    } else {
+        vec!["whisper-cli", "whisper"]
+    }
+}
+
+fn validate_archive_relative_path(
+    path: &Path,
+    display: &str,
+) -> Result<PathBuf, TranscriptionError> {
+    let mut clean = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(segment) => clean.push(segment),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(TranscriptionError::new(
+                    ERR_RUNTIME_FAILED,
+                    format!("Unsafe archive entry path: {display}"),
+                ));
+            }
+        }
+    }
+    Ok(clean)
+}
+
+fn extract_runtime_tar_gz_safely(
+    archive_path: &Path,
+    dest_dir: &Path,
+) -> Result<(), TranscriptionError> {
+    let file = File::open(archive_path)
+        .map_err(|err| TranscriptionError::io(format!("Failed to open runtime archive: {err}")))?;
+    let decoder = flate2::read::GzDecoder::new(file);
+    let mut archive = tar::Archive::new(decoder);
+    let entries = archive
+        .entries()
+        .map_err(|err| TranscriptionError::io(format!("Failed to read runtime archive: {err}")))?;
+    for entry_result in entries {
+        let mut entry = entry_result
+            .map_err(|err| TranscriptionError::io(format!("Invalid runtime entry: {err}")))?;
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_symlink() || entry_type.is_hard_link() {
+            return Err(TranscriptionError::new(
+                ERR_RUNTIME_FAILED,
+                "Refused symlink or hardlink in runtime archive",
+            ));
+        }
+        let raw_path = entry
+            .path()
+            .map_err(|err| TranscriptionError::io(format!("Invalid runtime path: {err}")))?
+            .into_owned();
+        let display = raw_path.to_string_lossy().into_owned();
+        let rel_path = validate_archive_relative_path(&raw_path, &display)?;
+        if rel_path.as_os_str().is_empty() {
+            continue;
+        }
+        let out_path = dest_dir.join(&rel_path);
+        if entry_type.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|err| {
+                TranscriptionError::io(format!("Failed to create runtime directory: {err}"))
+            })?;
+        } else if entry_type.is_file() {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|err| {
+                    TranscriptionError::io(format!("Failed to create runtime directory: {err}"))
+                })?;
+            }
+            let mut outfile = File::create(&out_path).map_err(|err| {
+                TranscriptionError::io(format!("Failed to write runtime file: {err}"))
+            })?;
+            io::copy(&mut entry, &mut outfile).map_err(|err| {
+                TranscriptionError::io(format!("Failed to extract runtime file: {err}"))
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn zip_entry_names(archive_path: &Path) -> Result<Vec<String>, TranscriptionError> {
+    let file = File::open(archive_path)
+        .map_err(|err| TranscriptionError::io(format!("Failed to open runtime archive: {err}")))?;
+    let archive = zip::ZipArchive::new(file)
+        .map_err(|err| TranscriptionError::io(format!("Invalid runtime zip archive: {err}")))?;
+    Ok((0..archive.len())
+        .filter_map(|index| archive.name_for_index(index).map(str::to_string))
+        .collect())
+}
+
+fn extract_runtime_archive(
+    archive_path: &Path,
+    dest_dir: &Path,
+    asset: &WhisperRuntimeAsset,
+) -> Result<(), TranscriptionError> {
+    fs::create_dir_all(dest_dir)
+        .map_err(|err| TranscriptionError::io(format!("Failed to prepare runtime dir: {err}")))?;
+    match asset.archive {
+        "zip" => {
+            let entries = zip_entry_names(archive_path)?;
+            let aliases = runtime_binary_aliases(asset.binary_name);
+            if select_runtime_binary_entry(&entries, &aliases).is_none() {
+                return Err(TranscriptionError::new(
+                    ERR_RUNTIME_FAILED,
+                    format!("Runtime archive does not contain {}", asset.binary_name),
+                ));
+            }
+            crate::services::tts_models::extract_zip_safely(archive_path, dest_dir).map_err(
+                |_| {
+                    TranscriptionError::new(
+                        ERR_RUNTIME_FAILED,
+                        "Failed to extract the whisper runtime archive safely",
+                    )
+                },
+            )?;
+        }
+        "tar.gz" => extract_runtime_tar_gz_safely(archive_path, dest_dir)?,
+        _ => {
+            return Err(TranscriptionError::new(
+                ERR_RUNTIME_FAILED,
+                "Unsupported whisper runtime archive format",
+            ));
+        }
+    }
+    crate::services::tts_models::normalize_single_root_dir(dest_dir)
+        .map_err(|_| TranscriptionError::io("Failed to normalize the whisper runtime archive"))?;
+    Ok(())
+}
+
+fn find_file_recursive(dir: &Path, file_name: &str) -> Option<PathBuf> {
+    let mut matches = Vec::new();
+    fn walk(dir: &Path, file_name: &str, matches: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, file_name, matches);
+            } else if path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(file_name))
+            {
+                matches.push(path);
+            }
+        }
+    }
+    walk(dir, file_name, &mut matches);
+    matches.sort_by_key(|path| (path.components().count(), path.to_string_lossy().len()));
+    matches.into_iter().next()
+}
+
+fn promote_runtime_binary_parent(
+    staging: &Path,
+    binary_path: &Path,
+) -> Result<(), TranscriptionError> {
+    let Some(parent) = binary_path.parent() else {
+        return Ok(());
+    };
+    if parent == staging {
+        return Ok(());
+    }
+    let entries = fs::read_dir(parent).map_err(|err| {
+        TranscriptionError::io(format!("Failed to read extracted runtime dir: {err}"))
+    })?;
+    for entry in entries.flatten() {
+        let source = entry.path();
+        let target = staging.join(entry.file_name());
+        if target.is_dir() {
+            let _ = fs::remove_dir_all(&target);
+        } else if target.exists() {
+            let _ = fs::remove_file(&target);
+        }
+        fs::rename(&source, &target).map_err(|err| {
+            TranscriptionError::io(format!("Failed to promote whisper runtime file: {err}"))
+        })?;
+    }
+    Ok(())
+}
+
+struct RuntimeStagingGuard {
+    staging_dir: PathBuf,
+    part_path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for RuntimeStagingGuard {
+    fn drop(&mut self) {
+        if self.keep {
+            return;
+        }
+        let _ = fs::remove_file(&self.part_path);
+        let _ = fs::remove_dir_all(&self.staging_dir);
+    }
+}
+
+async fn perform_runtime_download(
+    client: &reqwest::Client,
+    app_data_dir: &Path,
+    asset: &WhisperRuntimeAsset,
+    transfer_id: &str,
+    cancel_flag: Arc<AtomicBool>,
+    emit: &mut impl FnMut(TranscriptionRuntimeProgress),
+) -> Result<(), TranscriptionError> {
+    let final_dir = runtime_dir(app_data_dir);
+    let bin_dir = app_data_dir.join("bin");
+    fs::create_dir_all(&bin_dir).map_err(|err| {
+        TranscriptionError::io(format!("Failed to prepare runtime directory: {err}"))
+    })?;
+    let staging_dir = bin_dir.join(format!(".whisper-runtime-{}", uuid::Uuid::new_v4()));
+    let part_path = bin_dir.join(format!("whisper-runtime-{}.part", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&staging_dir).map_err(|err| {
+        TranscriptionError::io(format!("Failed to prepare runtime staging dir: {err}"))
+    })?;
+    let mut guard = RuntimeStagingGuard {
+        staging_dir: staging_dir.clone(),
+        part_path: part_path.clone(),
+        keep: false,
+    };
+
+    let emit_event = |emit: &mut dyn FnMut(TranscriptionRuntimeProgress),
+                      downloaded: u64,
+                      total: u64,
+                      phase: &'static str| {
+        let fraction =
+            if total > 0 { (downloaded as f64 / total as f64).clamp(0.0, 1.0) } else { 0.0 };
+        emit(TranscriptionRuntimeProgress {
+            transfer_id: transfer_id.to_string(),
+            bytes_downloaded: downloaded,
+            total_bytes: total,
+            fraction,
+            phase,
+        });
+    };
+
+    let response = match client.get(asset.download_url.as_str()).send().await {
+        Ok(response) => response,
+        Err(err) => {
+            let error = TranscriptionError::new(
+                ERR_TRANSCRIPTION_NETWORK,
+                format!("Whisper runtime download request failed: {err}"),
+            );
+            emit_event(emit, 0, asset.approx_size_bytes, PHASE_FAILED);
+            return Err(error);
+        }
+    };
+    if !response.status().is_success() {
+        let status = response.status().as_u16();
+        emit_event(emit, 0, asset.approx_size_bytes, PHASE_FAILED);
+        return Err(TranscriptionError::new(
+            &format!("{ERR_HTTP_PREFIX}{status}"),
+            format!("Whisper runtime download failed with HTTP {status}"),
+        ));
+    }
+    let mut total_bytes = response.content_length().unwrap_or(asset.approx_size_bytes);
+    if total_bytes == 0 {
+        total_bytes = asset.approx_size_bytes;
+    }
+    if total_bytes > MAX_TRANSCRIPTION_RUNTIME_BYTES {
+        emit_event(emit, 0, total_bytes, PHASE_FAILED);
+        return Err(TranscriptionError::new(
+            ERR_TRANSCRIPTION_TOO_LARGE,
+            format!("Whisper runtime exceeds the {MAX_TRANSCRIPTION_RUNTIME_BYTES} byte cap"),
+        ));
+    }
+    let mut file = match File::create(&part_path) {
+        Ok(file) => file,
+        Err(err) => {
+            emit_event(emit, 0, total_bytes, PHASE_FAILED);
+            return Err(TranscriptionError::io(format!(
+                "Failed to create runtime download file: {err}"
+            )));
+        }
+    };
+    emit_event(emit, 0, total_bytes, PHASE_PROGRESS);
+
+    let mut stream = response.bytes_stream();
+    let mut downloaded = 0_u64;
+    let mut last_emit = Instant::now();
+    let mut last_emitted_bytes = 0_u64;
+    while let Some(chunk) = stream.next().await {
+        if cancel_flag.load(Ordering::SeqCst) {
+            drop(file);
+            emit_event(emit, downloaded, total_bytes, PHASE_CANCELLED);
+            return Err(TranscriptionError::cancelled());
+        }
+        let bytes = match chunk {
+            Ok(chunk) => chunk,
+            Err(err) => {
+                drop(file);
+                emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+                return Err(TranscriptionError::new(
+                    ERR_TRANSCRIPTION_NETWORK,
+                    format!("Whisper runtime download stream failed: {err}"),
+                ));
+            }
+        };
+        if downloaded.saturating_add(bytes.len() as u64) > MAX_TRANSCRIPTION_RUNTIME_BYTES {
+            drop(file);
+            emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+            return Err(TranscriptionError::new(
+                ERR_TRANSCRIPTION_TOO_LARGE,
+                format!("Whisper runtime exceeds the {MAX_TRANSCRIPTION_RUNTIME_BYTES} byte cap"),
+            ));
+        }
+        if let Err(err) = file.write_all(&bytes) {
+            drop(file);
+            emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+            return Err(TranscriptionError::io(format!("Failed to write runtime file: {err}")));
+        }
+        downloaded = downloaded.saturating_add(bytes.len() as u64);
+        if total_bytes < downloaded {
+            total_bytes = downloaded;
+        }
+        if should_emit(
+            last_emit.elapsed().as_millis(),
+            downloaded.saturating_sub(last_emitted_bytes),
+        ) {
+            last_emit = Instant::now();
+            last_emitted_bytes = downloaded;
+            emit_event(emit, downloaded, total_bytes, PHASE_PROGRESS);
+        }
+    }
+    if let Err(err) = file.flush() {
+        drop(file);
+        emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+        return Err(TranscriptionError::io(format!("Failed to flush runtime file: {err}")));
+    }
+    drop(file);
+
+    if cancel_flag.load(Ordering::SeqCst) {
+        emit_event(emit, downloaded, total_bytes, PHASE_CANCELLED);
+        return Err(TranscriptionError::cancelled());
+    }
+
+    if let Err(err) = extract_runtime_archive(&part_path, &staging_dir, asset) {
+        emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+        return Err(err);
+    }
+    let _ = fs::remove_file(&part_path);
+    let binary_path = staging_dir.join(asset.binary_name);
+    let binary_path = if binary_path.is_file() {
+        binary_path
+    } else {
+        find_file_recursive(&staging_dir, asset.binary_name).ok_or_else(|| {
+            let error = TranscriptionError::new(
+                ERR_RUNTIME_FAILED,
+                format!("Extracted whisper runtime is missing {}", asset.binary_name),
+            );
+            emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+            error
+        })?
+    };
+    if let Err(err) = promote_runtime_binary_parent(&staging_dir, &binary_path) {
+        emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+        return Err(err);
+    }
+    let promoted_binary = staging_dir.join(asset.binary_name);
+    if !promoted_binary.is_file() && find_file_recursive(&staging_dir, asset.binary_name).is_none()
+    {
+        emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+        return Err(TranscriptionError::new(
+            ERR_RUNTIME_FAILED,
+            format!("Extracted whisper runtime is missing {}", asset.binary_name),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(metadata) = fs::metadata(&promoted_binary) {
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(0o755);
+            let _ = fs::set_permissions(&promoted_binary, permissions);
+        }
+    }
+    if final_dir.exists() {
+        fs::remove_dir_all(&final_dir).map_err(|err| {
+            emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+            TranscriptionError::io(format!("Failed to replace whisper runtime: {err}"))
+        })?;
+    }
+    if let Err(err) = fs::rename(&staging_dir, &final_dir) {
+        emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
+        return Err(TranscriptionError::io(format!("Failed to install whisper runtime: {err}")));
+    }
+    guard.keep = true;
+    emit_event(emit, downloaded, total_bytes, PHASE_COMPLETED);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub fn get_transcription_runtime_status(
+    state: State<'_, AppState>,
+) -> Result<TranscriptionRuntimeStatus, CommandError> {
+    Ok(transcription_runtime_status_for(&state.app_data_dir))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn download_transcription_runtime(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TranscriptionRuntimeStatus, CommandError> {
+    let app_data_dir = state.app_data_dir.clone();
+    let asset = whisper_runtime_asset_for(std::env::consts::OS, std::env::consts::ARCH)
+        .ok_or_else(|| {
+            CommandError::coded(
+                ERR_RUNTIME_UNSUPPORTED,
+                "Automatic whisper-cli download is not available for this platform.",
+            )
+        })?;
+    if managed_runtime_binary(&app_data_dir).is_some() {
+        return Ok(transcription_runtime_status_for(&app_data_dir));
+    }
+    if !begin_model_download(WHISPER_RUNTIME_ID) {
+        return Err(CommandError::coded(
+            ERR_INVALID_INPUT,
+            "The whisper-cli runtime is already downloading",
+        ));
+    }
+    let transfer_id = WHISPER_RUNTIME_TRANSFER_ID.to_string();
+    let cancel_flag = register_transfer(&transfer_id);
+    let _guard = ModelTransferGuard {
+        model_id: WHISPER_RUNTIME_ID.to_string(),
+        transfer_id: transfer_id.clone(),
+    };
+    let client = download_client();
+    let result = perform_runtime_download(
+        &client,
+        &app_data_dir,
+        &asset,
+        &transfer_id,
+        cancel_flag,
+        &mut |event| {
+            let _ = app.emit(AUDIOBOOK_TRANSCRIPTION_RUNTIME_PROGRESS_EVENT, event);
+        },
+    )
+    .await;
+    match result {
+        Ok(()) => Ok(transcription_runtime_status_for(&app_data_dir)),
+        Err(err) => {
+            let _ = app.emit(
+                AUDIOBOOK_TRANSCRIPTION_RUNTIME_PROGRESS_EVENT,
+                TranscriptionRuntimeProgress {
+                    transfer_id,
+                    bytes_downloaded: 0,
+                    total_bytes: asset.approx_size_bytes,
+                    fraction: 0.0,
+                    phase: if err.code == ERR_TRANSCRIPTION_CANCELLED {
+                        PHASE_CANCELLED
+                    } else {
+                        PHASE_FAILED
+                    },
+                },
+            );
+            Err(CommandError::coded(&err.code, err.to_string()))
+        }
+    }
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub fn cancel_transcription_runtime_download() -> Result<bool, CommandError> {
+    Ok(cancel_transfer(WHISPER_RUNTIME_TRANSFER_ID))
 }
 
 fn models_root(app_data_dir: &Path) -> PathBuf {
@@ -630,7 +1273,9 @@ pub trait TranscriptionEngine: Send + Sync {
     fn transcribe(&self, request: &TranscriptionRequest) -> Result<String, TranscriptionError>;
 }
 
-pub struct WhisperEngine;
+pub struct WhisperEngine {
+    managed_runtime: Option<PathBuf>,
+}
 pub struct ParakeetEngine;
 
 fn executable_candidates(name: &str) -> Vec<String> {
@@ -641,12 +1286,19 @@ fn executable_candidates(name: &str) -> Vec<String> {
     }
 }
 
-fn find_runtime_binary(env_key: &str, names: &[&str]) -> Option<PathBuf> {
+fn find_runtime_binary_with_managed(
+    env_key: &str,
+    names: &[&str],
+    managed: Option<&Path>,
+) -> Option<PathBuf> {
     if let Some(override_path) = std::env::var_os(env_key) {
         let path = PathBuf::from(override_path);
         if path.is_file() {
             return Some(path);
         }
+    }
+    if let Some(path) = managed.filter(|path| path.is_file()) {
+        return Some(path.to_path_buf());
     }
     let exe_dir =
         std::env::current_exe().ok().and_then(|path| path.parent().map(Path::to_path_buf));
@@ -670,6 +1322,10 @@ fn find_runtime_binary(env_key: &str, names: &[&str]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn find_runtime_binary(env_key: &str, names: &[&str]) -> Option<PathBuf> {
+    find_runtime_binary_with_managed(env_key, names, None)
 }
 
 fn stderr_summary(output: &std::process::Output) -> String {
@@ -775,14 +1431,17 @@ impl TranscriptionEngine for WhisperEngine {
     }
 
     fn transcribe(&self, request: &TranscriptionRequest) -> Result<String, TranscriptionError> {
-        let binary = find_runtime_binary("NEXO_WHISPER_BIN", &["whisper-cli", "whisper"]).ok_or_else(
-            || {
-                TranscriptionError::new(
-                    ERR_RUNTIME_MISSING,
-                    "Whisper runtime is not installed. Install whisper.cpp and make whisper-cli (or whisper) available on PATH or beside the app.",
-                )
-            },
-        )?;
+        let binary = find_runtime_binary_with_managed(
+            "NEXO_WHISPER_BIN",
+            &["whisper-cli", "whisper"],
+            self.managed_runtime.as_deref(),
+        )
+        .ok_or_else(|| {
+            TranscriptionError::new(
+                ERR_RUNTIME_MISSING,
+                "Whisper runtime is not installed. Download the runtime in Settings or install whisper.cpp and make whisper-cli (or whisper) available on PATH or beside the app.",
+            )
+        })?;
         let output_base =
             std::env::temp_dir().join(format!("nexo-whisper-{}", uuid::Uuid::new_v4()));
         let args = whisper_args(request, &output_base);
@@ -853,8 +1512,17 @@ impl TranscriptionEngine for ParakeetEngine {
 }
 
 pub fn resolve_engine(engine_name: &str) -> Option<Box<dyn TranscriptionEngine>> {
+    resolve_engine_for(engine_name, None)
+}
+
+pub fn resolve_engine_for(
+    engine_name: &str,
+    app_data_dir: Option<&Path>,
+) -> Option<Box<dyn TranscriptionEngine>> {
     match engine_name {
-        "whisper" => Some(Box::new(WhisperEngine)),
+        "whisper" => {
+            Some(Box::new(WhisperEngine { managed_runtime: app_data_dir.map(runtime_binary_path) }))
+        }
         "parakeet" => Some(Box::new(ParakeetEngine)),
         _ => None,
     }
@@ -963,7 +1631,7 @@ pub async fn transcribe_audiobook_chapter(
             ),
         )
     })?;
-    let engine = resolve_engine(spec.engine).ok_or_else(|| {
+    let engine = resolve_engine_for(spec.engine, Some(&app_data_dir)).ok_or_else(|| {
         CommandError::coded(
             ERR_UNKNOWN_MODEL,
             format!("No transcription engine is available for '{}'", spec.engine),
@@ -1171,5 +1839,105 @@ mod tests {
         assert_eq!(args[6], "-ovtt");
         assert_eq!(args[7], "-of");
         assert_eq!(args[8], "/tmp/out");
+    }
+
+    #[test]
+    fn runtime_path_resolution_uses_app_data_bin_whisper() {
+        let root = temp_dir("runtime-path");
+        let path = runtime_binary_path(&root);
+        assert_eq!(path, root.join("bin").join("whisper").join(runtime_binary_name()));
+        assert!(!path.exists());
+        assert_eq!(managed_runtime_binary(&root), None);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"binary").unwrap();
+        assert_eq!(managed_runtime_binary(&root), Some(path.clone()));
+        assert_eq!(runtime_dir(&root), root.join("bin").join("whisper"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn runtime_asset_detection_maps_windows_macos_and_linux() {
+        let windows = whisper_runtime_asset_for("windows", "x86_64").unwrap();
+        assert_eq!(windows.platform, "windows");
+        assert_eq!(windows.arch, "x64");
+        assert_eq!(windows.asset_name, "whisper-bin-x64.zip");
+        assert_eq!(windows.binary_name, "whisper-cli.exe");
+        assert_eq!(windows.archive, "zip");
+        assert!(windows.download_url.contains("github.com/ggml-org/whisper.cpp/releases/download"));
+        assert!(windows.download_url.ends_with("/whisper-bin-x64.zip"));
+
+        let linux = whisper_runtime_asset_for("linux", "x64").unwrap();
+        assert_eq!(linux.platform, "linux");
+        assert_eq!(linux.asset_name, "whisper-bin-ubuntu-x64.tar.gz");
+        assert_eq!(linux.binary_name, "whisper-cli");
+        assert_eq!(linux.archive, "tar.gz");
+
+        let macos = whisper_runtime_asset_for("darwin", "aarch64").unwrap();
+        assert_eq!(macos.platform, "macos");
+        assert_eq!(macos.arch, "arm64");
+        assert_eq!(macos.archive, "zip");
+
+        assert!(whisper_runtime_asset_for("windows", "sparc").is_none());
+        assert!(whisper_runtime_asset_for("unknown-os", "x64").is_none());
+    }
+
+    #[test]
+    fn zip_entry_selection_prefers_shallow_real_binary() {
+        let entries: Vec<String> = vec![
+            "__MACOSX/whisper-bin/whisper-cli.exe".to_string(),
+            "../whisper-cli.exe".to_string(),
+            "whisper-bin/Release/whisper-cli.exe".to_string(),
+            "whisper-bin/whisper-cli.exe".to_string(),
+            "whisper-bin/ggml.dll".to_string(),
+        ];
+        assert_eq!(
+            select_runtime_binary_entry(&entries, &["whisper-cli.exe", "whisper-cli"]),
+            Some("whisper-bin/whisper-cli.exe".to_string())
+        );
+        let nested: Vec<String> = vec![
+            "deep/nested/whisper-cli".to_string(),
+            "release/whisper-cli".to_string(),
+            "release/lib/libwhisper.so".to_string(),
+        ];
+        assert_eq!(
+            select_runtime_binary_entry(&nested, &["whisper-cli"]),
+            Some("release/whisper-cli".to_string())
+        );
+        assert_eq!(select_runtime_binary_entry(&nested, &["other-bin"]), None);
+    }
+
+    #[test]
+    fn runtime_zip_extraction_rejects_path_traversal() {
+        let root = temp_dir("runtime-zip-traversal");
+        let zip_path = root.join("runtime.zip");
+        let file = File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("whisper-cli.exe", options).unwrap();
+        writer.write_all(b"binary").unwrap();
+        writer.start_file("../escape.txt", options).unwrap();
+        writer.write_all(b"escaped").unwrap();
+        writer.finish().unwrap();
+        let asset = whisper_runtime_asset_for("windows", "x64").unwrap();
+        let dest = root.join("staging");
+        let err = extract_runtime_archive(&zip_path, &dest, &asset).unwrap_err();
+        assert_eq!(err.code(), ERR_RUNTIME_FAILED);
+        assert!(!root.join("escape.txt").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn runtime_status_reports_managed_binary_once_installed() {
+        let root = temp_dir("runtime-status");
+        let status = transcription_runtime_status_for(&root);
+        assert!(status.approx_size_bytes > 0);
+        assert!(!status.platform.is_empty());
+        let path = runtime_binary_path(&root);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"binary").unwrap();
+        let installed = transcription_runtime_status_for(&root);
+        assert!(installed.installed);
+        assert_eq!(installed.binary_path.as_deref(), Some(path.to_string_lossy().as_ref()));
+        let _ = fs::remove_dir_all(root);
     }
 }

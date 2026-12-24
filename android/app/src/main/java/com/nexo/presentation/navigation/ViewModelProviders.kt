@@ -49,6 +49,7 @@ import com.nexo.domain.update.UpdateNetworkGate
 import com.nexo.domain.update.UpdateSettingsStore
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.presentation.debug.DebugViewModel
+import com.nexo.presentation.feature.audiobook.WorkManagerAudiobookDownloadManager
 import com.nexo.presentation.feature.discover.DiscoverSectionViewModel
 import com.nexo.presentation.feature.discover.DiscoverSectionViewModelFactory
 import com.nexo.presentation.screen.settings.AddonSettingsViewModelFactory
@@ -171,6 +172,7 @@ internal fun rememberNavHostViewModels(
     val debugViewModel: DebugViewModel = hiltViewModel()
 
     val discoverFilterPreferences = remember(application) { DiscoverFilterPreferences(application) }
+    val audiobookBackgroundDownloads = remember(application) { WorkManagerAudiobookDownloadManager(application) }
     val discoverViewModel: DiscoverViewModel =
         viewModel(
             factory =
@@ -196,6 +198,7 @@ internal fun rememberNavHostViewModels(
                     onLanguagePreferenceChange = discoverFilterPreferences::saveLanguage,
                     audiobookDownloader = audiobookDownloader,
                     libraryRepository = libraryRepository,
+                    audiobookBackgroundDownloads = audiobookBackgroundDownloads,
                 ),
         )
 

@@ -244,6 +244,9 @@ class DiscoverDomainState {
    */
   private async fetchSearchPage(page: number): Promise<PagedResult> {
     const filters = this.activeCatalogFilters();
+    const idleAudiobookBrowse = this.query.trim() === '' && this.mediaFilter === 'audiobook';
+    const audiobookFilters: CatalogFilterOptions | undefined =
+      idleAudiobookBrowse && !filters?.sort ? { ...(filters ?? {}), sort: 'popular' } : filters;
     const searchText = (): Promise<PagedResult> =>
       filters !== undefined
         ? this.provider.search(this.query, page, filters)
@@ -253,8 +256,8 @@ class DiscoverDomainState {
         return { results: [], nexoPage: null, totalCount: 0 };
       }
       const searchSource = (sourceId: typeof BUILTIN_LIBRIVOX): Promise<PagedResult> =>
-        filters !== undefined
-          ? this.provider.searchSource!(sourceId, this.query, page, filters)
+        audiobookFilters !== undefined
+          ? this.provider.searchSource!(sourceId, this.query, page, audiobookFilters)
           : this.provider.searchSource!(sourceId, this.query, page);
       const empty: PagedResult = { results: [], nexoPage: null, totalCount: 0 };
       const [libriVoxPage, archivePage] = await Promise.all([

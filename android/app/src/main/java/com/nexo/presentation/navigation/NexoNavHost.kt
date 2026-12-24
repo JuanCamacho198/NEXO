@@ -489,6 +489,19 @@ fun NexoNavHost(
             hasDailyGoal = effectiveHasDailyGoal(hasDailyGoal, localHasDailyGoal),
         )
 
+    // A tap on the audiobook media notification opens the active player once
+    // the navigation host is ready; with no active audiobook it stays put.
+    val audiobookLaunchRequested by OpenAudiobookPlayerRequests.pending.collectAsStateWithLifecycle()
+    val audiobookLaunchState by audiobookPlayerController.state.collectAsStateWithLifecycle()
+    val audiobookLaunchRoute = OpenAudiobookPlayerRequests.routeForActiveBook(audiobookLaunchState.bookId)
+    LaunchedEffect(audiobookLaunchRequested, audiobookLaunchRoute, startDestination) {
+        if (!audiobookLaunchRequested || startDestination == null) return@LaunchedEffect
+        OpenAudiobookPlayerRequests.consume()
+        if (audiobookLaunchRoute != null) {
+            navController.navigate(audiobookLaunchRoute) { launchSingleTop = true }
+        }
+    }
+
     // ── Password-reset deep link (nextpage://auth/reset-password) ──────
     // Cold-start resolution: if the app was opened from a reset-password
     DeepLinkHandler(
@@ -703,6 +716,14 @@ fun NexoNavHost(
                                     bookId = audiobookId,
                                     controller = audiobookPlayerController,
                                     onNavigateBack = { navController.popBackStack() },
+                                    onSwitchToReading = { epubBookId ->
+                                        scope.launch {
+                                            val userId = activeUserProvider.currentUserId()
+                                            if (userId != null) {
+                                                libraryRepository.getBookById(epubBookId, userId)?.let(openBookInReader)
+                                            }
+                                        }
+                                    },
                                 )
                             }
 

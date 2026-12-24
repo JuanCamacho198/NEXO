@@ -1,9 +1,13 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
   cancelTranscriptionModelDownload,
+  cancelTranscriptionRuntimeDownload,
   deleteTranscriptionModel,
   downloadTranscriptionModel,
+  downloadTranscriptionRuntime,
+  getTranscriptionRuntimeStatus,
   listenTranscriptionProgress,
+  listenTranscriptionRuntimeProgress,
   listTranscriptionModels,
   transcribeAudiobookChapter,
 } from '$lib/shared/api/audiobookTranscriptionApi';
@@ -11,6 +15,8 @@ import type {
   TranscribeAudiobookChapterInput,
   TranscriptionDownloadProgress,
   TranscriptionModelInfo,
+  TranscriptionRuntimeProgress,
+  TranscriptionRuntimeStatus,
 } from '$lib/shared/types';
 import {
   defaultTranscriptionModelDef,
@@ -19,6 +25,16 @@ import {
   transcriptionModelDef,
   writeActiveTranscriptionModelId,
 } from './audiobookTranscription';
+
+export const DEFAULT_TRANSCRIPTION_RUNTIME: TranscriptionRuntimeStatus = {
+  installed: false,
+  binaryPath: null,
+  platform: '',
+  arch: '',
+  assetName: '',
+  approxSizeBytes: 5_000_000,
+  downloadUrl: '',
+};
 
 export interface AudiobookTranscriptionManagerPort {
   listModels(): Promise<TranscriptionModelInfo[]>;
@@ -29,6 +45,11 @@ export interface AudiobookTranscriptionManagerPort {
   cancelDownload(modelId: string): Promise<boolean>;
   deleteModel(modelId: string): Promise<TranscriptionModelInfo>;
   transcribeChapter(input: TranscribeAudiobookChapterInput): Promise<string>;
+  getRuntimeStatus?(): Promise<TranscriptionRuntimeStatus>;
+  downloadRuntime?(
+    onProgress: (progress: TranscriptionRuntimeProgress) => void,
+  ): Promise<TranscriptionRuntimeStatus>;
+  cancelRuntimeDownload?(): Promise<boolean>;
 }
 
 export function createTauriTranscriptionManagerPort(): AudiobookTranscriptionManagerPort {
@@ -48,6 +69,17 @@ export function createTauriTranscriptionManagerPort(): AudiobookTranscriptionMan
     cancelDownload: (modelId) => cancelTranscriptionModelDownload(modelId),
     deleteModel: (modelId) => deleteTranscriptionModel(modelId),
     transcribeChapter: (input) => transcribeAudiobookChapter(input),
+    getRuntimeStatus: () => getTranscriptionRuntimeStatus(),
+    downloadRuntime: async (onProgress) => {
+      let unlisten: UnlistenFn | null = null;
+      try {
+        unlisten = await listenTranscriptionRuntimeProgress(onProgress);
+        return await downloadTranscriptionRuntime();
+      } finally {
+        unlisten?.();
+      }
+    },
+    cancelRuntimeDownload: () => cancelTranscriptionRuntimeDownload(),
   };
 }
 
@@ -68,8 +100,13 @@ export class AudiobookTranscriptionStore {
   error = $state<string | null>(null);
   modelErrors = $state<Record<string, string | null>>({});
   progress = $state<Record<string, TranscriptionDownloadProgress | undefined>>({});
+  runtime = $state<TranscriptionRuntimeStatus | null>(null);
+  runtimeProgress = $state<TranscriptionRuntimeProgress | null>(null);
+  runtimeError = $state<string | null>(null);
+  isDownloadingRuntime = $state(false);
   private readonly port: AudiobookTranscriptionManagerPort;
   private loadPromise: Promise<void> | null = null;
+  private runtimePromise: Promise<boolean> | null = null;
 
   constructor(port: AudiobookTranscriptionManagerPort = createTauriTranscriptionManagerPort()) {
     this.port = port;
@@ -94,6 +131,16 @@ export class AudiobookTranscriptionStore {
 
   get activeModelProgress(): TranscriptionDownloadProgress | null {
     return this.progress[this.activeModelId] ?? null;
+  }
+
+  get runtimeReady(): boolean {
+    return this.runtime?.installed === true;
+  }
+
+  get runtimePercent(): number {
+    const progress = this.runtimeProgress;
+    if (!progress || progress.totalBytes <= 0) return 0;
+    return Math.min(100, Math.round((progress.bytesDownloaded / progress.totalBytes) * 100));
   }
 
   async loadModels(): Promise<void> {
@@ -127,8 +174,117 @@ export class AudiobookTranscriptionStore {
     writeActiveTranscriptionModelId(modelId);
   }
 
-  async downloadModel(modelId: string): Promise<void> {
-    if (!transcriptionModelDef(modelId)) return;
+  async loadRuntimeStatus(): Promise<void> {
+    const getStatus = this.port.getRuntimeStatus;
+    if (!getStatus) return;
+    try {
+      const status = await getStatus();
+      if (status && typeof status.installed === 'boolean') {
+        this.runtime = status;
+        this.runtimeError = null;
+      }
+    } catch (err) {
+      this.runtimeError = errorMessage(err);
+    }
+  }
+
+  /**
+   * Ensures the official precompiled whisper-cli runtime is available in
+   * `<app_data>/bin/whisper/`. Concurrent calls share one download. Missing
+   * runtime support on a legacy/test port resolves true so system binaries keep
+   * working.
+   */
+  ensureRuntime(): Promise<boolean> {
+    if (this.runtimeReady) return Promise.resolve(true);
+    if (this.runtimePromise) return this.runtimePromise;
+    this.runtimePromise = (async () => {
+      this.isDownloadingRuntime = true;
+      this.runtimeError = null;
+      try {
+        if (this.port.getRuntimeStatus) {
+          const current = await this.port.getRuntimeStatus();
+          if (current && typeof current.installed === 'boolean') {
+            this.runtime = current;
+            if (current.installed) return true;
+          }
+        }
+        if (!this.port.downloadRuntime) {
+          return this.runtime?.installed ?? true;
+        }
+        this.runtimeProgress = {
+          transferId: 'transcription:whisper-cli-runtime',
+          bytesDownloaded: 0,
+          totalBytes:
+            this.runtime?.approxSizeBytes ?? DEFAULT_TRANSCRIPTION_RUNTIME.approxSizeBytes,
+          fraction: 0,
+          phase: 'progress',
+        };
+        const status = await this.port.downloadRuntime((progress) => {
+          this.runtimeProgress = progress;
+        });
+        if (status && typeof status.installed === 'boolean') {
+          this.runtime = status;
+        } else if (this.runtime) {
+          this.runtime = { ...this.runtime, installed: true };
+        }
+        this.runtimeProgress = {
+          transferId: 'transcription:whisper-cli-runtime',
+          bytesDownloaded: this.runtime?.approxSizeBytes ?? 0,
+          totalBytes: this.runtime?.approxSizeBytes ?? 0,
+          fraction: 1,
+          phase: 'completed',
+        };
+        return this.runtime?.installed ?? true;
+      } catch (err) {
+        const message = errorMessage(err);
+        this.runtimeError = message;
+        if (this.runtimeProgress) {
+          this.runtimeProgress = {
+            ...this.runtimeProgress,
+            phase: message.includes('CANCELLED') ? 'cancelled' : 'failed',
+          };
+        }
+        return false;
+      } finally {
+        this.isDownloadingRuntime = false;
+        this.runtimePromise = null;
+      }
+    })();
+    return this.runtimePromise;
+  }
+
+  async downloadRuntime(): Promise<boolean> {
+    return this.ensureRuntime();
+  }
+
+  async cancelRuntimeDownload(): Promise<void> {
+    try {
+      await this.port.cancelRuntimeDownload?.();
+    } catch (err) {
+      this.runtimeError = errorMessage(err);
+    }
+  }
+
+  /** Ensures the whisper runtime plus the transcription model are ready. */
+  async ensureTranscriptionReady(modelId: string): Promise<boolean> {
+    const model = transcriptionModelDef(modelId);
+    if (!model) return false;
+    if (model.engine === 'whisper') {
+      await this.ensureRuntime();
+    }
+    const current = this.models.find((item) => item.id === modelId);
+    if (!current?.installed) {
+      await this.downloadModel(modelId, true);
+    }
+    return this.models.find((item) => item.id === modelId)?.installed === true;
+  }
+
+  async downloadModel(modelId: string, skipRuntime = false): Promise<void> {
+    const modelDef = transcriptionModelDef(modelId);
+    if (!modelDef) return;
+    if (modelDef.engine === 'whisper' && !skipRuntime) {
+      await this.ensureRuntime();
+    }
     if (this.progress[modelId]?.phase === 'progress') return;
     if (this.progress[modelId]) {
       const next = { ...this.progress };

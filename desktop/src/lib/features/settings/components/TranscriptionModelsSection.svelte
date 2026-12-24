@@ -14,6 +14,7 @@
 
   onMount(() => {
     void audiobookTranscriptionStore.loadModels();
+    void audiobookTranscriptionStore.loadRuntimeStatus();
   });
 
   function isDownloading(modelId: string): boolean {
@@ -55,6 +56,82 @@
     </p>
   {/if}
 
+  <div
+    data-testid="transcription-runtime-status"
+    class="rounded-2xl border border-(--color-edge) bg-(--color-surface-subtle) p-4"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h3 class="m-0 text-sm font-semibold text-(--color-primary)">
+          {t('settings.transcription.runtimeTitle')}
+        </h3>
+        <p class="mt-1 mb-0 text-xs text-(--color-text-muted)">
+          {#if audiobookTranscriptionStore.isDownloadingRuntime}
+            {t('settings.transcription.downloadingRuntime')}
+          {:else if audiobookTranscriptionStore.runtimeReady}
+            <span class="font-medium text-(--color-success)">
+              {t('settings.transcription.runtimeReady')}
+            </span>
+          {:else}
+            {t('settings.transcription.runtimeMissing')}
+          {/if}
+          · {t('settings.transcription.runtimeApprox', {
+            size: formatTranscriptionModelSize(
+              audiobookTranscriptionStore.runtime?.approxSizeBytes ?? 5_000_000,
+            ),
+          })}
+        </p>
+      </div>
+      {#if audiobookTranscriptionStore.isDownloadingRuntime}
+        <Button
+          variant="secondary"
+          size="sm"
+          data-testid="transcription-cancel-runtime"
+          onclick={() => void audiobookTranscriptionStore.cancelRuntimeDownload()}
+        >
+          {t('settings.transcription.cancelDownload')}
+        </Button>
+      {:else if !audiobookTranscriptionStore.runtimeReady}
+        <Button
+          variant="secondary"
+          size="sm"
+          data-testid="transcription-download-runtime"
+          onclick={() => void audiobookTranscriptionStore.downloadRuntime()}
+        >
+          {t('settings.transcription.downloadRuntime')}
+        </Button>
+      {/if}
+    </div>
+
+    {#if audiobookTranscriptionStore.isDownloadingRuntime}
+      <div class="mt-3 space-y-1.5" data-testid="transcription-runtime-progress">
+        <div
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow={audiobookTranscriptionStore.runtimePercent}
+          class="h-1.5 w-full overflow-hidden rounded-full bg-(--color-edge)"
+        >
+          <div
+            class="h-1.5 rounded-full bg-(--color-brand) transition-all"
+            style={`width: ${audiobookTranscriptionStore.runtimePercent}%`}
+          ></div>
+        </div>
+        <p class="m-0 text-xs tabular-nums text-(--color-text-muted)">
+          {t('settings.transcription.downloadingRuntimeProgress', {
+            percent: audiobookTranscriptionStore.runtimePercent,
+          })}
+        </p>
+      </div>
+    {/if}
+
+    {#if audiobookTranscriptionStore.runtimeError && !audiobookTranscriptionStore.isDownloadingRuntime}
+      <p role="alert" class="mt-2 mb-0 text-xs text-(--color-danger)">
+        {audiobookTranscriptionStore.runtimeError}
+      </p>
+    {/if}
+  </div>
+
   <div class="flex flex-col gap-3">
     {#each audiobookTranscriptionStore.models as model (model.id)}
       {@const active = audiobookTranscriptionStore.activeModelId === model.id}
@@ -84,6 +161,14 @@
                   class="rounded-full bg-(--color-brand) px-2 py-0.5 text-micro font-semibold text-(--color-brand-on)"
                 >
                   {t('settings.transcription.activeBadge')}
+                </span>
+              {/if}
+              {#if model.installed}
+                <span
+                  data-testid={`transcription-model-ready-${model.id}`}
+                  class="rounded-full bg-(--color-success)/15 px-2 py-0.5 text-micro font-semibold text-(--color-success)"
+                >
+                  {t('settings.transcription.modelReady')}
                 </span>
               {/if}
             </div>

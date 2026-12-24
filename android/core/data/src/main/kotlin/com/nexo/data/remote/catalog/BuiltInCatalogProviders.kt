@@ -255,6 +255,22 @@ open class LibriVoxCatalogProvider(
         return toPagedResult(result.books, page, result.totalCount)
     }
 
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+    ): PagedResult = featured(sort, page, language = null)
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        language: String?,
+    ): PagedResult {
+        val result = ds.featured(sort, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override fun supportsFeatured(): Boolean = true
+
     override suspend fun getDetails(id: String): CatalogBook {
         if (!id.startsWith(LIBRIVOX_ID_PREFIX)) {
             throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
@@ -306,6 +322,22 @@ open class InternetArchiveCatalogProvider(
         val result = ds.search(query, page, language = language)
         return toPagedResult(result.books, page, result.totalCount)
     }
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+    ): PagedResult = featured(sort, page, language = null)
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        language: String?,
+    ): PagedResult {
+        val result = ds.featured(sort, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override fun supportsFeatured(): Boolean = true
 
     override suspend fun getDetails(id: String): CatalogBook {
         if (!id.startsWith(INTERNET_ARCHIVE_ID_PREFIX)) {

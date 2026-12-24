@@ -80,6 +80,7 @@ fun AudiobookPlayerScreen(
     bookId: String,
     controller: AudiobookPlayerController,
     onNavigateBack: () -> Unit,
+    onSwitchToReading: (String) -> Unit = {},
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -133,6 +134,7 @@ fun AudiobookPlayerScreen(
                     state = state,
                     controller = controller,
                     onNavigateBack = onNavigateBack,
+                    onSwitchToReading = onSwitchToReading,
                     snackbarHostState = snackbarHostState,
                 )
             }
@@ -146,6 +148,7 @@ private fun AudiobookPlayerContent(
     state: AudiobookPlaybackUiState,
     controller: AudiobookPlayerController,
     onNavigateBack: () -> Unit,
+    onSwitchToReading: (String) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
     val darkTheme = nexoColors.background.luminance() < 0.5f
@@ -166,6 +169,20 @@ private fun AudiobookPlayerContent(
                 transcriptSync = controller.transcriptSync,
             )
         }
+    val whispersyncStore =
+        remember(controller, activeBookId, state.title) {
+            AudiobookWhispersyncStore(
+                scope = scope,
+                bookId = activeBookId,
+                audiobookTitle = state.title,
+                libraryRepository = controller.libraryRepository,
+                activeUserProvider = controller.activeUserProvider,
+                linkDao = controller.linkDao,
+            )
+        }
+    LaunchedEffect(activeBookId) {
+        whispersyncStore.start()
+    }
     val currentTrack = state.currentTrack
     LaunchedEffect(currentTrack?.id, currentTrack?.localPath, currentTrack?.durationMs) {
         transcriptStore.ensureSidecar(currentTrack)
@@ -226,6 +243,7 @@ private fun AudiobookPlayerContent(
                         onOpenTimer = { showSleepSheet = true },
                         onOpenSpeed = { showSpeedSheet = true },
                         onDownloadOffline = controller.offlineDownload::download,
+                        onCancelOfflineDownload = controller.offlineDownload::cancel,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                     FollowAlongPeekCard(
@@ -265,6 +283,15 @@ private fun AudiobookPlayerContent(
                         onLoadTranscript = loadTranscript,
                         onGenerateTranscript = generateTranscript,
                         onSeekToCue = seekToCue,
+                        whispersyncBook = whispersyncStore.linkedBook,
+                        whispersyncChapters = whispersyncStore.chapters,
+                        whispersyncLoading = whispersyncStore.loadingText,
+                        whispersyncStatus = whispersyncStore.statusMessage,
+                        whispersyncEpubs = whispersyncStore.libraryEpubs,
+                        playbackProgress = state.overallProgress,
+                        onSelectEpub = whispersyncStore::link,
+                        onUnlinkEpub = whispersyncStore::unlink,
+                        onSwitchToReading = onSwitchToReading,
                         modifier = Modifier.weight(0.56f).fillMaxWidth(),
                     )
                 }
@@ -285,6 +312,15 @@ private fun AudiobookPlayerContent(
                     onLoadTranscript = loadTranscript,
                     onGenerateTranscript = generateTranscript,
                     onSeekToCue = seekToCue,
+                    whispersyncBook = whispersyncStore.linkedBook,
+                    whispersyncChapters = whispersyncStore.chapters,
+                    whispersyncLoading = whispersyncStore.loadingText,
+                    whispersyncStatus = whispersyncStore.statusMessage,
+                    whispersyncEpubs = whispersyncStore.libraryEpubs,
+                    playbackProgress = state.overallProgress,
+                    onSelectEpub = whispersyncStore::link,
+                    onUnlinkEpub = whispersyncStore::unlink,
+                    onSwitchToReading = onSwitchToReading,
                     modifier = Modifier.fillMaxSize(),
                 )
                 FloatingAudioBar(

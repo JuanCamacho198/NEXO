@@ -3,6 +3,7 @@
   import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
   import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
+  import { getLinkedAudiobookForEpub } from '$lib/shared/api/audiobookLinksApi';
   import { searchState } from '$lib/shared/stores/SearchDomainState.svelte';
   import { bulkImportState } from '$lib/shared/stores/BulkImportDomainState.svelte';
   import { statsState } from '$lib/shared/stores/StatsDomainState.svelte';
@@ -82,6 +83,35 @@
     (settingsPanelPromise ??= import('$lib/features/settings/components/SettingsPanel.svelte'));
 
   const showSidebar = $derived(routeShowsShell(navigationState.route));
+
+  let linkedAudiobookForReader = $state<{ id: string; title: string } | null>(null);
+  $effect(() => {
+    const route = navigationState.route;
+    const activeId = readerState.activeReadingBookId;
+    if (route !== 'reader' || !activeId) {
+      linkedAudiobookForReader = null;
+      return;
+    }
+    let cancelled = false;
+    linkedAudiobookForReader = null;
+    void getLinkedAudiobookForEpub(activeId)
+      .then((audiobookId) => {
+        if (cancelled) return;
+        const book = audiobookId ? libraryState.getBookById(audiobookId) : null;
+        linkedAudiobookForReader = book ? { id: book.id, title: book.title } : null;
+      })
+      .catch(() => {
+        if (!cancelled) linkedAudiobookForReader = null;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function handleSwitchToAudiobook(audiobookId: string): void {
+    const book = libraryState.getBookById(audiobookId);
+    if (book) void appState.startReading(book);
+  }
   // The floating titlebar owns the window's top band over the content column;
   // the column starts below it while the sidebar runs to the top edge.
   const clearsFloatingTitlebar = $derived(titlebarState.isCustomTitlebar);
@@ -425,6 +455,10 @@
                   onBack={() => navigationState.closeAudiobook()}
                   onOpenTranscriptionSettings={() =>
                     navigationState.navigateToSettings('almacenamiento')}
+                  onOpenReader={(epubBookId: string) => {
+                    const linkedBook = libraryState.getBookById(epubBookId);
+                    if (linkedBook) void appState.startReading(linkedBook);
+                  }}
                 />
               {/await}
             </div>
@@ -443,6 +477,8 @@
                   showDiagnostics={debugState.enabled}
                   t={appState.t}
                   onBackToHome={() => navigationState.backToHome()}
+                  linkedAudiobook={linkedAudiobookForReader}
+                  onSwitchToAudiobook={handleSwitchToAudiobook}
                   onPdfPageChange={appState.handlePdfPageChange}
                   onPdfSessionProgress={appState.handlePdfSessionProgress}
                   onEpubLocationChange={appState.handleEpubLocationChange}
@@ -476,6 +512,8 @@
         showDiagnostics={debugState.enabled}
         t={appState.t}
         onBackToHome={() => navigationState.backToHome()}
+        linkedAudiobook={linkedAudiobookForReader}
+        onSwitchToAudiobook={handleSwitchToAudiobook}
         onPdfPageChange={appState.handlePdfPageChange}
         onPdfSessionProgress={appState.handlePdfSessionProgress}
         onEpubLocationChange={appState.handleEpubLocationChange}

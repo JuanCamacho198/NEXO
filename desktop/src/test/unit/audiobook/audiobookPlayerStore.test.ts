@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { audiobookProgressOf } from '$lib/shared/sync/audiobookProgress';
 import {
   AUDIOBOOK_PLAYBACK_RATES,
+  AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY,
   PROGRESS_SYNC_INTERVAL_MS,
+  readPlaybackRateForBook,
 } from '$lib/features/audiobook/audiobookPlayerStore.svelte';
 import {
   AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY,
@@ -26,11 +28,13 @@ describe('AudiobookPlayerStore', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     globalThis.localStorage?.removeItem(AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY);
   });
 
   afterEach(() => {
     cleanupPlayerHarnesses();
     globalThis.localStorage?.removeItem(AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY);
     vi.clearAllTimers();
     vi.useRealTimers();
   });
@@ -238,6 +242,41 @@ describe('AudiobookPlayerStore', () => {
     expect(audio.playbackRate).toBe(1.5);
   });
 
+  it('remembers playback speed per book without overwriting other books', async () => {
+    const harness = createPlayerHarness();
+    const { store, audio } = harness;
+
+    await store.openAndPlay('book-a');
+    store.setPlaybackRate(1.5);
+    expect(store.playbackRate).toBe(1.5);
+    expect(audio.playbackRate).toBe(1.5);
+    expect(readPlaybackRateForBook('book-a')).toBe(1.5);
+
+    await store.openAndPlay('book-b');
+    expect(store.playbackRate).toBe(1);
+    store.setPlaybackRate(2);
+    expect(store.playbackRate).toBe(2);
+    expect(readPlaybackRateForBook('book-b')).toBe(2);
+    expect(readPlaybackRateForBook('book-a')).toBe(1.5);
+
+    await store.openAndPlay('book-a');
+    expect(store.playbackRate).toBe(1.5);
+    expect(audio.playbackRate).toBe(1.5);
+
+    await store.openAndPlay('book-b');
+    expect(store.playbackRate).toBe(2);
+    expect(audio.playbackRate).toBe(2);
+  });
+
+  it('falls back to 1.0x for books without a saved speed', async () => {
+    const harness = createPlayerHarness();
+    const { store, audio } = harness;
+
+    await store.openAndPlay('fresh-book');
+    expect(store.playbackRate).toBe(1);
+    expect(audio.playbackRate).toBe(1);
+  });
+
   it('syncs progress every 10 seconds while playing and immediately on pause', async () => {
     const harness = createPlayerHarness();
     const { store, audio, saveProgress } = harness;
@@ -434,6 +473,114 @@ describe('AudiobookPlayerStore', () => {
 
     handlers.get('previoustrack')?.();
     expect(store.currentTrackIndex).toBe(0);
+  });
+
+  it('syncs OS position state on play, pause, seek, speed change and time updates', async () => {
+    const harness = createPlayerHarness();
+    const { store, mediaSession, audio } = harness;
+
+    await store.openAndPlay(BOOK_ID);
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 0,
+      playbackRate: 1,
+    });
+
+    mediaSession.setPositionState.mockClear();
+    audio.currentTime = 30;
+    audio.emit('timeupdate');
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 30,
+      playbackRate: 1,
+    });
+
+    store.seekTo(0, 125_000);
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 60,
+      playbackRate: 1,
+    });
+
+    store.setPlaybackRate(1.5);
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 60,
+      playbackRate: 1.5,
+    });
+
+    store.pausePlayback();
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 60,
+      playbackRate: 1.5,
+    });
+
+    await store.playPlayback();
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 60,
+      playbackRate: 1.5,
+    });
+
+    store.seekTo(0, -5_000);
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 0,
+      playbackRate: 1.5,
+    });
+  });
+
+  it('skips OS position state when duration is zero or NaN', async () => {
+    const track = smallTracks()[0]!;
+    const zeroHarness = createPlayerHarness({ tracks: [{ ...track, durationMs: 0 }] });
+
+    await zeroHarness.store.openAndPlay(BOOK_ID);
+    expect(zeroHarness.mediaSession.setPositionState).not.toHaveBeenCalled();
+    zeroHarness.store.setPlaybackRate(1.25);
+    zeroHarness.store.seekTo(0, 10_000);
+    zeroHarness.store.durationMs = Number.NaN;
+    zeroHarness.audio.duration = Number.NaN;
+    zeroHarness.audio.currentTime = 5;
+    zeroHarness.audio.emit('timeupdate');
+    zeroHarness.audio.emit('durationchange');
+
+    expect(zeroHarness.mediaSession.setPositionState).not.toHaveBeenCalled();
+  });
+
+  it('registers a seekto handler that seeks to the requested chapter time', async () => {
+    const harness = createPlayerHarness();
+    const { store, mediaSession } = harness;
+
+    await store.openAndPlay(BOOK_ID);
+    const seekto = mediaSession.handlers.get('seekto');
+    expect(typeof seekto).toBe('function');
+
+    seekto?.({ seekTime: 25 });
+    expect(store.positionMs).toBe(25_000);
+    expect(harness.audio.currentTime).toBe(25);
+
+    seekto?.({ seekTime: 999 });
+    expect(store.positionMs).toBe(60_000);
+
+    seekto?.({ seekTime: -10 });
+    expect(store.positionMs).toBe(0);
+
+    seekto?.({ seekTime: Number.NaN });
+    expect(store.positionMs).toBe(0);
+  });
+
+  it('clears OS position state and playback state when the player closes', async () => {
+    const harness = createPlayerHarness();
+    const { store, mediaSession } = harness;
+
+    await store.openAndPlay(BOOK_ID);
+    mediaSession.setPositionState.mockClear();
+
+    store.closePlayer();
+
+    expect(mediaSession.setPositionState).toHaveBeenCalledWith(undefined);
+    expect(mediaSession.playbackState).toBe('none');
   });
 
   it('works safely when navigator.mediaSession is absent', async () => {

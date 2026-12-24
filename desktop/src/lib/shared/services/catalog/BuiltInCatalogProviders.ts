@@ -481,6 +481,10 @@ export class LibriVoxCatalogProvider implements CatalogProvider {
     if (!Number.isInteger(page) || page < 1) {
       throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
     }
+    if (query.trim() === '') {
+      const { books, totalCount } = await this.ds.featured(page, undefined, filters);
+      return toPagedResult(books, page, totalCount);
+    }
     return this.search(query, page, filters);
   }
 

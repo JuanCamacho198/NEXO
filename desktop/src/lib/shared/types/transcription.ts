@@ -27,6 +27,24 @@ export type TranscriptionDownloadProgress = {
   phase: TranscriptionDownloadPhase;
 };
 
+export type TranscriptionRuntimeStatus = {
+  installed: boolean;
+  binaryPath: string | null;
+  platform: string;
+  arch: string;
+  assetName: string;
+  approxSizeBytes: number;
+  downloadUrl: string;
+};
+
+export type TranscriptionRuntimeProgress = {
+  transferId: string;
+  bytesDownloaded: number;
+  totalBytes: number;
+  fraction: number;
+  phase: TranscriptionDownloadPhase;
+};
+
 export type TranscribeAudiobookChapterInput = {
   bookId: string;
   trackIndex: number;
