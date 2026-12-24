@@ -500,7 +500,7 @@
     <string name="library_filter_label">Filter</string>
     <string name="library_import_book">Import book</string>
     <string name="library_import_failure">Import failed: %1$s</string>
-    <string name="library_import_formats">Supported formats: EPUB, PDF, TXT, MD, HTML</string>
+    <string name="library_import_formats">Supported formats: EPUB, PDF, TXT, MD, HTML, MP3, M4B</string>
     <string name="library_import_success">Imported "%1$s"</string>
     <!-- Library -->
     <string name="library_menu_edit_metadata">Edit Metadata</string>

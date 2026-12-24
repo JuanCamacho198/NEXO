@@ -496,7 +496,7 @@
     <string name="library_filter_label">Filtrar</string>
     <string name="library_import_book">Importar libro</string>
     <string name="library_import_failure">Error al importar: %1$s</string>
-    <string name="library_import_formats">Formatos soportados: EPUB, PDF, TXT, MD, HTML</string>
+    <string name="library_import_formats">Formatos soportados: EPUB, PDF, TXT, MD, HTML, MP3, M4B</string>
     <string name="library_import_success">Se importó "%1$s"</string>
     <!-- Library -->
     <string name="library_menu_edit_metadata">Editar metadatos</string>

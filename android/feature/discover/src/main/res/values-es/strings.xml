@@ -58,7 +58,7 @@
     <string name="discover_idle_source_empty">No hay destacados de %1$s. Elige otra fuente para ver las estanterías.</string>
     <string name="discover_imported">Ya está en tu estantería</string>
     <string name="discover_import_failed">No se pudo añadir el libro a tu estantería. Puede que el archivo esté dañado.</string>
-    <string name="discover_import_unsupported">Este formato de archivo no es compatible. Formatos soportados: EPUB, PDF, TXT, MD, HTML.</string>
+    <string name="discover_import_unsupported">Este formato de archivo no es compatible. Formatos soportados: EPUB, PDF, TXT, MD, HTML, MP3, M4B.</string>
     <string name="discover_offline">Parece que estás sin conexión. Revisa tu red e inténtalo de nuevo.</string>
     <string name="discover_offline_body">No puedes explorar el catálogo sin internet, pero tu Estantería sigue disponible offline.</string>
     <string name="discover_offline_title">Estás sin conexión</string>
