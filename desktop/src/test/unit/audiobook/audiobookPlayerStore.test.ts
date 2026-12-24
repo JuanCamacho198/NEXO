@@ -475,6 +475,114 @@ describe('AudiobookPlayerStore', () => {
     expect(store.currentTrackIndex).toBe(0);
   });
 
+  it('syncs OS position state on play, pause, seek, speed change and time updates', async () => {
+    const harness = createPlayerHarness();
+    const { store, mediaSession, audio } = harness;
+
+    await store.openAndPlay(BOOK_ID);
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 0,
+      playbackRate: 1,
+    });
+
+    mediaSession.setPositionState.mockClear();
+    audio.currentTime = 30;
+    audio.emit('timeupdate');
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 30,
+      playbackRate: 1,
+    });
+
+    store.seekTo(0, 125_000);
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 60,
+      playbackRate: 1,
+    });
+
+    store.setPlaybackRate(1.5);
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 60,
+      playbackRate: 1.5,
+    });
+
+    store.pausePlayback();
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 60,
+      playbackRate: 1.5,
+    });
+
+    await store.playPlayback();
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 60,
+      playbackRate: 1.5,
+    });
+
+    store.seekTo(0, -5_000);
+    expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({
+      duration: 60,
+      position: 0,
+      playbackRate: 1.5,
+    });
+  });
+
+  it('skips OS position state when duration is zero or NaN', async () => {
+    const track = smallTracks()[0]!;
+    const zeroHarness = createPlayerHarness({ tracks: [{ ...track, durationMs: 0 }] });
+
+    await zeroHarness.store.openAndPlay(BOOK_ID);
+    expect(zeroHarness.mediaSession.setPositionState).not.toHaveBeenCalled();
+    zeroHarness.store.setPlaybackRate(1.25);
+    zeroHarness.store.seekTo(0, 10_000);
+    zeroHarness.store.durationMs = Number.NaN;
+    zeroHarness.audio.duration = Number.NaN;
+    zeroHarness.audio.currentTime = 5;
+    zeroHarness.audio.emit('timeupdate');
+    zeroHarness.audio.emit('durationchange');
+
+    expect(zeroHarness.mediaSession.setPositionState).not.toHaveBeenCalled();
+  });
+
+  it('registers a seekto handler that seeks to the requested chapter time', async () => {
+    const harness = createPlayerHarness();
+    const { store, mediaSession } = harness;
+
+    await store.openAndPlay(BOOK_ID);
+    const seekto = mediaSession.handlers.get('seekto');
+    expect(typeof seekto).toBe('function');
+
+    seekto?.({ seekTime: 25 });
+    expect(store.positionMs).toBe(25_000);
+    expect(harness.audio.currentTime).toBe(25);
+
+    seekto?.({ seekTime: 999 });
+    expect(store.positionMs).toBe(60_000);
+
+    seekto?.({ seekTime: -10 });
+    expect(store.positionMs).toBe(0);
+
+    seekto?.({ seekTime: Number.NaN });
+    expect(store.positionMs).toBe(0);
+  });
+
+  it('clears OS position state and playback state when the player closes', async () => {
+    const harness = createPlayerHarness();
+    const { store, mediaSession } = harness;
+
+    await store.openAndPlay(BOOK_ID);
+    mediaSession.setPositionState.mockClear();
+
+    store.closePlayer();
+
+    expect(mediaSession.setPositionState).toHaveBeenCalledWith(undefined);
+    expect(mediaSession.playbackState).toBe('none');
+  });
+
   it('works safely when navigator.mediaSession is absent', async () => {
     const harness = createPlayerHarness({ mediaSession: null });
 

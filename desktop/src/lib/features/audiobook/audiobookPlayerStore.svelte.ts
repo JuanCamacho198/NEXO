@@ -91,12 +91,13 @@ export interface AudioEngine {
 }
 
 export type MediaSessionActionName =
-  'play' | 'pause' | 'seekbackward' | 'seekforward' | 'previoustrack' | 'nexttrack';
+  'play' | 'pause' | 'seekbackward' | 'seekforward' | 'seekto' | 'previoustrack' | 'nexttrack';
 
 export type MediaSessionLike = {
   metadata: unknown;
+  playbackState?: 'none' | 'paused' | 'playing';
   setActionHandler: (action: string, handler: ((details?: unknown) => void) | null) => void;
-  setPositionState?: (state: {
+  setPositionState?: (state?: {
     duration?: number;
     position?: number;
     playbackRate?: number;
@@ -141,6 +142,7 @@ const MEDIA_SESSION_ACTIONS: readonly MediaSessionActionName[] = [
   'pause',
   'seekbackward',
   'seekforward',
+  'seekto',
   'previoustrack',
   'nexttrack',
 ];
@@ -797,6 +799,7 @@ export class AudiobookPlayerStore {
       this.startSleepTick();
     }
     this.beginListeningSession();
+    this.updateMediaPositionState();
   }
 
   private applyPausedState(): void {
@@ -805,6 +808,7 @@ export class AudiobookPlayerStore {
     this.audioGraph?.resetSilence();
     this.stopProgressTimer();
     this.stopSleepTick();
+    this.updateMediaPositionState();
   }
 
   private onTimeUpdate(): void {
@@ -1020,7 +1024,7 @@ export class AudiobookPlayerStore {
   private attachMediaSessionHandlers(): void {
     const session = this.getMediaSession();
     if (!session) return;
-    const handlers: Record<MediaSessionActionName, () => void> = {
+    const handlers: Record<MediaSessionActionName, (details?: unknown) => void> = {
       play: () => {
         void this.playPlayback();
       },
@@ -1032,6 +1036,11 @@ export class AudiobookPlayerStore {
       },
       seekforward: () => {
         this.skipForward30s();
+      },
+      seekto: (details) => {
+        const seekTime = (details as { seekTime?: unknown } | undefined)?.seekTime;
+        if (typeof seekTime !== 'number' || !Number.isFinite(seekTime)) return;
+        this.seekTo(this.currentTrackIndex, Math.max(0, seekTime) * 1000);
       },
       previoustrack: () => {
         this.previousChapter();
@@ -1064,6 +1073,14 @@ export class AudiobookPlayerStore {
   private clearMediaSessionState(): void {
     const session = this.getMediaSession();
     if (!session) return;
+    if (this.bookId !== null) {
+      try {
+        session.setPositionState?.(undefined);
+      } catch {}
+    }
+    try {
+      session.playbackState = 'none';
+    } catch {}
     try {
       session.metadata = null;
     } catch {}
@@ -1105,16 +1122,20 @@ export class AudiobookPlayerStore {
   private updateMediaPositionState(): void {
     const session = this.getMediaSession();
     if (!session || typeof session.setPositionState !== 'function') return;
-    const durationMs =
-      this.durationMs > 0
-        ? this.durationMs
-        : Math.max(0, this.currentTrack ? toTrackDuration(this.currentTrack.durationMs) : 0);
+    const currentDuration = Number.isFinite(this.durationMs) ? this.durationMs : 0;
+    const trackDuration = this.currentTrack ? toTrackDuration(this.currentTrack.durationMs) : 0;
+    const durationMs = currentDuration > 0 ? currentDuration : trackDuration;
     if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+    const positionMs = Number.isFinite(this.positionMs) ? this.positionMs : 0;
+    const duration = durationMs / 1000;
+    const position = clamp(positionMs, 0, durationMs) / 1000;
+    const playbackRate =
+      Number.isFinite(this.playbackRate) && this.playbackRate > 0 ? this.playbackRate : 1;
     try {
       session.setPositionState({
-        duration: durationMs / 1000,
-        position: clamp(this.positionMs, 0, durationMs) / 1000,
-        playbackRate: this.playbackRate,
+        duration,
+        position: clamp(position, 0, duration),
+        playbackRate,
       });
     } catch {}
   }
