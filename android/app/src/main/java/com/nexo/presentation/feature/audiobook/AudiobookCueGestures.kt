@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 
 private enum class CuePressOutcome { TAP, LONG_PRESS, ABORT }
 
@@ -17,6 +18,30 @@ private enum class CuePressOutcome { TAP, LONG_PRESS, ABORT }
  * release. Movement before the timeout is left unconsumed so the surrounding
  * scrollable still receives vertical drags.
  */
+
+/**
+ * Fires once per pointer gesture as soon as the finger moves beyond touch slop,
+ * without consuming the event so the wrapped scrollable still drags normally.
+ */
+internal fun Modifier.detectUserScrollDrag(onUserScroll: () -> Unit): Modifier =
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val touchSlop = viewConfiguration.touchSlop
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                val dx = abs(change.position.x - down.position.x)
+                val dy = abs(change.position.y - down.position.y)
+                if (dx > touchSlop || dy > touchSlop) {
+                    onUserScroll()
+                    break
+                }
+            }
+        }
+    }
+
 internal fun Modifier.cueSelectionGestures(
     key: Any?,
     layoutProvider: () -> TextLayoutResult?,

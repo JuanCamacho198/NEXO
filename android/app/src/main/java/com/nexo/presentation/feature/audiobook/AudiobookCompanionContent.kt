@@ -18,10 +18,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -461,6 +463,7 @@ internal fun ReadAlongTranscriptSection(
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var selection by remember(transcript?.name) { mutableStateOf<CueSelection?>(null) }
+    var autoScrollEnabled by remember(transcript?.name) { mutableStateOf(true) }
     val cueBounds = remember(transcript?.cues) { mutableStateMapOf<Int, Rect>() }
     var listBounds by remember { mutableStateOf<Rect?>(null) }
 
@@ -536,13 +539,22 @@ internal fun ReadAlongTranscriptSection(
             } else {
                 val activeCue = AudiobookCueParser.activeCue(cues, positionMs)
                 val activeIndex = if (activeCue != null) cues.indexOfFirst { it === activeCue || it == activeCue } else -1
+                val activeWords = remember(activeCue) { activeCue?.let { AudiobookCueParser.resolveCueWords(it) }.orEmpty() }
+                val activeWordIndex =
+                    remember(activeWords, positionMs) {
+                        AudiobookCueParser.findActiveWordIndex(activeWords, positionMs)
+                    }
                 val listState = rememberLazyListState()
-                LaunchedEffect(activeIndex, transcript?.name) {
-                    if (activeIndex >= 0) {
-                        listState.animateScrollToItem(activeIndex)
+                val listHeight = if (expanded) 360.dp else 220.dp
+                val followOffsetPx =
+                    with(androidx.compose.ui.platform.LocalDensity.current) {
+                        -(listHeight.toPx() * FOLLOW_VOICE_OFFSET_FRACTION).toInt()
+                    }
+                LaunchedEffect(activeIndex, transcript?.name, autoScrollEnabled) {
+                    if (autoScrollEnabled && activeIndex >= 0) {
+                        listState.animateScrollToItem(activeIndex, followOffsetPx)
                     }
                 }
-                val listHeight = if (expanded) 360.dp else 220.dp
                 Box(
                     modifier =
                         Modifier
@@ -553,7 +565,11 @@ internal fun ReadAlongTranscriptSection(
                 ) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxWidth().height(listHeight),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(listHeight)
+                                .detectUserScrollDrag { autoScrollEnabled = false },
                     ) {
                         itemsIndexed(cues) { index, cue ->
                             val active = index == activeIndex
@@ -565,6 +581,12 @@ internal fun ReadAlongTranscriptSection(
                                     highlights = highlights,
                                     selection = selection?.takeIf { it.cueIndex == index },
                                     selectionColor = colors.accentOrange,
+                                    textColor = colors.textPrimary,
+                                    isActiveCue = active,
+                                    activeWordIndex = if (active) activeWordIndex else -1,
+                                    words = if (active) activeWords else emptyList(),
+                                    positionMs = positionMs,
+                                    accentColor = colors.accentOrange,
                                 )
                             Box(
                                 modifier =
@@ -586,8 +608,7 @@ internal fun ReadAlongTranscriptSection(
                                 Text(
                                     text = annotated,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (active) colors.accentOrange else colors.textPrimary,
+                                    color = colors.textPrimary,
                                     onTextLayout = { layoutResult = it },
                                     modifier =
                                         Modifier
@@ -675,6 +696,34 @@ internal fun ReadAlongTranscriptSection(
                             )
                         }
                     }
+                    if (!autoScrollEnabled && activeIndex >= 0) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp)
+                                    .zIndex(3f)
+                                    .clip(CircleShape)
+                                    .background(colors.accentOrange)
+                                    .clickable { autoScrollEnabled = true }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = colors.onAccentOrange,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.audiobook_player_follow_voice),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onAccentOrange,
+                            )
+                        }
+                    }
                 }
             }
             statusMessage?.takeIf { it.isNotBlank() }?.let { message ->
@@ -690,3 +739,5 @@ internal fun ReadAlongTranscriptSection(
 }
 
 private val ACTIVE_CUE_BAR_WIDTH = 3.dp
+
+private const val FOLLOW_VOICE_OFFSET_FRACTION = 0.30f

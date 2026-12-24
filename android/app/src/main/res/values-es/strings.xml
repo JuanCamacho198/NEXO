@@ -1122,6 +1122,7 @@
     <string name="audiobook_player_whispersync_no_text">No se encontró texto legible en este EPUB.</string>
     <string name="audiobook_player_whispersync_chapter">Capítulo %1$d de %2$d</string>
     <string name="audiobook_player_whispersync_library_section">Libros EPUB en tu biblioteca</string>
+    <string name="audiobook_player_follow_voice">Seguir voz</string>
     <string name="audiobook_selection_add_note">Añadir nota</string>
     <string name="audiobook_selection_dictionary">Diccionario</string>
     <string name="audiobook_selection_play_phrase">Reproducir esta frase</string>

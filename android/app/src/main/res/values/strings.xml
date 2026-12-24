@@ -1118,6 +1118,7 @@
     <string name="audiobook_player_whispersync_no_text">No readable text found in this EPUB.</string>
     <string name="audiobook_player_whispersync_chapter">Chapter %1$d of %2$d</string>
     <string name="audiobook_player_whispersync_library_section">EPUB books in your library</string>
+    <string name="audiobook_player_follow_voice">Follow voice</string>
     <string name="audiobook_selection_add_note">Add note</string>
     <string name="audiobook_selection_dictionary">Dictionary</string>
     <string name="audiobook_selection_play_phrase">Play this phrase</string>

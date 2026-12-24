@@ -1,15 +1,20 @@
 package com.nexo.presentation.feature.audiobook
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import com.nexo.data.audiobook.AudiobookCue
+import com.nexo.data.audiobook.AudiobookCueParser
+import com.nexo.data.audiobook.AudiobookWordTiming
 import com.nexo.domain.model.AudiobookHighlightRange
 import com.nexo.domain.model.Highlight
 import com.nexo.ui.components.molecules.hexToColor
 
 internal const val HIGHLIGHT_BACKGROUND_ALPHA = 0.55f
 internal const val SELECTION_BACKGROUND_ALPHA = 0.34f
+internal const val KARAOKE_UPCOMING_ALPHA = 0.55f
+internal const val KARAOKE_ACTIVE_BACKGROUND_ALPHA = 0.24f
 
 /** Character range currently selected inside one transcript cue. */
 internal data class CueSelection(
@@ -57,9 +62,50 @@ internal fun buildCueAnnotatedText(
     highlights: List<Highlight>,
     selection: CueSelection?,
     selectionColor: Color,
+    textColor: Color = Color.Unspecified,
+    isActiveCue: Boolean = false,
+    activeWordIndex: Int = -1,
+    words: List<AudiobookWordTiming> = emptyList(),
+    positionMs: Long = 0L,
+    accentColor: Color = selectionColor,
 ): AnnotatedString {
     val builder = AnnotatedString.Builder(cue.text)
     val textLength = cue.text.length
+    val resolvedTextColor = if (textColor.isSpecified) textColor else selectionColor
+    if (isActiveCue) {
+        val karaokeWords = words.ifEmpty { AudiobookCueParser.resolveCueWords(cue) }
+        if (karaokeWords.isNotEmpty()) {
+            val spokenStyle = SpanStyle(color = resolvedTextColor.copy(alpha = 1f))
+            val upcomingStyle = SpanStyle(color = resolvedTextColor.copy(alpha = KARAOKE_UPCOMING_ALPHA))
+            val activeStyle =
+                SpanStyle(
+                    color = accentColor,
+                    background = accentColor.copy(alpha = KARAOKE_ACTIVE_BACKGROUND_ALPHA),
+                )
+            builder.addStyle(
+                SpanStyle(color = resolvedTextColor.copy(alpha = KARAOKE_UPCOMING_ALPHA)),
+                0,
+                textLength,
+            )
+            val hasActiveWord = activeWordIndex in karaokeWords.indices
+            val completed = !hasActiveWord && positionMs >= karaokeWords.last().endMs
+            karaokeWords.forEachIndexed { index, word ->
+                val start = word.charStart.coerceIn(0, textLength)
+                val end = word.charEnd.coerceIn(start, textLength)
+                if (end <= start) return@forEachIndexed
+                val style =
+                    when {
+                        hasActiveWord && index < activeWordIndex -> spokenStyle
+                        hasActiveWord && index == activeWordIndex -> activeStyle
+                        completed -> spokenStyle
+                        else -> upcomingStyle
+                    }
+                builder.addStyle(style, start, end)
+            }
+        }
+    }
+    // Saved user highlights paint over the karaoke background so they stay
+    // visible while keeping the per-word foreground color.
     highlights.forEach { highlight ->
         val range = AudiobookHighlightRange.decode(highlight.cfiRange) ?: return@forEach
         if (range.trackIndex != trackIndex || !range.overlaps(cue)) return@forEach

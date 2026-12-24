@@ -9,10 +9,19 @@ import kotlinx.serialization.json.contentOrNull
 import java.util.Locale
 import kotlin.math.roundToLong
 
+data class AudiobookWordTiming(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val charStart: Int,
+    val charEnd: Int,
+)
+
 data class AudiobookCue(
     val startMs: Long,
     val endMs: Long,
     val text: String,
+    val words: List<AudiobookWordTiming> = emptyList(),
 )
 
 /**
@@ -23,7 +32,12 @@ object AudiobookCueParser {
     private const val DEFAULT_PARAGRAPH_MS = 5_000L
     private const val MILLIS_PER_SECOND = 1_000L
     private const val SECONDS_PER_MINUTE = 60L
+    private const val COMMA_PAUSE_WEIGHT = 2
+    private const val SENTENCE_PAUSE_WEIGHT = 4
+    private const val CLOSING_PUNCTUATION = "\"'\u201D\u2019)]\u00BB"
     private val TAG_REGEX = Regex("<[^>]+>")
+    private val WORD_REGEX = Regex("\\S+")
+    private val INLINE_TIMESTAMP_INNER_REGEX = Regex("^\\d{1,3}:\\d{2}(?::\\d{2})?(?:[.,]\\d{1,3})?$")
     private val BLANK_LINE_REGEX = Regex("\\n\\s*\\n")
     private val ARROW = "-->"
 
@@ -52,14 +66,192 @@ object AudiobookCueParser {
                 .trim()
         val startMs = parseTimestamp(left) ?: return null
         val endMs = (parseTimestamp(right) ?: startMs).coerceAtLeast(startMs)
-        val text =
-            lines
-                .drop(timingIndex + 1)
-                .joinToString(" ")
-                .replace(TAG_REGEX, "")
-                .trim()
-        if (text.isEmpty()) return null
-        return AudiobookCue(startMs = startMs, endMs = endMs, text = text)
+        val rawText = lines.drop(timingIndex + 1).joinToString(" ")
+        val parsed = parseVttText(rawText, startMs, endMs) ?: return null
+        return AudiobookCue(
+            startMs = startMs,
+            endMs = endMs,
+            text = parsed.text,
+            words = parsed.words,
+        )
+    }
+
+    private data class VttSegmentBuilder(
+        val startMs: Long,
+        val rawStart: Int,
+        var rawEnd: Int,
+    )
+
+    private data class ParsedVttText(
+        val text: String,
+        val words: List<AudiobookWordTiming>,
+    )
+
+    private data class WordSpan(
+        val text: String,
+        val charStart: Int,
+        val charEnd: Int,
+    )
+
+    private fun parseVttText(
+        rawText: String,
+        cueStartMs: Long,
+        cueEndMs: Long,
+    ): ParsedVttText? {
+        val plain = StringBuilder()
+        val segments = mutableListOf<VttSegmentBuilder>()
+        var currentStartMs = cueStartMs
+        var current: VttSegmentBuilder? = null
+        var hasInlineTimestamp = false
+        var cursor = 0
+        for (match in TAG_REGEX.findAll(rawText)) {
+            if (match.range.first > cursor) {
+                val chunk = rawText.substring(cursor, match.range.first)
+                val segment =
+                    current ?: VttSegmentBuilder(startMs = currentStartMs, rawStart = plain.length, rawEnd = plain.length).also {
+                        current = it
+                        segments += it
+                    }
+                plain.append(chunk)
+                segment.rawEnd = plain.length
+            }
+            val inner = rawText.substring(match.range.first + 1, match.range.last).trim()
+            if (INLINE_TIMESTAMP_INNER_REGEX.matches(inner)) {
+                val timestamp = parseTimestamp(inner)
+                if (timestamp != null) {
+                    hasInlineTimestamp = true
+                    currentStartMs = timestamp
+                    current = null
+                }
+            }
+            cursor = match.range.last + 1
+        }
+        if (cursor < rawText.length) {
+            val tail = rawText.substring(cursor)
+            val segment =
+                current ?: VttSegmentBuilder(startMs = currentStartMs, rawStart = plain.length, rawEnd = plain.length).also {
+                    current = it
+                    segments += it
+                }
+            plain.append(tail)
+            segment.rawEnd = plain.length
+        }
+        val plainFull = plain.toString()
+        val cleanText = plainFull.trim()
+        if (cleanText.isEmpty()) return null
+        if (!hasInlineTimestamp) return ParsedVttText(cleanText, emptyList())
+
+        val leading = plainFull.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        val trailingExclusive = leading + cleanText.length
+        val groups = mutableListOf<Pair<Long, List<WordSpan>>>()
+        for (segment in segments) {
+            val start = maxOf(segment.rawStart, leading)
+            val end = minOf(segment.rawEnd, trailingExclusive)
+            if (end <= start) continue
+            val slice = plainFull.substring(start, end)
+            val spans =
+                WORD_REGEX
+                    .findAll(slice)
+                    .map { word ->
+                        val charStart = start + word.range.first - leading
+                        val charEnd = start + word.range.last + 1 - leading
+                        WordSpan(word.value, charStart, charEnd)
+                    }.toList()
+            if (spans.isNotEmpty()) {
+                groups += segment.startMs.coerceIn(cueStartMs, cueEndMs) to spans
+            }
+        }
+        if (groups.isEmpty()) return ParsedVttText(cleanText, emptyList())
+
+        var previousStart = cueStartMs
+        val monotonic =
+            groups.map { (startMs, spans) ->
+                val clamped = startMs.coerceAtLeast(previousStart)
+                previousStart = clamped
+                clamped to spans
+            }
+        val words = mutableListOf<AudiobookWordTiming>()
+        monotonic.forEachIndexed { index, (groupStart, spans) ->
+            val nextStart = monotonic.getOrNull(index + 1)?.first
+            val groupEnd = (nextStart ?: cueEndMs).coerceAtMost(cueEndMs).coerceAtLeast(groupStart)
+            words += distributeWords(spans, groupStart, groupEnd)
+        }
+        return ParsedVttText(cleanText, words)
+    }
+
+    private fun wordSpans(text: String): List<WordSpan> =
+        WORD_REGEX
+            .findAll(text)
+            .map { word ->
+                WordSpan(word.value, word.range.first, word.range.last + 1)
+            }.toList()
+
+    private fun punctuationPauseWeight(text: String): Int {
+        val core = text.trimEnd { it in CLOSING_PUNCTUATION }
+        return when (core.lastOrNull()) {
+            ',', ';', ':' -> COMMA_PAUSE_WEIGHT
+            '.', '!', '?' -> SENTENCE_PAUSE_WEIGHT
+            else -> 0
+        }
+    }
+
+    private fun wordWeight(text: String): Int = text.length.coerceAtLeast(1) + punctuationPauseWeight(text)
+
+    private fun distributeWords(
+        spans: List<WordSpan>,
+        startMs: Long,
+        endMs: Long,
+    ): List<AudiobookWordTiming> {
+        if (spans.isEmpty()) return emptyList()
+        val weights = spans.map { wordWeight(it.text) }
+        val totalWeight = weights.sum().coerceAtLeast(1)
+        val safeStart = startMs
+        val safeEnd = endMs.coerceAtLeast(safeStart)
+        val duration = safeEnd - safeStart
+        val result = ArrayList<AudiobookWordTiming>(spans.size)
+        var cursor = safeStart
+        var cumulative = 0
+        spans.forEachIndexed { index, span ->
+            cumulative += weights[index]
+            val boundary =
+                if (index == spans.lastIndex) {
+                    safeEnd
+                } else {
+                    safeStart + ((duration.toDouble() * cumulative.toDouble()) / totalWeight.toDouble()).roundToLong()
+                }
+            val wordEnd = boundary.coerceIn(cursor, safeEnd)
+            result +=
+                AudiobookWordTiming(
+                    text = span.text,
+                    startMs = cursor,
+                    endMs = wordEnd,
+                    charStart = span.charStart,
+                    charEnd = span.charEnd,
+                )
+            cursor = wordEnd
+        }
+        return result
+    }
+
+    /**
+     * Word timings for [cue]: the parsed inline WebVTT word tags when present,
+     * otherwise a deterministic proportional fallback weighted by word length
+     * plus punctuation pauses across `[cue.startMs, cue.endMs]`.
+     */
+    fun resolveCueWords(cue: AudiobookCue): List<AudiobookWordTiming> {
+        if (cue.words.isNotEmpty()) return cue.words
+        val spans = wordSpans(cue.text)
+        if (spans.isEmpty()) return emptyList()
+        return distributeWords(spans, cue.startMs, cue.endMs.coerceAtLeast(cue.startMs))
+    }
+
+    /** Index of the word whose `[startMs, endMs)` window contains [positionMs], or -1. */
+    fun findActiveWordIndex(
+        words: List<AudiobookWordTiming>,
+        positionMs: Long,
+    ): Int {
+        if (words.isEmpty()) return -1
+        return words.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }
     }
 
     fun parseTimestamp(raw: String): Long? {
@@ -173,15 +365,39 @@ object AudiobookCueParser {
                 append(" --> ")
                 append(formatVttTimestamp(cue.endMs))
                 append('\n')
-                append(
-                    cue.text
-                        .replace("\r\n", " ")
-                        .replace('\n', ' ')
-                        .trim(),
-                )
+                append(formatVttText(cue))
                 append("\n\n")
             }
         }
+
+    private fun formatVttText(cue: AudiobookCue): String {
+        val words = cue.words
+        if (words.isEmpty()) {
+            return cue.text
+                .replace("\r\n", " ")
+                .replace('\n', ' ')
+                .trim()
+        }
+        val text = cue.text
+        val builder = StringBuilder()
+        var cursor = 0
+        words.forEachIndexed { index, word ->
+            val start = word.charStart.coerceIn(0, text.length)
+            val end = word.charEnd.coerceIn(start, text.length)
+            if (start > cursor) builder.append(text.substring(cursor, start))
+            if (index > 0 || word.startMs > cue.startMs) {
+                builder.append('<').append(formatVttTimestamp(word.startMs)).append('>')
+            }
+            builder.append(text.substring(start, end))
+            cursor = end
+        }
+        if (cursor < text.length) builder.append(text.substring(cursor))
+        return builder
+            .toString()
+            .replace("\r\n", " ")
+            .replace('\n', ' ')
+            .trim()
+    }
 
     fun formatVttTimestamp(ms: Long): String {
         val safe = ms.coerceAtLeast(0L)
@@ -207,3 +423,12 @@ object AudiobookCueParser {
         return null
     }
 }
+
+/** Top-level alias of [AudiobookCueParser.resolveCueWords] for pure callers. */
+fun resolveCueWords(cue: AudiobookCue): List<AudiobookWordTiming> = AudiobookCueParser.resolveCueWords(cue)
+
+/** Top-level alias of [AudiobookCueParser.findActiveWordIndex]. */
+fun findActiveWordIndex(
+    words: List<AudiobookWordTiming>,
+    positionMs: Long,
+): Int = AudiobookCueParser.findActiveWordIndex(words, positionMs)
