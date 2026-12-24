@@ -36,10 +36,14 @@ class AudiobookDownloadWorker
         @Assisted params: WorkerParameters,
         private val downloader: AudiobookDownloader,
     ) : CoroutineWorker(appContext, params) {
+        private val payloadStore by lazy { AudiobookDownloadPayloadStore(appContext) }
+
         override suspend fun doWork(): Result {
             val userId = inputData.getString(AudiobookDownloadWork.KEY_USER_ID).orEmpty()
-            val catalogBook = AudiobookDownloadWork.decodeCatalogBook(inputData.getString(AudiobookDownloadWork.KEY_CATALOG_BOOK_JSON))
+            val payloadKey = inputData.getString(AudiobookDownloadWork.KEY_CATALOG_BOOK_PAYLOAD)
+            val catalogBook = payloadStore.load(payloadKey)
             if (userId.isBlank() || catalogBook == null) {
+                payloadStore.delete(payloadKey)
                 return Result.failure(AudiobookDownloadWork.failureData(CatalogErrorCode.UNAVAILABLE_DOWNLOAD))
             }
             val title = catalogBook.title
@@ -84,12 +88,13 @@ class AudiobookDownloadWorker
                     }
                 }
             } catch (err: CancellationException) {
-                clearNotification()
                 throw err
             } catch (_: Throwable) {
                 result = Result.failure(AudiobookDownloadWork.failureData(CatalogErrorCode.UPSTREAM_ERROR))
+            } finally {
+                clearNotification()
+                payloadStore.delete(payloadKey)
             }
-            clearNotification()
             return result
         }
 

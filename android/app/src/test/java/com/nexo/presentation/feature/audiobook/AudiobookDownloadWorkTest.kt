@@ -19,9 +19,16 @@ import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class AudiobookDownloadWorkTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private fun payloadStore() = AudiobookDownloadPayloadStore(tempFolder.newFolder("audiobook_downloads"))
+
     private fun catalogBook() =
         CatalogBook(
             id = "librivox:123",
@@ -72,37 +79,78 @@ class AudiobookDownloadWorkTest {
             every { it.outputData } returns output
         }
 
+    private fun largeCatalogBook() =
+        catalogBook().copy(
+            tracks =
+                (0 until 128).map { index ->
+                    CatalogAudioTrack(
+                        index = index,
+                        title = "Chapter ${index + 1} - The Long Chapter Title",
+                        remoteUrl = "https://archive.org/download/count-of-monte-cristo/Chapter_${index + 1}_long_name.mp3",
+                        durationMs = 30 * 60_000L,
+                        byteSize = 1_000_000L,
+                    )
+                },
+        )
+
     @Test
-    fun `input data round-trips the catalog book and enqueue uses unique work name`() {
-        val book = catalogBook()
+    fun `enqueue stores large catalog book payload outside work manager input data`() {
+        val book = largeCatalogBook()
         val workName = AudiobookDownloadWork.uniqueWorkName(book.id)
-        val data = AudiobookDownloadWork.inputData("user-1", book, workName)
-
-        assertEquals("user-1", data.getString(AudiobookDownloadWork.KEY_USER_ID))
-        assertEquals(book, AudiobookDownloadWork.decodeCatalogBook(data.getString(AudiobookDownloadWork.KEY_CATALOG_BOOK_JSON)))
-
+        val store = payloadStore()
         val workManager = mockk<WorkManager>(relaxed = true)
-        val manager = WorkManagerAudiobookDownloadManager(mockk(relaxed = true), workManager)
+        val manager = WorkManagerAudiobookDownloadManager(mockk(relaxed = true), workManager, store)
         val request = slot<OneTimeWorkRequest>()
         every {
             workManager.enqueueUniqueWork(any<String>(), any<ExistingWorkPolicy>(), capture(request))
         } returns mockk(relaxed = true)
 
+        assertTrue(AudiobookDownloadWork.encodeCatalogBook(book).length > 10_240)
         manager.enqueue("user-1", book)
 
         verify { workManager.enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, any<OneTimeWorkRequest>()) }
         assertTrue(request.isCaptured)
+        assertEquals(book, store.loadByWorkName(workName))
     }
 
     @Test
-    fun `cancel cancels the unique work for the catalog book`() {
+    fun `input data round-trips catalog book via payload store and keeps only small fields inline`() {
+        val book = catalogBook()
+        val workName = AudiobookDownloadWork.uniqueWorkName(book.id)
+        val store = payloadStore()
+        val payloadKey = store.save(workName, book)
+        val data =
+            AudiobookDownloadWork.inputData(
+                userId = "user-1",
+                catalogBookId = book.id,
+                title = book.title,
+                workName = workName,
+                payloadKey = payloadKey,
+            )
+
+        assertEquals("user-1", data.getString(AudiobookDownloadWork.KEY_USER_ID))
+        assertEquals(book.id, data.getString(AudiobookDownloadWork.KEY_CATALOG_BOOK_ID))
+        assertEquals(book.title, data.getString(AudiobookDownloadWork.KEY_TITLE))
+        assertEquals(workName, data.getString(AudiobookDownloadWork.KEY_WORK_NAME))
+        assertEquals(payloadKey, data.getString(AudiobookDownloadWork.KEY_CATALOG_BOOK_PAYLOAD))
+        assertEquals(book, store.load(payloadKey))
+        assertEquals(book, AudiobookDownloadWork.decodeCatalogBook(AudiobookDownloadWork.encodeCatalogBook(book)))
+    }
+
+    @Test
+    fun `cancel cancels the unique work and removes the stored payload`() {
+        val book = catalogBook()
+        val workName = AudiobookDownloadWork.uniqueWorkName(book.id)
+        val store = payloadStore()
+        store.save(workName, book)
         val workManager = mockk<WorkManager>(relaxed = true)
         every { workManager.cancelUniqueWork(any()) } returns mockk(relaxed = true)
-        val manager = WorkManagerAudiobookDownloadManager(mockk(relaxed = true), workManager)
+        val manager = WorkManagerAudiobookDownloadManager(mockk(relaxed = true), workManager, store)
 
         manager.cancel("librivox:123")
 
-        verify { workManager.cancelUniqueWork(AudiobookDownloadWork.uniqueWorkName("librivox:123")) }
+        verify { workManager.cancelUniqueWork(workName) }
+        assertNull(store.loadByWorkName(workName))
     }
 
     @Test

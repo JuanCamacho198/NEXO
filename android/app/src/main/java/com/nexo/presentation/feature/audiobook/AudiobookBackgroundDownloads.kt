@@ -26,9 +26,10 @@ interface AudiobookBackgroundDownloadManager {
     fun cancel(catalogBookId: String)
 }
 
-class WorkManagerAudiobookDownloadManager(
+internal class WorkManagerAudiobookDownloadManager(
     private val context: Context,
     private val workManager: WorkManager? = null,
+    private val payloadStore: AudiobookDownloadPayloadStore? = null,
 ) : AudiobookBackgroundDownloadManager {
     override fun enqueue(
         userId: String,
@@ -36,10 +37,18 @@ class WorkManagerAudiobookDownloadManager(
     ) {
         if (userId.isBlank()) return
         val workName = AudiobookDownloadWork.uniqueWorkName(catalogBook.id)
+        val payloadKey = resolvePayloadStore().save(workName, catalogBook)
         val request =
             OneTimeWorkRequestBuilder<AudiobookDownloadWorker>()
-                .setInputData(AudiobookDownloadWork.inputData(userId, catalogBook, workName))
-                .setConstraints(
+                .setInputData(
+                    AudiobookDownloadWork.inputData(
+                        userId = userId,
+                        catalogBookId = catalogBook.id,
+                        title = catalogBook.title,
+                        workName = workName,
+                        payloadKey = payloadKey,
+                    ),
+                ).setConstraints(
                     Constraints
                         .Builder()
                         .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -55,8 +64,12 @@ class WorkManagerAudiobookDownloadManager(
             .distinctUntilChanged()
 
     override fun cancel(catalogBookId: String) {
-        workManager().cancelUniqueWork(AudiobookDownloadWork.uniqueWorkName(catalogBookId))
+        val workName = AudiobookDownloadWork.uniqueWorkName(catalogBookId)
+        workManager().cancelUniqueWork(workName)
+        resolvePayloadStore().deleteWork(workName)
     }
 
     private fun workManager(): WorkManager = workManager ?: WorkManager.getInstance(context.applicationContext)
+
+    private fun resolvePayloadStore(): AudiobookDownloadPayloadStore = payloadStore ?: AudiobookDownloadPayloadStore(context.applicationContext)
 }

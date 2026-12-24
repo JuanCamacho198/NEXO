@@ -19,7 +19,7 @@ import kotlinx.serialization.json.Json
 object AudiobookDownloadWork {
     const val KEY_USER_ID = "user_id"
     const val KEY_CATALOG_BOOK_ID = "catalog_book_id"
-    const val KEY_CATALOG_BOOK_JSON = "catalog_book_json"
+    const val KEY_CATALOG_BOOK_PAYLOAD = "catalog_book_payload"
     const val KEY_TITLE = "title"
     const val KEY_WORK_NAME = "work_name"
 
@@ -55,17 +55,21 @@ object AudiobookDownloadWork {
 
     fun inputData(
         userId: String,
-        catalogBook: CatalogBook,
-        workName: String = uniqueWorkName(catalogBook.id),
+        catalogBookId: String,
+        title: String,
+        workName: String,
+        payloadKey: String,
     ): Data =
         Data
             .Builder()
             .putString(KEY_USER_ID, userId)
-            .putString(KEY_CATALOG_BOOK_ID, catalogBook.id)
-            .putString(KEY_CATALOG_BOOK_JSON, json.encodeToString(catalogBook))
-            .putString(KEY_TITLE, catalogBook.title)
+            .putString(KEY_CATALOG_BOOK_ID, catalogBookId)
+            .putString(KEY_TITLE, title)
             .putString(KEY_WORK_NAME, workName)
+            .putString(KEY_CATALOG_BOOK_PAYLOAD, payloadKey)
             .build()
+
+    fun encodeCatalogBook(catalogBook: CatalogBook): String = json.encodeToString(catalogBook)
 
     fun decodeCatalogBook(raw: String?): CatalogBook? =
         raw

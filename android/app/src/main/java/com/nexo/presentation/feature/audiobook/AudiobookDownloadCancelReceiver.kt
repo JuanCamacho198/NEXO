@@ -14,6 +14,7 @@ class AudiobookDownloadCancelReceiver : BroadcastReceiver() {
         if (intent.action != ACTION_CANCEL_AUDIOBOOK_DOWNLOAD) return
         val workName = intent.getStringExtra(EXTRA_WORK_NAME)?.takeIf { it.isNotBlank() } ?: return
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(workName)
+        AudiobookDownloadPayloadStore(context).deleteWork(workName)
     }
 
     companion object {
