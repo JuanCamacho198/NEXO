@@ -38,7 +38,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,11 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.stringResource
@@ -464,8 +460,6 @@ internal fun ReadAlongTranscriptSection(
     val scope = rememberCoroutineScope()
     var selection by remember(transcript?.name) { mutableStateOf<CueSelection?>(null) }
     var autoScrollEnabled by remember(transcript?.name) { mutableStateOf(true) }
-    val cueBounds = remember(transcript?.cues) { mutableStateMapOf<Int, Rect>() }
-    var listBounds by remember { mutableStateOf<Rect?>(null) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -560,8 +554,7 @@ internal fun ReadAlongTranscriptSection(
                         Modifier
                             .fillMaxWidth()
                             .height(listHeight)
-                            .clip(RoundedCornerShape(8.dp))
-                            .onGloballyPositioned { listBounds = it.boundsInWindow() },
+                            .clip(RoundedCornerShape(8.dp)),
                 ) {
                     LazyColumn(
                         state = listState,
@@ -603,7 +596,7 @@ internal fun ReadAlongTranscriptSection(
                                                     size = Size(ACTIVE_CUE_BAR_WIDTH.toPx(), size.height),
                                                 )
                                             }
-                                        }.onGloballyPositioned { cueBounds[index] = it.boundsInWindow() },
+                                        },
                             ) {
                                 Text(
                                     text = annotated,
@@ -643,9 +636,17 @@ internal fun ReadAlongTranscriptSection(
                     }
                     val currentSelection = selection
                     val selectedCue = currentSelection?.let { cues.getOrNull(it.cueIndex) }
-                    val anchor = currentSelection?.let { cueBounds[it.cueIndex] }
-                    val bounds = listBounds
-                    if (currentSelection != null && selectedCue != null && anchor != null && bounds != null) {
+                    val selectedVisibleItem =
+                        currentSelection?.let { selected ->
+                            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selected.cueIndex }
+                        }
+                    val viewportHeight = listState.layoutInfo.viewportSize.height
+                    if (
+                        currentSelection != null &&
+                        selectedCue != null &&
+                        selectedVisibleItem != null &&
+                        viewportHeight > 0
+                    ) {
                         val selectedText =
                             selectedCue.text.substring(
                                 currentSelection.startChar.coerceIn(0, selectedCue.text.length),
@@ -653,15 +654,20 @@ internal fun ReadAlongTranscriptSection(
                             )
                         val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
                         val menuReservePx = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.roundToPx() }
+                        val below = selectedVisibleItem.offset + selectedVisibleItem.size + gapPx
+                        val above = selectedVisibleItem.offset - menuReservePx - gapPx
                         val menuY =
-                            (anchor.bottom - bounds.top + gapPx.toFloat())
-                                .coerceIn(0f, maxOf(0f, bounds.height - menuReservePx.toFloat()))
+                            when {
+                                below + menuReservePx <= viewportHeight -> below
+                                above >= 0 -> above
+                                else -> below.coerceIn(0, maxOf(0, viewportHeight - menuReservePx))
+                            }
                         Box(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
                                     .align(Alignment.TopStart)
-                                    .offset { IntOffset(0, menuY.toInt()) }
+                                    .offset { IntOffset(0, menuY) }
                                     .padding(horizontal = 2.dp)
                                     .zIndex(2f),
                         ) {

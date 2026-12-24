@@ -54,6 +54,7 @@ internal fun Modifier.cueSelectionGestures(
             val down = awaitFirstDown(requireUnconsumed = false)
             val outcome =
                 withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    val touchSlop = viewConfiguration.touchSlop
                     while (true) {
                         val event = awaitPointerEvent()
                         val change =
@@ -61,6 +62,11 @@ internal fun Modifier.cueSelectionGestures(
                                 ?: return@withTimeoutOrNull CuePressOutcome.ABORT
                         if (!change.pressed) return@withTimeoutOrNull CuePressOutcome.TAP
                         if (change.isConsumed) return@withTimeoutOrNull CuePressOutcome.ABORT
+                        val movedX = abs(change.position.x - down.position.x)
+                        val movedY = abs(change.position.y - down.position.y)
+                        if (movedX > touchSlop || movedY > touchSlop) {
+                            return@withTimeoutOrNull CuePressOutcome.ABORT
+                        }
                     }
                     @Suppress("UNREACHABLE_CODE")
                     CuePressOutcome.ABORT
