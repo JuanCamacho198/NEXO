@@ -35,6 +35,21 @@
   import type { AudiobookTranscriptionManagerPort } from './audiobookTranscriptionStore.svelte';
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
   import { useAudiobookLinkedEpub } from './useAudiobookLinkedEpub.svelte';
+  import { useAudiobookHighlights } from './useAudiobookHighlights.svelte';
+  import { createAudiobookLookupHandlers } from './audiobookLookup';
+  import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
+  import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewerAdapter';
+  import { TauriTranslationAdapter } from '$lib/shared/ports/adapters/tauri/TauriTranslationAdapter';
+  import { TauriDictionaryLookupAdapter } from '$lib/shared/ports/adapters/tauri/TauriDictionaryLookupAdapter';
+  import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
+  import type { TranslationPort } from '$lib/shared/ports/TranslationPort';
+  import type { DictionaryLookupPort } from '$lib/shared/ports/DictionaryLookupPort';
+  import type {
+    DictionaryActions,
+    DictionaryCaptureFeedback,
+  } from '$lib/shared/dictionary/captureFromSelection';
+  import { normalizeDictionaryKey } from '$lib/shared/dictionary/dictionaryKey';
+  import { dictionaryState } from '$lib/shared/stores/DictionaryState.svelte';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
   type PlayerLayout = 'audio' | 'split' | 'fullscreen';
@@ -42,6 +57,7 @@
   type AudiobookBook = ReaderBook & {
     narrator?: string | null;
     narrators?: string[] | null;
+    language?: string | null;
   };
 
   let {
@@ -55,6 +71,12 @@
     transcriptionPort = undefined,
     onOpenTranscriptionSettings = undefined,
     onOpenReader = undefined,
+    initialPosition = null,
+    viewerPort: viewerPortProp = undefined,
+    outboxDao: outboxDaoProp = undefined,
+    translationPort: translationPortProp = undefined,
+    dictionaryLookupPort: dictionaryLookupPortProp = undefined,
+    dictionaryActions: dictionaryActionsProp = undefined,
   }: {
     book: AudiobookBook | null;
     t: Translate;
@@ -66,6 +88,12 @@
     transcriptionPort?: Pick<AudiobookTranscriptionManagerPort, 'transcribeChapter'>;
     onOpenTranscriptionSettings?: () => void;
     onOpenReader?: (epubBookId: string) => void;
+    initialPosition?: AudioPosition | null;
+    viewerPort?: ViewerPort;
+    outboxDao?: SyncOutboxDao;
+    translationPort?: TranslationPort;
+    dictionaryLookupPort?: DictionaryLookupPort;
+    dictionaryActions?: DictionaryActions;
   } = $props();
 
   let layoutMode = $state<PlayerLayout>('audio');
@@ -138,6 +166,29 @@
     hasCues: () => transcript.cues.length > 0,
   });
 
+  // svelte-ignore state_referenced_locally
+  const viewerPort = viewerPortProp ?? new TauriViewerAdapter();
+  // svelte-ignore state_referenced_locally
+  const outboxDao = outboxDaoProp ?? new SyncOutboxDao();
+  // svelte-ignore state_referenced_locally
+  const translationPort = translationPortProp ?? new TauriTranslationAdapter();
+  // svelte-ignore state_referenced_locally
+  const dictionaryLookupPort = dictionaryLookupPortProp ?? new TauriDictionaryLookupAdapter();
+  // svelte-ignore state_referenced_locally
+  const dictionaryActions = dictionaryActionsProp ?? dictionaryState;
+
+  const audiobookHighlights = useAudiobookHighlights({
+    getBookId: () => bookId,
+    viewerPort,
+    outbox: outboxDao,
+  });
+
+  const lookupHandlers = createAudiobookLookupHandlers({
+    getBook: () => book,
+    translationPort,
+    dictionaryLookupPort,
+  });
+
   $effect(() => {
     void audiobookTranscriptionStore.loadModels();
     void audiobookTranscriptionStore.loadRuntimeStatus();
@@ -156,17 +207,60 @@
     })();
   }
 
+  async function handleAddToDictionary(text: string): Promise<DictionaryCaptureFeedback> {
+    const trimmed = text.trim();
+    const target = book;
+    if (!trimmed || !target) return 'no-match';
+    const normalized = normalizeDictionaryKey(trimmed);
+    const existing = dictionaryActions.words.find(
+      (word) => normalizeDictionaryKey(word.word ?? '') === normalized,
+    );
+    const evidence = {
+      quote: trimmed,
+      sourceBookId: target.id,
+      sourceBookTitle: target.title ?? null,
+      sourceBookAuthor: target.author ?? null,
+      sourceChapter: currentChapterTitle || null,
+      sourceLocator: null,
+    };
+    if (existing) {
+      if (existing.sourceBookId === target.id && existing.quote === trimmed) {
+        return 'already-in-dictionary';
+      }
+      try {
+        await dictionaryActions.capture(existing.id, evidence);
+        return 'evidence-updated';
+      } catch {
+        return 'error';
+      }
+    }
+    try {
+      await dictionaryActions.add(trimmed, { evidence });
+      return 'created';
+    } catch {
+      return 'error';
+    }
+  }
+
   $effect(() => {
     const target = book;
     if (!target) return;
+    const start = initialPosition;
     untrack(() => {
       if (player.bookId !== target.id) {
-        void player.openAndPlay(target.id, {
-          id: target.id,
-          title: target.title,
-          author: target.author,
-          coverPath: target.coverPath ?? null,
-        });
+        void (async () => {
+          await player.openAndPlay(target.id, {
+            id: target.id,
+            title: target.title,
+            author: target.author,
+            coverPath: target.coverPath ?? null,
+          });
+          if (start && player.bookId === target.id) {
+            player.seekTo(start.trackIndex, start.positionMs);
+          }
+        })();
+      } else if (start) {
+        player.seekTo(start.trackIndex, start.positionMs);
       }
     });
   });
@@ -287,7 +381,24 @@
       epubChapterTitle={linkedEpub.epubChapterTitle}
       epubChapterLoading={linkedEpub.epubChapterLoading}
       epubChapterError={linkedEpub.epubChapterError}
+      highlights={audiobookHighlights.audioHighlights}
+      isPlaying={player.isPlaying}
       onSeekCue={(startMs) => player.seekTo(player.currentTrackIndex, startMs)}
+      onPlayPhrase={(startMs) => {
+        player.seekTo(player.currentTrackIndex, startMs);
+        void player.playPlayback();
+      }}
+      onPausePlayback={() => player.pausePlayback()}
+      onResumePlayback={() => void player.playPlayback()}
+      onCreateHighlight={async (input) => {
+        await audiobookHighlights.createHighlight(input);
+      }}
+      onUpdateHighlight={(id, patch) => audiobookHighlights.updateHighlight(id, patch)}
+      onDeleteHighlight={(id) => audiobookHighlights.deleteHighlight(id)}
+      onTranslate={(text) => lookupHandlers.translate(text)}
+      onDefine={(text) => lookupHandlers.define(text)}
+      onChangeLanguages={(next) => lookupHandlers.changeLanguages(next)}
+      onAddToDictionary={handleAddToDictionary}
       onTranscriptFile={(file) => void transcript.loadTranscriptFile(file)}
       onGenerateTranscript={handleGenerateTranscript}
       onRequestTranscriptionSettings={onOpenTranscriptionSettings}

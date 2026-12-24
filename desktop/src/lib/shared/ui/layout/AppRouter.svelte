@@ -452,6 +452,7 @@
                 <AudiobookPlayerShell
                   book={libraryState.getBookById(navigationState.audiobookBookId ?? '') ?? null}
                   t={appState.t}
+                  initialPosition={navigationState.audiobookStartPosition}
                   onBack={() => navigationState.closeAudiobook()}
                   onOpenTranscriptionSettings={() =>
                     navigationState.navigateToSettings('almacenamiento')}
