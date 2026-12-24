@@ -117,6 +117,32 @@ open class LibriVoxDataSource(
         return CatalogSearchResult(books, totalCount)
     }
 
+    /**
+     * Featured/popular audiobooks rail. LibriVox publishes a single default-order
+     * feed; the page forwards the active language filter so Discover respects it.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    open suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        pageSize: Int = DEFAULT_PAGE_SIZE,
+        language: String? = null,
+    ): CatalogSearchResult {
+        val size = clampPageSize(pageSize)
+        val safePage = page.coerceAtLeast(1)
+        val offset = (safePage - 1) * size
+        val params =
+            buildString {
+                append("format=json&extended=1&limit=$size&offset=$offset")
+                librivoxLanguageName(language)?.let { append("&language=${it.encode()}") }
+            }
+        val res = transport.getWithRetry("$baseUrl/api/feed/audiobooks/?$params")
+        val records = json.decodeFromString<LibriVoxFeedResponse>(res.body).books
+        val books = records.mapNotNull { mapLibriVoxBook(it) }
+        val totalCount = offset + books.size + if (books.size >= size) 1 else 0
+        return CatalogSearchResult(books, totalCount)
+    }
+
     open suspend fun getBookDetail(id: String): CatalogBook {
         val numericId = id.removePrefix(LIBRIVOX_ID_PREFIX).trim()
         if (numericId.isEmpty() || numericId.any { !it.isDigit() }) {

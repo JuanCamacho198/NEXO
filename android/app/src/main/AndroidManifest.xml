@@ -194,6 +194,10 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <receiver
+            android:name=".presentation.feature.audiobook.AudiobookDownloadCancelReceiver"
+            android:exported="false" />
+
         <service
             android:name="com.nexo.presentation.viewmodel.reader.tts.ReadAloudPlaybackService"
             android:exported="false"

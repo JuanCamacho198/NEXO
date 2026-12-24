@@ -14,6 +14,7 @@ import com.nexo.data.remote.catalog.CatalogRailLog
 import com.nexo.data.remote.catalog.CatalogSourceInfo
 import com.nexo.data.remote.catalog.CatalogSourceKind
 import com.nexo.data.remote.catalog.CatalogSources
+import com.nexo.data.remote.catalog.PagedResult
 import com.nexo.data.remote.catalog.addonSource
 import com.nexo.debug.DebugLog
 import com.nexo.debug.SentryMetrics
@@ -46,6 +47,7 @@ import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.feature.discover.R
+import com.nexo.presentation.feature.audiobook.AudiobookBackgroundDownloadManager
 import com.nexo.presentation.feature.discover.AccessResolverState
 import com.nexo.presentation.feature.discover.AddonReadState
 import com.nexo.presentation.feature.discover.mapAccessState
@@ -270,6 +272,8 @@ class DiscoverViewModel(
     private val audiobookDownloader: AudiobookDownloader? = null,
     /** Library lookup used to detect an already-downloaded audiobook. */
     private val libraryRepository: LibraryRepository? = null,
+    /** WorkManager-backed background audiobook downloads; null keeps in-process downloads for tests. */
+    private val audiobookBackgroundDownloads: AudiobookBackgroundDownloadManager? = null,
 ) : ViewModel() {
     private val initialOnline = connectivityObserver.current()
 
@@ -395,9 +399,18 @@ class DiscoverViewModel(
         _uiState.update { it.copy(filters = it.filters.copy(format = format)) }
     }
 
-    /** Changes the media-type filter (All / Books / Audiobooks). */
+    /**
+     * Changes the media-type filter (All / Books / Audiobooks). On an idle
+     * (blank-query) Discover, switching to audiobooks reloads the rail plan so
+     * featured LibriVox / Internet Archive titles populate instead of leaving
+     * every book rail narrowed to zero results.
+     */
     fun setMediaTypeFilter(mediaType: DiscoverMediaTypeFilter) {
+        if (_uiState.value.filters.mediaType == mediaType) return
         _uiState.update { it.copy(filters = it.filters.copy(mediaType = mediaType)) }
+        if (_uiState.value.query.isBlank()) {
+            refreshRails()
+        }
     }
 
     /** Changes the search sort order and reloads active search results. */
@@ -414,6 +427,7 @@ class DiscoverViewModel(
         val current = _uiState.value
         val languageChanged = current.filters.language != DiscoverLanguageFilter.ALL
         val sortChanged = current.filters.sort != DiscoverSortOrder.RELEVANCE
+        val mediaTypeChanged = current.filters.mediaType != DiscoverMediaTypeFilter.ALL
         if (languageChanged) {
             onLanguagePreferenceChange(DiscoverLanguageFilter.ALL)
         }
@@ -427,7 +441,7 @@ class DiscoverViewModel(
             if (languageChanged || sortChanged) {
                 beginSearch(page = 1, append = false)
             }
-        } else if (languageChanged) {
+        } else if (languageChanged || mediaTypeChanged) {
             refreshRails()
         }
     }
@@ -473,6 +487,7 @@ class DiscoverViewModel(
                 val detail = catalogProvider.getDetails(id)
                 showDetail(detail)
                 refreshOwnedAudiobook(detail)
+                resumeAudiobookDownloadObservation(detail)
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Throwable) {
@@ -481,6 +496,7 @@ class DiscoverViewModel(
                     DebugLog.info(TAG, "details unavailable ($code) for ${card.provider}: showing card data")
                     showDetail(card)
                     refreshOwnedAudiobook(card)
+                    resumeAudiobookDownloadObservation(card)
                     return@launch
                 }
                 _uiState.update {
@@ -919,8 +935,9 @@ class DiscoverViewModel(
 
     /** Starts the offline multi-track download for the open audiobook detail. */
     fun startAudiobookDownload() {
+        val background = audiobookBackgroundDownloads
         val downloader = audiobookDownloader
-        if (downloader == null) {
+        if (background == null && downloader == null) {
             DebugLog.warn(TAG, "startAudiobookDownload ignored: downloader unavailable")
             return
         }
@@ -929,7 +946,7 @@ class DiscoverViewModel(
             DebugLog.warn(TAG, "startAudiobookDownload ignored: no audiobook detail open")
             return
         }
-        if (audiobookDownloadJob?.isActive == true) {
+        if (background == null && audiobookDownloadJob?.isActive == true) {
             DebugLog.warn(TAG, "startAudiobookDownload ignored: download already in flight for ${book.id}")
             return
         }
@@ -957,10 +974,15 @@ class DiscoverViewModel(
                     ),
             )
         }
+        if (background != null) {
+            background.enqueue(userId, book)
+            observeBackgroundAudiobookDownload(book.id)
+            return
+        }
         audiobookDownloadJob =
             viewModelScope.launch(mainDispatcher) {
                 try {
-                    downloader.download(userId, book).collect { state ->
+                    downloader!!.download(userId, book).collect { state ->
                         if (state is AudiobookDownloadState.Idle) return@collect
                         _uiState.update { current ->
                             current.copy(
@@ -981,12 +1003,85 @@ class DiscoverViewModel(
             }
     }
 
-    /** User-initiated cancel of the open audiobook download; the downloader cleans partial files. */
+    /** User-initiated cancel of the open audiobook download; background work is cancelled too. */
     fun cancelAudiobookDownload() {
+        val background = audiobookBackgroundDownloads
+        val bookId = audiobookDownloadingBookId ?: _uiState.value.detail?.id
         audiobookDownloadJob?.cancel()
         audiobookDownloadJob = null
         audiobookDownloadingBookId = null
+        if (background != null && bookId != null) {
+            background.cancel(bookId)
+        }
         _uiState.update { it.copy(audiobookDownload = AudiobookDownloadState.Idle) }
+    }
+
+    private fun resumeAudiobookDownloadObservation(detail: CatalogBook) {
+        if (audiobookBackgroundDownloads == null || !detail.isAudiobook()) return
+        observeBackgroundAudiobookDownload(detail.id)
+    }
+
+    private fun observeBackgroundAudiobookDownload(bookId: String) {
+        val background = audiobookBackgroundDownloads ?: return
+        audiobookDownloadJob?.cancel()
+        audiobookDownloadJob =
+            viewModelScope.launch(mainDispatcher) {
+                try {
+                    background.observe(bookId).collect { state ->
+                        applyBackgroundAudiobookState(bookId, state)
+                    }
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (_: Throwable) {
+                    audiobookDownloadingBookId = null
+                    _uiState.update { current ->
+                        if (current.detail?.id == bookId) {
+                            current.copy(audiobookDownload = AudiobookDownloadState.Failure(CatalogErrorCode.NETWORK_ERROR))
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+    }
+
+    private fun applyBackgroundAudiobookState(
+        bookId: String,
+        state: AudiobookDownloadState,
+    ) {
+        when (state) {
+            is AudiobookDownloadState.Downloading -> {
+                audiobookDownloadingBookId = bookId
+                _uiState.update { current ->
+                    if (current.detail?.id == bookId) current.copy(audiobookDownload = state) else current
+                }
+            }
+
+            is AudiobookDownloadState.Success -> {
+                audiobookDownloadingBookId = null
+                _uiState.update { current ->
+                    if (current.detail?.id == bookId) {
+                        current.copy(audiobookDownload = state, ownedAudiobook = state.book)
+                    } else {
+                        current
+                    }
+                }
+            }
+
+            is AudiobookDownloadState.Failure -> {
+                audiobookDownloadingBookId = null
+                _uiState.update { current ->
+                    if (current.detail?.id == bookId) current.copy(audiobookDownload = state) else current
+                }
+            }
+
+            AudiobookDownloadState.Idle -> {
+                audiobookDownloadingBookId = null
+                _uiState.update { current ->
+                    if (current.detail?.id == bookId) current.copy(audiobookDownload = AudiobookDownloadState.Idle) else current
+                }
+            }
+        }
     }
 
     fun retry() {
@@ -1307,6 +1402,7 @@ class DiscoverViewModel(
         when (spec) {
             is RailSpec.Topic -> DiscoverRailGroup.Gutendex
             is RailSpec.Popular -> DiscoverRailGroup.Gutendex
+            is RailSpec.AudiobookPopular -> DiscoverRailGroup.Audiobooks
             is RailSpec.StandardEbooks -> DiscoverRailGroup.StandardEbooks
         }
 
@@ -1330,6 +1426,9 @@ class DiscoverViewModel(
      * closed, probed table and only a member of it can become a topic rail.
      */
     private fun railSpecs(date: LocalDate = LocalDate.now()): List<RailSpec> {
+        if (_uiState.value.filters.mediaType == DiscoverMediaTypeFilter.AUDIOBOOKS) {
+            return listOf(RailSpec.AudiobookPopular(R.string.discover_rail_audiobook_popular))
+        }
         val topics =
             entriesFor(date).mapNotNull { entry ->
                 val term = entry.term.takeIf { it in TOPIC_ROTATION_TERMS } ?: return@mapNotNull null
@@ -1369,6 +1468,15 @@ class DiscoverViewModel(
                     // passed to `search` answer 6 books against 3 530 from `topic`.
                     is RailSpec.Topic -> catalogProvider.topic(spec.topicTerm, page = 1, language = language)
                     is RailSpec.Popular -> catalogProvider.featured(CatalogFeaturedSort.POPULAR, page = 1, language = language)
+                    is RailSpec.AudiobookPopular -> {
+                        val featured = catalogProvider.featured(CatalogFeaturedSort.POPULAR, page = 1, language = language)
+                        val audiobooks = featured.results.filter { it.isAudiobook() }
+                        PagedResult(
+                            results = audiobooks,
+                            nexoPage = featured.nexoPage,
+                            totalCount = featured.totalCount.coerceAtLeast(audiobooks.size),
+                        )
+                    }
                     is RailSpec.StandardEbooks ->
                         catalogProvider.searchSource(
                             sourceId = BUILTIN_STANDARD_EBOOKS,
@@ -1537,6 +1645,18 @@ class DiscoverViewModel(
             override val railLogTerm: String get() = "sort=popular"
         }
 
+        data class AudiobookPopular(
+            override val sectionTitleRes: Int,
+        ) : RailSpec {
+            override val sort: CatalogFeaturedSort get() = CatalogFeaturedSort.POPULAR
+
+            override val railLogId: String get() = "audiobook-popular"
+
+            override val railLogSource: String get() = "builtin:librivox"
+
+            override val railLogTerm: String get() = "sort=popular&mediaType=audiobook"
+        }
+
         data class StandardEbooks(
             override val sectionTitleRes: Int,
         ) : RailSpec {
@@ -1643,6 +1763,7 @@ class DiscoverViewModelFactory(
     private val onLanguagePreferenceChange: (DiscoverLanguageFilter) -> Unit = {},
     private val audiobookDownloader: AudiobookDownloader? = null,
     private val libraryRepository: LibraryRepository? = null,
+    private val audiobookBackgroundDownloads: AudiobookBackgroundDownloadManager? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1664,6 +1785,7 @@ class DiscoverViewModelFactory(
                 onLanguagePreferenceChange = onLanguagePreferenceChange,
                 audiobookDownloader = audiobookDownloader,
                 libraryRepository = libraryRepository,
+                audiobookBackgroundDownloads = audiobookBackgroundDownloads,
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

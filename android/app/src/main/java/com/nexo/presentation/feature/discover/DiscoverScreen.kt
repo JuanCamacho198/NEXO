@@ -373,6 +373,7 @@ private fun railGroupLabelRes(group: DiscoverRailGroup): Int =
         DiscoverRailGroup.GoogleBooks -> FeatureR.string.discover_rail_group_google_books
         DiscoverRailGroup.Gutendex -> FeatureR.string.discover_rail_group_gutendex
         DiscoverRailGroup.StandardEbooks -> FeatureR.string.discover_rail_group_standard_ebooks
+        DiscoverRailGroup.Audiobooks -> FeatureR.string.discover_rail_group_audiobooks
     }
 
 @Composable

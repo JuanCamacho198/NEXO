@@ -3,6 +3,7 @@ package com.nexo.di.modules
 import android.content.Context
 import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.audiobook.TranscriptionModelManager
+import com.nexo.data.local.dao.AudiobookEpubLinkDao
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.remote.supabase.SupabaseAudiobookTranscriptSync
 import com.nexo.data.remote.supabase.SupabaseProgressSync
@@ -15,7 +16,9 @@ import com.nexo.presentation.feature.audiobook.AudiobookPlayerController
 import com.nexo.presentation.feature.audiobook.AudiobookRemoteProgressSource
 import com.nexo.presentation.feature.audiobook.Media3PlaybackEngine
 import com.nexo.presentation.feature.audiobook.SharedPreferencesAudiobookAudioSettingsStore
+import com.nexo.presentation.feature.audiobook.SharedPreferencesAudiobookPlaybackSpeedStore
 import com.nexo.presentation.feature.audiobook.SupabaseAudiobookRemoteProgressSource
+import com.nexo.presentation.feature.audiobook.WorkManagerAudiobookDownloadManager
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -55,6 +58,7 @@ object AudiobookModule {
         audiobookDownloader: AudiobookDownloader,
         transcriptionModelManager: TranscriptionModelManager,
         transcriptSync: SupabaseAudiobookTranscriptSync,
+        epubLinkDao: AudiobookEpubLinkDao,
     ): AudiobookPlayerController =
         AudiobookPlayerController(
             trackDao = trackDao,
@@ -69,5 +73,8 @@ object AudiobookModule {
             readingStatsRepository = readingStatsRepository,
             transcriptionModelManager = transcriptionModelManager,
             transcriptSync = transcriptSync,
+            playbackSpeedStore = SharedPreferencesAudiobookPlaybackSpeedStore(context),
+            backgroundDownloads = WorkManagerAudiobookDownloadManager(context),
+            epubLinkDao = epubLinkDao,
         )
 }

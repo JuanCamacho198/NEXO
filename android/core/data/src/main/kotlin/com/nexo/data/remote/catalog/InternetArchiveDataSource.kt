@@ -149,12 +149,21 @@ fun buildInternetArchiveSearchUrl(
     pageSize: Int,
     language: String?,
     baseUrl: String = INTERNET_ARCHIVE_BASE_URL,
+    featuredSort: CatalogFeaturedSort? = null,
 ): String {
     val fields = listOf("identifier", "title", "creator", "language", "description", "downloads")
     val fieldParams = fields.joinToString("&") { "fl[]=$it" }
     val encodedQuery = buildInternetArchiveQuery(query, language).encodeParam()
-    return "$baseUrl/advancedsearch.php?q=$encodedQuery&$fieldParams&page=$page&rows=$pageSize&output=json"
+    val sortParam =
+        featuredSort?.let { "&sort%5B%5D=${internetArchiveFeaturedSortClause(it).encodeParam()}" }.orEmpty()
+    return "$baseUrl/advancedsearch.php?q=$encodedQuery&$fieldParams$sortParam&page=$page&rows=$pageSize&output=json"
 }
+
+private fun internetArchiveFeaturedSortClause(sort: CatalogFeaturedSort): String =
+    when (sort) {
+        CatalogFeaturedSort.POPULAR -> "downloads desc"
+        CatalogFeaturedSort.NEWEST -> "publicdate desc"
+    }
 
 /** Datasource for Internet Archive audio_bookspoetry items (excluding LibriVox). */
 open class InternetArchiveDataSource(
@@ -167,10 +176,26 @@ open class InternetArchiveDataSource(
         page: Int,
         pageSize: Int = DEFAULT_PAGE_SIZE,
         language: String? = null,
+    ): CatalogSearchResult = searchInternal(query, page, pageSize, language, featuredSort = null)
+
+    /** Featured/popular audiobooks rail over the same collection and language clauses. */
+    open suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        pageSize: Int = DEFAULT_PAGE_SIZE,
+        language: String? = null,
+    ): CatalogSearchResult = searchInternal(query = "", page = page, pageSize = pageSize, language = language, featuredSort = sort)
+
+    private suspend fun searchInternal(
+        query: String,
+        page: Int,
+        pageSize: Int,
+        language: String?,
+        featuredSort: CatalogFeaturedSort?,
     ): CatalogSearchResult {
         val size = clampPageSize(pageSize)
         val safePage = page.coerceAtLeast(1)
-        val url = buildInternetArchiveSearchUrl(query, safePage, size, language, baseUrl)
+        val url = buildInternetArchiveSearchUrl(query, safePage, size, language, baseUrl, featuredSort)
         val res = transport.getWithRetry(url)
         val parsed = json.decodeFromString<InternetArchiveSearchResponse>(res.body)
         val books =

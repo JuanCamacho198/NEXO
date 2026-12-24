@@ -25,6 +25,7 @@ enum class DiscoverRailGroup {
     GoogleBooks,
     Gutendex,
     StandardEbooks,
+    Audiobooks,
 }
 
 /** Detail pane status, independent from the search-list status. */

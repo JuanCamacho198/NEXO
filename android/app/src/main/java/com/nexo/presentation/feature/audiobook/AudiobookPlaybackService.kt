@@ -1,5 +1,7 @@
 package com.nexo.presentation.feature.audiobook
 
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
 import androidx.annotation.OptIn
@@ -8,8 +10,11 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.nexo.MainActivity
+import com.nexo.presentation.navigation.OpenAudiobookPlayerRequests
 
 /**
  * Background playback host for offline and streamed audiobooks.
@@ -48,10 +53,17 @@ class AudiobookPlaybackService : MediaSessionService() {
                 .Builder(this)
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
+                .setSeekBackIncrementMs(SEEK_BACK_INCREMENT_MS)
+                .setSeekForwardIncrementMs(SEEK_FORWARD_INCREMENT_MS)
                 .build()
         player.addListener(playerListener)
         bindPlayer(player)
-        mediaSession = MediaSession.Builder(this, player).build()
+        mediaSession =
+            MediaSession
+                .Builder(this, player)
+                .setBitmapLoader(CacheBitmapLoader(CoilMediaBitmapLoader(this)))
+                .setSessionActivity(openPlayerPendingIntent(this))
+                .build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -80,6 +92,28 @@ class AudiobookPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val SEEK_BACK_INCREMENT_MS = 15_000L
+        private const val SEEK_FORWARD_INCREMENT_MS = 30_000L
+        private const val PLAYER_OPEN_REQUEST_CODE = 7412
+
+        /**
+         * Launch intent for the media notification card: single-top so an
+         * existing MainActivity receives [onNewIntent] instead of a new task.
+         */
+        internal fun openPlayerIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(OpenAudiobookPlayerRequests.EXTRA_OPEN_AUDIOBOOK_PLAYER, true)
+            }
+
+        internal fun openPlayerPendingIntent(context: Context): PendingIntent =
+            PendingIntent.getActivity(
+                context.applicationContext,
+                PLAYER_OPEN_REQUEST_CODE,
+                openPlayerIntent(context.applicationContext),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
         @Volatile
         private var activePlayer: ExoPlayer? = null
 

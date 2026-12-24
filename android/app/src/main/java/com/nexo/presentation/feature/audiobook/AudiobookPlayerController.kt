@@ -2,6 +2,7 @@ package com.nexo.presentation.feature.audiobook
 
 import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.audiobook.TranscriptionModelManager
+import com.nexo.data.local.dao.AudiobookEpubLinkDao
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.entity.AudiobookTrackEntity
 import com.nexo.data.remote.supabase.SupabaseAudiobookTranscriptSync
@@ -50,9 +51,9 @@ interface AudiobookRemoteProgressSource {
 @Suppress("TooManyFunctions")
 class AudiobookPlayerController(
     private val trackDao: AudiobookTrackDao,
-    private val libraryRepository: LibraryRepository,
+    internal val libraryRepository: LibraryRepository,
     private val readerRepository: ReaderRepository,
-    private val activeUserProvider: ActiveUserProvider,
+    internal val activeUserProvider: ActiveUserProvider,
     private val remoteProgress: AudiobookRemoteProgressSource,
     private val engine: AudiobookPlaybackEngine,
     private val scope: CoroutineScope,
@@ -63,7 +64,11 @@ class AudiobookPlayerController(
     readingStatsRepository: ReadingStatsRepository? = null,
     transcriptionModelManager: TranscriptionModelManager? = null,
     transcriptSync: SupabaseAudiobookTranscriptSync? = null,
+    private val playbackSpeedStore: AudiobookPlaybackSpeedStore? = null,
+    private val backgroundDownloads: AudiobookBackgroundDownloadManager? = null,
+    private val epubLinkDao: AudiobookEpubLinkDao? = null,
 ) {
+    internal val linkDao: AudiobookEpubLinkDao? get() = epubLinkDao
     private val initialAudioSettings = audioSettingsStore?.load() ?: AudiobookAudioSettings()
 
     private val _state =
@@ -107,6 +112,7 @@ class AudiobookPlayerController(
             scope = scope,
             state = _state,
             trackDao = trackDao,
+            backgroundDownloads = backgroundDownloads,
         )
 
     private val persistMutex = Mutex()
@@ -166,7 +172,9 @@ class AudiobookPlayerController(
             val startPosition = (opened?.positionMs ?: 0L).coerceIn(0L, startDuration)
             val totalDurationMs = tracks.sumOf { it.durationMs.coerceAtLeast(0L) }
             val speed =
-                _state.value.playbackSpeed.takeIf(::isSupportedPlaybackSpeed)
+                playbackSpeedStore
+                    ?.loadSpeed(bookId)
+                    ?.takeIf(::isSupportedPlaybackSpeed)
                     ?: DEFAULT_AUDIOBOOK_PLAYBACK_SPEED
 
             clearSleepTimer()
@@ -194,6 +202,7 @@ class AudiobookPlayerController(
                     volumeBoost = audioSettings.volumeBoost,
                 )
             bookmarks.observe(bookId, userId)
+            offlineDownload.observeExisting()
             engine.load(
                 AudiobookPlaybackRequest(
                     items =
@@ -275,9 +284,10 @@ class AudiobookPlayerController(
 
     fun setPlaybackSpeed(speed: Float) {
         if (!isSupportedPlaybackSpeed(speed)) return
-        if (_state.value.bookId == null) return
+        val bookId = _state.value.bookId ?: return
         _state.update { it.copy(playbackSpeed = speed) }
         engine.setSpeed(speed)
+        playbackSpeedStore?.saveSpeed(bookId, speed)
     }
 
     fun setSkipSilence(enabled: Boolean) {

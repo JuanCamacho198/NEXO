@@ -71,6 +71,7 @@ internal fun FullPlayerBody(
     onOpenTimer: () -> Unit,
     onOpenSpeed: () -> Unit,
     onDownloadOffline: () -> Unit,
+    onCancelOfflineDownload: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
@@ -165,22 +166,33 @@ internal fun FullPlayerBody(
                     color = colors.accentGreen,
                 )
             } else {
-                FilledTonalButton(
-                    onClick = onDownloadOffline,
-                    enabled = !state.isDownloadingOffline,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text =
-                            stringResource(
-                                when {
-                                    state.isDownloadingOffline -> R.string.audiobook_player_downloading_offline
-                                    state.offlineDownloadError -> R.string.audiobook_player_download_failed
-                                    else -> R.string.audiobook_player_download_offline
-                                },
-                            ),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                if (state.isDownloadingOffline) {
+                    FilledTonalButton(
+                        onClick = onCancelOfflineDownload,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.audiobook_player_download_cancel),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onDownloadOffline,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text =
+                                stringResource(
+                                    if (state.offlineDownloadError) {
+                                        R.string.audiobook_player_download_failed
+                                    } else {
+                                        R.string.audiobook_player_download_offline
+                                    },
+                                ),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
         }

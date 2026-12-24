@@ -165,6 +165,22 @@ class AudiobookPlayerControllerTest {
         }
     }
 
+    private val secondBookId = "book-audio-2"
+    private val secondBook = book.copy(id = secondBookId, title = "The Iliad")
+
+    private class FakePlaybackSpeedStore : AudiobookPlaybackSpeedStore {
+        val speeds = mutableMapOf<String, Float>()
+
+        override fun loadSpeed(bookId: String): Float? = speeds[bookId]
+
+        override fun saveSpeed(
+            bookId: String,
+            speed: Float,
+        ) {
+            speeds[bookId] = speed
+        }
+    }
+
     private class Harness(
         val controller: AudiobookPlayerController,
         val engine: FakePlaybackEngine,
@@ -175,6 +191,7 @@ class AudiobookPlayerControllerTest {
         val readerRepository: ReaderRepository,
         val statsRepository: ReadingStatsRepository,
         val audioSettingsStore: FakeAudioSettingsStore,
+        val playbackSpeedStore: FakePlaybackSpeedStore,
     )
 
     private fun createHarness(
@@ -183,18 +200,23 @@ class AudiobookPlayerControllerTest {
         remoteRow: AudiobookProgressRow? = null,
         bookmarks: List<Bookmark> = emptyList(),
         audioSettings: AudiobookAudioSettings = AudiobookAudioSettings(),
+        playbackSpeedStore: FakePlaybackSpeedStore = FakePlaybackSpeedStore(),
     ): Harness {
         val trackDao = mockk<AudiobookTrackDao>()
         coEvery { trackDao.getTracksForBook(bookId) } returns trackEntities
+        coEvery { trackDao.getTracksForBook(secondBookId) } returns trackEntities
         val libraryRepository = mockk<LibraryRepository>()
         coEvery { libraryRepository.getBookById(bookId, TEST_USER_ID) } returns book
+        coEvery { libraryRepository.getBookById(secondBookId, TEST_USER_ID) } returns secondBook
         val persisted = mutableListOf<ReadingProgress>()
         val persistedBookmarks = mutableListOf<Bookmark>()
         val bookmarksFlow = MutableStateFlow(bookmarks)
         val readerRepository = mockk<ReaderRepository>()
         every { readerRepository.stampNowMillis() } returns 1_000L
         every { readerRepository.observeBookmarks(bookId, TEST_USER_ID) } returns bookmarksFlow
+        every { readerRepository.observeBookmarks(secondBookId, TEST_USER_ID) } returns MutableStateFlow(emptyList())
         coEvery { readerRepository.getProgressForBook(bookId, TEST_USER_ID) } returns localProgress
+        coEvery { readerRepository.getProgressForBook(secondBookId, TEST_USER_ID) } returns null
         coEvery { readerRepository.upsertProgress(any(), any()) } coAnswers {
             persisted += firstArg<ReadingProgress>()
         }
@@ -228,6 +250,7 @@ class AudiobookPlayerControllerTest {
                 persistIntervalMs = 10_000L,
                 audioSettingsStore = audioSettingsStore,
                 readingStatsRepository = statsRepository,
+                playbackSpeedStore = playbackSpeedStore,
             )
         return Harness(
             controller,
@@ -239,6 +262,7 @@ class AudiobookPlayerControllerTest {
             readerRepository,
             statsRepository,
             audioSettingsStore,
+            playbackSpeedStore,
         )
     }
 
@@ -518,6 +542,34 @@ class AudiobookPlayerControllerTest {
                 harness.controller.setPlaybackSpeed(3.0f)
                 assertEquals(2.5f, harness.controller.state.value.playbackSpeed)
                 assertEquals(AUDIOBOOK_PLAYBACK_SPEEDS.size, harness.engine.speedCalls.size)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `playback speed is persisted per book and restored on reopen`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.controller.setPlaybackSpeed(1.5f)
+                assertEquals(1.5f, harness.playbackSpeedStore.loadSpeed(bookId))
+                assertNull(harness.playbackSpeedStore.loadSpeed(secondBookId))
+
+                harness.controller.playBook(secondBookId)
+                assertEquals(1.0f, harness.controller.state.value.playbackSpeed)
+                harness.controller.setPlaybackSpeed(0.75f)
+                assertEquals(0.75f, harness.playbackSpeedStore.loadSpeed(secondBookId))
+                assertEquals(1.5f, harness.playbackSpeedStore.loadSpeed(bookId))
+
+                harness.controller.playBook(bookId)
+                assertEquals(1.5f, harness.controller.state.value.playbackSpeed)
+                assertEquals(1.5f, harness.engine.lastRequest?.playbackSpeed)
+
+                harness.controller.playBook(secondBookId)
+                assertEquals(0.75f, harness.controller.state.value.playbackSpeed)
+                assertEquals(0.75f, harness.engine.lastRequest?.playbackSpeed)
             } finally {
                 harness.scope.cancel()
             }

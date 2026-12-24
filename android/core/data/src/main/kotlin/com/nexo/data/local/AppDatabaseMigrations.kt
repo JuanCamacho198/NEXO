@@ -1425,6 +1425,24 @@ object AppDatabaseMigrations {
             }
         }
 
+    /** Whispersync pairing: one EPUB per audiobook, both FKs cascade on delete. */
+    val MIGRATION_47_48 =
+        object : Migration(47, 48) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `audiobook_epub_links` (" +
+                        "`audiobook_id` TEXT NOT NULL, `epub_book_id` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`audiobook_id`), " +
+                        "FOREIGN KEY(`audiobook_id`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                        "FOREIGN KEY(`epub_book_id`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_audiobook_epub_links_epub_book_id` " +
+                        "ON `audiobook_epub_links` (`epub_book_id`)",
+                )
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1473,5 +1491,6 @@ object AppDatabaseMigrations {
             MIGRATION_44_45,
             MIGRATION_45_46,
             MIGRATION_46_47,
+            MIGRATION_47_48,
         )
 }
