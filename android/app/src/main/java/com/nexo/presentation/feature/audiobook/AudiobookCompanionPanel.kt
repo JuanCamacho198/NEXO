@@ -56,8 +56,10 @@ import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.data.audiobook.AudiobookCue
 import com.nexo.data.epub.EpubTextChapter
+import com.nexo.domain.model.AudiobookHighlightRange
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.Bookmark
+import com.nexo.domain.model.Highlight
 import com.nexo.ui.theme.nexoColors
 
 @Composable
@@ -195,6 +197,11 @@ internal fun CompanionPanel(
     onLoadTranscript: () -> Unit,
     onGenerateTranscript: () -> Unit,
     onSeekToCue: (AudiobookCue) -> Unit,
+    highlights: List<Highlight> = emptyList(),
+    onHighlightSelection: (AudiobookHighlightRange, String, String) -> Unit = { _, _, _ -> },
+    onAddNoteSelection: (AudiobookHighlightRange, String) -> Unit = { _, _ -> },
+    onLookupSelection: (String) -> Unit = {},
+    onPlayPhrase: (AudiobookCue) -> Unit = {},
     whispersyncBook: Book? = null,
     whispersyncChapters: List<EpubTextChapter> = emptyList(),
     whispersyncLoading: Boolean = false,
@@ -309,9 +316,15 @@ internal fun CompanionPanel(
                                 expanded = false,
                                 statusMessage = transcriptStatus,
                                 syncing = transcriptSyncing,
+                                trackIndex = state.currentTrackIndex,
+                                highlights = highlights,
                                 onLoadTranscript = onLoadTranscript,
                                 onGenerateTranscript = onGenerateTranscript,
                                 onSeekToCue = onSeekToCue,
+                                onHighlightSelection = onHighlightSelection,
+                                onAddNoteSelection = onAddNoteSelection,
+                                onLookupSelection = onLookupSelection,
+                                onPlayPhrase = onPlayPhrase,
                             )
                             Spacer(modifier = Modifier.height(18.dp))
                             WhispersyncSection(
@@ -344,9 +357,15 @@ internal fun CompanionPanel(
                                 expanded = true,
                                 statusMessage = transcriptStatus,
                                 syncing = transcriptSyncing,
+                                trackIndex = state.currentTrackIndex,
+                                highlights = highlights,
                                 onLoadTranscript = onLoadTranscript,
                                 onGenerateTranscript = onGenerateTranscript,
                                 onSeekToCue = onSeekToCue,
+                                onHighlightSelection = onHighlightSelection,
+                                onAddNoteSelection = onAddNoteSelection,
+                                onLookupSelection = onLookupSelection,
+                                onPlayPhrase = onPlayPhrase,
                             )
                             Spacer(modifier = Modifier.height(18.dp))
                             CompanionSectionTitle(

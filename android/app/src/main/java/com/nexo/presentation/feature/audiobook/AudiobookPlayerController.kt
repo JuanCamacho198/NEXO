@@ -9,6 +9,7 @@ import com.nexo.data.remote.supabase.SupabaseAudiobookTranscriptSync
 import com.nexo.data.sync.AudiobookProgressCodec
 import com.nexo.data.sync.AudiobookProgressRow
 import com.nexo.data.sync.AudiobookProgressTrack
+import com.nexo.domain.model.AudiobookHighlightRange
 import com.nexo.domain.model.AudiobookTrack
 import com.nexo.domain.model.ReadingProgress
 import com.nexo.domain.repository.LibraryRepository
@@ -105,6 +106,14 @@ class AudiobookPlayerController(
             seekTo = { index, positionMs -> seekTo(index, positionMs) },
         )
 
+    internal val highlights =
+        AudiobookPlayerHighlights(
+            readerRepository = readerRepository,
+            activeUserProvider = activeUserProvider,
+            scope = scope,
+            state = _state,
+        )
+
     internal val offlineDownload =
         AudiobookPlayerOfflineDownload(
             downloader = offlineDownloader,
@@ -115,8 +124,16 @@ class AudiobookPlayerController(
             backgroundDownloads = backgroundDownloads,
         )
 
+    private data class PendingSeek(
+        val bookId: String,
+        val trackIndex: Int,
+        val positionMs: Long,
+    )
+
     private val persistMutex = Mutex()
     private var sleepTimerJob: Job? = null
+    private var pendingSeek: PendingSeek? = null
+    private var wasPlayingBeforeOverlay = false
 
     init {
         engine.setSkipSilence(initialAudioSettings.skipSilence)
@@ -137,10 +154,13 @@ class AudiobookPlayerController(
     fun playBook(bookId: String) {
         val loaded = _state.value
         if (loaded.bookId == bookId && loaded.tracks.isNotEmpty()) {
+            pendingSeek = null
             engine.play()
             return
         }
+        if (pendingSeek != null && pendingSeek?.bookId != bookId) pendingSeek = null
         listeningSessions.stop()
+        wasPlayingBeforeOverlay = false
         val audioSettings = _state.value
         _state.update { it.copy(isLoading = true) }
         scope.launch {
@@ -167,9 +187,11 @@ class AudiobookPlayerController(
                     ?.toProgressRow()
             val remoteRow = runCatching { remoteProgress.fetch(bookId) }.getOrNull()
             val opened = AudiobookProgressCodec.open(localRow, remoteRow)
-            val startIndex = (opened?.trackIndex ?: 0).coerceIn(0, tracks.lastIndex)
+            val seekRequest = pendingSeek?.takeIf { it.bookId == bookId }
+            if (seekRequest != null) pendingSeek = null
+            val startIndex = (seekRequest?.trackIndex ?: opened?.trackIndex ?: 0).coerceIn(0, tracks.lastIndex)
             val startDuration = tracks[startIndex].durationMs.coerceAtLeast(0L)
-            val startPosition = (opened?.positionMs ?: 0L).coerceIn(0L, startDuration)
+            val startPosition = (seekRequest?.positionMs ?: opened?.positionMs ?: 0L).coerceIn(0L, startDuration)
             val totalDurationMs = tracks.sumOf { it.durationMs.coerceAtLeast(0L) }
             val speed =
                 playbackSpeedStore
@@ -196,12 +218,14 @@ class AudiobookPlayerController(
                     sleepTimerEndOfChapter = false,
                     isLoading = false,
                     narrator = null,
+                    language = book?.language,
                     sourceItemId = book?.sourceItemId,
                     bookProvider = book?.sourceAddonId,
                     skipSilence = audioSettings.skipSilence,
                     volumeBoost = audioSettings.volumeBoost,
                 )
             bookmarks.observe(bookId, userId)
+            highlights.observe(bookId, userId)
             offlineDownload.observeExisting()
             engine.load(
                 AudiobookPlaybackRequest(
@@ -252,6 +276,59 @@ class AudiobookPlayerController(
         _state.value = optimisticSeek(current, index, target, trackDuration)
         engine.seekTo(index, target)
         scope.launch { persistProgress() }
+    }
+
+    fun playFrom(
+        trackIndex: Int,
+        positionMs: Long,
+    ) {
+        val current = _state.value
+        if (current.bookId == null || current.tracks.isEmpty()) return
+        seekTo(trackIndex, positionMs)
+        if (!_state.value.isPlaying) engine.play()
+    }
+
+    fun openAt(
+        bookId: String,
+        trackIndex: Int,
+        positionMs: Long,
+    ) {
+        val current = _state.value
+        if (current.bookId == bookId && current.tracks.isNotEmpty()) {
+            pendingSeek = null
+            seekTo(trackIndex, positionMs)
+            return
+        }
+        pendingSeek = PendingSeek(bookId, trackIndex, positionMs)
+    }
+
+    fun seekToHighlight(
+        bookId: String,
+        range: AudiobookHighlightRange,
+    ) = openAt(bookId, range.trackIndex, range.startMs)
+
+    fun addHighlight(
+        range: AudiobookHighlightRange,
+        text: String,
+        color: String,
+        note: String? = null,
+    ) = highlights.add(range = range, text = text, color = color, note = note)
+
+    fun pauseForOverlay() {
+        if (wasPlayingBeforeOverlay) return
+        val current = _state.value
+        if (current.bookId == null) return
+        if (current.isPlaying) {
+            wasPlayingBeforeOverlay = true
+            engine.pause()
+        }
+    }
+
+    fun resumeAfterOverlay() {
+        if (!wasPlayingBeforeOverlay) return
+        wasPlayingBeforeOverlay = false
+        if (_state.value.bookId == null) return
+        engine.play()
     }
 
     fun skipBack15s() {

@@ -1118,6 +1118,14 @@
     <string name="audiobook_player_whispersync_no_text">No readable text found in this EPUB.</string>
     <string name="audiobook_player_whispersync_chapter">Chapter %1$d of %2$d</string>
     <string name="audiobook_player_whispersync_library_section">EPUB books in your library</string>
+    <string name="audiobook_player_follow_voice">Follow voice</string>
+    <string name="audiobook_selection_add_note">Add note</string>
+    <string name="audiobook_selection_dictionary">Dictionary</string>
+    <string name="audiobook_selection_play_phrase">Play this phrase</string>
+    <string name="audiobook_selection_note_title">Add note</string>
+    <string name="audiobook_selection_note_hint">Write a note…</string>
+    <string name="audiobook_selection_note_save">Save</string>
+    <string name="audiobook_selection_note_cancel">Cancel</string>
     <string name="settings_transcription_title">Synced Transcripts (Local AI)</string>
     <string name="settings_transcription_subtitle">Download an on-device model to generate chapter transcripts. Desktop .vtt transcripts sync automatically.</string>
     <string name="settings_transcription_active">Active model</string>
