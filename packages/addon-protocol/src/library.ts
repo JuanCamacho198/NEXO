@@ -16,7 +16,7 @@
  * deliberately not implemented.
  */
 
-import { ID_PREFIXES, TYPE_BOOK } from './constants';
+import { ID_PREFIXES, TYPE_AUDIOBOOK, TYPE_BOOK } from './constants';
 import type { AddonManifestV3 } from './manifest';
 
 const RESOURCE_META = 'meta';
@@ -87,7 +87,13 @@ export function shouldConsultLibraryMeta(
 
   const resource = manifest.resources.find((entry) => entry.name === RESOURCE_META);
   if (resource === undefined) return false;
-  if (resource.types !== undefined && !resource.types.includes(TYPE_BOOK)) return false;
+  if (
+    resource.types !== undefined &&
+    !resource.types.includes(TYPE_BOOK) &&
+    !resource.types.includes(TYPE_AUDIOBOOK)
+  ) {
+    return false;
+  }
 
   const prefixes =
     resource.idPrefixes !== undefined && resource.idPrefixes.length > 0

@@ -189,6 +189,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 
 vi.mock('$lib/shared/services/FilePicker', () => ({
   pickFile: pickFileMock,
+  pickFiles: vi.fn(async () => []),
   pickFolder: pickFolderMock,
 }));
 

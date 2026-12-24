@@ -29,25 +29,42 @@ sealed interface ReadingPosition {
         val href: String,
     ) : ReadingPosition
 
+    /** An audiobook spot, stored as `audio:<trackIndex>:<positionMs>` with both values non-negative. */
+    data class AudioPosition(
+        val trackIndex: Int,
+        val positionMs: Long,
+    ) : ReadingPosition
+
     fun encode(): String =
         when (this) {
             is PdfPage -> "$PDF_PAGE_PREFIX$pageIndex"
             is EpubCfi -> cfi
             is ReadiumHref -> "$READIUM_PREFIX$href"
+            is AudioPosition -> "$AUDIO_PREFIX$trackIndex:$positionMs"
         }
 
     companion object {
         private const val PDF_PAGE_PREFIX = "pdfpage:"
         private const val EPUB_CFI_PREFIX = "epubcfi("
         private const val READIUM_PREFIX = "readium:"
+        private const val AUDIO_PREFIX = "audio:"
+        private val AUDIO_POSITION_RE = Regex("^audio:([0-9]+):([0-9]+)$")
 
-        /** `null` for an unknown prefix or a `pdfpage:` whose page is not an integer. */
+        /** `null` for an unknown prefix, malformed audio, or a `pdfpage:` whose page is not an integer. */
         fun decode(stored: String): ReadingPosition? =
             when {
                 stored.startsWith(PDF_PAGE_PREFIX) -> stored.removePrefix(PDF_PAGE_PREFIX).toIntOrNull()?.let(::PdfPage)
                 stored.startsWith(EPUB_CFI_PREFIX) -> EpubCfi(stored)
                 stored.startsWith(READIUM_PREFIX) -> ReadiumHref(stored.removePrefix(READIUM_PREFIX))
+                stored.startsWith(AUDIO_PREFIX) -> decodeAudioPosition(stored)
                 else -> null
             }
+
+        private fun decodeAudioPosition(stored: String): AudioPosition? {
+            val match = AUDIO_POSITION_RE.matchEntire(stored) ?: return null
+            val trackIndex = match.groupValues[1].toIntOrNull() ?: return null
+            val positionMs = match.groupValues[2].toLongOrNull() ?: return null
+            return AudioPosition(trackIndex, positionMs)
+        }
     }
 }

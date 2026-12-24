@@ -119,7 +119,7 @@ describe('parseCollection', () => {
           ...manifest({ id: 'org.example.noMeta' }),
           resources: ['catalog'],
         }),
-        entry('https://reserved.example/m.json', manifest({ types: ['audiobook'] })),
+        entry('https://reserved.example/m.json', manifest({ types: ['comic'] })),
         entry('https://ok.example/m.json'),
       ]),
     );

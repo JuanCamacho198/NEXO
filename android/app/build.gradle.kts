@@ -487,6 +487,11 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.process)
 
+    // Jetpack Media3 — offline audiobook playback (ExoPlayer + MediaSessionService).
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.common)
+
     implementation(libs.bundles.compose.ui)
     implementation(libs.compose.material.icons.extended)
     // Lottie for the Home streak widget (REQ-streak-widget-4). 6.6.6 verified

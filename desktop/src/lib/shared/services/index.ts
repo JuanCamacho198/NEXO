@@ -5,7 +5,13 @@ export {
   generatePdfFirstPageThumbnail,
   type PdfMetadata,
 } from './pdfThumbnail';
-export { pickFile, pickFolder, type FilePickerResult, type FolderPickerResult } from './FilePicker';
+export {
+  pickFile,
+  pickFiles,
+  pickFolder,
+  type FilePickerResult,
+  type FolderPickerResult,
+} from './FilePicker';
 export {
   importBook,
   getFileBytes,

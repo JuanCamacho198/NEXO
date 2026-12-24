@@ -4,9 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import com.nexo.data.epub.EpubParserService
+import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.ReadingProgressDao
 import com.nexo.data.local.dao.SyncOutboxDao
+import com.nexo.data.local.entity.AudiobookTrackEntity
 import com.nexo.data.local.entity.BookEntity
 import com.nexo.data.local.entity.ReadingProgressEntity
 import com.nexo.data.local.entity.SyncEntityType
@@ -21,6 +23,7 @@ import com.nexo.data.remote.addons.LibraryMetaSource
 import com.nexo.data.remote.drive.coverFailureError
 import com.nexo.data.storage.CoverStorage
 import com.nexo.debug.DebugLog
+import com.nexo.domain.model.AudiobookTrack
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.BookImportRequest
@@ -64,6 +67,7 @@ class LibraryRepositoryImpl(
     private val coverStorage: CoverStorage,
     private val readingProgressDao: ReadingProgressDao,
     private val outboxDao: SyncOutboxDao,
+    private val audiobookTrackDao: AudiobookTrackDao? = null,
     /**
      * Gates local backing-file deletion on sync having settled. Defaults to an
      * already-settled gate so non-wired callers (and tests) keep the previous
@@ -83,6 +87,7 @@ class LibraryRepositoryImpl(
      * said and nothing is ever asked over the network.
      */
     private val libraryMeta: () -> LibraryMetaSource? = { null },
+    private val localAudiobookImporter: com.nexo.data.audiobook.LocalAudiobookImporter? = null,
 ) : LibraryRepository {
     private val userState = BookUserStateWriter(bookDao, outboxDao, drainScheduler, stampClock)
 
@@ -120,6 +125,10 @@ class LibraryRepositoryImpl(
         bookId: String,
         userId: String,
     ): Flow<ReadingProgress?> = readingProgressDao.observeProgressForBook(bookId, userId).map { it?.toDomain() }
+
+    override fun observeAudiobookTracks(bookId: String): Flow<List<AudiobookTrack>> =
+        audiobookTrackDao?.observeTracksForBook(bookId)?.map { tracks -> tracks.map { it.toDomain() } }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
 
     override fun observeTotalReadingTime(userId: String): Flow<Long> = readingStatsDao.observeTotalMinutesReadForUser(userId).map { it ?: 0L }
 
@@ -349,6 +358,7 @@ class LibraryRepositoryImpl(
             val now = System.currentTimeMillis()
             bookDao.deleteBook(bookId, userId, now)
             readingStatsDao.deleteForBook(bookId, userId)
+            audiobookTrackDao?.deleteTracksForBook(bookId)
             queueBookOutboxEntry(bookId, userId, SyncOperation.DELETE)
             deleteBackingFileIfSettled(backingPath, bookId, userId)
         }
@@ -363,6 +373,7 @@ class LibraryRepositoryImpl(
             val now = System.currentTimeMillis()
             bookDao.deleteBook(bookId, userId, now)
             readingStatsDao.deleteForBook(bookId, userId)
+            audiobookTrackDao?.deleteTracksForBook(bookId)
             // Local only — do NOT queue a DELETE tombstone so the Drive file is kept
             // (mirrors desktop handleHideBook). Also drop any pending DELETE for this
             // book so a previously-queued cloud delete does not resurrect.
@@ -393,7 +404,7 @@ class LibraryRepositoryImpl(
     ) {
         if (filePath.isNullOrBlank()) return
         val file = File(filePath)
-        if (!file.isFile) return
+        if (!file.exists()) return
         if (!isInsideAppFilesDir(file)) return
         if (!settleGate.awaitSettled()) return
         val referencedElsewhere =
@@ -401,7 +412,11 @@ class LibraryRepositoryImpl(
                 other.id != bookId && other.filePath == filePath
             }
         if (referencedElsewhere) return
-        file.delete()
+        if (file.isDirectory) {
+            file.deleteRecursively()
+        } else {
+            file.delete()
+        }
     }
 
     /** True when [file] resolves under this app's internal `filesDir`. */
@@ -667,6 +682,7 @@ class LibraryRepositoryImpl(
             filePath = filePath,
             format = format,
             totalPages = totalPages,
+            chapterCount = chapterCount,
             userRating = userRating,
             updatedAtEpochMillis = updatedAtEpochMillis,
             status = legacyStatus(),
@@ -697,6 +713,7 @@ class LibraryRepositoryImpl(
             filePath = filePath,
             format = format,
             totalPages = totalPages,
+            chapterCount = chapterCount,
             userRating = userRating,
             updatedAtEpochMillis = updatedAtEpochMillis,
             status = legacyStatus(),
@@ -717,6 +734,26 @@ class LibraryRepositoryImpl(
             sourceItemId = sourceItemId,
             isbn13 = isbn13,
         )
+
+    private fun AudiobookTrackEntity.toDomain(): AudiobookTrack =
+        AudiobookTrack(
+            id = id,
+            bookId = bookId,
+            trackIndex = trackIndex,
+            title = title,
+            localPath = localPath,
+            remoteUrl = remoteUrl,
+            durationMs = durationMs,
+            byteSize = byteSize,
+        )
+
+    override suspend fun importLocalAudiobook(
+        userId: String,
+        files: List<File>,
+        fallbackTitle: String?,
+    ): Result<Book> =
+        localAudiobookImporter?.importAudiobook(userId, files, fallbackTitle)
+            ?: Result.failure(UnsupportedOperationException("Local audiobook import unavailable"))
 
     private fun ReadingProgressEntity.toDomain(): ReadingProgress =
         ReadingProgress(

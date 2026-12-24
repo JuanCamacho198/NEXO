@@ -1,0 +1,1145 @@
+import { convertFileSrc } from '@tauri-apps/api/core';
+import {
+  downloadAudiobook,
+  getAudiobookTracks,
+  saveAudiobookTracks,
+  type DownloadAudiobookInput,
+  type DownloadAudiobookResult,
+  type SaveAudiobookTrackInput,
+} from '$lib/shared/api/audiobookApi';
+import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
+import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
+import { TauriViewerAdapter } from '$lib/shared/ports/adapters/tauri/TauriViewerAdapter';
+import { authState } from '$lib/shared/stores/AuthState.svelte';
+import { correctedNowIso } from '$lib/shared/stores/clockOffset.svelte';
+import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
+import { readerState } from '$lib/shared/stores/ReaderDomainState.svelte';
+import {
+  audiobookOpenPosition,
+  audiobookProgressOf,
+  type AudiobookTrack,
+} from '$lib/shared/sync/audiobookProgress';
+import { SupabaseProgressSync } from '$lib/shared/sync/SupabaseProgressSync';
+import {
+  createReadingSessionTracker,
+  type ReadingSessionTracker,
+  type TrackedReadingSession,
+} from '$lib/shared/stores/readingSessionTracker';
+import {
+  AUDIOBOOK_VOLUME_BOOST_LEVELS,
+  SILENCE_BOOST_PLAYBACK_RATE,
+  createWebAudioEffectGraph,
+  readSkipSilencePreference,
+  writeSkipSilencePreference,
+  type AudioEffectGraph,
+  type AudioEffectGraphFactory,
+  type AudiobookVolumeBoost,
+} from './audiobookAudioEffects';
+
+export const AUDIOBOOK_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5] as const;
+export type AudiobookPlaybackRate = (typeof AUDIOBOOK_PLAYBACK_RATES)[number];
+export type SleepTimerMode = 'off' | 'minutes' | 'end_of_chapter';
+export const AUDIOBOOK_SLEEP_TIMER_MINUTES = [15, 30, 45, 60] as const;
+export const PROGRESS_SYNC_INTERVAL_MS = 10_000;
+export const SLEEP_TIMER_TICK_MS = 1_000;
+
+export type AudiobookBookMeta = {
+  id: string;
+  title: string;
+  author?: string | null;
+  coverPath?: string | null;
+};
+
+export type AudiobookTrackDtoLike = {
+  id?: string;
+  bookId?: string;
+  trackIndex: number;
+  title: string;
+  localPath?: string | null;
+  remoteUrl?: string | null;
+  durationMs: number;
+  byteSize?: number;
+};
+
+export type AudiobookTrackItem = {
+  id: string;
+  trackIndex: number;
+  title: string;
+  localPath: string;
+  remoteUrl: string | null;
+  fileName: string;
+  url: string;
+  durationMs: number;
+  byteSize: number;
+};
+
+export type TimedProgress = { cfiLocation: string; updatedAt: string } | null;
+
+export interface AudioEngine {
+  src: string;
+  currentTime: number;
+  duration: number;
+  playbackRate: number;
+  paused: boolean;
+  play(): Promise<void>;
+  pause(): void;
+  load(): void;
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+export type MediaSessionActionName =
+  'play' | 'pause' | 'seekbackward' | 'seekforward' | 'previoustrack' | 'nexttrack';
+
+export type MediaSessionLike = {
+  metadata: unknown;
+  setActionHandler: (action: string, handler: ((details?: unknown) => void) | null) => void;
+  setPositionState?: (state: {
+    duration?: number;
+    position?: number;
+    playbackRate?: number;
+  }) => void;
+};
+
+export type AudiobookProgressSaveInput = {
+  bookId: string;
+  cfiLocation: string;
+  percentage: number;
+  locatorJson: string;
+  chapterIndex: number;
+};
+
+export type AudiobookSessionEvent = {
+  startedAt: string;
+  endedAt?: string;
+  durationSeconds: number;
+  startPercentage?: number;
+  endPercentage?: number;
+};
+
+export type AudiobookPlayerDeps = {
+  loadBook: (bookId: string) => Promise<AudiobookBookMeta | null> | AudiobookBookMeta | null;
+  loadTracks: (bookId: string) => Promise<AudiobookTrackDtoLike[]>;
+  loadLocalProgress: (bookId: string) => Promise<TimedProgress>;
+  loadRemoteProgress: (bookId: string) => Promise<TimedProgress>;
+  saveProgress: (input: AudiobookProgressSaveInput) => Promise<void> | void;
+  saveReadingSession: (bookId: string, event: AudiobookSessionEvent) => Promise<void> | void;
+  createAudio: () => AudioEngine;
+  convertFileSrc: (path: string) => string | Promise<string>;
+  fileExists?: (path: string) => Promise<boolean> | boolean;
+  downloadTracks?: (input: DownloadAudiobookInput) => Promise<DownloadAudiobookResult>;
+  saveTracks?: (bookId: string, tracks: SaveAudiobookTrackInput[]) => Promise<void>;
+  createAudioGraph?: AudioEffectGraphFactory;
+  now?: () => number;
+  getMediaSession?: () => MediaSessionLike | null;
+};
+
+const MEDIA_SESSION_ACTIONS: readonly MediaSessionActionName[] = [
+  'play',
+  'pause',
+  'seekbackward',
+  'seekforward',
+  'previoustrack',
+  'nexttrack',
+];
+
+function fileNameFromPath(path: string): string {
+  const normalized = path.replace(/\\/g, '/');
+  const parts = normalized.split('/');
+  return parts[parts.length - 1] ?? '';
+}
+
+function isDirectUrl(value: string): boolean {
+  return /^(https?:\/\/|asset:\/\/|blob:|data:)/i.test(value);
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(Math.max(value, min), max);
+}
+
+function toTrackDuration(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export class AudiobookPlayerStore {
+  bookId = $state<string | null>(null);
+  title = $state('');
+  author = $state('');
+  coverUrl = $state<string | null>(null);
+  tracks = $state<AudiobookTrackItem[]>([]);
+  currentTrackIndex = $state(0);
+  positionMs = $state(0);
+  durationMs = $state(0);
+  isPlaying = $state(false);
+  playbackRate = $state<AudiobookPlaybackRate>(1);
+  sleepTimerRemainingMs = $state<number | null>(null);
+  sleepTimerMode = $state<SleepTimerMode>('off');
+  sleepTimerMinutes = $state<number | null>(null);
+  error = $state<string | null>(null);
+  isLoading = $state(false);
+  isDownloadingOffline = $state(false);
+  offlineDownloadError = $state<string | null>(null);
+  volumeBoost = $state<AudiobookVolumeBoost>(1);
+  skipSilence = $state<boolean>(readSkipSilencePreference());
+
+  get isFullyOffline(): boolean {
+    return (
+      this.tracks.length > 0 && this.tracks.every((track) => track.localPath.trim().length > 0)
+    );
+  }
+
+  get missingOfflineCount(): number {
+    return this.tracks.filter(
+      (track) => track.localPath.trim() === '' && (track.remoteUrl ?? '').trim() !== '',
+    ).length;
+  }
+
+  get isSilenceBoosted(): boolean {
+    return this.silenceBoostActive;
+  }
+
+  get hasAudioEffectGraph(): boolean {
+    return this.audioGraph !== null;
+  }
+
+  totalDurationMs = $derived.by(() =>
+    this.tracks.reduce((sum, track) => sum + Math.max(0, toTrackDuration(track.durationMs)), 0),
+  );
+
+  totalElapsedMs = $derived.by(() => {
+    if (this.tracks.length === 0) return 0;
+    const index = clamp(this.currentTrackIndex, 0, this.tracks.length - 1);
+    const before = this.tracks
+      .slice(0, index)
+      .reduce((sum, track) => sum + toTrackDuration(track.durationMs), 0);
+    const current = this.tracks[index];
+    const limit = Math.max(0, current ? toTrackDuration(current.durationMs) : this.durationMs);
+    const position = limit > 0 ? clamp(this.positionMs, 0, limit) : Math.max(0, this.positionMs);
+    return before + position;
+  });
+
+  get currentTrack(): AudiobookTrackItem | null {
+    return this.tracks[this.currentTrackIndex] ?? null;
+  }
+
+  private readonly deps: AudiobookPlayerDeps;
+  private readonly now: () => number;
+  private readonly tracker: ReadingSessionTracker;
+  private audio: AudioEngine | null = null;
+  private audioHandlers: Array<{ type: string; listener: () => void }> = [];
+  private pendingSeekMs: number | null = null;
+  private progressTimer: ReturnType<typeof setInterval> | null = null;
+  private sleepTickTimer: ReturnType<typeof setInterval> | null = null;
+  private lastSleepTickMs = 0;
+  private unloadHandler: (() => void) | null = null;
+  private mediaSessionHandlersAttached = false;
+  private audioGraph: AudioEffectGraph | null = null;
+  private silenceBoostActive = false;
+  private openToken = 0;
+
+  constructor(deps: AudiobookPlayerDeps) {
+    this.deps = deps;
+    this.now = deps.now ?? (() => Date.now());
+    this.tracker = createReadingSessionTracker(this.now);
+  }
+
+  async openAndPlay(bookId: string, bookMeta?: AudiobookBookMeta | null): Promise<void> {
+    this.openToken += 1;
+    const token = this.openToken;
+    this.teardown(true);
+    this.isLoading = true;
+    this.error = null;
+
+    try {
+      const [loadedBook, loadedTracks, local, remote] = await Promise.all([
+        bookMeta !== undefined && bookMeta !== null
+          ? Promise.resolve(bookMeta)
+          : Promise.resolve(this.deps.loadBook(bookId)).catch(() => null),
+        this.deps.loadTracks(bookId),
+        Promise.resolve(this.deps.loadLocalProgress(bookId)).catch(() => null),
+        Promise.resolve(this.deps.loadRemoteProgress(bookId)).catch(() => null),
+      ]);
+
+      if (token !== this.openToken) return;
+
+      const sorted = [...loadedTracks].sort((a, b) => a.trackIndex - b.trackIndex);
+      if (sorted.length === 0) {
+        this.error = 'empty';
+        this.isLoading = false;
+        return;
+      }
+
+      const convert = this.deps.convertFileSrc;
+      const tracks = await Promise.all(
+        sorted.map(async (dto, index): Promise<AudiobookTrackItem> => {
+          const localPath = (dto.localPath ?? '').trim();
+          const remoteUrl = (dto.remoteUrl ?? '').trim() || null;
+          const url = await this.resolveTrackUrl(localPath, remoteUrl, convert);
+          return {
+            id: dto.id ?? `${bookId}#${dto.trackIndex ?? index}`,
+            trackIndex: index,
+            title: dto.title,
+            localPath,
+            remoteUrl,
+            fileName: fileNameFromPath(localPath) || `${String(index + 1).padStart(3, '0')}.mp3`,
+            url,
+            durationMs: toTrackDuration(dto.durationMs),
+            byteSize: Number.isFinite(dto.byteSize) ? Math.max(0, dto.byteSize ?? 0) : 0,
+          };
+        }),
+      );
+
+      if (token !== this.openToken) return;
+
+      let coverUrl: string | null = null;
+      const coverPath = loadedBook?.coverPath ?? null;
+      if (coverPath) {
+        if (isDirectUrl(coverPath)) {
+          coverUrl = coverPath;
+        } else {
+          try {
+            coverUrl = await convert(coverPath);
+          } catch {
+            coverUrl = coverPath;
+          }
+        }
+      }
+
+      if (token !== this.openToken) return;
+
+      this.bookId = bookId;
+      this.title = loadedBook?.title ?? '';
+      this.author = loadedBook?.author ?? '';
+      this.coverUrl = coverUrl;
+      this.tracks = tracks;
+      this.playbackRate = 1;
+      this.sleepTimerMode = 'off';
+      this.sleepTimerRemainingMs = null;
+      this.sleepTimerMinutes = null;
+      this.error = null;
+
+      const open = audiobookOpenPosition(local, remote);
+      const startIndex = clamp(open?.trackIndex ?? 0, 0, tracks.length - 1);
+      const targetTrack = tracks[startIndex]!;
+      const startPosition =
+        targetTrack.durationMs > 0
+          ? clamp(open?.positionMs ?? 0, 0, targetTrack.durationMs)
+          : clamp(open?.positionMs ?? 0, 0, Number.MAX_SAFE_INTEGER);
+
+      this.attachUnloadListener();
+      this.attachMediaSessionHandlers();
+      await this.startTrack(startIndex, startPosition, true, false);
+    } catch {
+      if (token !== this.openToken) return;
+      this.error = 'load-failed';
+      this.bookId = null;
+      this.tracks = [];
+      this.isPlaying = false;
+    } finally {
+      if (token === this.openToken) this.isLoading = false;
+    }
+  }
+
+  private async resolveTrackUrl(
+    localPath: string,
+    remoteUrl: string | null,
+    convert: (path: string) => string | Promise<string>,
+  ): Promise<string> {
+    if (localPath !== '') {
+      let localExists = true;
+      if (this.deps.fileExists) {
+        try {
+          localExists = await this.deps.fileExists(localPath);
+        } catch {
+          localExists = false;
+        }
+      }
+      if (localExists) {
+        try {
+          return await convert(localPath);
+        } catch {
+          // fall through to the remote URL when conversion fails
+        }
+      }
+    }
+    if (remoteUrl) return remoteUrl;
+    return localPath;
+  }
+
+  async applyLocalTrackPaths(
+    updates: ReadonlyArray<{ index: number; localPath: string }>,
+  ): Promise<void> {
+    const convert = this.deps.convertFileSrc;
+    for (const update of updates) {
+      const track = this.tracks.find((candidate) => candidate.trackIndex === update.index);
+      if (!track || update.localPath.trim() === '') continue;
+      track.localPath = update.localPath;
+      try {
+        track.url = await convert(update.localPath);
+      } catch {
+        track.url = update.localPath;
+      }
+    }
+  }
+
+  async downloadMissingTracks(): Promise<void> {
+    if (!this.bookId || this.isDownloadingOffline) return;
+    const bookId = this.bookId;
+    const missing = this.tracks.filter(
+      (track) => track.localPath.trim() === '' && (track.remoteUrl ?? '').trim() !== '',
+    );
+    if (missing.length === 0) return;
+    const downloadTracks = this.deps.downloadTracks;
+    const saveTracks = this.deps.saveTracks;
+    if (!downloadTracks || !saveTracks) return;
+    this.isDownloadingOffline = true;
+    this.offlineDownloadError = null;
+    try {
+      const result = await downloadTracks({
+        transferId: crypto.randomUUID(),
+        bookId,
+        tracks: missing.map((track) => ({
+          index: track.trackIndex,
+          remoteUrl: track.remoteUrl ?? '',
+          byteSize: track.byteSize,
+        })),
+        coverUrl: null,
+        preserveExisting: true,
+      });
+      const downloadedByIndex = new Map(result.tracks.map((track) => [track.index, track]));
+      const merged: SaveAudiobookTrackInput[] = this.tracks.map((track) => {
+        const downloaded = downloadedByIndex.get(track.trackIndex);
+        return {
+          trackIndex: track.trackIndex,
+          title: track.title,
+          localPath: downloaded?.localPath ?? track.localPath,
+          remoteUrl: track.remoteUrl,
+          durationMs: track.durationMs,
+          byteSize: downloaded?.bytes ?? track.byteSize,
+        };
+      });
+      await saveTracks(bookId, merged);
+      await this.applyLocalTrackPaths(
+        result.tracks.map((track) => ({ index: track.index, localPath: track.localPath })),
+      );
+    } catch (err) {
+      this.offlineDownloadError = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.isDownloadingOffline = false;
+    }
+  }
+
+  async togglePlayPause(): Promise<void> {
+    if (this.isPlaying) {
+      this.pausePlayback();
+      return;
+    }
+    await this.playPlayback();
+  }
+
+  async playPlayback(): Promise<void> {
+    if (!this.bookId || !this.audio) return;
+    try {
+      this.audioGraph?.resume();
+      await this.audio.play();
+      if (!this.bookId || this.audio?.paused) return;
+      this.applyPlayingState();
+    } catch {
+      this.error = 'playback-failed';
+      this.isPlaying = false;
+      this.stopProgressTimer();
+      this.stopSleepTick();
+    }
+  }
+
+  pausePlayback(): void {
+    if (!this.bookId) return;
+    try {
+      this.audio?.pause();
+    } catch {}
+    this.applyPausedState();
+    this.persistProgress();
+    this.endListeningSession();
+  }
+
+  seekTo(trackIndex: number, positionMs: number): void {
+    if (this.tracks.length === 0) return;
+    const index = clamp(Math.trunc(trackIndex), 0, this.tracks.length - 1);
+    const track = this.tracks[index]!;
+    const maxPosition = toTrackDuration(track.durationMs) || Number.MAX_SAFE_INTEGER;
+    const position = clamp(Math.round(positionMs), 0, maxPosition);
+
+    if (index === this.currentTrackIndex && this.audio) {
+      this.positionMs = position;
+      try {
+        this.audio.currentTime = position / 1000;
+      } catch {}
+      this.updateMediaPositionState();
+      this.persistProgress();
+      return;
+    }
+
+    void this.startTrack(index, position, this.isPlaying, true);
+  }
+
+  skipBack15s(): void {
+    if (this.tracks.length === 0) return;
+    const target = this.positionMs - 15_000;
+    if (target >= 0) {
+      this.seekTo(this.currentTrackIndex, target);
+      return;
+    }
+    const previousIndex = this.currentTrackIndex - 1;
+    if (previousIndex < 0) {
+      this.seekTo(0, 0);
+      return;
+    }
+    const previous = this.tracks[previousIndex]!;
+    const previousDuration = toTrackDuration(previous.durationMs);
+    const previousPosition = Math.max(0, previousDuration + target);
+    void this.startTrack(previousIndex, previousPosition, this.isPlaying, true);
+  }
+
+  skipForward30s(): void {
+    if (this.tracks.length === 0) return;
+    const current = this.tracks[this.currentTrackIndex]!;
+    const currentDuration = toTrackDuration(current.durationMs) || this.durationMs;
+    const target = this.positionMs + 30_000;
+    if (currentDuration <= 0 || target <= currentDuration) {
+      this.seekTo(this.currentTrackIndex, target);
+      return;
+    }
+    const nextIndex = this.currentTrackIndex + 1;
+    if (nextIndex >= this.tracks.length) {
+      this.seekTo(this.currentTrackIndex, currentDuration);
+      return;
+    }
+    const next = this.tracks[nextIndex]!;
+    const overflow = target - currentDuration;
+    const nextDuration = toTrackDuration(next.durationMs);
+    const nextPosition = nextDuration > 0 ? Math.min(overflow, nextDuration) : overflow;
+    void this.startTrack(nextIndex, nextPosition, this.isPlaying, true);
+  }
+
+  nextChapter(): void {
+    if (this.tracks.length === 0) return;
+    const nextIndex = this.currentTrackIndex + 1;
+    if (nextIndex >= this.tracks.length) return;
+    void this.startTrack(nextIndex, 0, this.isPlaying, true);
+  }
+
+  previousChapter(): void {
+    if (this.tracks.length === 0) return;
+    if (this.currentTrackIndex <= 0) {
+      this.seekTo(0, 0);
+      return;
+    }
+    void this.startTrack(this.currentTrackIndex - 1, 0, this.isPlaying, true);
+  }
+
+  setPlaybackRate(rate: number): void {
+    if (!(AUDIOBOOK_PLAYBACK_RATES as readonly number[]).includes(rate)) return;
+    this.playbackRate = rate as AudiobookPlaybackRate;
+    if (this.audio && !this.silenceBoostActive) this.audio.playbackRate = rate;
+    this.updateMediaPositionState();
+  }
+
+  setVolumeBoost(level: number): void {
+    if (!(AUDIOBOOK_VOLUME_BOOST_LEVELS as readonly number[]).includes(level)) return;
+    this.volumeBoost = level as AudiobookVolumeBoost;
+    this.audioGraph?.setGain(this.volumeBoost);
+  }
+
+  cycleVolumeBoost(): void {
+    const index = (AUDIOBOOK_VOLUME_BOOST_LEVELS as readonly number[]).indexOf(this.volumeBoost);
+    const next = AUDIOBOOK_VOLUME_BOOST_LEVELS[(index + 1) % AUDIOBOOK_VOLUME_BOOST_LEVELS.length]!;
+    this.setVolumeBoost(next);
+  }
+
+  setSkipSilence(enabled: boolean): void {
+    this.skipSilence = enabled;
+    writeSkipSilencePreference(enabled);
+    this.audioGraph?.setSkipSilenceEnabled(enabled);
+    if (!enabled) this.restorePlaybackRate();
+  }
+
+  toggleSkipSilence(): void {
+    this.setSkipSilence(!this.skipSilence);
+  }
+
+  private restorePlaybackRate(): void {
+    this.silenceBoostActive = false;
+    if (this.audio) this.audio.playbackRate = this.playbackRate;
+  }
+
+  private handleSilenceChange(silent: boolean): void {
+    if (silent && this.skipSilence && this.isPlaying && this.audio) {
+      this.silenceBoostActive = true;
+      this.audio.playbackRate = SILENCE_BOOST_PLAYBACK_RATE;
+    } else if (!silent || !this.skipSilence || !this.isPlaying) {
+      this.restorePlaybackRate();
+    }
+  }
+
+  private ensureAudioGraph(audio: AudioEngine): void {
+    if (this.audioGraph || !this.deps.createAudioGraph) return;
+    if (!this.isFullyOffline) return;
+    const graph = this.deps.createAudioGraph(audio, (silent) => this.handleSilenceChange(silent), {
+      initialGain: this.volumeBoost,
+      skipSilenceEnabled: this.skipSilence,
+    });
+    if (!graph) return;
+    this.audioGraph = graph;
+    graph.setGain(this.volumeBoost);
+    graph.setSkipSilenceEnabled(this.skipSilence);
+  }
+
+  setSleepTimer(mode: SleepTimerMode, minutes?: number): void {
+    if (mode === 'off') {
+      this.clearSleepTimer();
+      return;
+    }
+    if (mode === 'end_of_chapter') {
+      this.stopSleepTick();
+      this.sleepTimerMode = 'end_of_chapter';
+      this.sleepTimerRemainingMs = null;
+      this.sleepTimerMinutes = null;
+      return;
+    }
+    const totalMinutes =
+      minutes === undefined || !Number.isFinite(minutes) || minutes <= 0 ? 30 : minutes;
+    this.sleepTimerMode = 'minutes';
+    this.sleepTimerMinutes = totalMinutes;
+    this.sleepTimerRemainingMs = Math.round(totalMinutes * 60_000);
+    this.stopSleepTick();
+    if (this.isPlaying) this.startSleepTick();
+  }
+
+  closePlayer(): void {
+    this.openToken += 1;
+    this.teardown(true);
+  }
+
+  private teardown(persist: boolean): void {
+    if (persist && this.bookId) this.persistProgress();
+    if (this.tracker.activeBookId) this.endListeningSession();
+    this.stopProgressTimer();
+    this.stopSleepTick();
+    this.clearSleepTimer();
+    this.detachUnloadListener();
+    this.detachMediaSessionHandlers();
+    this.clearMediaSessionState();
+    this.audioGraph?.dispose();
+    this.audioGraph = null;
+    this.silenceBoostActive = false;
+    try {
+      this.audio?.pause();
+    } catch {}
+    if (this.audio) {
+      for (const { type, listener } of this.audioHandlers) {
+        try {
+          this.audio.removeEventListener(type, listener);
+        } catch {}
+      }
+      try {
+        this.audio.src = '';
+      } catch {}
+    }
+    this.audioHandlers = [];
+    this.audio = null;
+    this.pendingSeekMs = null;
+    this.isPlaying = false;
+    this.bookId = null;
+    this.title = '';
+    this.author = '';
+    this.coverUrl = null;
+    this.tracks = [];
+    this.currentTrackIndex = 0;
+    this.positionMs = 0;
+    this.durationMs = 0;
+    this.playbackRate = 1;
+    this.error = null;
+    this.isLoading = false;
+    this.isDownloadingOffline = false;
+    this.offlineDownloadError = null;
+    this.sleepTimerMode = 'off';
+    this.sleepTimerRemainingMs = null;
+    this.sleepTimerMinutes = null;
+  }
+
+  private ensureAudio(): AudioEngine {
+    if (this.audio) return this.audio;
+    const audio = this.deps.createAudio();
+    this.audio = audio;
+    this.audioHandlers = [
+      { type: 'timeupdate', listener: () => this.onTimeUpdate() },
+      { type: 'ended', listener: () => this.handleTrackEnded() },
+      { type: 'play', listener: () => this.applyPlayingState() },
+      {
+        type: 'pause',
+        listener: () => {
+          if (this.isPlaying) this.applyPausedState();
+        },
+      },
+      { type: 'loadedmetadata', listener: () => this.onLoadedMetadata() },
+      { type: 'durationchange', listener: () => this.onDurationChange() },
+      {
+        type: 'error',
+        listener: () => {
+          if (!this.bookId) return;
+          this.error = 'playback-failed';
+          this.isPlaying = false;
+          this.stopProgressTimer();
+          this.stopSleepTick();
+        },
+      },
+    ];
+    for (const { type, listener } of this.audioHandlers) {
+      audio.addEventListener(type, listener);
+    }
+    return audio;
+  }
+
+  private async startTrack(
+    index: number,
+    positionMs: number,
+    shouldPlay: boolean,
+    persist: boolean,
+  ): Promise<void> {
+    if (this.tracks.length === 0) return;
+    const clampedIndex = clamp(Math.trunc(index), 0, this.tracks.length - 1);
+    const track = this.tracks[clampedIndex]!;
+    const maxPosition = toTrackDuration(track.durationMs) || Number.MAX_SAFE_INTEGER;
+    const nextPosition = clamp(Math.round(positionMs), 0, maxPosition);
+
+    this.currentTrackIndex = clampedIndex;
+    this.positionMs = nextPosition;
+    this.durationMs = track.durationMs;
+
+    const audio = this.ensureAudio();
+    this.pendingSeekMs = nextPosition;
+    audio.src = track.url;
+    this.silenceBoostActive = false;
+    this.ensureAudioGraph(audio);
+    this.audioGraph?.resetSilence();
+    audio.playbackRate = this.playbackRate;
+    try {
+      audio.load();
+    } catch {}
+    try {
+      audio.currentTime = nextPosition / 1000;
+    } catch {}
+    this.updateMediaMetadata();
+    this.updateMediaPositionState();
+
+    if (persist) this.persistProgress();
+
+    if (shouldPlay) {
+      await this.playPlayback();
+    } else {
+      try {
+        audio.pause();
+      } catch {}
+      this.applyPausedState();
+    }
+  }
+
+  private applyPlayingState(): void {
+    if (!this.bookId || !this.audio) return;
+    if (this.isPlaying) return;
+    this.isPlaying = true;
+    this.error = null;
+    this.startProgressTimer();
+    if (this.sleepTimerMode === 'minutes' && this.sleepTimerRemainingMs !== null) {
+      this.startSleepTick();
+    }
+    this.beginListeningSession();
+  }
+
+  private applyPausedState(): void {
+    this.isPlaying = false;
+    this.restorePlaybackRate();
+    this.audioGraph?.resetSilence();
+    this.stopProgressTimer();
+    this.stopSleepTick();
+  }
+
+  private onTimeUpdate(): void {
+    const audio = this.audio;
+    if (!audio || !this.bookId) return;
+    const currentMs = Number.isFinite(audio.currentTime)
+      ? Math.max(0, Math.round(audio.currentTime * 1000))
+      : this.positionMs;
+    const track = this.tracks[this.currentTrackIndex];
+    const limit = Math.max(
+      toTrackDuration(this.durationMs),
+      track ? toTrackDuration(track.durationMs) : 0,
+    );
+    this.positionMs = limit > 0 ? clamp(currentMs, 0, limit) : currentMs;
+    this.updateMediaPositionState();
+  }
+
+  private onLoadedMetadata(): void {
+    const audio = this.audio;
+    if (!audio) return;
+    if (this.pendingSeekMs !== null) {
+      const seek = this.pendingSeekMs;
+      this.pendingSeekMs = null;
+      this.positionMs = seek;
+      try {
+        audio.currentTime = seek / 1000;
+      } catch {}
+    }
+    this.onDurationChange();
+  }
+
+  private onDurationChange(): void {
+    const audio = this.audio;
+    if (!audio) return;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      const ms = Math.round(audio.duration * 1000);
+      this.durationMs = ms;
+      const track = this.tracks[this.currentTrackIndex];
+      if (track && track.durationMs <= 0) track.durationMs = ms;
+    }
+    this.updateMediaPositionState();
+  }
+
+  private handleTrackEnded(): void {
+    if (!this.bookId) return;
+    if (this.sleepTimerMode === 'end_of_chapter') {
+      const endPosition = this.durationMs > 0 ? this.durationMs : this.positionMs;
+      this.positionMs = endPosition;
+      this.clearSleepTimer();
+      try {
+        this.audio?.pause();
+      } catch {}
+      this.applyPausedState();
+      this.persistProgress();
+      this.endListeningSession();
+      return;
+    }
+
+    const nextIndex = this.currentTrackIndex + 1;
+    if (nextIndex < this.tracks.length) {
+      void this.startTrack(nextIndex, 0, true, true);
+      return;
+    }
+
+    const endPosition = this.durationMs > 0 ? this.durationMs : this.positionMs;
+    this.positionMs = endPosition;
+    try {
+      this.audio?.pause();
+    } catch {}
+    this.applyPausedState();
+    this.persistProgress();
+    this.endListeningSession();
+  }
+
+  private startProgressTimer(): void {
+    this.stopProgressTimer();
+    this.progressTimer = setInterval(() => {
+      if (!this.isPlaying) return;
+      this.persistProgress();
+    }, PROGRESS_SYNC_INTERVAL_MS);
+  }
+
+  private stopProgressTimer(): void {
+    if (this.progressTimer === null) return;
+    clearInterval(this.progressTimer);
+    this.progressTimer = null;
+  }
+
+  private startSleepTick(): void {
+    this.stopSleepTick();
+    if (this.sleepTimerMode !== 'minutes' || this.sleepTimerRemainingMs === null) return;
+    this.lastSleepTickMs = this.now();
+    this.sleepTickTimer = setInterval(() => {
+      this.tickSleepTimer();
+    }, SLEEP_TIMER_TICK_MS);
+  }
+
+  private stopSleepTick(): void {
+    if (this.sleepTickTimer === null) return;
+    clearInterval(this.sleepTickTimer);
+    this.sleepTickTimer = null;
+  }
+
+  private tickSleepTimer(): void {
+    if (
+      !this.isPlaying ||
+      this.sleepTimerMode !== 'minutes' ||
+      this.sleepTimerRemainingMs === null
+    ) {
+      this.stopSleepTick();
+      return;
+    }
+    const current = this.now();
+    const delta = Math.max(0, current - this.lastSleepTickMs);
+    this.lastSleepTickMs = current;
+    const remaining = Math.max(0, this.sleepTimerRemainingMs - delta);
+    this.sleepTimerRemainingMs = remaining;
+    if (remaining <= 0) {
+      this.clearSleepTimer();
+      this.pausePlayback();
+    }
+  }
+
+  private clearSleepTimer(): void {
+    this.stopSleepTick();
+    this.sleepTimerMode = 'off';
+    this.sleepTimerRemainingMs = null;
+    this.sleepTimerMinutes = null;
+  }
+
+  private progressTracks(): AudiobookTrack[] {
+    return this.tracks.map((track, index) => ({
+      fileName: track.fileName,
+      durationMs:
+        index === this.currentTrackIndex && track.durationMs <= 0 && this.durationMs > 0
+          ? this.durationMs
+          : track.durationMs,
+    }));
+  }
+
+  private currentPercentage(): number {
+    return (
+      audiobookProgressOf(this.currentTrackIndex, this.positionMs, this.progressTracks())
+        ?.percentage ?? 0
+    );
+  }
+
+  private persistProgress(): void {
+    if (!this.bookId) return;
+    const progress = audiobookProgressOf(
+      this.currentTrackIndex,
+      this.positionMs,
+      this.progressTracks(),
+    );
+    if (!progress) return;
+    this.activityListeningSession();
+    const input: AudiobookProgressSaveInput = {
+      bookId: this.bookId,
+      cfiLocation: progress.cfiLocation,
+      percentage: progress.percentage,
+      locatorJson: progress.locatorJson,
+      chapterIndex: Math.max(0, this.currentTrackIndex),
+    };
+    try {
+      void Promise.resolve(this.deps.saveProgress(input)).catch(() => {});
+    } catch {}
+  }
+
+  private beginListeningSession(): void {
+    if (!this.bookId) return;
+    const closed = this.tracker.start(this.bookId, this.currentPercentage());
+    if (closed) this.saveSession(closed);
+  }
+
+  private activityListeningSession(): void {
+    if (!this.bookId || this.tracker.activeBookId !== this.bookId) return;
+    const closed = this.tracker.activity(this.bookId, this.currentPercentage());
+    if (closed) this.saveSession(closed);
+  }
+
+  private endListeningSession(): void {
+    const closed = this.tracker.end();
+    if (closed) this.saveSession(closed);
+  }
+
+  private saveSession(session: TrackedReadingSession): void {
+    const { bookId, ...event } = session;
+    try {
+      void Promise.resolve(this.deps.saveReadingSession(bookId, event)).catch(() => {});
+    } catch {}
+  }
+
+  private attachUnloadListener(): void {
+    if (this.unloadHandler || typeof window === 'undefined') return;
+    this.unloadHandler = () => {
+      this.persistProgress();
+    };
+    window.addEventListener('beforeunload', this.unloadHandler);
+  }
+
+  private detachUnloadListener(): void {
+    if (!this.unloadHandler || typeof window === 'undefined') return;
+    window.removeEventListener('beforeunload', this.unloadHandler);
+    this.unloadHandler = null;
+  }
+
+  private getMediaSession(): MediaSessionLike | null {
+    if (this.deps.getMediaSession) return this.deps.getMediaSession();
+    if (typeof navigator === 'undefined') return null;
+    return (navigator as unknown as { mediaSession?: MediaSessionLike }).mediaSession ?? null;
+  }
+
+  private attachMediaSessionHandlers(): void {
+    const session = this.getMediaSession();
+    if (!session) return;
+    const handlers: Record<MediaSessionActionName, () => void> = {
+      play: () => {
+        void this.playPlayback();
+      },
+      pause: () => {
+        this.pausePlayback();
+      },
+      seekbackward: () => {
+        this.skipBack15s();
+      },
+      seekforward: () => {
+        this.skipForward30s();
+      },
+      previoustrack: () => {
+        this.previousChapter();
+      },
+      nexttrack: () => {
+        this.nextChapter();
+      },
+    };
+    for (const action of MEDIA_SESSION_ACTIONS) {
+      try {
+        session.setActionHandler(action, handlers[action]);
+      } catch {}
+    }
+    this.mediaSessionHandlersAttached = true;
+  }
+
+  private detachMediaSessionHandlers(): void {
+    if (!this.mediaSessionHandlersAttached) return;
+    const session = this.getMediaSession();
+    if (session) {
+      for (const action of MEDIA_SESSION_ACTIONS) {
+        try {
+          session.setActionHandler(action, null);
+        } catch {}
+      }
+    }
+    this.mediaSessionHandlersAttached = false;
+  }
+
+  private clearMediaSessionState(): void {
+    const session = this.getMediaSession();
+    if (!session) return;
+    try {
+      session.metadata = null;
+    } catch {}
+  }
+
+  private updateMediaMetadata(): void {
+    const session = this.getMediaSession();
+    if (!session) return;
+    const track = this.tracks[this.currentTrackIndex];
+    const metadataInit: {
+      title: string;
+      artist: string;
+      album: string;
+      artwork: Array<{ src: string }>;
+    } = {
+      title: track?.title ?? this.title,
+      artist: this.author,
+      album: this.title,
+      artwork: this.coverUrl ? [{ src: this.coverUrl }] : [],
+    };
+    const MetadataCtor = (
+      globalThis as unknown as {
+        MediaMetadata?: new (init: typeof metadataInit) => unknown;
+      }
+    ).MediaMetadata;
+    let metadata: unknown = metadataInit;
+    if (MetadataCtor) {
+      try {
+        metadata = new MetadataCtor(metadataInit);
+      } catch {
+        metadata = metadataInit;
+      }
+    }
+    try {
+      session.metadata = metadata;
+    } catch {}
+  }
+
+  private updateMediaPositionState(): void {
+    const session = this.getMediaSession();
+    if (!session || typeof session.setPositionState !== 'function') return;
+    const durationMs =
+      this.durationMs > 0
+        ? this.durationMs
+        : Math.max(0, this.currentTrack ? toTrackDuration(this.currentTrack.durationMs) : 0);
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+    try {
+      session.setPositionState({
+        duration: durationMs / 1000,
+        position: clamp(this.positionMs, 0, durationMs) / 1000,
+        playbackRate: this.playbackRate,
+      });
+    } catch {}
+  }
+}
+
+const viewerPort = new TauriViewerAdapter();
+const outboxDao = new SyncOutboxDao();
+const libraryAdapter = new TauriLibraryAdapter();
+
+const defaultDeps: AudiobookPlayerDeps = {
+  loadBook: (bookId) => {
+    const book = libraryState.getBookById(bookId);
+    if (!book) return null;
+    return {
+      id: book.id,
+      title: book.title,
+      author: book.author,
+      coverPath: book.coverPath ?? null,
+    };
+  },
+  loadTracks: (bookId) => getAudiobookTracks(bookId),
+  loadLocalProgress: async (bookId) => {
+    const row = await viewerPort.getProgress(bookId);
+    return row ? { cfiLocation: row.cfiLocation, updatedAt: row.updatedAt } : null;
+  },
+  loadRemoteProgress: async (bookId) => {
+    const userId = authState.userId;
+    if (!userId) return null;
+    const row = await new SupabaseProgressSync(userId).fetchProgressForBook(bookId);
+    return row ? { cfiLocation: row.cfiLocation, updatedAt: row.updatedAt } : null;
+  },
+  saveProgress: async (input) => {
+    await viewerPort.saveProgress({
+      bookId: input.bookId,
+      cfiLocation: input.cfiLocation,
+      percentage: input.percentage,
+      chapterIndex: input.chapterIndex,
+    });
+    const updatedAt = correctedNowIso();
+    libraryState.recordProgress(input.bookId, input.percentage, updatedAt);
+    const userId = authState.userId;
+    if (!userId) return;
+    await outboxDao.addCoalesced(
+      'READING_PROGRESS',
+      input.bookId,
+      'UPSERT',
+      JSON.stringify({
+        userId,
+        bookId: input.bookId,
+        cfiLocation: input.cfiLocation,
+        percentage: input.percentage,
+        locatorJson: input.locatorJson,
+        updatedAt,
+      }),
+    );
+  },
+  saveReadingSession: (bookId, event) => readerState.saveReadingSession(bookId, event),
+  createAudio: () => new Audio() as unknown as AudioEngine,
+  convertFileSrc: (path) => convertFileSrc(path),
+  fileExists: (path) => libraryAdapter.fileExists(path),
+  downloadTracks: (input) => downloadAudiobook(input),
+  saveTracks: (bookId, tracks) => saveAudiobookTracks(bookId, tracks),
+  createAudioGraph: createWebAudioEffectGraph,
+  getMediaSession: () => {
+    if (typeof navigator === 'undefined') return null;
+    return (navigator as unknown as { mediaSession?: MediaSessionLike }).mediaSession ?? null;
+  },
+};
+
+export const audiobookPlayerStore = new AudiobookPlayerStore(defaultDeps);

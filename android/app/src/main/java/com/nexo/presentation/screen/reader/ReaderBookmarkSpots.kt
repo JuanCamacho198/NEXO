@@ -56,7 +56,7 @@ internal object BookmarkSpots {
         val storedHref =
             when (val stored = ReadingPosition.decode(bookmark.cfiLocation)) {
                 is ReadingPosition.ReadiumHref -> stored.href
-                is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, null -> null
+                is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, is ReadingPosition.AudioPosition, null -> null
             }
         val json = bookmark.locatorJson.orEmpty()
         val href =

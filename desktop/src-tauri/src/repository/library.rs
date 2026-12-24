@@ -1,22 +1,53 @@
-use std::collections::HashSet;
-use std::path::Path;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use super::sql_text;
 use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
+use crate::filename::sanitize_title_for_filename;
 use crate::models::{
-    BookDeleteInput, BookDto, BookFormat, BookImportInput, ImportableFormat, LibraryBookDto,
-    ScanFolderResultDto, ScannedBookFileDto,
+    AudiobookTrackInput, BookDeleteInput, BookDto, BookFormat, BookImportInput, ImportableFormat,
+    LibraryBookDto, ScanFolderResultDto, ScannedBookFileDto,
 };
+use crate::services::audio_metadata::extract_audio_metadata;
 use crate::services::book_metadata::{
     extract_local_book_metadata, is_junk_title, normalize_author_name,
 };
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use std::fs;
-use std::path::PathBuf;
 use tauri::Manager;
 use uuid::Uuid;
+
+fn natural_sort_tokens(value: &str) -> Vec<(bool, u64, String)> {
+    let lower = value.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0usize;
+    while index < chars.len() {
+        if chars[index].is_ascii_digit() {
+            let start = index;
+            while index < chars.len() && chars[index].is_ascii_digit() {
+                index += 1;
+            }
+            let text: String = chars[start..index].iter().collect();
+            tokens.push((true, text.parse::<u64>().unwrap_or(u64::MAX), text));
+        } else {
+            let start = index;
+            while index < chars.len() && !chars[index].is_ascii_digit() {
+                index += 1;
+            }
+            let text: String = chars[start..index].iter().collect();
+            tokens.push((false, 0, text));
+        }
+    }
+    tokens
+}
+
+fn natural_cmp(first: &str, second: &str) -> Ordering {
+    natural_sort_tokens(first).cmp(&natural_sort_tokens(second))
+}
 
 pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolderResultDto> {
     let root = PathBuf::from(path);
@@ -29,6 +60,8 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
 
     let existing_filenames = repo.existing_book_filenames_lowercase()?;
     let mut files: Vec<ScannedBookFileDto> = Vec::new();
+    let mut audio_groups: BTreeMap<PathBuf, Vec<(PathBuf, String)>> = BTreeMap::new();
+    let mut m4b_files: Vec<(PathBuf, String)> = Vec::new();
     let mut skipped_unsupported_count: i64 = 0;
     let mut skipped_unreadable_count: i64 = 0;
     let mut pending_dirs = vec![root];
@@ -84,6 +117,19 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
                 .map(|value| value.to_string())
                 .unwrap_or_else(|| entry_path.to_string_lossy().to_string());
 
+            match importable {
+                ImportableFormat::Mp3 => {
+                    let parent = entry_path.parent().unwrap_or(&current_dir).to_path_buf();
+                    audio_groups.entry(parent).or_default().push((entry_path, file_name));
+                    continue;
+                }
+                ImportableFormat::M4b => {
+                    m4b_files.push((entry_path, file_name));
+                    continue;
+                }
+                _ => {}
+            }
+
             let file_name_lower = file_name.to_ascii_lowercase();
             let packaged_epub_name_lower = if importable.needs_epub_packaging() {
                 entry_path
@@ -103,13 +149,255 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
                 file_name,
                 format: importable.stored_format().as_str().to_string(),
                 is_duplicate,
+                source_paths: Vec::new(),
             });
         }
+    }
+
+    for (dir, mut entries) in audio_groups {
+        entries.sort_by(|first, second| natural_cmp(&first.1, &second.1));
+        let folder_name = dir
+            .file_name()
+            .and_then(|value| value.to_str())
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| dir.to_string_lossy().to_string());
+        let is_duplicate = existing_filenames.contains(&folder_name.to_ascii_lowercase());
+        files.push(ScannedBookFileDto {
+            full_path: dir.to_string_lossy().to_string(),
+            file_name: folder_name,
+            format: BookFormat::Audiobook.as_str().to_string(),
+            is_duplicate,
+            source_paths: entries
+                .into_iter()
+                .map(|(entry_path, _)| entry_path.to_string_lossy().to_string())
+                .collect(),
+        });
+    }
+
+    for (entry_path, file_name) in m4b_files {
+        let is_duplicate = existing_filenames.contains(&file_name.to_ascii_lowercase());
+        files.push(ScannedBookFileDto {
+            full_path: entry_path.to_string_lossy().to_string(),
+            file_name,
+            format: BookFormat::Audiobook.as_str().to_string(),
+            is_duplicate,
+            source_paths: vec![entry_path.to_string_lossy().to_string()],
+        });
     }
 
     files.sort_by(|a, b| a.full_path.cmp(&b.full_path));
 
     Ok(ScanFolderResultDto { files, skipped_unsupported_count, skipped_unreadable_count })
+}
+
+fn audio_fallback_title(source_paths: &[PathBuf], all_mp3: bool) -> String {
+    if all_mp3 && source_paths.len() > 1 {
+        let same_parent = source_paths.windows(2).all(|pair| pair[0].parent() == pair[1].parent());
+        if same_parent {
+            if let Some(parent_name) = source_paths[0]
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .and_then(|name| name.to_str())
+            {
+                let trimmed = parent_name.trim();
+                if !trimmed.is_empty() && trimmed != "." && trimmed != ".." {
+                    return trimmed.to_string();
+                }
+            }
+        }
+    }
+    source_paths
+        .first()
+        .and_then(|path| path.file_stem())
+        .and_then(|stem| stem.to_str())
+        .map(|stem| stem.trim().to_string())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| "Audiobook".to_string())
+}
+
+fn copy_audio_source(
+    source: &Path,
+    destination_dir: &Path,
+    index: usize,
+    used_names: &mut HashSet<String>,
+) -> AppResult<PathBuf> {
+    let raw_stem = source.file_stem().and_then(|stem| stem.to_str()).unwrap_or("track");
+    let stem = {
+        let sanitized = sanitize_title_for_filename(raw_stem);
+        if sanitized.is_empty() {
+            format!("track_{:03}", index + 1)
+        } else {
+            sanitized
+        }
+    };
+    let extension = source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mut candidate_stem = stem.clone();
+    let mut suffix = index + 1;
+    let mut file_name = if extension.is_empty() {
+        candidate_stem.clone()
+    } else {
+        format!("{candidate_stem}.{extension}")
+    };
+    while used_names.contains(&file_name.to_ascii_lowercase()) {
+        candidate_stem = format!("{}_{}", stem, suffix);
+        suffix += 1;
+        file_name = if extension.is_empty() {
+            candidate_stem.clone()
+        } else {
+            format!("{candidate_stem}.{extension}")
+        };
+    }
+    used_names.insert(file_name.to_ascii_lowercase());
+    let destination = destination_dir.join(file_name);
+    fs::copy(source, &destination)
+        .map_err(|err| AppError::InvalidInput(format!("Failed to copy audiobook file: {}", err)))?;
+    Ok(destination)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import_audiobook_book(
+    repo: &LibraryRepository,
+    app_data_dir: &Path,
+    input: &BookImportInput,
+    source_paths: &[PathBuf],
+    now: &str,
+) -> AppResult<BookDto> {
+    if source_paths.is_empty() {
+        return Err(AppError::InvalidInput("No audiobook files provided".to_string()));
+    }
+    for path in source_paths {
+        if !path.is_file() {
+            return Err(AppError::InvalidInput(format!(
+                "Source file does not exist: {}",
+                path.display()
+            )));
+        }
+    }
+    let mut sorted: Vec<PathBuf> = source_paths.to_vec();
+    sorted.sort_by(|first, second| {
+        let first_name = first.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let second_name = second.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        natural_cmp(first_name, second_name).then_with(|| first.cmp(second))
+    });
+    let all_mp3 = sorted
+        .iter()
+        .all(|path| matches!(ImportableFormat::from_path(path), Some(ImportableFormat::Mp3)));
+    let book_id = Uuid::new_v4().to_string();
+    let audio_dir = super::audiobook_tracks::audiobook_dir_for(app_data_dir, &book_id);
+    fs::create_dir_all(&audio_dir).map_err(|err| {
+        AppError::InvalidInput(format!("Failed to create audiobook directory: {}", err))
+    })?;
+
+    let result = (|| -> AppResult<BookDto> {
+        let first_meta = extract_audio_metadata(&sorted[0]);
+        let fallback_title = audio_fallback_title(&sorted, all_mp3);
+        let input_title = input
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty() && !is_junk_title(title) && *title != fallback_title)
+            .map(str::to_string);
+        let title = input_title
+            .or_else(|| first_meta.title.clone().filter(|value| !is_junk_title(value)))
+            .unwrap_or(fallback_title);
+        let input_author = input.author.as_deref().and_then(normalize_author_name);
+        let author = input_author.or(first_meta.author.clone()).unwrap_or_default();
+        let genre = input
+            .genre
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let book = BookDto {
+            id: book_id.clone(),
+            title,
+            author,
+            file_path: audio_dir.to_string_lossy().to_string(),
+            format: BookFormat::Audiobook.as_str().to_string(),
+            sync_status: "local".to_string(),
+            current_page: 0,
+            total_pages: 0,
+            created_at: now.to_string(),
+            updated_at: now.to_string(),
+            genre: genre.clone(),
+            language: None,
+            publication_date: None,
+            source_addon_id: None,
+            source_item_id: None,
+            isbn13: None,
+        };
+        repo.connection.execute(
+            "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, genre, language, publication_date, source_addon_id, source_item_id, isbn13)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, NULL, NULL, NULL, NULL, NULL)",
+            params![
+                book.id,
+                book.title,
+                book.author,
+                book.file_path,
+                book.format,
+                book.sync_status,
+                book.current_page,
+                book.total_pages,
+                book.created_at,
+                book.updated_at,
+                genre,
+            ],
+        )?;
+
+        let mut used_names = HashSet::new();
+        let mut tracks: Vec<AudiobookTrackInput> = Vec::with_capacity(sorted.len());
+        for (index, source) in sorted.iter().enumerate() {
+            let destination = copy_audio_source(source, &audio_dir, index, &mut used_names)?;
+            let metadata =
+                if index == 0 { first_meta.clone() } else { extract_audio_metadata(source) };
+            let fallback_track = source
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(|stem| stem.trim().to_string())
+                .filter(|stem| !stem.is_empty())
+                .unwrap_or_else(|| format!("Chapter {}", index + 1));
+            let track_title =
+                metadata.title.filter(|value| !is_junk_title(value)).unwrap_or(fallback_track);
+            let byte_size = fs::metadata(&destination).map(|meta| meta.len() as i64).unwrap_or(0);
+            tracks.push(AudiobookTrackInput {
+                track_index: index as i64,
+                title: track_title,
+                local_path: destination.to_string_lossy().to_string(),
+                remote_url: None,
+                duration_ms: 0,
+                byte_size,
+            });
+        }
+        for track in &tracks {
+            let track_id = format!("{}#{}", book_id, track.track_index);
+            repo.connection.execute(
+                "INSERT INTO audiobook_tracks
+                   (id, book_id, track_index, title, local_path, remote_url, duration_ms, byte_size)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    track_id,
+                    book_id,
+                    track.track_index,
+                    track.title,
+                    track.local_path,
+                    track.remote_url,
+                    track.duration_ms,
+                    track.byte_size,
+                ],
+            )?;
+        }
+        Ok(book)
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&audio_dir);
+        let _ = repo.connection.execute("DELETE FROM books WHERE id = ?1", params![book_id]);
+    }
+    result
 }
 
 pub fn import_book(
@@ -127,6 +415,25 @@ pub fn import_book(
 
     let app_data_dir =
         app.path().app_data_dir().map_err(|err| AppError::InvalidInput(err.to_string()))?;
+    if input.format.trim().eq_ignore_ascii_case("audiobook") {
+        let audio_paths: Vec<PathBuf> = if input.source_paths.is_empty() {
+            vec![PathBuf::from(&input.source_path)]
+        } else {
+            input
+                .source_paths
+                .iter()
+                .map(|path| PathBuf::from(path.trim()))
+                .filter(|path| !path.as_os_str().is_empty())
+                .collect()
+        };
+        let now = Utc::now().to_rfc3339();
+        let book = import_audiobook_book(repo, &app_data_dir, &input, &audio_paths, &now)?;
+        if let Some(cover_source_path) = LibraryRepository::find_cover_source_path(&source_path) {
+            let _ = repo.upsert_book_cover_from_file(&app, &book.id, &cover_source_path);
+        }
+        let _ = repo.run_deferred_cover_cleanup(&app);
+        return Ok(book);
+    }
     let books_dir = app_data_dir.join("books");
     std::fs::create_dir_all(&books_dir).map_err(|err| {
         AppError::InvalidInput(format!("Failed to create books directory: {}", err))
@@ -340,6 +647,15 @@ pub fn delete_book(
     }
 
     let _ = repo.run_deferred_cover_cleanup(&app);
+
+    // The audio files of an audiobook are not tracked by book_covers-style
+    // metadata, so the shelf delete must drop their directory too. Absent is
+    // the normal case (no audio was ever downloaded) and never fails the
+    // delete; `remove_audiobook_dir` swallows anything else after logging it.
+    if let Ok(root) = app.path().app_data_dir() {
+        super::audiobook_tracks::remove_audiobook_dir(&root, book_id);
+    }
+
     Ok(())
 }
 
@@ -475,7 +791,12 @@ pub fn list_library_books(repo: &LibraryRepository) -> AppResult<Vec<LibraryBook
                 b.description,
                 b.publisher,
                 b.tags_json,
-                b.chapter_count,
+                CASE
+                  WHEN b.chapter_count IS NOT NULL THEN b.chapter_count
+                  WHEN EXISTS (SELECT 1 FROM audiobook_tracks at WHERE at.book_id = b.id)
+                    THEN (SELECT COUNT(*) FROM audiobook_tracks at WHERE at.book_id = b.id)
+                  ELSE NULL
+                END AS chapter_count,
                 rp.current_chapter,
                 b.source_addon_id,
                 b.source_item_id,
@@ -883,5 +1204,102 @@ mod tests {
         assert_eq!(by_name["readme.markdown"].format, "epub");
         assert_eq!(by_name["page.html"].format, "epub");
         assert_eq!(by_name["old.htm"].format, "epub");
+    }
+
+    #[test]
+    fn scan_folder_groups_mp3_tracks_into_one_audiobook_and_lists_m4b() {
+        let repository = new_repository();
+        let dir = tempfile::tempdir().unwrap();
+        let book_dir = dir.path().join("My Audiobook");
+        std::fs::create_dir_all(&book_dir).unwrap();
+        for name in ["10.mp3", "02.mp3", "01.mp3"] {
+            std::fs::write(book_dir.join(name), b"audio").unwrap();
+        }
+        std::fs::write(dir.path().join("Solo.m4b"), b"audio").unwrap();
+
+        let scan = scan_folder(&repository, dir.path().to_str().unwrap()).unwrap();
+        assert_eq!(scan.files.len(), 2);
+        let folder = scan.files.iter().find(|file| file.file_name == "My Audiobook").unwrap();
+        assert_eq!(folder.format, "audiobook");
+        assert_eq!(folder.source_paths.len(), 3);
+        let names: Vec<String> = folder
+            .source_paths
+            .iter()
+            .map(|path| Path::new(path).file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["01.mp3", "02.mp3", "10.mp3"]);
+        let single = scan.files.iter().find(|file| file.file_name == "Solo.m4b").unwrap();
+        assert_eq!(single.format, "audiobook");
+        assert_eq!(single.source_paths, vec![dir.path().join("Solo.m4b").to_string_lossy()]);
+    }
+
+    #[test]
+    fn imports_local_mp3_selection_with_ordered_tracks_and_copied_files() {
+        let repository = new_repository();
+        let source = tempfile::tempdir().unwrap();
+        let book_dir = source.path().join("My Audiobook");
+        std::fs::create_dir_all(&book_dir).unwrap();
+        std::fs::write(book_dir.join("10.mp3"), b"ten").unwrap();
+        std::fs::write(book_dir.join("02.mp3"), b"two").unwrap();
+        std::fs::write(book_dir.join("01.mp3"), b"one").unwrap();
+        let app_data = tempfile::tempdir().unwrap();
+        let paths = vec![book_dir.join("10.mp3"), book_dir.join("02.mp3"), book_dir.join("01.mp3")];
+        let input = BookImportInput {
+            source_path: paths[0].to_string_lossy().to_string(),
+            source_paths: paths.iter().map(|path| path.to_string_lossy().to_string()).collect(),
+            title: None,
+            author: Some("Tester".to_string()),
+            format: "audiobook".to_string(),
+            genre: None,
+        };
+        let now = Utc::now().to_rfc3339();
+        let book =
+            import_audiobook_book(&repository, app_data.path(), &input, &paths, &now).unwrap();
+        assert_eq!(book.format, "audiobook");
+        assert_eq!(book.title, "My Audiobook");
+        assert_eq!(book.author, "Tester");
+        assert!(Path::new(&book.file_path).parent().unwrap().ends_with("audiobooks"));
+        assert!(Path::new(&book.file_path).exists());
+        let tracks = repository.get_audiobook_tracks(&book.id).unwrap();
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(tracks.iter().map(|track| track.track_index).collect::<Vec<_>>(), vec![0, 1, 2]);
+        assert_eq!(
+            tracks.iter().map(|track| track.title.as_str()).collect::<Vec<_>>(),
+            vec!["01", "02", "10"]
+        );
+        for track in &tracks {
+            assert!(track.local_path.ends_with(".mp3"));
+            assert!(Path::new(&track.local_path).exists());
+            assert!(track.byte_size > 0);
+            assert!(track.remote_url.is_none());
+        }
+    }
+
+    #[test]
+    fn imports_single_m4b_as_one_audiobook_track() {
+        let repository = new_repository();
+        let source = tempfile::tempdir().unwrap();
+        let m4b_path = source.path().join("Dune.m4b");
+        std::fs::write(&m4b_path, b"m4b-bytes").unwrap();
+        let app_data = tempfile::tempdir().unwrap();
+        let input = BookImportInput {
+            source_path: m4b_path.to_string_lossy().to_string(),
+            source_paths: vec![m4b_path.to_string_lossy().to_string()],
+            title: None,
+            author: None,
+            format: "audiobook".to_string(),
+            genre: None,
+        };
+        let now = Utc::now().to_rfc3339();
+        let book =
+            import_audiobook_book(&repository, app_data.path(), &input, &[m4b_path.clone()], &now)
+                .unwrap();
+        assert_eq!(book.format, "audiobook");
+        assert_eq!(book.title, "Dune");
+        let tracks = repository.get_audiobook_tracks(&book.id).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert!(tracks[0].local_path.ends_with(".m4b"));
+        assert!(Path::new(&tracks[0].local_path).exists());
+        assert_eq!(tracks[0].title, "Dune");
     }
 }

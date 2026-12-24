@@ -1157,6 +1157,47 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun `migration 46 to 47 creates audiobook_tracks with unique index and cascade foreign key`() {
+        val dbPath =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .targetContext
+                .getDatabasePath("migration-46-47")
+                .absolutePath
+        helper.createDatabase(dbPath, 46).use { db ->
+            db.execSQL(
+                "INSERT INTO books (id, title, file_path, format, updated_at, reading_state, state_version, " +
+                    "remote_lifecycle, remote_catalog_version, user_id) " +
+                    "VALUES ('b-audio', 'Audio', '/b.m4b', 'audiobook', 1000, 'to_read', 0, 'imported', 0, 'user-a')",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(dbPath, 47, true, AppDatabaseMigrations.MIGRATION_46_47)
+
+        val columns = columnNames(db, "audiobook_tracks")
+        for (column in listOf("id", "book_id", "track_index", "title", "local_path", "remote_url", "duration_ms", "byte_size")) {
+            assertTrue("audiobook_tracks is missing $column", columns.contains(column))
+        }
+
+        val indexSql =
+            db
+                .query(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'index_audiobook_tracks_book_id_track_index'",
+                ).use { cursor ->
+                    assertTrue("unique index must exist", cursor.moveToFirst())
+                    cursor.getString(0)
+                }
+        assertTrue("index must be unique", indexSql.uppercase().startsWith("CREATE UNIQUE INDEX"))
+
+        db.execSQL(
+            "INSERT INTO audiobook_tracks (id, book_id, track_index, title, duration_ms, byte_size) " +
+                "VALUES ('t0', 'b-audio', 0, 'One', 1000, 2000)",
+        )
+        assertEquals(1L, query(db, "SELECT COUNT(*) FROM audiobook_tracks WHERE book_id = 'b-audio'"))
+        db.close()
+    }
+
+    @Test
     fun `migration 45 to 46 adds image_url and image_attribution columns as null and preserves existing rows`() {
         val dbPath =
             InstrumentationRegistry

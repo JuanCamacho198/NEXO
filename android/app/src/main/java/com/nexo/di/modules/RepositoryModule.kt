@@ -1,6 +1,7 @@
 package com.nexo.di.modules
 
 import android.content.Context
+import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.BookmarkDao
 import com.nexo.data.local.dao.DefinitionCacheDao
@@ -83,6 +84,7 @@ object RepositoryModule {
         coverStorage: AppInternalCoverStorage,
         readingProgressDao: ReadingProgressDao,
         outboxDao: SyncOutboxDao,
+        audiobookTrackDao: AudiobookTrackDao,
         settleGate: SyncSettleGate,
         drainScheduler: OutboxDrainScheduler,
         clockOffset: com.nexo.data.remote.supabase.ClockOffsetTracker,
@@ -100,10 +102,19 @@ object RepositoryModule {
                 coverStorage = coverStorage,
                 readingProgressDao = readingProgressDao,
                 outboxDao = outboxDao,
+                audiobookTrackDao = audiobookTrackDao,
                 settleGate = settleGate,
                 stampClock = clockOffset::serverNowMillis,
                 drainScheduler = drainScheduler,
                 libraryMeta = { libraryMetadata },
+                localAudiobookImporter =
+                    com.nexo.data.audiobook.LocalAudiobookImporter(
+                        bookDao = bookDao,
+                        trackDao = audiobookTrackDao,
+                        outboxDao = outboxDao,
+                        coverStorage = coverStorage,
+                        audiobooksDir = java.io.File(context.filesDir, "audiobooks"),
+                    ),
             )
         timings.recordEpubImportInit(System.currentTimeMillis() - start)
         return repository

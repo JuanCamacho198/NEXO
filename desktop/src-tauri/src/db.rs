@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 43] = [
+const MIGRATIONS: [(&str, &str); 44] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -79,6 +79,7 @@ const MIGRATIONS: [(&str, &str); 43] = [
         include_str!("../migrations/0041_dictionary_srs_and_translation.sql"),
     ),
     ("0042_dictionary_images", include_str!("../migrations/0042_dictionary_images.sql")),
+    ("0043_audiobook_tracks", include_str!("../migrations/0043_audiobook_tracks.sql")),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -633,6 +634,56 @@ mod tests {
         assert!(sql.contains("PRIMARY KEY"), "id must be PK: {}", sql);
         assert!(sql.contains("UNIQUE"), "url must be UNIQUE: {}", sql);
         assert!(sql.contains("CHECK"), "enabled must be CHECK-constrained: {}", sql);
+    }
+
+    #[test]
+    fn test_audiobook_tracks_schema_after_migration() {
+        let connection = migrate_in_memory();
+        let columns = table_columns(&connection, "audiobook_tracks");
+        let names: Vec<&str> = columns.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "id",
+                "book_id",
+                "track_index",
+                "title",
+                "local_path",
+                "remote_url",
+                "duration_ms",
+                "byte_size",
+            ]
+        );
+        let types: Vec<&str> = columns.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(
+            types,
+            vec!["TEXT", "TEXT", "INTEGER", "TEXT", "TEXT", "TEXT", "INTEGER", "INTEGER"]
+        );
+
+        let sql: String = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='audiobook_tracks'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains("PRIMARY KEY"), "id must be PK: {}", sql);
+        assert!(
+            sql.contains("UNIQUE(book_id, track_index)"),
+            "track identity must be UNIQUE(book_id, track_index): {}",
+            sql
+        );
+        assert!(sql.contains("ON DELETE CASCADE"), "book delete must cascade: {}", sql);
+
+        let index: String = connection
+            .query_row(
+                "SELECT name FROM sqlite_master
+                 WHERE type='index' AND name='idx_audiobook_tracks_book_id'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|error| panic!("idx_audiobook_tracks_book_id missing: {}", error));
+        assert_eq!(index, "idx_audiobook_tracks_book_id");
     }
 
     #[test]

@@ -133,7 +133,7 @@ class AddonRegistryV3ReadTest {
   "id": "audio-books",
   "version": "3.0.0",
   "name": "Audio",
-  "types": ["audiobook"],
+  "types": ["comic"],
   "catalogs": [],
   "resources": ["catalog"]
 }

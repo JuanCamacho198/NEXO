@@ -119,13 +119,20 @@ describe('v3 validate CLI', () => {
   it('rejects a reserved type with UNSUPPORTED_TYPE', async () => {
     const { io, stderr } = captureIO();
     const code = await runValidateCli(['--', URL_OK], io, {
-      fetcher: fetcherReturning(
-        jsonResponse({ ...STREAM_ONLY_MANIFEST, types: ['audiobook'] }),
-      ),
+      fetcher: fetcherReturning(jsonResponse({ ...STREAM_ONLY_MANIFEST, types: ['comic'] })),
     });
 
     expect(code).toBe(1);
     expect(stderr.join('\n')).toContain(AddonFetchErrorCode.UNSUPPORTED_TYPE);
+  });
+
+  it('accepts an audiobook manifest', async () => {
+    const { io } = captureIO();
+    const code = await runValidateCli(['--', URL_OK], io, {
+      fetcher: fetcherReturning(jsonResponse({ ...STREAM_ONLY_MANIFEST, types: ['audiobook'] })),
+    });
+
+    expect(code).toBe(0);
   });
 
   it('rejects a v3 manifest with no resources as INVALID_MANIFEST', async () => {

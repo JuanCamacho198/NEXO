@@ -21,6 +21,7 @@ import kotlinx.serialization.json.Json
  * Ordered dynamic composite behind the port.
  * Providers are searched in construction order (built-ins first, curated,
  * then enabled addons in install order); results concat-merge in that order.
+ * Built-in providers include [BUILTIN_INTERNET_ARCHIVE], wired by NetworkModule.
  * Page/details caching is per-source with v2 keys carrying the full source
  * string, and reads enforce the existence check (design A1): entries whose
  * source id is not in the active source set at read time are never served.

@@ -1,3 +1,4 @@
+pub mod audio_metadata;
 pub mod book_metadata;
 pub mod diagnostics;
 pub mod epub_extractor;

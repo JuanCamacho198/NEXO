@@ -38,6 +38,17 @@ enum class BookFormat(
                 supportsTextSettings = false,
             ),
     ),
+    AUDIOBOOK(
+        id = "audiobook",
+        extension = "m4b",
+        mimeType = "audio/mpeg",
+        capabilities =
+            BookFormatCapabilities(
+                layout = BookLayout.AUDIO,
+                pageCountIsExact = false,
+                supportsTextSettings = false,
+            ),
+    ),
     ;
 
     companion object {
@@ -75,6 +86,9 @@ enum class BookLayout {
 
     /** Text reflows to the screen (EPUB): pages are a rendering artefact. */
     REFLOWABLE,
+
+    /** Audio tracks (audiobooks): position is a track index and offset, not a page. */
+    AUDIO,
 }
 
 /**

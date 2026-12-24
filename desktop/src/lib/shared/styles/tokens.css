@@ -299,6 +299,24 @@
   --color-accent-nav-fg: #fff6ec;
   --color-accent-nav-bar: #f7781a;
 
+  /* Audiobook player — ambient cover backdrop scrim and glass surfaces. */
+  --audiobook-scrim: linear-gradient(
+    180deg,
+    rgba(5, 12, 23, 0.78) 0%,
+    rgba(5, 12, 23, 0.66) 45%,
+    rgba(5, 12, 23, 0.86) 100%
+  );
+  --audiobook-fallback:
+    radial-gradient(circle at 28% 18%, rgba(247, 120, 26, 0.3), transparent 54%),
+    radial-gradient(circle at 76% 82%, rgba(255, 166, 32, 0.16), transparent 56%), #0a1526;
+  --audiobook-glass: rgba(9, 18, 32, 0.58);
+  --audiobook-glass-strong: rgba(9, 18, 32, 0.82);
+  --audiobook-glass-border: rgba(255, 255, 255, 0.12);
+  --audiobook-tile: rgba(255, 255, 255, 0.06);
+  --audiobook-tile-hover: rgba(255, 255, 255, 0.12);
+  --audiobook-wave-muted: rgba(255, 255, 255, 0.22);
+  --audiobook-cover-shadow: 0 32px 80px -24px rgba(0, 0, 0, 0.82);
+
   /* Home hero horizon: a night planet lit from the right by the ember. */
   --color-horizon-planet: #0b1729;
   --color-horizon-grid: rgba(148, 173, 206, 0.11);
@@ -458,6 +476,23 @@
   --color-accent-nav-bg-end: rgba(247, 120, 26, 0.02);
   --color-accent-nav-fg: #7c2d12;
   --color-accent-nav-bar: #ea580c;
+
+  --audiobook-scrim: linear-gradient(
+    180deg,
+    rgba(246, 249, 253, 0.84) 0%,
+    rgba(246, 249, 253, 0.74) 45%,
+    rgba(238, 242, 247, 0.92) 100%
+  );
+  --audiobook-fallback:
+    radial-gradient(circle at 28% 18%, rgba(247, 120, 26, 0.18), transparent 54%),
+    radial-gradient(circle at 76% 82%, rgba(255, 166, 32, 0.14), transparent 56%), #f5f3ef;
+  --audiobook-glass: rgba(255, 255, 255, 0.58);
+  --audiobook-glass-strong: rgba(255, 255, 255, 0.84);
+  --audiobook-glass-border: rgba(30, 58, 95, 0.16);
+  --audiobook-tile: rgba(255, 255, 255, 0.56);
+  --audiobook-tile-hover: rgba(255, 255, 255, 0.82);
+  --audiobook-wave-muted: rgba(30, 58, 95, 0.22);
+  --audiobook-cover-shadow: 0 30px 70px -24px rgba(30, 58, 95, 0.4);
 
   --color-horizon-planet: #d9e1ec;
   --color-horizon-grid: rgba(30, 58, 95, 0.13);
@@ -755,6 +790,71 @@ body {
   cursor: pointer;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
   border: none;
+}
+
+/* Audiobook scrubber — accent-filled track and thumb driven by CSS variables. */
+.audiobook-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+
+.audiobook-scrubber::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--audiobook-accent, var(--color-brand)) 0%,
+    var(--audiobook-accent, var(--color-brand)) var(--audiobook-scrubber-progress, 0%),
+    var(--audiobook-wave-muted, var(--color-border)) var(--audiobook-scrubber-progress, 0%),
+    var(--audiobook-wave-muted, var(--color-border)) 100%
+  );
+}
+
+.audiobook-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  border: 2px solid var(--color-background);
+  background: var(--audiobook-accent, var(--color-brand));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+
+.audiobook-scrubber::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--audiobook-wave-muted, var(--color-border));
+}
+
+.audiobook-scrubber::-moz-range-progress {
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--audiobook-accent, var(--color-brand));
+}
+
+.audiobook-scrubber::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: 2px solid var(--color-background);
+  background: var(--audiobook-accent, var(--color-brand));
+  cursor: pointer;
+}
+
+@keyframes audiobook-wave-pulse {
+  0%,
+  100% {
+    transform: scaleY(0.62);
+    opacity: 0.82;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
 }
 
 /* Theme icon button — pseudo-element gradient background */

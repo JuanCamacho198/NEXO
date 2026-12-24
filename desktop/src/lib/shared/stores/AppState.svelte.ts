@@ -124,6 +124,10 @@ export class AppState {
   }
 
   async startReading(book: ReaderBook): Promise<void> {
+    if (parseBookFormat(book.format) === 'audiobook') {
+      this.navigation.openAudiobook(book.id);
+      return;
+    }
     this.library.promoteBookForReading(book.id);
     this.reader.activeReadingBookId = book.id;
     this.navigation.shelfDetailsBookId = null;

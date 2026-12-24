@@ -555,6 +555,12 @@ class LibraryViewModel
             pdfFile: File,
         ) = bookImportStateHolder.importPdfBook(sourcePath, fallbackTitle, pdfFile)
 
+        fun importLocalAudiobook(
+            files: List<File>,
+            fallbackTitle: String?,
+            onFinished: (() -> Unit)? = null,
+        ) = bookImportStateHolder.importLocalAudiobook(files, fallbackTitle, onFinished)
+
         /**
          * Force-resets the import state to [BookImportState.Idle].
          *

@@ -131,6 +131,8 @@ fn source_format_tag(format: ImportableFormat) -> &'static str {
         ImportableFormat::Markdown => "md",
         ImportableFormat::Html => "html",
         ImportableFormat::Epub | ImportableFormat::Pdf => "epub",
+        ImportableFormat::M4b => "m4b",
+        ImportableFormat::Mp3 => "mp3",
     }
 }
 
@@ -140,6 +142,8 @@ fn source_format_badge(format: ImportableFormat) -> &'static str {
         ImportableFormat::Markdown => "MD",
         ImportableFormat::Html => "HTML",
         ImportableFormat::Epub | ImportableFormat::Pdf => "EPUB",
+        ImportableFormat::M4b => "M4B",
+        ImportableFormat::Mp3 => "MP3",
     }
 }
 
@@ -189,7 +193,10 @@ pub fn package_bytes_to_epub_bytes(
         }
         ImportableFormat::Markdown => convert_markdown(&text, &safe_fallback, None),
         ImportableFormat::Html => convert_html(&text, &safe_fallback, None),
-        ImportableFormat::Epub | ImportableFormat::Pdf => unreachable!(),
+        ImportableFormat::Epub
+        | ImportableFormat::Pdf
+        | ImportableFormat::M4b
+        | ImportableFormat::Mp3 => unreachable!(),
     };
 
     if metadata.author.is_none() {
@@ -261,7 +268,10 @@ pub fn package_file_to_epub(
         }
         ImportableFormat::Markdown => convert_markdown(&text, &safe_fallback, base_dir),
         ImportableFormat::Html => convert_html(&text, &safe_fallback, base_dir),
-        ImportableFormat::Epub | ImportableFormat::Pdf => unreachable!(),
+        ImportableFormat::Epub
+        | ImportableFormat::Pdf
+        | ImportableFormat::M4b
+        | ImportableFormat::Mp3 => unreachable!(),
     };
 
     if metadata.author.is_none() {

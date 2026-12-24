@@ -16,6 +16,10 @@ class NavigationDomainState {
   shelfDetailsBookId = $state<string | null>(null);
   /** The Settings tab the next visit opens on; null keeps the panel's default. */
   settingsTab = $state<SettingsTab | null>(null);
+  /** Library row id of the audiobook open in the player shell. */
+  audiobookBookId = $state<string | null>(null);
+  /** Route the player's back button returns to. */
+  private audiobookReturnRoute = $state<AppRoute>('library');
   libraryUnavailableReason = $state<string | null>(null);
   statsUnavailableReason = $state<string | null>(null);
   searchUnavailableReason = $state<string | null>(null);
@@ -75,7 +79,22 @@ class NavigationDomainState {
     this.shelfDetailsBookId = null;
   };
 
+  openAudiobook = (bookId: string): void => {
+    this.audiobookReturnRoute =
+      this.route === 'audiobook' || this.route === 'welcome' ? 'library' : this.route;
+    this.audiobookBookId = bookId;
+    this.shelfDetailsBookId = null;
+    this.route = 'audiobook';
+  };
+
+  closeAudiobook = (): void => {
+    const target = this.audiobookReturnRoute;
+    this.audiobookBookId = null;
+    this.route = target === 'audiobook' || target === 'welcome' ? 'library' : target;
+  };
+
   backToHome = (): void => {
+    this.audiobookBookId = null;
     this.route = 'home';
   };
 

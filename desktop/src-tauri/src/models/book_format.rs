@@ -13,15 +13,17 @@ use serde::{Deserialize, Serialize};
 pub enum BookFormat {
     Epub,
     Pdf,
+    Audiobook,
 }
 
 impl BookFormat {
-    pub const ALL: [BookFormat; 2] = [BookFormat::Epub, BookFormat::Pdf];
+    pub const ALL: [BookFormat; 3] = [BookFormat::Epub, BookFormat::Pdf, BookFormat::Audiobook];
 
     pub fn as_str(self) -> &'static str {
         match self {
             BookFormat::Epub => "epub",
             BookFormat::Pdf => "pdf",
+            BookFormat::Audiobook => "audiobook",
         }
     }
 
@@ -30,6 +32,7 @@ impl BookFormat {
         match self {
             BookFormat::Epub => "epub",
             BookFormat::Pdf => "pdf",
+            BookFormat::Audiobook => "m4b",
         }
     }
 
@@ -39,7 +42,11 @@ impl BookFormat {
     }
 
     pub fn from_extension(extension: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|format| format.extension().eq_ignore_ascii_case(extension))
+        let trimmed = extension.trim().trim_start_matches('.');
+        if trimmed.eq_ignore_ascii_case("mp3") {
+            return Some(BookFormat::Audiobook);
+        }
+        Self::ALL.into_iter().find(|format| format.extension().eq_ignore_ascii_case(trimmed))
     }
 }
 
@@ -82,6 +89,8 @@ pub enum ImportableFormat {
     Txt,
     Markdown,
     Html,
+    M4b,
+    Mp3,
 }
 
 impl ImportableFormat {
@@ -97,6 +106,10 @@ impl ImportableFormat {
             Some(Self::Markdown)
         } else if trimmed.eq_ignore_ascii_case("html") || trimmed.eq_ignore_ascii_case("htm") {
             Some(Self::Html)
+        } else if trimmed.eq_ignore_ascii_case("m4b") {
+            Some(Self::M4b)
+        } else if trimmed.eq_ignore_ascii_case("mp3") {
+            Some(Self::Mp3)
         } else {
             None
         }
@@ -110,6 +123,7 @@ impl ImportableFormat {
         match self {
             Self::Pdf => BookFormat::Pdf,
             Self::Epub | Self::Txt | Self::Markdown | Self::Html => BookFormat::Epub,
+            Self::M4b | Self::Mp3 => BookFormat::Audiobook,
         }
     }
 
@@ -127,6 +141,7 @@ mod tests {
         assert_eq!("epub".parse::<BookFormat>(), Ok(BookFormat::Epub));
         assert_eq!("PDF".parse::<BookFormat>(), Ok(BookFormat::Pdf));
         assert_eq!(" Epub ".parse::<BookFormat>(), Ok(BookFormat::Epub));
+        assert_eq!("AudioBook".parse::<BookFormat>(), Ok(BookFormat::Audiobook));
     }
 
     #[test]
@@ -148,7 +163,10 @@ mod tests {
     fn extensions_match_stored_names() {
         assert_eq!(BookFormat::Epub.extension(), "epub");
         assert_eq!(BookFormat::Pdf.extension(), "pdf");
+        assert_eq!(BookFormat::Audiobook.extension(), "m4b");
         assert_eq!(BookFormat::from_extension("EPUB"), Some(BookFormat::Epub));
+        assert_eq!(BookFormat::from_extension("m4b"), Some(BookFormat::Audiobook));
+        assert_eq!(BookFormat::from_extension("MP3"), Some(BookFormat::Audiobook));
         assert_eq!(BookFormat::from_extension("txt"), None);
     }
 
@@ -159,17 +177,23 @@ mod tests {
         assert_eq!(ImportableFormat::from_extension("markdown"), Some(ImportableFormat::Markdown));
         assert_eq!(ImportableFormat::from_extension("html"), Some(ImportableFormat::Html));
         assert_eq!(ImportableFormat::from_extension("HTM"), Some(ImportableFormat::Html));
+        assert_eq!(ImportableFormat::from_extension("M4B"), Some(ImportableFormat::M4b));
+        assert_eq!(ImportableFormat::from_extension("mp3"), Some(ImportableFormat::Mp3));
         assert_eq!(ImportableFormat::from_extension("docx"), None);
 
         assert_eq!(ImportableFormat::Txt.stored_format(), BookFormat::Epub);
         assert_eq!(ImportableFormat::Markdown.stored_format(), BookFormat::Epub);
         assert_eq!(ImportableFormat::Html.stored_format(), BookFormat::Epub);
         assert_eq!(ImportableFormat::Pdf.stored_format(), BookFormat::Pdf);
+        assert_eq!(ImportableFormat::M4b.stored_format(), BookFormat::Audiobook);
+        assert_eq!(ImportableFormat::Mp3.stored_format(), BookFormat::Audiobook);
 
         assert!(ImportableFormat::Txt.needs_epub_packaging());
         assert!(ImportableFormat::Markdown.needs_epub_packaging());
         assert!(ImportableFormat::Html.needs_epub_packaging());
         assert!(!ImportableFormat::Epub.needs_epub_packaging());
         assert!(!ImportableFormat::Pdf.needs_epub_packaging());
+        assert!(!ImportableFormat::M4b.needs_epub_packaging());
+        assert!(!ImportableFormat::Mp3.needs_epub_packaging());
     }
 }

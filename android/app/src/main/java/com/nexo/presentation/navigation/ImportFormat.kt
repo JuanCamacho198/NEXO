@@ -6,9 +6,9 @@ import com.nexo.domain.model.BookFormat
 /**
  * Source file formats accepted by the Android book import picker.
  *
- * [EPUB] and [PDF] are stored natively as their corresponding [BookFormat].
- * [TXT], [MARKDOWN], and [HTML] are packaged into canonical EPUB 3 archives at
- * import time so [BookFormat] remains strictly `EPUB | PDF`.
+ * [EPUB], [PDF], and audiobook files are stored natively as their corresponding
+ * [BookFormat]. [TXT], [MARKDOWN], and [HTML] are packaged into canonical EPUB 3
+ * archives at import time.
  */
 internal enum class ImportSourceFormat(
     val displayLabel: String,
@@ -40,12 +40,23 @@ internal enum class ImportSourceFormat(
         extensions = setOf("html", "htm"),
         mimeTypes = setOf("text/html", "application/xhtml+xml"),
     ),
+    MP3(
+        displayLabel = "MP3",
+        extensions = setOf("mp3"),
+        mimeTypes = setOf("audio/mpeg", "audio/mp3", "audio/x-mpeg"),
+    ),
+    M4B(
+        displayLabel = "M4B",
+        extensions = setOf("m4b"),
+        mimeTypes = setOf("audio/mp4", "audio/m4b", "audio/x-m4b"),
+    ),
     ;
 
     fun toNativeBookFormat(): BookFormat? =
         when (this) {
             EPUB -> BookFormat.EPUB
             PDF -> BookFormat.PDF
+            MP3, M4B -> BookFormat.AUDIOBOOK
             TXT, MARKDOWN, HTML -> null
         }
 
@@ -54,7 +65,7 @@ internal enum class ImportSourceFormat(
             TXT -> SimpleBookFormat.TXT
             MARKDOWN -> SimpleBookFormat.MARKDOWN
             HTML -> SimpleBookFormat.HTML
-            EPUB, PDF -> null
+            EPUB, PDF, MP3, M4B -> null
         }
 
     companion object {

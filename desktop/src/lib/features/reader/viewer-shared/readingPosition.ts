@@ -7,6 +7,7 @@
  */
 import type { BookFormat } from '$lib/shared/books/bookFormat';
 import { pdfBookmarkLocation, pdfPageOfBookmark } from '$lib/shared/sync/bookmarkLocation';
+import { audioBookmarkLocation, parseAudioPosition } from '$lib/shared/sync/audiobookProgress';
 import {
   decodeRectJson,
   encodeRectJson,
@@ -26,7 +27,14 @@ export type EpubPosition = {
   readonly chapter: number;
 };
 
-export type ReadingPosition = PdfPosition | EpubPosition;
+/** An audiobook place: which track, and how far into it in milliseconds. */
+export type AudiobookPosition = {
+  readonly format: 'audiobook';
+  readonly trackIndex: number;
+  readonly positionMs: number;
+};
+
+export type ReadingPosition = PdfPosition | EpubPosition | AudiobookPosition;
 
 export type PositionOf<F extends BookFormat> = Extract<ReadingPosition, { format: F }>;
 
@@ -68,11 +76,29 @@ export const POSITION_CODECS: { readonly [F in BookFormat]: PositionCodec<F> } =
     encodeHighlightRects: () => null,
     decodeHighlightRects: () => [],
   },
+  audiobook: {
+    encodeBookmark: ({ trackIndex, positionMs }) => ({
+      pageNumber: trackIndex,
+      cfiLocation: audioBookmarkLocation(trackIndex, positionMs),
+    }),
+    decodeBookmark: ({ pageNumber, cfiLocation }) => {
+      const position = parseAudioPosition(cfiLocation);
+      // A row whose locator does not name an audio place falls back to its
+      // numeric column as the track, at the start of it.
+      return position
+        ? { format: 'audiobook', ...position }
+        : { format: 'audiobook', trackIndex: Math.max(0, pageNumber), positionMs: 0 };
+    },
+    firstHighlightPage: 0,
+    // The player paints its own highlights when it exists (WU4A); no rect list.
+    encodeHighlightRects: () => null,
+    decodeHighlightRects: () => [],
+  },
 };
 
-export function positionCodec(
-  format: BookFormat | null,
-): PositionCodec<'pdf'> | PositionCodec<'epub'> | null {
+export type AnyPositionCodec = (typeof POSITION_CODECS)[BookFormat];
+
+export function positionCodec(format: BookFormat | null): AnyPositionCodec | null {
   return format ? POSITION_CODECS[format] : null;
 }
 
@@ -82,6 +108,8 @@ export function encodeBookmarkPlace(position: ReadingPosition): StoredBookmarkPl
       return POSITION_CODECS.pdf.encodeBookmark(position);
     case 'epub':
       return POSITION_CODECS.epub.encodeBookmark(position);
+    case 'audiobook':
+      return POSITION_CODECS.audiobook.encodeBookmark(position);
     default:
       return unreachable(position);
   }

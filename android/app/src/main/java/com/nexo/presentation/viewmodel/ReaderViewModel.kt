@@ -949,7 +949,7 @@ class ReaderViewModel(
         val cfi = highlight.cfiRange
         when (val position = ReadingPosition.decode(cfi)) {
             is ReadingPosition.PdfPage -> lifecycleHolder.goToPdfPage(position.pageIndex)
-            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> {
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> {
                 // EPUB path: prefer the persisted Readium Locator (precise CFI/position)
                 // over the legacy chapter-only CFI fallback.
                 val locatorJson = highlight.locatorJson

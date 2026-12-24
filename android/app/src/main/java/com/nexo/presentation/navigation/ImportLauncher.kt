@@ -20,98 +20,113 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 /**
- * Hoists the OpenDocument import launcher out of the Home composable.
+ * Hoists the OpenMultipleDocuments import launcher out of the Home composable.
  *
  * Files land in the active account's own subtree (`pdfs/{userId}/`,
  * `epubs/{userId}/`) via [AccountStorageLayout], so two accounts importing the
  * same filename never overwrite each other. Simple text formats (`.txt`, `.md`,
  * `.markdown`, `.html`, `.htm`) are packaged into canonical EPUB 3 archives on
  * [Dispatchers.IO] and imported through `libraryViewModel.importBookFromEpub`.
- * When no account is active (signed out, or the anonymous/local session of
- * decision D5) the import is refused before any byte is written to disk, and so
- * is a file whose name and mime type name no supported [ImportSourceFormat]
- * (see [planImport]). Every picker in the app (Home and Library) goes through
- * this launcher.
- *
- * Usage:
- * ```
- * val importLauncher = rememberImportLauncher(libraryViewModel, activeUser)
- * homeGraph(..., onImportBook = { importLauncher.launch(importMimeTypes()) })
- * ```
+ * Audio selections (`.mp3` / `.m4b`) are copied into a temporary cache folder
+ * and handed to `libraryViewModel.importLocalAudiobook`, which writes them as a
+ * single audiobook. When no account is active (signed out, or the anonymous
+ * local session of decision D5) the import is refused before any byte is
+ * written to disk, and so is a file whose name and mime type name no supported
+ * [ImportSourceFormat] (see [planImport]).
  */
 @Composable
 fun rememberImportLauncher(
     libraryViewModel: LibraryViewModel,
     activeUser: ActiveUserProvider,
-): ManagedActivityResultLauncher<Array<String>, Uri?> {
+): ManagedActivityResultLauncher<Array<String>, List<Uri>> {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val layout = AccountStorageLayout(context.filesDir)
     val refusedMessage = stringResource(R.string.import_requires_account)
-    // Resolved during composition, not read from LocalContext.current inside the
-    // result lambda, so configuration changes are tracked and the Compose lint
-    // rule LocalContextGetResourceValueCall stays clean.
     val failedMessageTemplate = stringResource(R.string.import_failed)
     val unsupportedMessage = stringResource(R.string.import_unsupported_format, supportedImportFormatsLabel())
 
     return rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri: Uri? ->
-            if (uri == null) return@rememberLauncherForActivityResult
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris: List<Uri> ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
             val userId = activeUser.currentUserId()
 
             scope.launch {
                 runCatching {
-                    val fileName =
-                        getContentDisplayName(context, uri)
-                            ?: uri.lastPathSegment
-                            ?: "imported_book"
-                    val mimeType = context.contentResolver.getType(uri)
-
-                    when (val plan = planImport(layout, userId, fileName, mimeType)) {
-                        // D5: the anonymous/local path persists nothing.
-                        ImportPlan.SignedOut -> showToast(context, refusedMessage)
-                        ImportPlan.Unsupported -> showToast(context, unsupportedMessage)
-                        is ImportPlan.Copy -> {
-                            val bookFile = plan.target
-                            bookFile.parentFile?.mkdirs()
-                            withContext(Dispatchers.IO) {
-                                copyInto(context, uri, bookFile)
-                            }
-                            when (plan.format) {
-                                BookFormat.PDF ->
-                                    libraryViewModel.importPdfBook(
-                                        sourcePath = bookFile.absolutePath,
-                                        fallbackTitle = plan.fallbackTitle,
-                                        pdfFile = bookFile,
-                                    )
-                                BookFormat.EPUB ->
-                                    libraryViewModel.importBookFromEpub(
-                                        sourcePath = bookFile.absolutePath,
-                                        fallbackTitle = plan.fallbackTitle,
-                                        inputStreamProvider = { bookFile.inputStream() },
-                                    )
-                            }
+                    val picked =
+                        uris.map { uri ->
+                            val fileName =
+                                getContentDisplayName(context, uri)
+                                    ?: uri.lastPathSegment
+                                    ?: "imported_book"
+                            val mimeType = context.contentResolver.getType(uri)
+                            PickedImport(
+                                uri = uri,
+                                fileName = fileName,
+                                mimeType = mimeType,
+                                format = importFormatOf(fileName, mimeType),
+                            )
                         }
-                        is ImportPlan.PackageToEpub -> {
-                            val bookFile = plan.target
-                            bookFile.parentFile?.mkdirs()
-                            withContext(Dispatchers.IO) {
-                                packageIntoEpub(
-                                    context = context,
-                                    uri = uri,
-                                    sourceFormat = plan.sourceFormat,
+                    val audioPicked = picked.filter { it.format == ImportSourceFormat.MP3 || it.format == ImportSourceFormat.M4B }
+                    if (audioPicked.isNotEmpty()) {
+                        if (userId == null) {
+                            showToast(context, refusedMessage)
+                        } else if (audioPicked.size != picked.size) {
+                            showToast(context, unsupportedMessage)
+                        } else {
+                            importAudioPicked(libraryViewModel, context, audioPicked)
+                        }
+                        return@runCatching
+                    }
+
+                    for (item in picked) {
+                        when (val plan = planImport(layout, userId, item.fileName, item.mimeType)) {
+                            ImportPlan.SignedOut -> showToast(context, refusedMessage)
+                            ImportPlan.Unsupported, is ImportPlan.LocalAudiobook -> showToast(context, unsupportedMessage)
+                            is ImportPlan.Copy -> {
+                                val bookFile = plan.target
+                                bookFile.parentFile?.mkdirs()
+                                withContext(Dispatchers.IO) {
+                                    copyInto(context, item.uri, bookFile)
+                                }
+                                when (plan.format) {
+                                    BookFormat.PDF ->
+                                        libraryViewModel.importPdfBook(
+                                            sourcePath = bookFile.absolutePath,
+                                            fallbackTitle = plan.fallbackTitle,
+                                            pdfFile = bookFile,
+                                        )
+                                    BookFormat.EPUB ->
+                                        libraryViewModel.importBookFromEpub(
+                                            sourcePath = bookFile.absolutePath,
+                                            fallbackTitle = plan.fallbackTitle,
+                                            inputStreamProvider = { bookFile.inputStream() },
+                                        )
+                                    BookFormat.AUDIOBOOK -> showToast(context, unsupportedMessage)
+                                }
+                            }
+                            is ImportPlan.PackageToEpub -> {
+                                val bookFile = plan.target
+                                bookFile.parentFile?.mkdirs()
+                                withContext(Dispatchers.IO) {
+                                    packageIntoEpub(
+                                        context = context,
+                                        uri = item.uri,
+                                        sourceFormat = plan.sourceFormat,
+                                        fallbackTitle = plan.fallbackTitle,
+                                        target = bookFile,
+                                    )
+                                }
+                                libraryViewModel.importBookFromEpub(
+                                    sourcePath = bookFile.absolutePath,
                                     fallbackTitle = plan.fallbackTitle,
-                                    target = bookFile,
+                                    inputStreamProvider = { bookFile.inputStream() },
                                 )
                             }
-                            libraryViewModel.importBookFromEpub(
-                                sourcePath = bookFile.absolutePath,
-                                fallbackTitle = plan.fallbackTitle,
-                                inputStreamProvider = { bookFile.inputStream() },
-                            )
                         }
                     }
                 }.onFailure { error ->
@@ -131,6 +146,52 @@ fun rememberImportLauncher(
     )
 }
 
+private data class PickedImport(
+    val uri: Uri,
+    val fileName: String,
+    val mimeType: String?,
+    val format: ImportSourceFormat?,
+)
+
+private suspend fun importAudioPicked(
+    libraryViewModel: LibraryViewModel,
+    context: android.content.Context,
+    picked: List<PickedImport>,
+) {
+    val tempDir = File(context.cacheDir, "audiobook-import/${UUID.randomUUID()}").apply { mkdirs() }
+    try {
+        val tempFiles =
+            picked.mapIndexed { index, item ->
+                val safeName =
+                    item.fileName
+                        .substringAfterLast('/')
+                        .substringAfterLast('\\')
+                        .ifBlank { "track_${index + 1}.mp3" }
+                var target = File(tempDir, safeName)
+                if (target.exists()) {
+                    target = File(tempDir, "${index + 1}_$safeName")
+                }
+                withContext(Dispatchers.IO) {
+                    copyInto(context, item.uri, target)
+                }
+                target
+            }
+        val fallbackTitle =
+            tempFiles
+                .firstOrNull()
+                ?.name
+                ?.substringBeforeLast('.')
+                ?.trim()
+                ?.ifEmpty { null }
+        libraryViewModel.importLocalAudiobook(tempFiles, fallbackTitle) {
+            tempDir.deleteRecursively()
+        }
+    } catch (err: Throwable) {
+        tempDir.deleteRecursively()
+        throw err
+    }
+}
+
 /** What a picked file becomes: refused, rejected, copied, or packaged into an EPUB. */
 internal sealed interface ImportPlan {
     data object SignedOut : ImportPlan
@@ -146,6 +207,10 @@ internal sealed interface ImportPlan {
     data class PackageToEpub(
         val sourceFormat: SimpleBookFormat,
         val target: File,
+        val fallbackTitle: String,
+    ) : ImportPlan
+
+    data class LocalAudiobook(
         val fallbackTitle: String,
     ) : ImportPlan
 }
@@ -166,6 +231,7 @@ internal fun planImport(
             when (nativeFormat) {
                 BookFormat.PDF -> AccountStorageLayout.PDFS_DIR
                 BookFormat.EPUB -> AccountStorageLayout.EPUBS_DIR
+                BookFormat.AUDIOBOOK -> return ImportPlan.LocalAudiobook(fallbackTitle)
             }
         return ImportPlan.Copy(
             format = nativeFormat,

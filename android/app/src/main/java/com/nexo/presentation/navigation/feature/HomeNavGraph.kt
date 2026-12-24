@@ -9,9 +9,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import com.nexo.domain.model.BookFormat
 import com.nexo.presentation.feature.home.HomeScreen
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.navigation.ReaderRoute
+import com.nexo.presentation.navigation.audiobookPlayerRoute
 import com.nexo.presentation.navigation.importMimeTypes
 import com.nexo.presentation.navigation.rememberImportLauncher
 import com.nexo.presentation.screen.library.RemoveBookDialog
@@ -94,12 +96,20 @@ fun NavGraphBuilder.homeGraph(
             },
             onBookSelected = { bookId, filePath, format ->
                 onSelectBook(bookId, filePath, format)
-                navController.navigate("book_detail/$bookId")
+                if (format == BookFormat.AUDIOBOOK.id) {
+                    navController.navigate(audiobookPlayerRoute(bookId)) { launchSingleTop = true }
+                } else {
+                    navController.navigate("book_detail/$bookId")
+                }
             },
             onContinueReading = { bookId, filePath, format ->
                 onSelectBook(bookId, filePath, format)
-                navController.navigate(ReaderRoute(bookId, filePath, format)) {
-                    popUpTo<ReaderRoute> { inclusive = true }
+                if (format == BookFormat.AUDIOBOOK.id) {
+                    navController.navigate(audiobookPlayerRoute(bookId)) { launchSingleTop = true }
+                } else {
+                    navController.navigate(ReaderRoute(bookId, filePath, format)) {
+                        popUpTo<ReaderRoute> { inclusive = true }
+                    }
                 }
             },
             onImportBook = {

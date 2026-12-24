@@ -1,21 +1,32 @@
 <script lang="ts">
+  import Headphones from 'lucide-svelte/icons/headphones';
   import { focusRing } from '$lib/shared/ui/emberStyles';
+  import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import {
     primaryBookFormatLabel,
     primaryBookLanguageBadge,
     type CatalogBook,
   } from '$lib/shared/services/catalog';
+  import {
+    audiobookChapterCount,
+    audiobookDurationSeconds,
+    formatAudioDuration,
+  } from '$lib/shared/books/audiobookFormat';
   import { providerLabel } from './discoverProviderLabel';
+
+  type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
   let {
     book,
     onOpen,
     onPrefetch,
+    t = (key) => key,
   }: {
     book: CatalogBook;
     onOpen: (book: CatalogBook) => void;
     /** Optional cache warm on pointer/keyboard intent; never runs on render. */
     onPrefetch?: (book: CatalogBook) => void;
+    t?: Translate;
   } = $props();
 
   let coverFailed = $state(false);
@@ -27,6 +38,26 @@
    */
   const showCover = $derived(book.coverUrl !== null && book.coverUrl !== '' && !coverFailed);
   const authors = $derived(book.authors.join(', '));
+  const isAudiobook = $derived(book.mediaType === 'audiobook');
+  const audioMeta = $derived.by(() => {
+    if (!isAudiobook) return null;
+    const parts: string[] = [];
+    const seconds = audiobookDurationSeconds(book);
+    if (seconds > 0) parts.push(formatAudioDuration(seconds));
+    const chapters = audiobookChapterCount(book);
+    if (chapters > 0) {
+      parts.push(
+        t(chapters === 1 ? 'audiobook.chapterCountOne' : 'audiobook.chapterCount', {
+          count: chapters,
+        }),
+      );
+    }
+    const narrators = (book.narrators ?? []).map((name) => name.trim()).filter(Boolean);
+    if (narrators.length > 0) {
+      parts.push(t('discover.audiobook.narratedBy', { narrators: narrators.join(', ') }));
+    }
+    return parts.length > 0 ? parts.join(' · ') : null;
+  });
   const metaBadge = $derived.by(() => {
     const parts: string[] = [];
     const lang = primaryBookLanguageBadge(book);
@@ -97,5 +128,14 @@
     <p class="mt-0.5 truncate text-xs text-(--color-text-muted)">
       {authors}
     </p>
+    {#if audioMeta}
+      <p
+        data-testid="discover-card-audio-meta"
+        class="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-(--color-brand-text)"
+      >
+        <Headphones class="size-3.5 shrink-0" aria-hidden="true" />
+        <span class="truncate">{audioMeta}</span>
+      </p>
+    {/if}
   </div>
 </button>

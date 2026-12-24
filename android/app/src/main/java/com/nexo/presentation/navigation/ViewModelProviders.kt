@@ -8,6 +8,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nexo.R
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.addons.AddonRegistryLike
 import com.nexo.data.remote.catalog.CatalogFeaturedSort
@@ -124,6 +125,7 @@ internal fun rememberNavHostViewModels(
     catalogProvider: CatalogProvider,
     connectivityObserver: ConnectivityObserver,
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase,
+    audiobookDownloader: AudiobookDownloader? = null,
     addonRegistry: AddonRegistry,
     addonAccessResolver: AddonAccessResolver,
 ): ViewModelProviders {
@@ -192,6 +194,8 @@ internal fun rememberNavHostViewModels(
                     railCoverProbe = CoilRailCoverProbe(application),
                     initialLanguage = discoverFilterPreferences.loadLanguage(),
                     onLanguagePreferenceChange = discoverFilterPreferences::saveLanguage,
+                    audiobookDownloader = audiobookDownloader,
+                    libraryRepository = libraryRepository,
                 ),
         )
 

@@ -343,7 +343,7 @@ internal class ReadingNavigator(
 
         when (val position = ReadingPosition.decode(cfiRange)) {
             is ReadingPosition.PdfPage -> goToPdfPage(position.pageIndex)
-            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> {
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> {
                 val chapterMatch = Regex("/6/(\\d+)").find(cfiRange)
                 val spineIndex =
                     chapterMatch

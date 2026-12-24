@@ -1,5 +1,6 @@
 package com.nexo.presentation.navigation
 
+import com.nexo.domain.model.BookFormat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -44,7 +45,16 @@ class ImportFormatTest {
 
     @Test
     fun `the supported formats label lists every format`() {
-        assertEquals("EPUB, PDF, TXT, MD, HTML", supportedImportFormatsLabel())
+        assertEquals("EPUB, PDF, TXT, MD, HTML, MP3, M4B", supportedImportFormatsLabel())
+    }
+
+    @Test
+    fun `local audiobook files are recognized by extension or mime type`() {
+        assertEquals(ImportSourceFormat.MP3, importFormatOf("chapter_01.mp3", "audio/mpeg"))
+        assertEquals(ImportSourceFormat.M4B, importFormatOf("Odyssey.m4b", "application/octet-stream"))
+        assertEquals(ImportSourceFormat.M4B, importFormatOf("track", "audio/mp4"))
+        assertEquals(BookFormat.AUDIOBOOK, ImportSourceFormat.MP3.toNativeBookFormat())
+        assertEquals(BookFormat.AUDIOBOOK, ImportSourceFormat.M4B.toNativeBookFormat())
     }
 
     @Test

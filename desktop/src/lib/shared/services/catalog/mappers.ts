@@ -635,6 +635,7 @@ export function matchesBookLanguage(
 
 /** True when the book exposes at least one verified in-app download option or URL. */
 export function isBookDownloadable(book: CatalogBook): boolean {
+  if (book.mediaType === 'audiobook') return true;
   if (resolveDownloadOptions(book.formats).length > 0) return true;
   return typeof book.downloadUrl === 'string' && book.downloadUrl.trim() !== '';
 }

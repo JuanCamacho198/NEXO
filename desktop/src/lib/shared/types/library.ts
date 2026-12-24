@@ -11,6 +11,7 @@ export type ScannedFile = {
   fileName: string;
   format: string;
   isDuplicate: boolean;
+  sourcePaths?: string[];
 };
 
 export type ScanFolderResult = {

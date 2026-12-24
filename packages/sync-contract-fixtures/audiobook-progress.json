@@ -1,0 +1,527 @@
+{
+  "about": "Audio reading position in `reading_progress`. op 'write': the row written for `positionMs` on the 0-based `trackIndex` of `tracks` (each `{fileName, durationMs}`) — cfi_location `audio:<trackIndex>:<positionMs>` with the index clamped to the available tracks and the position an integer clamped to [0, track.durationMs]; percentage is the global position across all tracks ((sum(previous track durations) + clampedPositionMs) / totalDurationMs x 100, rounded to 2 decimals); locatorJson {href: track.fileName, type: 'audio/mpeg', locations: {trackIndex, positionMs, totalDurationMs, totalProgression}} with totalProgression the same fraction rounded to 4 decimals. Empty tracks or a non-positive totalDurationMs writes nothing. op 'read': the {trackIndex, positionMs} decoded from `audio:<trackIndex>:<positionMs>` (non-negative integers only), or null for any other string. op 'open': the {trackIndex, positionMs, from} the player starts at given the local and remote rows — remote only when strictly newer and naming a valid audio position; equal or unparseable local times keep local. Desktop: audiobookProgress.ts. Android: audiobook progress tracker.",
+  "cases": [
+    {
+      "name": "the start of the first track is audio:0:0 at 0%",
+      "input": {
+        "op": "write",
+        "trackIndex": 0,
+        "positionMs": 0,
+        "tracks": [
+          {
+            "fileName": "chapter-01.mp3",
+            "durationMs": 1800000
+          },
+          {
+            "fileName": "chapter-02.mp3",
+            "durationMs": 2400000
+          },
+          {
+            "fileName": "chapter-03.mp3",
+            "durationMs": 1800000
+          }
+        ]
+      },
+      "expected": {
+        "cfiLocation": "audio:0:0",
+        "percentage": 0,
+        "locatorJson": {
+          "href": "chapter-01.mp3",
+          "type": "audio/mpeg",
+          "locations": {
+            "trackIndex": 0,
+            "positionMs": 0,
+            "totalDurationMs": 6000000,
+            "totalProgression": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "ten minutes into the second track is 40%",
+      "input": {
+        "op": "write",
+        "trackIndex": 1,
+        "positionMs": 600000,
+        "tracks": [
+          {
+            "fileName": "chapter-01.mp3",
+            "durationMs": 1800000
+          },
+          {
+            "fileName": "chapter-02.mp3",
+            "durationMs": 2400000
+          },
+          {
+            "fileName": "chapter-03.mp3",
+            "durationMs": 1800000
+          }
+        ]
+      },
+      "expected": {
+        "cfiLocation": "audio:1:600000",
+        "percentage": 40,
+        "locatorJson": {
+          "href": "chapter-02.mp3",
+          "type": "audio/mpeg",
+          "locations": {
+            "trackIndex": 1,
+            "positionMs": 600000,
+            "totalDurationMs": 6000000,
+            "totalProgression": 0.4
+          }
+        }
+      }
+    },
+    {
+      "name": "the end of the last track is 100%",
+      "input": {
+        "op": "write",
+        "trackIndex": 2,
+        "positionMs": 1800000,
+        "tracks": [
+          {
+            "fileName": "chapter-01.mp3",
+            "durationMs": 1800000
+          },
+          {
+            "fileName": "chapter-02.mp3",
+            "durationMs": 2400000
+          },
+          {
+            "fileName": "chapter-03.mp3",
+            "durationMs": 1800000
+          }
+        ]
+      },
+      "expected": {
+        "cfiLocation": "audio:2:1800000",
+        "percentage": 100,
+        "locatorJson": {
+          "href": "chapter-03.mp3",
+          "type": "audio/mpeg",
+          "locations": {
+            "trackIndex": 2,
+            "positionMs": 1800000,
+            "totalDurationMs": 6000000,
+            "totalProgression": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "a negative position is written as zero",
+      "input": {
+        "op": "write",
+        "trackIndex": 1,
+        "positionMs": -5000,
+        "tracks": [
+          {
+            "fileName": "chapter-01.mp3",
+            "durationMs": 1800000
+          },
+          {
+            "fileName": "chapter-02.mp3",
+            "durationMs": 2400000
+          },
+          {
+            "fileName": "chapter-03.mp3",
+            "durationMs": 1800000
+          }
+        ]
+      },
+      "expected": {
+        "cfiLocation": "audio:1:0",
+        "percentage": 30,
+        "locatorJson": {
+          "href": "chapter-02.mp3",
+          "type": "audio/mpeg",
+          "locations": {
+            "trackIndex": 1,
+            "positionMs": 0,
+            "totalDurationMs": 6000000,
+            "totalProgression": 0.3
+          }
+        }
+      }
+    },
+    {
+      "name": "a position past the track duration is written as the track end",
+      "input": {
+        "op": "write",
+        "trackIndex": 0,
+        "positionMs": 5000000,
+        "tracks": [
+          {
+            "fileName": "chapter-01.mp3",
+            "durationMs": 1800000
+          },
+          {
+            "fileName": "chapter-02.mp3",
+            "durationMs": 2400000
+          },
+          {
+            "fileName": "chapter-03.mp3",
+            "durationMs": 1800000
+          }
+        ]
+      },
+      "expected": {
+        "cfiLocation": "audio:0:1800000",
+        "percentage": 30,
+        "locatorJson": {
+          "href": "chapter-01.mp3",
+          "type": "audio/mpeg",
+          "locations": {
+            "trackIndex": 0,
+            "positionMs": 1800000,
+            "totalDurationMs": 6000000,
+            "totalProgression": 0.3
+          }
+        }
+      }
+    },
+    {
+      "name": "a negative track index is written as the first track",
+      "input": {
+        "op": "write",
+        "trackIndex": -2,
+        "positionMs": 900000,
+        "tracks": [
+          {
+            "fileName": "chapter-01.mp3",
+            "durationMs": 1800000
+          },
+          {
+            "fileName": "chapter-02.mp3",
+            "durationMs": 2400000
+          },
+          {
+            "fileName": "chapter-03.mp3",
+            "durationMs": 1800000
+          }
+        ]
+      },
+      "expected": {
+        "cfiLocation": "audio:0:900000",
+        "percentage": 15,
+        "locatorJson": {
+          "href": "chapter-01.mp3",
+          "type": "audio/mpeg",
+          "locations": {
+            "trackIndex": 0,
+            "positionMs": 900000,
+            "totalDurationMs": 6000000,
+            "totalProgression": 0.15
+          }
+        }
+      }
+    },
+    {
+      "name": "a track index past the last is written as the last track",
+      "input": {
+        "op": "write",
+        "trackIndex": 99,
+        "positionMs": 900000,
+        "tracks": [
+          {
+            "fileName": "chapter-01.mp3",
+            "durationMs": 1800000
+          },
+          {
+            "fileName": "chapter-02.mp3",
+            "durationMs": 2400000
+          },
+          {
+            "fileName": "chapter-03.mp3",
+            "durationMs": 1800000
+          }
+        ]
+      },
+      "expected": {
+        "cfiLocation": "audio:2:900000",
+        "percentage": 85,
+        "locatorJson": {
+          "href": "chapter-03.mp3",
+          "type": "audio/mpeg",
+          "locations": {
+            "trackIndex": 2,
+            "positionMs": 900000,
+            "totalDurationMs": 6000000,
+            "totalProgression": 0.85
+          }
+        }
+      }
+    },
+    {
+      "name": "percentage rounds to two decimals and totalProgression to four",
+      "input": {
+        "op": "write",
+        "trackIndex": 0,
+        "positionMs": 1000,
+        "tracks": [
+          {
+            "fileName": "a.mp3",
+            "durationMs": 30000
+          }
+        ]
+      },
+      "expected": {
+        "cfiLocation": "audio:0:1000",
+        "percentage": 3.33,
+        "locatorJson": {
+          "href": "a.mp3",
+          "type": "audio/mpeg",
+          "locations": {
+            "trackIndex": 0,
+            "positionMs": 1000,
+            "totalDurationMs": 30000,
+            "totalProgression": 0.0333
+          }
+        }
+      }
+    },
+    {
+      "name": "a book with no tracks writes nothing",
+      "input": {
+        "op": "write",
+        "trackIndex": 0,
+        "positionMs": 0,
+        "tracks": []
+      },
+      "expected": null
+    },
+    {
+      "name": "a book whose tracks have no duration writes nothing",
+      "input": {
+        "op": "write",
+        "trackIndex": 0,
+        "positionMs": 1000,
+        "tracks": [
+          {
+            "fileName": "silent.mp3",
+            "durationMs": 0
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "audio:0:0 reads as track 0 at position 0",
+      "input": {
+        "op": "read",
+        "cfiLocation": "audio:0:0"
+      },
+      "expected": {
+        "trackIndex": 0,
+        "positionMs": 0
+      }
+    },
+    {
+      "name": "audio:3:142500 reads as track 3 at position 142500",
+      "input": {
+        "op": "read",
+        "cfiLocation": "audio:3:142500"
+      },
+      "expected": {
+        "trackIndex": 3,
+        "positionMs": 142500
+      }
+    },
+    {
+      "name": "an EPUB CFI names no audio position",
+      "input": {
+        "op": "read",
+        "cfiLocation": "epubcfi(/6/4!)"
+      },
+      "expected": null
+    },
+    {
+      "name": "a PDF page names no audio position",
+      "input": {
+        "op": "read",
+        "cfiLocation": "pdfpage:4"
+      },
+      "expected": null
+    },
+    {
+      "name": "a negative track index is rejected",
+      "input": {
+        "op": "read",
+        "cfiLocation": "audio:-1:0"
+      },
+      "expected": null
+    },
+    {
+      "name": "a non-numeric track index is rejected",
+      "input": {
+        "op": "read",
+        "cfiLocation": "audio:abc:100"
+      },
+      "expected": null
+    },
+    {
+      "name": "an audio position missing positionMs is rejected",
+      "input": {
+        "op": "read",
+        "cfiLocation": "audio:1"
+      },
+      "expected": null
+    },
+    {
+      "name": "a newer remote position wins",
+      "input": {
+        "op": "open",
+        "local": {
+          "cfiLocation": "audio:1:600000",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "remote": {
+          "cfiLocation": "audio:2:1800000",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "trackIndex": 2,
+        "positionMs": 1800000,
+        "from": "remote"
+      }
+    },
+    {
+      "name": "an older remote position does not",
+      "input": {
+        "op": "open",
+        "local": {
+          "cfiLocation": "audio:1:600000",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        },
+        "remote": {
+          "cfiLocation": "audio:2:1800000",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "trackIndex": 1,
+        "positionMs": 600000,
+        "from": "local"
+      }
+    },
+    {
+      "name": "equal times keep the local position",
+      "input": {
+        "op": "open",
+        "local": {
+          "cfiLocation": "audio:1:600000",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "remote": {
+          "cfiLocation": "audio:2:1800000",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "trackIndex": 1,
+        "positionMs": 600000,
+        "from": "local"
+      }
+    },
+    {
+      "name": "a remote position with no local row wins",
+      "input": {
+        "op": "open",
+        "local": null,
+        "remote": {
+          "cfiLocation": "audio:2:1800000",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "trackIndex": 2,
+        "positionMs": 1800000,
+        "from": "remote"
+      }
+    },
+    {
+      "name": "a local position is kept when there is no remote row",
+      "input": {
+        "op": "open",
+        "local": {
+          "cfiLocation": "audio:1:600000",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "remote": null
+      },
+      "expected": {
+        "trackIndex": 1,
+        "positionMs": 600000,
+        "from": "local"
+      }
+    },
+    {
+      "name": "a remote row that names no audio position keeps the local position",
+      "input": {
+        "op": "open",
+        "local": {
+          "cfiLocation": "audio:1:600000",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "remote": {
+          "cfiLocation": "audio:abc:100",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "trackIndex": 1,
+        "positionMs": 600000,
+        "from": "local"
+      }
+    },
+    {
+      "name": "a local position with no time is kept over a newer-looking remote one",
+      "input": {
+        "op": "open",
+        "local": {
+          "cfiLocation": "audio:1:600000",
+          "updatedAt": ""
+        },
+        "remote": {
+          "cfiLocation": "audio:2:1800000",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "trackIndex": 1,
+        "positionMs": 600000,
+        "from": "local"
+      }
+    },
+    {
+      "name": "a remote position wins when the local row names no audio position",
+      "input": {
+        "op": "open",
+        "local": {
+          "cfiLocation": "pdfpage:4",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "remote": {
+          "cfiLocation": "audio:0:0",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        }
+      },
+      "expected": {
+        "trackIndex": 0,
+        "positionMs": 0,
+        "from": "remote"
+      }
+    },
+    {
+      "name": "no rows open nowhere in particular",
+      "input": {
+        "op": "open",
+        "local": null,
+        "remote": null
+      },
+      "expected": null
+    }
+  ]
+}

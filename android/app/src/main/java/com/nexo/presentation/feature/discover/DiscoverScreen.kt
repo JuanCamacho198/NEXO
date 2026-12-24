@@ -74,6 +74,7 @@ fun DiscoverScreen(
     formatBytes: (Long) -> String = { "$it B" },
     contentHidden: Boolean = false,
     onGoToLibrary: () -> Unit = {},
+    onOpenAudiobook: (String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val trendingChips = trendingChips()
@@ -119,6 +120,7 @@ fun DiscoverScreen(
                 showSort = uiState.status != DiscoverStatus.IDLE,
                 onSortChange = viewModel::setSortOrder,
                 activeFilterCount = uiState.activeFilterCount,
+                onMediaTypeChange = viewModel::setMediaTypeFilter,
             )
 
             if (uiState.status == DiscoverStatus.IDLE) {
@@ -230,6 +232,12 @@ fun DiscoverScreen(
             uiState.detail?.id?.let(viewModel::openDetail)
         },
         formatBytes = formatBytes,
+        audiobookDownload = uiState.audiobookDownload,
+        ownedAudiobook = uiState.ownedAudiobook,
+        onStartAudiobookDownload = viewModel::startAudiobookDownload,
+        onCancelAudiobookDownload = viewModel::cancelAudiobookDownload,
+        onOpenAudiobook = onOpenAudiobook,
+        onListenAudiobookNow = { viewModel.listenNow(onOpenAudiobook) },
     )
 }
 

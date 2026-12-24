@@ -27,15 +27,30 @@ export const BUILTIN_GOOGLEBOOKS = 'builtin:googlebooks' as CatalogSource;
  * a real provider, so it is routable for detail and download resolution.
  */
 export const BUILTIN_STANDARD_EBOOKS = 'builtin:standard-ebooks' as CatalogSource;
+/**
+ * LibriVox source: public-domain audiobooks from librivox.org's feed API. Its
+ * books are `mediaType: 'audiobook'` with a track per chapter; the audio player
+ * that plays them arrives in WU4A.
+ */
+export const BUILTIN_LIBRIVOX = 'builtin:librivox' as CatalogSource;
+/** Internet Archive public-domain audiobooks (excluding librivoxaudio). */
+export const BUILTIN_INTERNET_ARCHIVE = 'builtin:internet-archive' as CatalogSource;
 
 /**
  * Closed registry of first-party built-in source names (curated bundle included).
  * Every name here must be answerable by a registered provider: an entry with no
- * provider accepts a source id that can never return a book. `librivox`,
- * `wikisource` and `faded-page` were removed for exactly that reason — they are
- * audio, wiki-page and HTML-only sources this reader cannot serve.
+ * provider accepts a source id that can never return a book. `wikisource` and
+ * `faded-page` were removed for exactly that reason — they are wiki-page and
+ * HTML-only sources this reader cannot serve.
  */
-const KNOWN_BUILTIN_NAMES = ['gutendex', 'openlibrary', 'googlebooks', 'standard-ebooks'] as const;
+const KNOWN_BUILTIN_NAMES = [
+  'gutendex',
+  'openlibrary',
+  'googlebooks',
+  'standard-ebooks',
+  'librivox',
+  'internet-archive',
+] as const;
 
 /** addonId = sha256(url) first 16 hex chars (design A6) — lowercase only. */
 const ADDON_ID_RE = /^[0-9a-f]{16}$/;
@@ -129,6 +144,31 @@ export interface CatalogBook {
   openLibraryWorkId?: string | null;
   internetArchiveId?: string | null;
   googleBooksId?: string | null;
+  /**
+   * What the catalog entry delivers: a readable `book` (epub/pdf/…) or an
+   * `audiobook`. Omitted by the text providers, which predate the field.
+   */
+  mediaType?: 'book' | 'audiobook';
+  /** Whole-book audio length in seconds (audiobooks). */
+  durationSeconds?: number;
+  /** People who perform the narration, in the catalog's order (audiobooks). */
+  narrators?: string[];
+  /** How many tracks the audiobook publishes. */
+  chapterCount?: number;
+  /** The audiobook's playable tracks, in feed order. */
+  tracks?: CatalogAudioTrack[];
+}
+
+/** One playable track of an audiobook catalog entry. */
+export interface CatalogAudioTrack {
+  /** Zero-based position in the book's track list. */
+  index: number;
+  title: string;
+  remoteUrl: string;
+  /** Track length in milliseconds. */
+  durationMs: number;
+  /** Size of the remote file in bytes. */
+  byteSize: number;
 }
 
 export interface PagedResult {

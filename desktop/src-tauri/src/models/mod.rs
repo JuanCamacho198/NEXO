@@ -363,6 +363,8 @@ pub struct BookDto {
 #[serde(rename_all = "camelCase")]
 pub struct BookImportInput {
     pub source_path: String,
+    #[serde(default)]
+    pub source_paths: Vec<String>,
     pub title: Option<String>,
     pub author: Option<String>,
     pub format: String,
@@ -376,6 +378,8 @@ pub struct ScannedBookFileDto {
     pub file_name: String,
     pub format: String,
     pub is_duplicate: bool,
+    #[serde(default)]
+    pub source_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -721,6 +725,39 @@ impl CommandErrorDto {
 #[serde(rename_all = "camelCase")]
 pub struct BookDeleteInput {
     pub book_id: String,
+}
+
+/// One stored audio track of a downloaded audiobook (`audiobook_tracks` row).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudiobookTrackDto {
+    pub id: String,
+    pub book_id: String,
+    pub track_index: i64,
+    pub title: String,
+    pub local_path: String,
+    pub remote_url: Option<String>,
+    pub duration_ms: i64,
+    pub byte_size: i64,
+}
+
+/// A track as the frontend hands it to `saveAudiobookTracks`: no `id` (the
+/// repository derives one from `bookId#trackIndex`) and no `bookId` (the
+/// command argument carries it). Defaults let a catalog track without a local
+/// download yet be saved as-is.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudiobookTrackInput {
+    pub track_index: i64,
+    pub title: String,
+    #[serde(default)]
+    pub local_path: String,
+    #[serde(default)]
+    pub remote_url: Option<String>,
+    #[serde(default)]
+    pub duration_ms: i64,
+    #[serde(default)]
+    pub byte_size: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

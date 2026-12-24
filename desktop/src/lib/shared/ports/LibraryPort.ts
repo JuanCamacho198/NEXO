@@ -29,6 +29,8 @@ export type UpsertBookInput = {
   genre?: string | null;
   language?: string | null;
   publicationDate?: string | null;
+  sourceAddonId?: string | null;
+  sourceItemId?: string | null;
 };
 
 export interface LibraryPort {

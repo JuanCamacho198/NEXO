@@ -7,6 +7,8 @@
   import { appState } from '$lib/shared/stores/AppState.svelte';
   import AppRouter from '$lib/shared/ui/layout/AppRouter.svelte';
   import AppModals from '$lib/shared/ui/layout/AppModals.svelte';
+  import AudiobookMiniPlayer from '$lib/features/audiobook/AudiobookMiniPlayer.svelte';
+  import { audiobookPlayerStore } from '$lib/features/audiobook/audiobookPlayerStore.svelte';
   import ImportProgressBanner from '$lib/shared/ui/feedback/ImportProgressBanner.svelte';
   import SyncAuthBanner from '$lib/shared/ui/feedback/SyncAuthBanner.svelte';
   import CustomTitlebar from '$lib/shared/ui/layout/CustomTitlebar.svelte';
@@ -202,5 +204,14 @@
       onOpenBook={(book) => void appState.startReading(book)}
     />
   </main>
+  {#if appState.isInitialized && navigationState.route !== 'audiobook' && audiobookPlayerStore.bookId !== null}
+    <AudiobookMiniPlayer
+      t={appState.t}
+      onOpen={() => {
+        const id = audiobookPlayerStore.bookId;
+        if (id !== null) navigationState.openAudiobook(id);
+      }}
+    />
+  {/if}
 </div>
 <LaunchSplash appReady={appState.isInitialized} />

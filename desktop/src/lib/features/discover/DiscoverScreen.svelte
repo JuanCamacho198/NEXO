@@ -71,6 +71,13 @@
     if (libraryBook) onOpenBook?.(libraryBook);
   }
 
+  async function startListeningNow(): Promise<void> {
+    const bookId = await discoverState.listenNow();
+    if (!bookId) return;
+    const book = libraryState.getBookById(bookId);
+    if (book) onOpenBook?.(book);
+  }
+
   const addonReadSheet = createDiscoverAddonReadSheet((key) => t(key));
   let openedAddonDetailKey: string | null = null;
 
@@ -124,7 +131,7 @@
         void discoverState.loadRailScopeNextPage();
         return;
       }
-      if (discoverState.query.trim() === '') return;
+      if (discoverState.query.trim() === '' && discoverState.mediaFilter !== 'audiobook') return;
       void discoverState.loadNextPage();
     };
     scroller.addEventListener('scroll', onScroll);
@@ -135,9 +142,13 @@
   const searchActive = $derived(
     discoverState.query.trim() !== '' && discoverState.status !== 'idle',
   );
+  /** Audiobook filter browses LibriVox directly, even with an empty query. */
+  const audiobookBrowse = $derived(discoverState.mediaFilter === 'audiobook');
+  const resultsBranchActive = $derived(searchActive || audiobookBrowse);
 
   const showSearchGrid = $derived(
-    searchActive && (discoverState.status === 'loaded' || discoverState.status === 'loadingMore'),
+    resultsBranchActive &&
+      (discoverState.status === 'loaded' || discoverState.status === 'loadingMore'),
   );
 
   /** i18n titles parallel to the index-stable rail plan (en + es resolve here). */
@@ -252,6 +263,7 @@
   <DiscoverFilterBar
     {t}
     {sources}
+    mediaFilter={discoverState.mediaFilter}
     language={discoverState.languageFilter}
     selectedSource={discoverState.selectedSource}
     downloadableOnly={discoverState.downloadableOnly}
@@ -259,6 +271,7 @@
     sort={discoverState.sortOrder}
     showSort={searchActive || scopeView !== null}
     activeFilterCount={totalActiveFilters}
+    onMediaChange={(media) => discoverState.setMediaFilter(media)}
     onLanguageChange={(lang) => discoverState.setLanguageFilter(lang)}
     onSourceChange={(source) => discoverState.selectSource(source)}
     onDownloadableOnlyChange={(enabled) => discoverState.setDownloadableOnly(enabled)}
@@ -275,9 +288,15 @@
       downloadError={discoverState.downloadError}
       progressBytes={discoverState.progressBytes}
       progressTotal={discoverState.progressTotal}
+      progressFraction={discoverState.progressFraction}
+      progressChaptersCompleted={discoverState.progressChaptersCompleted}
+      progressChaptersTotal={discoverState.progressChaptersTotal}
       {t}
       onDismiss={() => discoverState.dismissDetail()}
       onDownload={(option) => void discoverState.startDownload(option)}
+      onListenNow={() => void startListeningNow()}
+      listenNowInFlight={discoverState.listenNowInFlight}
+      listenNowError={discoverState.listenNowError}
       onCancelDownload={() => discoverState.cancelDownload()}
       onRetryDownload={() => void discoverState.retryDownload()}
       onRetryDetail={() => void discoverState.retryDetail()}
@@ -294,10 +313,10 @@
     />
   {/if}
 
-  {#if searchActive}
+  {#if resultsBranchActive}
     <div class="flex flex-col gap-3">
       <h2 class="m-0 text-xl font-bold tracking-[-0.01em] text-(--color-primary)">
-        {t('discover.searchResults')}
+        {searchActive ? t('discover.searchResults') : t('discover.audiobooksTitle')}
       </h2>
       {#if discoverState.status === 'loading'}
         <div class={coverGrid}>
@@ -332,6 +351,7 @@
           {#each filteredSearchBooks as book (book.id)}
             <DiscoverCard
               {book}
+              {t}
               onOpen={(book) => void discoverState.openDetail(book)}
               onPrefetch={(book) => discoverState.prefetchDetail(book)}
             />
@@ -387,6 +407,7 @@
           {#each scopeView.books as book (book.id)}
             <DiscoverCard
               {book}
+              {t}
               onOpen={(book) => void discoverState.openDetail(book)}
               onPrefetch={(book) => discoverState.prefetchDetail(book)}
             />

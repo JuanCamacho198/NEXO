@@ -1,6 +1,8 @@
 export {
   BUILTIN_GUTENDEX,
   BUILTIN_GOOGLEBOOKS,
+  BUILTIN_INTERNET_ARCHIVE,
+  BUILTIN_LIBRIVOX,
   BUILTIN_OPENLIBRARY,
   BUILTIN_STANDARD_EBOOKS,
   addonSource,
@@ -8,6 +10,7 @@ export {
   parseCatalogSource,
 } from './CatalogProvider';
 export type {
+  CatalogAudioTrack,
   CatalogBook,
   CatalogFeaturedSort,
   CatalogFilterOptions,
@@ -42,6 +45,48 @@ export {
   standardEbooksXmlParser,
 } from './StandardEbooksDataSource';
 export {
+  LibriVoxDataSource,
+  LIBRIVOX_API_BASE_URL,
+  LIBRIVOX_ID_PREFIX,
+  LIBRIVOX_LANGUAGES,
+  librivoxCoverUrl,
+  librivoxLanguageCode,
+  librivoxXmlParser,
+  mapLibriVoxBook,
+  parseItunesDuration,
+} from './LibriVoxDataSource';
+export type {
+  LibriVoxAuthorRecord,
+  LibriVoxBookRecord,
+  LibriVoxFeedResponse,
+} from './LibriVoxDataSource';
+export {
+  InternetArchiveDataSource,
+  INTERNET_ARCHIVE_ADVANCED_SEARCH_URL,
+  INTERNET_ARCHIVE_COVER_BASE_URL,
+  INTERNET_ARCHIVE_DOWNLOAD_BASE_URL,
+  INTERNET_ARCHIVE_ID_PREFIX,
+  INTERNET_ARCHIVE_LANGUAGES,
+  INTERNET_ARCHIVE_METADATA_BASE_URL,
+  INTERNET_ARCHIVE_SEARCH_FIELDS,
+  archiveCoverUrl,
+  archiveDownloadUrl,
+  archiveLanguageCode,
+  buildInternetArchiveQuery,
+  buildInternetArchiveSearchUrl,
+  cleanArchiveText,
+  mapArchiveAudioFiles,
+  mapArchiveMetadata,
+  mapArchiveSearchDoc,
+  parseArchiveLengthMs,
+} from './InternetArchiveDataSource';
+export type {
+  ArchiveFileRecord,
+  ArchiveMetadataResponse,
+  ArchiveSearchDoc,
+  ArchiveSearchResponse,
+} from './InternetArchiveDataSource';
+export {
   GoogleBooksDataSource,
   GOOGLE_BOOKS_BASE_URL,
   GOOGLE_BOOKS_MAX_START_INDEX,
@@ -51,6 +96,8 @@ export {
 export {
   GoogleBooksCatalogProvider,
   GutendexCatalogProvider,
+  InternetArchiveCatalogProvider,
+  LibriVoxCatalogProvider,
   StandardEbooksCatalogProvider,
   googleBooksKeyFromEnv,
   googleBooksProviderOrNull,

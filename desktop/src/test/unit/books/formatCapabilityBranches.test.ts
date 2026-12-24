@@ -11,6 +11,7 @@ vi.mock('$lib/shared/books/bookFormat', async (importOriginal) => {
   const swapped: Record<BookFormat, FormatCapabilities> = {
     epub: real.BOOK_FORMAT_CAPABILITIES.pdf,
     pdf: real.BOOK_FORMAT_CAPABILITIES.epub,
+    audiobook: real.BOOK_FORMAT_CAPABILITIES.audiobook,
   };
   return {
     ...real,

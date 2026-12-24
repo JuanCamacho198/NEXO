@@ -185,6 +185,61 @@ class BookImportStateHolder(
     }
 
     /**
+     * Import a local audiobook from one or more `.mp3` / `.m4b` files.
+     * Uses the same state transitions and events as the document imports.
+     */
+    fun importLocalAudiobook(
+        files: List<File>,
+        fallbackTitle: String?,
+        onFinished: (() -> Unit)? = null,
+    ) {
+        if (activeUser.isAnonymous()) {
+            onImportEvent(LibraryImportEvent.Failure(ANONYMOUS_IMPORT_REFUSED))
+            onFinished?.invoke()
+            return
+        }
+
+        _state.update { BookImportState.Extracting(EXTRACTING_PROGRESS) }
+        onStateChanged(_state.value)
+
+        scope.launch(mainDispatcher) {
+            try {
+                delay(STAGE_DELAY_MS)
+                _state.update { BookImportState.Analyzing(ANALYZING_PROGRESS) }
+                onStateChanged(_state.value)
+
+                delay(STAGE_DELAY_MS)
+                _state.update { BookImportState.Saving(SAVING_PROGRESS) }
+                onStateChanged(_state.value)
+
+                val result =
+                    libraryRepository.importLocalAudiobook(
+                        userId = activeUser.requireUserId(),
+                        files = files,
+                        fallbackTitle = fallbackTitle,
+                    )
+
+                result.fold(
+                    onSuccess = { book ->
+                        onImportEvent(LibraryImportEvent.Success(book.title))
+                    },
+                    onFailure = { error ->
+                        onImportEvent(
+                            LibraryImportEvent.Failure(
+                                error.message ?: "Failed to import audiobook",
+                            ),
+                        )
+                    },
+                )
+            } finally {
+                _state.update { BookImportState.Idle }
+                onStateChanged(_state.value)
+                onFinished?.invoke()
+            }
+        }
+    }
+
+    /**
      * Force-resets the import state to [BookImportState.Idle].
      *
      * Defense-in-depth used by the NavHost overlay watchdog: guarantees a

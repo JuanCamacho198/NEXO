@@ -276,6 +276,14 @@ class GoogleDriveSyncService(
         }
 
         val localFile = File(book.filePath)
+        if (book.format == com.nexo.domain.model.BookFormat.AUDIOBOOK.id || localFile.isDirectory) {
+            // Audiobooks are multi-file directories (or streaming-only rows with
+            // no local bytes yet); Drive cold backup uploads single document
+            // files, so acknowledge the outbox op instead of retrying a missing
+            // binary forever and surfacing a sync error snackbar.
+            DebugLog.info(COMPONENT, "pushBook skipped for ${book.id}: audiobook binary is not uploaded to Drive")
+            return Result.success(Unit)
+        }
         if (!localFile.exists()) {
             return Result.failure(
                 AppError(

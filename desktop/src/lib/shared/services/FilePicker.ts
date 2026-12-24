@@ -39,6 +39,23 @@ export async function pickFile(): Promise<FilePickerResult | null> {
   };
 }
 
+export async function pickFiles(): Promise<FilePickerResult[]> {
+  const selected = await open({
+    multiple: true,
+    filters,
+    title: 'Select books or audiobook files',
+  });
+  if (!selected) return [];
+  const paths = Array.isArray(selected) ? selected : [selected];
+  return paths.map((filePath) => {
+    const parts = filePath.split(/[\\/]/);
+    return {
+      path: filePath,
+      name: parts[parts.length - 1],
+    };
+  });
+}
+
 export async function pickImage(): Promise<FilePickerResult | null> {
   const selected = await open({
     multiple: false,

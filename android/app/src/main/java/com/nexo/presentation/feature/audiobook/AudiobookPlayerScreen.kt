@@ -1,0 +1,524 @@
+package com.nexo.presentation.feature.audiobook
+
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.nexo.R
+import com.nexo.data.audiobook.ParakeetTranscriptionEngine
+import com.nexo.data.audiobook.TranscriptionModels
+import com.nexo.data.audiobook.TranscriptionRuntimeUnavailableException
+import com.nexo.data.audiobook.WhisperTranscriptionEngine
+import com.nexo.ui.layout.withoutBottom
+import com.nexo.ui.theme.nexoColors
+import kotlinx.coroutines.launch
+
+internal val COVER_WIDTH = 200.dp
+internal val COVER_HEIGHT = 280.dp
+internal val COMPACT_COVER_WIDTH = 92.dp
+internal val COMPACT_COVER_HEIGHT = 124.dp
+internal val SLEEP_TIMER_MINUTES = listOf(15, 30, 45, 60)
+internal const val COMPANION_DRAG_THRESHOLD_PX = 60f
+internal const val WAVEFORM_PULSE_MIN = 0.82f
+internal const val WAVEFORM_PULSE_DURATION_MS = 900
+
+internal enum class CompanionLayout { COLLAPSED, SPLIT, FULLSCREEN }
+
+internal enum class FollowAlongTab { AUDIO, TEXT }
+
+@Composable
+fun AudiobookPlayerScreen(
+    contentPadding: PaddingValues,
+    bookId: String,
+    controller: AudiobookPlayerController,
+    onNavigateBack: () -> Unit,
+) {
+    val state by controller.state.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val bookmarkSavedMessage = stringResource(R.string.audiobook_player_bookmark_saved)
+    LaunchedEffect(controller) {
+        controller.events.collect { event ->
+            when (event) {
+                is AudiobookPlayerEvent.BookmarkSaved -> snackbarHostState.showSnackbar(bookmarkSavedMessage)
+            }
+        }
+    }
+    var requested by rememberSaveable(bookId) { mutableStateOf(false) }
+    LaunchedEffect(bookId) {
+        if (controller.state.value.bookId != bookId) {
+            controller.playBook(bookId)
+        }
+        requested = true
+    }
+
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(nexoColors.background)
+                .padding(contentPadding.withoutBottom()),
+    ) {
+        when {
+            state.bookId != bookId && (!requested || state.isLoading) -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center),
+                    color = nexoColors.accentOrange,
+                )
+            }
+
+            state.bookId != bookId -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.audiobook_player_no_book),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = nexoColors.textSecondary,
+                    )
+                }
+            }
+
+            else -> {
+                AudiobookPlayerContent(
+                    state = state,
+                    controller = controller,
+                    onNavigateBack = onNavigateBack,
+                    snackbarHostState = snackbarHostState,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AudiobookPlayerContent(
+    state: AudiobookPlaybackUiState,
+    controller: AudiobookPlayerController,
+    onNavigateBack: () -> Unit,
+    snackbarHostState: SnackbarHostState,
+) {
+    val darkTheme = nexoColors.background.luminance() < 0.5f
+    var companionLayout by rememberSaveable { mutableStateOf(CompanionLayout.COLLAPSED) }
+    var companionTab by rememberSaveable { mutableStateOf(FollowAlongTab.AUDIO) }
+    var showSleepSheet by remember { mutableStateOf(false) }
+    var showChaptersSheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val activeBookId = state.bookId.orEmpty()
+    val transcriptStore =
+        remember(controller, activeBookId) {
+            ReadAlongTranscriptStore(
+                context = context,
+                scope = scope,
+                bookId = activeBookId,
+                transcriptSync = controller.transcriptSync,
+            )
+        }
+    val currentTrack = state.currentTrack
+    LaunchedEffect(currentTrack?.id, currentTrack?.localPath, currentTrack?.durationMs) {
+        transcriptStore.ensureSidecar(currentTrack)
+    }
+    val transcriptPicker =
+        rememberLauncherForActivityResult(contract = ActivityResultContracts.GetContent()) { uri ->
+            transcriptStore.applyPickedTranscript(uri, controller.state.value.currentTrack)
+        }
+    val currentTranscript = transcriptStore.transcriptFor(currentTrack)
+    val transcriptPositionMs = state.positionMs
+    val loadTranscript: () -> Unit = { transcriptPicker.launch("*/*") }
+    val generateTranscript: () -> Unit = {
+        val track = controller.state.value.currentTrack
+        val manager = controller.transcriptionManager
+        if (track == null || manager == null) {
+            transcriptStore.statusMessage = TranscriptionRuntimeUnavailableException("whisper").message
+        } else {
+            val model = TranscriptionModels.resolveOrDefault(TranscriptionPreferences(context).activeModelId())
+            val engine =
+                if (model.engine == "parakeet") {
+                    ParakeetTranscriptionEngine()
+                } else {
+                    WhisperTranscriptionEngine()
+                }
+            scope.launch {
+                transcriptStore.generateTranscript(
+                    track = track,
+                    engine = engine,
+                    modelDir = manager.modelDir(model.id),
+                    language = null,
+                )
+            }
+        }
+    }
+    val seekToCue: (com.nexo.data.audiobook.AudiobookCue) -> Unit = { cue ->
+        controller.seekTo(controller.state.value.currentTrackIndex, cue.startMs)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AmbientCoverBackdrop(
+            coverPath = state.coverPath,
+            darkTheme = darkTheme,
+            modifier = Modifier.matchParentSize(),
+        )
+        when (companionLayout) {
+            CompanionLayout.COLLAPSED -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    PlayerTopBar(
+                        title = stringResource(R.string.audiobook_player_now_playing),
+                        layout = companionLayout,
+                        onBack = onNavigateBack,
+                        onSelectLayout = { companionLayout = it },
+                    )
+                    FullPlayerBody(
+                        state = state,
+                        controller = controller,
+                        onOpenChapters = { showChaptersSheet = true },
+                        onOpenTimer = { showSleepSheet = true },
+                        onOpenSpeed = { showSpeedSheet = true },
+                        onDownloadOffline = controller.offlineDownload::download,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                    FollowAlongPeekCard(
+                        title = stringResource(R.string.audiobook_player_follow_along),
+                        selectedTab = companionTab,
+                        onSelectTab = { companionTab = it },
+                        onExpand = { companionLayout = CompanionLayout.SPLIT },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            CompanionLayout.SPLIT -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    PlayerTopBar(
+                        title = stringResource(R.string.audiobook_player_now_playing),
+                        layout = companionLayout,
+                        onBack = onNavigateBack,
+                        onSelectLayout = { companionLayout = it },
+                    )
+                    CompactPlayerBody(
+                        state = state,
+                        controller = controller,
+                        modifier = Modifier.weight(0.44f).fillMaxWidth(),
+                    )
+                    CompanionPanel(
+                        state = state,
+                        controller = controller,
+                        selectedTab = companionTab,
+                        layout = companionLayout,
+                        onSelectTab = { companionTab = it },
+                        onLayoutChange = { companionLayout = it },
+                        transcript = currentTranscript,
+                        transcriptPositionMs = transcriptPositionMs,
+                        transcriptStatus = transcriptStore.statusMessage,
+                        transcriptSyncing = transcriptStore.syncing,
+                        onLoadTranscript = loadTranscript,
+                        onGenerateTranscript = generateTranscript,
+                        onSeekToCue = seekToCue,
+                        modifier = Modifier.weight(0.56f).fillMaxWidth(),
+                    )
+                }
+            }
+
+            CompanionLayout.FULLSCREEN -> {
+                CompanionPanel(
+                    state = state,
+                    controller = controller,
+                    selectedTab = companionTab,
+                    layout = companionLayout,
+                    onSelectTab = { companionTab = it },
+                    onLayoutChange = { companionLayout = it },
+                    transcript = currentTranscript,
+                    transcriptPositionMs = transcriptPositionMs,
+                    transcriptStatus = transcriptStore.statusMessage,
+                    transcriptSyncing = transcriptStore.syncing,
+                    onLoadTranscript = loadTranscript,
+                    onGenerateTranscript = generateTranscript,
+                    onSeekToCue = seekToCue,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                FloatingAudioBar(
+                    state = state,
+                    controller = controller,
+                    onCollapse = { companionLayout = CompanionLayout.SPLIT },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
+        }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp, vertical = if (companionLayout == CompanionLayout.COLLAPSED) 110.dp else 96.dp),
+        )
+    }
+
+    if (showSleepSheet) {
+        SleepTimerSheet(
+            state = state,
+            onSelectMinutes = { minutes ->
+                controller.setSleepTimer(minutes)
+                showSleepSheet = false
+            },
+            onSelectEndOfChapter = {
+                controller.setSleepTimerEndOfChapter()
+                showSleepSheet = false
+            },
+            onTurnOff = {
+                controller.clearSleepTimer()
+                showSleepSheet = false
+            },
+            onDismiss = { showSleepSheet = false },
+        )
+    }
+
+    if (showChaptersSheet) {
+        ChapterListSheet(
+            state = state,
+            onSelectTrack = { index ->
+                controller.seekTo(index, 0L)
+                showChaptersSheet = false
+            },
+            onDismiss = { showChaptersSheet = false },
+        )
+    }
+
+    if (showSpeedSheet) {
+        SpeedPickerSheet(
+            currentSpeed = state.playbackSpeed,
+            skipSilence = state.skipSilence,
+            volumeBoost = state.volumeBoost,
+            onSelectSpeed = { speed ->
+                controller.setPlaybackSpeed(speed)
+                showSpeedSheet = false
+            },
+            onToggleSkipSilence = controller::setSkipSilence,
+            onSelectVolumeBoost = controller::setVolumeBoost,
+            onDismiss = { showSpeedSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun AmbientCoverBackdrop(
+    coverPath: String?,
+    darkTheme: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = nexoColors
+    Box(modifier = modifier) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !coverPath.isNullOrBlank()) {
+            val context = LocalContext.current
+            val imageRequest =
+                remember(context, coverPath) {
+                    ImageRequest
+                        .Builder(context)
+                        .data(coverPath)
+                        .crossfade(true)
+                        .build()
+                }
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = if (darkTheme) 0.6f else 0.45f,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .scale(1.25f)
+                        .blur(48.dp),
+            )
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    colors.background.copy(alpha = if (darkTheme) 0.58f else 0.72f),
+                                    colors.background.copy(alpha = if (darkTheme) 0.82f else 0.88f),
+                                    colors.background.copy(alpha = 0.96f),
+                                ),
+                            ),
+                        ),
+            )
+        } else {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    colors.accentOrange.copy(alpha = if (darkTheme) 0.28f else 0.22f),
+                                    colors.background,
+                                    colors.background,
+                                ),
+                            ),
+                        ),
+            )
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    colors.accentOrange.copy(alpha = if (darkTheme) 0.22f else 0.16f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerTopBar(
+    title: String,
+    layout: CompanionLayout,
+    onBack: () -> Unit,
+    onSelectLayout: (CompanionLayout) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = nexoColors
+    var menuExpanded by remember { mutableStateOf(false) }
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+    ) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.CenterStart),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.audiobook_player_close),
+                tint = colors.textPrimary,
+                modifier = Modifier.size(30.dp),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textPrimary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.align(Alignment.Center),
+        )
+        IconButton(
+            onClick = { menuExpanded = true },
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = stringResource(R.string.audiobook_player_layout_menu),
+                tint = colors.textPrimary,
+            )
+        }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            modifier = Modifier.background(colors.surface),
+        ) {
+            LayoutMenuItem(
+                label = stringResource(R.string.audiobook_player_layout_audio),
+                selected = layout == CompanionLayout.COLLAPSED,
+                onClick = {
+                    onSelectLayout(CompanionLayout.COLLAPSED)
+                    menuExpanded = false
+                },
+            )
+            LayoutMenuItem(
+                label = stringResource(R.string.audiobook_player_layout_split),
+                selected = layout == CompanionLayout.SPLIT,
+                onClick = {
+                    onSelectLayout(CompanionLayout.SPLIT)
+                    menuExpanded = false
+                },
+            )
+            LayoutMenuItem(
+                label = stringResource(R.string.audiobook_player_layout_fullscreen),
+                selected = layout == CompanionLayout.FULLSCREEN,
+                onClick = {
+                    onSelectLayout(CompanionLayout.FULLSCREEN)
+                    menuExpanded = false
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LayoutMenuItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = nexoColors
+    DropdownMenuItem(
+        text = { Text(text = label, color = if (selected) colors.accentOrange else colors.textPrimary) },
+        leadingIcon = {
+            if (selected) {
+                Icon(imageVector = Icons.Rounded.Check, contentDescription = null, tint = colors.accentOrange)
+            } else {
+                Spacer(modifier = Modifier.size(24.dp))
+            }
+        },
+        onClick = onClick,
+    )
+}

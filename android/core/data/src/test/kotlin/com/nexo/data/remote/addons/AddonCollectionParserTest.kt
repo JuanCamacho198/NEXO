@@ -145,7 +145,7 @@ class AddonCollectionParserTest {
         val catalogWithoutMeta =
             catalogManifestJson(id = "org.example.noMeta").put("resources", JSONArray().put("catalog"))
         val reservedType =
-            catalogManifestJson(id = "org.example.reserved").put("types", JSONArray().put("audiobook"))
+            catalogManifestJson(id = "org.example.reserved").put("types", JSONArray().put("comic"))
         val notAnObject = JSONObject().put("transportUrl", "https://x.example/m.json").put("manifest", "nope")
         val parsed =
             AddonCollectionParser.parse(

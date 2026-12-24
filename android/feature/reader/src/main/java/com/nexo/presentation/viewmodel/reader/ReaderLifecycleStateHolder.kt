@@ -495,7 +495,7 @@ class ReaderLifecycleStateHolder(
         val cfi = highlight.cfiRange
         when (val position = ReadingPosition.decode(cfi)) {
             is ReadingPosition.PdfPage -> navigator.goToPdfPage(position.pageIndex)
-            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, null -> {
+            is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> {
                 val locatorJson = highlight.locatorJson
                 val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
                 if (locator != null) {

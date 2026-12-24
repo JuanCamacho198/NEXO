@@ -1,6 +1,7 @@
 package com.nexo.data.repository
 
 import com.nexo.data.epub.EpubParserService
+import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.ReadingProgressDao
 import com.nexo.data.local.dao.ReadingStatsDao
@@ -125,6 +126,28 @@ class LibraryRepositoryImplDeleteFileTest {
         }
 
     @Test
+    fun audiobookDelete_removesChapterFolderAndTracks() =
+        runBlocking {
+            val bookId = "audio-book"
+            val folder = File(tempRoot, "audiobooks/$bookId").apply { mkdirs() }
+            val chapter = File(folder, "001.mp3").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val gate = FakeSettleGate(settled = true)
+            val bookDao = mockk<BookDao>(relaxed = true)
+            coEvery { bookDao.getBookById(bookId, TEST_USER_ID) } returns
+                bookEntity(bookId, folder.absolutePath).copy(format = "audiobook")
+            every { bookDao.observeAllBooks(any()) } returns flowOf(emptyList())
+            val trackDao = mockk<AudiobookTrackDao>(relaxed = true)
+            val repository = repository(bookDao, mockk(relaxed = true), gate, trackDao)
+
+            val result = repository.deleteBook(bookId, TEST_USER_ID)
+
+            assertTrue(result.isSuccess)
+            assertFalse("chapter folder must be deleted recursively", folder.exists())
+            assertFalse(chapter.exists())
+            coVerify { trackDao.deleteTracksForBook(bookId) }
+        }
+
+    @Test
     fun contentUriBacked_delete_leavesExternalPathUntouched() =
         runBlocking {
             val bookId = "saf-book"
@@ -144,6 +167,7 @@ class LibraryRepositoryImplDeleteFileTest {
         bookDao: BookDao,
         outboxDao: SyncOutboxDao,
         gate: SyncSettleGate,
+        audiobookTrackDao: AudiobookTrackDao? = null,
     ): LibraryRepositoryImpl =
         LibraryRepositoryImpl(
             appContext = mockk { every { filesDir } returns tempRoot },
@@ -154,6 +178,7 @@ class LibraryRepositoryImplDeleteFileTest {
             coverStorage = FakeCoverStorage(),
             readingProgressDao = mockk<ReadingProgressDao>(relaxed = true),
             outboxDao = outboxDao,
+            audiobookTrackDao = audiobookTrackDao,
             settleGate = gate,
         )
 

@@ -1,0 +1,160 @@
+package com.nexo.presentation.feature.audiobook
+
+import android.content.Intent
+import android.media.audiofx.LoudnessEnhancer
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+
+/**
+ * Background playback host for offline and streamed audiobooks.
+ *
+ * The [MediaSession] lets Android render the notification, lockscreen,
+ * Bluetooth and headphone controls without custom notification code.
+ * Skip-silence is applied directly to the native [ExoPlayer], and volume boost
+ * uses [LoudnessEnhancer] against the player audio session (guarded so devices
+ * without audiofx never crash).
+ */
+@OptIn(UnstableApi::class)
+class AudiobookPlaybackService : MediaSessionService() {
+    private var mediaSession: MediaSession? = null
+
+    private val playerListener =
+        object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                applyVolumeBoost()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) applyVolumeBoost()
+            }
+        }
+
+    override fun onCreate() {
+        super.onCreate()
+        val audioAttributes =
+            AudioAttributes
+                .Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                .build()
+        val player =
+            ExoPlayer
+                .Builder(this)
+                .setAudioAttributes(audioAttributes, true)
+                .setHandleAudioBecomingNoisy(true)
+                .build()
+        player.addListener(playerListener)
+        bindPlayer(player)
+        mediaSession = MediaSession.Builder(this, player).build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player
+        val shouldStop =
+            player == null ||
+                !player.playWhenReady ||
+                player.mediaItemCount == 0 ||
+                player.playbackState == Player.STATE_ENDED
+        if (shouldStop) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        mediaSession?.run {
+            player.removeListener(playerListener)
+            player.release()
+            release()
+        }
+        mediaSession = null
+        unbindPlayer()
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        private var activePlayer: ExoPlayer? = null
+
+        @Volatile
+        private var activeEnhancer: LoudnessEnhancer? = null
+
+        @Volatile
+        private var enhancerSessionId: Int = 0
+
+        @Volatile
+        var skipSilenceEnabled: Boolean = false
+            private set
+
+        @Volatile
+        var volumeBoostMillibels: Int = 0
+            private set
+
+        fun setSkipSilenceEnabled(enabled: Boolean) {
+            skipSilenceEnabled = enabled
+            runCatching { activePlayer?.skipSilenceEnabled = enabled }
+        }
+
+        fun setVolumeBoostMillibels(gainMillibels: Int) {
+            volumeBoostMillibels = gainMillibels.coerceAtLeast(0)
+            applyVolumeBoost()
+        }
+
+        internal fun refreshVolumeBoost() {
+            applyVolumeBoost()
+        }
+
+        private fun bindPlayer(player: ExoPlayer) {
+            activePlayer = player
+            runCatching { player.skipSilenceEnabled = skipSilenceEnabled }
+            applyVolumeBoost()
+        }
+
+        private fun unbindPlayer() {
+            releaseEnhancer()
+            activePlayer = null
+        }
+
+        private fun applyVolumeBoost() {
+            val player = activePlayer ?: return
+            val gain = volumeBoostMillibels
+            val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
+            if (gain <= 0 || sessionId <= 0) {
+                releaseEnhancer()
+                return
+            }
+            try {
+                val existing = activeEnhancer
+                if (existing != null && enhancerSessionId == sessionId) {
+                    existing.setTargetGain(gain)
+                    existing.enabled = true
+                    return
+                }
+                releaseEnhancer()
+                val enhancer = LoudnessEnhancer(sessionId)
+                enhancer.setTargetGain(gain)
+                enhancer.enabled = true
+                activeEnhancer = enhancer
+                enhancerSessionId = sessionId
+            } catch (_: Throwable) {
+                releaseEnhancer()
+            }
+        }
+
+        private fun releaseEnhancer() {
+            runCatching {
+                activeEnhancer?.enabled = false
+                activeEnhancer?.release()
+            }
+            activeEnhancer = null
+            enhancerSessionId = 0
+        }
+    }
+}

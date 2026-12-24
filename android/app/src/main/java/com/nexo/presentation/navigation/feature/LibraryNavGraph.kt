@@ -9,9 +9,11 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
+import com.nexo.domain.model.BookFormat
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.feature.library.LibraryScreen
 import com.nexo.presentation.navigation.NexoDestination
+import com.nexo.presentation.navigation.audiobookPlayerRoute
 import com.nexo.presentation.navigation.importMimeTypes
 import com.nexo.presentation.navigation.navigateToSettingsTab
 import com.nexo.presentation.navigation.rememberImportLauncher
@@ -52,7 +54,11 @@ fun NavGraphBuilder.libraryGraph(
             identity = topBarIdentity,
             onBookSelected = { bookId, filePath, format ->
                 onSelectBook(bookId, filePath, format)
-                navController.navigate("book_detail/$bookId")
+                if (format == BookFormat.AUDIOBOOK.id) {
+                    navController.navigate(audiobookPlayerRoute(bookId)) { launchSingleTop = true }
+                } else {
+                    navController.navigate("book_detail/$bookId")
+                }
             },
             onEditBook = { bookId ->
                 navController.navigate("book_edit/$bookId")

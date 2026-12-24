@@ -227,3 +227,108 @@ open class StandardEbooksCatalogProvider(
             CatalogSourceInfo(BUILTIN_STANDARD_EBOOKS, PROVIDER_LABEL_STANDARD_EBOOKS, CatalogSourceKind.BUILTIN),
         )
 }
+
+/**
+ * LibriVox: public-domain audiobooks over the JSON feed and per-book RSS feeds.
+ * Search/browse answers the feed page; detail fetches the JSON record plus its
+ * RSS track list. Featured/topic fail closed like the other built-ins without
+ * a verified ordering.
+ */
+open class LibriVoxCatalogProvider(
+    private val ds: LibriVoxDataSource,
+) : CatalogProvider {
+    override suspend fun search(
+        query: String,
+        page: Int,
+    ): PagedResult {
+        val result = ds.search(query, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val result = ds.search(query, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun getDetails(id: String): CatalogBook {
+        if (!id.startsWith(LIBRIVOX_ID_PREFIX)) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        val rawId = id.removePrefix(LIBRIVOX_ID_PREFIX)
+        val numericId = rawId.toIntOrNull()
+        if (numericId == null || numericId < 1) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        return ds.getBookDetail(rawId)
+    }
+
+    override fun resolveDownloadUrl(
+        formats: Map<String, String>,
+        preferEpub: Boolean,
+    ): String =
+        com.nexo.data.remote.catalog
+            .resolveDownloadUrl(formats, preferEpub)
+
+    override fun supportsSearch(): Boolean = true
+
+    override fun listSources(): List<CatalogSourceInfo> =
+        listOf(
+            CatalogSourceInfo(BUILTIN_LIBRIVOX, PROVIDER_LABEL_LIBRIVOX, CatalogSourceKind.BUILTIN),
+        )
+}
+
+/**
+ * Internet Archive: public-domain `audio_bookspoetry` items (excluding the
+ * LibriVox collection so the two built-ins do not duplicate each other).
+ */
+open class InternetArchiveCatalogProvider(
+    private val ds: InternetArchiveDataSource,
+) : CatalogProvider {
+    override suspend fun search(
+        query: String,
+        page: Int,
+    ): PagedResult {
+        val result = ds.search(query, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val result = ds.search(query, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun getDetails(id: String): CatalogBook {
+        if (!id.startsWith(INTERNET_ARCHIVE_ID_PREFIX)) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        val rawId = id.removePrefix(INTERNET_ARCHIVE_ID_PREFIX).trim()
+        if (rawId.isEmpty() || rawId.contains('/')) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        return ds.getBookDetail(rawId)
+    }
+
+    override fun resolveDownloadUrl(
+        formats: Map<String, String>,
+        preferEpub: Boolean,
+    ): String =
+        com.nexo.data.remote.catalog
+            .resolveDownloadUrl(formats, preferEpub)
+
+    override fun supportsSearch(): Boolean = true
+
+    override fun listSources(): List<CatalogSourceInfo> =
+        listOf(
+            CatalogSourceInfo(BUILTIN_INTERNET_ARCHIVE, PROVIDER_LABEL_INTERNET_ARCHIVE, CatalogSourceKind.BUILTIN),
+        )
+}

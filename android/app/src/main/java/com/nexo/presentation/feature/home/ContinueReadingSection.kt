@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.isAudiobook
 import com.nexo.ui.components.atoms.CoverThumbnail
 import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.components.molecules.BookContextMenuTrigger
@@ -288,9 +291,9 @@ private fun ChapterRow(book: Book) {
     if (chapterCount == null || chapterCount <= 0) return
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(
-            imageVector = NexoIcons.BookOpen,
+            imageVector = if (book.isAudiobook()) Icons.Rounded.Headphones else NexoIcons.BookOpen,
             contentDescription = null,
-            tint = colors.textSecondary,
+            tint = if (book.isAudiobook()) colors.accentOrange else colors.textSecondary,
             modifier = Modifier.size(14.dp),
         )
         Text(

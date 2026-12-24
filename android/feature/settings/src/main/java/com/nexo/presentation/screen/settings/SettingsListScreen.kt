@@ -96,6 +96,7 @@ fun SettingsListScreen(
     onNavigateToAddons: () -> Unit = {},
     onShowToursAgain: (() -> Unit)? = null,
     bottomInset: Dp = 0.dp,
+    extraContent: (@Composable () -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val toursResetText = stringResource(R.string.settings_tours_reset_done)
@@ -292,6 +293,8 @@ fun SettingsListScreen(
         // PP-3: privacy notice + telemetry opt-out (stops SENDING; the
         // Android DSN is compile-time, so this vetoes at the SDK hooks).
         PrivacyTelemetrySection(context = context)
+
+        extraContent?.invoke()
 
         DebugModeSection(
             debugEnabled = debugEnabled,

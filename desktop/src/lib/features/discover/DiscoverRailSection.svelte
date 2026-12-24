@@ -100,7 +100,7 @@
     </div>
     <div class={railGrid}>
       {#each visible as book (book.id)}
-        <DiscoverCard {book} {onOpen} {onPrefetch} />
+        <DiscoverCard {book} {onOpen} {onPrefetch} {t} />
       {/each}
     </div>
   </section>

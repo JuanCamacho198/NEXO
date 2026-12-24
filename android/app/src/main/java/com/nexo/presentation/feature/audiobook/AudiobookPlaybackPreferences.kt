@@ -1,0 +1,74 @@
+package com.nexo.presentation.feature.audiobook
+
+import android.content.Context
+import com.nexo.data.audiobook.TranscriptionModels
+
+/** Volume boost levels mapped to LoudnessEnhancer target gain in millibels. */
+enum class AudiobookVolumeBoost(
+    val gainMillibels: Int,
+) {
+    OFF(0),
+    MEDIUM(600),
+    HIGH(1200),
+    ;
+
+    companion object {
+        fun fromName(raw: String?): AudiobookVolumeBoost = entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: OFF
+    }
+}
+
+data class AudiobookAudioSettings(
+    val skipSilence: Boolean = false,
+    val volumeBoost: AudiobookVolumeBoost = AudiobookVolumeBoost.OFF,
+)
+
+interface AudiobookAudioSettingsStore {
+    fun load(): AudiobookAudioSettings
+
+    fun save(settings: AudiobookAudioSettings)
+}
+
+class SharedPreferencesAudiobookAudioSettingsStore(
+    context: Context,
+) : AudiobookAudioSettingsStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun load(): AudiobookAudioSettings =
+        AudiobookAudioSettings(
+            skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
+            volumeBoost = AudiobookVolumeBoost.fromName(prefs.getString(KEY_VOLUME_BOOST, null)),
+        )
+
+    override fun save(settings: AudiobookAudioSettings) {
+        prefs
+            .edit()
+            .putBoolean(KEY_SKIP_SILENCE, settings.skipSilence)
+            .putString(KEY_VOLUME_BOOST, settings.volumeBoost.name)
+            .apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "audiobook_audio_settings"
+        const val KEY_SKIP_SILENCE = "skip_silence"
+        const val KEY_VOLUME_BOOST = "volume_boost"
+    }
+}
+
+/** Active on-device transcription model selection. */
+class TranscriptionPreferences(
+    context: Context,
+) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun activeModelId(): String = TranscriptionModels.find(prefs.getString(KEY_ACTIVE_MODEL, null))?.id ?: TranscriptionModels.DEFAULT_MODEL_ID
+
+    fun setActiveModelId(modelId: String) {
+        if (TranscriptionModels.find(modelId) == null) return
+        prefs.edit().putString(KEY_ACTIVE_MODEL, modelId).apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "transcription_settings"
+        const val KEY_ACTIVE_MODEL = "active_model_id"
+    }
+}

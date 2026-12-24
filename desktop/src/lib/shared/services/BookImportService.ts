@@ -9,6 +9,7 @@ import { computeContentHash } from '$lib/shared/sync/contentHash';
 
 export type BookImportInput = {
   sourcePath: string;
+  sourcePaths?: string[];
   title?: string;
   author?: string;
   format: string;
@@ -111,6 +112,7 @@ export async function importBook(
     const book = await invoke<BookDto>('importBook', {
       input: {
         sourcePath,
+        sourcePaths: input.sourcePaths,
         title: input.title,
         author: input.author,
         format: input.format,

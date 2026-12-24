@@ -239,8 +239,10 @@ object AddonManifestParserV3 {
     private fun parseCatalogEntry(value: Any?): AddonCatalogEntryV3? {
         if (value !is JSONObject) invalid("catalog entry must be an object")
         val type = parseBoundedString(value.opt("type"), "catalog type", MAX_CATALOG_ENTRY_CHARS)
-        // Other declared types install successfully and contribute nothing.
-        if (type != AddonProtocolConstants.TYPE_BOOK) return null
+        assertSupportedType(type)
+        // Supported catalog types are book and audiobook; other declared types
+        // install successfully and contribute nothing.
+        if (type != AddonProtocolConstants.TYPE_BOOK && type != AddonProtocolConstants.TYPE_AUDIOBOOK) return null
 
         val extra = parseExtraArgs(if (value.has("extra")) value.opt("extra") else null)
         return AddonCatalogEntryV3(

@@ -43,6 +43,7 @@ const formatSchema = z.preprocess(
 
 const bookImportInputSchema = z.object({
   sourcePath: z.string().trim().min(1),
+  sourcePaths: z.array(z.string().trim().min(1)).optional(),
   title: z.string().trim().min(1).optional(),
   author: z.string().trim().min(1).optional(),
   format: formatSchema,

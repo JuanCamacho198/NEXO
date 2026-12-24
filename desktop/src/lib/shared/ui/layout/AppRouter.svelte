@@ -36,6 +36,7 @@
   type LibraryShelfModule =
     typeof import('$lib/features/library/components/LibraryShelfScreen.svelte');
   type ReaderWorkspaceModule = typeof import('$lib/features/reader/chrome/ReaderWorkspace.svelte');
+  type AudiobookPlayerModule = typeof import('$lib/features/audiobook/AudiobookPlayerShell.svelte');
   type HighlightsViewModule =
     typeof import('$lib/features/highlights/components/HighlightsView.svelte');
   type StatsViewModule =
@@ -50,6 +51,7 @@
 
   let libraryShelfPromise: Promise<LibraryShelfModule> | null = null;
   let readerWorkspacePromise: Promise<ReaderWorkspaceModule> | null = null;
+  let audiobookPlayerPromise: Promise<AudiobookPlayerModule> | null = null;
   let highlightsViewPromise: Promise<HighlightsViewModule> | null = null;
   let statsViewPromise: Promise<StatsViewModule> | null = null;
   let welcomeScreenPromise: Promise<WelcomeScreenModule> | null = null;
@@ -62,6 +64,8 @@
     (libraryShelfPromise ??= import('$lib/features/library/components/LibraryShelfScreen.svelte'));
   const loadReaderWorkspace = (): Promise<ReaderWorkspaceModule> =>
     (readerWorkspacePromise ??= import('$lib/features/reader/chrome/ReaderWorkspace.svelte'));
+  const loadAudiobookPlayer = (): Promise<AudiobookPlayerModule> =>
+    (audiobookPlayerPromise ??= import('$lib/features/audiobook/AudiobookPlayerShell.svelte'));
   const loadHighlightsView = (): Promise<HighlightsViewModule> =>
     (highlightsViewPromise ??= import('$lib/features/highlights/components/HighlightsView.svelte'));
   const loadStatsView = (): Promise<StatsViewModule> =>
@@ -411,6 +415,18 @@
                   />
                 {/await}
               </section>
+            </div>
+          {:else if navigationState.route === 'audiobook'}
+            <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>
+              {#await loadAudiobookPlayer() then { default: AudiobookPlayerShell }}
+                <AudiobookPlayerShell
+                  book={libraryState.getBookById(navigationState.audiobookBookId ?? '') ?? null}
+                  t={appState.t}
+                  onBack={() => navigationState.closeAudiobook()}
+                  onOpenTranscriptionSettings={() =>
+                    navigationState.navigateToSettings('almacenamiento')}
+                />
+              {/await}
             </div>
           {:else}
             <div transition:fly={{ x: 0, y: 20, duration: 200, opacity: 0 }}>

@@ -1,0 +1,345 @@
+<script lang="ts">
+  import { tick, untrack } from 'svelte';
+  import Bookmark from 'lucide-svelte/icons/bookmark';
+  import type { MessageKey } from '$lib/shared/i18n/messages.en';
+  import type { ReaderBook } from '$lib/shared/types';
+  import type { AudioPosition } from '$lib/shared/sync/audiobookProgress';
+  import { createBookmarksState } from '$lib/features/reader/chrome/bookmarksState.svelte';
+  import {
+    audiobookPlayerStore,
+    type AudiobookPlaybackRate,
+    type AudiobookPlayerStore,
+    type SleepTimerMode,
+  } from './audiobookPlayerStore.svelte';
+  import AudiobookCompanionPanel from './AudiobookCompanionPanel.svelte';
+  import AudiobookFullscreenBar from './AudiobookFullscreenBar.svelte';
+  import AudiobookPlayerStage from './AudiobookPlayerStage.svelte';
+  import AudiobookPlayerTopBar from './AudiobookPlayerTopBar.svelte';
+  import {
+    DEFAULT_AUDIOBOOK_ACCENT,
+    extractAccentFromCover,
+    type AudiobookAccent,
+  } from './audiobookAccent';
+  import {
+    useAudiobookBookmarks,
+    type AudiobookBookmarksState,
+  } from './useAudiobookBookmarks.svelte';
+  import { useAudiobookKeyboardShortcuts } from './useAudiobookKeyboardShortcuts.svelte';
+  import {
+    useAudiobookTranscript,
+    type AudiobookTranscriptPort,
+  } from './useAudiobookTranscript.svelte';
+  import { audiobookTranscriptionStore } from './audiobookTranscriptionStore.svelte';
+  import { formatTranscriptionModelSize } from './audiobookTranscription';
+  import type { AudiobookTranscriptSyncPort } from './audiobookTranscriptSync';
+  import type { AudiobookTranscriptionManagerPort } from './audiobookTranscriptionStore.svelte';
+
+  type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+  type PlayerLayout = 'audio' | 'split' | 'fullscreen';
+  type CompanionTab = 'chapters' | 'text';
+  type AudiobookBook = ReaderBook & {
+    narrator?: string | null;
+    narrators?: string[] | null;
+  };
+
+  let {
+    book,
+    t,
+    onBack,
+    player = audiobookPlayerStore,
+    bookmarks = createBookmarksState(),
+    transcriptPort = undefined,
+    transcriptSyncPort = undefined,
+    transcriptionPort = undefined,
+    onOpenTranscriptionSettings = undefined,
+  }: {
+    book: AudiobookBook | null;
+    t: Translate;
+    onBack: () => void;
+    player?: AudiobookPlayerStore;
+    bookmarks?: AudiobookBookmarksState;
+    transcriptPort?: AudiobookTranscriptPort;
+    transcriptSyncPort?: AudiobookTranscriptSyncPort | null;
+    transcriptionPort?: Pick<AudiobookTranscriptionManagerPort, 'transcribeChapter'>;
+    onOpenTranscriptionSettings?: () => void;
+  } = $props();
+
+  let layoutMode = $state<PlayerLayout>('audio');
+  let layoutBeforeFullscreen = $state<'audio' | 'split'>('audio');
+  let companionTab = $state<CompanionTab>('chapters');
+  let accent = $state<AudiobookAccent>(DEFAULT_AUDIOBOOK_ACCENT);
+  let backdropError = $state(false);
+  let companionWrap: HTMLDivElement | undefined = $state();
+
+  const bookId = $derived(book?.id ?? null);
+  const currentTrack = $derived(player.currentTrack);
+  const currentChapterTitle = $derived(currentTrack?.title ?? '');
+  const isLoaded = $derived(bookId !== null && player.bookId === bookId);
+  const loading = $derived(
+    bookId !== null && (player.isLoading || (!isLoaded && player.error === null)),
+  );
+  const errorMessage = $derived(
+    player.error === 'empty'
+      ? t('audiobook.player.empty')
+      : player.error
+        ? t('audiobook.player.error')
+        : null,
+  );
+  const narratorLabel = $derived.by((): string => {
+    if (!book) return '';
+    const narrators = (book.narrators ?? []).map((name) => name.trim()).filter(Boolean);
+    const narrator = narrators.length > 0 ? narrators.join(', ') : (book.narrator ?? '').trim();
+    return narrator ? t('audiobook.player.narratedBy', { narrator }) : '';
+  });
+
+  const bookmarkUi = useAudiobookBookmarks({
+    getBookId: () => bookId,
+    getPlayer: () => player,
+    getBookmarks: () => bookmarks,
+    getT: () => t,
+  });
+
+  const transcript = useAudiobookTranscript({
+    getBook: () => {
+      if (!book) return null;
+      const bookPath = (book.filePath ?? '').trim();
+      const firstLocalTrack = player.tracks.find((track) => track.localPath.trim() !== '');
+      const resolvedPath =
+        bookPath.startsWith('audiobooks/') && firstLocalTrack
+          ? firstLocalTrack.localPath
+          : bookPath;
+      return { id: book.id, filePath: resolvedPath };
+    },
+    getPlayer: () => player,
+    getPort: () => transcriptPort,
+    getSync: () => transcriptSyncPort,
+    getTranscription: () => transcriptionPort,
+  });
+
+  const activeTranscriptionModel = $derived(audiobookTranscriptionStore.activeModel);
+
+  $effect(() => {
+    void audiobookTranscriptionStore.loadModels();
+  });
+
+  function handleGenerateTranscript(): void {
+    const model = audiobookTranscriptionStore.activeModel;
+    if (!model.installed) return;
+    const language = (book?.language ?? '').trim().toLowerCase();
+    void transcript.generateTranscript(
+      model.id,
+      language === 'es' || language === 'en' ? language : null,
+    );
+  }
+
+  $effect(() => {
+    const target = book;
+    if (!target) return;
+    untrack(() => {
+      if (player.bookId !== target.id) {
+        void player.openAndPlay(target.id, {
+          id: target.id,
+          title: target.title,
+          author: target.author,
+          coverPath: target.coverPath ?? null,
+        });
+      }
+    });
+  });
+
+  useAudiobookKeyboardShortcuts(() => player);
+
+  $effect(() => {
+    const src = player.coverUrl;
+    backdropError = false;
+    accent = DEFAULT_AUDIOBOOK_ACCENT;
+    if (!src) return;
+    let cancelled = false;
+    void extractAccentFromCover(src)
+      .then((next) => {
+        if (!cancelled && next) accent = next;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function selectLayout(next: PlayerLayout): void {
+    if (next === 'fullscreen' && layoutMode !== 'fullscreen') {
+      layoutBeforeFullscreen = layoutMode;
+    }
+    layoutMode = next;
+  }
+
+  function exitFullscreen(): void {
+    layoutMode = layoutBeforeFullscreen;
+  }
+
+  function openChapters(): void {
+    companionTab = 'chapters';
+    if (layoutMode === 'audio') layoutMode = 'split';
+    void tick().then(() => {
+      const target =
+        companionWrap?.querySelector<HTMLElement>(
+          '[data-testid="audiobook-player-chapters"] button[aria-current="true"]',
+        ) ??
+        companionWrap?.querySelector<HTMLElement>(
+          '[data-testid="audiobook-player-chapters"] button',
+        );
+      target?.focus();
+    });
+  }
+
+  function handleSelectBookmark(position: AudioPosition): void {
+    player.seekTo(position.trackIndex, position.positionMs);
+  }
+
+  function handleSelectChapter(index: number): void {
+    player.seekTo(index, 0);
+  }
+
+  function handleSetSleepTimer(mode: SleepTimerMode, minutes?: number): void {
+    player.setSleepTimer(mode, minutes);
+  }
+
+  function handleSetPlaybackRate(rate: AudiobookPlaybackRate): void {
+    player.setPlaybackRate(rate);
+  }
+</script>
+
+{#snippet stage(targetBook: AudiobookBook, compact: boolean)}
+  <AudiobookPlayerStage
+    book={targetBook}
+    {t}
+    {player}
+    {isLoaded}
+    {loading}
+    {errorMessage}
+    {currentChapterTitle}
+    {narratorLabel}
+    {compact}
+    onOpenChapters={openChapters}
+    onSetSleepTimer={handleSetSleepTimer}
+    onSetPlaybackRate={handleSetPlaybackRate}
+    onAddBookmark={() => void bookmarkUi.addBookmark()}
+    onDownloadOffline={() => void player.downloadMissingTracks()}
+  />
+{/snippet}
+
+{#snippet companion(fullscreen: boolean)}
+  <div
+    bind:this={companionWrap}
+    class="min-h-0 {fullscreen ? 'flex-1' : 'lg:h-[calc(100dvh-12rem)]'} lg:min-h-0"
+  >
+    <AudiobookCompanionPanel
+      {t}
+      tracks={player.tracks}
+      currentTrackIndex={player.currentTrackIndex}
+      {loading}
+      bookmarks={bookmarkUi.audioBookmarks}
+      bookmarksLoading={bookmarks.bookmarksLoading}
+      activeTab={companionTab}
+      onTabChange={(tab) => (companionTab = tab)}
+      onSelectChapter={handleSelectChapter}
+      onSelectBookmark={handleSelectBookmark}
+      onDeleteBookmark={bookmarkUi.removeBookmark}
+      cues={transcript.cues}
+      positionMs={player.positionMs}
+      description={book?.description ?? null}
+      transcriptSource={transcript.transcriptSource}
+      transcriptError={transcript.transcriptError}
+      isGeneratingTranscript={transcript.isGenerating}
+      transcriptionError={transcript.generationError}
+      activeTranscriptionModelLabel={`${activeTranscriptionModel.label} · ${formatTranscriptionModelSize(activeTranscriptionModel.approxSizeBytes)}`}
+      activeTranscriptionModelInstalled={activeTranscriptionModel.installed}
+      onSeekCue={(startMs) => player.seekTo(player.currentTrackIndex, startMs)}
+      onTranscriptFile={(file) => void transcript.loadTranscriptFile(file)}
+      onGenerateTranscript={handleGenerateTranscript}
+      onRequestTranscriptionSettings={onOpenTranscriptionSettings}
+      {fullscreen}
+    />
+  </div>
+{/snippet}
+
+<section
+  aria-labelledby="audiobook-player-heading"
+  data-testid="audiobook-player-shell"
+  data-layout={layoutMode}
+  class="relative isolate mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-6xl flex-col rounded-(--radius-2xl) border border-(--audiobook-glass-border) bg-(--color-background) text-(--color-primary)"
+  style={`--audiobook-accent: ${accent.accent}; --audiobook-accent-ink: ${accent.ink}; --audiobook-accent-glow: ${accent.glow}; box-shadow: var(--shadow-hero);`}
+>
+  <div
+    aria-hidden="true"
+    class="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-(--radius-2xl)"
+  >
+    {#if player.coverUrl && !backdropError}
+      <img
+        src={player.coverUrl}
+        alt=""
+        data-testid="audiobook-player-backdrop"
+        onerror={() => (backdropError = true)}
+        class="absolute inset-0 h-full w-full object-cover"
+        style="transform: scale(1.25); filter: blur(56px) saturate(1.35);"
+      />
+    {:else}
+      <div
+        data-testid="audiobook-player-backdrop-fallback"
+        class="absolute inset-0"
+        style="background: var(--audiobook-fallback);"
+      ></div>
+    {/if}
+    <div class="absolute inset-0" style="background: var(--audiobook-scrim);"></div>
+  </div>
+
+  <AudiobookPlayerTopBar {t} {onBack} {layoutMode} onSelectLayout={selectLayout} />
+
+  {#if book === null}
+    <div class="flex flex-1 items-center justify-center p-7">
+      <p
+        role="status"
+        class="rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-5 py-4 text-sm text-(--color-text-muted) backdrop-blur-xl"
+      >
+        {t('audiobook.player.notFound')}
+      </p>
+    </div>
+  {:else if layoutMode === 'audio'}
+    <div class="flex flex-1 flex-col items-center justify-center px-5 py-6 sm:px-8 sm:py-8">
+      <div class="w-full max-w-xl">{@render stage(book, false)}</div>
+    </div>
+  {:else if layoutMode === 'split'}
+    <div
+      class="grid min-h-0 flex-1 gap-5 px-4 pb-5 sm:px-6 sm:pb-6 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]"
+    >
+      <div class="flex flex-col items-center justify-center py-4">
+        <div class="w-full max-w-lg">{@render stage(book, true)}</div>
+      </div>
+      {@render companion(false)}
+    </div>
+  {:else}
+    <div class="relative flex min-h-0 flex-1 flex-col px-4 pb-4 sm:px-6 sm:pb-6">
+      {@render companion(true)}
+      {#if isLoaded}
+        <AudiobookFullscreenBar
+          {t}
+          {player}
+          chapterTitle={currentChapterTitle}
+          bookTitle={book.title}
+          onExit={exitFullscreen}
+        />
+      {/if}
+    </div>
+  {/if}
+
+  {#if bookmarkUi.bookmarkToast}
+    <div
+      role="status"
+      data-testid="audiobook-player-bookmark-toast"
+      class="pointer-events-none absolute bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass-strong) px-4 py-2 text-xs font-medium text-(--color-primary) backdrop-blur-2xl"
+      style="box-shadow: var(--shadow-panel);"
+    >
+      <Bookmark size={14} strokeWidth={2} aria-hidden="true" />
+      <span>{bookmarkUi.bookmarkToast}</span>
+    </div>
+  {/if}
+</section>
