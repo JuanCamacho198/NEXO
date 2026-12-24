@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0](https://github.com/JuanCamacho198/NEXO/compare/desktop-v0.8.8...desktop-v0.9.0) (2026-12-24)
+
+
+### Features
+
+* **audiobooks:** polish v2 — Discover highlights, background downloads, Whispersync, Spotify-style notification ([91d2f49](https://github.com/JuanCamacho198/NEXO/commit/91d2f4959b7f7c2e1e0f9600b5980a6b94102144))
+* **audiobooks:** read-along selection menu + word-by-word karaoke (Desktop + Android) ([c1e9abb](https://github.com/JuanCamacho198/NEXO/commit/c1e9abb19461b5eafd7a392c68794515bc5b6b15))
+* **desktop:** add audiobook read-along selection menu and highlights ([8562bc3](https://github.com/JuanCamacho198/NEXO/commit/8562bc3009f77c7586b1fc815590fbbd5da63f67))
+* **desktop:** add word-level karaoke highlighting for audiobook read-along ([945b841](https://github.com/JuanCamacho198/NEXO/commit/945b84137b6ae9b1068631e581384d995326558a))
+* **desktop:** polish audiobooks discover, transcription runtime and whispersync ([f90c6c4](https://github.com/JuanCamacho198/NEXO/commit/f90c6c40d75d79ac5fe912982b35c0848828b836))
+* **desktop:** sync OS media session position state and seekto scrubbing ([a72d81c](https://github.com/JuanCamacho198/NEXO/commit/a72d81cb7515ad2389171b8157e18bd1ee2b9c44))
+
 ## [0.3.0](https://github.com/JuanCamacho198/NEXTPAGE/compare/desktop-v0.2.0...desktop-v0.3.0) (2026-09-17)
 
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.9.0](https://github.com/JuanCamacho198/NEXO/compare/android-v0.8.4...android-v0.9.0) (2026-12-24)
+
+
+### Features
+
+* **android:** add audiobook discover, background downloads, per-book speed and whispersync ([cab808e](https://github.com/JuanCamacho198/NEXO/commit/cab808ef0c8def9447da02df86127276b4003700))
+* **android:** add read-along selection menu with audiobook highlights ([353c3db](https://github.com/JuanCamacho198/NEXO/commit/353c3db51778b8d00ed34d8dda9cb4bff87cb94a))
+* **android:** add word-by-word karaoke highlighting to audiobook read-along ([53d8d47](https://github.com/JuanCamacho198/NEXO/commit/53d8d4734a65301907e641e861547ee06550defe))
+* **android:** polish audiobook media notification with Coil artwork, tap-to-open and seek increments ([b750060](https://github.com/JuanCamacho198/NEXO/commit/b7500605020e70091d4b0c3cd1b9195536beaade))
+* **audiobooks:** polish v2 — Discover highlights, background downloads, Whispersync, Spotify-style notification ([91d2f49](https://github.com/JuanCamacho198/NEXO/commit/91d2f4959b7f7c2e1e0f9600b5980a6b94102144))
+* **audiobooks:** read-along selection menu + word-by-word karaoke (Desktop + Android) ([c1e9abb](https://github.com/JuanCamacho198/NEXO/commit/c1e9abb19461b5eafd7a392c68794515bc5b6b15))
+
+
+### Bug Fixes
+
+* **android:** prevent scroll from selecting text and anchor read-along menu below cue ([5363345](https://github.com/JuanCamacho198/NEXO/commit/53633457de45ecc653b660055827bcec4686c733))
+* **android:** satisfy lint for audiobook download notifications and cover loader ([32c2d6a](https://github.com/JuanCamacho198/NEXO/commit/32c2d6a5e26c6cb162c71f268dd35e805b0f6b45))
+* **android:** store audiobook download manifest outside WorkManager data ([9aa8ed4](https://github.com/JuanCamacho198/NEXO/commit/9aa8ed484c972d174ce0415201fcf0c166ffb17a))
+
 ## [0.3.0](https://github.com/JuanCamacho198/NEXO/compare/android-v0.2.0...android-v0.3.0) (2026-09-17)
 
 
