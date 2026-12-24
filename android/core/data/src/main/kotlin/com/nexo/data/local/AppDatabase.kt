@@ -4,6 +4,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.nexo.data.local.dao.AddonDao
+import com.nexo.data.local.dao.AudiobookEpubLinkDao
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.dao.BookDao
 import com.nexo.data.local.dao.BookmarkDao
@@ -22,6 +23,7 @@ import com.nexo.data.local.dao.SyncFileMappingDao
 import com.nexo.data.local.dao.SyncOutboxDao
 import com.nexo.data.local.dao.TranslationCacheDao
 import com.nexo.data.local.entity.AddonEntity
+import com.nexo.data.local.entity.AudiobookEpubLinkEntity
 import com.nexo.data.local.entity.AudiobookTrackEntity
 import com.nexo.data.local.entity.BookEntity
 import com.nexo.data.local.entity.BookmarkEntity
@@ -43,6 +45,7 @@ import com.nexo.data.local.entity.TranslationCacheEntity
     entities = [
         BookEntity::class,
         AudiobookTrackEntity::class,
+        AudiobookEpubLinkEntity::class,
         ReadingProgressEntity::class,
         ReadingStatsEntity::class,
         ReadingSessionEntity::class,
@@ -59,7 +62,7 @@ import com.nexo.data.local.entity.TranslationCacheEntity
         CollectionEntity::class,
         CollectionBookEntity::class,
     ],
-    version = 47,
+    version = 48,
     exportSchema = true,
 )
 @TypeConverters(NotificationConverters::class)
@@ -67,6 +70,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun bookDao(): BookDao
 
     abstract fun audiobookTrackDao(): AudiobookTrackDao
+
+    abstract fun audiobookEpubLinkDao(): AudiobookEpubLinkDao
 
     abstract fun readingProgressDao(): ReadingProgressDao
 

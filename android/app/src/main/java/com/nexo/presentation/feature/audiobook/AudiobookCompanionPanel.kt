@@ -55,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.data.audiobook.AudiobookCue
+import com.nexo.data.epub.EpubTextChapter
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.Bookmark
 import com.nexo.ui.theme.nexoColors
 
@@ -193,138 +195,183 @@ internal fun CompanionPanel(
     onLoadTranscript: () -> Unit,
     onGenerateTranscript: () -> Unit,
     onSeekToCue: (AudiobookCue) -> Unit,
+    whispersyncBook: Book? = null,
+    whispersyncChapters: List<EpubTextChapter> = emptyList(),
+    whispersyncLoading: Boolean = false,
+    whispersyncStatus: String? = null,
+    whispersyncEpubs: List<Book> = emptyList(),
+    playbackProgress: Float = 0f,
+    onSelectEpub: (Book) -> Unit = {},
+    onUnlinkEpub: () -> Unit = {},
+    onSwitchToReading: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        color = colors.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 12.dp,
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .companionVerticalDrag(
-                            onSwipeUp = { if (layout == CompanionLayout.SPLIT) onLayoutChange(CompanionLayout.FULLSCREEN) },
-                            onSwipeDown = {
-                                when (layout) {
-                                    CompanionLayout.FULLSCREEN -> onLayoutChange(CompanionLayout.SPLIT)
-                                    CompanionLayout.SPLIT -> onLayoutChange(CompanionLayout.COLLAPSED)
-                                    CompanionLayout.COLLAPSED -> Unit
-                                }
-                            },
-                        ).padding(horizontal = 16.dp)
-                        .padding(top = 8.dp),
-            ) {
-                SheetHandle()
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.audiobook_player_follow_along),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FollowAlongPill(selectedTab = selectedTab, onSelectTab = onSelectTab)
-                    IconButton(
-                        onClick = {
-                            onLayoutChange(
-                                if (layout == CompanionLayout.FULLSCREEN) CompanionLayout.SPLIT else CompanionLayout.FULLSCREEN,
-                            )
-                        },
-                    ) {
-                        Icon(
-                            imageVector =
-                                if (layout == CompanionLayout.FULLSCREEN) {
-                                    Icons.Rounded.CloseFullscreen
-                                } else {
-                                    Icons.Rounded.OpenInFull
+    var showEpubPicker by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            color = colors.surface,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .companionVerticalDrag(
+                                onSwipeUp = { if (layout == CompanionLayout.SPLIT) onLayoutChange(CompanionLayout.FULLSCREEN) },
+                                onSwipeDown = {
+                                    when (layout) {
+                                        CompanionLayout.FULLSCREEN -> onLayoutChange(CompanionLayout.SPLIT)
+                                        CompanionLayout.SPLIT -> onLayoutChange(CompanionLayout.COLLAPSED)
+                                        CompanionLayout.COLLAPSED -> Unit
+                                    }
                                 },
-                            contentDescription =
-                                stringResource(
+                            ).padding(horizontal = 16.dp)
+                            .padding(top = 8.dp),
+                ) {
+                    SheetHandle()
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.audiobook_player_follow_along),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FollowAlongPill(selectedTab = selectedTab, onSelectTab = onSelectTab)
+                        IconButton(
+                            onClick = {
+                                onLayoutChange(
+                                    if (layout == CompanionLayout.FULLSCREEN) CompanionLayout.SPLIT else CompanionLayout.FULLSCREEN,
+                                )
+                            },
+                        ) {
+                            Icon(
+                                imageVector =
                                     if (layout == CompanionLayout.FULLSCREEN) {
-                                        R.string.audiobook_player_companion_collapse
+                                        Icons.Rounded.CloseFullscreen
                                     } else {
-                                        R.string.audiobook_player_companion_fullscreen
+                                        Icons.Rounded.OpenInFull
                                     },
-                                ),
-                            tint = colors.textPrimary,
-                        )
+                                contentDescription =
+                                    stringResource(
+                                        if (layout == CompanionLayout.FULLSCREEN) {
+                                            R.string.audiobook_player_companion_collapse
+                                        } else {
+                                            R.string.audiobook_player_companion_fullscreen
+                                        },
+                                    ),
+                                tint = colors.textPrimary,
+                            )
+                        }
                     }
                 }
-            }
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp)
-                        .padding(top = 8.dp)
-                        .padding(bottom = if (layout == CompanionLayout.FULLSCREEN) 104.dp else 24.dp),
-            ) {
-                when (selectedTab) {
-                    FollowAlongTab.AUDIO -> {
-                        CompanionSectionTitle(
-                            icon = Icons.Rounded.QueueMusic,
-                            title = stringResource(R.string.audiobook_player_chapters),
-                        )
-                        CompanionChaptersSection(
-                            state = state,
-                            onSelectTrack = { index -> controller.seekTo(index, 0L) },
-                        )
-                        Spacer(modifier = Modifier.height(18.dp))
-                        CompanionSectionTitle(
-                            icon = Icons.Rounded.Bookmark,
-                            title = stringResource(R.string.audiobook_player_companion_bookmarks),
-                        )
-                        CompanionBookmarksSection(
-                            state = state,
-                            onOpenBookmark = controller.bookmarks::seekToBookmark,
-                        )
-                        Spacer(modifier = Modifier.height(18.dp))
-                        ReadAlongTranscriptSection(
-                            transcript = transcript,
-                            positionMs = transcriptPositionMs,
-                            expanded = false,
-                            statusMessage = transcriptStatus,
-                            syncing = transcriptSyncing,
-                            onLoadTranscript = onLoadTranscript,
-                            onGenerateTranscript = onGenerateTranscript,
-                            onSeekToCue = onSeekToCue,
-                        )
-                    }
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 8.dp)
+                            .padding(bottom = if (layout == CompanionLayout.FULLSCREEN) 104.dp else 24.dp),
+                ) {
+                    when (selectedTab) {
+                        FollowAlongTab.AUDIO -> {
+                            CompanionSectionTitle(
+                                icon = Icons.Rounded.QueueMusic,
+                                title = stringResource(R.string.audiobook_player_chapters),
+                            )
+                            CompanionChaptersSection(
+                                state = state,
+                                onSelectTrack = { index -> controller.seekTo(index, 0L) },
+                            )
+                            Spacer(modifier = Modifier.height(18.dp))
+                            CompanionSectionTitle(
+                                icon = Icons.Rounded.Bookmark,
+                                title = stringResource(R.string.audiobook_player_companion_bookmarks),
+                            )
+                            CompanionBookmarksSection(
+                                state = state,
+                                onOpenBookmark = controller.bookmarks::seekToBookmark,
+                            )
+                            Spacer(modifier = Modifier.height(18.dp))
+                            ReadAlongTranscriptSection(
+                                transcript = transcript,
+                                positionMs = transcriptPositionMs,
+                                expanded = false,
+                                statusMessage = transcriptStatus,
+                                syncing = transcriptSyncing,
+                                onLoadTranscript = onLoadTranscript,
+                                onGenerateTranscript = onGenerateTranscript,
+                                onSeekToCue = onSeekToCue,
+                            )
+                            Spacer(modifier = Modifier.height(18.dp))
+                            WhispersyncSection(
+                                linkedBook = whispersyncBook,
+                                chapters = whispersyncChapters,
+                                progress = playbackProgress,
+                                loadingText = whispersyncLoading,
+                                statusMessage = whispersyncStatus,
+                                onLinkClick = { showEpubPicker = true },
+                                onUnlink = onUnlinkEpub,
+                                onSwitchToReading = onSwitchToReading,
+                            )
+                        }
 
-                    FollowAlongTab.TEXT -> {
-                        ReadAlongTranscriptSection(
-                            transcript = transcript,
-                            positionMs = transcriptPositionMs,
-                            expanded = true,
-                            statusMessage = transcriptStatus,
-                            syncing = transcriptSyncing,
-                            onLoadTranscript = onLoadTranscript,
-                            onGenerateTranscript = onGenerateTranscript,
-                            onSeekToCue = onSeekToCue,
-                        )
-                        Spacer(modifier = Modifier.height(18.dp))
-                        CompanionSectionTitle(
-                            icon = Icons.Rounded.Bookmark,
-                            title = stringResource(R.string.audiobook_player_companion_bookmarks),
-                        )
-                        CompanionBookmarksSection(
-                            state = state,
-                            onOpenBookmark = controller.bookmarks::seekToBookmark,
-                        )
+                        FollowAlongTab.TEXT -> {
+                            WhispersyncSection(
+                                linkedBook = whispersyncBook,
+                                chapters = whispersyncChapters,
+                                progress = playbackProgress,
+                                loadingText = whispersyncLoading,
+                                statusMessage = whispersyncStatus,
+                                onLinkClick = { showEpubPicker = true },
+                                onUnlink = onUnlinkEpub,
+                                onSwitchToReading = onSwitchToReading,
+                            )
+                            Spacer(modifier = Modifier.height(18.dp))
+                            ReadAlongTranscriptSection(
+                                transcript = transcript,
+                                positionMs = transcriptPositionMs,
+                                expanded = true,
+                                statusMessage = transcriptStatus,
+                                syncing = transcriptSyncing,
+                                onLoadTranscript = onLoadTranscript,
+                                onGenerateTranscript = onGenerateTranscript,
+                                onSeekToCue = onSeekToCue,
+                            )
+                            Spacer(modifier = Modifier.height(18.dp))
+                            CompanionSectionTitle(
+                                icon = Icons.Rounded.Bookmark,
+                                title = stringResource(R.string.audiobook_player_companion_bookmarks),
+                            )
+                            CompanionBookmarksSection(
+                                state = state,
+                                onOpenBookmark = controller.bookmarks::seekToBookmark,
+                            )
+                        }
                     }
                 }
             }
+        }
+        if (showEpubPicker) {
+            WhispersyncPickerSheet(
+                epubs = whispersyncEpubs,
+                loading = false,
+                onSelect = { book ->
+                    onSelectEpub(book)
+                    showEpubPicker = false
+                },
+                onDismiss = { showEpubPicker = false },
+            )
         }
     }
 }

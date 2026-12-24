@@ -54,6 +54,42 @@ class SharedPreferencesAudiobookAudioSettingsStore(
     }
 }
 
+/** Per-book playback speed persistence; a missing entry falls back to the default speed. */
+interface AudiobookPlaybackSpeedStore {
+    fun loadSpeed(bookId: String): Float?
+
+    fun saveSpeed(
+        bookId: String,
+        speed: Float,
+    )
+}
+
+class SharedPreferencesAudiobookPlaybackSpeedStore(
+    context: Context,
+) : AudiobookPlaybackSpeedStore {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun loadSpeed(bookId: String): Float? {
+        val key = keyFor(bookId)
+        return if (prefs.contains(key)) prefs.getFloat(key, DEFAULT_SPEED) else null
+    }
+
+    override fun saveSpeed(
+        bookId: String,
+        speed: Float,
+    ) {
+        prefs.edit().putFloat(keyFor(bookId), speed).apply()
+    }
+
+    private fun keyFor(bookId: String): String = "$KEY_SPEED_PREFIX$bookId"
+
+    private companion object {
+        const val PREFS_NAME = "audiobook_playback_speeds"
+        const val KEY_SPEED_PREFIX = "speed_"
+        const val DEFAULT_SPEED = 1.0f
+    }
+}
+
 /** Active on-device transcription model selection. */
 class TranscriptionPreferences(
     context: Context,

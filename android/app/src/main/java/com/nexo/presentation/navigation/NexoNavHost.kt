@@ -703,6 +703,14 @@ fun NexoNavHost(
                                     bookId = audiobookId,
                                     controller = audiobookPlayerController,
                                     onNavigateBack = { navController.popBackStack() },
+                                    onSwitchToReading = { epubBookId ->
+                                        scope.launch {
+                                            val userId = activeUserProvider.currentUserId()
+                                            if (userId != null) {
+                                                libraryRepository.getBookById(epubBookId, userId)?.let(openBookInReader)
+                                            }
+                                        }
+                                    },
                                 )
                             }
 

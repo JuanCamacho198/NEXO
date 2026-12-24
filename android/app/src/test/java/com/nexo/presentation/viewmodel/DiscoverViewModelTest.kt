@@ -502,8 +502,8 @@ class DiscoverViewModelTest {
     fun constructorSurfaceTakesCatalogProviderAndConnectivityPorts() {
         val ctor =
             DiscoverViewModel::class.java.constructors
-                .firstOrNull { it.parameterTypes.size == 16 }
-        assertTrue("expected a 16-arg constructor", ctor != null)
+                .firstOrNull { it.parameterTypes.size == 17 }
+        assertTrue("expected a 17-arg constructor", ctor != null)
         assertEquals(CatalogProvider::class.java, ctor!!.parameterTypes[0])
         assertEquals(ConnectivityObserver::class.java, ctor.parameterTypes[1])
         assertEquals(CoroutineDispatcher::class.java, ctor.parameterTypes[2])
@@ -525,6 +525,11 @@ class DiscoverViewModelTest {
         // WU3B: offline audiobook downloader + ownership lookup, additive at the end.
         assertEquals(AudiobookDownloader::class.java, ctor.parameterTypes[14])
         assertEquals(com.nexo.domain.repository.LibraryRepository::class.java, ctor.parameterTypes[15])
+        // Background WorkManager download seam is additive at the end.
+        assertEquals(
+            com.nexo.presentation.feature.audiobook.AudiobookBackgroundDownloadManager::class.java,
+            ctor.parameterTypes[16],
+        )
     }
 
     /**
@@ -1558,6 +1563,37 @@ class DiscoverViewModelTest {
                 listOf("gutendex:1342"),
                 vm.uiState.value.visibleBooks
                     .map { it.id },
+            )
+        }
+
+    @Test
+    fun idleDiscoverWithAudiobookFilterLoadsFeaturedAudiobooks() =
+        runTest {
+            val provider =
+                FakeRailProvider(
+                    featuredResults =
+                        PagedResult(
+                            listOf(
+                                audiobookCatalogBook(),
+                                FakeCatalogProvider.book("gutendex:1342", "Pride and Prejudice"),
+                            ),
+                            null,
+                            2,
+                        ),
+                )
+            val vm = DiscoverViewModel(provider)
+            advanceUntilIdle()
+
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.AUDIOBOOKS)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(DiscoverStatus.IDLE, state.status)
+            val loaded = state.visibleRails.filterIsInstance<DiscoverRailState.Loaded>()
+            assertEquals(1, loaded.size)
+            assertEquals(
+                listOf("librivox:123"),
+                loaded.single().books.map { it.id },
             )
         }
 

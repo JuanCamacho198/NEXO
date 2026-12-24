@@ -89,6 +89,8 @@
     <string name="discover_rail_group_google_books">Google Books</string>
     <string name="discover_rail_group_gutendex">Gutendex</string>
     <string name="discover_rail_group_standard_ebooks">Standard Ebooks</string>
+    <string name="discover_rail_group_audiobooks">Audiolibros</string>
+    <string name="discover_rail_audiobook_popular">Audiolibros populares</string>
     <string name="discover_rail_gutendex_popular">Clásicos más descargados</string>
     <string name="discover_rail_standard_ebooks">Standard Ebooks: novedades</string>
     <string name="discover_rail_topic_adventure">Aventura</string>
