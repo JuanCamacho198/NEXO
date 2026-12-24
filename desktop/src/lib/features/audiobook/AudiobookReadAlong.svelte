@@ -1,11 +1,55 @@
 <script lang="ts">
+  import Headphones from 'lucide-svelte/icons/headphones';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import Upload from 'lucide-svelte/icons/upload';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
-  import { findActiveCueIndex, type AudiobookCue } from './audiobookCueParser';
+  import type { DictionaryCaptureFeedback } from '$lib/shared/dictionary/captureFromSelection';
+  import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
+  import type { TranslationOutcome } from '$lib/shared/ports/TranslationPort';
+  import {
+    findActiveCueIndex,
+    findActiveWordIndex,
+    resolveCueWords,
+    type AudiobookCue,
+    type AudiobookWordTiming,
+  } from './audiobookCueParser';
+  import {
+    HIGHLIGHT_COLORS,
+    nearestHighlightHex,
+  } from '$lib/features/reader/highlight/highlightColors';
+  import NoteEditorModal from '$lib/features/reader/highlight/NoteEditorModal.svelte';
+  import AudiobookSelectionMenu from './AudiobookSelectionMenu.svelte';
+  import { type AudiobookHighlightRange } from './audiobookHighlightRange';
+  import { buildKaraokeGroups, type KaraokePart } from './audiobookKaraokeGroups';
+  import type {
+    AudiobookHighlightCreateInput,
+    AudiobookHighlightPatch,
+    AudiobookHighlightView,
+  } from './useAudiobookHighlights.svelte';
+  import type { AudiobookLookupLanguageChange } from './audiobookLookup';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+
+  type SelectionMenuState = {
+    mode: 'selection' | 'highlight';
+    highlightId?: string;
+    text: string;
+    range: AudiobookHighlightRange;
+    cueIndex: number;
+    anchor: { left: number; top: number; right: number; bottom: number };
+    color: string;
+    note: string | null;
+  };
+
+  type NoteEditorState = {
+    mode: 'create' | 'edit';
+    highlightId?: string;
+    text: string;
+    range: AudiobookHighlightRange;
+    color: string;
+    note: string | null;
+  };
 
   let {
     t,
@@ -28,6 +72,9 @@
     epubChapterTitle = null,
     epubChapterLoading = false,
     epubChapterError = null,
+    trackIndex = 0,
+    highlights = [],
+    isPlaying = false,
     onSeekCue,
     onTranscriptFile,
     onGenerateTranscript = () => {},
@@ -35,6 +82,16 @@
     onLinkEpub = undefined,
     onUnlinkEpub = undefined,
     onSwitchToReading = undefined,
+    onPlayPhrase = undefined,
+    onPausePlayback = undefined,
+    onResumePlayback = undefined,
+    onCreateHighlight = undefined,
+    onUpdateHighlight = undefined,
+    onDeleteHighlight = undefined,
+    onTranslate = undefined,
+    onDefine = undefined,
+    onChangeLanguages = undefined,
+    onAddToDictionary = undefined,
   }: {
     t: Translate;
     cues: AudiobookCue[];
@@ -56,6 +113,9 @@
     epubChapterTitle?: string | null;
     epubChapterLoading?: boolean;
     epubChapterError?: string | null;
+    trackIndex?: number;
+    highlights?: ReadonlyArray<AudiobookHighlightView>;
+    isPlaying?: boolean;
     onSeekCue: (startMs: number) => void;
     onTranscriptFile: (file: File) => void;
     onGenerateTranscript?: () => void;
@@ -63,13 +123,35 @@
     onLinkEpub?: (epubBookId: string) => void;
     onUnlinkEpub?: () => void;
     onSwitchToReading?: () => void;
+    onPlayPhrase?: (startMs: number) => void;
+    onPausePlayback?: () => void;
+    onResumePlayback?: () => void;
+    onCreateHighlight?: (input: AudiobookHighlightCreateInput) => Promise<void> | void;
+    onUpdateHighlight?: (id: string, patch: AudiobookHighlightPatch) => Promise<void> | void;
+    onDeleteHighlight?: (id: string) => Promise<void> | void;
+    onTranslate?: (text: string) => Promise<TranslationOutcome>;
+    onDefine?: (text: string) => Promise<DefinitionResult>;
+    onChangeLanguages?: (next: AudiobookLookupLanguageChange) => Promise<void>;
+    onAddToDictionary?: (text: string) => Promise<DictionaryCaptureFeedback>;
   } = $props();
 
   const activeCueIndex = $derived(findActiveCueIndex(cues, positionMs));
+  const resolvedCueWords = $derived(cues.map((cue) => resolveCueWords(cue)));
+  const activeWordIndex = $derived.by((): number => {
+    const index = activeCueIndex;
+    if (index < 0) return -1;
+    const words: AudiobookWordTiming[] = resolvedCueWords[index] ?? [];
+    return findActiveWordIndex(words, positionMs);
+  });
   let reducedMotion = $state(false);
   let cueContainer: HTMLDivElement | undefined = $state();
   let showModelGuide = $state(false);
   let showEpubPicker = $state(false);
+  let autoScrollPaused = $state(false);
+  let selectionMenu = $state<SelectionMenuState | null>(null);
+  let editingNote = $state<NoteEditorState | null>(null);
+  let wasPlayingBeforeOverlay = false;
+  let overlayPauseActive = false;
 
   $effect(() => {
     if (activeModelInstalled) showModelGuide = false;
@@ -104,17 +186,76 @@
     return () => query.removeEventListener?.('change', onChange);
   });
 
-  $effect(() => {
+  function scrollActiveIntoView(): void {
     const index = activeCueIndex;
-    if (index < 0 || !cueContainer) return;
+    if (index < 0 || !cueContainer || autoScrollPaused) return;
     const item = cueContainer.querySelector<HTMLElement>(
       `[data-testid="audiobook-player-cue-${index}"]`,
     );
-    item?.scrollIntoView?.({
+    if (!item) return;
+    const word =
+      activeWordIndex >= 0
+        ? item.querySelector<HTMLElement>(`[data-word-index="${activeWordIndex}"]`)
+        : null;
+    const target = word ?? item;
+    target.scrollIntoView?.({
       behavior: reducedMotion ? 'auto' : 'smooth',
       block: 'center',
     });
+  }
+
+  $effect(() => {
+    const index = activeCueIndex;
+    const wordIndex = activeWordIndex;
+    const paused = autoScrollPaused;
+    if (index < 0 || paused || !cueContainer) return;
+    void wordIndex;
+    scrollActiveIntoView();
   });
+
+  $effect(() => {
+    if (typeof window === 'undefined') return;
+    const pause = (): void => {
+      if (cues.length === 0 || autoScrollPaused) return;
+      autoScrollPaused = true;
+    };
+    const onWheel = (): void => {
+      pause();
+    };
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('[data-audiobook-selection-menu]')) return;
+      if (target?.closest?.('[data-testid="audiobook-follow-voice"]')) return;
+      if (target?.closest?.('[data-cue-index]')) return;
+      pause();
+    };
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  });
+
+  function handleFollowVoice(): void {
+    autoScrollPaused = false;
+  }
+
+  function karaokeState(wordIndex: number | null, activeWord: number): string {
+    if (wordIndex === null) return 'idle';
+    if (activeWord < 0) return 'upcoming';
+    if (wordIndex < activeWord) return 'spoken';
+    if (wordIndex === activeWord) return 'active';
+    return 'upcoming';
+  }
+
+  function karaokeWordStyle(state: string): string {
+    if (state === 'active') {
+      return 'opacity: 1; background-color: color-mix(in srgb, var(--audiobook-accent) 30%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--audiobook-accent) 55%, transparent), 0 0 16px color-mix(in srgb, var(--audiobook-accent) 35%, transparent); border-radius: 0.35rem;';
+    }
+    if (state === 'upcoming') return 'opacity: 0.55;';
+    return 'opacity: 1;';
+  }
 
   function handleTranscriptInput(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
@@ -122,6 +263,312 @@
     if (file) onTranscriptFile(file);
     input.value = '';
   }
+
+  function openOverlay(): void {
+    if (overlayPauseActive) return;
+    overlayPauseActive = true;
+    if (isPlaying) {
+      wasPlayingBeforeOverlay = true;
+      onPausePlayback?.();
+    } else {
+      wasPlayingBeforeOverlay = false;
+    }
+  }
+
+  function closeOverlay(): void {
+    if (!overlayPauseActive) return;
+    overlayPauseActive = false;
+    const shouldResume = wasPlayingBeforeOverlay;
+    wasPlayingBeforeOverlay = false;
+    if (shouldResume) onResumePlayback?.();
+  }
+
+  function clearSelection(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {}
+  }
+
+  function anchorFromRect(
+    rect: Partial<DOMRect> | undefined | null,
+    fallback: HTMLElement | null,
+  ): { left: number; top: number; right: number; bottom: number } {
+    const hasRect =
+      rect &&
+      typeof rect.left === 'number' &&
+      typeof rect.top === 'number' &&
+      (rect.width !== 0 || rect.height !== 0 || rect.left !== 0 || rect.top !== 0);
+    const source = hasRect ? rect : fallback?.getBoundingClientRect?.();
+    const left = Number.isFinite(source?.left) ? (source!.left as number) : 8;
+    const top = Number.isFinite(source?.top) ? (source!.top as number) : 8;
+    const right =
+      Number.isFinite(source?.right) && source?.right !== undefined
+        ? (source.right as number)
+        : left;
+    const bottom =
+      Number.isFinite(source?.bottom) && source?.bottom !== undefined
+        ? (source.bottom as number)
+        : top;
+    return { left, top, right, bottom };
+  }
+
+  function cueElementFromNode(node: Node | null): HTMLElement | null {
+    if (!node) return null;
+    const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+    const cueEl = element?.closest<HTMLElement>('[data-cue-index]') ?? null;
+    if (!cueEl || !cueContainer?.contains(cueEl)) return null;
+    return cueEl;
+  }
+
+  function normalizeCueText(rawText: string): string {
+    return rawText.replace(/\s+/g, ' ').trim();
+  }
+
+  function openSelectionMenuFromCurrentSelection(): boolean {
+    if (typeof window === 'undefined') return false;
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
+    const rawSelection = selection.toString();
+    const trimmed = rawSelection.trim();
+    if (!trimmed) return false;
+    const range = selection.getRangeAt(0);
+    const startCueEl = cueElementFromNode(range.startContainer);
+    const endCueEl = cueElementFromNode(range.endContainer);
+    if (!startCueEl || !endCueEl || startCueEl !== endCueEl) return false;
+    const cueIndex = Number(startCueEl.dataset.cueIndex);
+    const cue = cues[cueIndex];
+    if (!cue) return false;
+
+    let charStart = 0;
+    let charEnd = cue.text.length;
+    try {
+      const prefixRange = document.createRange();
+      prefixRange.selectNodeContents(startCueEl);
+      prefixRange.setEnd(range.startContainer, range.startOffset);
+      const prefix = prefixRange.toString();
+      const leading = rawSelection.length - rawSelection.trimStart().length;
+      charStart = Math.max(0, Math.min(cue.text.length, prefix.length + leading));
+      charEnd = Math.max(charStart, Math.min(cue.text.length, charStart + trimmed.length));
+    } catch {}
+    const selectedText = cue.text.slice(charStart, charEnd).trim() || normalizeCueText(trimmed);
+    if (!selectedText) return false;
+    if (cue.text.slice(charStart, charEnd).trim() !== selectedText) {
+      charStart = 0;
+      charEnd = cue.text.length;
+    }
+    const isFullCue = charStart === 0 && charEnd === cue.text.length;
+    const highlightRange: AudiobookHighlightRange = isFullCue
+      ? { trackIndex, startMs: cue.startMs, endMs: cue.endMs }
+      : {
+          trackIndex,
+          startMs: cue.startMs,
+          endMs: cue.endMs,
+          charStart,
+          charEnd,
+        };
+    let rect: DOMRect | undefined;
+    try {
+      rect =
+        typeof range.getBoundingClientRect === 'function'
+          ? range.getBoundingClientRect()
+          : undefined;
+    } catch {
+      rect = undefined;
+    }
+    selectionMenu = {
+      mode: 'selection',
+      text: cue.text.slice(charStart, charEnd).trim() || selectedText,
+      range: highlightRange,
+      cueIndex,
+      anchor: anchorFromRect(rect, startCueEl),
+      color: HIGHLIGHT_COLORS[0].hex,
+      note: null,
+    };
+    return true;
+  }
+
+  function handleCueClick(cue: AudiobookCue): void {
+    const selected =
+      typeof window !== 'undefined' ? (window.getSelection()?.toString().trim() ?? '') : '';
+    if (selected.length > 0) return;
+    if (selectionMenu) selectionMenu = null;
+    onSeekCue(cue.startMs);
+  }
+
+  function handleCueMouseUp(event: MouseEvent, cueIndex: number): void {
+    if (event.button !== 0) return;
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+    const rawText = selection.toString().trim();
+    if (!rawText) return;
+    const range = selection.getRangeAt(0);
+    const cueEl = cueElementFromNode(range.startContainer);
+    if (!cueEl || Number(cueEl.dataset.cueIndex) !== cueIndex) return;
+    openSelectionMenuFromCurrentSelection();
+  }
+
+  function handleCueKeydown(event: KeyboardEvent, cue: AudiobookCue): void {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    handleCueClick(cue);
+  }
+
+  function openHighlightMenu(id: string, element: HTMLElement | null): void {
+    const highlight = highlights.find((item) => item.id === id);
+    if (!highlight) return;
+    const cueIndex = cues.findIndex((cue) => cue.startMs === highlight.range.startMs);
+    selectionMenu = {
+      mode: 'highlight',
+      highlightId: id,
+      text: highlight.text,
+      range: highlight.range,
+      cueIndex,
+      anchor: anchorFromRect(element?.getBoundingClientRect?.(), element),
+      color: nearestHighlightHex(highlight.color),
+      note: highlight.note ?? null,
+    };
+  }
+
+  function handleHighlightClick(event: MouseEvent, id: string): void {
+    event.stopPropagation();
+    openHighlightMenu(id, event.currentTarget as HTMLElement | null);
+  }
+
+  function closeMenu(): void {
+    selectionMenu = null;
+  }
+
+  function handleLookupOpenChange(open: boolean): void {
+    if (open) openOverlay();
+    else closeOverlay();
+  }
+
+  function handleMenuSelectColor(hex: string): void {
+    const menu = selectionMenu;
+    if (!menu) return;
+    if (menu.mode === 'highlight' && menu.highlightId) {
+      menu.color = hex;
+      void onUpdateHighlight?.(menu.highlightId, { color: hex });
+      return;
+    }
+    const input: AudiobookHighlightCreateInput = {
+      text: menu.text,
+      color: hex,
+      note: null,
+      range: menu.range,
+    };
+    closeMenu();
+    clearSelection();
+    void onCreateHighlight?.(input);
+  }
+
+  function handleMenuAddNote(): void {
+    const menu = selectionMenu;
+    if (!menu) return;
+    if (menu.mode === 'highlight' && menu.highlightId) {
+      const highlight = highlights.find((item) => item.id === menu.highlightId);
+      editingNote = {
+        mode: 'edit',
+        highlightId: menu.highlightId,
+        text: highlight?.text ?? menu.text,
+        range: highlight?.range ?? menu.range,
+        color: highlight?.color ?? menu.color,
+        note: highlight?.note ?? menu.note,
+      };
+    } else {
+      editingNote = {
+        mode: 'create',
+        text: menu.text,
+        range: menu.range,
+        color: menu.color,
+        note: null,
+      };
+    }
+    openOverlay();
+  }
+
+  function handleMenuCopy(): void {
+    const text = selectionMenu?.text;
+    if (text) {
+      try {
+        void Promise.resolve(navigator.clipboard?.writeText(text)).catch(() => {});
+      } catch {}
+    }
+    closeMenu();
+  }
+
+  function handleMenuPlay(): void {
+    const menu = selectionMenu;
+    if (!menu) return;
+    const startMs = menu.range.startMs;
+    closeMenu();
+    if (onPlayPhrase) onPlayPhrase(startMs);
+    else onSeekCue(startMs);
+  }
+
+  function handleMenuDelete(): void {
+    const menu = selectionMenu;
+    if (!menu?.highlightId) return;
+    const id = menu.highlightId;
+    closeMenu();
+    void onDeleteHighlight?.(id);
+  }
+
+  function handleNoteSave(note: string | null): void {
+    const target = editingNote;
+    if (!target) return;
+    if (target.mode === 'edit' && target.highlightId) {
+      void onUpdateHighlight?.(target.highlightId, { note });
+      return;
+    }
+    const input: AudiobookHighlightCreateInput = {
+      text: target.text,
+      color: target.color,
+      note,
+      range: target.range,
+    };
+    clearSelection();
+    void onCreateHighlight?.(input);
+  }
+
+  function handleNoteClose(): void {
+    editingNote = null;
+    selectionMenu = null;
+    closeOverlay();
+  }
+
+  $effect(() => {
+    if (typeof document === 'undefined' || cues.length === 0) return;
+    const onChange = (): void => {
+      if (editingNote || selectionMenu) return;
+      openSelectionMenuFromCurrentSelection();
+    };
+    document.addEventListener('selectionchange', onChange);
+    return () => document.removeEventListener('selectionchange', onChange);
+  });
+
+  $effect(() => {
+    if (typeof window === 'undefined') return;
+    const onMousedown = (event: MouseEvent): void => {
+      if (!selectionMenu) return;
+      const target = event.target as Element | null;
+      if (target?.closest?.('[data-audiobook-selection-menu]')) return;
+      closeMenu();
+    };
+    const onKeydown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || editingNote) return;
+      if (!selectionMenu) return;
+      closeMenu();
+    };
+    window.addEventListener('mousedown', onMousedown);
+    window.addEventListener('keydown', onKeydown);
+    return () => {
+      window.removeEventListener('mousedown', onMousedown);
+      window.removeEventListener('keydown', onKeydown);
+    };
+  });
 </script>
 
 <div class="mx-auto flex w-full max-w-2xl flex-col gap-4" data-testid="audiobook-player-read-along">
@@ -240,26 +687,76 @@
   {/if}
 
   {#if cues.length > 0}
+    {#snippet wordPart(part: KaraokePart, activeCue: boolean, activeWord: number)}
+      {#if activeCue && part.wordIndex !== null}
+        {@const state = karaokeState(part.wordIndex, activeWord)}
+        <span
+          data-word-index={part.wordIndex}
+          data-karaoke-state={state}
+          data-testid={part.isWholeWord ? `audiobook-karaoke-word-${part.wordIndex}` : undefined}
+          style={karaokeWordStyle(state)}
+          class="transition-[opacity,background-color,box-shadow] duration-150">{part.text}</span
+        >
+      {:else}{part.text}{/if}
+    {/snippet}
     <div bind:this={cueContainer} class="flex flex-col gap-1.5" data-testid="audiobook-player-cues">
       {#each cues as cue, index (index)}
         {@const active = index === activeCueIndex}
-        <button
-          type="button"
+        {@const words = active ? (resolvedCueWords[index] ?? []) : []}
+        {@const groups = buildKaraokeGroups(cue.text, highlights, trackIndex, cue.startMs, words)}
+        <div
+          role="button"
+          tabindex="0"
           data-testid={`audiobook-player-cue-${index}`}
+          data-cue-index={index}
           data-active={active ? 'true' : 'false'}
+          data-karaoke-active={active ? 'true' : 'false'}
           aria-current={active ? 'true' : undefined}
-          onclick={() => onSeekCue(cue.startMs)}
+          onclick={() => handleCueClick(cue)}
+          onkeydown={(event) => handleCueKeydown(event, cue)}
+          onmouseup={(event) => handleCueMouseUp(event, index)}
           style={active
-            ? 'background: color-mix(in srgb, var(--audiobook-accent) 20%, transparent); border-color: color-mix(in srgb, var(--audiobook-accent) 45%, transparent);'
+            ? 'background: color-mix(in srgb, var(--audiobook-accent) 20%, transparent); border-color: color-mix(in srgb, var(--audiobook-accent) 45%, transparent); box-shadow: inset 3px 0 0 0 var(--audiobook-accent);'
             : undefined}
           class="cursor-pointer rounded-2xl border px-3.5 py-3 text-left text-sm leading-relaxed transition-colors focus-visible:outline-none {active
-            ? 'font-medium text-(--color-primary)'
+            ? 'text-(--color-primary)'
             : 'border-transparent text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
         >
-          {cue.text}
-        </button>
+          {#each groups as group (group.key)}{#if group.highlight}<button
+                type="button"
+                data-testid={`audiobook-saved-highlight-${group.highlight.id}`}
+                data-highlight-id={group.highlight.id}
+                data-saved-highlight="true"
+                onclick={(event) => handleHighlightClick(event, group.highlight!.id)}
+                style="background-color: color-mix(in srgb, {group.highlight
+                  .color} 48%, transparent); color: inherit; font: inherit;"
+                class="inline cursor-pointer rounded-sm border-none px-0.5 transition-shadow hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
+                >{#each group.parts as part (part.key)}{@render wordPart(
+                    part,
+                    active,
+                    activeWordIndex,
+                  )}{/each}</button
+              >{:else}{#each group.parts as part (part.key)}{@render wordPart(
+                  part,
+                  active,
+                  activeWordIndex,
+                )}{/each}{/if}{/each}
+        </div>
       {/each}
     </div>
+    {#if autoScrollPaused}
+      <div class="pointer-events-none sticky bottom-2 z-20 flex justify-center">
+        <button
+          type="button"
+          data-testid="audiobook-follow-voice"
+          onclick={handleFollowVoice}
+          class="pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass-strong) px-3.5 py-1.5 text-xs font-medium text-(--color-primary) shadow-lg backdrop-blur-xl transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+        >
+          <Headphones size={14} strokeWidth={2} aria-hidden="true" />
+          {t('audiobook.player.followVoice')}
+        </button>
+      </div>
+    {/if}
   {:else}
     <div
       class="rounded-(--radius-2xl) border border-dashed border-(--audiobook-glass-border) bg-(--audiobook-tile) px-5 py-6"
@@ -412,4 +909,36 @@
       </div>
     </div>
   {/if}
+
+  {#if selectionMenu}
+    <AudiobookSelectionMenu
+      {t}
+      selectedText={selectionMenu.text}
+      anchor={selectionMenu.anchor}
+      mode={selectionMenu.mode}
+      currentColor={selectionMenu.color}
+      currentNote={selectionMenu.note}
+      onSelectColor={handleMenuSelectColor}
+      onAddNote={handleMenuAddNote}
+      {onTranslate}
+      {onDefine}
+      {onChangeLanguages}
+      {onAddToDictionary}
+      onCopy={handleMenuCopy}
+      onPlayPhrase={handleMenuPlay}
+      onDelete={selectionMenu.mode === 'highlight' ? handleMenuDelete : undefined}
+      onClose={closeMenu}
+      onLookupOpenChange={handleLookupOpenChange}
+    />
+  {/if}
+
+  <NoteEditorModal
+    open={editingNote !== null}
+    note={editingNote?.note ?? null}
+    highlightText={editingNote?.text ?? null}
+    highlightColor={editingNote?.color ?? null}
+    onSave={handleNoteSave}
+    onClose={handleNoteClose}
+    {t}
+  />
 </div>

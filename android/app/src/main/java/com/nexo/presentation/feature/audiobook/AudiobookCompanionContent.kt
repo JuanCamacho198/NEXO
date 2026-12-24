@@ -1,13 +1,16 @@
 package com.nexo.presentation.feature.audiobook
 
+import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -15,10 +18,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,24 +38,40 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.nexo.R
 import com.nexo.data.audiobook.AudiobookCue
 import com.nexo.data.audiobook.AudiobookCueParser
 import com.nexo.data.epub.EpubTextChapter
+import com.nexo.domain.model.AudiobookHighlightRange
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.Bookmark
+import com.nexo.domain.model.Highlight
+import com.nexo.domain.model.HighlightColor
 import com.nexo.domain.model.formatAudiobookDuration
 import com.nexo.ui.theme.nexoColors
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun CompanionSectionTitle(
@@ -419,11 +440,27 @@ internal fun ReadAlongTranscriptSection(
     expanded: Boolean,
     statusMessage: String?,
     syncing: Boolean,
+    trackIndex: Int,
+    highlights: List<Highlight>,
     onLoadTranscript: () -> Unit,
     onGenerateTranscript: () -> Unit,
     onSeekToCue: (AudiobookCue) -> Unit,
+    onHighlightSelection: (AudiobookHighlightRange, String, String) -> Unit,
+    onAddNoteSelection: (AudiobookHighlightRange, String) -> Unit,
+    onLookupSelection: (String) -> Unit,
+    onPlayPhrase: (AudiobookCue) -> Unit,
 ) {
     val colors = nexoColors
+    val currentOnSeekToCue by rememberUpdatedState(onSeekToCue)
+    val currentOnHighlightSelection by rememberUpdatedState(onHighlightSelection)
+    val currentOnAddNoteSelection by rememberUpdatedState(onAddNoteSelection)
+    val currentOnLookupSelection by rememberUpdatedState(onLookupSelection)
+    val currentOnPlayPhrase by rememberUpdatedState(onPlayPhrase)
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var selection by remember(transcript?.name) { mutableStateOf<CueSelection?>(null) }
+    var autoScrollEnabled by remember(transcript?.name) { mutableStateOf(true) }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = colors.surfaceVariant.copy(alpha = 0.55f),
@@ -496,32 +533,202 @@ internal fun ReadAlongTranscriptSection(
             } else {
                 val activeCue = AudiobookCueParser.activeCue(cues, positionMs)
                 val activeIndex = if (activeCue != null) cues.indexOfFirst { it === activeCue || it == activeCue } else -1
+                val activeWords = remember(activeCue) { activeCue?.let { AudiobookCueParser.resolveCueWords(it) }.orEmpty() }
+                val activeWordIndex =
+                    remember(activeWords, positionMs) {
+                        AudiobookCueParser.findActiveWordIndex(activeWords, positionMs)
+                    }
                 val listState = rememberLazyListState()
-                LaunchedEffect(activeIndex, transcript?.name) {
-                    if (activeIndex >= 0) {
-                        listState.animateScrollToItem(activeIndex)
+                val listHeight = if (expanded) 360.dp else 220.dp
+                val followOffsetPx =
+                    with(androidx.compose.ui.platform.LocalDensity.current) {
+                        -(listHeight.toPx() * FOLLOW_VOICE_OFFSET_FRACTION).toInt()
+                    }
+                LaunchedEffect(activeIndex, transcript?.name, autoScrollEnabled) {
+                    if (autoScrollEnabled && activeIndex >= 0) {
+                        listState.animateScrollToItem(activeIndex, followOffsetPx)
                     }
                 }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxWidth().height(if (expanded) 360.dp else 220.dp),
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(listHeight)
+                            .clip(RoundedCornerShape(8.dp)),
                 ) {
-                    itemsIndexed(cues) { index, cue ->
-                        val active = index == activeIndex
-                        Text(
-                            text = cue.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) colors.accentOrange else colors.textPrimary,
+                    LazyColumn(
+                        state = listState,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(listHeight)
+                                .detectUserScrollDrag { autoScrollEnabled = false },
+                    ) {
+                        itemsIndexed(cues) { index, cue ->
+                            val active = index == activeIndex
+                            var layoutResult by remember(cue) { mutableStateOf<TextLayoutResult?>(null) }
+                            val annotated =
+                                buildCueAnnotatedText(
+                                    cue = cue,
+                                    trackIndex = trackIndex,
+                                    highlights = highlights,
+                                    selection = selection?.takeIf { it.cueIndex == index },
+                                    selectionColor = colors.accentOrange,
+                                    textColor = colors.textPrimary,
+                                    isActiveCue = active,
+                                    activeWordIndex = if (active) activeWordIndex else -1,
+                                    words = if (active) activeWords else emptyList(),
+                                    positionMs = positionMs,
+                                    accentColor = colors.accentOrange,
+                                )
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) colors.accentOrange.copy(alpha = 0.14f) else Color.Transparent)
+                                        .drawBehind {
+                                            if (active) {
+                                                drawRect(
+                                                    color = colors.accentOrange.copy(alpha = 0.85f),
+                                                    topLeft = Offset.Zero,
+                                                    size = Size(ACTIVE_CUE_BAR_WIDTH.toPx(), size.height),
+                                                )
+                                            }
+                                        },
+                            ) {
+                                Text(
+                                    text = annotated,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textPrimary,
+                                    onTextLayout = { layoutResult = it },
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(
+                                                start = if (active) 12.dp else 8.dp,
+                                                end = 8.dp,
+                                                top = 8.dp,
+                                                bottom = 8.dp,
+                                            ).cueSelectionGestures(
+                                                key = cue,
+                                                layoutProvider = { layoutResult },
+                                                onTap = {
+                                                    if (selection != null) {
+                                                        selection = null
+                                                    } else {
+                                                        currentOnSeekToCue(cue)
+                                                    }
+                                                },
+                                                onSelectWord = { start, end ->
+                                                    selection =
+                                                        normalizeCueSelection(index, start, end, cue.text)?.selection
+                                                },
+                                                onExtendSelection = { _, _, start, end ->
+                                                    selection =
+                                                        normalizeCueSelection(index, start, end, cue.text)?.selection
+                                                },
+                                            ),
+                                )
+                            }
+                        }
+                    }
+                    val currentSelection = selection
+                    val selectedCue = currentSelection?.let { cues.getOrNull(it.cueIndex) }
+                    val selectedVisibleItem =
+                        currentSelection?.let { selected ->
+                            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selected.cueIndex }
+                        }
+                    val viewportHeight = listState.layoutInfo.viewportSize.height
+                    if (
+                        currentSelection != null &&
+                        selectedCue != null &&
+                        selectedVisibleItem != null &&
+                        viewportHeight > 0
+                    ) {
+                        val selectedText =
+                            selectedCue.text.substring(
+                                currentSelection.startChar.coerceIn(0, selectedCue.text.length),
+                                currentSelection.endChar.coerceIn(0, selectedCue.text.length),
+                            )
+                        val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
+                        val menuReservePx = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.roundToPx() }
+                        val below = selectedVisibleItem.offset + selectedVisibleItem.size + gapPx
+                        val above = selectedVisibleItem.offset - menuReservePx - gapPx
+                        val menuY =
+                            when {
+                                below + menuReservePx <= viewportHeight -> below
+                                above >= 0 -> above
+                                else -> below.coerceIn(0, maxOf(0, viewportHeight - menuReservePx))
+                            }
+                        Box(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (active) colors.accentOrange.copy(alpha = 0.16f) else Color.Transparent)
-                                    .clickable { onSeekToCue(cue) }
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                        )
+                                    .align(Alignment.TopStart)
+                                    .offset { IntOffset(0, menuY) }
+                                    .padding(horizontal = 2.dp)
+                                    .zIndex(2f),
+                        ) {
+                            AudiobookSelectionMenu(
+                                swatches = HighlightColor.defaultHexList(),
+                                onColorSelected = { hex ->
+                                    val range = audioRangeForSelection(trackIndex, selectedCue, currentSelection)
+                                    currentOnHighlightSelection(range, selectedText, hex)
+                                    selection = null
+                                },
+                                onAddNote = {
+                                    val range = audioRangeForSelection(trackIndex, selectedCue, currentSelection)
+                                    currentOnAddNoteSelection(range, selectedText)
+                                    selection = null
+                                },
+                                onDictionary = {
+                                    currentOnLookupSelection(selectedText)
+                                    selection = null
+                                },
+                                onCopy = {
+                                    scope.launch {
+                                        clipboard.setClipEntry(
+                                            ClipEntry(ClipData.newPlainText("selection", selectedText)),
+                                        )
+                                    }
+                                    selection = null
+                                },
+                                onPlayPhrase = {
+                                    currentOnPlayPhrase(selectedCue)
+                                    selection = null
+                                },
+                            )
+                        }
+                    }
+                    if (!autoScrollEnabled && activeIndex >= 0) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp)
+                                    .zIndex(3f)
+                                    .clip(CircleShape)
+                                    .background(colors.accentOrange)
+                                    .clickable { autoScrollEnabled = true }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = colors.onAccentOrange,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.audiobook_player_follow_voice),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onAccentOrange,
+                            )
+                        }
                     }
                 }
             }
@@ -536,3 +743,7 @@ internal fun ReadAlongTranscriptSection(
         }
     }
 }
+
+private val ACTIVE_CUE_BAR_WIDTH = 3.dp
+
+private const val FOLLOW_VOICE_OFFSET_FRACTION = 0.30f

@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AudiobookPlayerShell from '$lib/features/audiobook/AudiobookPlayerShell.svelte';
-import type { ReaderBook } from '$lib/shared/types';
+import type { HighlightDto, ReaderBook, SaveHighlightInput } from '$lib/shared/types';
 import type { ViewerPort } from '$lib/shared/ports/ViewerPort';
 import type { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
+import type { TranslationPort } from '$lib/shared/ports/TranslationPort';
+import type { DictionaryActions } from '$lib/shared/dictionary/captureFromSelection';
 import {
   createBookmarksState,
   type BookmarkItem,
@@ -14,6 +16,7 @@ import type { AudiobookTranscriptPort } from '$lib/features/audiobook/useAudiobo
 type AudiobookBook = ReaderBook & {
   narrator?: string | null;
   narrators?: string[] | null;
+  language?: string | null;
 };
 
 const t = (key: string): string => key;
@@ -60,6 +63,37 @@ function fakeTracks() {
       byteSize: 2048,
     },
   ];
+}
+
+function selectTextRange(element: Element, start: number, end: number): void {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let charIndex = 0;
+  let startNode: Text | null = null;
+  let startOffset = 0;
+  let endNode: Text | null = null;
+  let endOffset = 0;
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const length = node.textContent?.length ?? 0;
+    const nextIndex = charIndex + length;
+    if (!startNode && start >= charIndex && start < nextIndex) {
+      startNode = node;
+      startOffset = start - charIndex;
+    }
+    if (startNode && end >= charIndex && end <= nextIndex) {
+      endNode = node;
+      endOffset = end - charIndex;
+      break;
+    }
+    charIndex = nextIndex;
+  }
+  if (!startNode || !endNode) throw new Error('Selection offsets not found');
+  const range = document.createRange();
+  range.setStart(startNode, startOffset);
+  range.setEnd(endNode, endOffset);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
 function createFakeBookmarks(initial: BookmarkItem[] = []) {
@@ -614,6 +648,251 @@ Loaded sentence two.
 
     await fireEvent.click(screen.getByTestId('audiobook-player-open-transcription-settings'));
     expect(onOpenTranscriptionSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves read-along highlights, renders them and plays the selected phrase', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const transcriptPort: AudiobookTranscriptPort = {
+      fileExists: async () => true,
+      readText: async () => `WEBVTT
+
+00:00:00.000 --> 00:00:10.000
+First sentence.
+
+00:00:10.000 --> 00:00:20.000
+Second sentence.
+
+00:00:20.000 --> 00:00:40.000
+Third sentence.
+`,
+    };
+    const rows: HighlightDto[] = [];
+    const saveHighlight = vi.fn(async (input: SaveHighlightInput) => {
+      rows.push({
+        id: input.id,
+        bookId: input.bookId,
+        text: input.text,
+        color: input.color,
+        pageNumber: input.pageNumber,
+        note: input.note ?? null,
+        createdAt: '2026-01-02T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+        cfi: input.cfi,
+        rectJson: input.rectJson ?? null,
+      });
+    });
+    const viewerPort = {
+      listHighlights: vi.fn(async (bookId?: string) =>
+        rows.filter((row) => !bookId || row.bookId === bookId),
+      ),
+      saveHighlight,
+      updateHighlight: vi.fn(),
+      deleteHighlight: vi.fn(),
+    } as unknown as ViewerPort;
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook(),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: createFakeBookmarks().state,
+        transcriptPort,
+        viewerPort,
+        outboxDao: { add: vi.fn().mockResolvedValue('outbox-id') } as unknown as SyncOutboxDao,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
+    await waitFor(() => expect(screen.getByTestId('audiobook-player-cues')).toBeInTheDocument());
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-toggle'));
+    await waitFor(() => expect(harness.store.isPlaying).toBe(false));
+
+    const selectCue = async (start: number, end: number): Promise<void> => {
+      const cue = screen.getByTestId('audiobook-player-cue-0');
+      selectTextRange(cue, start, end);
+      await fireEvent.mouseUp(cue);
+    };
+
+    await selectCue(6, 14);
+    await fireEvent.click(screen.getByTestId('audiobook-selection-play'));
+    expect(harness.store.positionMs).toBe(0);
+    await waitFor(() => expect(harness.store.isPlaying).toBe(true));
+
+    window.getSelection()?.removeAllRanges();
+    await selectCue(6, 14);
+    await fireEvent.click(screen.getByTestId('audiobook-selection-swatch-green'));
+    await waitFor(() => expect(saveHighlight).toHaveBeenCalledTimes(1));
+    const input = saveHighlight.mock.calls[0]![0];
+    expect(input).toMatchObject({
+      bookId: 'book-1',
+      text: 'sentence',
+      color: '#4ADE80',
+      cfi: 'audio:0:0-10000:6-14',
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId(`audiobook-saved-highlight-${input.id}`)).toHaveTextContent(
+        'sentence',
+      ),
+    );
+  });
+
+  it('pauses playback while looking up a word and saves it to the dictionary with the audiobook id', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const transcriptPort: AudiobookTranscriptPort = {
+      fileExists: async () => true,
+      readText: async () => `WEBVTT
+
+00:00:00.000 --> 00:00:10.000
+First sentence.
+
+00:00:10.000 --> 00:00:20.000
+Second sentence.
+
+00:00:20.000 --> 00:00:40.000
+Third sentence.
+`,
+    };
+    const viewerPort = {
+      listHighlights: vi.fn(async () => []),
+      saveHighlight: vi.fn(),
+      updateHighlight: vi.fn(),
+      deleteHighlight: vi.fn(),
+    } as unknown as ViewerPort;
+    const translationPort = {
+      getPreferences: vi.fn(async () => ({ sourceLanguage: null, targetLanguage: 'es' })),
+      getBookSourceLanguage: vi.fn(async () => null),
+      translate: vi.fn(async () => 'oración'),
+      saveBookSourceLanguage: vi.fn(async () => ({})),
+      savePreferences: vi.fn(async () => ({})),
+    } as unknown as TranslationPort;
+    const dictionaryActions = {
+      words: [],
+      add: vi.fn(async (word: string) => ({ id: 'w1', word })),
+      capture: vi.fn(),
+    } as unknown as DictionaryActions;
+
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook({ language: 'en' }),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: createFakeBookmarks().state,
+        transcriptPort,
+        viewerPort,
+        translationPort,
+        dictionaryActions,
+        outboxDao: { add: vi.fn().mockResolvedValue('outbox-id') } as unknown as SyncOutboxDao,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
+    await waitFor(() => expect(screen.getByTestId('audiobook-player-cues')).toBeInTheDocument());
+    expect(harness.store.isPlaying).toBe(true);
+
+    const cue = screen.getByTestId('audiobook-player-cue-0');
+    selectTextRange(cue, 6, 14);
+    await fireEvent.mouseUp(cue);
+
+    await fireEvent.click(screen.getByTestId('audiobook-selection-lookup'));
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-selection-lookup-panel')).toBeInTheDocument(),
+    );
+    expect(harness.store.isPlaying).toBe(false);
+
+    await fireEvent.click(screen.getByTestId('audiobook-selection-save-dictionary'));
+    await waitFor(() => expect(dictionaryActions.add).toHaveBeenCalledTimes(1));
+    expect(dictionaryActions.add).toHaveBeenCalledWith(
+      'sentence',
+      expect.objectContaining({
+        evidence: expect.objectContaining({
+          quote: 'sentence',
+          sourceBookId: 'book-1',
+          sourceBookTitle: 'Pride and Prejudice',
+        }),
+      }),
+    );
+
+    await fireEvent.click(screen.getByRole('button', { name: 'reader.dismissTranslation' }));
+    await waitFor(() => expect(harness.store.isPlaying).toBe(true));
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it('renders word-level karaoke states from inline WebVTT word timestamps', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:1500', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const transcriptPort: AudiobookTranscriptPort = {
+      fileExists: async () => true,
+      readText: async () => `WEBVTT
+
+00:00:00.000 --> 00:00:10.000
+One <00:00:05.000>two <00:00:07.000>three.
+`,
+    };
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook(),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: createFakeBookmarks().state,
+        transcriptPort,
+        viewerPort: {
+          listHighlights: vi.fn(async () => []),
+          saveHighlight: vi.fn(),
+          updateHighlight: vi.fn(),
+          deleteHighlight: vi.fn(),
+        } as unknown as ViewerPort,
+        outboxDao: { add: vi.fn().mockResolvedValue('outbox-id') } as unknown as SyncOutboxDao,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
+    await waitFor(() => expect(screen.getByTestId('audiobook-player-cues')).toBeInTheDocument());
+    expect(screen.getByTestId('audiobook-player-cue-0').textContent).toBe('One two three.');
+
+    expect(screen.getByTestId('audiobook-karaoke-word-0')).toHaveAttribute(
+      'data-karaoke-state',
+      'active',
+    );
+    expect(screen.getByTestId('audiobook-karaoke-word-1')).toHaveAttribute(
+      'data-karaoke-state',
+      'upcoming',
+    );
+
+    const scrubber = screen.getByTestId('audiobook-player-scrubber');
+    await fireEvent.input(scrubber, { target: { value: '6000' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-karaoke-word-1')).toHaveAttribute(
+        'data-karaoke-state',
+        'active',
+      ),
+    );
+    expect(screen.getByTestId('audiobook-karaoke-word-0')).toHaveAttribute(
+      'data-karaoke-state',
+      'spoken',
+    );
   });
 
   it('supports Space, ArrowLeft and ArrowRight keyboard shortcuts', async () => {

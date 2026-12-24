@@ -13,6 +13,19 @@ fun formatAudiobookDuration(durationMs: Long): String {
     }
 }
 
+/** Clock timestamp for highlight chips: `04:12` or `1:04:12` when the track passes an hour. */
+fun formatAudiobookTimestamp(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
 /** Total audiobook duration in milliseconds: sum of tracks, else feed metadata. */
 fun CatalogBook.totalDurationMs(): Long {
     val trackTotal = tracks.sumOf { it.durationMs }

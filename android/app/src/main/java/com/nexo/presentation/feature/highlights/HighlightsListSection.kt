@@ -16,7 +16,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.domain.model.AudiobookHighlightRange
 import com.nexo.domain.model.Highlight
+import com.nexo.domain.model.formatAudiobookTimestamp
 import com.nexo.presentation.feature.highlights.components.NexoHighlightCard
 import com.nexo.ui.components.atoms.DelayedSkeleton
 import com.nexo.ui.components.atoms.NexoEmptyState
@@ -84,6 +86,15 @@ fun HighlightsListSection(
         }
     } else {
         uiState.filteredHighlights.forEachIndexed { index, highlight ->
+            val audioRange = AudiobookHighlightRange.decode(highlight.cfiRange)
+            val timestampChip =
+                audioRange?.let { range ->
+                    stringResource(
+                        com.nexo.feature.highlights.R.string.highlights_audiobook_chip,
+                        range.trackIndex + 1,
+                        formatAudiobookTimestamp(range.startMs),
+                    )
+                }
             NexoHighlightCard(
                 modifier = Modifier.padding(horizontal = HighlightsHorizontalInset).staggeredEnter(entrance, index),
                 content =
@@ -91,9 +102,11 @@ fun HighlightsListSection(
                         highlight.textContent.replace("\\n", " ").replace("\n", " "),
                     ),
                 accentColor = parseHighlightListColor(highlight.color),
+                locationChip = timestampChip,
                 note = highlight.note,
                 tag = highlight.tag,
                 attribution = bookMap[highlight.bookId],
+                onClick = if (audioRange != null) ({ onViewInBook(highlight) }) else null,
                 onCopyText = { onCopyHighlight(highlight) },
                 onEditNote = { onEditHighlightNote(highlight) },
                 onChangeColor = { onChangeHighlightColor(highlight) },

@@ -1405,6 +1405,270 @@ fn ensure_webvtt_output(raw: &str, duration_ms: i64) -> Result<String, Transcrip
     Ok(converted)
 }
 
+fn parse_vtt_timestamp_ms(raw: &str) -> Option<i64> {
+    let value = raw.trim().replace(',', ".");
+    let parts: Vec<&str> = value.split(':').collect();
+    if parts.len() < 2 || parts.len() > 3 {
+        return None;
+    }
+    let seconds: f64 = parts.last()?.trim().parse().ok()?;
+    let minutes: i64 = parts.get(parts.len() - 2)?.trim().parse().ok()?;
+    let hours: i64 = if parts.len() == 3 { parts.first()?.trim().parse().ok()? } else { 0 };
+    if !seconds.is_finite() || seconds < 0.0 || minutes < 0 || hours < 0 {
+        return None;
+    }
+    Some(((hours * 3600 + minutes * 60) as f64 * 1000.0 + seconds * 1000.0).round() as i64)
+}
+
+fn json_value_i64(value: &serde_json::Value) -> Option<i64> {
+    if let Some(number) = value.as_i64() {
+        return Some(number);
+    }
+    if let Some(number) = value.as_u64() {
+        return i64::try_from(number).ok();
+    }
+    if let Some(number) = value.as_f64() {
+        if number.is_finite() {
+            return Some(number.round() as i64);
+        }
+    }
+    value.as_str().and_then(|text| {
+        let trimmed = text.trim();
+        trimmed.parse::<i64>().ok().or_else(|| parse_vtt_timestamp_ms(trimmed))
+    })
+}
+
+fn whisper_token_timing(token: &serde_json::Value) -> Option<(i64, i64)> {
+    if let Some(offsets) = token.get("offsets").and_then(serde_json::Value::as_object) {
+        let from = offsets.get("from").and_then(json_value_i64)?;
+        let to = offsets.get("to").and_then(json_value_i64)?;
+        return Some((from, to));
+    }
+    if let Some(timestamps) = token.get("timestamps").and_then(serde_json::Value::as_object) {
+        let from = timestamps.get("from").and_then(json_value_i64)?;
+        let to = timestamps.get("to").and_then(json_value_i64)?;
+        return Some((from, to));
+    }
+    for (from_key, to_key) in [("start_ms", "end_ms"), ("startMs", "endMs"), ("from", "to")] {
+        if let (Some(from), Some(to)) = (
+            token.get(from_key).and_then(json_value_i64),
+            token.get(to_key).and_then(json_value_i64),
+        ) {
+            return Some((from, to));
+        }
+    }
+    let t0 = token.get("t0").and_then(json_value_i64)?;
+    let t1 = token.get("t1").and_then(json_value_i64)?;
+    Some((t0.saturating_mul(10), t1.saturating_mul(10)))
+}
+
+#[derive(Debug, Clone)]
+struct WhisperWordToken {
+    text: String,
+    start_ms: i64,
+    end_ms: i64,
+}
+
+fn is_special_whisper_token(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.is_empty()
+        || trimmed.starts_with("<|")
+        || trimmed.starts_with("[_")
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+}
+
+fn is_punctuation_only(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|ch| !ch.is_alphanumeric())
+}
+
+fn escape_vtt_text(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn raw_whisper_token_entries(root: &serde_json::Value) -> Vec<(String, Option<(i64, i64)>)> {
+    let mut entries = Vec::new();
+    for key in ["transcription", "segments"] {
+        let Some(segments) = root.get(key).and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        for segment in segments {
+            let segment_timing = whisper_token_timing(segment);
+            if let Some(tokens) = segment.get("tokens").and_then(serde_json::Value::as_array) {
+                if !tokens.is_empty() {
+                    for token in tokens {
+                        let text = token
+                            .get("text")
+                            .or_else(|| token.get("token"))
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("");
+                        entries.push((
+                            text.to_string(),
+                            whisper_token_timing(token).or(segment_timing),
+                        ));
+                    }
+                    continue;
+                }
+            }
+            let text = segment.get("text").and_then(serde_json::Value::as_str).unwrap_or("");
+            entries.push((text.to_string(), segment_timing));
+        }
+        break;
+    }
+    if entries.is_empty() {
+        if let Some(tokens) = root.get("tokens").and_then(serde_json::Value::as_array) {
+            for token in tokens {
+                let text = token
+                    .get("text")
+                    .or_else(|| token.get("token"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                entries.push((text.to_string(), whisper_token_timing(token)));
+            }
+        }
+    }
+    entries
+}
+
+fn whisper_words_from_json(root: &serde_json::Value) -> Vec<WhisperWordToken> {
+    let mut words: Vec<WhisperWordToken> = Vec::new();
+    let mut last_end = 0_i64;
+    for (raw_text, timing) in raw_whisper_token_entries(root) {
+        if is_special_whisper_token(&raw_text) {
+            continue;
+        }
+        let trimmed = raw_text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let had_leading_space = raw_text.chars().next().map(char::is_whitespace).unwrap_or(false);
+        let (start, end) = timing.unwrap_or((last_end, last_end));
+        let start = start.max(0);
+        let end = end.max(start);
+        let pieces: Vec<&str> = trimmed.split_whitespace().collect();
+        let total_chars: usize =
+            pieces.iter().map(|piece| piece.chars().count()).sum::<usize>().max(1);
+        let duration = end - start;
+        let mut consumed_chars = 0_usize;
+        for (piece_index, piece) in pieces.iter().enumerate() {
+            let piece_chars = piece.chars().count();
+            let from_offset = consumed_chars;
+            let to_offset = consumed_chars + piece_chars;
+            consumed_chars = to_offset;
+            let piece_start = if pieces.len() == 1 {
+                start
+            } else {
+                start + (duration as f64 * from_offset as f64 / total_chars as f64).round() as i64
+            };
+            let piece_end = if piece_index + 1 == pieces.len() {
+                end
+            } else {
+                start + (duration as f64 * to_offset as f64 / total_chars as f64).round() as i64
+            };
+            let attach_to_previous =
+                !words.is_empty() && (!had_leading_space || is_punctuation_only(piece));
+            if attach_to_previous {
+                let previous = words.last_mut().unwrap();
+                previous.text.push_str(piece);
+                previous.end_ms = previous.end_ms.max(piece_end);
+                last_end = previous.end_ms;
+                continue;
+            }
+            let min_start = previous_end(&words);
+            words.push(WhisperWordToken {
+                text: (*piece).to_string(),
+                start_ms: piece_start.max(min_start),
+                end_ms: piece_end.max(piece_start),
+            });
+            last_end = words.last().map(|word| word.end_ms).unwrap_or(0);
+        }
+    }
+    words
+}
+
+fn previous_end(words: &[WhisperWordToken]) -> i64 {
+    words.last().map(|word| word.end_ms).unwrap_or(0)
+}
+
+fn whisper_word_tokens_to_vtt(json: &str, duration_ms: i64) -> Option<String> {
+    let root: serde_json::Value = serde_json::from_str(json).ok()?;
+    let mut words = whisper_words_from_json(&root);
+    if words.is_empty() {
+        return None;
+    }
+    if words.iter().all(|word| word.start_ms == 0 && word.end_ms == 0) && duration_ms > 0 {
+        let total_chars: i64 = words
+            .iter()
+            .map(|word| i64::try_from(word.text.chars().count()).unwrap_or(1).max(1))
+            .sum::<i64>()
+            .max(1);
+        let mut accumulated = 0_i64;
+        let mut cursor = 0_i64;
+        for word in &mut words {
+            let weight = i64::try_from(word.text.chars().count()).unwrap_or(1).max(1);
+            accumulated += weight;
+            let end = if accumulated >= total_chars {
+                duration_ms
+            } else {
+                (duration_ms as f64 * accumulated as f64 / total_chars as f64).round() as i64
+            };
+            word.start_ms = cursor;
+            word.end_ms = end.max(cursor + 1);
+            cursor = word.end_ms;
+        }
+    }
+    let mut groups: Vec<Vec<WhisperWordToken>> = Vec::new();
+    let mut current: Vec<WhisperWordToken> = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        current.push(word.clone());
+        let next = words.get(index + 1);
+        let ends_sentence = word
+            .text
+            .trim_end()
+            .chars()
+            .last()
+            .map(|ch| matches!(ch, '.' | '!' | '?' | '…'))
+            .unwrap_or(false);
+        let pause_break = next
+            .map(|following| following.start_ms.saturating_sub(word.end_ms) > 1200)
+            .unwrap_or(true);
+        let too_long = current.len() >= 16;
+        if (ends_sentence || pause_break || too_long) && !current.is_empty() {
+            groups.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        groups.push(current);
+    }
+    if groups.is_empty() {
+        return None;
+    }
+    let mut out = String::from("WEBVTT\n\n");
+    for group in groups {
+        let first = group.first()?;
+        let last = group.last()?;
+        let start = first.start_ms.max(0);
+        let end = last.end_ms.max(start + 1);
+        let mut text = String::new();
+        for (index, word) in group.iter().enumerate() {
+            if index > 0 {
+                text.push(' ');
+            }
+            text.push_str(&format!(
+                "<{}>{}",
+                format_vtt_timestamp(word.start_ms.max(0)),
+                escape_vtt_text(&word.text)
+            ));
+        }
+        out.push_str(&format!(
+            "{} --> {}\n{}\n\n",
+            format_vtt_timestamp(start),
+            format_vtt_timestamp(end),
+            text
+        ));
+    }
+    Some(out)
+}
+
 fn whisper_args(request: &TranscriptionRequest, output_base: &Path) -> Vec<String> {
     let language = request
         .language
@@ -1422,6 +1686,7 @@ fn whisper_args(request: &TranscriptionRequest, output_base: &Path) -> Vec<Strin
         "-ovtt".to_string(),
         "-of".to_string(),
         output_base.to_string_lossy().to_string(),
+        "-ojf".to_string(),
     ]
 }
 
@@ -1445,17 +1710,34 @@ impl TranscriptionEngine for WhisperEngine {
         let output_base =
             std::env::temp_dir().join(format!("nexo-whisper-{}", uuid::Uuid::new_v4()));
         let args = whisper_args(request, &output_base);
-        let output = Command::new(&binary).args(&args).output().map_err(|err| {
+        let mut output = Command::new(&binary).args(&args).output().map_err(|err| {
             TranscriptionError::new(ERR_RUNTIME_FAILED, format!("Failed to run Whisper: {err}"))
         })?;
+        if !output.status.success() && args.iter().any(|arg| arg == "-ojf") {
+            let fallback_args: Vec<String> =
+                args.iter().filter(|arg| arg.as_str() != "-ojf").cloned().collect();
+            if let Ok(fallback) = Command::new(&binary).args(&fallback_args).output() {
+                if fallback.status.success() {
+                    output = fallback;
+                }
+            }
+        }
         let vtt_path = PathBuf::from(format!("{}.vtt", output_base.to_string_lossy()));
+        let json_path = PathBuf::from(format!("{}.json", output_base.to_string_lossy()));
         let file_content = fs::read_to_string(&vtt_path).ok();
+        let json_content = fs::read_to_string(&json_path).ok();
         let _ = fs::remove_file(&vtt_path);
+        let _ = fs::remove_file(&json_path);
         if !output.status.success() {
             return Err(TranscriptionError::new(
                 ERR_RUNTIME_FAILED,
                 format!("Whisper exited with an error: {}", stderr_summary(&output)),
             ));
+        }
+        if let Some(json) = json_content.filter(|content| !content.trim().is_empty()) {
+            if let Some(vtt) = whisper_word_tokens_to_vtt(&json, request.duration_ms) {
+                return ensure_webvtt_output(&vtt, request.duration_ms);
+            }
         }
         let raw = file_content
             .filter(|content| !content.trim().is_empty())
@@ -1939,5 +2221,55 @@ mod tests {
         assert!(installed.installed);
         assert_eq!(installed.binary_path.as_deref(), Some(path.to_string_lossy().as_ref()));
         let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn whisper_word_json_tokens_convert_to_inline_timestamped_webvtt() {
+        let json = r#"{
+          "transcription": [
+            {
+              "offsets": { "from": 200, "to": 1050 },
+              "text": " Hello world.",
+              "tokens": [
+                { "text": " Hello", "offsets": { "from": 200, "to": 600 } },
+                { "text": " world", "offsets": { "from": 600, "to": 1000 } },
+                { "text": ".", "offsets": { "from": 1000, "to": 1050 } }
+              ]
+            },
+            {
+              "offsets": { "from": 1200, "to": 2300 },
+              "text": " Next sentence!",
+              "tokens": [
+                { "text": " Next", "offsets": { "from": 1200, "to": 1500 } },
+                { "text": " sentence", "offsets": { "from": 1500, "to": 2200 } },
+                { "text": "!", "offsets": { "from": 2200, "to": 2300 } }
+              ]
+            }
+          ]
+        }"#;
+        let vtt = whisper_word_tokens_to_vtt(json, 5000).expect("expected word-level WebVTT");
+        assert!(vtt.starts_with("WEBVTT\n"));
+        assert!(vtt.contains("00:00:00.200 --> 00:00:01.050"));
+        assert!(vtt.contains("<00:00:00.200>Hello <00:00:00.600>world."));
+        assert!(vtt.contains("00:00:01.200 --> 00:00:02.300"));
+        assert!(vtt.contains("<00:00:01.200>Next <00:00:01.500>sentence!"));
+        assert_eq!(vtt.matches("-->").count(), 2);
+        assert!(whisper_word_tokens_to_vtt("not json", 5000).is_none());
+        assert!(whisper_word_tokens_to_vtt("{\"transcription\":[]}", 5000).is_none());
+    }
+    #[test]
+    fn whisper_args_request_word_level_json_output_without_breaking_vtt_output() {
+        let request = TranscriptionRequest {
+            book_id: "b".to_string(),
+            track_index: 0,
+            audio_path: PathBuf::from("/books/001.mp3"),
+            model_id: "whisper-base-q5_0".to_string(),
+            model_path: PathBuf::from("/models/ggml-base-q5_0.bin"),
+            language: None,
+            duration_ms: 0,
+        };
+        let args = whisper_args(&request, Path::new("/tmp/out"));
+        assert!(args.contains(&"-ovtt".to_string()));
+        assert!(args.contains(&"-ojf".to_string()));
+        assert_eq!(args.last().map(String::as_str), Some("-ojf"));
     }
 }

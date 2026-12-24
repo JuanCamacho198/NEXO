@@ -105,4 +105,111 @@ class AudiobookCueParserTest {
         assertEquals("C", AudiobookCueParser.activeCue(cues, 4_000L)?.text)
         assertNull(AudiobookCueParser.activeCue(emptyList(), 0L))
     }
+
+    @Test
+    fun `WebVTT inline word timestamps strip clean text and produce exact char offsets`() {
+        val vtt =
+            """
+            WEBVTT
+
+            00:00:01.000 --> 00:00:05.000
+            La <00:00:01.350>mayoría <00:00:01.900>de <00:00:02.100>las <00:00:02.450>personas
+            """.trimIndent()
+
+        val cue = AudiobookCueParser.parseVtt(vtt).single()
+
+        assertEquals("La mayoría de las personas", cue.text)
+        assertEquals(
+            listOf("La", "mayoría", "de", "las", "personas"),
+            cue.words.map { it.text },
+        )
+        assertEquals(listOf(1_000L, 1_350L, 1_900L, 2_100L, 2_450L), cue.words.map { it.startMs })
+        assertEquals(listOf(1_350L, 1_900L, 2_100L, 2_450L, 5_000L), cue.words.map { it.endMs })
+        cue.words.forEach { word ->
+            assertEquals(word.text, cue.text.substring(word.charStart, word.charEnd))
+        }
+        assertEquals(listOf(0, 3, 11, 14, 18), cue.words.map { it.charStart })
+        assertEquals(listOf(2, 10, 13, 17, 26), cue.words.map { it.charEnd })
+    }
+
+    @Test
+    fun `WebVTT word timestamps survive formatting tags and roundtrip through toVtt`() {
+        val vtt =
+            """
+            WEBVTT
+
+            00:00:02.000 --> 00:00:06.000
+            <v Narrator>Hola <00:00:02.500><b>mundo</b> <00:00:03.250>cruel</v>
+            """.trimIndent()
+
+        val cue = AudiobookCueParser.parseVtt(vtt).single()
+        assertEquals("Hola mundo cruel", cue.text)
+        assertEquals(listOf("Hola", "mundo", "cruel"), cue.words.map { it.text })
+        assertEquals(listOf(2_000L, 2_500L, 3_250L), cue.words.map { it.startMs })
+        cue.words.forEach { word ->
+            assertEquals(word.text, cue.text.substring(word.charStart, word.charEnd))
+        }
+
+        val roundtripped = AudiobookCueParser.parseVtt(AudiobookCueParser.toVtt(listOf(cue))).single()
+        assertEquals(cue.text, roundtripped.text)
+        assertEquals(cue.words, roundtripped.words)
+    }
+
+    @Test
+    fun `proportional fallback weights words by length plus punctuation pauses`() {
+        val cue = AudiobookCue(startMs = 0L, endMs = 6_000L, text = "Hi, there. Ok")
+
+        val words = AudiobookCueParser.resolveCueWords(cue)
+
+        assertEquals(listOf("Hi,", "there.", "Ok"), words.map { it.text })
+        assertEquals(listOf(0L, 1_765L, 5_294L), words.map { it.startMs })
+        assertEquals(listOf(1_765L, 5_294L, 6_000L), words.map { it.endMs })
+        assertEquals(listOf(0, 4, 11), words.map { it.charStart })
+        assertEquals(listOf(3, 10, 13), words.map { it.charEnd })
+        assertEquals(words, AudiobookCueParser.resolveCueWords(cue))
+    }
+
+    @Test
+    fun `proportional fallback gives comma-terminated word a longer share than length alone`() {
+        val withoutPunctuation = AudiobookCue(startMs = 0L, endMs = 1_000L, text = "a bb")
+        val withPunctuation = AudiobookCue(startMs = 0L, endMs = 1_000L, text = "a, bb")
+
+        val plainWords = AudiobookCueParser.resolveCueWords(withoutPunctuation)
+        val punctuatedWords = AudiobookCueParser.resolveCueWords(withPunctuation)
+
+        assertEquals(333L, plainWords[0].endMs)
+        assertEquals(667L, punctuatedWords[0].endMs)
+    }
+
+    @Test
+    fun `proportional fallback preserves inline words and covers the whole cue`() {
+        val inlineWord = AudiobookWordTiming("One", 100L, 400L, 0, 3)
+        val inlineCue = AudiobookCue(startMs = 100L, endMs = 500L, text = "One", words = listOf(inlineWord))
+        assertEquals(listOf(inlineWord), AudiobookCueParser.resolveCueWords(inlineCue))
+
+        val fallbackCue = AudiobookCue(startMs = 1_000L, endMs = 2_000L, text = "Hello world")
+        val words = AudiobookCueParser.resolveCueWords(fallbackCue)
+        assertEquals(1_000L, words.first().startMs)
+        assertEquals(2_000L, words.last().endMs)
+        assertEquals("Hello world", words.joinToString(" ") { it.text })
+        assertEquals(emptyList<AudiobookWordTiming>(), AudiobookCueParser.resolveCueWords(AudiobookCue(0L, 1_000L, "   ")))
+    }
+
+    @Test
+    fun `findActiveWordIndex returns the half-open word window or minus one`() {
+        val words =
+            listOf(
+                AudiobookWordTiming("La", 1_000L, 1_350L, 0, 2),
+                AudiobookWordTiming("mayoría", 1_350L, 1_900L, 3, 10),
+                AudiobookWordTiming("de", 1_900L, 2_100L, 11, 13),
+            )
+
+        assertEquals(-1, AudiobookCueParser.findActiveWordIndex(words, 999L))
+        assertEquals(0, AudiobookCueParser.findActiveWordIndex(words, 1_000L))
+        assertEquals(0, AudiobookCueParser.findActiveWordIndex(words, 1_349L))
+        assertEquals(1, AudiobookCueParser.findActiveWordIndex(words, 1_350L))
+        assertEquals(2, AudiobookCueParser.findActiveWordIndex(words, 2_099L))
+        assertEquals(-1, AudiobookCueParser.findActiveWordIndex(words, 2_100L))
+        assertEquals(-1, AudiobookCueParser.findActiveWordIndex(emptyList(), 1_500L))
+    }
 }

@@ -1,5 +1,6 @@
 import type { AppRoute } from '$lib/shared/stores/HomeState';
 import type { SettingsTab } from '$lib/features/settings/useSettingsRouter.svelte';
+import type { AudioPosition } from '$lib/shared/sync/audiobookProgress';
 
 const DOMAIN = {
   LIBRARY: 'library',
@@ -18,6 +19,8 @@ class NavigationDomainState {
   settingsTab = $state<SettingsTab | null>(null);
   /** Library row id of the audiobook open in the player shell. */
   audiobookBookId = $state<string | null>(null);
+  /** One-shot position the player applies after the book loads. */
+  audiobookStartPosition = $state<AudioPosition | null>(null);
   /** Route the player's back button returns to. */
   private audiobookReturnRoute = $state<AppRoute>('library');
   libraryUnavailableReason = $state<string | null>(null);
@@ -79,10 +82,11 @@ class NavigationDomainState {
     this.shelfDetailsBookId = null;
   };
 
-  openAudiobook = (bookId: string): void => {
+  openAudiobook = (bookId: string, startPosition: AudioPosition | null = null): void => {
     this.audiobookReturnRoute =
       this.route === 'audiobook' || this.route === 'welcome' ? 'library' : this.route;
     this.audiobookBookId = bookId;
+    this.audiobookStartPosition = startPosition;
     this.shelfDetailsBookId = null;
     this.route = 'audiobook';
   };
@@ -90,11 +94,13 @@ class NavigationDomainState {
   closeAudiobook = (): void => {
     const target = this.audiobookReturnRoute;
     this.audiobookBookId = null;
+    this.audiobookStartPosition = null;
     this.route = target === 'audiobook' || target === 'welcome' ? 'library' : target;
   };
 
   backToHome = (): void => {
     this.audiobookBookId = null;
+    this.audiobookStartPosition = null;
     this.route = 'home';
   };
 

@@ -37,6 +37,10 @@
   import { HIGHLIGHT_COLORS, formatDate, resolveHighlightHex, type Props } from '../state.svelte';
   import { hasEditableContext } from '$lib/features/reader/viewer-epub/keyboardNav';
   import { getFormatCapabilities, parseBookFormat } from '$lib/shared/books/bookFormat';
+  import {
+    decodeAudiobookHighlightRange,
+    formatAudiobookHighlightTimestamp,
+  } from '$lib/features/audiobook/audiobookHighlightRange';
   let { books, t, viewerPort: viewerPortProp, deps: depsProp }: Props = $props();
   const viewerPort: ViewerPort = $derived(viewerPortProp ?? new TauriViewerAdapter());
   // svelte-ignore state_referenced_locally
@@ -108,6 +112,19 @@
     }
   }
   async function handleViewInBook(highlight: HighlightDto): Promise<void> {
+    const audioRange = decodeAudiobookHighlightRange(highlight.cfi);
+    if (audioRange) {
+      const audioBook = libraryState.getBookById(highlight.bookId) ?? bookMap.get(highlight.bookId);
+      if (!audioBook) return;
+      libraryState.promoteBookForReading(audioBook.id);
+      navigationState.shelfDetailsBookId = null;
+      searchState.resetSearch();
+      navigationState.openAudiobook(audioBook.id, {
+        trackIndex: audioRange.trackIndex,
+        positionMs: audioRange.startMs,
+      });
+      return;
+    }
     const book = libraryState.getBookById(highlight.bookId);
     if (!book) return;
     libraryState.promoteBookForReading(book.id);
@@ -404,8 +421,9 @@
   {:else}<ul class="list-none p-0 m-0 flex flex-col gap-2">
       {#each filters.paginatedHighlights as highlight (highlight.id)}{@const book = bookMap.get(
           highlight.bookId,
-        )}
+        )}{@const audioRange = decodeAudiobookHighlightRange(highlight.cfi)}
         <li
+          data-testid={`highlight-row-${highlight.id}`}
           class="flex cursor-default items-stretch gap-4 rounded-(--radius-lg) border border-(--color-edge) bg-(--color-home-card) p-5 transition-colors hover:border-(--color-edge-strong)"
           style="--bar-color: {resolveHighlightHex(highlight.color)}"
         >
@@ -414,21 +432,50 @@
             aria-hidden="true"
           ></div>
           <div class="flex-1 min-w-0 flex flex-col justify-center gap-1">
-            <p
-              class="m-0 text-[1.0625rem] leading-relaxed text-(--color-primary)"
-              style="font-family: var(--font-serif)"
-            >
-              {highlight.text}
-            </p>
+            {#if audioRange}
+              <button
+                type="button"
+                data-testid={`highlight-audiobook-open-${highlight.id}`}
+                onclick={() => void handleViewInBook(highlight)}
+                class="m-0 flex w-full cursor-pointer flex-col items-start gap-1.5 rounded-md border-none bg-transparent p-0 text-left transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
+              >
+                <span
+                  class="text-[1.0625rem] leading-relaxed text-(--color-primary)"
+                  style="font-family: var(--font-serif)">{highlight.text}</span
+                >
+                <span
+                  data-testid={`highlight-audiobook-badge-${highlight.id}`}
+                  class="inline-flex items-center rounded-full border border-(--color-edge) bg-(--color-surface-subtle) px-2.5 py-0.5 text-[0.75rem] font-medium text-(--color-text-muted) tabular-nums"
+                >
+                  {t('audiobook.highlights.chapterBadge', {
+                    chapter: audioRange.trackIndex + 1,
+                    time: formatAudiobookHighlightTimestamp(audioRange.startMs),
+                  })}
+                </span>
+              </button>
+            {:else}
+              <p
+                class="m-0 text-[1.0625rem] leading-relaxed text-(--color-primary)"
+                style="font-family: var(--font-serif)"
+              >
+                {highlight.text}
+              </p>
+            {/if}
             {#if highlight.note}<p
                 class="m-0 flex items-start gap-1.5 text-xs text-(--color-secondary) italic"
               >
                 <SquarePen size={14} strokeWidth={1.8} />{highlight.note}
               </p>{/if}
-            <p class="text-[0.75rem] text-(--color-text-muted) m-0">
-              {t('home.highlightsPageLabel')}
-              {highlight.pageNumber}{book ? ` · ${book.title}` : ''}
-            </p>
+            {#if audioRange}
+              <p class="text-[0.75rem] text-(--color-text-muted) m-0">
+                {book ? book.title : ''}
+              </p>
+            {:else}
+              <p class="text-[0.75rem] text-(--color-text-muted) m-0">
+                {t('home.highlightsPageLabel')}
+                {highlight.pageNumber}{book ? ` · ${book.title}` : ''}
+              </p>
+            {/if}
           </div>
           {#if book}<div class="flex flex-col items-center gap-1 shrink-0 w-20 text-center">
               <div
@@ -469,7 +516,9 @@
                 ><button
                   class="flex items-center gap-2 w-full p-2 border-none bg-transparent text-(--color-primary) text-[0.875rem] font-sans cursor-pointer text-left transition-colors hover:bg-(--color-surface-hover)"
                   onclick={() => handleViewInBook(highlight)}
-                  ><Book size={14} strokeWidth={1.8} />{t('home.highlightsViewInBook')}</button
+                  ><Book size={14} strokeWidth={1.8} />{audioRange
+                    ? t('audiobook.highlights.openAction')
+                    : t('home.highlightsViewInBook')}</button
                 >{#if highlight.note}<button
                     class="flex items-center gap-2 w-full p-2 border-none bg-transparent text-(--color-primary) text-[0.875rem] font-sans cursor-pointer text-left transition-colors hover:bg-(--color-surface-hover)"
                     ><SquarePen size={14} strokeWidth={1.8} />{t('home.highlightsEditNote')}</button

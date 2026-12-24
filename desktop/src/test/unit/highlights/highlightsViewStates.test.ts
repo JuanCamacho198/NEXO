@@ -4,6 +4,7 @@ import HighlightsView from '$lib/features/highlights/components/HighlightsView.s
 import type { HighlightDto, LibraryBookDto } from '$lib/shared/types';
 import type { ViewerPort } from '$lib/shared/ports';
 import type { HighlightsViewDeps } from '$lib/features/highlights/highlightsViewDeps';
+import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
 
 const messages: Record<string, string> = {
   'home.highlightsTitle': 'Highlights',
@@ -20,6 +21,8 @@ const messages: Record<string, string> = {
   'home.highlightsRefresh': 'Refresh highlights',
   'home.highlightsSyncing': 'Synchronizing…',
   'home.highlightsSynced': 'Synchronized',
+  'audiobook.highlights.chapterBadge': 'Ch. {{chapter}} · {{time}}',
+  'audiobook.highlights.openAction': 'Open in audiobook',
 };
 
 function t(key: string, params?: Record<string, string | number>): string {
@@ -168,5 +171,38 @@ describe('HighlightsView empty states', () => {
   it('shows a highlight again once its book is present and real', async () => {
     renderViewWithBooks([HIGHLIGHT], [BOOK]);
     await waitFor(() => expect(screen.getByText(HIGHLIGHT.text)).toBeTruthy());
+  });
+
+  it('shows an audiobook highlight with a chapter timestamp badge and opens the player at its position', async () => {
+    const audioBook: LibraryBookDto = {
+      ...BOOK,
+      id: 'audio-1',
+      title: 'Pride and Prejudice',
+      format: 'audiobook',
+    };
+    const audioHighlight: HighlightDto = {
+      ...HIGHLIGHT,
+      id: 'h-audio',
+      bookId: 'audio-1',
+      text: 'A truth universally acknowledged',
+      color: '#4ADE80',
+      pageNumber: 0,
+      cfi: 'audio:2:252000-260000',
+    };
+
+    renderViewWithBooks([audioHighlight], [audioBook]);
+
+    const badge = await screen.findByTestId('highlight-audiobook-badge-h-audio');
+    expect(badge).toHaveTextContent('Ch. 3 · 04:12');
+    expect(screen.queryByText(/Page/)).toBeNull();
+
+    await fireEvent.click(screen.getByTestId('highlight-audiobook-open-h-audio'));
+    await waitFor(() => expect(navigationState.route).toBe('audiobook'));
+    expect(navigationState.audiobookBookId).toBe('audio-1');
+    expect(navigationState.audiobookStartPosition).toEqual({
+      trackIndex: 2,
+      positionMs: 252_000,
+    });
+    navigationState.closeAudiobook();
   });
 });

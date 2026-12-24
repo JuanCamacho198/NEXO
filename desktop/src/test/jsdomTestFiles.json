@@ -12,6 +12,7 @@
     "src/test/unit/components/AppSidebar.test.ts",
     "src/test/unit/components/AudiobookMiniPlayer.test.ts",
     "src/test/unit/components/AudiobookPlayerShell.test.ts",
+    "src/test/unit/components/AudiobookReadAlong.test.ts",
     "src/test/unit/components/BookSynopsis.test.ts",
     "src/test/unit/components/Button.test.ts",
     "src/test/unit/components/ColorPickerPopover.test.ts",

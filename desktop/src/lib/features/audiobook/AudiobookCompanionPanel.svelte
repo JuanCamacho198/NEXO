@@ -10,6 +10,15 @@
   import type { AudiobookTrackItem } from './audiobookPlayerStore.svelte';
   import type { AudiobookCue } from './audiobookCueParser';
   import AudiobookReadAlong from './AudiobookReadAlong.svelte';
+  import type { DictionaryCaptureFeedback } from '$lib/shared/dictionary/captureFromSelection';
+  import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
+  import type { TranslationOutcome } from '$lib/shared/ports/TranslationPort';
+  import type {
+    AudiobookHighlightCreateInput,
+    AudiobookHighlightPatch,
+    AudiobookHighlightView,
+  } from './useAudiobookHighlights.svelte';
+  import type { AudiobookLookupLanguageChange } from './audiobookLookup';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
   type CompanionTab = 'chapters' | 'text';
@@ -52,6 +61,18 @@
     onLinkEpub = undefined,
     onUnlinkEpub = undefined,
     onSwitchToReading = undefined,
+    highlights = [],
+    isPlaying = false,
+    onPlayPhrase = undefined,
+    onPausePlayback = undefined,
+    onResumePlayback = undefined,
+    onCreateHighlight = undefined,
+    onUpdateHighlight = undefined,
+    onDeleteHighlight = undefined,
+    onTranslate = undefined,
+    onDefine = undefined,
+    onChangeLanguages = undefined,
+    onAddToDictionary = undefined,
     fullscreen = false,
   }: {
     t: Translate;
@@ -91,6 +112,18 @@
     onLinkEpub?: (epubBookId: string) => void;
     onUnlinkEpub?: () => void;
     onSwitchToReading?: () => void;
+    highlights?: ReadonlyArray<AudiobookHighlightView>;
+    isPlaying?: boolean;
+    onPlayPhrase?: (startMs: number) => void;
+    onPausePlayback?: () => void;
+    onResumePlayback?: () => void;
+    onCreateHighlight?: (input: AudiobookHighlightCreateInput) => Promise<void> | void;
+    onUpdateHighlight?: (id: string, patch: AudiobookHighlightPatch) => Promise<void> | void;
+    onDeleteHighlight?: (id: string) => Promise<void> | void;
+    onTranslate?: (text: string) => Promise<TranslationOutcome>;
+    onDefine?: (text: string) => Promise<DefinitionResult>;
+    onChangeLanguages?: (next: AudiobookLookupLanguageChange) => Promise<void>;
+    onAddToDictionary?: (text: string) => Promise<DictionaryCaptureFeedback>;
     fullscreen?: boolean;
   } = $props();
 
@@ -341,6 +374,9 @@
           {epubChapterTitle}
           {epubChapterLoading}
           {epubChapterError}
+          trackIndex={currentTrackIndex}
+          {highlights}
+          {isPlaying}
           {onSeekCue}
           {onTranscriptFile}
           {onGenerateTranscript}
@@ -348,6 +384,16 @@
           {onLinkEpub}
           {onUnlinkEpub}
           {onSwitchToReading}
+          {onPlayPhrase}
+          {onPausePlayback}
+          {onResumePlayback}
+          {onCreateHighlight}
+          {onUpdateHighlight}
+          {onDeleteHighlight}
+          {onTranslate}
+          {onDefine}
+          {onChangeLanguages}
+          {onAddToDictionary}
         />
       </div>
     {/if}

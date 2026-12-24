@@ -1067,6 +1067,7 @@ export const messagesEn = {
   'audiobook.player.followAlong': 'Follow along text',
   'audiobook.player.followAlongHint':
     'Synchronized transcript and text will appear here as you listen.',
+  'audiobook.player.followVoice': 'Follow voice',
   'audiobook.player.readAlong': 'Read-along text',
   'audiobook.player.loadTranscript': 'Load transcript',
   'audiobook.player.chapterNotes': 'Chapter notes',
@@ -1104,6 +1105,14 @@ export const messagesEn = {
   'audiobook.player.noEpubCandidates': 'No EPUB books in your library yet.',
   'audiobook.player.epubChapterLoading': 'Loading linked EPUB chapter…',
   'audiobook.player.epubChapterError': 'Could not load the linked EPUB chapter.',
+  'audiobook.selection.addNote': 'Add Note',
+  'audiobook.selection.editNote': 'Edit Note',
+  'audiobook.selection.lookup': 'Dictionary / Translate',
+  'audiobook.selection.copy': 'Copy',
+  'audiobook.selection.playPhrase': 'Play this phrase',
+  'audiobook.selection.deleteHighlight': 'Delete highlight',
+  'audiobook.highlights.chapterBadge': 'Ch. {{chapter}} · {{time}}',
+  'audiobook.highlights.openAction': 'Open in audiobook',
   'settings.transcription.title': 'Synced Transcripts (Local AI)',
   'settings.transcription.subtitle':
     'Download an on-device transcription model to generate WebVTT transcripts from your audiobooks. Transcripts sync across your devices.',

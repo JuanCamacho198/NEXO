@@ -340,17 +340,25 @@ fun NexoNavHost(
         snackbarHostState = snackbarHostState,
         context = context,
         onOpenBookAtLocation = { event ->
-            val book = libraryRepository.getBookById(event.bookId, activeUserProvider.requireUserId())
-            if (book != null) {
-                selectedBookId = book.id
-                selectedBookFilePath = book.filePath
-                selectedBookFormat = book.format
-                readerViewModel.lifecycleHolder.navigateToCfiAfterLoad(event.cfiRange)
-                navController.navigate(ReaderRoute(book.id, book.filePath, book.format)) {
-                    launchSingleTop = true
-                }
+            val audioRange =
+                com.nexo.domain.model.AudiobookHighlightRange
+                    .decode(event.cfiRange)
+            if (audioRange != null) {
+                audiobookPlayerController.seekToHighlight(event.bookId, audioRange)
+                navController.navigate(audiobookPlayerRoute(event.bookId)) { launchSingleTop = true }
             } else {
-                snackbarHostState.showSnackbar(context.getString(com.nexo.R.string.book_not_found))
+                val book = libraryRepository.getBookById(event.bookId, activeUserProvider.requireUserId())
+                if (book != null) {
+                    selectedBookId = book.id
+                    selectedBookFilePath = book.filePath
+                    selectedBookFormat = book.format
+                    readerViewModel.lifecycleHolder.navigateToCfiAfterLoad(event.cfiRange)
+                    navController.navigate(ReaderRoute(book.id, book.filePath, book.format)) {
+                        launchSingleTop = true
+                    }
+                } else {
+                    snackbarHostState.showSnackbar(context.getString(com.nexo.R.string.book_not_found))
+                }
             }
         },
     )
@@ -724,6 +732,11 @@ fun NexoNavHost(
                                             }
                                         }
                                     },
+                                    dictionaryRepository = dictionaryRepository,
+                                    definitionRepository = definitionRepository,
+                                    translationRepository = translationRepository,
+                                    definitionPreferences = definitionPreferences,
+                                    translationPreferences = translationPreferences,
                                 )
                             }
 

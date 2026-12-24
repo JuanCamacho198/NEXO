@@ -286,6 +286,33 @@ describe('i18n es/en parity (REQ-X-Cross-2)', () => {
     );
   });
 
+  it('includes the audiobook selection menu and highlights keys in both locales', () => {
+    const keys = [
+      'audiobook.selection.addNote',
+      'audiobook.selection.editNote',
+      'audiobook.selection.lookup',
+      'audiobook.selection.copy',
+      'audiobook.selection.playPhrase',
+      'audiobook.selection.deleteHighlight',
+      'audiobook.highlights.chapterBadge',
+      'audiobook.highlights.openAction',
+      'audiobook.player.followVoice',
+    ] as const;
+
+    for (const key of keys) {
+      expect(messagesEn[key]).toBeDefined();
+      expect(messagesEs[key]).toBeDefined();
+      expect(messagesEs[key]).not.toBe(messagesEn[key]);
+    }
+
+    expect(messagesEn['audiobook.selection.lookup']).toBe('Dictionary / Translate');
+    expect(messagesEs['audiobook.selection.lookup']).toBe('Diccionario / Traducir');
+    expect(messagesEn['audiobook.player.followVoice']).toBe('Follow voice');
+    expect(messagesEs['audiobook.player.followVoice']).toBe('Seguir voz');
+    expect(messagesEn['audiobook.highlights.chapterBadge']).toBe('Ch. {{chapter}} · {{time}}');
+    expect(messagesEs['audiobook.highlights.chapterBadge']).toBe('Cap. {{chapter}} · {{time}}');
+  });
+
   it('includes the addon read-sheet keys in both locales', () => {
     const readSheetKeys = [
       'addons.readSheet.resolving',

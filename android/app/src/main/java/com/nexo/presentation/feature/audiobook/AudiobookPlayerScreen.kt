@@ -57,6 +57,13 @@ import com.nexo.data.audiobook.ParakeetTranscriptionEngine
 import com.nexo.data.audiobook.TranscriptionModels
 import com.nexo.data.audiobook.TranscriptionRuntimeUnavailableException
 import com.nexo.data.audiobook.WhisperTranscriptionEngine
+import com.nexo.data.session.DefinitionPreferences
+import com.nexo.data.session.TranslationPreferences
+import com.nexo.domain.model.AudiobookHighlightRange
+import com.nexo.domain.model.HighlightColor
+import com.nexo.domain.repository.DefinitionRepository
+import com.nexo.domain.repository.DictionaryRepository
+import com.nexo.domain.repository.TranslationRepository
 import com.nexo.ui.layout.withoutBottom
 import com.nexo.ui.theme.nexoColors
 import kotlinx.coroutines.launch
@@ -81,6 +88,11 @@ fun AudiobookPlayerScreen(
     controller: AudiobookPlayerController,
     onNavigateBack: () -> Unit,
     onSwitchToReading: (String) -> Unit = {},
+    dictionaryRepository: DictionaryRepository? = null,
+    definitionRepository: DefinitionRepository? = null,
+    translationRepository: TranslationRepository? = null,
+    definitionPreferences: DefinitionPreferences? = null,
+    translationPreferences: TranslationPreferences? = null,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -136,6 +148,11 @@ fun AudiobookPlayerScreen(
                     onNavigateBack = onNavigateBack,
                     onSwitchToReading = onSwitchToReading,
                     snackbarHostState = snackbarHostState,
+                    dictionaryRepository = dictionaryRepository,
+                    definitionRepository = definitionRepository,
+                    translationRepository = translationRepository,
+                    definitionPreferences = definitionPreferences,
+                    translationPreferences = translationPreferences,
                 )
             }
         }
@@ -150,6 +167,11 @@ private fun AudiobookPlayerContent(
     onNavigateBack: () -> Unit,
     onSwitchToReading: (String) -> Unit,
     snackbarHostState: SnackbarHostState,
+    dictionaryRepository: DictionaryRepository?,
+    definitionRepository: DefinitionRepository?,
+    translationRepository: TranslationRepository?,
+    definitionPreferences: DefinitionPreferences?,
+    translationPreferences: TranslationPreferences?,
 ) {
     val darkTheme = nexoColors.background.luminance() < 0.5f
     var companionLayout by rememberSaveable { mutableStateOf(CompanionLayout.COLLAPSED) }
@@ -157,6 +179,7 @@ private fun AudiobookPlayerContent(
     var showSleepSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var pendingNote by remember { mutableStateOf<Pair<AudiobookHighlightRange, String>?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val activeBookId = state.bookId.orEmpty()
@@ -219,6 +242,44 @@ private fun AudiobookPlayerContent(
     }
     val seekToCue: (com.nexo.data.audiobook.AudiobookCue) -> Unit = { cue ->
         controller.seekTo(controller.state.value.currentTrackIndex, cue.startMs)
+    }
+    val appContext = context.applicationContext
+    val lookupController =
+        remember(controller, activeBookId, definitionRepository, translationRepository, dictionaryRepository) {
+            AudiobookLookupController(
+                appContext = appContext,
+                scope = scope,
+                definitionRepository = definitionRepository,
+                translationRepository = translationRepository,
+                dictionaryRepository = dictionaryRepository,
+                definitionPreferences = definitionPreferences,
+                translationPreferences = translationPreferences,
+                activeUserProvider = controller.activeUserProvider,
+                onMessage = { message -> scope.launch { snackbarHostState.showSnackbar(message) } },
+            )
+        }
+    val addHighlight: (AudiobookHighlightRange, String, String) -> Unit = { range, text, color ->
+        controller.addHighlight(range, text, color)
+    }
+    val openNoteEditor: (AudiobookHighlightRange, String) -> Unit = { range, text ->
+        controller.pauseForOverlay()
+        pendingNote = range to text
+    }
+    val openLookup: (String) -> Unit = { text ->
+        if (text.isNotBlank()) {
+            val current = controller.state.value
+            controller.pauseForOverlay()
+            lookupController.open(
+                text = text,
+                bookId = current.bookId.orEmpty(),
+                bookTitle = current.title,
+                bookAuthor = current.author,
+                bookLanguage = current.language,
+            )
+        }
+    }
+    val playPhrase: (com.nexo.data.audiobook.AudiobookCue) -> Unit = { cue ->
+        controller.playFrom(controller.state.value.currentTrackIndex, cue.startMs)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -283,6 +344,11 @@ private fun AudiobookPlayerContent(
                         onLoadTranscript = loadTranscript,
                         onGenerateTranscript = generateTranscript,
                         onSeekToCue = seekToCue,
+                        highlights = state.highlights,
+                        onHighlightSelection = addHighlight,
+                        onAddNoteSelection = openNoteEditor,
+                        onLookupSelection = openLookup,
+                        onPlayPhrase = playPhrase,
                         whispersyncBook = whispersyncStore.linkedBook,
                         whispersyncChapters = whispersyncStore.chapters,
                         whispersyncLoading = whispersyncStore.loadingText,
@@ -312,6 +378,11 @@ private fun AudiobookPlayerContent(
                     onLoadTranscript = loadTranscript,
                     onGenerateTranscript = generateTranscript,
                     onSeekToCue = seekToCue,
+                    highlights = state.highlights,
+                    onHighlightSelection = addHighlight,
+                    onAddNoteSelection = openNoteEditor,
+                    onLookupSelection = openLookup,
+                    onPlayPhrase = playPhrase,
                     whispersyncBook = whispersyncStore.linkedBook,
                     whispersyncChapters = whispersyncStore.chapters,
                     whispersyncLoading = whispersyncStore.loadingText,
@@ -382,6 +453,31 @@ private fun AudiobookPlayerContent(
             onToggleSkipSilence = controller::setSkipSilence,
             onSelectVolumeBoost = controller::setVolumeBoost,
             onDismiss = { showSpeedSheet = false },
+        )
+    }
+
+    if (lookupController.isOpen) {
+        AudiobookLookupSheet(
+            controller = lookupController,
+            onDismiss = {
+                lookupController.close()
+                controller.resumeAfterOverlay()
+            },
+        )
+    }
+
+    pendingNote?.let { (range, quote) ->
+        AudiobookNoteDialog(
+            quote = quote,
+            onSave = { note ->
+                controller.addHighlight(range, quote, HighlightColor.YELLOW.hex, note)
+                pendingNote = null
+                controller.resumeAfterOverlay()
+            },
+            onDismiss = {
+                pendingNote = null
+                controller.resumeAfterOverlay()
+            },
         )
     }
 }

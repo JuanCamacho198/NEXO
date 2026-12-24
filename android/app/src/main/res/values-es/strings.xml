@@ -1122,6 +1122,14 @@
     <string name="audiobook_player_whispersync_no_text">No se encontró texto legible en este EPUB.</string>
     <string name="audiobook_player_whispersync_chapter">Capítulo %1$d de %2$d</string>
     <string name="audiobook_player_whispersync_library_section">Libros EPUB en tu biblioteca</string>
+    <string name="audiobook_player_follow_voice">Seguir voz</string>
+    <string name="audiobook_selection_add_note">Añadir nota</string>
+    <string name="audiobook_selection_dictionary">Diccionario</string>
+    <string name="audiobook_selection_play_phrase">Reproducir esta frase</string>
+    <string name="audiobook_selection_note_title">Añadir nota</string>
+    <string name="audiobook_selection_note_hint">Escribe una nota…</string>
+    <string name="audiobook_selection_note_save">Guardar</string>
+    <string name="audiobook_selection_note_cancel">Cancelar</string>
     <string name="settings_transcription_title">Transcripciones Sincronizadas (IA local)</string>
     <string name="settings_transcription_subtitle">Descarga un modelo local para generar transcripciones por capítulo. Las transcripciones .vtt de escritorio se sincronizan automáticamente.</string>
     <string name="settings_transcription_active">Modelo activo</string>

@@ -1,7 +1,16 @@
+export type AudiobookWordTiming = {
+  text: string;
+  startMs: number;
+  endMs: number;
+  charStart: number;
+  charEnd: number;
+};
+
 export type AudiobookCue = {
   startMs: number;
   endMs: number;
   text: string;
+  words?: AudiobookWordTiming[];
 };
 
 export type CueParseOptions = {
@@ -17,22 +26,162 @@ const HTML_ENTITY_MAP: Readonly<Record<string, string>> = {
   nbsp: ' ',
 };
 
+function decodeEntity(entity: string, original: string): string {
+  if (entity.startsWith('#x') || entity.startsWith('#X')) {
+    const code = Number.parseInt(entity.slice(2), 16);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : original;
+  }
+  if (entity.startsWith('#')) {
+    const code = Number.parseInt(entity.slice(1), 10);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : original;
+  }
+  return HTML_ENTITY_MAP[entity.toLowerCase()] ?? original;
+}
+
 function decodeCueText(raw: string): string {
   return raw
     .replace(/<[^>]*>/g, '')
-    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
-      if (entity.startsWith('#x') || entity.startsWith('#X')) {
-        const code = Number.parseInt(entity.slice(2), 16);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : match;
-      }
-      if (entity.startsWith('#')) {
-        const code = Number.parseInt(entity.slice(1), 10);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : match;
-      }
-      return HTML_ENTITY_MAP[entity.toLowerCase()] ?? match;
-    })
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) =>
+      decodeEntity(entity, match),
+    )
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function parseInlineTimestampTag(tag: string): number | null {
+  if (!/^(?:\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3}$/.test(tag)) return null;
+  return parseCueTimestampMs(tag);
+}
+
+function parseCueMarkup(
+  raw: string,
+  cueStartMs: number,
+  cueEndMs: number,
+): { text: string; words?: AudiobookWordTiming[] } {
+  let out = '';
+  const boundaries: Array<{ pos: number; ms: number }> = [];
+  const appendChar = (ch: string): void => {
+    if (/\s/.test(ch)) {
+      if (out.length === 0 || out.endsWith(' ')) return;
+      out += ' ';
+      return;
+    }
+    out += ch;
+  };
+
+  let cursor = 0;
+  while (cursor < raw.length) {
+    const ch = raw[cursor]!;
+    if (ch === '<') {
+      const close = raw.indexOf('>', cursor + 1);
+      if (close !== -1) {
+        const tag = raw.slice(cursor + 1, close).trim();
+        const timestampMs = parseInlineTimestampTag(tag);
+        if (timestampMs !== null) boundaries.push({ pos: out.length, ms: timestampMs });
+        cursor = close + 1;
+        continue;
+      }
+    }
+    if (ch === '&') {
+      const semi = raw.indexOf(';', cursor + 1);
+      if (semi !== -1 && semi - cursor <= 12) {
+        const entity = raw.slice(cursor + 1, semi);
+        if (/^(#x[0-9a-f]+|#\d+|[a-z]+)$/i.test(entity)) {
+          const decoded = decodeEntity(entity, raw.slice(cursor, semi + 1));
+          for (const decodedChar of decoded) appendChar(decodedChar);
+          cursor = semi + 1;
+          continue;
+        }
+      }
+    }
+    appendChar(ch);
+    cursor += 1;
+  }
+
+  const text = out.replace(/\s+$/, '');
+  if (boundaries.length === 0 || text.length === 0) return { text };
+
+  const sortedBoundaries = boundaries
+    .map((boundary) => ({
+      pos: Math.min(boundary.pos, text.length),
+      ms: Math.max(0, boundary.ms),
+    }))
+    .sort((first, second) => first.pos - second.pos);
+  const matches = Array.from(text.matchAll(/\S+/g));
+  const words: AudiobookWordTiming[] = [];
+  const explicitStarts: Array<number | null> = [];
+  const wordWeights: number[] = [];
+  let boundaryIndex = 0;
+  for (const match of matches) {
+    const charStart = match.index ?? 0;
+    const charEnd = charStart + match[0].length;
+    let explicitStart: number | null = null;
+    for (let index = boundaryIndex; index < sortedBoundaries.length; index += 1) {
+      const boundary = sortedBoundaries[index]!;
+      if (boundary.pos <= charStart) {
+        explicitStart = boundary.ms;
+        boundaryIndex = index + 1;
+      } else {
+        break;
+      }
+    }
+    words.push({
+      text: match[0],
+      startMs: cueStartMs,
+      endMs: cueStartMs,
+      charStart,
+      charEnd,
+    });
+    explicitStarts.push(explicitStart);
+    wordWeights.push(wordPauseWeight(match[0]));
+  }
+
+  const allocateStarts = (
+    startIndex: number,
+    endIndex: number,
+    fromMs: number,
+    toMs: number,
+  ): void => {
+    if (endIndex <= startIndex) return;
+    const totalWeight =
+      wordWeights.slice(startIndex, endIndex).reduce((sum, weight) => sum + weight, 0) || 1;
+    const duration = Math.max(0, toMs - fromMs);
+    let accumulated = 0;
+    for (let index = startIndex; index < endIndex; index += 1) {
+      const start = fromMs + Math.round((accumulated / totalWeight) * duration);
+      words[index]!.startMs = Math.min(Math.max(cueStartMs, start), Math.max(cueStartMs, toMs));
+      accumulated += wordWeights[index]!;
+    }
+  };
+
+  const anchors: number[] = [];
+  explicitStarts.forEach((start, index) => {
+    if (start !== null) anchors.push(index);
+  });
+
+  if (anchors.length === 0) {
+    for (const word of words) word.startMs = cueStartMs;
+  } else {
+    const firstAnchor = anchors[0]!;
+    if (firstAnchor > 0) {
+      allocateStarts(0, firstAnchor, cueStartMs, explicitStarts[firstAnchor]!);
+    }
+    for (let anchorPosition = 0; anchorPosition < anchors.length; anchorPosition += 1) {
+      const anchor = anchors[anchorPosition]!;
+      const nextAnchor = anchors[anchorPosition + 1];
+      const fromMs = explicitStarts[anchor]!;
+      const toMs = nextAnchor !== undefined ? explicitStarts[nextAnchor]! : cueEndMs;
+      const endIndex = nextAnchor !== undefined ? nextAnchor : words.length;
+      allocateStarts(anchor, endIndex, fromMs, toMs);
+    }
+  }
+
+  for (let index = 0; index < words.length; index += 1) {
+    const next = words[index + 1];
+    const endMs = next ? next.startMs : cueEndMs;
+    words[index]!.endMs = Math.round(Math.max(words[index]!.startMs, endMs));
+  }
+  return { text, words };
 }
 
 export function parseCueTimestampMs(raw: string): number | null {
@@ -81,9 +230,11 @@ export function parseWebVttCues(source: string): AudiobookCue[] {
     const parsedEnd = parseCueTimestampMs(endRaw.trim().split(/\s+/)[0] ?? '');
     if (startMs === null) continue;
     const endMs = parsedEnd !== null && parsedEnd > startMs ? parsedEnd : startMs + 1000;
-    const text = decodeCueText(lines.slice(timingIndex + 1).join(' '));
-    if (text === '') continue;
-    cues.push({ startMs, endMs, text });
+    const parsed = parseCueMarkup(lines.slice(timingIndex + 1).join(' '), startMs, endMs);
+    if (parsed.text === '') continue;
+    const cue: AudiobookCue = { startMs, endMs, text: parsed.text };
+    if (parsed.words && parsed.words.length > 0) cue.words = parsed.words;
+    cues.push(cue);
   }
   return cues.sort((first, second) => first.startMs - second.startMs);
 }
@@ -192,4 +343,53 @@ export function findActiveCueIndex(cues: readonly AudiobookCue[], positionMs: nu
     if (positionMs >= cue.startMs) lastStarted = index;
   }
   return lastStarted;
+}
+
+function wordPauseWeight(word: string): number {
+  let weight = Math.max(1, word.length);
+  for (const char of word) {
+    if (char === ',' || char === ';' || char === ':') weight += 1;
+    else if (char === '.' || char === '!' || char === '?') weight += 2;
+  }
+  return weight;
+}
+
+export function resolveCueWords(cue: AudiobookCue): AudiobookWordTiming[] {
+  if (cue.words && cue.words.length > 0) return cue.words;
+  const matches = Array.from(cue.text.matchAll(/\S+/g));
+  if (matches.length === 0) return [];
+  const weights = matches.map((match) => wordPauseWeight(match[0]));
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0) || 1;
+  const duration = Math.max(0, cue.endMs - cue.startMs);
+  let accumulated = 0;
+  let cursor = cue.startMs;
+  return matches.map((match, index) => {
+    accumulated += weights[index]!;
+    const isLast = index === matches.length - 1;
+    const rawEnd = isLast
+      ? cue.endMs
+      : cue.startMs + Math.round((accumulated / totalWeight) * duration);
+    const endMs = Math.max(cursor, Math.round(rawEnd));
+    const word: AudiobookWordTiming = {
+      text: match[0],
+      startMs: Math.round(cursor),
+      endMs,
+      charStart: match.index ?? 0,
+      charEnd: (match.index ?? 0) + match[0].length,
+    };
+    cursor = endMs;
+    return word;
+  });
+}
+
+export function findActiveWordIndex(
+  words: readonly AudiobookWordTiming[],
+  positionMs: number,
+): number {
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    if (positionMs >= word.startMs && positionMs < word.endMs) return index;
+    if (word.startMs === word.endMs && positionMs === word.startMs) return index;
+  }
+  return -1;
 }
