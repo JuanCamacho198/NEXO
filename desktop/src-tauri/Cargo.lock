@@ -3502,6 +3502,7 @@ dependencies = [
  "bzip2",
  "chrono",
  "epub",
+ "flate2",
  "futures-util",
  "libloading 0.8.9",
  "librqbit",

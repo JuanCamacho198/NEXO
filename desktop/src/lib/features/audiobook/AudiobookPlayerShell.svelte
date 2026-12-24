@@ -33,6 +33,8 @@
   import { formatTranscriptionModelSize } from './audiobookTranscription';
   import type { AudiobookTranscriptSyncPort } from './audiobookTranscriptSync';
   import type { AudiobookTranscriptionManagerPort } from './audiobookTranscriptionStore.svelte';
+  import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
+  import { useAudiobookLinkedEpub } from './useAudiobookLinkedEpub.svelte';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
   type PlayerLayout = 'audio' | 'split' | 'fullscreen';
@@ -52,6 +54,7 @@
     transcriptSyncPort = undefined,
     transcriptionPort = undefined,
     onOpenTranscriptionSettings = undefined,
+    onOpenReader = undefined,
   }: {
     book: AudiobookBook | null;
     t: Translate;
@@ -62,6 +65,7 @@
     transcriptSyncPort?: AudiobookTranscriptSyncPort | null;
     transcriptionPort?: Pick<AudiobookTranscriptionManagerPort, 'transcribeChapter'>;
     onOpenTranscriptionSettings?: () => void;
+    onOpenReader?: (epubBookId: string) => void;
   } = $props();
 
   let layoutMode = $state<PlayerLayout>('audio');
@@ -117,19 +121,39 @@
   });
 
   const activeTranscriptionModel = $derived(audiobookTranscriptionStore.activeModel);
+  const activeModelDownloading = $derived(
+    audiobookTranscriptionStore.progress[activeTranscriptionModel.id]?.phase === 'progress',
+  );
+
+  const linkedEpub = useAudiobookLinkedEpub({
+    getAudiobookId: () => bookId,
+    getAudiobookTitle: () => book?.title ?? '',
+    getCandidateBooks: () => libraryState.books,
+    getTrackIndex: () => player.currentTrackIndex,
+    getAudioTrackCount: () => player.tracks.length,
+    getPositionMs: () => player.positionMs,
+    getDurationMs: () => player.durationMs,
+    getTotalElapsedMs: () => player.totalElapsedMs,
+    getTotalDurationMs: () => player.totalDurationMs,
+    hasCues: () => transcript.cues.length > 0,
+  });
 
   $effect(() => {
     void audiobookTranscriptionStore.loadModels();
+    void audiobookTranscriptionStore.loadRuntimeStatus();
   });
 
   function handleGenerateTranscript(): void {
     const model = audiobookTranscriptionStore.activeModel;
-    if (!model.installed) return;
     const language = (book?.language ?? '').trim().toLowerCase();
-    void transcript.generateTranscript(
-      model.id,
-      language === 'es' || language === 'en' ? language : null,
-    );
+    void (async () => {
+      const ready = await audiobookTranscriptionStore.ensureTranscriptionReady(model.id);
+      if (!ready) return;
+      await transcript.generateTranscript(
+        model.id,
+        language === 'es' || language === 'en' ? language : null,
+      );
+    })();
   }
 
   $effect(() => {
@@ -253,10 +277,25 @@
       transcriptionError={transcript.generationError}
       activeTranscriptionModelLabel={`${activeTranscriptionModel.label} · ${formatTranscriptionModelSize(activeTranscriptionModel.approxSizeBytes)}`}
       activeTranscriptionModelInstalled={activeTranscriptionModel.installed}
+      runtimeReady={audiobookTranscriptionStore.runtimeReady}
+      isDownloadingRuntime={audiobookTranscriptionStore.isDownloadingRuntime}
+      runtimePercent={audiobookTranscriptionStore.runtimePercent}
+      isDownloadingModel={activeModelDownloading}
+      linkedEpub={linkedEpub.linkedEpub}
+      epubCandidates={linkedEpub.epubCandidates}
+      epubChapterText={linkedEpub.epubChapterText}
+      epubChapterTitle={linkedEpub.epubChapterTitle}
+      epubChapterLoading={linkedEpub.epubChapterLoading}
+      epubChapterError={linkedEpub.epubChapterError}
       onSeekCue={(startMs) => player.seekTo(player.currentTrackIndex, startMs)}
       onTranscriptFile={(file) => void transcript.loadTranscriptFile(file)}
       onGenerateTranscript={handleGenerateTranscript}
       onRequestTranscriptionSettings={onOpenTranscriptionSettings}
+      onLinkEpub={(epubBookId) => void linkedEpub.linkEpub(epubBookId)}
+      onUnlinkEpub={() => void linkedEpub.unlinkEpub()}
+      onSwitchToReading={linkedEpub.linkedEpub && onOpenReader
+        ? () => onOpenReader(linkedEpub.linkedEpub!.id)
+        : undefined}
       {fullscreen}
     />
   </div>

@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { audiobookProgressOf } from '$lib/shared/sync/audiobookProgress';
 import {
   AUDIOBOOK_PLAYBACK_RATES,
+  AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY,
   PROGRESS_SYNC_INTERVAL_MS,
+  readPlaybackRateForBook,
 } from '$lib/features/audiobook/audiobookPlayerStore.svelte';
 import {
   AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY,
@@ -26,11 +28,13 @@ describe('AudiobookPlayerStore', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     globalThis.localStorage?.removeItem(AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY);
   });
 
   afterEach(() => {
     cleanupPlayerHarnesses();
     globalThis.localStorage?.removeItem(AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY);
     vi.clearAllTimers();
     vi.useRealTimers();
   });
@@ -236,6 +240,41 @@ describe('AudiobookPlayerStore', () => {
     store.setPlaybackRate(3);
     expect(store.playbackRate).toBe(1.5);
     expect(audio.playbackRate).toBe(1.5);
+  });
+
+  it('remembers playback speed per book without overwriting other books', async () => {
+    const harness = createPlayerHarness();
+    const { store, audio } = harness;
+
+    await store.openAndPlay('book-a');
+    store.setPlaybackRate(1.5);
+    expect(store.playbackRate).toBe(1.5);
+    expect(audio.playbackRate).toBe(1.5);
+    expect(readPlaybackRateForBook('book-a')).toBe(1.5);
+
+    await store.openAndPlay('book-b');
+    expect(store.playbackRate).toBe(1);
+    store.setPlaybackRate(2);
+    expect(store.playbackRate).toBe(2);
+    expect(readPlaybackRateForBook('book-b')).toBe(2);
+    expect(readPlaybackRateForBook('book-a')).toBe(1.5);
+
+    await store.openAndPlay('book-a');
+    expect(store.playbackRate).toBe(1.5);
+    expect(audio.playbackRate).toBe(1.5);
+
+    await store.openAndPlay('book-b');
+    expect(store.playbackRate).toBe(2);
+    expect(audio.playbackRate).toBe(2);
+  });
+
+  it('falls back to 1.0x for books without a saved speed', async () => {
+    const harness = createPlayerHarness();
+    const { store, audio } = harness;
+
+    await store.openAndPlay('fresh-book');
+    expect(store.playbackRate).toBe(1);
+    expect(audio.playbackRate).toBe(1);
   });
 
   it('syncs progress every 10 seconds while playing and immediately on pause', async () => {

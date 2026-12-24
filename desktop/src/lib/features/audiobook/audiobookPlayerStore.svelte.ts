@@ -38,6 +38,8 @@ import {
 
 export const AUDIOBOOK_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5] as const;
 export type AudiobookPlaybackRate = (typeof AUDIOBOOK_PLAYBACK_RATES)[number];
+export const AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY = 'nexo.audiobook.playbackRateByBook';
+export const DEFAULT_AUDIOBOOK_PLAYBACK_RATE: AudiobookPlaybackRate = 1;
 export type SleepTimerMode = 'off' | 'minutes' | 'end_of_chapter';
 export const AUDIOBOOK_SLEEP_TIMER_MINUTES = [15, 30, 45, 60] as const;
 export const PROGRESS_SYNC_INTERVAL_MS = 10_000;
@@ -160,6 +162,45 @@ function clamp(value: number, min: number, max: number): number {
 
 function toTrackDuration(value: number): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function isValidPlaybackRate(value: unknown): value is AudiobookPlaybackRate {
+  return (
+    typeof value === 'number' && (AUDIOBOOK_PLAYBACK_RATES as readonly number[]).includes(value)
+  );
+}
+
+function readPlaybackRateMap(): Record<string, number> {
+  try {
+    const raw = globalThis.localStorage?.getItem(AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    return parsed as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+
+function writePlaybackRateMap(map: Record<string, number>): void {
+  try {
+    globalThis.localStorage?.setItem(AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Best-effort persistence: playback still works when storage is blocked.
+  }
+}
+
+export function readPlaybackRateForBook(bookId: string): AudiobookPlaybackRate {
+  if (!bookId) return DEFAULT_AUDIOBOOK_PLAYBACK_RATE;
+  const rate = readPlaybackRateMap()[bookId];
+  return isValidPlaybackRate(rate) ? rate : DEFAULT_AUDIOBOOK_PLAYBACK_RATE;
+}
+
+export function writePlaybackRateForBook(bookId: string, rate: AudiobookPlaybackRate): void {
+  if (!bookId) return;
+  const map = readPlaybackRateMap();
+  map[bookId] = rate;
+  writePlaybackRateMap(map);
 }
 
 export class AudiobookPlayerStore {
@@ -313,7 +354,7 @@ export class AudiobookPlayerStore {
       this.author = loadedBook?.author ?? '';
       this.coverUrl = coverUrl;
       this.tracks = tracks;
-      this.playbackRate = 1;
+      this.playbackRate = readPlaybackRateForBook(bookId);
       this.sleepTimerMode = 'off';
       this.sleepTimerRemainingMs = null;
       this.sleepTimerMinutes = null;
@@ -539,8 +580,9 @@ export class AudiobookPlayerStore {
   }
 
   setPlaybackRate(rate: number): void {
-    if (!(AUDIOBOOK_PLAYBACK_RATES as readonly number[]).includes(rate)) return;
-    this.playbackRate = rate as AudiobookPlaybackRate;
+    if (!isValidPlaybackRate(rate)) return;
+    this.playbackRate = rate;
+    if (this.bookId) writePlaybackRateForBook(this.bookId, rate);
     if (this.audio && !this.silenceBoostActive) this.audio.playbackRate = rate;
     this.updateMediaPositionState();
   }

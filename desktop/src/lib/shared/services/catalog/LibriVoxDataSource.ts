@@ -290,6 +290,19 @@ export class LibriVoxDataSource {
   }
 
   /**
+   * Idle Discover browse (empty query): the LibriVox feed is already a curated
+   * public-domain catalog with no keyword filter, so the first page is the
+   * featured list, optionally narrowed by the active language filter.
+   */
+  async featured(
+    page = 1,
+    pageSize = 24,
+    filters?: CatalogFilterOptions,
+  ): Promise<{ books: CatalogBook[]; totalCount: number }> {
+    return this.search('', page, pageSize, filters);
+  }
+
+  /**
    * One book by its numeric LibriVox id: the API record plus the RSS document
    * that carries the track list. A missing record surfaces NOT_FOUND.
    */

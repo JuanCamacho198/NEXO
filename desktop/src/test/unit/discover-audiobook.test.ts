@@ -491,6 +491,37 @@ describe('DiscoverDomainState audiobook browsing and download', () => {
     state.dispose();
   });
 
+  it('returns featured popular audiobooks for idle Discover under the audiobook filter', async () => {
+    const libriBook = fakeAudiobook();
+    const archiveBook = fakeAudiobook({
+      id: 'archive:featured-1',
+      provider: BUILTIN_INTERNET_ARCHIVE,
+      title: 'Featured Archive Audiobook',
+    });
+    const { provider, searchSourceCalls } = recordingProvider(libriBook, [archiveBook]);
+    const state = new DiscoverDomainState(provider);
+
+    expect(state.query).toBe('');
+    expect(state.status).toBe('idle');
+    state.setLanguageFilter('es');
+    state.setMediaFilter('audiobook');
+    await vi.waitFor(() => expect(state.status).toBe('loaded'));
+
+    expect(state.books.map((book) => book.id)).toEqual(['librivox:123', 'archive:featured-1']);
+    expect(state.mediaFilter).toBe('audiobook');
+    const featuredCalls = searchSourceCalls.filter(
+      (call) =>
+        call.query === '' && (call.filters as { sort?: string } | undefined)?.sort === 'popular',
+    );
+    expect(featuredCalls.map((call) => call.sourceId).sort()).toEqual(
+      [BUILTIN_LIBRIVOX, BUILTIN_INTERNET_ARCHIVE].sort(),
+    );
+    for (const call of featuredCalls) {
+      expect((call.filters as { language?: string } | undefined)?.language).toBe('es');
+    }
+    state.dispose();
+  });
+
   it('merges Internet Archive audiobook results and forwards the language filter', async () => {
     const libriBook = fakeAudiobook();
     const archiveBook = fakeAudiobook({

@@ -131,6 +131,8 @@
     libraryPort?: LibraryPort;
     translationPort?: TranslationPort;
     dictionaryLookupPort?: DictionaryLookupPort;
+    linkedAudiobook?: { id: string; title: string } | null;
+    onSwitchToAudiobook?: (audiobookId: string) => void;
   };
 
   let {
@@ -160,6 +162,8 @@
     libraryPort: libraryPortProp = undefined,
     translationPort: translationPortProp = undefined,
     dictionaryLookupPort: dictionaryLookupPortProp = undefined,
+    linkedAudiobook = null,
+    onSwitchToAudiobook = undefined,
   }: Props = $props();
 
   // svelte-ignore state_referenced_locally
@@ -1255,6 +1259,20 @@
     onExportHighlights={() => void handleOpenExportHighlights()}
     onToggleReadAloud={() => readAloud.toggleReadAloud()}
   />
+  {#if linkedAudiobook}
+    <div class="flex shrink-0 justify-center px-4 pt-2" data-testid="reader-linked-audiobook-badge">
+      <button
+        type="button"
+        onclick={() => onSwitchToAudiobook?.(linkedAudiobook.id)}
+        class="cursor-pointer rounded-full border border-(--color-border) bg-(--color-surface) px-3 py-1.5 text-xs font-medium text-(--color-text) transition-colors hover:bg-(--color-surface-hover) focus-visible:outline-none"
+      >
+        {t('audiobook.player.linkedAudiobookBadge', { title: linkedAudiobook.title })}
+        {#if onSwitchToAudiobook}
+          · {t('audiobook.player.switchToListening')}
+        {/if}
+      </button>
+    </div>
+  {/if}
   <div class="flex flex-1 min-h-0 items-stretch justify-center" class:p-0={isFullscreen}>
     {#if getReaderErrorFn()}
       <p class="font-inter text-sm text-(--color-text-inverse)">{getReaderErrorFn()}</p>

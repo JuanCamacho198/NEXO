@@ -18,10 +18,23 @@
     transcriptionError = null,
     activeModelLabel = null,
     activeModelInstalled = false,
+    runtimeReady = false,
+    isDownloadingRuntime = false,
+    runtimePercent = 0,
+    isDownloadingModel = false,
+    linkedEpub = null,
+    epubCandidates = [],
+    epubChapterText = null,
+    epubChapterTitle = null,
+    epubChapterLoading = false,
+    epubChapterError = null,
     onSeekCue,
     onTranscriptFile,
     onGenerateTranscript = () => {},
     onRequestModelSetup = undefined,
+    onLinkEpub = undefined,
+    onUnlinkEpub = undefined,
+    onSwitchToReading = undefined,
   }: {
     t: Translate;
     cues: AudiobookCue[];
@@ -33,28 +46,51 @@
     transcriptionError?: string | null;
     activeModelLabel?: string | null;
     activeModelInstalled?: boolean;
+    runtimeReady?: boolean;
+    isDownloadingRuntime?: boolean;
+    runtimePercent?: number;
+    isDownloadingModel?: boolean;
+    linkedEpub?: { id: string; title: string } | null;
+    epubCandidates?: ReadonlyArray<{ id: string; title: string; author?: string | null }>;
+    epubChapterText?: string | null;
+    epubChapterTitle?: string | null;
+    epubChapterLoading?: boolean;
+    epubChapterError?: string | null;
     onSeekCue: (startMs: number) => void;
     onTranscriptFile: (file: File) => void;
     onGenerateTranscript?: () => void;
     onRequestModelSetup?: () => void;
+    onLinkEpub?: (epubBookId: string) => void;
+    onUnlinkEpub?: () => void;
+    onSwitchToReading?: () => void;
   } = $props();
 
   const activeCueIndex = $derived(findActiveCueIndex(cues, positionMs));
   let reducedMotion = $state(false);
   let cueContainer: HTMLDivElement | undefined = $state();
   let showModelGuide = $state(false);
+  let showEpubPicker = $state(false);
 
   $effect(() => {
     if (activeModelInstalled) showModelGuide = false;
   });
 
+  $effect(() => {
+    if (linkedEpub) showEpubPicker = false;
+  });
+
   function handleGenerateClick(): void {
     if (!activeModelInstalled) {
       showModelGuide = true;
-      return;
+    } else {
+      showModelGuide = false;
     }
-    showModelGuide = false;
     onGenerateTranscript();
+  }
+
+  function handlePickEpub(epubBookId: string): void {
+    showEpubPicker = false;
+    onLinkEpub?.(epubBookId);
   }
 
   $effect(() => {
@@ -126,6 +162,83 @@
     </p>
   {/if}
 
+  <div
+    class="flex flex-wrap items-center gap-2 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-2"
+    data-testid="audiobook-player-epub-link"
+  >
+    {#if linkedEpub}
+      <span
+        data-testid="audiobook-player-linked-epub-badge"
+        class="min-w-0 flex-1 truncate text-xs font-medium text-(--color-primary)"
+      >
+        {t('audiobook.player.linkedEpub', { title: linkedEpub.title })}
+      </span>
+      {#if onSwitchToReading}
+        <button
+          type="button"
+          data-testid="audiobook-player-switch-to-reading"
+          onclick={onSwitchToReading}
+          class="cursor-pointer rounded-full bg-(--audiobook-accent) px-3 py-1.5 text-xs font-semibold text-(--audiobook-accent-ink) transition-transform hover:scale-[1.03] focus-visible:outline-none"
+        >
+          {t('audiobook.player.switchToReading')}
+        </button>
+      {/if}
+      {#if onUnlinkEpub}
+        <button
+          type="button"
+          data-testid="audiobook-player-unlink-epub"
+          onclick={onUnlinkEpub}
+          class="cursor-pointer rounded-full border border-(--audiobook-glass-border) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+        >
+          {t('audiobook.player.unlinkEpub')}
+        </button>
+      {/if}
+    {:else if onLinkEpub}
+      <button
+        type="button"
+        data-testid="audiobook-player-link-epub"
+        onclick={() => (showEpubPicker = !showEpubPicker)}
+        class="cursor-pointer rounded-full border border-(--audiobook-glass-border) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+      >
+        {t('audiobook.player.linkEpub')}
+      </button>
+    {/if}
+  </div>
+
+  {#if showEpubPicker && !linkedEpub}
+    <div
+      data-testid="audiobook-player-epub-picker"
+      class="rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-3 py-2.5"
+    >
+      <p class="m-0 mb-2 text-xs font-semibold text-(--color-primary)">
+        {t('audiobook.player.epubPickerTitle')}
+      </p>
+      {#if epubCandidates.length === 0}
+        <p class="m-0 text-xs text-(--color-text-muted)">
+          {t('audiobook.player.noEpubCandidates')}
+        </p>
+      {:else}
+        <ul class="m-0 flex max-h-52 list-none flex-col gap-1 overflow-y-auto p-0">
+          {#each epubCandidates as candidate (candidate.id)}
+            <li>
+              <button
+                type="button"
+                data-testid={`audiobook-player-epub-candidate-${candidate.id}`}
+                onclick={() => handlePickEpub(candidate.id)}
+                class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs text-(--color-secondary) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none"
+              >
+                <span class="truncate font-medium">{candidate.title}</span>
+                {#if candidate.author}
+                  <span class="shrink-0 text-(--color-text-muted)">{candidate.author}</span>
+                {/if}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
+
   {#if cues.length > 0}
     <div bind:this={cueContainer} class="flex flex-col gap-1.5" data-testid="audiobook-player-cues">
       {#each cues as cue, index (index)}
@@ -152,23 +265,56 @@
       class="rounded-(--radius-2xl) border border-dashed border-(--audiobook-glass-border) bg-(--audiobook-tile) px-5 py-6"
       data-testid="audiobook-player-follow-along"
     >
-      <p class="m-0 text-xs font-semibold tracking-[0.12em] text-(--color-text-muted) uppercase">
-        {t('audiobook.player.chapterNotes')}
-      </p>
-      {#if description && description.trim() !== ''}
-        <p class="m-0 mt-2 text-sm leading-relaxed whitespace-pre-line text-(--color-secondary)">
-          {description}
-        </p>
-      {:else}
-        <p class="m-0 mt-2 text-sm text-(--color-text-muted)">
-          {t('audiobook.player.noTranscript')}
-        </p>
-        <div aria-hidden="true" class="mt-5 flex flex-col gap-2.5">
-          <span class="h-2.5 w-full rounded-full bg-(--audiobook-wave-muted)"></span>
-          <span class="h-2.5 w-11/12 rounded-full bg-(--audiobook-wave-muted)"></span>
-          <span class="h-2.5 w-4/5 rounded-full bg-(--audiobook-wave-muted)"></span>
-          <span class="h-2.5 w-2/3 rounded-full bg-(--audiobook-wave-muted)"></span>
+      {#if linkedEpub}
+        <div data-testid="audiobook-player-linked-epub-panel" class="flex flex-col gap-2">
+          <p
+            class="m-0 text-xs font-semibold tracking-[0.12em] text-(--color-text-muted) uppercase"
+          >
+            {t('audiobook.player.linkedEpubReadAlong', { title: linkedEpub.title })}
+          </p>
+          {#if epubChapterTitle}
+            <p class="m-0 text-sm font-semibold text-(--color-primary)">{epubChapterTitle}</p>
+          {/if}
+          {#if epubChapterLoading}
+            <p role="status" class="m-0 text-sm text-(--color-text-muted)">
+              {t('audiobook.player.epubChapterLoading')}
+            </p>
+          {:else if epubChapterError}
+            <p role="alert" class="m-0 text-sm text-(--color-danger)">
+              {t('audiobook.player.epubChapterError')}
+            </p>
+          {:else if epubChapterText}
+            <div
+              data-testid="audiobook-player-linked-epub-text"
+              class="max-h-72 overflow-y-auto text-sm leading-relaxed whitespace-pre-line text-(--color-secondary)"
+            >
+              {epubChapterText}
+            </div>
+          {:else if description && description.trim() !== ''}
+            <p class="m-0 text-sm leading-relaxed whitespace-pre-line text-(--color-secondary)">
+              {description}
+            </p>
+          {/if}
         </div>
+      {:else}
+        <p class="m-0 text-xs font-semibold tracking-[0.12em] text-(--color-text-muted) uppercase">
+          {t('audiobook.player.chapterNotes')}
+        </p>
+        {#if description && description.trim() !== ''}
+          <p class="m-0 mt-2 text-sm leading-relaxed whitespace-pre-line text-(--color-secondary)">
+            {description}
+          </p>
+        {:else}
+          <p class="m-0 mt-2 text-sm text-(--color-text-muted)">
+            {t('audiobook.player.noTranscript')}
+          </p>
+          <div aria-hidden="true" class="mt-5 flex flex-col gap-2.5">
+            <span class="h-2.5 w-full rounded-full bg-(--audiobook-wave-muted)"></span>
+            <span class="h-2.5 w-11/12 rounded-full bg-(--audiobook-wave-muted)"></span>
+            <span class="h-2.5 w-4/5 rounded-full bg-(--audiobook-wave-muted)"></span>
+            <span class="h-2.5 w-2/3 rounded-full bg-(--audiobook-wave-muted)"></span>
+          </div>
+        {/if}
       {/if}
       <p class="m-0 mt-4 text-xs text-(--color-text-muted)">
         {t('audiobook.player.followAlongHint')}
@@ -196,6 +342,37 @@
           {#if activeModelLabel}
             <span class="text-micro text-(--color-text-muted)">
               {t('audiobook.player.activeTranscriptionModel', { model: activeModelLabel })}
+            </span>
+          {/if}
+          {#if isDownloadingRuntime}
+            <span
+              data-testid="audiobook-player-runtime-downloading"
+              class="text-micro font-medium text-(--color-text-muted)"
+            >
+              {t('audiobook.player.runtimeStatusDownloading')}
+              {runtimePercent}%
+            </span>
+          {:else if runtimeReady}
+            <span
+              data-testid="audiobook-player-runtime-ready"
+              class="text-micro font-medium text-(--color-success)"
+            >
+              {t('audiobook.player.runtimeStatusReady')}
+            </span>
+          {/if}
+          {#if activeModelInstalled}
+            <span
+              data-testid="audiobook-player-model-ready"
+              class="text-micro font-medium text-(--color-success)"
+            >
+              {t('audiobook.player.modelStatusReady')}
+            </span>
+          {:else if isDownloadingModel}
+            <span
+              data-testid="audiobook-player-model-downloading"
+              class="text-micro font-medium text-(--color-text-muted)"
+            >
+              {t('audiobook.player.modelStatusDownloading')}
             </span>
           {/if}
         </div>

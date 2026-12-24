@@ -35,10 +35,23 @@
     transcriptionError = null,
     activeTranscriptionModelLabel = null,
     activeTranscriptionModelInstalled = false,
+    runtimeReady = false,
+    isDownloadingRuntime = false,
+    runtimePercent = 0,
+    isDownloadingModel = false,
+    linkedEpub = null,
+    epubCandidates = [],
+    epubChapterText = null,
+    epubChapterTitle = null,
+    epubChapterLoading = false,
+    epubChapterError = null,
     onSeekCue,
     onTranscriptFile,
     onGenerateTranscript = () => {},
     onRequestTranscriptionSettings = undefined,
+    onLinkEpub = undefined,
+    onUnlinkEpub = undefined,
+    onSwitchToReading = undefined,
     fullscreen = false,
   }: {
     t: Translate;
@@ -61,10 +74,23 @@
     transcriptionError?: string | null;
     activeTranscriptionModelLabel?: string | null;
     activeTranscriptionModelInstalled?: boolean;
+    runtimeReady?: boolean;
+    isDownloadingRuntime?: boolean;
+    runtimePercent?: number;
+    isDownloadingModel?: boolean;
+    linkedEpub?: { id: string; title: string } | null;
+    epubCandidates?: ReadonlyArray<{ id: string; title: string; author?: string | null }>;
+    epubChapterText?: string | null;
+    epubChapterTitle?: string | null;
+    epubChapterLoading?: boolean;
+    epubChapterError?: string | null;
     onSeekCue: (startMs: number) => void;
     onTranscriptFile: (file: File) => void;
     onGenerateTranscript?: () => void;
     onRequestTranscriptionSettings?: () => void;
+    onLinkEpub?: (epubBookId: string) => void;
+    onUnlinkEpub?: () => void;
+    onSwitchToReading?: () => void;
     fullscreen?: boolean;
   } = $props();
 
@@ -305,10 +331,23 @@
           {transcriptionError}
           activeModelLabel={activeTranscriptionModelLabel}
           activeModelInstalled={activeTranscriptionModelInstalled}
+          {runtimeReady}
+          {isDownloadingRuntime}
+          {runtimePercent}
+          {isDownloadingModel}
+          {linkedEpub}
+          {epubCandidates}
+          {epubChapterText}
+          {epubChapterTitle}
+          {epubChapterLoading}
+          {epubChapterError}
           {onSeekCue}
           {onTranscriptFile}
           {onGenerateTranscript}
           onRequestModelSetup={onRequestTranscriptionSettings}
+          {onLinkEpub}
+          {onUnlinkEpub}
+          {onSwitchToReading}
         />
       </div>
     {/if}

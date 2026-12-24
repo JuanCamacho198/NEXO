@@ -1,6 +1,7 @@
 // TRANSITION FACADE: LibraryRepository remains the stable public API while domain slices are extracted.
 // REMOVE ONLY AFTER VERIFY: remove facade delegation only when parity + serde contract checks are green in verify.
 
+pub mod audiobook_links;
 pub mod audiobook_tracks;
 pub mod book_descriptive;
 pub mod book_user_state;
@@ -456,6 +457,22 @@ impl LibraryRepository {
         audiobook_tracks::delete_audiobook_tracks(self, book_id)
     }
 
+    pub fn link_audiobook_to_epub(&self, audiobook_id: &str, epub_book_id: &str) -> AppResult<()> {
+        audiobook_links::link_audiobook_to_epub(self, audiobook_id, epub_book_id)
+    }
+
+    pub fn unlink_audiobook_epub(&self, audiobook_id: &str) -> AppResult<()> {
+        audiobook_links::unlink_audiobook_epub(self, audiobook_id)
+    }
+
+    pub fn get_linked_epub_for_audiobook(&self, audiobook_id: &str) -> AppResult<Option<String>> {
+        audiobook_links::get_linked_epub_for_audiobook(self, audiobook_id)
+    }
+
+    pub fn get_linked_audiobook_for_epub(&self, epub_book_id: &str) -> AppResult<Option<String>> {
+        audiobook_links::get_linked_audiobook_for_epub(self, epub_book_id)
+    }
+
     pub fn upsert_book_cover_from_file(
         &self,
         app: &tauri::AppHandle,
@@ -891,6 +908,9 @@ pub(crate) mod tests {
             .unwrap();
         connection
             .execute_batch(include_str!("../../migrations/0043_audiobook_tracks.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0044_audiobook_links.sql"))
             .unwrap();
     }
 

@@ -36,6 +36,7 @@ thiserror = "1.0.69"
 uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 bzip2 = "0.5"
+flate2 = "1"
 tar = "0.4"
 libloading = "0.8"
 epub = "2.1"

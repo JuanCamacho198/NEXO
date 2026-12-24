@@ -232,7 +232,12 @@ export function buildInternetArchiveSearchUrl(
   params.set('rows', String(clampPageSize(pageSize)));
   params.set('page', String(Math.max(1, page)));
   params.set('output', 'json');
-  if (filters?.sort) params.set('sort[]', archiveSortLiteral(filters.sort));
+  if (filters?.sort) {
+    params.set('sort[]', archiveSortLiteral(filters.sort));
+  } else if (query.trim() === '') {
+    // Idle audiobook browse (no query) surfaces the most downloaded titles.
+    params.set('sort[]', archiveSortLiteral('popular'));
+  }
   return `${INTERNET_ARCHIVE_ADVANCED_SEARCH_URL}?${params.toString()}`;
 }
 

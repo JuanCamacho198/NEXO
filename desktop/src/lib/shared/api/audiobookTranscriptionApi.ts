@@ -4,9 +4,13 @@ import type {
   TranscribeAudiobookChapterInput,
   TranscriptionDownloadProgress,
   TranscriptionModelInfo,
+  TranscriptionRuntimeProgress,
+  TranscriptionRuntimeStatus,
 } from '$lib/shared/types';
 
 export const AUDIOBOOK_TRANSCRIPTION_PROGRESS_EVENT = 'audiobook-transcription-progress';
+export const AUDIOBOOK_TRANSCRIPTION_RUNTIME_PROGRESS_EVENT =
+  'audiobook-transcription-runtime-progress';
 
 export async function listTranscriptionModels(): Promise<TranscriptionModelInfo[]> {
   return invoke<TranscriptionModelInfo[]>('list_transcription_models');
@@ -53,4 +57,27 @@ export async function listenTranscriptionProgress(
   return listen<TranscriptionDownloadProgress>(AUDIOBOOK_TRANSCRIPTION_PROGRESS_EVENT, (event) => {
     handler(event.payload);
   });
+}
+
+export async function getTranscriptionRuntimeStatus(): Promise<TranscriptionRuntimeStatus> {
+  return invoke<TranscriptionRuntimeStatus>('get_transcription_runtime_status');
+}
+
+export async function downloadTranscriptionRuntime(): Promise<TranscriptionRuntimeStatus> {
+  return invoke<TranscriptionRuntimeStatus>('download_transcription_runtime');
+}
+
+export async function cancelTranscriptionRuntimeDownload(): Promise<boolean> {
+  return invoke<boolean>('cancel_transcription_runtime_download');
+}
+
+export async function listenTranscriptionRuntimeProgress(
+  handler: (progress: TranscriptionRuntimeProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<TranscriptionRuntimeProgress>(
+    AUDIOBOOK_TRANSCRIPTION_RUNTIME_PROGRESS_EVENT,
+    (event) => {
+      handler(event.payload);
+    },
+  );
 }
