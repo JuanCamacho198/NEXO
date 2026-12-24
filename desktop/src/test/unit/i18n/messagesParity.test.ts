@@ -296,6 +296,7 @@ describe('i18n es/en parity (REQ-X-Cross-2)', () => {
       'audiobook.selection.deleteHighlight',
       'audiobook.highlights.chapterBadge',
       'audiobook.highlights.openAction',
+      'audiobook.player.followVoice',
     ] as const;
 
     for (const key of keys) {
@@ -306,6 +307,8 @@ describe('i18n es/en parity (REQ-X-Cross-2)', () => {
 
     expect(messagesEn['audiobook.selection.lookup']).toBe('Dictionary / Translate');
     expect(messagesEs['audiobook.selection.lookup']).toBe('Diccionario / Traducir');
+    expect(messagesEn['audiobook.player.followVoice']).toBe('Follow voice');
+    expect(messagesEs['audiobook.player.followVoice']).toBe('Seguir voz');
     expect(messagesEn['audiobook.highlights.chapterBadge']).toBe('Ch. {{chapter}} · {{time}}');
     expect(messagesEs['audiobook.highlights.chapterBadge']).toBe('Cap. {{chapter}} · {{time}}');
   });

@@ -39,18 +39,32 @@ const CUES: AudiobookCue[] = [
   { startMs: 10_000, endMs: 20_000, text: 'Second sentence here.' },
 ];
 
-function textNodeOf(element: Element): Text {
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  const node = walker.nextNode();
-  if (!node) throw new Error('No text node found');
-  return node as Text;
-}
-
 function selectRange(element: Element, start: number, end: number): void {
-  const node = textNodeOf(element);
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let charIndex = 0;
+  let startNode: Text | null = null;
+  let startOffset = 0;
+  let endNode: Text | null = null;
+  let endOffset = 0;
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const length = node.textContent?.length ?? 0;
+    const nextIndex = charIndex + length;
+    if (!startNode && start >= charIndex && start < nextIndex) {
+      startNode = node;
+      startOffset = start - charIndex;
+    }
+    if (startNode && end >= charIndex && end <= nextIndex) {
+      endNode = node;
+      endOffset = end - charIndex;
+      break;
+    }
+    charIndex = nextIndex;
+  }
+  if (!startNode || !endNode) throw new Error('Selection offsets not found');
   const range = document.createRange();
-  range.setStart(node, start);
-  range.setEnd(node, end);
+  range.setStart(startNode, startOffset);
+  range.setEnd(endNode, endOffset);
   const selection = window.getSelection();
   if (!selection) throw new Error('No selection available');
   selection.removeAllRanges();
@@ -75,6 +89,7 @@ function baseProps(overrides: Record<string, unknown> = {}) {
 afterEach(() => {
   window.getSelection()?.removeAllRanges();
   document.body.removeAttribute('style');
+  vi.restoreAllMocks();
 });
 
 describe('AudiobookReadAlong selection separation and menu', () => {
@@ -195,6 +210,117 @@ describe('AudiobookReadAlong saved highlight rendering', () => {
 
     await fireEvent.click(screen.getByTestId('audiobook-highlight-delete'));
     expect(onDeleteHighlight).toHaveBeenCalledWith('hl-1');
+  });
+});
+
+describe('AudiobookReadAlong word-by-word karaoke', () => {
+  const wordedCue: AudiobookCue = {
+    startMs: 0,
+    endMs: 3000,
+    text: 'One two three',
+    words: [
+      { text: 'One', startMs: 0, endMs: 1000, charStart: 0, charEnd: 3 },
+      { text: 'two', startMs: 1000, endMs: 2000, charStart: 4, charEnd: 7 },
+      { text: 'three', startMs: 2000, endMs: 3000, charStart: 8, charEnd: 13 },
+    ],
+  };
+
+  it('renders spoken, active and upcoming words with distinct styles and stable weight', () => {
+    render(AudiobookReadAlong, {
+      props: baseProps({ cues: [wordedCue], positionMs: 1500, trackIndex: 1 }),
+    });
+    const cue = screen.getByTestId('audiobook-player-cue-0');
+    expect(cue.textContent).toBe('One two three');
+    const spoken = screen.getByTestId('audiobook-karaoke-word-0');
+    const active = screen.getByTestId('audiobook-karaoke-word-1');
+    const upcoming = screen.getByTestId('audiobook-karaoke-word-2');
+    expect(spoken).toHaveAttribute('data-karaoke-state', 'spoken');
+    expect(spoken.getAttribute('style')).toContain('opacity: 1');
+    expect(active).toHaveAttribute('data-karaoke-state', 'active');
+    expect(active.getAttribute('style')).toContain('var(--audiobook-accent)');
+    expect(upcoming).toHaveAttribute('data-karaoke-state', 'upcoming');
+    expect(upcoming.getAttribute('style')).toContain('opacity: 0.55');
+    for (const word of [spoken, active, upcoming]) {
+      expect(word.className).not.toMatch(/font-(?:bold|medium|semibold)/);
+    }
+  });
+
+  it('keeps saved user highlights over exact ranges inside the active karaoke cue', () => {
+    const highlight: AudiobookHighlightView = {
+      id: 'hl-karaoke',
+      bookId: 'book-1',
+      text: 'two',
+      color: '#4ADE80',
+      note: null,
+      cfi: 'audio:1:0-3000:4-7',
+      range: { trackIndex: 1, startMs: 0, endMs: 3000, charStart: 4, charEnd: 7 },
+    };
+    render(AudiobookReadAlong, {
+      props: baseProps({
+        cues: [wordedCue],
+        positionMs: 1500,
+        trackIndex: 1,
+        highlights: [highlight],
+      }),
+    });
+    const saved = screen.getByTestId('audiobook-saved-highlight-hl-karaoke');
+    expect(saved).toHaveTextContent('two');
+    expect(saved.getAttribute('style')).toContain('74, 222, 128');
+    const activeWord = screen.getByTestId('audiobook-karaoke-word-1');
+    expect(activeWord).toHaveAttribute('data-karaoke-state', 'active');
+    expect(screen.getByTestId('audiobook-player-cue-0').textContent).toBe('One two three');
+  });
+
+  it('pauses auto-scroll on manual scroll and resumes from the Follow voice pill', async () => {
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const { rerender } = render(AudiobookReadAlong, {
+      props: baseProps({ cues: [wordedCue], positionMs: 0, trackIndex: 1 }),
+    });
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+    scrollSpy.mockClear();
+
+    await fireEvent.wheel(window, { deltaY: 120 });
+    await waitFor(() => expect(screen.getByTestId('audiobook-follow-voice')).toBeInTheDocument());
+    expect(screen.getByTestId('audiobook-follow-voice')).toHaveTextContent(
+      'audiobook.player.followVoice',
+    );
+
+    await rerender(baseProps({ cues: [wordedCue], positionMs: 2500, trackIndex: 1 }));
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByTestId('audiobook-follow-voice'));
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+    const lastCall = scrollSpy.mock.calls[scrollSpy.mock.calls.length - 1];
+    expect(lastCall?.[0]).toMatchObject({ block: 'center', behavior: 'smooth' });
+    expect(screen.queryByTestId('audiobook-follow-voice')).not.toBeInTheDocument();
+  });
+
+  it('uses instant auto-scroll when reduced motion is requested', async () => {
+    const originalMatchMedia = globalThis.matchMedia;
+    globalThis.matchMedia = ((query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView');
+      const { rerender } = render(AudiobookReadAlong, {
+        props: baseProps({ cues: [wordedCue], positionMs: 0, trackIndex: 1 }),
+      });
+      await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+      scrollSpy.mockClear();
+      await rerender(baseProps({ cues: [wordedCue], positionMs: 2500, trackIndex: 1 }));
+      await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+      const lastCall = scrollSpy.mock.calls[scrollSpy.mock.calls.length - 1];
+      expect(lastCall?.[0]).toMatchObject({ block: 'center', behavior: 'auto' });
+    } finally {
+      globalThis.matchMedia = originalMatchMedia;
+    }
   });
 });
 

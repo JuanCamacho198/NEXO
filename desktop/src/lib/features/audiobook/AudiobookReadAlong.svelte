@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Headphones from 'lucide-svelte/icons/headphones';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import Upload from 'lucide-svelte/icons/upload';
@@ -6,17 +7,21 @@
   import type { DictionaryCaptureFeedback } from '$lib/shared/dictionary/captureFromSelection';
   import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
   import type { TranslationOutcome } from '$lib/shared/ports/TranslationPort';
-  import { findActiveCueIndex, type AudiobookCue } from './audiobookCueParser';
+  import {
+    findActiveCueIndex,
+    findActiveWordIndex,
+    resolveCueWords,
+    type AudiobookCue,
+    type AudiobookWordTiming,
+  } from './audiobookCueParser';
   import {
     HIGHLIGHT_COLORS,
     nearestHighlightHex,
   } from '$lib/features/reader/highlight/highlightColors';
   import NoteEditorModal from '$lib/features/reader/highlight/NoteEditorModal.svelte';
   import AudiobookSelectionMenu from './AudiobookSelectionMenu.svelte';
-  import {
-    buildCueHighlightSegments,
-    type AudiobookHighlightRange,
-  } from './audiobookHighlightRange';
+  import { type AudiobookHighlightRange } from './audiobookHighlightRange';
+  import { buildKaraokeGroups, type KaraokePart } from './audiobookKaraokeGroups';
   import type {
     AudiobookHighlightCreateInput,
     AudiobookHighlightPatch,
@@ -131,10 +136,18 @@
   } = $props();
 
   const activeCueIndex = $derived(findActiveCueIndex(cues, positionMs));
+  const resolvedCueWords = $derived(cues.map((cue) => resolveCueWords(cue)));
+  const activeWordIndex = $derived.by((): number => {
+    const index = activeCueIndex;
+    if (index < 0) return -1;
+    const words: AudiobookWordTiming[] = resolvedCueWords[index] ?? [];
+    return findActiveWordIndex(words, positionMs);
+  });
   let reducedMotion = $state(false);
   let cueContainer: HTMLDivElement | undefined = $state();
   let showModelGuide = $state(false);
   let showEpubPicker = $state(false);
+  let autoScrollPaused = $state(false);
   let selectionMenu = $state<SelectionMenuState | null>(null);
   let editingNote = $state<NoteEditorState | null>(null);
   let wasPlayingBeforeOverlay = false;
@@ -173,17 +186,76 @@
     return () => query.removeEventListener?.('change', onChange);
   });
 
-  $effect(() => {
+  function scrollActiveIntoView(): void {
     const index = activeCueIndex;
-    if (index < 0 || !cueContainer) return;
+    if (index < 0 || !cueContainer || autoScrollPaused) return;
     const item = cueContainer.querySelector<HTMLElement>(
       `[data-testid="audiobook-player-cue-${index}"]`,
     );
-    item?.scrollIntoView?.({
+    if (!item) return;
+    const word =
+      activeWordIndex >= 0
+        ? item.querySelector<HTMLElement>(`[data-word-index="${activeWordIndex}"]`)
+        : null;
+    const target = word ?? item;
+    target.scrollIntoView?.({
       behavior: reducedMotion ? 'auto' : 'smooth',
       block: 'center',
     });
+  }
+
+  $effect(() => {
+    const index = activeCueIndex;
+    const wordIndex = activeWordIndex;
+    const paused = autoScrollPaused;
+    if (index < 0 || paused || !cueContainer) return;
+    void wordIndex;
+    scrollActiveIntoView();
   });
+
+  $effect(() => {
+    if (typeof window === 'undefined') return;
+    const pause = (): void => {
+      if (cues.length === 0 || autoScrollPaused) return;
+      autoScrollPaused = true;
+    };
+    const onWheel = (): void => {
+      pause();
+    };
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('[data-audiobook-selection-menu]')) return;
+      if (target?.closest?.('[data-testid="audiobook-follow-voice"]')) return;
+      if (target?.closest?.('[data-cue-index]')) return;
+      pause();
+    };
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  });
+
+  function handleFollowVoice(): void {
+    autoScrollPaused = false;
+  }
+
+  function karaokeState(wordIndex: number | null, activeWord: number): string {
+    if (wordIndex === null) return 'idle';
+    if (activeWord < 0) return 'upcoming';
+    if (wordIndex < activeWord) return 'spoken';
+    if (wordIndex === activeWord) return 'active';
+    return 'upcoming';
+  }
+
+  function karaokeWordStyle(state: string): string {
+    if (state === 'active') {
+      return 'opacity: 1; background-color: color-mix(in srgb, var(--audiobook-accent) 30%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--audiobook-accent) 55%, transparent), 0 0 16px color-mix(in srgb, var(--audiobook-accent) 35%, transparent); border-radius: 0.35rem;';
+    }
+    if (state === 'upcoming') return 'opacity: 0.55;';
+    return 'opacity: 1;';
+  }
 
   function handleTranscriptInput(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
@@ -615,10 +687,23 @@
   {/if}
 
   {#if cues.length > 0}
+    {#snippet wordPart(part: KaraokePart, activeCue: boolean, activeWord: number)}
+      {#if activeCue && part.wordIndex !== null}
+        {@const state = karaokeState(part.wordIndex, activeWord)}
+        <span
+          data-word-index={part.wordIndex}
+          data-karaoke-state={state}
+          data-testid={part.isWholeWord ? `audiobook-karaoke-word-${part.wordIndex}` : undefined}
+          style={karaokeWordStyle(state)}
+          class="transition-[opacity,background-color,box-shadow] duration-150">{part.text}</span
+        >
+      {:else}{part.text}{/if}
+    {/snippet}
     <div bind:this={cueContainer} class="flex flex-col gap-1.5" data-testid="audiobook-player-cues">
       {#each cues as cue, index (index)}
         {@const active = index === activeCueIndex}
-        {@const segments = buildCueHighlightSegments(cue.text, highlights, trackIndex, cue.startMs)}
+        {@const words = active ? (resolvedCueWords[index] ?? []) : []}
+        {@const groups = buildKaraokeGroups(cue.text, highlights, trackIndex, cue.startMs, words)}
         <div
           role="button"
           tabindex="0"
@@ -634,22 +719,44 @@
             ? 'background: color-mix(in srgb, var(--audiobook-accent) 20%, transparent); border-color: color-mix(in srgb, var(--audiobook-accent) 45%, transparent); box-shadow: inset 3px 0 0 0 var(--audiobook-accent);'
             : undefined}
           class="cursor-pointer rounded-2xl border px-3.5 py-3 text-left text-sm leading-relaxed transition-colors focus-visible:outline-none {active
-            ? 'font-medium text-(--color-primary)'
+            ? 'text-(--color-primary)'
             : 'border-transparent text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
         >
-          {#each segments as segment (segment.key)}{#if segment.highlightId}<button
+          {#each groups as group (group.key)}{#if group.highlight}<button
                 type="button"
-                data-testid={`audiobook-saved-highlight-${segment.highlightId}`}
-                data-highlight-id={segment.highlightId}
+                data-testid={`audiobook-saved-highlight-${group.highlight.id}`}
+                data-highlight-id={group.highlight.id}
                 data-saved-highlight="true"
-                onclick={(event) => handleHighlightClick(event, segment.highlightId!)}
-                style="background-color: color-mix(in srgb, {segment.color} 48%, transparent); color: inherit; font: inherit;"
+                onclick={(event) => handleHighlightClick(event, group.highlight!.id)}
+                style="background-color: color-mix(in srgb, {group.highlight
+                  .color} 48%, transparent); color: inherit; font: inherit;"
                 class="inline cursor-pointer rounded-sm border-none px-0.5 transition-shadow hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
-                >{segment.text}</button
-              >{:else}{segment.text}{/if}{/each}
+                >{#each group.parts as part (part.key)}{@render wordPart(
+                    part,
+                    active,
+                    activeWordIndex,
+                  )}{/each}</button
+              >{:else}{#each group.parts as part (part.key)}{@render wordPart(
+                  part,
+                  active,
+                  activeWordIndex,
+                )}{/each}{/if}{/each}
         </div>
       {/each}
     </div>
+    {#if autoScrollPaused}
+      <div class="pointer-events-none sticky bottom-2 z-20 flex justify-center">
+        <button
+          type="button"
+          data-testid="audiobook-follow-voice"
+          onclick={handleFollowVoice}
+          class="pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass-strong) px-3.5 py-1.5 text-xs font-medium text-(--color-primary) shadow-lg backdrop-blur-xl transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+        >
+          <Headphones size={14} strokeWidth={2} aria-hidden="true" />
+          {t('audiobook.player.followVoice')}
+        </button>
+      </div>
+    {/if}
   {:else}
     <div
       class="rounded-(--radius-2xl) border border-dashed border-(--audiobook-glass-border) bg-(--audiobook-tile) px-5 py-6"

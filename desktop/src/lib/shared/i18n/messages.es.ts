@@ -1093,6 +1093,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'audiobook.player.followAlong': 'Texto para seguir',
   'audiobook.player.followAlongHint':
     'La transcripción y el texto sincronizados aparecerán aquí mientras escuchas.',
+  'audiobook.player.followVoice': 'Seguir voz',
   'audiobook.player.readAlong': 'Texto sincronizado',
   'audiobook.player.loadTranscript': 'Cargar transcripción',
   'audiobook.player.chapterNotes': 'Notas del capítulo',

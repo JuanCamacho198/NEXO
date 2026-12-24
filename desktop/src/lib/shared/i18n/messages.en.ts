@@ -1067,6 +1067,7 @@ export const messagesEn = {
   'audiobook.player.followAlong': 'Follow along text',
   'audiobook.player.followAlongHint':
     'Synchronized transcript and text will appear here as you listen.',
+  'audiobook.player.followVoice': 'Follow voice',
   'audiobook.player.readAlong': 'Read-along text',
   'audiobook.player.loadTranscript': 'Load transcript',
   'audiobook.player.chapterNotes': 'Chapter notes',
