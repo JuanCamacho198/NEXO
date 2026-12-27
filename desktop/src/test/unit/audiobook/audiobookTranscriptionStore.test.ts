@@ -154,4 +154,25 @@ describe('AudiobookTranscriptionStore runtime status', () => {
     expect(store.runtimeReady).toBe(true);
     expect(store.models.find((model) => model.id === 'whisper-base-q5_0')?.installed).toBe(true);
   });
+
+  it('extracts human-readable message from serialized CommandError JSON on download failure', async () => {
+    const port = fakePort({
+      getRuntimeStatus: vi.fn(async () => runtimeStatus(true)),
+      downloadModel: vi.fn(async () => {
+        throw JSON.stringify({
+          code: 'AUDIOBOOK_TRANSCRIPTION_HTTP_404',
+          message: 'AUDIOBOOK_TRANSCRIPTION_HTTP_404: Model download failed with HTTP 404',
+          recoverable: false,
+        });
+      }),
+    });
+    const store = new AudiobookTranscriptionStore(port);
+    await store.loadModels();
+
+    await store.downloadModel('whisper-base-q5_0');
+
+    expect(store.modelErrors['whisper-base-q5_0']).toBe(
+      'AUDIOBOOK_TRANSCRIPTION_HTTP_404: Model download failed with HTTP 404',
+    );
+  });
 });

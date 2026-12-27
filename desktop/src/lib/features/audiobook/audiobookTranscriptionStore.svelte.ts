@@ -11,6 +11,7 @@ import {
   listTranscriptionModels,
   transcribeAudiobookChapter,
 } from '$lib/shared/api/audiobookTranscriptionApi';
+import { parseCommandError } from '$lib/shared/api/tauriClient';
 import type {
   TranscribeAudiobookChapterInput,
   TranscriptionDownloadProgress,
@@ -84,6 +85,8 @@ export function createTauriTranscriptionManagerPort(): AudiobookTranscriptionMan
 }
 
 function errorMessage(error: unknown): string {
+  const parsed = parseCommandError(error);
+  if (parsed && parsed.message.trim() !== '') return parsed.message;
   if (error instanceof Error && error.message.trim() !== '') return error.message;
   if (typeof error === 'string' && error.trim() !== '') return error;
   if (typeof error === 'object' && error !== null && 'message' in error) {

@@ -105,6 +105,7 @@ pub struct TranscriptionModelSpec {
     pub approx_size_bytes: u64,
     pub languages: &'static [&'static str],
     pub download_url: &'static str,
+    pub fallback_urls: &'static [&'static str],
     pub download_file: &'static str,
     pub is_default: bool,
     pub archive: bool,
@@ -117,8 +118,11 @@ const MODEL_SPECS: &[TranscriptionModelSpec] = &[
         label: "Whisper Base (Fast)",
         approx_size_bytes: 59_768_832,
         languages: &["es", "en", "multi"],
-        download_url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_0.bin",
-        download_file: "ggml-base-q5_0.bin",
+        download_url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
+        fallback_urls: &[
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+        ],
+        download_file: "ggml-base-q5_1.bin",
         is_default: true,
         archive: false,
     },
@@ -129,6 +133,7 @@ const MODEL_SPECS: &[TranscriptionModelSpec] = &[
         approx_size_bytes: 640_000_000,
         languages: &["es", "en", "eu-25"],
         download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        fallback_urls: &[],
         download_file: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
         is_default: false,
         archive: true,
@@ -196,7 +201,7 @@ pub struct TranscriptionRuntimeProgress {
 pub struct WhisperRuntimeAsset {
     pub platform: &'static str,
     pub arch: &'static str,
-    pub asset_name: &'static str,
+    pub asset_name: String,
     pub download_url: String,
     pub binary_name: &'static str,
     pub archive: &'static str,
@@ -205,6 +210,8 @@ pub struct WhisperRuntimeAsset {
 
 const WHISPER_RELEASE_TAG: &str = "v1.9.2";
 const WHISPER_RELEASE_BASE: &str = "https://github.com/ggml-org/whisper.cpp/releases/download";
+const WHISPER_GITHUB_RELEASES_API: &str =
+    "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=5";
 
 fn normalize_target_os(os: &str) -> Option<&'static str> {
     match os.trim().to_ascii_lowercase().as_str() {
@@ -221,6 +228,217 @@ fn normalize_target_arch(arch: &str) -> Option<&'static str> {
         "aarch64" | "arm64" => Some("arm64"),
         _ => None,
     }
+}
+
+fn archive_type_for_asset_name(name: &str) -> Option<&'static str> {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.ends_with(".zip") {
+        Some("zip")
+    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        Some("tar.gz")
+    } else {
+        None
+    }
+}
+
+fn has_x64_marker(lower: &str) -> bool {
+    lower.contains("x64") || lower.contains("x86_64") || lower.contains("amd64")
+}
+
+fn has_arm64_marker(lower: &str) -> bool {
+    lower.contains("arm64") || lower.contains("aarch64")
+}
+
+fn is_specialized_gpu_asset(lower: &str) -> bool {
+    lower.contains("cuda")
+        || lower.contains("opencl")
+        || lower.contains("hipblas")
+        || lower.contains("sycl")
+        || lower.contains("vulkan")
+}
+
+fn score_whisper_runtime_asset(name: &str, os: &str, arch: &str) -> Option<u8> {
+    let lower = name.trim().to_ascii_lowercase();
+    if !lower.contains("whisper") || is_specialized_gpu_asset(&lower) {
+        return None;
+    }
+    match (os, arch) {
+        ("windows", "x64") => {
+            if has_arm64_marker(&lower)
+                || lower.contains("win32")
+                || lower.contains("ubuntu")
+                || lower.contains("linux")
+                || lower.contains("macos")
+                || lower.contains("darwin")
+                || lower.contains("xcframework")
+            {
+                return None;
+            }
+            if lower == "whisper-bin-x64.zip" {
+                Some(0)
+            } else if lower.contains("win") && has_x64_marker(&lower) && !lower.contains("blas") {
+                Some(1)
+            } else if lower.contains("bin") && has_x64_marker(&lower) && !lower.contains("blas") {
+                Some(2)
+            } else if has_x64_marker(&lower) && lower.contains("blas") {
+                Some(3)
+            } else {
+                None
+            }
+        }
+        ("windows", "arm64") => {
+            if has_x64_marker(&lower)
+                || lower.contains("win32")
+                || lower.contains("ubuntu")
+                || lower.contains("linux")
+                || lower.contains("macos")
+                || lower.contains("darwin")
+                || lower.contains("xcframework")
+            {
+                return None;
+            }
+            if lower.contains("win") && has_arm64_marker(&lower) && lower.contains("cpu") {
+                Some(0)
+            } else if lower.contains("win") && has_arm64_marker(&lower) {
+                Some(1)
+            } else {
+                None
+            }
+        }
+        ("linux", "x64") => {
+            if has_arm64_marker(&lower)
+                || lower.contains("win")
+                || lower.contains("macos")
+                || lower.contains("darwin")
+                || lower.contains("xcframework")
+            {
+                return None;
+            }
+            if lower.contains("ubuntu") && has_x64_marker(&lower) {
+                Some(0)
+            } else if lower.contains("linux") && has_x64_marker(&lower) {
+                Some(1)
+            } else {
+                None
+            }
+        }
+        ("linux", "arm64") => {
+            if has_x64_marker(&lower)
+                || lower.contains("win")
+                || lower.contains("macos")
+                || lower.contains("darwin")
+                || lower.contains("xcframework")
+            {
+                return None;
+            }
+            if lower.contains("ubuntu") && has_arm64_marker(&lower) {
+                Some(0)
+            } else if lower.contains("linux") && has_arm64_marker(&lower) {
+                Some(1)
+            } else {
+                None
+            }
+        }
+        ("macos", "arm64") | ("macos", "x64") => {
+            if lower.contains("win") || lower.contains("ubuntu") || lower.contains("linux") {
+                return None;
+            }
+            let arch_matches = (arch == "arm64" && has_arm64_marker(&lower))
+                || (arch == "x64" && has_x64_marker(&lower));
+            if (lower.contains("macos") || lower.contains("darwin")) && arch_matches {
+                Some(0)
+            } else if lower.contains("xcframework") {
+                Some(1)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Scans a GitHub Releases API JSON array (ordered newest-first) and picks the
+/// first non-draft release containing a compatible whisper.cpp runtime asset
+/// for the requested `(os, arch)`.
+pub fn pick_whisper_runtime_asset_from_releases(
+    releases_json: &serde_json::Value,
+    os: &str,
+    arch: &str,
+) -> Option<WhisperRuntimeAsset> {
+    let os = normalize_target_os(os)?;
+    let arch = normalize_target_arch(arch)?;
+    let binary_name = if os == "windows" { "whisper-cli.exe" } else { "whisper-cli" };
+    let releases = releases_json.as_array()?;
+    for release in releases {
+        if release.get("draft").and_then(serde_json::Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(assets) = release.get("assets").and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        let mut best: Option<(u8, WhisperRuntimeAsset)> = None;
+        for asset in assets {
+            let Some(name) = asset.get("name").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            let Some(download_url) =
+                asset.get("browser_download_url").and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            if !download_url.starts_with("https://") && !download_url.starts_with("http://") {
+                continue;
+            }
+            let Some(archive) = archive_type_for_asset_name(name) else {
+                continue;
+            };
+            let Some(score) = score_whisper_runtime_asset(name, os, arch) else {
+                continue;
+            };
+            let size = asset
+                .get("size")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value > 0)
+                .unwrap_or(WHISPER_RUNTIME_APPROX_BYTES);
+            let candidate = WhisperRuntimeAsset {
+                platform: os,
+                arch,
+                asset_name: name.to_string(),
+                download_url: download_url.to_string(),
+                binary_name,
+                archive,
+                approx_size_bytes: size,
+            };
+            if best.as_ref().is_none_or(|(best_score, _)| score < *best_score) {
+                best = Some((score, candidate));
+            }
+        }
+        if let Some((_, chosen)) = best {
+            return Some(chosen);
+        }
+    }
+    None
+}
+
+async fn resolve_latest_whisper_runtime_asset(
+    client: &reqwest::Client,
+    releases_api_url: &str,
+    os: &str,
+    arch: &str,
+) -> Option<WhisperRuntimeAsset> {
+    let response = client
+        .get(releases_api_url)
+        .header(reqwest::header::USER_AGENT, super::download::DOWNLOAD_USER_AGENT)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body = response.text().await.ok()?;
+    let json: serde_json::Value = serde_json::from_str(&body).ok()?;
+    pick_whisper_runtime_asset_from_releases(&json, os, arch)
 }
 
 /// Picks the official whisper.cpp release asset for an OS/arch pair. Windows
@@ -250,7 +468,7 @@ pub fn whisper_runtime_asset_for(os: &str, arch: &str) -> Option<WhisperRuntimeA
     Some(WhisperRuntimeAsset {
         platform: os,
         arch,
-        asset_name,
+        asset_name: asset_name.to_string(),
         download_url,
         binary_name,
         archive,
@@ -537,10 +755,39 @@ impl Drop for RuntimeStagingGuard {
     }
 }
 
+fn is_missing_asset_status(status: u16) -> bool {
+    status == 404 || status == 410
+}
+
+fn is_recoverable_model_status(status: u16) -> bool {
+    status == 404 || status == 410 || status >= 500
+}
+
 async fn perform_runtime_download(
     client: &reqwest::Client,
     app_data_dir: &Path,
     asset: &WhisperRuntimeAsset,
+    transfer_id: &str,
+    cancel_flag: Arc<AtomicBool>,
+    emit: &mut impl FnMut(TranscriptionRuntimeProgress),
+) -> Result<(), TranscriptionError> {
+    perform_runtime_download_with_releases_api(
+        client,
+        app_data_dir,
+        asset,
+        WHISPER_GITHUB_RELEASES_API,
+        transfer_id,
+        cancel_flag,
+        emit,
+    )
+    .await
+}
+
+async fn perform_runtime_download_with_releases_api(
+    client: &reqwest::Client,
+    app_data_dir: &Path,
+    asset: &WhisperRuntimeAsset,
+    releases_api_url: &str,
     transfer_id: &str,
     cancel_flag: Arc<AtomicBool>,
     emit: &mut impl FnMut(TranscriptionRuntimeProgress),
@@ -576,28 +823,54 @@ async fn perform_runtime_download(
         });
     };
 
-    let response = match client.get(asset.download_url.as_str()).send().await {
+    let mut active_asset = asset.clone();
+    let mut response = match client.get(active_asset.download_url.as_str()).send().await {
         Ok(response) => response,
         Err(err) => {
             let error = TranscriptionError::new(
                 ERR_TRANSCRIPTION_NETWORK,
                 format!("Whisper runtime download request failed: {err}"),
             );
-            emit_event(emit, 0, asset.approx_size_bytes, PHASE_FAILED);
+            emit_event(emit, 0, active_asset.approx_size_bytes, PHASE_FAILED);
             return Err(error);
         }
     };
+    if is_missing_asset_status(response.status().as_u16()) {
+        if let Some(resolved) = resolve_latest_whisper_runtime_asset(
+            client,
+            releases_api_url,
+            active_asset.platform,
+            active_asset.arch,
+        )
+        .await
+        {
+            if resolved.download_url != active_asset.download_url {
+                active_asset = resolved;
+                response = match client.get(active_asset.download_url.as_str()).send().await {
+                    Ok(response) => response,
+                    Err(err) => {
+                        let error = TranscriptionError::new(
+                            ERR_TRANSCRIPTION_NETWORK,
+                            format!("Whisper runtime fallback download request failed: {err}"),
+                        );
+                        emit_event(emit, 0, active_asset.approx_size_bytes, PHASE_FAILED);
+                        return Err(error);
+                    }
+                };
+            }
+        }
+    }
     if !response.status().is_success() {
         let status = response.status().as_u16();
-        emit_event(emit, 0, asset.approx_size_bytes, PHASE_FAILED);
+        emit_event(emit, 0, active_asset.approx_size_bytes, PHASE_FAILED);
         return Err(TranscriptionError::new(
             &format!("{ERR_HTTP_PREFIX}{status}"),
             format!("Whisper runtime download failed with HTTP {status}"),
         ));
     }
-    let mut total_bytes = response.content_length().unwrap_or(asset.approx_size_bytes);
+    let mut total_bytes = response.content_length().unwrap_or(active_asset.approx_size_bytes);
     if total_bytes == 0 {
-        total_bytes = asset.approx_size_bytes;
+        total_bytes = active_asset.approx_size_bytes;
     }
     if total_bytes > MAX_TRANSCRIPTION_RUNTIME_BYTES {
         emit_event(emit, 0, total_bytes, PHASE_FAILED);
@@ -676,19 +949,19 @@ async fn perform_runtime_download(
         return Err(TranscriptionError::cancelled());
     }
 
-    if let Err(err) = extract_runtime_archive(&part_path, &staging_dir, asset) {
+    if let Err(err) = extract_runtime_archive(&part_path, &staging_dir, &active_asset) {
         emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
         return Err(err);
     }
     let _ = fs::remove_file(&part_path);
-    let binary_path = staging_dir.join(asset.binary_name);
+    let binary_path = staging_dir.join(active_asset.binary_name);
     let binary_path = if binary_path.is_file() {
         binary_path
     } else {
-        find_file_recursive(&staging_dir, asset.binary_name).ok_or_else(|| {
+        find_file_recursive(&staging_dir, active_asset.binary_name).ok_or_else(|| {
             let error = TranscriptionError::new(
                 ERR_RUNTIME_FAILED,
-                format!("Extracted whisper runtime is missing {}", asset.binary_name),
+                format!("Extracted whisper runtime is missing {}", active_asset.binary_name),
             );
             emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
             error
@@ -698,13 +971,14 @@ async fn perform_runtime_download(
         emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
         return Err(err);
     }
-    let promoted_binary = staging_dir.join(asset.binary_name);
-    if !promoted_binary.is_file() && find_file_recursive(&staging_dir, asset.binary_name).is_none()
+    let promoted_binary = staging_dir.join(active_asset.binary_name);
+    if !promoted_binary.is_file()
+        && find_file_recursive(&staging_dir, active_asset.binary_name).is_none()
     {
         emit_event(emit, downloaded, total_bytes, PHASE_FAILED);
         return Err(TranscriptionError::new(
             ERR_RUNTIME_FAILED,
-            format!("Extracted whisper runtime is missing {}", asset.binary_name),
+            format!("Extracted whisper runtime is missing {}", active_asset.binary_name),
         ));
     }
     #[cfg(unix)]
@@ -1026,26 +1300,55 @@ async fn perform_model_download(
         });
     };
 
-    let response = match client.get(spec.download_url).send().await {
-        Ok(response) => response,
-        Err(err) => {
-            let error = TranscriptionError::new(
-                ERR_TRANSCRIPTION_NETWORK,
-                format!("Model download request failed: {err}"),
-            );
+    let candidate_urls: Vec<&str> =
+        std::iter::once(spec.download_url).chain(spec.fallback_urls.iter().copied()).collect();
+    let mut selected_response: Option<reqwest::Response> = None;
+    let mut last_error: Option<TranscriptionError> = None;
+    for (index, url) in candidate_urls.iter().enumerate() {
+        if cancel_flag.load(Ordering::SeqCst) {
+            emit_event(emit, 0, spec.approx_size_bytes, PHASE_CANCELLED);
+            return Err(TranscriptionError::cancelled());
+        }
+        let has_more = index + 1 < candidate_urls.len();
+        match client.get(*url).send().await {
+            Ok(response) => {
+                if response.status().is_success() {
+                    selected_response = Some(response);
+                    break;
+                }
+                let status = response.status().as_u16();
+                last_error = Some(TranscriptionError::new(
+                    &format!("{ERR_HTTP_PREFIX}{status}"),
+                    format!("Model download failed with HTTP {status}"),
+                ));
+                if !has_more || !is_recoverable_model_status(status) {
+                    break;
+                }
+            }
+            Err(err) => {
+                last_error = Some(TranscriptionError::new(
+                    ERR_TRANSCRIPTION_NETWORK,
+                    format!("Model download request failed: {err}"),
+                ));
+                if !has_more {
+                    break;
+                }
+            }
+        }
+    }
+    let response = match selected_response {
+        Some(response) => response,
+        None => {
+            let error = last_error.unwrap_or_else(|| {
+                TranscriptionError::new(
+                    ERR_TRANSCRIPTION_NETWORK,
+                    "Model download failed with no available URLs",
+                )
+            });
             emit_event(emit, 0, spec.approx_size_bytes, PHASE_FAILED);
             return Err(error);
         }
     };
-    if !response.status().is_success() {
-        let status = response.status().as_u16();
-        let error = TranscriptionError::new(
-            &format!("{ERR_HTTP_PREFIX}{status}"),
-            format!("Model download failed with HTTP {status}"),
-        );
-        emit_event(emit, 0, spec.approx_size_bytes, PHASE_FAILED);
-        return Err(error);
-    }
     let mut total_bytes = response.content_length().unwrap_or(spec.approx_size_bytes);
     if total_bytes == 0 {
         total_bytes = spec.approx_size_bytes;
@@ -2271,5 +2574,314 @@ mod tests {
         assert!(args.contains(&"-ovtt".to_string()));
         assert!(args.contains(&"-ojf".to_string()));
         assert_eq!(args.last().map(String::as_str), Some("-ojf"));
+    }
+
+    #[test]
+    fn pick_whisper_runtime_asset_from_releases_skips_assetless_future_release() {
+        let releases = serde_json::json!([
+            {
+                "tag_name": "v2.1.0",
+                "draft": false,
+                "assets": [
+                    {
+                        "name": "whisper-v2.1.0-xcframework.zip",
+                        "browser_download_url": "https://github.com/ggml-org/whisper.cpp/releases/download/v2.1.0/whisper-v2.1.0-xcframework.zip",
+                        "size": 12345678
+                    }
+                ]
+            },
+            {
+                "tag_name": "v2.0.9-draft",
+                "draft": true,
+                "assets": [
+                    {
+                        "name": "whisper-bin-x64.zip",
+                        "browser_download_url": "https://github.com/ggml-org/whisper.cpp/releases/download/v2.0.9-draft/whisper-bin-x64.zip",
+                        "size": 9999999
+                    }
+                ]
+            },
+            {
+                "tag_name": "v2.0.8",
+                "draft": false,
+                "assets": [
+                    {
+                        "name": "whisper-bin-win-cuda-12.4.0-x64.zip",
+                        "browser_download_url": "https://github.com/ggml-org/whisper.cpp/releases/download/v2.0.8/whisper-bin-win-cuda-12.4.0-x64.zip",
+                        "size": 80000000
+                    },
+                    {
+                        "name": "whisper-blas-bin-x64.zip",
+                        "browser_download_url": "https://github.com/ggml-org/whisper.cpp/releases/download/v2.0.8/whisper-blas-bin-x64.zip",
+                        "size": 6000000
+                    },
+                    {
+                        "name": "whisper-bin-x64.zip",
+                        "browser_download_url": "https://github.com/ggml-org/whisper.cpp/releases/download/v2.0.8/whisper-bin-x64.zip",
+                        "size": 5432100
+                    },
+                    {
+                        "name": "whisper-bin-win-cpu-arm64.zip",
+                        "browser_download_url": "https://github.com/ggml-org/whisper.cpp/releases/download/v2.0.8/whisper-bin-win-cpu-arm64.zip",
+                        "size": 5100000
+                    },
+                    {
+                        "name": "whisper-bin-ubuntu-x64.tar.gz",
+                        "browser_download_url": "https://github.com/ggml-org/whisper.cpp/releases/download/v2.0.8/whisper-bin-ubuntu-x64.tar.gz",
+                        "size": 4200000
+                    }
+                ]
+            }
+        ]);
+
+        let win_x64 = pick_whisper_runtime_asset_from_releases(&releases, "windows", "x86_64")
+            .expect("expected Windows x64 fallback from v2.0.8");
+        assert_eq!(win_x64.asset_name, "whisper-bin-x64.zip");
+        assert_eq!(
+            win_x64.download_url,
+            "https://github.com/ggml-org/whisper.cpp/releases/download/v2.0.8/whisper-bin-x64.zip"
+        );
+        assert_eq!(win_x64.binary_name, "whisper-cli.exe");
+        assert_eq!(win_x64.archive, "zip");
+        assert_eq!(win_x64.approx_size_bytes, 5_432_100);
+
+        let win_arm64 = pick_whisper_runtime_asset_from_releases(&releases, "windows", "aarch64")
+            .expect("expected Windows arm64 fallback");
+        assert_eq!(win_arm64.asset_name, "whisper-bin-win-cpu-arm64.zip");
+        assert_eq!(win_arm64.archive, "zip");
+
+        let linux_x64 = pick_whisper_runtime_asset_from_releases(&releases, "linux", "x64")
+            .expect("expected Linux x64 fallback");
+        assert_eq!(linux_x64.asset_name, "whisper-bin-ubuntu-x64.tar.gz");
+        assert_eq!(linux_x64.archive, "tar.gz");
+        assert_eq!(linux_x64.binary_name, "whisper-cli");
+
+        let macos = pick_whisper_runtime_asset_from_releases(&releases, "macos", "arm64")
+            .expect("expected macOS asset from newest release v2.1.0");
+        assert_eq!(macos.asset_name, "whisper-v2.1.0-xcframework.zip");
+        assert_eq!(macos.archive, "zip");
+
+        let renamed = serde_json::json!([
+            {
+                "tag_name": "v2.2.0",
+                "draft": false,
+                "assets": [
+                    {
+                        "name": "whisper-v2.2.0-win-x64.zip",
+                        "browser_download_url": "https://example.com/whisper-v2.2.0-win-x64.zip",
+                        "size": 6000000
+                    },
+                    {
+                        "name": "whisper-v2.2.0-linux-x64.tar.gz",
+                        "browser_download_url": "https://example.com/whisper-v2.2.0-linux-x64.tar.gz",
+                        "size": 5000000
+                    }
+                ]
+            }
+        ]);
+        let win_renamed = pick_whisper_runtime_asset_from_releases(&renamed, "windows", "x64")
+            .expect("expected flexible Windows x64 match");
+        assert_eq!(win_renamed.asset_name, "whisper-v2.2.0-win-x64.zip");
+        let linux_renamed = pick_whisper_runtime_asset_from_releases(&renamed, "linux", "x64")
+            .expect("expected flexible Linux x64 match");
+        assert_eq!(linux_renamed.asset_name, "whisper-v2.2.0-linux-x64.tar.gz");
+    }
+
+    async fn spawn_ephemeral_http_server(
+        routes: Vec<(String, u16, &'static str, Vec<u8>)>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}");
+        let handle = tokio::spawn(async move {
+            let max_requests = routes.len() + 2;
+            for _ in 0..max_requests {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0_u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let matched = routes.iter().find(|(route, _, _, _)| route == path);
+                let (status, content_type, body) = match matched {
+                    Some((_, status, content_type, body)) => (*status, *content_type, body.as_slice()),
+                    None => (404, "text/plain", b"Not Found".as_slice()),
+                };
+                let reason = match status {
+                    200 => "OK",
+                    404 => "Not Found",
+                    _ => "Error",
+                };
+                let header = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                let _ = socket.write_all(body).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        (base_url, handle)
+    }
+
+    #[tokio::test]
+    async fn model_download_falls_back_to_secondary_url_on_404() {
+        let payload = b"ggml-fallback-model-bytes".to_vec();
+        let (base_url, server) = spawn_ephemeral_http_server(vec![
+            ("/primary.bin".to_string(), 404, "text/plain", b"missing".to_vec()),
+            ("/fallback.bin".to_string(), 200, "application/octet-stream", payload.clone()),
+        ])
+        .await;
+        let primary_url: &'static str = Box::leak(format!("{base_url}/primary.bin").into_boxed_str());
+        let fallback_url: &'static str =
+            Box::leak(format!("{base_url}/fallback.bin").into_boxed_str());
+        let fallback_slice: &'static [&'static str] = Box::leak(Box::new([fallback_url]));
+        let spec = TranscriptionModelSpec {
+            id: "test-whisper-fallback",
+            engine: "whisper",
+            label: "Test Whisper Fallback",
+            approx_size_bytes: payload.len() as u64,
+            languages: &["en"],
+            download_url: primary_url,
+            fallback_urls: fallback_slice,
+            download_file: "ggml-base-q5_1.bin",
+            is_default: false,
+            archive: false,
+        };
+        let root = temp_dir("model-fallback");
+        let client = reqwest::Client::new();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let mut phases = Vec::new();
+        perform_model_download(
+            &client,
+            &root,
+            &spec,
+            "transcription:test-whisper-fallback",
+            cancel_flag,
+            &mut |event| phases.push(event.phase),
+        )
+        .await
+        .expect("expected secondary URL fallback to succeed");
+
+        let installed_path = model_download_file(&root, &spec);
+        assert!(is_model_installed(&root, &spec));
+        assert_eq!(model_local_path(&root, &spec), Some(installed_path.clone()));
+        assert_eq!(fs::read(&installed_path).unwrap(), payload);
+        assert_eq!(phases.last().copied(), Some(PHASE_COMPLETED));
+        assert!(!phases.contains(&PHASE_FAILED));
+
+        server.abort();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn runtime_download_falls_back_to_github_releases_api_on_404() {
+        let mut zip_bytes = Vec::new();
+        {
+            let cursor = std::io::Cursor::new(&mut zip_bytes);
+            let mut writer = zip::ZipWriter::new(cursor);
+            let options = zip::write::SimpleFileOptions::default();
+            writer.start_file("whisper-bin/whisper-cli.exe", options).unwrap();
+            writer.write_all(b"fake-whisper-cli-exe").unwrap();
+            writer.finish().unwrap();
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}");
+        let releases_json = serde_json::json!([
+            {
+                "tag_name": "v2.1.0",
+                "draft": false,
+                "assets": []
+            },
+            {
+                "tag_name": "v2.0.8",
+                "draft": false,
+                "assets": [
+                    {
+                        "name": "whisper-bin-x64.zip",
+                        "browser_download_url": format!("{base_url}/resolved/whisper-bin-x64.zip"),
+                        "size": zip_bytes.len()
+                    }
+                ]
+            }
+        ])
+        .to_string()
+        .into_bytes();
+
+        let routes = vec![
+            ("/pinned/whisper-bin-x64.zip".to_string(), 404, "text/plain", b"missing".to_vec()),
+            ("/releases".to_string(), 200, "application/json", releases_json),
+            ("/resolved/whisper-bin-x64.zip".to_string(), 200, "application/zip", zip_bytes),
+        ];
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            for _ in 0..5 {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0_u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let matched = routes.iter().find(|(route, _, _, _)| route == path);
+                let (status, content_type, body) = match matched {
+                    Some((_, status, content_type, body)) => (*status, *content_type, body.as_slice()),
+                    None => (404, "text/plain", b"Not Found".as_slice()),
+                };
+                let reason = if status == 200 { "OK" } else { "Not Found" };
+                let header = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                let _ = socket.write_all(body).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+
+        let root = temp_dir("runtime-api-fallback");
+        let asset = WhisperRuntimeAsset {
+            platform: "windows",
+            arch: "x64",
+            asset_name: "whisper-bin-x64.zip".to_string(),
+            download_url: format!("{base_url}/pinned/whisper-bin-x64.zip"),
+            binary_name: "whisper-cli.exe",
+            archive: "zip",
+            approx_size_bytes: WHISPER_RUNTIME_APPROX_BYTES,
+        };
+        let client = reqwest::Client::new();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let mut phases = Vec::new();
+        perform_runtime_download_with_releases_api(
+            &client,
+            &root,
+            &asset,
+            &format!("{base_url}/releases"),
+            WHISPER_RUNTIME_TRANSFER_ID,
+            cancel_flag,
+            &mut |event| phases.push(event.phase),
+        )
+        .await
+        .expect("expected GitHub Releases API fallback to succeed");
+
+        let installed = runtime_dir(&root).join("whisper-cli.exe");
+        assert!(installed.is_file());
+        assert_eq!(fs::read(&installed).unwrap(), b"fake-whisper-cli-exe");
+        assert_eq!(phases.last().copied(), Some(PHASE_COMPLETED));
+        assert!(!phases.contains(&PHASE_FAILED));
+
+        server.abort();
+        let _ = fs::remove_dir_all(root);
     }
 }

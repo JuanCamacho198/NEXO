@@ -34,7 +34,7 @@ object TranscriptionModels {
                 label = "Whisper Base (Fast)",
                 approxSizeBytes = 59_768_832L,
                 languages = listOf("es", "en", "multi"),
-                downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_0.bin",
+                downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
                 isDefault = true,
             ),
             TranscriptionModel(

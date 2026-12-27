@@ -7,7 +7,7 @@ export const AUDIOBOOK_TRANSCRIPTION_MODELS: readonly TranscriptionModelDef[] = 
     label: 'Whisper Base (Fast)',
     approxSizeBytes: 59_768_832,
     languages: ['es', 'en', 'multi'],
-    downloadUrl: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_0.bin',
+    downloadUrl: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin',
     default: true,
   },
   {

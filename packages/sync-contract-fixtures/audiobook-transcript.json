@@ -8,7 +8,7 @@
       "label": "Whisper Base (Fast)",
       "approxSizeBytes": 59768832,
       "languages": ["es", "en", "multi"],
-      "downloadUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_0.bin",
+      "downloadUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
       "default": true
     },
     {
