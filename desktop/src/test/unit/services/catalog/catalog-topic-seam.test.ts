@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { CompositeCatalogProvider } from '$lib/shared/services/catalog/CompositeCatalogProvider';
 import {
+  FEATURED_TTL_S,
   InMemoryDiscoverCache,
   pageCacheKey,
   topicCacheKey,
@@ -203,6 +204,44 @@ describe('CompositeCatalogProvider.topic — the ?topic= seam', () => {
     await expect(composite.topic('adventure', 1)).rejects.toMatchObject({
       code: 'NETWORK_ERROR',
     });
+  });
+
+  it('serves a stale topic page immediately and refreshes in background, keeping stale on failure', async () => {
+    let shouldFail = true;
+    const provider = new FakeTopicProvider({
+      sourceId: BUILTIN_GUTENDEX,
+      topicCapable: true,
+      topicPage: () => {
+        if (shouldFail) throw catalogError('UPSTREAM_TIMEOUT', 'timeout');
+        return paged([book('gutendex:fresh', 'Fresh Topic')]);
+      },
+    });
+    const cache = new InMemoryDiscoverCache();
+    let now = 1_000;
+    const composite = new CompositeCatalogProvider([provider], {
+      debounceMs: 0,
+      cache,
+      nowEpochSecs: () => now,
+    });
+    const key = topicCacheKey(BUILTIN_GUTENDEX, 'adventure', 1);
+    cache.put(key, JSON.stringify(paged([book('gutendex:stale', 'Stale Topic')])), now, FEATURED_TTL_S);
+    now += FEATURED_TTL_S + 3_600;
+
+    // Background refresh fails: stale topic page is returned immediately and preserved.
+    const servedOnFail = await composite.topic('adventure', 1);
+    expect(servedOnFail.results.map((b) => b.id)).toEqual(['gutendex:stale']);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(provider.topicCalls).toHaveLength(1);
+    expect(cache.read(key, now)?.payload).toContain('gutendex:stale');
+
+    // Background refresh succeeds: entry is replaced and becomes fresh.
+    shouldFail = false;
+    const servedWhileRefreshing = await composite.topic('adventure', 1);
+    expect(servedWhileRefreshing.results.map((b) => b.id)).toEqual(['gutendex:stale']);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(provider.topicCalls).toHaveLength(2);
+    expect(cache.read(key, now)?.payload).toContain('gutendex:fresh');
+    expect(cache.read(key, now)?.stale).toBe(false);
   });
 
   it('reports false when no provider opts in', () => {

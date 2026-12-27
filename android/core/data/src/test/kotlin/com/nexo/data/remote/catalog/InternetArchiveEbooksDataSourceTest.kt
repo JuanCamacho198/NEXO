@@ -1,0 +1,151 @@
+package com.nexo.data.remote.catalog
+
+import com.nexo.domain.model.CatalogErrorCode
+import com.nexo.domain.model.CatalogException
+import com.nexo.domain.model.CatalogMediaType
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class InternetArchiveEbooksDataSourceTest {
+    private val searchFixture =
+        """
+        {
+          "response": {
+            "numFound": 2,
+            "docs": [
+              {
+                "identifier": "donquijotedelam00cerv",
+                "title": "Don Quijote de la Mancha",
+                "creator": "Miguel de Cervantes",
+                "language": ["spa"],
+                "description": "Public domain Spanish classic",
+                "subject": ["Spanish literature", "Novels"],
+                "format": ["EPUB", "Text PDF", "Metadata"]
+              },
+              {
+                "identifier": "moby_dick_1851",
+                "title": "Moby-Dick",
+                "creator": ["Herman Melville"],
+                "language": "English",
+                "format": ["Text PDF"]
+              }
+            ]
+          }
+        }
+        """.trimIndent()
+
+    private val metadataFixture =
+        """
+        {
+          "metadata": {
+            "identifier": "donquijotedelam00cerv",
+            "title": "Don Quijote de la Mancha",
+            "creator": "Miguel de Cervantes",
+            "language": "spa",
+            "description": "Edición completa en dominio público",
+            "subject": ["Novels", "Classics"]
+          },
+          "files": [
+            {"name": "donquijote_encrypted.epub", "format": "Encrypted EPUB"},
+            {"name": "don quijote.epub", "format": "EPUB"},
+            {"name": "donquijote.pdf", "format": "Text PDF"},
+            {"name": "donquijote_meta.xml", "format": "Metadata"}
+          ]
+        }
+        """.trimIndent()
+
+    private class FakeTransport(
+        private val responder: (String) -> CatalogHttpResponse,
+    ) : CatalogHttpTransport {
+        val urls = mutableListOf<String>()
+
+        override suspend fun get(
+            url: String,
+            extraHeaders: Map<String, String>,
+        ): CatalogHttpResponse {
+            urls += url
+            return responder(url)
+        }
+    }
+
+    @Test
+    fun queryFiltersTextsEpubOrTextPdfNotInCopyrightAndLanguage() {
+        val qEs = buildInternetArchiveEbooksQuery("quijote", "es")
+        assertTrue(qEs.contains("mediatype:texts"))
+        assertTrue(qEs.contains("""format:(EPUB OR "Text PDF")"""))
+        assertTrue(qEs.contains("possible_copyright_status:not_in_copyright"))
+        assertTrue(qEs.contains("language:(spa OR Spanish)"))
+
+        val qEn = buildInternetArchiveEbooksQuery("", "en")
+        assertTrue(qEn.contains("language:(eng OR English)"))
+    }
+
+    @Test
+    fun searchMapsBooksWithEpubAndPdfHints() =
+        runTest {
+            val transport = FakeTransport { CatalogHttpResponse(200, searchFixture) }
+            val ds = InternetArchiveEbooksDataSource(transport)
+
+            val result = ds.search("quijote", page = 1, language = "es")
+
+            assertEquals(1, transport.urls.size)
+            assertTrue(transport.urls.first().contains("/advancedsearch.php?"))
+            assertEquals(2, result.totalCount)
+            assertEquals(2, result.books.size)
+
+            val first = result.books[0]
+            assertEquals("internet-archive-ebooks:donquijotedelam00cerv", first.id)
+            assertEquals(BUILTIN_INTERNET_ARCHIVE_EBOOKS, first.provider)
+            assertEquals(listOf("es"), first.languages)
+            assertEquals(CatalogMediaType.BOOK, first.mediaType)
+            assertEquals(true, first.isPublicDomain)
+            assertEquals(
+                "https://archive.org/download/donquijotedelam00cerv/donquijotedelam00cerv.epub",
+                first.downloadUrl,
+            )
+            assertEquals(listOf("epub", "pdf"), first.downloadOptions.map { it.format })
+
+            val second = result.books[1]
+            assertEquals(listOf("en"), second.languages)
+            assertEquals(listOf("pdf"), second.downloadOptions.map { it.format })
+        }
+
+    @Test
+    fun getBookDetailResolvesUnencryptedEpubAndPdfFromMetadata() =
+        runTest {
+            val transport = FakeTransport { CatalogHttpResponse(200, metadataFixture) }
+            val provider = InternetArchiveEbooksCatalogProvider(InternetArchiveEbooksDataSource(transport))
+
+            val book = provider.getDetails("internet-archive-ebooks:donquijotedelam00cerv")
+
+            assertEquals("internet-archive-ebooks:donquijotedelam00cerv", book.id)
+            assertEquals(
+                "https://archive.org/download/donquijotedelam00cerv/don%20quijote.epub",
+                book.downloadUrl,
+            )
+            assertEquals(
+                "https://archive.org/download/donquijotedelam00cerv/donquijote.pdf",
+                book.formats["application/pdf"],
+            )
+            assertEquals(listOf("epub", "pdf"), book.downloadOptions.map { it.format })
+            assertEquals(CatalogMediaType.BOOK, book.mediaType)
+        }
+
+    @Test
+    fun providerRejectsInvalidPrefixWithNotFound() =
+        runTest {
+            val transport = FakeTransport { CatalogHttpResponse(200, metadataFixture) }
+            val provider = InternetArchiveEbooksCatalogProvider(InternetArchiveEbooksDataSource(transport))
+
+            try {
+                provider.getDetails("gutendex:123")
+                fail("expected CatalogException")
+            } catch (err: CatalogException) {
+                assertEquals(CatalogErrorCode.NOT_FOUND, err.code)
+            }
+            assertTrue(transport.urls.isEmpty())
+        }
+}

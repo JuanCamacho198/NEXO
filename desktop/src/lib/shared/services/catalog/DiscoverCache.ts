@@ -123,15 +123,38 @@ export interface DurableDiscoverCachePort {
   write(key: string, payload: string, fetchedAtEpochSecs: number, ttlS: number): Promise<void>;
 }
 
+/** Explicit bounded keys to preload alongside featured keys (topic, page, or raw). */
+export interface PreloadExtraKeys {
+  topicKeys?: readonly string[];
+  pageKeys?: readonly string[];
+  extraKeys?: readonly string[];
+}
+
+function flattenExtraKeys(extraKeys?: readonly string[] | PreloadExtraKeys): readonly string[] {
+  if (!extraKeys) return [];
+  if (Array.isArray(extraKeys)) return extraKeys;
+  const structured = extraKeys as PreloadExtraKeys;
+  return [
+    ...(structured.topicKeys ?? []),
+    ...(structured.pageKeys ?? []),
+    ...(structured.extraKeys ?? []),
+  ];
+}
+
 /** A cache that can seed itself from durable storage before its first read. */
 export interface PreloadableCache {
   /**
    * Seed the mirror from durable storage. `sourceIds` bounds the featured keys
    * (two per source); `extraKeys` carries explicit deterministic keys the
-   * feature layer owns (e.g. today's author rail pages). `extraKeys` MUST stay
+   * feature layer owns (e.g. today's topic and page rail keys). Rows are seeded
+   * verbatim — including stale rows — so the first synchronous render can serve
+   * stale-while-revalidate without blocking on network. `extraKeys` MUST stay
    * bounded — preload must never enumerate arbitrary page keys.
    */
-  preload(sourceIds: readonly string[], extraKeys?: readonly string[]): Promise<void>;
+  preload(
+    sourceIds: readonly string[],
+    extraKeys?: readonly string[] | PreloadExtraKeys,
+  ): Promise<void>;
 }
 
 interface CacheEntry {
@@ -229,12 +252,17 @@ export class PersistentDiscoverCache implements DiscoverCacheStore, PreloadableC
     void this.port.write(key, payload, fetchedAtEpochSecs, ttlS).catch(() => {});
   }
 
-  async preload(sourceIds: readonly string[], extraKeys: readonly string[] = []): Promise<void> {
+  async preload(
+    sourceIds: readonly string[],
+    extraKeys?: readonly string[] | PreloadExtraKeys,
+  ): Promise<void> {
     const featured = sourceIds.flatMap((sourceId) =>
       FEATURED_SORTS.map((sort) => featuredCacheKey(sourceId, sort)),
     );
-    // Deduped so a repeated extra key cannot multiply reads; still bounded.
-    const keys = [...new Set([...featured, ...extraKeys])];
+    // Deduped so a repeated extra key (topic, page, or featured) cannot multiply
+    // reads; still bounded. Rows are stored verbatim (including stale rows) so
+    // the first synchronous SWR read serves cached content without blocking.
+    const keys = [...new Set([...featured, ...flattenExtraKeys(extraKeys)])];
     await Promise.all(
       keys.map(async (key) => {
         try {

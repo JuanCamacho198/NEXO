@@ -16,6 +16,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Ordered dynamic composite behind the port.
@@ -41,6 +42,9 @@ class CompositeCatalogProvider(
     private val refreshScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : CatalogProvider {
     private val cacheJson = Json { ignoreUnknownKeys = true }
+
+    /** Cache keys (page, featured, or topic) with a background SWR refresh currently in flight. */
+    private val backgroundRefreshes = ConcurrentHashMap.newKeySet<String>()
 
     /** Sources in provider order, deduped by sourceId (first occurrence wins). */
     override fun listSources(): List<CatalogSourceInfo> {
@@ -166,7 +170,8 @@ class CompositeCatalogProvider(
         if (source.sourceId !in active) return null
         val key = pageCacheKey(source.sourceId, query, page, language, sort)
         val hit = store.read(key, nowEpochSecs()) ?: return null
-        if (!hit.fresh) {
+        val decoded = runCatching { cacheJson.decodeFromString(PagedResult.serializer(), hit.payload) }.getOrNull() ?: return null
+        if (!hit.fresh && backgroundRefreshes.add(key)) {
             // Stale-while-revalidate: serve the resident page immediately and
             // refresh it behind the caller. The refresh is best-effort — a
             // failure (or empty page) leaves the served stale page untouched.
@@ -176,10 +181,12 @@ class CompositeCatalogProvider(
                     cacheProviderPage(provider, query, page, language, sort, result, active)
                 } catch (err: Throwable) {
                     if (err is CancellationException) throw err
+                } finally {
+                    backgroundRefreshes.remove(key)
                 }
             }
         }
-        return cacheJson.decodeFromString(PagedResult.serializer(), hit.payload)
+        return decoded
     }
 
     private suspend fun cacheProviderPage(
@@ -207,8 +214,9 @@ class CompositeCatalogProvider(
 
     /**
      * Featured page cache read for a single-source provider under the `f:v3:`
-     * namespace. Same existence check as [readProviderPage]: sources that are not
-     * active at read time are never served.
+     * namespace with stale-while-revalidate. Same existence check as
+     * [readProviderPage]: sources that are not active at read time are never
+     * served.
      */
     private suspend fun readProviderFeaturedPage(
         provider: CatalogProvider,
@@ -220,8 +228,22 @@ class CompositeCatalogProvider(
         val store = cache ?: return null
         val source = singleSource(provider) ?: return null
         if (source.sourceId !in active) return null
-        val hit = store.get(featuredCacheKey(source.sourceId, sort, page, language), nowEpochSecs()) ?: return null
-        return cacheJson.decodeFromString(PagedResult.serializer(), hit)
+        val key = featuredCacheKey(source.sourceId, sort, page, language)
+        val hit = store.read(key, nowEpochSecs()) ?: return null
+        val decoded = runCatching { cacheJson.decodeFromString(PagedResult.serializer(), hit.payload) }.getOrNull() ?: return null
+        if (!hit.fresh && backgroundRefreshes.add(key)) {
+            refreshScope.launch {
+                try {
+                    val result = provider.featured(sort, page, language)
+                    cacheProviderFeaturedPage(provider, sort, page, language, result, active)
+                } catch (err: Throwable) {
+                    if (err is CancellationException) throw err
+                } finally {
+                    backgroundRefreshes.remove(key)
+                }
+            }
+        }
+        return decoded
     }
 
     private suspend fun cacheProviderFeaturedPage(
@@ -413,7 +435,12 @@ class CompositeCatalogProvider(
             searchableProviders().firstOrNull { provider ->
                 provider.listSources().any { it.sourceId == sourceId }
             } ?: return PagedResult(emptyList(), null, 0)
-        return owner.search(query, page, language, sort)
+        val active = activeSourceIds()
+        val cached = readProviderPage(owner, query, page, language, sort, active)
+        if (cached != null) return cached
+        val result = owner.search(query, page, language, sort)
+        cacheProviderPage(owner, query, page, language, sort, result, active)
+        return result
     }
 
     /**
@@ -485,8 +512,22 @@ class CompositeCatalogProvider(
         val store = cache ?: return null
         val source = singleSource(provider) ?: return null
         if (source.sourceId !in active) return null
-        val hit = store.get(topicCacheKey(source.sourceId, term, page, language), nowEpochSecs()) ?: return null
-        return cacheJson.decodeFromString(PagedResult.serializer(), hit)
+        val key = topicCacheKey(source.sourceId, term, page, language)
+        val hit = store.read(key, nowEpochSecs()) ?: return null
+        val decoded = runCatching { cacheJson.decodeFromString(PagedResult.serializer(), hit.payload) }.getOrNull() ?: return null
+        if (!hit.fresh && backgroundRefreshes.add(key)) {
+            refreshScope.launch {
+                try {
+                    val result = provider.topic(term, page, language)
+                    cacheProviderTopicPage(provider, term, page, language, result, active)
+                } catch (err: Throwable) {
+                    if (err is CancellationException) throw err
+                } finally {
+                    backgroundRefreshes.remove(key)
+                }
+            }
+        }
+        return decoded
     }
 
     private suspend fun cacheProviderTopicPage(

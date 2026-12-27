@@ -26,6 +26,10 @@ enum class DiscoverRailGroup {
     Gutendex,
     StandardEbooks,
     Audiobooks,
+    InternetArchiveEbooks,
+    GutenbergOpds,
+    Wikisource,
+    DoabOapen,
 }
 
 /** Detail pane status, independent from the search-list status. */

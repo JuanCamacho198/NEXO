@@ -34,6 +34,8 @@ function railLogContext(spec: DiscoverRailSpec): RailLogContext {
       return { rail: 'popular', source: 'gutendex', term: 'sort=popular' };
     case 'opds':
       return { rail: 'standard-ebooks', source: 'standard-ebooks', term: null };
+    case 'source':
+      return { rail: spec.source, source: spec.source, term: null };
   }
 }
 
@@ -226,6 +228,28 @@ export class DiscoverRailsDomainState {
   /** Groups whose single notice is currently shown (failed and not dismissed). */
   get visibleFailedGroups(): DiscoverRailSource[] {
     return this.failedGroups.filter((group) => !this.dismissedGroups.includes(group));
+  }
+
+  /**
+   * True only while NO rail has loaded yet and at least one rail is still
+   * `Loading`. Drives the single generic initial skeleton in `DiscoverScreen`
+   * so slow or failing shelves never flash a skeleton and disappear.
+   */
+  get isInitialRailsLoading(): boolean {
+    return (
+      !this.rails.some((rail) => rail.kind === 'Loaded') &&
+      this.rails.some((rail) => rail.kind === 'Loading')
+    );
+  }
+
+  /**
+   * True only when at least one rail is configured and EVERY rail settled in
+   * `Error` (0 `Loaded`, 0 `Loading`, 0 `Hidden`). Drives the single discrete
+   * fallback in `DiscoverScreen`; partial failures stay silent while
+   * background auto-retry continues.
+   */
+  get allRailsFailed(): boolean {
+    return this.rails.length > 0 && this.rails.every((rail) => rail.kind === 'Error');
   }
 
   /** Hide one grouped notice for the rest of the session; no I/O, no refetch. */

@@ -1,6 +1,6 @@
 <script lang="ts">
   import Button from '$lib/shared/ui/forms/Button.svelte';
-  import { coverGrid } from '$lib/shared/ui/emberStyles';
+  import { coverGrid, railGrid } from '$lib/shared/ui/emberStyles';
   import { discoverState, filterBooksByChip } from './DiscoverDomainState.svelte';
   import { discoverErrorKey } from './discoverErrorCopy';
   import { DISCOVER_RAIL_LIMIT } from './railPlan';
@@ -23,7 +23,6 @@
   import DiscoverFilterBar from './DiscoverFilterBar.svelte';
   import DiscoverHero from './DiscoverHero.svelte';
   import DiscoverOfflineState from './DiscoverOfflineState.svelte';
-  import DiscoverRailGroupNotice from './DiscoverRailGroupNotice.svelte';
   import DiscoverRailSection from './DiscoverRailSection.svelte';
   import DiscoverSkeletonCard from './DiscoverSkeletonCard.svelte';
 
@@ -422,6 +421,25 @@
     </div>
   {:else if showOffline}
     <DiscoverOfflineState {t} onRetry={retryRails} {onGoToLibrary} />
+  {:else if discoverState.railsState.isInitialRailsLoading}
+    <div aria-busy="true" class={railGrid}>
+      {#each Array.from({ length: DISCOVER_RAIL_LIMIT }, (_, i) => i) as slot (slot)}
+        <DiscoverSkeletonCard />
+      {/each}
+    </div>
+  {:else if discoverState.railsState.allRailsFailed}
+    <div
+      role="status"
+      aria-live="polite"
+      class="flex flex-col items-center justify-center gap-3 py-12 text-center"
+    >
+      <p class="m-0 max-w-md text-sm text-(--color-text-muted)">
+        {t('discover.errorUpstream')}
+      </p>
+      <Button variant="secondary" size="sm" onclick={retryRails}>
+        {t('discover.retry')}
+      </Button>
+    </div>
   {:else}
     {#if allRailsHiddenByFilters}
       <div class="flex max-w-2xl flex-col items-start gap-3">
@@ -442,21 +460,7 @@
         {t}
         onOpen={(book) => void discoverState.openDetail(book)}
         onPrefetch={(book) => discoverState.prefetchDetail(book)}
-        onRetry={() => void discoverState.retryRail(index)}
         onViewAll={() => openRailScope(index)}
-      />
-    {/each}
-    <!--
-      Grouped failure notices go BELOW every rail: the shelves that worked must
-      stay on the first screen, so the reader scrolls to the notice instead of
-      being told about a failure before seeing anything.
-    -->
-    {#each discoverState.railsState.visibleFailedGroups as group (group)}
-      <DiscoverRailGroupNotice
-        {group}
-        {t}
-        onRetry={() => void discoverState.retryRailGroup(group)}
-        onDismiss={() => discoverState.dismissRailGroup(group)}
       />
     {/each}
   {/if}

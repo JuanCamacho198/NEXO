@@ -6,8 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.nexo.data.audiobook.AudiobookDownloadProgress
 import com.nexo.data.audiobook.AudiobookDownloadState
 import com.nexo.data.audiobook.AudiobookDownloader
+import com.nexo.data.remote.catalog.BUILTIN_DOAB_OAPEN
+import com.nexo.data.remote.catalog.BUILTIN_GUTENBERG_OPDS
 import com.nexo.data.remote.catalog.BUILTIN_GUTENDEX
+import com.nexo.data.remote.catalog.BUILTIN_INTERNET_ARCHIVE_EBOOKS
 import com.nexo.data.remote.catalog.BUILTIN_STANDARD_EBOOKS
+import com.nexo.data.remote.catalog.BUILTIN_WIKISOURCE
 import com.nexo.data.remote.catalog.CatalogFeaturedSort
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.CatalogRailLog
@@ -165,6 +169,22 @@ data class DiscoverUiState(
             if (sourceId == null && !hasClientFilters) return rails
             return rails.map { rail -> rail.narrowTo(sourceId, filters) }
         }
+
+    /**
+     * True only while NO rail has loaded yet and at least one rail is still
+     * [DiscoverRailState.Loading]. Drives the single generic initial loader so
+     * slow or failing shelves never flash a skeleton and disappear.
+     */
+    val isInitialRailsLoading: Boolean
+        get() = rails.none { it is DiscoverRailState.Loaded } && rails.any { it is DiscoverRailState.Loading }
+
+    /**
+     * True only when at least one rail is configured and EVERY rail settled in
+     * [DiscoverRailState.Error] (0 Loaded, 0 Loading). Partial failures stay
+     * silent; only total failure surfaces the single discrete retry state.
+     */
+    val allRailsFailed: Boolean
+        get() = rails.isNotEmpty() && rails.all { it is DiscoverRailState.Error }
 
     /**
      * Rail groups whose single notice the IDLE body renders below the shelves.
@@ -1404,7 +1424,13 @@ class DiscoverViewModel(
             is RailSpec.Popular -> DiscoverRailGroup.Gutendex
             is RailSpec.AudiobookPopular -> DiscoverRailGroup.Audiobooks
             is RailSpec.StandardEbooks -> DiscoverRailGroup.StandardEbooks
+            is RailSpec.Source -> spec.group
         }
+
+    /** Retries all IDLE rails (used by the single discrete fallback when all rails fail). */
+    fun retryRails() {
+        refreshRails()
+    }
 
     /** Hides one grouped notice for the rest of the session; no I/O, no refetch. */
     fun dismissRailGroup(group: DiscoverRailGroup) {
@@ -1437,7 +1463,31 @@ class DiscoverViewModel(
             }
         return topics +
             RailSpec.Popular(R.string.discover_rail_gutendex_popular) +
-            RailSpec.StandardEbooks(R.string.discover_rail_standard_ebooks)
+            RailSpec.StandardEbooks(R.string.discover_rail_standard_ebooks) +
+            RailSpec.Source(
+                sectionTitleRes = R.string.discover_rail_internet_archive_ebooks,
+                sourceId = BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+                railLogId = "internet-archive-ebooks",
+                group = DiscoverRailGroup.InternetArchiveEbooks,
+            ) +
+            RailSpec.Source(
+                sectionTitleRes = R.string.discover_rail_gutenberg_opds,
+                sourceId = BUILTIN_GUTENBERG_OPDS,
+                railLogId = "gutenberg-opds",
+                group = DiscoverRailGroup.GutenbergOpds,
+            ) +
+            RailSpec.Source(
+                sectionTitleRes = R.string.discover_rail_wikisource,
+                sourceId = BUILTIN_WIKISOURCE,
+                railLogId = "wikisource",
+                group = DiscoverRailGroup.Wikisource,
+            ) +
+            RailSpec.Source(
+                sectionTitleRes = R.string.discover_rail_doab_oapen,
+                sourceId = BUILTIN_DOAB_OAPEN,
+                railLogId = "doab-oapen",
+                group = DiscoverRailGroup.DoabOapen,
+            )
     }
 
     /**
@@ -1481,6 +1531,13 @@ class DiscoverViewModel(
                         catalogProvider.searchSource(
                             sourceId = BUILTIN_STANDARD_EBOOKS,
                             query = STANDARD_EBOOKS_RAIL_TERM,
+                            page = 1,
+                            language = language,
+                        )
+                    is RailSpec.Source ->
+                        catalogProvider.searchSource(
+                            sourceId = spec.sourceId,
+                            query = "",
                             page = 1,
                             language = language,
                         )
@@ -1667,6 +1724,17 @@ class DiscoverViewModel(
             override val railLogSource: String get() = BUILTIN_STANDARD_EBOOKS
 
             override val railLogTerm: String get() = STANDARD_EBOOKS_RAIL_TERM
+        }
+
+        data class Source(
+            override val sectionTitleRes: Int,
+            override val sourceId: String,
+            override val railLogId: String,
+            val group: DiscoverRailGroup,
+        ) : RailSpec {
+            override val railLogSource: String get() = sourceId
+
+            override val railLogTerm: String get() = ""
         }
     }
 

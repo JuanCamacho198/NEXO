@@ -6,10 +6,11 @@
 import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import DiscoverRailError from '$lib/features/discover/DiscoverRailError.svelte';
+import DiscoverRailSection from '$lib/features/discover/DiscoverRailSection.svelte';
 import { discoverErrorKey } from '$lib/features/discover/discoverErrorCopy';
 import { isOfflineCatalogCode } from '$lib/features/discover/DiscoverRailsDomainState.svelte';
 import type { MessageKey } from '$lib/shared/i18n/messages.en';
-import type { CatalogErrorCode } from '$lib/shared/services/catalog';
+import type { CatalogBook, CatalogErrorCode } from '$lib/shared/services/catalog';
 
 const t = (key: MessageKey): string => key;
 
@@ -52,5 +53,69 @@ describe('discover error copy split (G3)', () => {
     const retry = await screen.findByRole('button', { name: 'discover.retry' });
     retry.click();
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+});
+
+function sampleBook(id: string): CatalogBook {
+  return {
+    id,
+    provider: 'gutendex',
+    title: `Book ${id}`,
+    authors: ['Author'],
+    coverUrl: 'https://covers.example.org/1.jpg',
+    languages: ['en'],
+    subjects: ['Fiction'],
+    downloadUrl: null,
+  };
+}
+
+describe('DiscoverRailSection — silent degradation', () => {
+  it('renders nothing (no heading, no skeleton) when rail state is Loading', () => {
+    const { container } = render(DiscoverRailSection, {
+      props: {
+        title: 'Ciencia ficción',
+        state: { kind: 'Loading' },
+        books: [],
+        t,
+        onOpen: vi.fn(),
+        onViewAll: vi.fn(),
+      },
+    });
+
+    expect(container.querySelector('section')).toBeNull();
+    expect(screen.queryByText('Ciencia ficción')).toBeNull();
+  });
+
+  it('renders nothing (no heading, no error copy, no retry button) when rail state is Error', () => {
+    const { container } = render(DiscoverRailSection, {
+      props: {
+        title: 'Ciencia ficción',
+        state: { kind: 'Error', code: 'UPSTREAM_TIMEOUT', offline: false },
+        books: [],
+        t,
+        onOpen: vi.fn(),
+        onViewAll: vi.fn(),
+      },
+    });
+
+    expect(container.querySelector('section')).toBeNull();
+    expect(screen.queryByText('Ciencia ficción')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'discover.retry' })).toBeNull();
+  });
+
+  it('renders the rail normally when state is Loaded', () => {
+    render(DiscoverRailSection, {
+      props: {
+        title: 'Ciencia ficción',
+        state: { kind: 'Loaded', books: [sampleBook('gutendex:1')], totalCount: 1 },
+        books: [sampleBook('gutendex:1')],
+        t,
+        onOpen: vi.fn(),
+        onViewAll: vi.fn(),
+      },
+    });
+
+    expect(screen.getByText('Ciencia ficción')).toBeInTheDocument();
+    expect(screen.getByText('Book gutendex:1')).toBeInTheDocument();
   });
 });

@@ -222,7 +222,7 @@
                 alt={detail.title}
                 loading="lazy"
                 decoding="async"
-                class="h-full w-full object-cover"
+                class="h-full w-full bg-[rgb(247_245_240)] object-cover"
                 onerror={() => (coverFailed = true)}
               />
             {:else if detail !== null}

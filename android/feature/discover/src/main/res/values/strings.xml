@@ -90,9 +90,17 @@
     <string name="discover_rail_group_gutendex">Gutendex</string>
     <string name="discover_rail_group_standard_ebooks">Standard Ebooks</string>
     <string name="discover_rail_group_audiobooks">Audiobooks</string>
+    <string name="discover_rail_group_internet_archive_ebooks">Internet Archive</string>
+    <string name="discover_rail_group_gutenberg_opds">Project Gutenberg</string>
+    <string name="discover_rail_group_wikisource">Wikisource</string>
+    <string name="discover_rail_group_doab_oapen">OAPEN / DOAB</string>
     <string name="discover_rail_audiobook_popular">Popular audiobooks</string>
     <string name="discover_rail_gutendex_popular">Most downloaded classics</string>
     <string name="discover_rail_standard_ebooks">Standard Ebooks: new releases</string>
+    <string name="discover_rail_internet_archive_ebooks">Internet Archive</string>
+    <string name="discover_rail_gutenberg_opds">Gutenberg Classics</string>
+    <string name="discover_rail_wikisource">Wikisource Library</string>
+    <string name="discover_rail_doab_oapen">Open Access (OAPEN/DOAB)</string>
     <string name="discover_rail_topic_adventure">Adventure</string>
     <string name="discover_rail_topic_drama">Drama</string>
     <string name="discover_rail_topic_history">History</string>

@@ -9,6 +9,7 @@ import {
   detailCacheKey,
   featuredCacheKey,
   pageCacheKey,
+  topicCacheKey,
   type DurableDiscoverCachePort,
 } from '$lib/shared/services/catalog/DiscoverCache';
 import {
@@ -330,6 +331,27 @@ describe('PersistentDiscoverCache durable port', () => {
     port.reads.length = 0;
     await cache.preload(['builtin:gutendex'], [thematicKey, thematicKey]);
     expect(port.reads).toHaveLength(3);
+  });
+
+  it('preloads structured topic and page keys including stale rows for immediate SWR reads', async () => {
+    const port = new FakeDurablePort();
+    const topicKey = topicCacheKey('builtin:gutendex', 'science fiction', 1);
+    const pageKey = pageCacheKey('builtin:standard-ebooks', '', 1);
+    // Stored at t=1000, now=1000 + PAGE_TTL_S + 100 -> both rows are stale.
+    port.rows.set(topicKey, { payload: '{"results":[{"id":"t1"}]}', fetchedAt: 1_000, ttlS: FEATURED_TTL_S });
+    port.rows.set(pageKey, { payload: '{"results":[{"id":"p1"}]}', fetchedAt: 1_000, ttlS: PAGE_TTL_S });
+    const cache = new PersistentDiscoverCache(port);
+
+    await cache.preload([], { topicKeys: [topicKey], pageKeys: [pageKey] });
+
+    expect(port.reads.sort()).toEqual([pageKey, topicKey].sort());
+    const now = 1_000 + PAGE_TTL_S + 100;
+    const topicRead = cache.read(topicKey, now);
+    const pageRead = cache.read(pageKey, now);
+    expect(topicRead?.stale).toBe(true);
+    expect(topicRead?.payload).toContain('t1');
+    expect(pageRead?.stale).toBe(true);
+    expect(pageRead?.payload).toContain('p1');
   });
 
   it('a failing preload read degrades to an empty mirror, never an error', async () => {

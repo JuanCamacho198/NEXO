@@ -1,8 +1,13 @@
 import {
+  BUILTIN_DOAB_OAPEN,
+  BUILTIN_GUTENBERG_OPDS,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
   BUILTIN_STANDARD_EBOOKS,
+  BUILTIN_WIKISOURCE,
   catalogError,
   type CatalogFilterOptions,
   type CatalogProvider,
+  type CatalogSource,
   type PagedResult,
 } from '$lib/shared/services/catalog';
 import type { MessageKey } from '$lib/shared/i18n/messages.en';
@@ -26,7 +31,13 @@ import { topicEntriesFor } from './railRotation';
 export type DiscoverRailSpec =
   | { kind: 'topic'; term: string; titleKey: MessageKey }
   | { kind: 'popular'; titleKey: MessageKey }
-  | { kind: 'opds'; titleKey: MessageKey };
+  | { kind: 'opds'; titleKey: MessageKey }
+  | {
+      kind: 'source';
+      sourceId: CatalogSource;
+      source: DiscoverRailSource;
+      titleKey: MessageKey;
+    };
 
 /**
  * The upstream a rail is served from. Rails of one source share that source's
@@ -34,7 +45,14 @@ export type DiscoverRailSpec =
  * fails the page shows ONE notice naming it, instead of one identical sentence
  * per shelf.
  */
-export type DiscoverRailSource = 'googlebooks' | 'gutendex' | 'standard-ebooks';
+export type DiscoverRailSource =
+  | 'googlebooks'
+  | 'gutendex'
+  | 'standard-ebooks'
+  | 'internet-archive-ebooks'
+  | 'gutenberg-opds'
+  | 'wikisource'
+  | 'doab-oapen';
 
 /** Source of a rail spec; the fixed-source shelves are one rail each. */
 export function railSourceOf(spec: DiscoverRailSpec): DiscoverRailSource {
@@ -45,6 +63,8 @@ export function railSourceOf(spec: DiscoverRailSpec): DiscoverRailSource {
       return 'gutendex';
     case 'opds':
       return 'standard-ebooks';
+    case 'source':
+      return spec.source;
   }
 }
 
@@ -64,17 +84,22 @@ export const RAIL_SOURCE_LABEL_KEYS: Record<DiscoverRailSource, MessageKey> = {
   googlebooks: 'discover.rail.group.googlebooks',
   gutendex: 'discover.rail.group.gutendex',
   'standard-ebooks': 'discover.rail.group.standardEbooks',
+  'internet-archive-ebooks': 'discover.rail.group.internetArchiveEbooks',
+  'gutenberg-opds': 'discover.rail.group.gutenbergOpds',
+  wikisource: 'discover.rail.group.wikisource',
+  'doab-oapen': 'discover.rail.group.doabOapen',
 };
 
 /** The two rotating topic shelves' share of the plan. */
 export const DISCOVER_TOPIC_RAIL_COUNT = 2;
 /**
- * Four rails: two rotating Gutendex topics, one Gutendex popular, one Standard
- * Ebooks. Fixed count so the plan's length never depends on which sources
- * happen to answer — a failing source hides its own section, it never
- * renumbers the row.
+ * Eight rails: two rotating Gutendex topics, one Gutendex popular, one Standard
+ * Ebooks, plus four dedicated free eBook catalogs (Internet Archive eBooks,
+ * Project Gutenberg OPDS, Wikisource, DOAB / OAPEN). Fixed count so the plan's
+ * length never depends on which sources happen to answer — a failing source
+ * hides its own section, it never renumbers the row.
  */
-export const DISCOVER_RAIL_COUNT = 4;
+export const DISCOVER_RAIL_COUNT = 8;
 /**
  * Fallback render count used only until the rail container's width is
  * measured. Once measured, the visible count comes from
@@ -136,6 +161,30 @@ export function buildRailSpecs(now: Date = new Date()): readonly DiscoverRailSpe
     ...topicRails,
     { kind: 'popular', titleKey: 'discover.rail.gutendexPopular' },
     { kind: 'opds', titleKey: 'discover.rail.standardEbooks' },
+    {
+      kind: 'source',
+      sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+      source: 'internet-archive-ebooks',
+      titleKey: 'discover.rail.internetArchiveEbooks',
+    },
+    {
+      kind: 'source',
+      sourceId: BUILTIN_GUTENBERG_OPDS,
+      source: 'gutenberg-opds',
+      titleKey: 'discover.rail.gutenbergOpds',
+    },
+    {
+      kind: 'source',
+      sourceId: BUILTIN_WIKISOURCE,
+      source: 'wikisource',
+      titleKey: 'discover.rail.wikisource',
+    },
+    {
+      kind: 'source',
+      sourceId: BUILTIN_DOAB_OAPEN,
+      source: 'doab-oapen',
+      titleKey: 'discover.rail.doabOapen',
+    },
   ];
 }
 
@@ -179,6 +228,12 @@ export function loadRail(
       return filters !== undefined
         ? provider.searchSource(BUILTIN_STANDARD_EBOOKS, STANDARD_EBOOKS_RAIL_QUERY, 1, filters)
         : provider.searchSource(BUILTIN_STANDARD_EBOOKS, STANDARD_EBOOKS_RAIL_QUERY, 1);
+    case 'source':
+      // Dedicated per-source eBook shelf (blank query resolves the source's
+      // curated / popular / browse shelf through `searchSource` with SWR cache).
+      return filters !== undefined
+        ? provider.searchSource(spec.sourceId, '', 1, filters)
+        : provider.searchSource(spec.sourceId, '', 1);
   }
 }
 

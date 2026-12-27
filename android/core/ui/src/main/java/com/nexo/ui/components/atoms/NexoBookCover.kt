@@ -12,10 +12,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -93,6 +97,7 @@ fun NexoBookCover(
                 )
             }
             !coverUrl.isNullOrBlank() -> {
+                var coverLoaded by remember(coverUrl) { mutableStateOf(false) }
                 val imageRequest =
                     remember(context, density, coverUrl) {
                         ImageRequest
@@ -112,7 +117,12 @@ fun NexoBookCover(
                 AsyncImage(
                     model = imageRequest,
                     contentDescription = resolvedContentDescription,
-                    modifier = Modifier.fillMaxSize(),
+                    onSuccess = { coverLoaded = true },
+                    onError = { coverLoaded = false },
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .then(if (coverLoaded) Modifier.background(COVER_PAPER_BACKGROUND) else Modifier),
                     contentScale = ContentScale.Crop,
                 )
             }
@@ -127,6 +137,9 @@ fun NexoBookCover(
         }
     }
 }
+
+/** Warm paper-white backdrop behind loaded covers so transparent PNG illustrations stay legible in dark mode. */
+private val COVER_PAPER_BACKGROUND = Color(0xFFF7F5F0)
 
 @Preview(showBackground = true)
 @Composable
@@ -155,6 +168,9 @@ private fun BookCoverDarkPreview() {
         }
     }
 }
+
+/** Warm paper-white backdrop behind loaded covers so transparent PNG illustrations stay legible in dark mode. */
+private val COVER_PAPER_BACKGROUND = Color(0xFFF7F5F0)
 
 @Preview(showBackground = true)
 @Composable

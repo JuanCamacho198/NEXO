@@ -35,13 +35,19 @@ export const BUILTIN_STANDARD_EBOOKS = 'builtin:standard-ebooks' as CatalogSourc
 export const BUILTIN_LIBRIVOX = 'builtin:librivox' as CatalogSource;
 /** Internet Archive public-domain audiobooks (excluding librivoxaudio). */
 export const BUILTIN_INTERNET_ARCHIVE = 'builtin:internet-archive' as CatalogSource;
+/** Internet Archive public-domain eBooks (EPUB / Text PDF, not in copyright). */
+export const BUILTIN_INTERNET_ARCHIVE_EBOOKS = 'builtin:internet-archive-ebooks' as CatalogSource;
+/** Project Gutenberg official OPDS 1.2 catalog (DRM-free EPUB). */
+export const BUILTIN_GUTENBERG_OPDS = 'builtin:gutenberg-opds' as CatalogSource;
+/** Wikisource (ES/EN) via MediaWiki API + ws-export EPUB generation. */
+export const BUILTIN_WIKISOURCE = 'builtin:wikisource' as CatalogSource;
+/** DOAB / OAPEN Open Access eBooks (DRM-free EPUB & PDF). */
+export const BUILTIN_DOAB_OAPEN = 'builtin:doab-oapen' as CatalogSource;
 
 /**
  * Closed registry of first-party built-in source names (curated bundle included).
  * Every name here must be answerable by a registered provider: an entry with no
- * provider accepts a source id that can never return a book. `wikisource` and
- * `faded-page` were removed for exactly that reason — they are wiki-page and
- * HTML-only sources this reader cannot serve.
+ * provider accepts a source id that can never return a book.
  */
 const KNOWN_BUILTIN_NAMES = [
   'gutendex',
@@ -50,6 +56,10 @@ const KNOWN_BUILTIN_NAMES = [
   'standard-ebooks',
   'librivox',
   'internet-archive',
+  'internet-archive-ebooks',
+  'gutenberg-opds',
+  'wikisource',
+  'doab-oapen',
 ] as const;
 
 /** addonId = sha256(url) first 16 hex chars (design A6) — lowercase only. */

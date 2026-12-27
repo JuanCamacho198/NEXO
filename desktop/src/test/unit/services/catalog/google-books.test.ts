@@ -384,12 +384,17 @@ describe('composite fan-out with the key-gated Google Books provider', () => {
   it('absent key: no googlebooks source is registered (fail-closed)', () => {
     const sources = defaultCatalogProviders([], undefined, '').flatMap((p) => p.listSources());
     expect(sources.map((s) => s.sourceId)).not.toContain(BUILTIN_GOOGLEBOOKS);
-    // Standard Ebooks and LibriVox are real providers regardless of the Google Books key.
+    // Built-in free ebook & audiobook providers stay registered regardless of the Google Books key.
     expect(sources.filter((s) => s.kind === 'builtin').map((s) => s.sourceId)).toEqual([
       BUILTIN_GUTENDEX,
       BUILTIN_OPENLIBRARY,
       BUILTIN_STANDARD_EBOOKS,
       BUILTIN_LIBRIVOX,
+      'builtin:internet-archive',
+      'builtin:internet-archive-ebooks',
+      'builtin:gutenberg-opds',
+      'builtin:wikisource',
+      'builtin:doab-oapen',
     ]);
     expect(sources.filter((s) => s.kind === 'curated')).toHaveLength(3);
   });
@@ -402,6 +407,11 @@ describe('composite fan-out with the key-gated Google Books provider', () => {
       BUILTIN_GOOGLEBOOKS,
       BUILTIN_STANDARD_EBOOKS,
       BUILTIN_LIBRIVOX,
+      'builtin:internet-archive',
+      'builtin:internet-archive-ebooks',
+      'builtin:gutenberg-opds',
+      'builtin:wikisource',
+      'builtin:doab-oapen',
     ]);
     const googleIndex = sources.findIndex((s) => s.sourceId === BUILTIN_GOOGLEBOOKS);
     const curatedIndex = sources.findIndex((s) => s.kind === 'curated');

@@ -364,3 +364,285 @@ open class InternetArchiveCatalogProvider(
             CatalogSourceInfo(BUILTIN_INTERNET_ARCHIVE, PROVIDER_LABEL_INTERNET_ARCHIVE, CatalogSourceKind.BUILTIN),
         )
 }
+
+/**
+ * Internet Archive eBooks: DRM-free public-domain texts (EPUB / Text PDF) from
+ * `archive.org/advancedsearch.php` with `/metadata/{id}` file resolution.
+ */
+open class InternetArchiveEbooksCatalogProvider(
+    private val ds: InternetArchiveEbooksDataSource,
+) : CatalogProvider {
+    override suspend fun search(
+        query: String,
+        page: Int,
+    ): PagedResult {
+        val result = ds.search(query, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val result = ds.search(query, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+    ): PagedResult = featured(sort, page, language = null)
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        language: String?,
+    ): PagedResult {
+        val result = ds.featured(sort, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override fun supportsFeatured(): Boolean = true
+
+    override suspend fun getDetails(id: String): CatalogBook {
+        if (!id.startsWith(INTERNET_ARCHIVE_EBOOKS_ID_PREFIX)) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        val rawId = id.removePrefix(INTERNET_ARCHIVE_EBOOKS_ID_PREFIX).trim()
+        if (rawId.isEmpty() || rawId.contains('/')) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        return ds.getBookDetail(rawId)
+    }
+
+    override fun resolveDownloadUrl(
+        formats: Map<String, String>,
+        preferEpub: Boolean,
+    ): String =
+        com.nexo.data.remote.catalog
+            .resolveDownloadUrl(formats, preferEpub)
+
+    override fun supportsSearch(): Boolean = true
+
+    override fun listSources(): List<CatalogSourceInfo> =
+        listOf(
+            CatalogSourceInfo(
+                BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+                PROVIDER_LABEL_INTERNET_ARCHIVE_EBOOKS,
+                CatalogSourceKind.BUILTIN,
+            ),
+        )
+}
+
+/**
+ * Official Project Gutenberg OPDS 1.2 catalog provider.
+ */
+open class ProjectGutenbergOpdsCatalogProvider(
+    private val ds: ProjectGutenbergOpdsDataSource,
+) : CatalogProvider {
+    override suspend fun search(
+        query: String,
+        page: Int,
+    ): PagedResult {
+        val result = ds.search(query, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val result = ds.search(query, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+    ): PagedResult = featured(sort, page, language = null)
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        language: String?,
+    ): PagedResult {
+        val result = ds.featured(sort, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override fun supportsFeatured(): Boolean = true
+
+    override suspend fun getDetails(id: String): CatalogBook {
+        if (!id.startsWith(GUTENBERG_OPDS_ID_PREFIX)) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        val numericId = id.removePrefix(GUTENBERG_OPDS_ID_PREFIX).toIntOrNull()
+        if (numericId == null || numericId < 1) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        return ds.getById(numericId)
+    }
+
+    override fun resolveDownloadUrl(
+        formats: Map<String, String>,
+        preferEpub: Boolean,
+    ): String =
+        com.nexo.data.remote.catalog
+            .resolveDownloadUrl(formats, preferEpub)
+
+    override fun supportsSearch(): Boolean = true
+
+    override fun listSources(): List<CatalogSourceInfo> =
+        listOf(
+            CatalogSourceInfo(
+                BUILTIN_GUTENBERG_OPDS,
+                PROVIDER_LABEL_GUTENBERG_OPDS,
+                CatalogSourceKind.BUILTIN,
+            ),
+        )
+}
+
+/**
+ * Wikisource MediaWiki + `ws-export` EPUB provider (`es.wikisource.org` /
+ * `en.wikisource.org`).
+ */
+open class WikisourceCatalogProvider(
+    private val ds: WikisourceDataSource,
+) : CatalogProvider {
+    override suspend fun search(
+        query: String,
+        page: Int,
+    ): PagedResult {
+        val result = ds.search(query, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val result = ds.search(query, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+    ): PagedResult = featured(sort, page, language = null)
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        language: String?,
+    ): PagedResult {
+        val result = ds.featured(sort, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override fun supportsFeatured(): Boolean = true
+
+    override suspend fun getDetails(id: String): CatalogBook {
+        if (!id.startsWith(WIKISOURCE_ID_PREFIX)) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        val rawId = id.removePrefix(WIKISOURCE_ID_PREFIX).trim()
+        if (rawId.isEmpty()) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        return ds.getById(rawId)
+    }
+
+    override fun resolveDownloadUrl(
+        formats: Map<String, String>,
+        preferEpub: Boolean,
+    ): String =
+        com.nexo.data.remote.catalog
+            .resolveDownloadUrl(formats, preferEpub)
+
+    override fun supportsSearch(): Boolean = true
+
+    override fun listSources(): List<CatalogSourceInfo> =
+        listOf(
+            CatalogSourceInfo(
+                BUILTIN_WIKISOURCE,
+                PROVIDER_LABEL_WIKISOURCE,
+                CatalogSourceKind.BUILTIN,
+            ),
+        )
+}
+
+/**
+ * DOAB / OAPEN Open Access eBooks provider (EPUB / PDF in ES + EN).
+ */
+open class DoabOapenCatalogProvider(
+    private val ds: DoabOapenDataSource,
+) : CatalogProvider {
+    override suspend fun search(
+        query: String,
+        page: Int,
+    ): PagedResult {
+        val result = ds.search(query, page)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun search(
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        val result = ds.search(query, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+    ): PagedResult = featured(sort, page, language = null)
+
+    override suspend fun featured(
+        sort: CatalogFeaturedSort,
+        page: Int,
+        language: String?,
+    ): PagedResult {
+        val result = ds.featured(sort, page, language = language)
+        return toPagedResult(result.books, page, result.totalCount)
+    }
+
+    override fun supportsFeatured(): Boolean = true
+
+    override suspend fun getDetails(id: String): CatalogBook {
+        if (!id.startsWith(DOAB_OAPEN_ID_PREFIX)) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        val rawId = id.removePrefix(DOAB_OAPEN_ID_PREFIX).trim()
+        if (rawId.isEmpty()) {
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unknown catalog id $id")
+        }
+        return ds.getById(rawId)
+    }
+
+    override fun resolveDownloadUrl(
+        formats: Map<String, String>,
+        preferEpub: Boolean,
+    ): String =
+        com.nexo.data.remote.catalog
+            .resolveDownloadUrl(formats, preferEpub)
+
+    override fun supportsSearch(): Boolean = true
+
+    override fun listSources(): List<CatalogSourceInfo> =
+        listOf(
+            CatalogSourceInfo(
+                BUILTIN_DOAB_OAPEN,
+                PROVIDER_LABEL_DOAB_OAPEN,
+                CatalogSourceKind.BUILTIN,
+            ),
+        )
+}

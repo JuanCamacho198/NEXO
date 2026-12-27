@@ -458,6 +458,46 @@ describe('CompositeCatalogProvider searchSource page caching', () => {
     expect(provider.searchCalls).toBe(1);
   });
 
+  it('serves a stale searchSource page immediately and refreshes in background, keeping stale on failure', async () => {
+    let shouldFail = false;
+    const provider = new FakeFeaturedProvider(SOURCE, page(['gutendex:fresh']));
+    const origSearchSource = provider.searchSource.bind(provider);
+    provider.searchSource = async (sourceId, query, p) => {
+      if (shouldFail) {
+        provider.searchCalls += 1;
+        throw new Error('upstream timeout');
+      }
+      return origSearchSource(sourceId, query, p);
+    };
+    const cache = new InMemoryDiscoverCache();
+    const key = pageCacheKey(SOURCE, 'Pride', 1);
+    let now = 1_000;
+    const composite = new CompositeCatalogProvider([provider], {
+      cache,
+      nowEpochSecs: () => now,
+    });
+
+    cache.put(key, JSON.stringify(page(['gutendex:stale'])), now, PAGE_TTL_S);
+    now += PAGE_TTL_S + 3_600;
+
+    // Background refresh fails -> stale data is served and preserved silently.
+    shouldFail = true;
+    const servedOnFail = await composite.searchSource(SOURCE, 'Pride', 1);
+    expect(servedOnFail.results.map((b) => b.id)).toEqual(['gutendex:stale']);
+    await flushAsync();
+    expect(provider.searchCalls).toBe(1);
+    expect(cache.read(key, now)?.payload).toBe(JSON.stringify(page(['gutendex:stale'])));
+
+    // Background refresh succeeds -> next read serves the refreshed page.
+    shouldFail = false;
+    const servedBeforeRefresh = await composite.searchSource(SOURCE, 'Pride', 1);
+    expect(servedBeforeRefresh.results.map((b) => b.id)).toEqual(['gutendex:stale']);
+    await flushAsync();
+    expect(provider.searchCalls).toBe(2);
+    expect(cache.read(key, now)?.payload).toBe(JSON.stringify(page(['gutendex:fresh'])));
+    expect(cache.read(key, now)?.stale).toBe(false);
+  });
+
   it('returns an empty page, issues no I/O and caches nothing for an unknown source', async () => {
     const provider = new FakeFeaturedProvider(SOURCE, page(['gutendex:1342']));
     const cache = new InMemoryDiscoverCache();

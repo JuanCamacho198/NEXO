@@ -145,7 +145,7 @@ describe('discover rails — bounded automatic retry (G1)', () => {
     await state.refreshRails();
     // Three rails resolve via topic/searchSource; the popular rail via featured.
     expect(requests).toHaveLength(DISCOVER_RAIL_COUNT - 1);
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Error', 'Error', 'Error', 'Error']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Error'));
 
     for (let i = 0; i < AUTO_RETRY_DELAYS_MS.length; i++) {
       await vi.advanceTimersByTimeAsync(AUTO_RETRY_DELAYS_MS[i]!);
@@ -207,7 +207,7 @@ describe('discover rails — bounded automatic retry (G1)', () => {
 
     failing = false;
     await vi.advanceTimersByTimeAsync(AUTO_RETRY_DELAYS_MS[0]!);
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loaded', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Loaded'));
     expect(state.autoRetryCount(0)).toBe(0);
     state.dispose();
   });
@@ -278,7 +278,12 @@ describe('discover rails — connectivity recovery and the online event (G1+G2)'
     });
     const state = new DiscoverRailsDomainState({ provider, now: pinnedNow });
     await state.refreshRails();
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Error', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual([
+      'Loaded',
+      'Loaded',
+      'Error',
+      ...Array(DISCOVER_RAIL_COUNT - 3).fill('Loaded'),
+    ]);
 
     const before = requests.length;
     window.dispatchEvent(new Event('online'));
@@ -307,7 +312,7 @@ describe('discover rails — connectivity recovery and the online event (G1+G2)'
     window.dispatchEvent(new Event('online'));
     await flushMicrotasks();
 
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loaded', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Loaded'));
     expect(state.isOnline).toBe(true);
     state.dispose();
   });
@@ -328,7 +333,13 @@ describe('discover rails — connectivity recovery and the online event (G1+G2)'
     const state = new DiscoverRailsDomainState({ provider, now: pinnedNow });
     const pending = state.refreshRails();
     await flushMicrotasks();
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loading', 'Error']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual([
+      'Loaded',
+      'Loaded',
+      'Loading',
+      'Error',
+      ...Array(DISCOVER_RAIL_COUNT - 4).fill('Loaded'),
+    ]);
 
     const before = requests.length;
     window.dispatchEvent(new Event('online'));
@@ -363,9 +374,9 @@ describe('discover rails — connectivity recovery and the online event (G1+G2)'
     expect(state.isOnline).toBe(false);
 
     // Every rail recovered ⇒ the pill clears.
-    await state.retryRail(1);
-    await state.retryRail(2);
-    await state.retryRail(3);
+    for (let i = 1; i < DISCOVER_RAIL_COUNT; i++) {
+      await state.retryRail(i);
+    }
     expect(state.isOnline).toBe(true);
     state.dispose();
   });

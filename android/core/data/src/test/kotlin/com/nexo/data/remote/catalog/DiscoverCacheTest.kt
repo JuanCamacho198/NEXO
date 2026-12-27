@@ -327,4 +327,111 @@ class DiscoverCacheTest {
             // Never-cache-empty: empty search results persist nothing.
             assertTrue(store.puts.isEmpty())
         }
+
+    @Test fun swr_servesStaleFeaturedTopicAndSearchSourceAndPreservesOnRefreshFailure() =
+        runTest {
+            var shouldFail = true
+            var featuredCalls = 0
+            var topicCalls = 0
+            var searchCalls = 0
+            val staleBook =
+                CatalogBook(
+                    id = "gutendex:stale",
+                    provider = BUILTIN_GUTENDEX,
+                    title = "Stale Book",
+                    authors = listOf("Author"),
+                    coverUrl = null,
+                    languages = listOf("en"),
+                    subjects = emptyList(),
+                    downloadUrl = null,
+                )
+            val freshBook = staleBook.copy(id = "gutendex:fresh", title = "Fresh Book")
+            val stub =
+                object : CatalogProvider {
+                    override fun supportsFeatured(): Boolean = true
+
+                    override fun supportsTopic(): Boolean = true
+
+                    override suspend fun featured(
+                        sort: CatalogFeaturedSort,
+                        page: Int,
+                        language: String?,
+                    ): PagedResult {
+                        featuredCalls += 1
+                        if (shouldFail) throw catalogError(CatalogErrorCode.NETWORK_ERROR, "timeout")
+                        return PagedResult(listOf(freshBook), null, 1)
+                    }
+
+                    override suspend fun topic(
+                        term: String,
+                        page: Int,
+                        language: String?,
+                    ): PagedResult {
+                        topicCalls += 1
+                        if (shouldFail) throw catalogError(CatalogErrorCode.NETWORK_ERROR, "timeout")
+                        return PagedResult(listOf(freshBook), null, 1)
+                    }
+
+                    override suspend fun search(
+                        query: String,
+                        page: Int,
+                        language: String?,
+                        sort: com.nexo.domain.discover.DiscoverSortOrder,
+                    ): PagedResult {
+                        searchCalls += 1
+                        if (shouldFail) throw catalogError(CatalogErrorCode.NETWORK_ERROR, "timeout")
+                        return PagedResult(listOf(freshBook), null, 1)
+                    }
+
+                    override suspend fun search(
+                        query: String,
+                        page: Int,
+                    ): PagedResult = search(query, page, null, com.nexo.domain.discover.DiscoverSortOrder.RELEVANCE)
+
+                    override suspend fun getDetails(id: String): CatalogBook = throw catalogError(CatalogErrorCode.NOT_FOUND, "n/a")
+
+                    override fun resolveDownloadUrl(
+                        formats: Map<String, String>,
+                        preferEpub: Boolean,
+                    ): String = throw catalogError(CatalogErrorCode.UNAVAILABLE_DOWNLOAD, "n/a")
+
+                    override fun listSources(): List<CatalogSourceInfo> =
+                        listOf(CatalogSourceInfo(BUILTIN_GUTENDEX, "Gutendex", CatalogSourceKind.BUILTIN))
+                }
+
+            val store = InMemoryDiscoverCache()
+            var now = 1_000L
+            val stalePayload = json.encodeToString(PagedResult.serializer(), PagedResult(listOf(staleBook), null, 1))
+            store.put(featuredCacheKey(BUILTIN_GUTENDEX, CatalogFeaturedSort.POPULAR, 1), stalePayload, now, FEATURED_TTL_S)
+            store.put(topicCacheKey(BUILTIN_GUTENDEX, "adventure", 1), stalePayload, now, FEATURED_TTL_S)
+            store.put(pageCacheKey(BUILTIN_GUTENDEX, "", 1), stalePayload, now, PAGE_TTL_S)
+
+            now += PAGE_TTL_S + 3_600L
+            val catalog =
+                CompositeCatalogProvider(
+                    listOf(stub),
+                    cache = store,
+                    nowEpochSecs = { now },
+                    refreshScope = this,
+                )
+
+            // Background refreshes fail -> stale data is served and preserved silently.
+            assertEquals(listOf("gutendex:stale"), catalog.featured(CatalogFeaturedSort.POPULAR, 1).results.map { it.id })
+            assertEquals(listOf("gutendex:stale"), catalog.topic("adventure", 1).results.map { it.id })
+            assertEquals(listOf("gutendex:stale"), catalog.searchSource(BUILTIN_GUTENDEX, "", 1).results.map { it.id })
+            advanceUntilIdle()
+            assertEquals(1, featuredCalls)
+            assertEquals(1, topicCalls)
+            assertEquals(1, searchCalls)
+
+            // Background refreshes succeed -> stale entries are replaced with fresh data.
+            shouldFail = false
+            assertEquals(listOf("gutendex:stale"), catalog.featured(CatalogFeaturedSort.POPULAR, 1).results.map { it.id })
+            assertEquals(listOf("gutendex:stale"), catalog.topic("adventure", 1).results.map { it.id })
+            assertEquals(listOf("gutendex:stale"), catalog.searchSource(BUILTIN_GUTENDEX, "", 1).results.map { it.id })
+            advanceUntilIdle()
+            assertEquals(listOf("gutendex:fresh"), catalog.featured(CatalogFeaturedSort.POPULAR, 1).results.map { it.id })
+            assertEquals(listOf("gutendex:fresh"), catalog.topic("adventure", 1).results.map { it.id })
+            assertEquals(listOf("gutendex:fresh"), catalog.searchSource(BUILTIN_GUTENDEX, "", 1).results.map { it.id })
+        }
 }

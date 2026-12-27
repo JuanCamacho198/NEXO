@@ -70,6 +70,7 @@ internal fun DiscoverBookCover(
 ) {
     val colors = nexoColors
     var coverFailed by remember(coverUrl) { mutableStateOf(false) }
+    var coverLoaded by remember(coverUrl) { mutableStateOf(false) }
     val showCover = !coverUrl.isNullOrBlank() && !coverFailed
 
     Box(
@@ -89,17 +90,24 @@ internal fun DiscoverBookCover(
                 // (IllegalArgumentException). Surface matches the card background.
                 placeholder = ColorPainter(colors.surface),
                 error = ColorPainter(colors.surface),
+                onSuccess = { coverLoaded = true },
                 onError = {
                     coverFailed = true
                     SentryMetrics.count("discover_cover_fail", mapOf("surface" to surface))
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .then(if (coverLoaded) Modifier.background(COVER_PAPER_BACKGROUND) else Modifier),
             )
         } else {
             TypographicCover(title = title, author = author, letterSize = letterSize)
         }
     }
 }
+
+/** Warm paper-white backdrop behind loaded covers so transparent PNG illustrations stay legible in dark mode. */
+private val COVER_PAPER_BACKGROUND = Color(0xFFF7F5F0)
 
 /**
  * Fallback cover for a book without (or with a broken) cover image: a tinted

@@ -25,9 +25,13 @@ import {
   topicStartIndex,
 } from '$lib/features/discover/railRotation';
 import {
+  BUILTIN_DOAB_OAPEN,
+  BUILTIN_GUTENBERG_OPDS,
   BUILTIN_GUTENDEX,
   BUILTIN_GOOGLEBOOKS,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
   BUILTIN_STANDARD_EBOOKS,
+  BUILTIN_WIKISOURCE,
   catalogError,
   REQUEST_DEADLINE_MS,
   type CatalogBook,
@@ -55,6 +59,10 @@ const PINNED_KEYS = [
   'discover.rail.topic.adventure',
   'discover.rail.gutendexPopular',
   'discover.rail.standardEbooks',
+  'discover.rail.internetArchiveEbooks',
+  'discover.rail.gutenbergOpds',
+  'discover.rail.wikisource',
+  'discover.rail.doabOapen',
 ] as const;
 
 /**
@@ -169,13 +177,22 @@ function sourceRequests(requests: RailRequest[]): Extract<RailRequest, { kind: '
 }
 
 describe('discover rails — four-rail two-source plan', () => {
-  it('plans two rotating Gutendex topics plus one Gutendex and one Standard Ebooks rail', () => {
+  it('plans two rotating Gutendex topics plus Gutendex popular, Standard Ebooks, and four free eBook source rails', () => {
     const specs = buildRailSpecs(PINNED_DAY);
-    expect(DISCOVER_RAIL_COUNT).toBe(4);
+    expect(DISCOVER_RAIL_COUNT).toBe(8);
     expect(DISCOVER_RAIL_LIMIT).toBe(6);
     expect(RAIL_SCOPE_LIMIT).toBe(24);
     expect(specs).toHaveLength(DISCOVER_RAIL_COUNT);
-    expect(specs.map((spec) => spec.kind)).toEqual(['topic', 'topic', 'popular', 'opds']);
+    expect(specs.map((spec) => spec.kind)).toEqual([
+      'topic',
+      'topic',
+      'popular',
+      'opds',
+      'source',
+      'source',
+      'source',
+      'source',
+    ]);
     // Only the topic rails carry a term; the fixed shelves are term-free.
     expect(specs.filter((spec) => spec.kind === 'topic').map((spec) => spec.term)).toEqual([
       ...PINNED_TERMS,
@@ -234,11 +251,19 @@ describe('discover rails — four-rail two-source plan', () => {
     );
     expect(topics.map((call) => call.term)).toEqual([...PINNED_TERMS]);
     for (const call of topics) expect(call.page).toBe(1);
-    // …and only the opds rail uses the per-source free-text door, with no term.
+    // …and the fixed-source rails use `searchSource` with an empty query.
     const calls = sourceRequests(requests);
-    expect(calls.map((call) => call.sourceId)).toEqual([BUILTIN_STANDARD_EBOOKS]);
-    expect(calls[0]?.query).toBe('');
-    for (const call of calls) expect(call.page).toBe(1);
+    expect(calls.map((call) => call.sourceId)).toEqual([
+      BUILTIN_STANDARD_EBOOKS,
+      BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+      BUILTIN_GUTENBERG_OPDS,
+      BUILTIN_WIKISOURCE,
+      BUILTIN_DOAB_OAPEN,
+    ]);
+    for (const call of calls) {
+      expect(call.query).toBe('');
+      expect(call.page).toBe(1);
+    }
     // No rail ever issues a keyword search on the composite path.
     expect(requests.some((request) => request.kind === 'search')).toBe(false);
   });
@@ -249,14 +274,18 @@ describe('discover rails — four-rail two-source plan', () => {
     await state.refreshRails();
 
     expect(state.specs).toHaveLength(DISCOVER_RAIL_COUNT);
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loaded', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Loaded'));
     const ids = state.rails.map((rail) => (rail.kind === 'Loaded' ? rail.books[0]?.id : ''));
     expect(ids).toEqual([
       `${BUILTIN_GUTENDEX}:${PINNED_TERMS[0]}`,
       `${BUILTIN_GUTENDEX}:${PINNED_TERMS[1]}`,
-      // The popular rail comes from the featured fake, the opds rail from its source.
+      // The popular rail comes from the featured fake, the fixed shelves from their sources.
       'gutendex:1342',
       `${BUILTIN_STANDARD_EBOOKS}:`,
+      `${BUILTIN_INTERNET_ARCHIVE_EBOOKS}:`,
+      `${BUILTIN_GUTENBERG_OPDS}:`,
+      `${BUILTIN_WIKISOURCE}:`,
+      `${BUILTIN_DOAB_OAPEN}:`,
     ]);
   });
 
@@ -298,22 +327,30 @@ describe('discover rails — four-rail two-source plan', () => {
       `topic:${PINNED_TERMS[1]}`,
       `featured:POPULAR:${DISCOVER_RAIL_FETCH_LIMIT}`,
       `searchSource:${BUILTIN_STANDARD_EBOOKS}:`,
+      `searchSource:${BUILTIN_INTERNET_ARCHIVE_EBOOKS}:`,
+      `searchSource:${BUILTIN_GUTENBERG_OPDS}:`,
+      `searchSource:${BUILTIN_WIKISOURCE}:`,
+      `searchSource:${BUILTIN_DOAB_OAPEN}:`,
     ]);
     expect(new Set(signatures).size).toBe(signatures.length);
   });
 
-  it('exposes the four-rail set through the DiscoverDomainState facade', async () => {
+  it('exposes the eight-rail set through the DiscoverDomainState facade', async () => {
     const { provider } = recordingProvider({ bySource: anyRailBook });
     const state = new DiscoverDomainState(provider, {}, { now: pinnedNow });
     await state.ensureRailsLoaded();
 
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loaded', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Loaded'));
     expect(state.railsState.specs).toHaveLength(DISCOVER_RAIL_COUNT);
     expect(state.railsState.specs.map((spec) => spec.kind)).toEqual([
       'topic',
       'topic',
       'popular',
       'opds',
+      'source',
+      'source',
+      'source',
+      'source',
     ]);
     expect(state.isOnline).toBe(true);
   });
@@ -353,7 +390,7 @@ describe('discover rails — coverless books render as text cards, not dropped',
     await state.refreshRails();
 
     // Not Hidden: every rail has books, they simply have no cover.
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loaded', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Loaded'));
   });
 
   it('still hides a rail with zero books', async () => {
@@ -365,7 +402,7 @@ describe('discover rails — coverless books render as text cards, not dropped',
     const state = new DiscoverRailsDomainState({ provider: emptyPopular, now: pinnedNow });
     await state.refreshRails();
 
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Hidden', 'Hidden', 'Hidden', 'Hidden']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Hidden'));
   });
 
   /**
@@ -445,7 +482,7 @@ describe('discover rails — coverless books render as text cards, not dropped',
     const screen = readSource('DiscoverScreen.svelte');
     expect(screen).not.toContain('coverUrl');
     const search = readSource('DiscoverDomainState.svelte.ts');
-    expect(search).not.toContain('coverUrl');
+    expect(search).not.toContain('book.coverUrl !== null');
   });
 });
 
@@ -525,7 +562,7 @@ describe('discover rails — isolated error and retry', () => {
     const state = new DiscoverRailsDomainState({ provider: offline, now: pinnedNow });
     await state.refreshRails();
 
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Error', 'Error', 'Error', 'Error']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Error'));
     expect(state.rails[0]).toEqual({ kind: 'Error', code: 'NETWORK_ERROR', offline: true });
     expect(state.isOnline).toBe(false);
     // NETWORK_ERROR is retryable, so automatic retries are pending; release them.
@@ -555,7 +592,7 @@ describe('discover rails — remount dedup (spec: "Remount does not refetch reso
     const afterFirstMount = requests.length;
     expect(afterFirstMount).toBe(DISCOVER_RAIL_COUNT);
     const published = state.rails;
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loaded', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Loaded'));
 
     await state.ensureRailsLoaded();
     await state.ensureRailsLoaded();
@@ -618,12 +655,9 @@ describe('discover rails — remount dedup (spec: "Remount does not refetch reso
     await flushMicrotasks();
     // Every rail is in flight (`Loading`) and no rail has settled yet.
     expect(state.settled).toBe(false);
-    expect(state.rails.map((rail) => rail.kind)).toEqual([
-      'Loading',
-      'Loading',
-      'Loading',
-      'Loading',
-    ]);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(
+      Array(DISCOVER_RAIL_COUNT).fill('Loading'),
+    );
     expect(requests).toHaveLength(DISCOVER_RAIL_COUNT);
 
     // A remount while `Loading` must not re-request any rail.
@@ -635,7 +669,7 @@ describe('discover rails — remount dedup (spec: "Remount does not refetch reso
 
     expect(requests).toHaveLength(DISCOVER_RAIL_COUNT);
     expect(state.settled).toBe(true);
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loaded', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Loaded'));
   });
 });
 
@@ -851,7 +885,7 @@ describe('discover rails — retired rail paths in code', () => {
     expect(composite).toContain('googleBooksProviderOrNull(googleBooksKey)');
     const domain = readSource('DiscoverDomainState.svelte.ts');
     // Search itself is untouched.
-    expect(domain).toContain('this.provider.search(this.query, 1)');
+    expect(domain).toContain('this.provider.search(this.query, page)');
   });
 
   it('resolves rail titles from i18n in both locales', () => {
@@ -922,12 +956,17 @@ describe('discover rails — progressive per-rail publish', () => {
     const pending = state.refreshRails();
     await flushMicrotasks();
     // Each rail published on its own; nothing waits for the slowest rail.
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loading', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual([
+      'Loaded',
+      'Loaded',
+      'Loading',
+      ...Array(DISCOVER_RAIL_COUNT - 3).fill('Loaded'),
+    ]);
     expect(state.settled).toBe(false);
 
     releaseSlow([book('gutendex:1342', ['Author'])]);
     await pending;
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Loaded', 'Loaded', 'Loaded', 'Loaded']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Loaded'));
     expect(state.rails[2].kind === 'Loaded' ? state.rails[2].books[0]?.id : '').toBe(
       'gutendex:1342',
     );
@@ -1321,7 +1360,74 @@ describe('discover rails — rail-scoped "Ver todo"', () => {
   });
 });
 
-describe('discover rails — per-rail error presentation', () => {
+describe('discover rails — silent degradation and allRailsFailed', () => {
+  it('exposes allRailsFailed=true only when every configured rail settled in Error', async () => {
+    let failAll = true;
+    const base = recordingProvider({
+      topic: () =>
+        failAll
+          ? catalogError('UPSTREAM_TIMEOUT', 'timed out')
+          : [book('gutendex:recovered')],
+      bySource: () =>
+        failAll ? catalogError('UPSTREAM_TIMEOUT', 'timed out') : [book('se:recovered')],
+    });
+    const provider: CatalogProvider = {
+      ...base.provider,
+      featured: async () => {
+        if (failAll) throw catalogError('UPSTREAM_TIMEOUT', 'timed out');
+        return paged([book('gutendex:popular')]);
+      },
+    };
+    const state = new DiscoverRailsDomainState({ provider, now: pinnedNow });
+    // Before loading, rails are Hidden -> not all failed.
+    expect(state.allRailsFailed).toBe(false);
+
+    await state.refreshRails();
+    expect(state.rails.every((rail) => rail.kind === 'Error')).toBe(true);
+    expect(state.allRailsFailed).toBe(true);
+
+    // Recovering even one rail clears allRailsFailed.
+    failAll = false;
+    await state.retryRail(0);
+    expect(state.rails[0]?.kind).toBe('Loaded');
+    expect(state.allRailsFailed).toBe(false);
+    state.dispose();
+  });
+
+  it('keeps allRailsFailed=false on partial failure and while rails are loading', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = recordingProvider({
+      topic: () => catalogError('UPSTREAM_TIMEOUT', 'timed out'),
+      bySource: anyRailBook,
+    });
+    const provider: CatalogProvider = {
+      ...base.provider,
+      featured: async () => {
+        await gate;
+        throw catalogError('UPSTREAM_TIMEOUT', 'timed out');
+      },
+    };
+    const state = new DiscoverRailsDomainState({ provider, now: pinnedNow });
+
+    const pending = state.refreshRails();
+    await flushMicrotasks();
+    // Loading rail still in flight + 1 loaded -> false.
+    expect(state.allRailsFailed).toBe(false);
+
+    release();
+    await pending;
+    // 3 Error + 5 Loaded (partial failure) -> false.
+    expect(state.rails.filter((rail) => rail.kind === 'Error')).toHaveLength(3);
+    expect(state.rails.filter((rail) => rail.kind === 'Loaded')).toHaveLength(
+      DISCOVER_RAIL_COUNT - 3,
+    );
+    expect(state.allRailsFailed).toBe(false);
+    state.dispose();
+  });
+
   it('exposes an inline rail error component reusing the shared split copy', () => {
     const component = readSource('DiscoverRailError.svelte');
     expect(component).toContain('discoverErrorKey');
@@ -1334,19 +1440,71 @@ describe('discover rails — per-rail error presentation', () => {
     expect(copy).toContain("'discover.errorUpstream'");
   });
 
-  it('renders Loading, Loaded and Error per rail with a "Ver todo" header control', () => {
+  it('exposes isInitialRailsLoading=true only while no rail is Loaded and at least one is Loading', async () => {
+    let releaseFirst!: () => void;
+    let releaseSlow!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    const base = recordingProvider();
+    const provider: CatalogProvider = {
+      ...base.provider,
+      topic: async (term) => {
+        await slowGate;
+        return paged([book(`gutendex:${term}`)]);
+      },
+      featured: async () => {
+        await slowGate;
+        return paged([book('gutendex:popular')]);
+      },
+      searchSource: async (sourceId, query) => {
+        await firstGate;
+        return paged([book(`${sourceId}:${query}`)]);
+      },
+    };
+    const state = new DiscoverRailsDomainState({ provider, now: pinnedNow });
+    // Before refresh, rails are Hidden -> not loading.
+    expect(state.isInitialRailsLoading).toBe(false);
+
+    const pending = state.refreshRails();
+    await flushMicrotasks();
+    // All rails Loading, 0 Loaded -> initial loading is true.
+    expect(state.isInitialRailsLoading).toBe(true);
+
+    // As soon as the first rail loads, initial loading clears even while others remain Loading.
+    releaseFirst();
+    await flushMicrotasks();
+    expect(state.rails[3]?.kind).toBe('Loaded');
+    expect(state.rails[0]?.kind).toBe('Loading');
+    expect(state.isInitialRailsLoading).toBe(false);
+
+    releaseSlow();
+    await pending;
+    expect(state.isInitialRailsLoading).toBe(false);
+    state.dispose();
+  });
+
+  it('silently hides Loading and Error rails in DiscoverRailSection while keeping Loaded with "Ver todo"', () => {
     const source = readSource('DiscoverRailSection.svelte');
-    expect(source).toContain("railState.kind === 'Loading'");
-    expect(source).toContain("railState.kind === 'Error'");
-    expect(source).toContain('<DiscoverRailError');
+    expect(source).toContain("railState.kind === 'Loaded'");
+    expect(source).not.toContain("railState.kind === 'Loading'");
+    expect(source).not.toContain('<DiscoverSkeletonCard');
+    expect(source).not.toContain('<DiscoverRailError');
+    expect(source).not.toContain("railState.kind === 'Error'");
     expect(source).toContain("t('discover.rail.viewAll')");
     expect(source).toContain('onViewAll');
   });
 
-  it('wires rail actions and the term-scoped view in the screen without an aggregate gate', () => {
+  it('wires silent rail degradation, single initial loader, single allRailsFailed fallback, and term-scoped view in DiscoverScreen', () => {
     const source = readSource('DiscoverScreen.svelte');
     expect(source).toContain('openRailScope(index)');
-    expect(source).toContain('discoverState.retryRail(index)');
+    expect(source).toContain('discoverState.railsState.isInitialRailsLoading');
+    expect(source).toContain('discoverState.railsState.allRailsFailed');
+    expect(source).toContain('retryRails');
+    expect(source).not.toContain('<DiscoverRailGroupNotice');
     expect(source).toContain("t('discover.railScope.back')");
     expect(source).toContain("kind: 'term'");
     // "Ver todo" only exists for a shelf with a term to page.

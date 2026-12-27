@@ -1,10 +1,14 @@
 export {
+  BUILTIN_DOAB_OAPEN,
+  BUILTIN_GUTENBERG_OPDS,
   BUILTIN_GUTENDEX,
   BUILTIN_GOOGLEBOOKS,
   BUILTIN_INTERNET_ARCHIVE,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
   BUILTIN_LIBRIVOX,
   BUILTIN_OPENLIBRARY,
   BUILTIN_STANDARD_EBOOKS,
+  BUILTIN_WIKISOURCE,
   addonSource,
   addonSourceIdOf,
   parseCatalogSource,
@@ -94,11 +98,87 @@ export {
   buildGoogleBooksQuery,
 } from './GoogleBooksDataSource';
 export {
+  ATOM_NS,
+  DCTERMS_NS,
+  DC_NS,
+  OPENSEARCH_NS,
+  OPDS_REL_ACQUISITION,
+  OPDS_REL_IMAGE,
+  OPDS_REL_OPEN_ACCESS,
+  OPDS_REL_THUMBNAIL,
+  extractOpdsFormats,
+  opdsXmlParser,
+  parseOpdsFeed,
+  resolveOpdsHref,
+} from './OpdsCatalogParser';
+export type { OpdsEntry, OpdsFeed, OpdsLink } from './OpdsCatalogParser';
+export {
+  InternetArchiveEbooksDataSource,
+  INTERNET_ARCHIVE_EBOOKS_BASE_QUERY,
+  INTERNET_ARCHIVE_EBOOKS_ID_PREFIX,
+  INTERNET_ARCHIVE_EBOOKS_SEARCH_FIELDS,
+  buildInternetArchiveEbooksQuery,
+  buildInternetArchiveEbooksSearchUrl,
+  mapArchiveEbookMetadata,
+  mapArchiveEbookSearchDoc,
+  resolveArchiveEbookFiles,
+} from './InternetArchiveEbooksDataSource';
+export type {
+  ArchiveEbookMetadataResponse,
+  ArchiveEbookSearchDoc,
+  ArchiveEbookSearchResponse,
+} from './InternetArchiveEbooksDataSource';
+export {
+  ProjectGutenbergOpdsDataSource,
+  GUTENBERG_OPDS_BOOK_BASE_URL,
+  GUTENBERG_OPDS_CATALOG_URL,
+  GUTENBERG_OPDS_ID_PREFIX,
+  GUTENBERG_OPDS_SEARCH_URL,
+  buildGutenbergOpdsSearchUrl,
+  extractGutenbergOpdsId,
+  mapGutenbergOpdsEntry,
+} from './ProjectGutenbergOpdsDataSource';
+export {
+  WikisourceDataSource,
+  WIKISOURCE_ID_PREFIX,
+  WIKISOURCE_SUPPORTED_LANGS,
+  WIKISOURCE_WS_EXPORT_URL,
+  buildWikisourceCategoryUrl,
+  buildWikisourceDetailUrl,
+  buildWikisourceSearchUrl,
+  mapWikisourcePage,
+  parseWikisourceBookId,
+  wikisourceApiUrl,
+  wikisourceBookId,
+  wsExportEpubUrl,
+} from './WikisourceDataSource';
+export type { MediaWikiPageRecord, MediaWikiQueryResponse } from './WikisourceDataSource';
+export {
+  DoabOapenDataSource,
+  DOAB_BASE_URL,
+  DOAB_OAPEN_ID_PREFIX,
+  DOAB_REST_ITEMS_URL,
+  DOAB_REST_SEARCH_URL,
+  OAPEN_OPDS_URL,
+  buildDoabSearchUrl,
+  mapDoabItem,
+  mapOapenOpdsEntry,
+} from './DoabOapenDataSource';
+export type {
+  DoabBitstream,
+  DoabItemRecord,
+  DoabMetadataEntry,
+} from './DoabOapenDataSource';
+export {
+  DoabOapenCatalogProvider,
   GoogleBooksCatalogProvider,
   GutendexCatalogProvider,
   InternetArchiveCatalogProvider,
+  InternetArchiveEbooksCatalogProvider,
   LibriVoxCatalogProvider,
+  ProjectGutenbergOpdsCatalogProvider,
   StandardEbooksCatalogProvider,
+  WikisourceCatalogProvider,
   googleBooksKeyFromEnv,
   googleBooksProviderOrNull,
 } from './BuiltInCatalogProviders';

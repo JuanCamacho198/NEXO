@@ -36,11 +36,15 @@ import com.nexo.data.remote.catalog.ANDROID_USER_AGENT
 import com.nexo.data.remote.catalog.CatalogHttpTransport
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.CompositeCatalogProvider
+import com.nexo.data.remote.catalog.DoabOapenCatalogProvider
+import com.nexo.data.remote.catalog.DoabOapenDataSource
 import com.nexo.data.remote.catalog.GoogleBooksCatalogProvider
 import com.nexo.data.remote.catalog.GutendexCatalogProvider
 import com.nexo.data.remote.catalog.GutendexDataSource
 import com.nexo.data.remote.catalog.InternetArchiveCatalogProvider
 import com.nexo.data.remote.catalog.InternetArchiveDataSource
+import com.nexo.data.remote.catalog.InternetArchiveEbooksCatalogProvider
+import com.nexo.data.remote.catalog.InternetArchiveEbooksDataSource
 import com.nexo.data.remote.catalog.KtorCatalogFileDownloader
 import com.nexo.data.remote.catalog.KtorCatalogHttpTransport
 import com.nexo.data.remote.catalog.LibriVoxCatalogProvider
@@ -48,10 +52,14 @@ import com.nexo.data.remote.catalog.LibriVoxDataSource
 import com.nexo.data.remote.catalog.LiveCatalogProvider
 import com.nexo.data.remote.catalog.OpenLibraryCatalogProvider
 import com.nexo.data.remote.catalog.OpenLibraryDataSource
+import com.nexo.data.remote.catalog.ProjectGutenbergOpdsCatalogProvider
+import com.nexo.data.remote.catalog.ProjectGutenbergOpdsDataSource
 import com.nexo.data.remote.catalog.RebuildingCatalogProvider
 import com.nexo.data.remote.catalog.RoomDiscoverCache
 import com.nexo.data.remote.catalog.StandardEbooksCatalogProvider
 import com.nexo.data.remote.catalog.StandardEbooksDataSource
+import com.nexo.data.remote.catalog.WikisourceCatalogProvider
+import com.nexo.data.remote.catalog.WikisourceDataSource
 import com.nexo.data.remote.catalog.androidAppIdentityOrNull
 import com.nexo.data.remote.catalog.googleBooksProviderOrNull
 import com.nexo.data.remote.drive.DriveCoordinator
@@ -728,6 +736,30 @@ object NetworkModule {
         transport: CatalogHttpTransport,
     ): InternetArchiveDataSource = InternetArchiveDataSource(transport)
 
+    @Provides
+    @Singleton
+    fun provideInternetArchiveEbooksDataSource(
+        transport: CatalogHttpTransport,
+    ): InternetArchiveEbooksDataSource = InternetArchiveEbooksDataSource(transport)
+
+    @Provides
+    @Singleton
+    fun provideProjectGutenbergOpdsDataSource(
+        transport: CatalogHttpTransport,
+    ): ProjectGutenbergOpdsDataSource = ProjectGutenbergOpdsDataSource(transport)
+
+    @Provides
+    @Singleton
+    fun provideWikisourceDataSource(
+        transport: CatalogHttpTransport,
+    ): WikisourceDataSource = WikisourceDataSource(transport)
+
+    @Provides
+    @Singleton
+    fun provideDoabOapenDataSource(
+        transport: CatalogHttpTransport,
+    ): DoabOapenDataSource = DoabOapenDataSource(transport)
+
     /**
      * Google Books (U2, fail-closed): null when `GOOGLE_BOOKS_KEY` is
      * absent/blank so the composite fan-out simply never sees the source.
@@ -764,6 +796,10 @@ object NetworkModule {
         standardEbooks: StandardEbooksDataSource,
         libriVox: LibriVoxDataSource,
         internetArchive: InternetArchiveDataSource,
+        internetArchiveEbooks: InternetArchiveEbooksDataSource,
+        projectGutenbergOpds: ProjectGutenbergOpdsDataSource,
+        wikisource: WikisourceDataSource,
+        doabOapen: DoabOapenDataSource,
         discoverCacheDao: DiscoverCacheDao,
         addonTransport: KtorAddonHttpTransport,
         addonRegistry: AddonRegistry,
@@ -788,6 +824,10 @@ object NetworkModule {
                                 StandardEbooksCatalogProvider(standardEbooks),
                                 LibriVoxCatalogProvider(libriVox),
                                 InternetArchiveCatalogProvider(internetArchive),
+                                InternetArchiveEbooksCatalogProvider(internetArchiveEbooks),
+                                ProjectGutenbergOpdsCatalogProvider(projectGutenbergOpds),
+                                WikisourceCatalogProvider(wikisource),
+                                DoabOapenCatalogProvider(doabOapen),
                             ),
                         curated = CuratedCatalogProvider(context),
                         installedAddons = addonRegistry.listInstalled(),

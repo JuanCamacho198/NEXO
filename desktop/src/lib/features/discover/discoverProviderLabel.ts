@@ -13,6 +13,10 @@ export function providerLabel(provider: string): string {
   if (provider === 'builtin:googlebooks') return 'Google Books';
   if (provider === 'builtin:librivox') return 'LibriVox';
   if (provider === 'builtin:internet-archive') return 'Internet Archive';
+  if (provider === 'builtin:internet-archive-ebooks') return 'Internet Archive';
+  if (provider === 'builtin:gutenberg-opds') return 'Project Gutenberg';
+  if (provider === 'builtin:wikisource') return 'Wikisource';
+  if (provider === 'builtin:doab-oapen') return 'OAPEN / DOAB';
   if (provider === 'curated') return 'Curated';
   if (provider.startsWith('addon:')) return 'Add-on';
   if (provider.startsWith('builtin:')) return humanize(provider.slice('builtin:'.length));

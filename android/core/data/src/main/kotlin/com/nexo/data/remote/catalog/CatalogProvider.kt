@@ -27,10 +27,26 @@ object CatalogSources {
     const val STANDARD_EBOOKS = "builtin:standard-ebooks"
     const val LIBRIVOX = "builtin:librivox"
     const val INTERNET_ARCHIVE = "builtin:internet-archive"
+    const val INTERNET_ARCHIVE_EBOOKS = "builtin:internet-archive-ebooks"
+    const val GUTENBERG_OPDS = "builtin:gutenberg-opds"
+    const val WIKISOURCE = "builtin:wikisource"
+    const val DOAB_OAPEN = "builtin:doab-oapen"
 
     /** Closed registry of first-party built-in source names. */
     private val KNOWN_BUILTIN_NAMES =
-        setOf("gutendex", "openlibrary", "googlebooks", "standard-ebooks", "librivox", "internet-archive", "wikisource", "faded-page")
+        setOf(
+            "gutendex",
+            "openlibrary",
+            "googlebooks",
+            "standard-ebooks",
+            "librivox",
+            "internet-archive",
+            "internet-archive-ebooks",
+            "gutenberg-opds",
+            "wikisource",
+            "doab-oapen",
+            "faded-page",
+        )
 
     fun addonSource(addonId: String): String = "addon:$addonId"
 
@@ -60,6 +76,10 @@ const val BUILTIN_GOOGLEBOOKS = CatalogSources.GOOGLEBOOKS
 const val BUILTIN_STANDARD_EBOOKS = CatalogSources.STANDARD_EBOOKS
 const val BUILTIN_LIBRIVOX = CatalogSources.LIBRIVOX
 const val BUILTIN_INTERNET_ARCHIVE = CatalogSources.INTERNET_ARCHIVE
+const val BUILTIN_INTERNET_ARCHIVE_EBOOKS = CatalogSources.INTERNET_ARCHIVE_EBOOKS
+const val BUILTIN_GUTENBERG_OPDS = CatalogSources.GUTENBERG_OPDS
+const val BUILTIN_WIKISOURCE = CatalogSources.WIKISOURCE
+const val BUILTIN_DOAB_OAPEN = CatalogSources.DOAB_OAPEN
 
 /**
  * User-facing brand names for the first-party providers. Brand names are not
@@ -72,6 +92,10 @@ const val PROVIDER_LABEL_OPENLIBRARY = "Open Library"
 const val PROVIDER_LABEL_STANDARD_EBOOKS = "Standard Ebooks"
 const val PROVIDER_LABEL_LIBRIVOX = "LibriVox"
 const val PROVIDER_LABEL_INTERNET_ARCHIVE = "Internet Archive"
+const val PROVIDER_LABEL_INTERNET_ARCHIVE_EBOOKS = "Internet Archive eBooks"
+const val PROVIDER_LABEL_GUTENBERG_OPDS = "Gutenberg OPDS"
+const val PROVIDER_LABEL_WIKISOURCE = "Wikisource"
+const val PROVIDER_LABEL_DOAB_OAPEN = "DOAB / OAPEN"
 
 fun addonSource(addonId: String): String = CatalogSources.addonSource(addonId)
 

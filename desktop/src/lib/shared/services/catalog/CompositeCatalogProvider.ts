@@ -14,6 +14,7 @@ import { catalogError } from './errors';
 import {
   BUILTIN_GUTENDEX,
   BUILTIN_INTERNET_ARCHIVE,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
   type CatalogBook,
   type CatalogFeaturedSort,
   type CatalogFilterOptions,
@@ -39,6 +40,10 @@ import { GutendexCatalogProvider } from './BuiltInCatalogProviders';
 import { GoogleBooksCatalogProvider, googleBooksProviderOrNull } from './BuiltInCatalogProviders';
 import { LibriVoxCatalogProvider } from './BuiltInCatalogProviders';
 import { InternetArchiveCatalogProvider } from './BuiltInCatalogProviders';
+import { InternetArchiveEbooksCatalogProvider } from './BuiltInCatalogProviders';
+import { ProjectGutenbergOpdsCatalogProvider } from './BuiltInCatalogProviders';
+import { WikisourceCatalogProvider } from './BuiltInCatalogProviders';
+import { DoabOapenCatalogProvider } from './BuiltInCatalogProviders';
 import { OpenLibraryCatalogProvider } from './BuiltInCatalogProviders';
 import { StandardEbooksCatalogProvider } from './BuiltInCatalogProviders';
 import { mergeResults, resolveDownloadUrl, resolveTotalCount, toPagedResult } from './mappers';
@@ -62,8 +67,10 @@ export interface CompositeOptions {
  */
 function bookIdPrefixForSource(sourceId: string): string | null {
   // Internet Archive book ids use the conventional `archive:<identifier>`
-  // prefix rather than repeating the full builtin slug.
+  // (audiobooks) and `archive-ebook:<identifier>` (eBooks) prefixes rather
+  // than repeating the full builtin slug.
   if (sourceId === BUILTIN_INTERNET_ARCHIVE) return 'archive:';
+  if (sourceId === BUILTIN_INTERNET_ARCHIVE_EBOOKS) return 'archive-ebook:';
   if (sourceId.startsWith('builtin:')) return `${sourceId.slice('builtin:'.length)}:`;
   if (sourceId.startsWith('addon:')) return `${sourceId}:`;
   return null;
@@ -165,6 +172,12 @@ export function defaultCatalogProviders(
     // `librivox:<id>`, but opted out of the keyword-search fan-out.
     new LibriVoxCatalogProvider(),
     new InternetArchiveCatalogProvider(),
+    // Free DRM-free eBook catalogs: routable by sourceId and book-id prefix,
+    // served on dedicated Discover rails and per-source search.
+    new InternetArchiveEbooksCatalogProvider(),
+    new ProjectGutenbergOpdsCatalogProvider(),
+    new WikisourceCatalogProvider(),
+    new DoabOapenCatalogProvider(),
     new CuratedCatalogProvider(),
     ...addonProviders,
   ];
@@ -280,8 +293,8 @@ export class CompositeCatalogProvider implements CatalogProvider {
   };
   private readonly cache: DiscoverCacheStore | null;
   private readonly nowEpochSecs: () => number;
-  /** Featured cache keys with a stale-while-revalidate refresh already in flight. */
-  private readonly featuredRefreshes = new Set<string>();
+  /** Cache keys (featured, topic, or page) with a stale-while-revalidate refresh already in flight. */
+  private readonly backgroundRefreshes = new Set<string>();
 
   constructor(
     private readonly providers: CatalogProvider[] = defaultCatalogProviders(),
@@ -410,8 +423,13 @@ export class CompositeCatalogProvider implements CatalogProvider {
       return { results: [], nexoPage: null, totalCount: 0 };
     }
     const active = this.activeSourceIds();
-    const cached = this.readPageHit(owner, query, page, active, filters);
-    if (cached !== null) return cached;
+    const hit = this.readPageHitSWR(owner, query, page, active, filters);
+    if (hit) {
+      if (hit.stale) {
+        this.startSearchSourceRefresh(owner, sourceId, query, page, active, hit.key, filters);
+      }
+      return hit.page;
+    }
     const result = await owner.searchSource(sourceId, query, page, filters);
     this.cachePage(owner, query, page, result, active, filters);
     return result;
@@ -512,6 +530,56 @@ export class CompositeCatalogProvider implements CatalogProvider {
     return hit ? (JSON.parse(hit) as PagedResult) : null;
   }
 
+  /**
+   * Stale-while-revalidate page read-through for `searchSource` (Standard Ebooks
+   * and per-source rails). Serves stale resident entries immediately while
+   * refreshing in the background; corrupt payloads degrade to a miss.
+   */
+  private readPageHitSWR(
+    provider: CatalogProvider,
+    query: string,
+    page: number,
+    active: Set<string>,
+    filters?: CatalogFilterOptions,
+  ): { key: string; page: PagedResult; stale: boolean } | null {
+    if (!this.cache) return null;
+    const source = singleSource(provider);
+    if (!source || !active.has(source.sourceId)) return null;
+    const key = pageCacheKey(source.sourceId, query, page, filters);
+    const cached = readCachedPayload(this.cache, key, this.nowEpochSecs());
+    if (!cached) return null;
+    try {
+      return { key, page: JSON.parse(cached.payload) as PagedResult, stale: cached.stale };
+    } catch {
+      return null;
+    }
+  }
+
+  private startSearchSourceRefresh(
+    owner: CatalogProvider,
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    active: Set<string>,
+    key: string,
+    filters?: CatalogFilterOptions,
+  ): void {
+    if (this.backgroundRefreshes.has(key)) return;
+    this.backgroundRefreshes.add(key);
+    void (async () => {
+      try {
+        const result = await owner.searchSource(sourceId, query, page, filters);
+        if (result.results.length > 0) {
+          this.cachePage(owner, query, page, result, active, filters);
+        }
+      } catch {
+        // Swallowed: the served stale page remains the best answer available.
+      } finally {
+        this.backgroundRefreshes.delete(key);
+      }
+    })();
+  }
+
   private cachePage(
     provider: CatalogProvider,
     query: string,
@@ -587,16 +655,18 @@ export class CompositeCatalogProvider implements CatalogProvider {
     key: string,
     filters?: CatalogFilterOptions,
   ): void {
-    if (this.featuredRefreshes.has(key)) return;
-    this.featuredRefreshes.add(key);
+    if (this.backgroundRefreshes.has(key)) return;
+    this.backgroundRefreshes.add(key);
     void (async () => {
       try {
         const result = await provider.featured(sort, limit, filters);
-        this.cacheFeatured(provider, sort, result, active, filters);
+        if (result.results.length > 0) {
+          this.cacheFeatured(provider, sort, result, active, filters);
+        }
       } catch {
         // Swallowed: the served stale page remains the best answer available.
       } finally {
-        this.featuredRefreshes.delete(key);
+        this.backgroundRefreshes.delete(key);
       }
     })();
   }
@@ -618,8 +688,13 @@ export class CompositeCatalogProvider implements CatalogProvider {
       this.searchableProviders()
         .filter((provider) => provider.supportsTopic())
         .map(async (provider) => {
-          const cached = this.readTopicHit(provider, term, page, active, filters);
-          if (cached !== null) return cached;
+          const hit = this.readTopicHit(provider, term, page, active, filters);
+          if (hit) {
+            if (hit.stale) {
+              this.startTopicRefresh(provider, term, page, active, hit.key, filters);
+            }
+            return hit.page;
+          }
           const result = await provider.topic(term, page, filters);
           this.cacheTopic(provider, term, page, result, active, filters);
           return result;
@@ -633,9 +708,10 @@ export class CompositeCatalogProvider implements CatalogProvider {
   }
 
   /**
-   * Topic read-through under `t:v2:{sourceId}:{term}:{page}`. Same existence
-   * check as every other cache read: an inactive or unroutable source is never
-   * served, and a corrupt payload is a miss (refetch).
+   * Topic read-through under `t:v2:{sourceId}:{term}:{page}` with
+   * stale-while-revalidate. Same existence check as every other cache read: an
+   * inactive or unroutable source is never served, and a corrupt payload is a
+   * miss (refetch).
    */
   private readTopicHit(
     provider: CatalogProvider,
@@ -643,20 +719,40 @@ export class CompositeCatalogProvider implements CatalogProvider {
     page: number,
     active: Set<string>,
     filters?: CatalogFilterOptions,
-  ): PagedResult | null {
+  ): { key: string; page: PagedResult; stale: boolean } | null {
     if (!this.cache) return null;
     const source = singleSource(provider);
     if (!source || !active.has(source.sourceId)) return null;
-    const hit = this.cache.get(
-      topicCacheKey(source.sourceId, term, page, filters),
-      this.nowEpochSecs(),
-    );
-    if (!hit) return null;
+    const key = topicCacheKey(source.sourceId, term, page, filters);
+    const cached = readCachedPayload(this.cache, key, this.nowEpochSecs());
+    if (!cached) return null;
     try {
-      return JSON.parse(hit) as PagedResult;
+      return { key, page: JSON.parse(cached.payload) as PagedResult, stale: cached.stale };
     } catch {
       return null;
     }
+  }
+
+  private startTopicRefresh(
+    provider: CatalogProvider,
+    term: string,
+    page: number,
+    active: Set<string>,
+    key: string,
+    filters?: CatalogFilterOptions,
+  ): void {
+    if (this.backgroundRefreshes.has(key)) return;
+    this.backgroundRefreshes.add(key);
+    void (async () => {
+      try {
+        const result = await provider.topic(term, page, filters);
+        this.cacheTopic(provider, term, page, result, active, filters);
+      } catch {
+        // Swallowed: the served stale page remains the best answer available.
+      } finally {
+        this.backgroundRefreshes.delete(key);
+      }
+    })();
   }
 
   private cacheTopic(

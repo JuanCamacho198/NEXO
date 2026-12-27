@@ -11,12 +11,16 @@
  */
 import { catalogError } from './errors';
 import {
+  BUILTIN_DOAB_OAPEN,
+  BUILTIN_GUTENBERG_OPDS,
   BUILTIN_GUTENDEX,
   BUILTIN_GOOGLEBOOKS,
   BUILTIN_INTERNET_ARCHIVE,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
   BUILTIN_LIBRIVOX,
   BUILTIN_OPENLIBRARY,
   BUILTIN_STANDARD_EBOOKS,
+  BUILTIN_WIKISOURCE,
 } from './CatalogProvider';
 import type {
   CatalogBook,
@@ -31,6 +35,16 @@ import { GutendexDataSource } from './GutendexDataSource';
 import { GOOGLE_BOOKS_MAX_START_INDEX, GoogleBooksDataSource } from './GoogleBooksDataSource';
 import { LibriVoxDataSource, LIBRIVOX_ID_PREFIX } from './LibriVoxDataSource';
 import { InternetArchiveDataSource, INTERNET_ARCHIVE_ID_PREFIX } from './InternetArchiveDataSource';
+import {
+  InternetArchiveEbooksDataSource,
+  INTERNET_ARCHIVE_EBOOKS_ID_PREFIX,
+} from './InternetArchiveEbooksDataSource';
+import {
+  ProjectGutenbergOpdsDataSource,
+  GUTENBERG_OPDS_ID_PREFIX,
+} from './ProjectGutenbergOpdsDataSource';
+import { WikisourceDataSource, WIKISOURCE_ID_PREFIX } from './WikisourceDataSource';
+import { DoabOapenDataSource, DOAB_OAPEN_ID_PREFIX } from './DoabOapenDataSource';
 import { OpenLibraryDataSource } from './OpenLibraryDataSource';
 import { StandardEbooksDataSource } from './StandardEbooksDataSource';
 import { resolveDownloadUrl, toPagedResult } from './mappers';
@@ -567,6 +581,317 @@ export class InternetArchiveCatalogProvider implements CatalogProvider {
 
   listSources(): CatalogSourceInfo[] {
     return [{ sourceId: BUILTIN_INTERNET_ARCHIVE, name: 'Internet Archive', kind: 'builtin' }];
+  }
+}
+
+/**
+ * Internet Archive public-domain eBooks (EPUB & Text PDF, not in copyright).
+ * Book ids are `archive-ebook:<identifier>`; answers `searchSource` on demand
+ * (empty query serves the popular/newest shelf) and resolves exact EPUB/PDF
+ * files via `metadata/<identifier>` on `getDetails`.
+ */
+export class InternetArchiveEbooksCatalogProvider implements CatalogProvider {
+  constructor(
+    private readonly ds: InternetArchiveEbooksDataSource = new InternetArchiveEbooksDataSource(),
+  ) {}
+
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    const { books, totalCount } = await this.ds.search(query, page, undefined, filters);
+    return toPagedResult(books, page, totalCount);
+  }
+
+  async getDetails(id: string): Promise<CatalogBook> {
+    if (!id.startsWith(INTERNET_ARCHIVE_EBOOKS_ID_PREFIX)) {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    const identifier = id.slice(INTERNET_ARCHIVE_EBOOKS_ID_PREFIX.length).trim();
+    if (identifier === '') {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    return this.ds.getBookDetail(identifier);
+  }
+
+  async featured(_sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw catalogError('INVALID_PAGE', `limit must be >= 1, got ${limit}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsFeatured(_sort: CatalogFeaturedSort): boolean {
+    return false;
+  }
+
+  async topic(_term: string, page: number): Promise<PagedResult> {
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsTopic(): boolean {
+    return false;
+  }
+
+  supportsCompositeSearch(): boolean {
+    return false;
+  }
+
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    if (sourceId !== BUILTIN_INTERNET_ARCHIVE_EBOOKS) return EMPTY_PAGE;
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    if (query.trim() === '') {
+      const sort: CatalogFeaturedSort = filters?.sort === 'newest' ? 'NEWEST' : 'POPULAR';
+      const { books, totalCount } = await this.ds.featured(sort, page, undefined, filters);
+      return toPagedResult(books, page, totalCount);
+    }
+    return this.search(query, page, filters);
+  }
+
+  resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
+    return resolveDownloadUrl(formats, preferEpub);
+  }
+
+  listSources(): CatalogSourceInfo[] {
+    return [
+      {
+        sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+        name: 'Internet Archive eBooks',
+        kind: 'builtin',
+      },
+    ];
+  }
+}
+
+/**
+ * Project Gutenberg official OPDS 1.2 catalog (DRM-free EPUB).
+ * Book ids are `gutenberg-opds:<numericId>`; serves browse/popular and keyword
+ * search via `searchSource`.
+ */
+export class ProjectGutenbergOpdsCatalogProvider implements CatalogProvider {
+  constructor(
+    private readonly ds: ProjectGutenbergOpdsDataSource = new ProjectGutenbergOpdsDataSource(),
+  ) {}
+
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    const { books, totalCount } = await this.ds.search(query, page, undefined, filters);
+    return toPagedResult(books, page, totalCount);
+  }
+
+  async getDetails(id: string): Promise<CatalogBook> {
+    if (!id.startsWith(GUTENBERG_OPDS_ID_PREFIX)) {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    const rawId = id.slice(GUTENBERG_OPDS_ID_PREFIX.length);
+    if (!/^\d+$/.test(rawId)) {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    return this.ds.getById(Number(rawId));
+  }
+
+  async featured(_sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw catalogError('INVALID_PAGE', `limit must be >= 1, got ${limit}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsFeatured(_sort: CatalogFeaturedSort): boolean {
+    return false;
+  }
+
+  async topic(_term: string, page: number): Promise<PagedResult> {
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsTopic(): boolean {
+    return false;
+  }
+
+  supportsCompositeSearch(): boolean {
+    return false;
+  }
+
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    if (sourceId !== BUILTIN_GUTENBERG_OPDS) return EMPTY_PAGE;
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    if (query.trim() === '') {
+      const sort: CatalogFeaturedSort = filters?.sort === 'newest' ? 'NEWEST' : 'POPULAR';
+      const { books, totalCount } = await this.ds.featured(sort, page, undefined, filters);
+      return toPagedResult(books, page, totalCount);
+    }
+    return this.search(query, page, filters);
+  }
+
+  resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
+    return resolveDownloadUrl(formats, preferEpub);
+  }
+
+  listSources(): CatalogSourceInfo[] {
+    return [
+      { sourceId: BUILTIN_GUTENBERG_OPDS, name: 'Project Gutenberg OPDS', kind: 'builtin' },
+    ];
+  }
+}
+
+/**
+ * Wikisource (ES/EN) + ws-export EPUB catalog.
+ * Book ids are `wikisource:<lang>:<encodedTitle>`.
+ */
+export class WikisourceCatalogProvider implements CatalogProvider {
+  constructor(private readonly ds: WikisourceDataSource = new WikisourceDataSource()) {}
+
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    const { books, totalCount } = await this.ds.search(query, page, undefined, filters);
+    return toPagedResult(books, page, totalCount);
+  }
+
+  async getDetails(id: string): Promise<CatalogBook> {
+    if (!id.startsWith(WIKISOURCE_ID_PREFIX)) {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    return this.ds.getBookDetail(id);
+  }
+
+  async featured(_sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw catalogError('INVALID_PAGE', `limit must be >= 1, got ${limit}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsFeatured(_sort: CatalogFeaturedSort): boolean {
+    return false;
+  }
+
+  async topic(_term: string, page: number): Promise<PagedResult> {
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsTopic(): boolean {
+    return false;
+  }
+
+  supportsCompositeSearch(): boolean {
+    return false;
+  }
+
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    if (sourceId !== BUILTIN_WIKISOURCE) return EMPTY_PAGE;
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    if (query.trim() === '') {
+      const sort: CatalogFeaturedSort = filters?.sort === 'newest' ? 'NEWEST' : 'POPULAR';
+      const { books, totalCount } = await this.ds.featured(sort, page, undefined, filters);
+      return toPagedResult(books, page, totalCount);
+    }
+    return this.search(query, page, filters);
+  }
+
+  resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
+    return resolveDownloadUrl(formats, preferEpub);
+  }
+
+  listSources(): CatalogSourceInfo[] {
+    return [{ sourceId: BUILTIN_WIKISOURCE, name: 'Wikisource', kind: 'builtin' }];
+  }
+}
+
+/**
+ * DOAB / OAPEN Open Access eBooks (DRM-free EPUB & PDF).
+ * Book ids are `doab-oapen:doab:<uuid>` or `doab-oapen:oapen:<encodedId>`.
+ */
+export class DoabOapenCatalogProvider implements CatalogProvider {
+  constructor(private readonly ds: DoabOapenDataSource = new DoabOapenDataSource()) {}
+
+  async search(query: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
+    const { books, totalCount } = await this.ds.search(query, page, undefined, filters);
+    return toPagedResult(books, page, totalCount);
+  }
+
+  async getDetails(id: string): Promise<CatalogBook> {
+    if (!id.startsWith(DOAB_OAPEN_ID_PREFIX)) {
+      throw catalogError('NOT_FOUND', `unknown catalog id ${id}`);
+    }
+    return this.ds.getBookDetail(id);
+  }
+
+  async featured(_sort: CatalogFeaturedSort, limit: number): Promise<PagedResult> {
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw catalogError('INVALID_PAGE', `limit must be >= 1, got ${limit}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsFeatured(_sort: CatalogFeaturedSort): boolean {
+    return false;
+  }
+
+  async topic(_term: string, page: number): Promise<PagedResult> {
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    return EMPTY_PAGE;
+  }
+
+  supportsTopic(): boolean {
+    return false;
+  }
+
+  supportsCompositeSearch(): boolean {
+    return false;
+  }
+
+  async searchSource(
+    sourceId: CatalogSource,
+    query: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    if (sourceId !== BUILTIN_DOAB_OAPEN) return EMPTY_PAGE;
+    if (!Number.isInteger(page) || page < 1) {
+      throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
+    }
+    if (query.trim() === '') {
+      const sort: CatalogFeaturedSort = filters?.sort === 'newest' ? 'NEWEST' : 'POPULAR';
+      const { books, totalCount } = await this.ds.featured(sort, page, undefined, filters);
+      return toPagedResult(books, page, totalCount);
+    }
+    return this.search(query, page, filters);
+  }
+
+  resolveDownloadUrl(formats: Record<string, string>, preferEpub: boolean): string {
+    return resolveDownloadUrl(formats, preferEpub);
+  }
+
+  listSources(): CatalogSourceInfo[] {
+    return [{ sourceId: BUILTIN_DOAB_OAPEN, name: 'OAPEN / DOAB', kind: 'builtin' }];
   }
 }
 
