@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -175,10 +176,9 @@ fun SyncedTranscriptsSection() {
                 .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = stringResource(R.string.settings_transcription_title),
@@ -192,6 +192,9 @@ fun SyncedTranscriptsSection() {
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.accentGreen,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                     modifier =
                         Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -234,6 +237,7 @@ fun SyncedTranscriptsSection() {
                             .background(colors.surfaceVariant.copy(alpha = 0.6f))
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -260,7 +264,11 @@ fun SyncedTranscriptsSection() {
                             }
                         },
                     ) {
-                        Text(stringResource(R.string.settings_transcription_delete))
+                        Text(
+                            text = stringResource(R.string.settings_transcription_delete),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
@@ -315,6 +323,7 @@ fun SyncedTranscriptsSection() {
                                 color = colors.textSecondary,
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text =
                                 if (status.installed) {
@@ -330,39 +339,58 @@ fun SyncedTranscriptsSection() {
                                 },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (status.installed) colors.accentGreen else colors.textSecondary,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        when {
-                            downloadingModelId == model.id -> {
+                    when {
+                        downloadingModelId == model.id -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 LinearProgressIndicator(
                                     progress = { progress },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                     color = colors.accentOrange,
                                     trackColor = colors.borderSubtle,
                                 )
-                                Text(
-                                    text = stringResource(R.string.settings_transcription_downloading, (progress * 100).toInt()),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textSecondary,
-                                )
-                                TextButton(
-                                    onClick = {
-                                        downloadJob?.cancel()
-                                        downloadJob = null
-                                        downloadingModelId = null
-                                        scope.launch { statuses = manager.statuses() }
-                                    },
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(stringResource(R.string.settings_transcription_cancel))
+                                    Text(
+                                        text = stringResource(R.string.settings_transcription_downloading, (progress * 100).toInt()),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            downloadJob?.cancel()
+                                            downloadJob = null
+                                            downloadingModelId = null
+                                            scope.launch { statuses = manager.statuses() }
+                                        },
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_transcription_cancel),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
+                        }
 
-                            status.installed -> {
+                        status.installed -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 TextButton(
                                     onClick = {
                                         scope.launch {
@@ -371,11 +399,20 @@ fun SyncedTranscriptsSection() {
                                         }
                                     },
                                 ) {
-                                    Text(stringResource(R.string.settings_transcription_delete))
+                                    Text(
+                                        text = stringResource(R.string.settings_transcription_delete),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
                                 }
                             }
+                        }
 
-                            engineAvailable -> {
+                        engineAvailable -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 TextButton(
                                     onClick = {
                                         failedModelId = null
@@ -407,7 +444,11 @@ fun SyncedTranscriptsSection() {
                                             }
                                     },
                                 ) {
-                                    Text(stringResource(R.string.settings_transcription_download))
+                                    Text(
+                                        text = stringResource(R.string.settings_transcription_download),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
                                 }
                             }
                         }
@@ -456,24 +497,31 @@ private fun PluginInstallCard(
             }
 
             is AsrPluginInstallState.Downloading -> {
+                LinearProgressIndicator(
+                    progress = { state.fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.accentOrange,
+                    trackColor = colors.borderSubtle,
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LinearProgressIndicator(
-                        progress = { state.fraction },
-                        modifier = Modifier.weight(1f),
-                        color = colors.accentOrange,
-                        trackColor = colors.borderSubtle,
-                    )
                     Text(
                         text = stringResource(R.string.settings_transcription_downloading, (state.fraction * 100).toInt()),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onCancelClick) {
-                        Text(stringResource(R.string.settings_transcription_cancel))
+                        Text(
+                            text = stringResource(R.string.settings_transcription_cancel),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }

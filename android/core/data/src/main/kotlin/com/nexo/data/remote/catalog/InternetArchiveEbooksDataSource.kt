@@ -155,6 +155,7 @@ fun mapInternetArchiveEbookSearchDoc(
     val identifier = doc.identifier.iaFirstString()?.trim().orEmpty()
     val title = doc.title.iaFirstString()?.trim().orEmpty()
     if (identifier.isEmpty() || title.isEmpty()) return null
+    if (title.contains("pdfdrive", ignoreCase = true)) return null
 
     val advertisedFormats = doc.format.iaStringList().map { it.lowercase() }
     val formats = linkedMapOf<String, String>()

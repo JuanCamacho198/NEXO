@@ -148,4 +148,49 @@ class InternetArchiveEbooksDataSourceTest {
             }
             assertTrue(transport.urls.isEmpty())
         }
+
+    @Test
+    fun searchFiltersOutPdfDriveTitlesCaseInsensitively() =
+        runTest {
+            val fixtureWithPdfDrive =
+                """
+                {
+                  "response": {
+                    "numFound": 3,
+                    "docs": [
+                      {
+                        "identifier": "donquijotedelam00cerv",
+                        "title": "Don Quijote de la Mancha",
+                        "creator": "Miguel de Cervantes",
+                        "language": ["spa"],
+                        "format": ["EPUB"]
+                      },
+                      {
+                        "identifier": "atomic_habits_pdfdrive",
+                        "title": "Atomic Habits ( PDFDrive )",
+                        "creator": "James Clear",
+                        "language": "English",
+                        "format": ["Text PDF"]
+                      },
+                      {
+                        "identifier": "other_pdfdrive_copy",
+                        "title": "Some Book [pdfdrive.com]",
+                        "creator": "Anon",
+                        "language": "English",
+                        "format": ["EPUB"]
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            val transport = FakeTransport { CatalogHttpResponse(200, fixtureWithPdfDrive) }
+            val ds = InternetArchiveEbooksDataSource(transport)
+
+            val result = ds.search("", page = 1)
+
+            assertEquals(
+                listOf("internet-archive-ebooks:donquijotedelam00cerv"),
+                result.books.map { it.id },
+            )
+        }
 }

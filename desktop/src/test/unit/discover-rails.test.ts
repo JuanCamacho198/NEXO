@@ -1626,4 +1626,38 @@ describe('discover rails — user-aware ranking (app language + library ownershi
     expect(owned.has('gutendex:84')).toBe(true);
     expect(owned.has('gutendex:999')).toBe(false);
   });
+
+  it('deduplicates books by normalized title within a rail, keeping the best-ranked / covered edition', () => {
+    const jekyllCoverless: CatalogBook = {
+      ...book('gutendex:42'),
+      title: 'The Strange Case of Dr. Jekyll and Mr. Hyde',
+      coverUrl: null,
+      languages: ['en'],
+    };
+    const jekyllCovered: CatalogBook = {
+      ...book('gutendex:43'),
+      title: 'the strange case of dr jekyll and mr hyde!',
+      coverUrl: 'https://covers.example.org/43.jpg',
+      languages: ['en'],
+    };
+    const jekyllThird: CatalogBook = {
+      ...book('gutendex:44'),
+      title: 'The Strange Case of Dr. Jekyll and Mr. Hyde.',
+      coverUrl: 'https://covers.example.org/44.jpg',
+      languages: ['en'],
+    };
+    const frankenstein: CatalogBook = {
+      ...book('gutendex:84'),
+      title: 'Frankenstein',
+      languages: ['en'],
+    };
+
+    const ranked = rankRailBooksForUser(
+      [jekyllCoverless, jekyllCovered, frankenstein, jekyllThird],
+      null,
+      new Set(),
+    );
+
+    expect(ranked.map((item) => item.id)).toEqual(['gutendex:43', 'gutendex:84']);
+  });
 });

@@ -16,6 +16,7 @@ object CoilModule {
     private const val READ_TIMEOUT_SECONDS = 30L
     private const val MEMORY_CACHE_SIZE_PERCENT = 0.15
     private const val DISK_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
+    private const val USER_AGENT = "Nexo/1.0 (https://github.com/JuanCamacho198/NEXO)"
 
     fun imageLoader(context: Context): ImageLoader {
         val okHttpClient =
@@ -24,7 +25,15 @@ object CoilModule {
                 .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
-                .build()
+                .addInterceptor { chain ->
+                    val request =
+                        chain
+                            .request()
+                            .newBuilder()
+                            .header("User-Agent", USER_AGENT)
+                            .build()
+                    chain.proceed(request)
+                }.build()
 
         return ImageLoader
             .Builder(context)

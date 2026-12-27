@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -268,9 +269,11 @@ fun ContinueReadingCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(NexoDimens.spacingSm),
                 ) {
-                    LastReadText(updatedAtEpochMillis = book.progressUpdatedAtEpochMillis)
+                    Box(modifier = Modifier.weight(1f)) {
+                        LastReadText(updatedAtEpochMillis = book.progressUpdatedAtEpochMillis)
+                    }
                     PlayButton(onClick = { onContinueReading(book.id, book.filePath, book.format) })
                 }
             }
@@ -319,7 +322,7 @@ private fun PlayButton(onClick: () -> Unit) {
     Box(
         modifier =
             Modifier
-                .size(PlayButtonSize)
+                .requiredSize(PlayButtonSize)
                 .pressScaleClickable(shape = RoundedCornerShape(16.dp), onClickLabel = label, onClick = onClick)
                 .background(colors.accentOrange),
         contentAlignment = Alignment.Center,

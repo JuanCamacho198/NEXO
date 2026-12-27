@@ -258,10 +258,15 @@ export function resolveArchiveEbookFiles(
   return { formats, downloadUrl };
 }
 
+function isPdfDriveTitle(title: string): boolean {
+  return title.toLowerCase().includes('pdfdrive');
+}
+
 export function mapArchiveEbookSearchDoc(doc: ArchiveEbookSearchDoc): CatalogBook | null {
   const identifier = firstText(doc.identifier);
   if (identifier === '') return null;
   const title = cleanArchiveText(doc.title) || identifier;
+  if (isPdfDriveTitle(title)) return null;
   const { formats, downloadUrl } = inferSearchFormats(identifier, doc.format);
   const book: CatalogBook = {
     id: `${INTERNET_ARCHIVE_EBOOKS_ID_PREFIX}${identifier}`,

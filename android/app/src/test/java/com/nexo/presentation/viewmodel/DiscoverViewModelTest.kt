@@ -3006,6 +3006,47 @@ class DiscoverViewModelTest {
     }
 
     @Test
+    fun rankRailBooksForUser_deduplicatesByNormalizedTitleKeepingBestRankedWithCover() {
+        val jekyllCoverless =
+            railBook(
+                "gutendex:42",
+                BUILTIN_GUTENDEX,
+                "The Strange Case of Dr. Jekyll and Mr. Hyde",
+                coverUrl = null,
+            )
+        val jekyllCovered =
+            railBook(
+                "gutendex:43",
+                BUILTIN_GUTENDEX,
+                "the strange case of dr jekyll and mr hyde!",
+                coverUrl = "https://covers.example/43.jpg",
+            )
+        val jekyllThird =
+            railBook(
+                "gutendex:44",
+                BUILTIN_GUTENDEX,
+                "The Strange Case of Dr. Jekyll and Mr. Hyde.",
+                coverUrl = "https://covers.example/44.jpg",
+            )
+        val frankenstein =
+            railBook(
+                "gutendex:84",
+                BUILTIN_GUTENDEX,
+                "Frankenstein",
+                coverUrl = "https://covers.example/84.jpg",
+            )
+
+        val ranked =
+            rankRailBooksForUser(
+                books = listOf(jekyllCoverless, jekyllCovered, frankenstein, jekyllThird),
+                preferredLang = null,
+                ownedSourceIds = emptySet(),
+            )
+
+        assertEquals(listOf("gutendex:43", "gutendex:84"), ranked.map { it.id })
+    }
+
+    @Test
     fun idleRails_pushOwnedLibraryBooksToEndAndPrioritizeActiveLanguage() =
         runTest {
             val ownedBook =
