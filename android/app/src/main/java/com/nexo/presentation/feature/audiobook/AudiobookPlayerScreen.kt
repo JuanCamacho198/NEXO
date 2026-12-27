@@ -333,6 +333,7 @@ private fun AudiobookPlayerContent(
                         onOpenSpeed = { showSpeedSheet = true },
                         onDownloadOffline = controller.offlineDownload::download,
                         onCancelOfflineDownload = controller.offlineDownload::cancel,
+                        onRemoveOfflineAudio = controller::removeOfflineAudio,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                     FollowAlongPeekCard(
@@ -467,6 +468,8 @@ private fun AudiobookPlayerContent(
                 controller.seekTo(index, 0L)
                 showChaptersSheet = false
             },
+            onDownloadChapter = controller::downloadChapter,
+            onDeleteChapterDownload = controller::deleteChapterDownload,
             onDismiss = { showChaptersSheet = false },
         )
     }

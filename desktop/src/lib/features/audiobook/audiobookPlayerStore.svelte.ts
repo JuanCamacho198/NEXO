@@ -1,10 +1,16 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import {
+  deleteChapterDownload,
   downloadAudiobook,
+  downloadAudiobookChapter,
   getAudiobookTracks,
+  removeOfflineAudio,
   saveAudiobookTracks,
+  type DownloadAudiobookChapterInput,
   type DownloadAudiobookInput,
   type DownloadAudiobookResult,
+  type DownloadedAudiobookTrack,
+  type RemoveOfflineAudioResult,
   type SaveAudiobookTrackInput,
 } from '$lib/shared/api/audiobookApi';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
@@ -143,6 +149,12 @@ export type AudiobookPlayerDeps = {
   convertFileSrc: (path: string) => string | Promise<string>;
   fileExists?: (path: string) => Promise<boolean> | boolean;
   downloadTracks?: (input: DownloadAudiobookInput) => Promise<DownloadAudiobookResult>;
+  downloadChapter?: (input: DownloadAudiobookChapterInput) => Promise<DownloadedAudiobookTrack>;
+  removeOfflineAudio?: (bookId: string) => Promise<RemoveOfflineAudioResult>;
+  deleteChapterDownload?: (
+    bookId: string,
+    trackIndex: number,
+  ) => Promise<RemoveOfflineAudioResult>;
   saveTracks?: (bookId: string, tracks: SaveAudiobookTrackInput[]) => Promise<void>;
   createAudioGraph?: AudioEffectGraphFactory;
   now?: () => number;
@@ -278,6 +290,8 @@ export class AudiobookPlayerStore {
   error = $state<string | null>(null);
   isLoading = $state(false);
   isDownloadingOffline = $state(false);
+  downloadingChapterIndices = $state<number[]>([]);
+  isRemovingOfflineAudio = $state(false);
   offlineDownloadError = $state<string | null>(null);
   volumeBoost = $state<AudiobookVolumeBoost>(readVolumeBoostPreference());
   skipSilence = $state<boolean>(readSkipSilencePreference());
@@ -298,6 +312,12 @@ export class AudiobookPlayerStore {
     return this.tracks.filter(
       (track) => track.localPath.trim() === '' && (track.remoteUrl ?? '').trim() !== '',
     ).length;
+  }
+
+  get hasRemovableOfflineAudio(): boolean {
+    return this.tracks.some(
+      (track) => track.localPath.trim() !== '' && (track.remoteUrl ?? '').trim() !== '',
+    );
   }
 
   get isSilenceBoosted(): boolean {
@@ -535,6 +555,124 @@ export class AudiobookPlayerStore {
       this.offlineDownloadError = err instanceof Error ? err.message : String(err);
     } finally {
       this.isDownloadingOffline = false;
+    }
+  }
+
+  async downloadChapter(trackIndex: number): Promise<void> {
+    if (!this.bookId) return;
+    if (this.downloadingChapterIndices.includes(trackIndex)) return;
+    const bookId = this.bookId;
+    const target = this.tracks.find((track) => track.trackIndex === trackIndex);
+    if (!target) return;
+    const remoteUrl = (target.remoteUrl ?? '').trim();
+    if (target.localPath.trim() !== '' || remoteUrl === '') return;
+    const downloadChapterFn = this.deps.downloadChapter;
+    const saveTracks = this.deps.saveTracks;
+    if (!downloadChapterFn || !saveTracks) return;
+
+    this.downloadingChapterIndices = [...this.downloadingChapterIndices, trackIndex];
+    this.offlineDownloadError = null;
+    try {
+      const downloaded = await downloadChapterFn({
+        transferId: crypto.randomUUID(),
+        bookId,
+        track: {
+          index: target.trackIndex,
+          remoteUrl,
+          byteSize: target.byteSize,
+        },
+      });
+      if (this.bookId !== bookId) return;
+      const merged: SaveAudiobookTrackInput[] = this.tracks.map((track) => {
+        if (track.trackIndex !== downloaded.index) {
+          return {
+            trackIndex: track.trackIndex,
+            title: track.title,
+            localPath: track.localPath,
+            remoteUrl: track.remoteUrl,
+            durationMs: track.durationMs,
+            byteSize: track.byteSize,
+          };
+        }
+        return {
+          trackIndex: track.trackIndex,
+          title: track.title,
+          localPath: downloaded.localPath,
+          remoteUrl: track.remoteUrl,
+          durationMs: track.durationMs,
+          byteSize: downloaded.bytes > 0 ? downloaded.bytes : track.byteSize,
+        };
+      });
+      await saveTracks(bookId, merged);
+      if (this.bookId !== bookId) return;
+      await this.applyLocalTrackPaths([
+        { index: downloaded.index, localPath: downloaded.localPath },
+      ]);
+      const updated = this.tracks.find((track) => track.trackIndex === downloaded.index);
+      if (updated && downloaded.bytes > 0) {
+        updated.byteSize = downloaded.bytes;
+      }
+    } catch (err) {
+      if (this.bookId === bookId) {
+        this.offlineDownloadError = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      this.downloadingChapterIndices = this.downloadingChapterIndices.filter(
+        (idx) => idx !== trackIndex,
+      );
+    }
+  }
+
+  async deleteChapterDownload(trackIndex: number): Promise<void> {
+    if (!this.bookId) return;
+    const bookId = this.bookId;
+    const target = this.tracks.find((track) => track.trackIndex === trackIndex);
+    if (!target) return;
+    const remoteUrl = (target.remoteUrl ?? '').trim();
+    if (target.localPath.trim() === '' || remoteUrl === '') return;
+    const deleteChapterFn = this.deps.deleteChapterDownload;
+    if (!deleteChapterFn) return;
+
+    this.offlineDownloadError = null;
+    try {
+      await deleteChapterFn(bookId, trackIndex);
+      if (this.bookId !== bookId) return;
+      const track = this.tracks.find((candidate) => candidate.trackIndex === trackIndex);
+      if (track && (track.remoteUrl ?? '').trim() !== '') {
+        track.localPath = '';
+        track.url = track.remoteUrl!;
+      }
+    } catch (err) {
+      if (this.bookId === bookId) {
+        this.offlineDownloadError = err instanceof Error ? err.message : String(err);
+      }
+    }
+  }
+
+  async removeOfflineAudio(): Promise<void> {
+    if (!this.bookId || this.isRemovingOfflineAudio || !this.hasRemovableOfflineAudio) return;
+    const bookId = this.bookId;
+    const removeFn = this.deps.removeOfflineAudio;
+    if (!removeFn) return;
+
+    this.isRemovingOfflineAudio = true;
+    this.offlineDownloadError = null;
+    try {
+      await removeFn(bookId);
+      if (this.bookId !== bookId) return;
+      for (const track of this.tracks) {
+        const remoteUrl = (track.remoteUrl ?? '').trim();
+        if (remoteUrl !== '') {
+          track.localPath = '';
+          track.url = remoteUrl;
+        }
+      }
+    } catch (err) {
+      if (this.bookId === bookId) {
+        this.offlineDownloadError = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      this.isRemovingOfflineAudio = false;
     }
   }
 
@@ -824,6 +962,8 @@ export class AudiobookPlayerStore {
     this.error = null;
     this.isLoading = false;
     this.isDownloadingOffline = false;
+    this.downloadingChapterIndices = [];
+    this.isRemovingOfflineAudio = false;
     this.offlineDownloadError = null;
     this.sleepTimerMode = 'off';
     this.sleepTimerRemainingMs = null;
@@ -1353,6 +1493,9 @@ const defaultDeps: AudiobookPlayerDeps = {
   convertFileSrc: (path) => convertFileSrc(path),
   fileExists: (path) => libraryAdapter.fileExists(path),
   downloadTracks: (input) => downloadAudiobook(input),
+  downloadChapter: (input) => downloadAudiobookChapter(input),
+  removeOfflineAudio: (bookId) => removeOfflineAudio(bookId),
+  deleteChapterDownload: (bookId, trackIndex) => deleteChapterDownload(bookId, trackIndex),
   saveTracks: (bookId, tracks) => saveAudiobookTracks(bookId, tracks),
   createAudioGraph: createWebAudioEffectGraph,
   getMediaSession: () => {

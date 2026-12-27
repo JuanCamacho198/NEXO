@@ -364,6 +364,12 @@ class AudiobookPlayerController(
         note: String? = null,
     ) = highlights.add(range = range, text = text, color = color, note = note)
 
+    fun downloadChapter(trackIndex: Int) = offlineDownload.downloadChapter(trackIndex)
+
+    fun deleteChapterDownload(trackIndex: Int) = offlineDownload.deleteChapterDownload(trackIndex)
+
+    fun removeOfflineAudio() = offlineDownload.removeOfflineAudio()
+
     fun pauseForOverlay() {
         if (wasPlayingBeforeOverlay) return
         val current = _state.value

@@ -1120,6 +1120,11 @@ export const messagesEs: Record<MessageKey, string> = {
   'audiobook.player.downloadOffline': 'Descargar para offline',
   'audiobook.player.downloadingOffline': 'Descargando para offline…',
   'audiobook.player.downloadOfflineFailed': 'No se pudieron descargar los capítulos restantes.',
+  'audiobook.player.downloadChapter': 'Descargar capítulo',
+  'audiobook.player.downloadingChapter': 'Descargando capítulo…',
+  'audiobook.player.deleteChapterDownload': 'Eliminar descarga del capítulo',
+  'audiobook.player.removeOfflineKeepStreaming':
+    'Quitar descarga offline (mantener en streaming)',
   'audiobook.player.skipSilence': 'Omitir silencios',
   'audiobook.player.voiceBoost': 'Mejora de voz',
   'audiobook.player.effectsRequireOffline':

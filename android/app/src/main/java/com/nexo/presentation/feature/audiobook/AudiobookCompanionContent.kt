@@ -24,6 +24,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
@@ -111,10 +113,15 @@ internal fun CompanionSectionTitle(
 internal fun CompanionChaptersSection(
     state: AudiobookPlaybackUiState,
     onSelectTrack: (Int) -> Unit,
+    onDownloadChapter: (Int) -> Unit = {},
+    onDeleteChapterDownload: (Int) -> Unit = {},
 ) {
     val colors = nexoColors
     state.tracks.forEachIndexed { index, track ->
         val current = index == state.currentTrackIndex
+        val hasRemote = !track.remoteUrl.isNullOrBlank()
+        val isLocal = !track.localPath.isNullOrBlank()
+        val isDownloading = track.trackIndex in state.downloadingChapterIndices
         Row(
             modifier =
                 Modifier
@@ -141,6 +148,44 @@ internal fun CompanionChaptersSection(
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
             )
+            if (hasRemote) {
+                Spacer(modifier = Modifier.width(4.dp))
+                when {
+                    isDownloading -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(6.dp).size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accentOrange,
+                        )
+                    }
+                    !isLocal -> {
+                        IconButton(
+                            onClick = { onDownloadChapter(track.trackIndex) },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = stringResource(R.string.audiobook_player_download_chapter),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    else -> {
+                        IconButton(
+                            onClick = { onDeleteChapterDownload(track.trackIndex) },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.audiobook_player_delete_chapter_download),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

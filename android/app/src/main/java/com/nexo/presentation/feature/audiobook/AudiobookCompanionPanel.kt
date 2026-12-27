@@ -301,6 +301,8 @@ internal fun CompanionPanel(
                             CompanionChaptersSection(
                                 state = state,
                                 onSelectTrack = { index -> controller.seekTo(index, 0L) },
+                                onDownloadChapter = controller::downloadChapter,
+                                onDeleteChapterDownload = controller::deleteChapterDownload,
                             )
                             Spacer(modifier = Modifier.height(18.dp))
                             CompanionSectionTitle(

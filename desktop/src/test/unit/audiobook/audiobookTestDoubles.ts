@@ -125,6 +125,9 @@ export type HarnessOverrides = {
   convertFileSrc?: (path: string) => string | Promise<string>;
   fileExists?: (path: string) => Promise<boolean> | boolean;
   downloadTracks?: NonNullable<AudiobookPlayerDeps['downloadTracks']>;
+  downloadChapter?: NonNullable<AudiobookPlayerDeps['downloadChapter']>;
+  removeOfflineAudio?: NonNullable<AudiobookPlayerDeps['removeOfflineAudio']>;
+  deleteChapterDownload?: NonNullable<AudiobookPlayerDeps['deleteChapterDownload']>;
   saveTracks?: NonNullable<AudiobookPlayerDeps['saveTracks']>;
   createAudioGraph?: NonNullable<AudiobookPlayerDeps['createAudioGraph']>;
   saveReadingSession?: AudiobookPlayerDeps['saveReadingSession'];
@@ -164,6 +167,28 @@ export function createPlayerHarness(overrides: HarnessOverrides = {}) {
         throw new Error('downloadTracks not configured');
       }),
   );
+  const downloadChapter = vi.fn(
+    overrides.downloadChapter ??
+      (async () => {
+        throw new Error('downloadChapter not configured');
+      }),
+  );
+  const removeOfflineAudio = vi.fn(
+    overrides.removeOfflineAudio ??
+      (async (bookId: string) => ({
+        bookId,
+        removedFiles: 0,
+        bytesFreed: 0,
+      })),
+  );
+  const deleteChapterDownload = vi.fn(
+    overrides.deleteChapterDownload ??
+      (async (bookId: string) => ({
+        bookId,
+        removedFiles: 0,
+        bytesFreed: 0,
+      })),
+  );
   const saveTracks = vi.fn(overrides.saveTracks ?? (async () => {}));
   const createAudioGraph = vi.fn(overrides.createAudioGraph ?? (() => null));
 
@@ -178,6 +203,9 @@ export function createPlayerHarness(overrides: HarnessOverrides = {}) {
     convertFileSrc,
     fileExists,
     downloadTracks,
+    downloadChapter,
+    removeOfflineAudio,
+    deleteChapterDownload,
     saveTracks,
     createAudioGraph,
     getMediaSession: () => mediaSession,
@@ -201,6 +229,9 @@ export function createPlayerHarness(overrides: HarnessOverrides = {}) {
     convertFileSrc,
     fileExists,
     downloadTracks,
+    downloadChapter,
+    removeOfflineAudio,
+    deleteChapterDownload,
     saveTracks,
     createAudioGraph,
   };

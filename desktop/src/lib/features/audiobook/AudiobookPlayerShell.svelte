@@ -366,6 +366,7 @@
     onSetPlaybackRate={handleSetPlaybackRate}
     onAddBookmark={() => void bookmarkUi.addBookmark()}
     onDownloadOffline={() => void player.downloadMissingTracks()}
+    onRemoveOfflineAudio={() => void player.removeOfflineAudio()}
   />
 {/snippet}
 
@@ -384,6 +385,9 @@
       activeTab={companionTab}
       onTabChange={(tab) => (companionTab = tab)}
       onSelectChapter={handleSelectChapter}
+      downloadingChapterIndices={player.downloadingChapterIndices}
+      onDownloadChapter={(trackIndex) => void player.downloadChapter(trackIndex)}
+      onDeleteChapterDownload={(trackIndex) => void player.deleteChapterDownload(trackIndex)}
       onSelectBookmark={handleSelectBookmark}
       onDeleteBookmark={bookmarkUi.removeBookmark}
       cues={transcript.cues}

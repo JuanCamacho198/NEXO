@@ -1008,4 +1008,115 @@ describe('AudiobookPlayerStore', () => {
     second.store.skipForward();
     expect(second.store.positionMs).toBe(47_000);
   });
+
+  it('downloads a single chapter offline, persists track manifest, and updates in-memory url', async () => {
+    const streamingTracks = smallTracks().map((track) => ({ ...track, localPath: '' }));
+    const harness = createPlayerHarness({
+      tracks: streamingTracks,
+      downloadChapter: async (input) => ({
+        index: input.track.index,
+        localPath: `/data/books/audiobooks/${input.bookId}/00${input.track.index + 1}.mp3`,
+        bytes: 4096,
+      }),
+    });
+    const { store, downloadChapter, saveTracks } = harness;
+
+    await store.openAndPlay(BOOK_ID);
+    expect(store.tracks[1]!.localPath).toBe('');
+    expect(store.tracks[1]!.url).toBe('https://example.org/002.mp3');
+    expect(store.hasRemovableOfflineAudio).toBe(false);
+
+    await store.downloadChapter(1);
+
+    expect(downloadChapter).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookId: BOOK_ID,
+        track: expect.objectContaining({
+          index: 1,
+          remoteUrl: 'https://example.org/002.mp3',
+        }),
+      }),
+    );
+    expect(saveTracks).toHaveBeenCalledWith(
+      BOOK_ID,
+      expect.arrayContaining([
+        expect.objectContaining({ trackIndex: 0, localPath: '' }),
+        expect.objectContaining({
+          trackIndex: 1,
+          localPath: '/data/books/audiobooks/book-1/002.mp3',
+          byteSize: 4096,
+        }),
+      ]),
+    );
+    expect(store.tracks[1]!.localPath).toBe('/data/books/audiobooks/book-1/002.mp3');
+    expect(store.tracks[1]!.url).toBe(
+      'asset://localhost/%2Fdata%2Fbooks%2Faudiobooks%2Fbook-1%2F002.mp3',
+    );
+    expect(store.tracks[0]!.localPath).toBe('');
+    expect(store.downloadingChapterIndices).toEqual([]);
+    expect(store.hasRemovableOfflineAudio).toBe(true);
+    expect(store.offlineDownloadError).toBeNull();
+  });
+
+  it('deletes a single chapter download while keeping remoteUrl for streaming', async () => {
+    const harness = createPlayerHarness({
+      deleteChapterDownload: async (bookId) => ({
+        bookId,
+        removedFiles: 1,
+        bytesFreed: 1024,
+      }),
+    });
+    const { store, deleteChapterDownload } = harness;
+
+    await store.openAndPlay(BOOK_ID);
+    expect(store.isFullyOffline).toBe(true);
+
+    await store.deleteChapterDownload(0);
+
+    expect(deleteChapterDownload).toHaveBeenCalledWith(BOOK_ID, 0);
+    expect(store.tracks[0]!.localPath).toBe('');
+    expect(store.tracks[0]!.url).toBe('https://example.org/001.mp3');
+    expect(store.tracks[1]!.localPath).toBe('/data/books/audiobooks/book-1/002.mp3');
+    expect(store.isFullyOffline).toBe(false);
+    expect(store.hasRemovableOfflineAudio).toBe(true);
+  });
+
+  it('removes all offline audio while keeping streaming tracks and preserving local-only tracks', async () => {
+    const mixedTracks = [
+      ...smallTracks(),
+      {
+        id: 'book-1#2',
+        bookId: BOOK_ID,
+        trackIndex: 2,
+        title: 'Local Bonus',
+        localPath: '/data/books/audiobooks/book-1/003.mp3',
+        remoteUrl: null,
+        durationMs: 15_000,
+        byteSize: 512,
+      },
+    ];
+    const harness = createPlayerHarness({
+      tracks: mixedTracks,
+      removeOfflineAudio: async (bookId) => ({
+        bookId,
+        removedFiles: 2,
+        bytesFreed: 3072,
+      }),
+    });
+    const { store, removeOfflineAudio } = harness;
+
+    await store.openAndPlay(BOOK_ID);
+    expect(store.hasRemovableOfflineAudio).toBe(true);
+
+    await store.removeOfflineAudio();
+
+    expect(removeOfflineAudio).toHaveBeenCalledWith(BOOK_ID);
+    expect(store.tracks[0]!.localPath).toBe('');
+    expect(store.tracks[0]!.url).toBe('https://example.org/001.mp3');
+    expect(store.tracks[1]!.localPath).toBe('');
+    expect(store.tracks[1]!.url).toBe('https://example.org/002.mp3');
+    expect(store.tracks[2]!.localPath).toBe('/data/books/audiobooks/book-1/003.mp3');
+    expect(store.hasRemovableOfflineAudio).toBe(false);
+    expect(store.isRemovingOfflineAudio).toBe(false);
+  });
 });

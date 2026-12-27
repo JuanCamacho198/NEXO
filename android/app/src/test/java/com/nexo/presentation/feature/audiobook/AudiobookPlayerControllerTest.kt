@@ -1,5 +1,6 @@
 package com.nexo.presentation.feature.audiobook
 
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.entity.AudiobookTrackEntity
 import com.nexo.data.sync.AudiobookProgressCodec
@@ -206,6 +207,7 @@ class AudiobookPlayerControllerTest {
         val statsRepository: ReadingStatsRepository,
         val audioSettingsStore: FakeAudioSettingsStore,
         val playbackSpeedStore: FakePlaybackSpeedStore,
+        val tracksState: MutableList<AudiobookTrackEntity>,
     )
 
     private fun createHarness(
@@ -215,9 +217,12 @@ class AudiobookPlayerControllerTest {
         bookmarks: List<Bookmark> = emptyList(),
         audioSettings: AudiobookAudioSettings = AudiobookAudioSettings(),
         playbackSpeedStore: FakePlaybackSpeedStore = FakePlaybackSpeedStore(),
+        initialTracks: List<AudiobookTrackEntity> = trackEntities,
+        offlineDownloader: AudiobookDownloader? = null,
     ): Harness {
+        val tracksState = initialTracks.toMutableList()
         val trackDao = mockk<AudiobookTrackDao>()
-        coEvery { trackDao.getTracksForBook(bookId) } returns trackEntities
+        coEvery { trackDao.getTracksForBook(bookId) } answers { tracksState.toList() }
         coEvery { trackDao.getTracksForBook(secondBookId) } returns trackEntities
         val libraryRepository = mockk<LibraryRepository>()
         coEvery { libraryRepository.getBookById(bookId, TEST_USER_ID) } returns book
@@ -268,6 +273,7 @@ class AudiobookPlayerControllerTest {
                 scope = scope,
                 clock = { testScheduler.currentTime },
                 persistIntervalMs = 10_000L,
+                offlineDownloader = offlineDownloader,
                 audioSettingsStore = audioSettingsStore,
                 readingStatsRepository = statsRepository,
                 playbackSpeedStore = playbackSpeedStore,
@@ -284,6 +290,7 @@ class AudiobookPlayerControllerTest {
             statsRepository,
             audioSettingsStore,
             playbackSpeedStore,
+            tracksState,
         )
     }
 
@@ -1129,6 +1136,115 @@ class AudiobookPlayerControllerTest {
                 assertTrue(state.skipSilence)
                 assertEquals(30, state.skipBackSeconds)
                 assertEquals(45, state.skipForwardSeconds)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `downloadChapter delegates to AudiobookDownloader and refreshes track state`() =
+        runTest {
+            val streamingTracks = trackEntities.map { it.copy(localPath = "") }
+            val downloadedChapter1 = trackEntities[1]
+            val downloader = mockk<AudiobookDownloader>()
+            lateinit var harness: Harness
+            coEvery { downloader.downloadChapter(bookId, 1, any()) } coAnswers {
+                harness.tracksState[1] = downloadedChapter1
+                Result.success(downloadedChapter1)
+            }
+            harness =
+                createHarness(
+                    testScheduler,
+                    initialTracks = streamingTracks,
+                    offlineDownloader = downloader,
+                )
+            try {
+                harness.controller.playBook(bookId)
+                assertFalse(harness.controller.state.value.hasRemovableOfflineAudio)
+
+                harness.controller.downloadChapter(1)
+                runCurrent()
+
+                coVerify(exactly = 1) { downloader.downloadChapter(bookId, 1, any()) }
+                val state = harness.controller.state.value
+                assertEquals("", state.tracks[0].localPath)
+                assertEquals(downloadedChapter1.localPath, state.tracks[1].localPath)
+                assertTrue(state.downloadingChapterIndices.isEmpty())
+                assertTrue(state.hasRemovableOfflineAudio)
+                assertFalse(state.isOfflineDownloaded)
+                assertFalse(state.offlineDownloadError)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `deleteChapterDownload delegates to AudiobookDownloader and refreshes track to streaming`() =
+        runTest {
+            val downloader = mockk<AudiobookDownloader>()
+            lateinit var harness: Harness
+            coEvery { downloader.deleteChapterDownload(bookId, 0) } coAnswers {
+                harness.tracksState[0] = harness.tracksState[0].copy(localPath = "")
+                true
+            }
+            harness =
+                createHarness(
+                    testScheduler,
+                    initialTracks = trackEntities,
+                    offlineDownloader = downloader,
+                )
+            try {
+                harness.controller.playBook(bookId)
+                assertTrue(harness.controller.state.value.hasRemovableOfflineAudio)
+
+                harness.controller.deleteChapterDownload(0)
+                runCurrent()
+
+                coVerify(exactly = 1) { downloader.deleteChapterDownload(bookId, 0) }
+                val state = harness.controller.state.value
+                assertEquals("", state.tracks[0].localPath)
+                assertEquals("https://example.invalid/001.mp3", state.tracks[0].remoteUrl)
+                assertEquals(trackEntities[1].localPath, state.tracks[1].localPath)
+                assertFalse(state.isOfflineDownloaded)
+                assertTrue(state.hasRemovableOfflineAudio)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `removeOfflineAudio delegates to AudiobookDownloader and keeps tracks in streaming mode`() =
+        runTest {
+            val downloader = mockk<AudiobookDownloader>()
+            lateinit var harness: Harness
+            coEvery { downloader.removeOfflineAudio(bookId) } coAnswers {
+                for (i in harness.tracksState.indices) {
+                    if (!harness.tracksState[i].remoteUrl.isNullOrBlank()) {
+                        harness.tracksState[i] = harness.tracksState[i].copy(localPath = "")
+                    }
+                }
+                true
+            }
+            harness =
+                createHarness(
+                    testScheduler,
+                    initialTracks = trackEntities,
+                    offlineDownloader = downloader,
+                )
+            try {
+                harness.controller.playBook(bookId)
+                assertTrue(harness.controller.state.value.hasRemovableOfflineAudio)
+
+                harness.controller.removeOfflineAudio()
+                runCurrent()
+
+                coVerify(exactly = 1) { downloader.removeOfflineAudio(bookId) }
+                val state = harness.controller.state.value
+                assertTrue(state.tracks.all { it.localPath.isNullOrBlank() })
+                assertTrue(state.tracks.all { !it.remoteUrl.isNullOrBlank() })
+                assertFalse(state.isOfflineDownloaded)
+                assertFalse(state.hasRemovableOfflineAudio)
+                assertFalse(state.isRemovingOfflineAudio)
             } finally {
                 harness.scope.cancel()
             }

@@ -1092,6 +1092,9 @@
     <string name="audiobook_player_downloading_offline">Descargando para offline...</string>
     <string name="audiobook_player_download_failed">Error al descargar. Toca para reintentar.</string>
     <string name="audiobook_player_available_offline">Disponible offline</string>
+    <string name="audiobook_player_download_chapter">Descargar capítulo</string>
+    <string name="audiobook_player_delete_chapter_download">Eliminar descarga del capítulo</string>
+    <string name="audiobook_player_remove_offline_keep_streaming">Quitar descarga offline (mantener en streaming)</string>
     <string name="audiobook_player_follow_along">Seguir leyendo</string>
     <string name="audiobook_player_follow_tab_audio">Audio</string>
     <string name="audiobook_player_follow_tab_text">Texto</string>

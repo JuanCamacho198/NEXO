@@ -1088,6 +1088,9 @@
     <string name="audiobook_player_downloading_offline">Downloading for offline...</string>
     <string name="audiobook_player_download_failed">Download failed. Tap to retry.</string>
     <string name="audiobook_player_available_offline">Available offline</string>
+    <string name="audiobook_player_download_chapter">Download chapter</string>
+    <string name="audiobook_player_delete_chapter_download">Remove chapter download</string>
+    <string name="audiobook_player_remove_offline_keep_streaming">Remove offline download (keep streaming)</string>
     <string name="audiobook_player_follow_along">Follow along</string>
     <string name="audiobook_player_follow_tab_audio">Audio</string>
     <string name="audiobook_player_follow_tab_text">Text</string>

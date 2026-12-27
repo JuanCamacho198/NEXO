@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +73,7 @@ internal fun FullPlayerBody(
     onOpenSpeed: () -> Unit,
     onDownloadOffline: () -> Unit,
     onCancelOfflineDownload: () -> Unit = {},
+    onRemoveOfflineAudio: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
@@ -157,7 +159,7 @@ internal fun FullPlayerBody(
             onSpeed = onOpenSpeed,
             onBookmark = controller.bookmarks::addBookmark,
         )
-        if (state.hasStreamingTracks || state.isOfflineDownloaded) {
+        if (state.hasStreamingTracks || state.isOfflineDownloaded || state.hasRemovableOfflineAudio) {
             Spacer(modifier = Modifier.height(12.dp))
             if (state.isOfflineDownloaded) {
                 Text(
@@ -165,7 +167,7 @@ internal fun FullPlayerBody(
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.accentGreen,
                 )
-            } else {
+            } else if (state.hasStreamingTracks) {
                 if (state.isDownloadingOffline) {
                     FilledTonalButton(
                         onClick = onCancelOfflineDownload,
@@ -193,6 +195,19 @@ internal fun FullPlayerBody(
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
+                }
+            }
+            if (!state.isDownloadingOffline && state.hasRemovableOfflineAudio) {
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(
+                    onClick = onRemoveOfflineAudio,
+                    enabled = !state.isRemovingOfflineAudio,
+                ) {
+                    Text(
+                        text = stringResource(R.string.audiobook_player_remove_offline_keep_streaming),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                    )
                 }
             }
         }

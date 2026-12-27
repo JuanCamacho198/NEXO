@@ -54,12 +54,16 @@ data class AudiobookPlaybackUiState(
     val isDownloadingOffline: Boolean = false,
     val isOfflineDownloaded: Boolean = false,
     val offlineDownloadError: Boolean = false,
+    val downloadingChapterIndices: Set<Int> = emptySet(),
+    val isRemovingOfflineAudio: Boolean = false,
     val skipSilence: Boolean = false,
     val volumeBoost: AudiobookVolumeBoost = AudiobookVolumeBoost.OFF,
     val skipBackSeconds: Int = DEFAULT_SKIP_BACK_SECONDS,
     val skipForwardSeconds: Int = DEFAULT_SKIP_FORWARD_SECONDS,
 ) {
     val hasStreamingTracks: Boolean get() = tracks.any { it.localPath.isNullOrBlank() }
+    val hasRemovableOfflineAudio: Boolean
+        get() = tracks.any { !it.localPath.isNullOrBlank() && !it.remoteUrl.isNullOrBlank() }
     val currentTrack: AudiobookTrack? get() = tracks.getOrNull(currentTrackIndex)
 
     val overallProgress: Float

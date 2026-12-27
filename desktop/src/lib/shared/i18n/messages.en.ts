@@ -1094,6 +1094,10 @@ export const messagesEn = {
   'audiobook.player.downloadOffline': 'Download offline',
   'audiobook.player.downloadingOffline': 'Downloading for offline…',
   'audiobook.player.downloadOfflineFailed': 'Could not download the remaining chapters.',
+  'audiobook.player.downloadChapter': 'Download chapter',
+  'audiobook.player.downloadingChapter': 'Downloading chapter…',
+  'audiobook.player.deleteChapterDownload': 'Remove chapter download',
+  'audiobook.player.removeOfflineKeepStreaming': 'Remove offline download (keep streaming)',
   'audiobook.player.skipSilence': 'Skip Silence',
   'audiobook.player.voiceBoost': 'Voice Boost',
   'audiobook.player.effectsRequireOffline':

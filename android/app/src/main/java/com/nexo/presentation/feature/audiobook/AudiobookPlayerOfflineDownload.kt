@@ -90,6 +90,147 @@ internal class AudiobookPlayerOfflineDownload(
         }
     }
 
+    fun downloadChapter(trackIndex: Int) {
+        val snapshot = state.value
+        val bookId = snapshot.bookId ?: return
+        val directDownloader = downloader ?: return
+        if (trackIndex in snapshot.downloadingChapterIndices) return
+        val target = snapshot.tracks.firstOrNull { it.trackIndex == trackIndex } ?: return
+        if (!target.localPath.isNullOrBlank() || target.remoteUrl.isNullOrBlank()) return
+
+        state.update { current ->
+            if (current.bookId == bookId) {
+                current.copy(
+                    downloadingChapterIndices = current.downloadingChapterIndices + trackIndex,
+                    offlineDownloadError = false,
+                )
+            } else {
+                current
+            }
+        }
+        scope.launch {
+            try {
+                val result = directDownloader.downloadChapter(bookId, trackIndex)
+                if (result.isSuccess) {
+                    refreshTracks(bookId, clearChapterIndex = trackIndex, hadError = false)
+                } else {
+                    state.update { current ->
+                        if (current.bookId == bookId) {
+                            current.copy(
+                                downloadingChapterIndices = current.downloadingChapterIndices - trackIndex,
+                                offlineDownloadError = true,
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (_: Throwable) {
+                state.update { current ->
+                    if (current.bookId == bookId) {
+                        current.copy(
+                            downloadingChapterIndices = current.downloadingChapterIndices - trackIndex,
+                            offlineDownloadError = true,
+                        )
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+    }
+
+    fun deleteChapterDownload(trackIndex: Int) {
+        val snapshot = state.value
+        val bookId = snapshot.bookId ?: return
+        val directDownloader = downloader ?: return
+        val target = snapshot.tracks.firstOrNull { it.trackIndex == trackIndex } ?: return
+        if (target.localPath.isNullOrBlank() || target.remoteUrl.isNullOrBlank()) return
+
+        scope.launch {
+            try {
+                directDownloader.deleteChapterDownload(bookId, trackIndex)
+                refreshTracks(bookId, hadError = false)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (_: Throwable) {
+                state.update { current ->
+                    if (current.bookId == bookId) {
+                        current.copy(offlineDownloadError = true)
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+    }
+
+    fun removeOfflineAudio() {
+        val snapshot = state.value
+        val bookId = snapshot.bookId ?: return
+        val directDownloader = downloader ?: return
+        if (snapshot.isRemovingOfflineAudio || !snapshot.hasRemovableOfflineAudio) return
+
+        state.update { current ->
+            if (current.bookId == bookId) {
+                current.copy(isRemovingOfflineAudio = true, offlineDownloadError = false)
+            } else {
+                current
+            }
+        }
+        scope.launch {
+            try {
+                directDownloader.removeOfflineAudio(bookId)
+                refreshTracks(bookId, clearRemoving = true, hadError = false)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (_: Throwable) {
+                state.update { current ->
+                    if (current.bookId == bookId) {
+                        current.copy(isRemovingOfflineAudio = false, offlineDownloadError = true)
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshTracks(
+        bookId: String,
+        clearChapterIndex: Int? = null,
+        clearRemoving: Boolean = false,
+        hadError: Boolean = false,
+    ) {
+        val updatedTracks =
+            runCatching { trackDao.getTracksForBook(bookId) }
+                .getOrDefault(emptyList())
+                .map { it.toDomain() }
+                .sortedBy { it.trackIndex }
+        state.update { current ->
+            if (current.bookId != bookId) {
+                current
+            } else {
+                val effectiveTracks = updatedTracks.ifEmpty { current.tracks }
+                val allOffline = effectiveTracks.isNotEmpty() && effectiveTracks.all { !it.localPath.isNullOrBlank() }
+                current.copy(
+                    tracks = effectiveTracks,
+                    isOfflineDownloaded = allOffline,
+                    offlineDownloadError = hadError,
+                    downloadingChapterIndices =
+                        if (clearChapterIndex != null) {
+                            current.downloadingChapterIndices - clearChapterIndex
+                        } else {
+                            current.downloadingChapterIndices
+                        },
+                    isRemovingOfflineAudio = if (clearRemoving) false else current.isRemovingOfflineAudio,
+                )
+            }
+        }
+    }
+
     private fun observe(
         bookId: String,
         sourceItemId: String,
