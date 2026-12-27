@@ -11,9 +11,21 @@ const val DEFAULT_AUDIOBOOK_PLAYBACK_SPEED: Float = 1.0f
 
 const val DEFAULT_AUDIOBOOK_PERSIST_INTERVAL_MS: Long = 10_000L
 
-const val SKIP_BACK_MS: Long = 15_000L
+val AUDIOBOOK_SKIP_INTERVAL_SECONDS: List<Int> = listOf(10, 15, 30, 45, 60)
 
-const val SKIP_FORWARD_MS: Long = 30_000L
+const val DEFAULT_SKIP_BACK_SECONDS: Int = 15
+
+const val DEFAULT_SKIP_FORWARD_SECONDS: Int = 30
+
+const val SKIP_BACK_MS: Long = DEFAULT_SKIP_BACK_SECONDS * 1_000L
+
+const val SKIP_FORWARD_MS: Long = DEFAULT_SKIP_FORWARD_SECONDS * 1_000L
+
+const val SMART_REWIND_THRESHOLD_MS: Long = 60_000L
+
+const val SMART_REWIND_DELTA_MS: Long = 4_000L
+
+const val SLEEP_TIMER_FADE_DURATION_MS: Long = 5_000L
 
 /** Everything the full player and the persistent mini-player render. */
 data class AudiobookPlaybackUiState(
@@ -44,6 +56,8 @@ data class AudiobookPlaybackUiState(
     val offlineDownloadError: Boolean = false,
     val skipSilence: Boolean = false,
     val volumeBoost: AudiobookVolumeBoost = AudiobookVolumeBoost.OFF,
+    val skipBackSeconds: Int = DEFAULT_SKIP_BACK_SECONDS,
+    val skipForwardSeconds: Int = DEFAULT_SKIP_FORWARD_SECONDS,
 ) {
     val hasStreamingTracks: Boolean get() = tracks.any { it.localPath.isNullOrBlank() }
     val currentTrack: AudiobookTrack? get() = tracks.getOrNull(currentTrackIndex)
@@ -116,4 +130,10 @@ interface AudiobookPlaybackEngine {
     fun setSkipSilence(enabled: Boolean) {}
 
     fun setVolumeBoost(gainMillibels: Int) {}
+
+    fun setVolume(volume: Float) {}
+
+    fun stop() {
+        pause()
+    }
 }

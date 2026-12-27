@@ -160,6 +160,28 @@ class Media3PlaybackEngine(
         AudiobookPlaybackService.setVolumeBoostMillibels(gainMillibels)
     }
 
+    override fun setVolume(volume: Float) {
+        controller?.volume = volume.coerceIn(0f, 1f)
+    }
+
+    override fun stop() {
+        controller?.let {
+            it.pause()
+            it.stop()
+            it.clearMediaItems()
+        }
+        _state.update {
+            it.copy(
+                currentTrackIndex = 0,
+                positionMs = 0L,
+                durationMs = 0L,
+                totalDurationMs = 0L,
+                isPlaying = false,
+                ended = false,
+            )
+        }
+    }
+
     private fun publish(player: Player) {
         val index =
             if (player.mediaItemCount == 0) {

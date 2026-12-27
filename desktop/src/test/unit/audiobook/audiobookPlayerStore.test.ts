@@ -3,12 +3,19 @@ import { audiobookProgressOf } from '$lib/shared/sync/audiobookProgress';
 import {
   AUDIOBOOK_PLAYBACK_RATES,
   AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY,
+  AUDIOBOOK_SKIP_BACK_STORAGE_KEY,
+  AUDIOBOOK_SKIP_FORWARD_STORAGE_KEY,
   PROGRESS_SYNC_INTERVAL_MS,
+  SLEEP_TIMER_FADE_OUT_MS,
+  SMART_REWIND_AMOUNT_MS,
+  SMART_REWIND_THRESHOLD_MS,
   readPlaybackRateForBook,
 } from '$lib/features/audiobook/audiobookPlayerStore.svelte';
 import {
   AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY,
+  AUDIOBOOK_VOLUME_BOOST_STORAGE_KEY,
   SILENCE_BOOST_PLAYBACK_RATE,
+  readVolumeBoostPreference,
   type AudioEffectGraph,
 } from '$lib/features/audiobook/audiobookAudioEffects';
 import { ReaderDomainState } from '$lib/shared/stores/ReaderDomainState.svelte';
@@ -28,7 +35,10 @@ describe('AudiobookPlayerStore', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     globalThis.localStorage?.removeItem(AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(AUDIOBOOK_VOLUME_BOOST_STORAGE_KEY);
     globalThis.localStorage?.removeItem(AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(AUDIOBOOK_SKIP_BACK_STORAGE_KEY);
+    globalThis.localStorage?.removeItem(AUDIOBOOK_SKIP_FORWARD_STORAGE_KEY);
   });
 
   afterEach(() => {
@@ -856,5 +866,146 @@ describe('AudiobookPlayerStore', () => {
       }),
     );
     expect(statsRefresh).toHaveBeenCalledWith(BOOK_ID);
+  });
+
+  it('persists volumeBoost in localStorage and exposes effectsRequireOffline when streaming', async () => {
+    const first = createPlayerHarness();
+    expect(first.store.volumeBoost).toBe(1);
+
+    first.store.setVolumeBoost(1.5);
+    expect(globalThis.localStorage?.getItem(AUDIOBOOK_VOLUME_BOOST_STORAGE_KEY)).toBe('1.5');
+    expect(readVolumeBoostPreference()).toBe(1.5);
+
+    const restored = createPlayerHarness();
+    expect(restored.store.volumeBoost).toBe(1.5);
+
+    const streaming = createPlayerHarness({
+      tracks: [
+        {
+          id: 'stream#0',
+          bookId: 'stream',
+          trackIndex: 0,
+          title: 'Streaming Chapter',
+          localPath: '',
+          remoteUrl: 'https://example.org/001.mp3',
+          durationMs: 60_000,
+        },
+      ],
+    });
+    await streaming.store.openAndPlay('stream');
+    expect(streaming.store.isFullyOffline).toBe(false);
+    expect(streaming.store.effectsRequireOffline).toBe(true);
+
+    await restored.store.openAndPlay(BOOK_ID);
+    expect(restored.store.isFullyOffline).toBe(true);
+    expect(restored.store.effectsRequireOffline).toBe(false);
+  });
+
+  it('applies Smart Rewind (-4s clamped >= 0) only after >= 60s paused without manual seek', async () => {
+    let clock = 1_000_000;
+    const { store, audio } = createPlayerHarness({ now: () => clock });
+    await store.openAndPlay(BOOK_ID);
+    store.seekTo(0, 20_000);
+
+    // Paused < 60s -> no rewind
+    store.pausePlayback();
+    clock += SMART_REWIND_THRESHOLD_MS - 1;
+    await store.playPlayback();
+    expect(store.positionMs).toBe(20_000);
+    expect(audio.currentTime).toBe(20);
+
+    // Paused >= 60s -> rewinds 4s
+    store.pausePlayback();
+    clock += SMART_REWIND_THRESHOLD_MS;
+    await store.playPlayback();
+    expect(store.positionMs).toBe(20_000 - SMART_REWIND_AMOUNT_MS);
+    expect(audio.currentTime).toBe((20_000 - SMART_REWIND_AMOUNT_MS) / 1000);
+
+    // Clamps to 0 when position < 4s
+    store.seekTo(0, 2_000);
+    store.pausePlayback();
+    clock += SMART_REWIND_THRESHOLD_MS + 10_000;
+    await store.playPlayback();
+    expect(store.positionMs).toBe(0);
+    expect(audio.currentTime).toBe(0);
+
+    // Manual seek while paused suppresses Smart Rewind
+    store.seekTo(0, 25_000);
+    store.pausePlayback();
+    store.seekTo(0, 35_000);
+    clock += SMART_REWIND_THRESHOLD_MS + 10_000;
+    await store.playPlayback();
+    expect(store.positionMs).toBe(35_000);
+    expect(audio.currentTime).toBe(35);
+  });
+
+  it('fades out volume over the final 5s of sleep timer, pauses at 0, and restores original volume', async () => {
+    let clock = 10_000;
+    const { store, audio } = createPlayerHarness({ now: () => clock });
+    audio.volume = 0.8;
+    await store.openAndPlay(BOOK_ID);
+
+    store.setSleepTimer('minutes', 7 / 60);
+    expect(audio.volume).toBeCloseTo(0.8, 5);
+
+    clock += 1_000;
+    vi.advanceTimersByTime(1_000);
+    expect(audio.volume).toBeCloseTo(0.8, 5);
+
+    clock += 2_000;
+    vi.advanceTimersByTime(2_000);
+    expect(audio.volume).toBeCloseTo(0.8 * (4_000 / SLEEP_TIMER_FADE_OUT_MS), 4);
+    expect(store.isPlaying).toBe(true);
+
+    clock += 2_000;
+    vi.advanceTimersByTime(2_000);
+    expect(audio.volume).toBeCloseTo(0.8 * (2_000 / SLEEP_TIMER_FADE_OUT_MS), 4);
+
+    clock += 2_000;
+    vi.advanceTimersByTime(2_000);
+    expect(store.isPlaying).toBe(false);
+    expect(store.sleepTimerMode).toBe('off');
+    expect(audio.volume).toBeCloseTo(0.8, 5);
+  });
+
+  it('restores original volume when sleep timer is cancelled during fade-out', async () => {
+    let clock = 10_000;
+    const { store, audio } = createPlayerHarness({ now: () => clock });
+    audio.volume = 0.6;
+    await store.openAndPlay(BOOK_ID);
+
+    store.setSleepTimer('minutes', 4 / 60);
+    clock += 2_000;
+    vi.advanceTimersByTime(2_000);
+    expect(audio.volume).toBeLessThan(0.6);
+
+    store.setSleepTimer('off');
+    expect(audio.volume).toBeCloseTo(0.6, 5);
+  });
+
+  it('supports configurable skip intervals persisted in localStorage', async () => {
+    const first = createPlayerHarness();
+    expect(first.store.skipBackSeconds).toBe(15);
+    expect(first.store.skipForwardSeconds).toBe(30);
+
+    first.store.setSkipBackSeconds(10);
+    first.store.setSkipForwardSeconds(45);
+    expect(globalThis.localStorage?.getItem(AUDIOBOOK_SKIP_BACK_STORAGE_KEY)).toBe('10');
+    expect(globalThis.localStorage?.getItem(AUDIOBOOK_SKIP_FORWARD_STORAGE_KEY)).toBe('45');
+
+    first.store.setSkipBackSeconds(25);
+    expect(first.store.skipBackSeconds).toBe(10);
+
+    const second = createPlayerHarness();
+    expect(second.store.skipBackSeconds).toBe(10);
+    expect(second.store.skipForwardSeconds).toBe(45);
+
+    await second.store.openAndPlay(BOOK_ID);
+    second.store.seekTo(0, 12_000);
+    second.store.skipBack();
+    expect(second.store.positionMs).toBe(2_000);
+
+    second.store.skipForward();
+    expect(second.store.positionMs).toBe(47_000);
   });
 });

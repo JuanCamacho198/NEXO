@@ -30,6 +30,8 @@ data class AudiobookTrackEntity(
     val localPath: String? = null,
     @ColumnInfo(name = "remote_url")
     val remoteUrl: String? = null,
+    @ColumnInfo(name = "start_ms", defaultValue = "0")
+    val startMs: Long = 0L,
     @ColumnInfo(name = "duration_ms")
     val durationMs: Long,
     @ColumnInfo(name = "byte_size")

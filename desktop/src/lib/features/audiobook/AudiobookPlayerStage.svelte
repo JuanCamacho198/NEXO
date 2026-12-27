@@ -175,13 +175,13 @@
       </button>
       <button
         type="button"
-        onclick={() => player.skipBack15s()}
-        aria-label={t('audiobook.player.skipBack15')}
+        onclick={() => player.skipBack()}
+        aria-label={t('audiobook.player.skipBackSeconds', { seconds: player.skipBackSeconds })}
         data-testid="audiobook-player-skip-back"
         class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 text-xs font-medium text-(--color-primary) transition-all hover:scale-[1.03] hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
       >
         <RotateCcw size={16} strokeWidth={2} aria-hidden="true" />
-        <span class="tabular-nums">-15s</span>
+        <span class="tabular-nums">-{player.skipBackSeconds}s</span>
       </button>
       <button
         type="button"
@@ -199,13 +199,15 @@
       </button>
       <button
         type="button"
-        onclick={() => player.skipForward30s()}
-        aria-label={t('audiobook.player.skipForward30')}
+        onclick={() => player.skipForward()}
+        aria-label={t('audiobook.player.skipForwardSeconds', {
+          seconds: player.skipForwardSeconds,
+        })}
         data-testid="audiobook-player-skip-forward"
         class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 text-xs font-medium text-(--color-primary) transition-all hover:scale-[1.03] hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
       >
         <RotateCw size={16} strokeWidth={2} aria-hidden="true" />
-        <span class="tabular-nums">+30s</span>
+        <span class="tabular-nums">+{player.skipForwardSeconds}s</span>
       </button>
       <button
         type="button"
@@ -227,11 +229,16 @@
         sleepTimerRemainingMs={player.sleepTimerRemainingMs}
         skipSilence={player.skipSilence}
         volumeBoost={player.volumeBoost}
+        effectsRequireOffline={player.effectsRequireOffline}
+        skipBackSeconds={player.skipBackSeconds}
+        skipForwardSeconds={player.skipForwardSeconds}
         {onOpenChapters}
         {onSetSleepTimer}
         {onSetPlaybackRate}
         onToggleSkipSilence={() => player.toggleSkipSilence()}
         onCycleVolumeBoost={() => player.cycleVolumeBoost()}
+        onSetSkipBackSeconds={(seconds) => player.setSkipBackSeconds(seconds)}
+        onSetSkipForwardSeconds={(seconds) => player.setSkipForwardSeconds(seconds)}
         {onAddBookmark}
       />
     </div>

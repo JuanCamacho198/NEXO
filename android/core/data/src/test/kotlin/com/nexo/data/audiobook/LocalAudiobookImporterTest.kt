@@ -184,6 +184,84 @@ class LocalAudiobookImporterTest {
         }
 
     @Test
+    fun `importAudiobook splits m4b with embedded Nero chapters into ordered tracks`() =
+        runTest {
+            val m4bBytes =
+                Mp4ChapterParserTest.syntheticM4b(
+                    entries = listOf(0L to "Prologue", 90_000L to "Chapter 1"),
+                    totalDurationMs = 240_000L,
+                )
+            val single = File(tempFolder.root, "Foundation.m4b").apply { writeBytes(m4bBytes) }
+            val bookDao = FakeBookDao()
+            val trackDao = FakeTrackDao()
+            val outbox = FakeSyncOutboxDao()
+            val importer =
+                LocalAudiobookImporter(
+                    bookDao = bookDao,
+                    trackDao = trackDao,
+                    outboxDao = outbox,
+                    coverStorage = null,
+                    audiobooksDir = File(tempFolder.root, "audiobooks"),
+                    ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                    metadataExtractor = AudiobookMetadataExtractor { ExtractedAudiobookMetadata(durationMs = 240_000L) },
+                )
+
+            val result = importer.importAudiobook(TEST_USER_ID, listOf(single), fallbackTitle = "Foundation")
+
+            assertTrue(result.isSuccess)
+            val book = result.getOrThrow()
+            assertEquals("Foundation", book.title)
+            assertEquals(2, book.chapterCount)
+            val tracks = trackDao.getTracksForBook(book.id).sortedBy { it.trackIndex }
+            assertEquals(2, tracks.size)
+            assertEquals(listOf("Prologue", "Chapter 1"), tracks.map { it.title })
+            assertEquals(listOf(0L, 90_000L), tracks.map { it.startMs })
+            assertEquals(listOf(90_000L, 150_000L), tracks.map { it.durationMs })
+            assertEquals(tracks[0].localPath, tracks[1].localPath)
+            assertTrue(tracks[0].byteSize > 0L)
+            assertEquals(0L, tracks[1].byteSize)
+        }
+
+    @Test
+    fun `importAudiobook accepts extended audio formats m4a, opus, ogg, flac, and aac`() =
+        runTest {
+            val files =
+                listOf(
+                    audioFile("01.m4a", "m4a"),
+                    audioFile("02.opus", "opus"),
+                    audioFile("03.ogg", "ogg"),
+                    audioFile("04.flac", "flac"),
+                    audioFile("05.aac", "aac"),
+                )
+            val bookDao = FakeBookDao()
+            val trackDao = FakeTrackDao()
+            val outbox = FakeSyncOutboxDao()
+            val importer =
+                LocalAudiobookImporter(
+                    bookDao = bookDao,
+                    trackDao = trackDao,
+                    outboxDao = outbox,
+                    coverStorage = null,
+                    audiobooksDir = File(tempFolder.root, "audiobooks"),
+                    ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                    metadataExtractor = AudiobookMetadataExtractor { ExtractedAudiobookMetadata(durationMs = 5_000L) },
+                )
+
+            val result = importer.importAudiobook(TEST_USER_ID, files, fallbackTitle = "MultiFormat")
+
+            assertTrue(result.isSuccess)
+            val book = result.getOrThrow()
+            assertEquals(5, book.chapterCount)
+            val tracks = trackDao.getTracksForBook(book.id).sortedBy { it.trackIndex }
+            assertEquals(5, tracks.size)
+            assertTrue(tracks[0].localPath.orEmpty().endsWith(".m4a"))
+            assertTrue(tracks[1].localPath.orEmpty().endsWith(".opus"))
+            assertTrue(tracks[2].localPath.orEmpty().endsWith(".ogg"))
+            assertTrue(tracks[3].localPath.orEmpty().endsWith(".flac"))
+            assertTrue(tracks[4].localPath.orEmpty().endsWith(".aac"))
+        }
+
+    @Test
     fun `importAudiobook fails cleanly for an empty selection`() =
         runTest {
             val importer =

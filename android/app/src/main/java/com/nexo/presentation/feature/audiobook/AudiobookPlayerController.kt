@@ -34,7 +34,10 @@ import java.io.File
 import java.time.Instant
 
 private const val MINUTE_MS = 60_000L
+private const val MILLIS_PER_SECOND = 1_000L
 private const val SLEEP_TIMER_TICK_MS = 1_000L
+private const val SLEEP_TIMER_FADE_TICK_MS = 250L
+private const val FULL_VOLUME = 1.0f
 private const val SPEED_EPSILON = 0.001f
 
 /** Remote progress lookup seam; production reads Supabase, tests provide a fake. */
@@ -77,6 +80,8 @@ class AudiobookPlayerController(
             AudiobookPlaybackUiState(
                 skipSilence = initialAudioSettings.skipSilence,
                 volumeBoost = initialAudioSettings.volumeBoost,
+                skipBackSeconds = initialAudioSettings.skipBackSeconds,
+                skipForwardSeconds = initialAudioSettings.skipForwardSeconds,
             ),
         )
     val state: StateFlow<AudiobookPlaybackUiState> = _state.asStateFlow()
@@ -134,6 +139,7 @@ class AudiobookPlayerController(
     private var sleepTimerJob: Job? = null
     private var pendingSeek: PendingSeek? = null
     private var wasPlayingBeforeOverlay = false
+    private var pausedAtMs: Long? = null
 
     init {
         engine.setSkipSilence(initialAudioSettings.skipSilence)
@@ -155,12 +161,16 @@ class AudiobookPlayerController(
         val loaded = _state.value
         if (loaded.bookId == bookId && loaded.tracks.isNotEmpty()) {
             pendingSeek = null
+            if (!loaded.isPlaying) {
+                applySmartRewindIfNeeded(loaded)
+            }
             engine.play()
             return
         }
         if (pendingSeek != null && pendingSeek?.bookId != bookId) pendingSeek = null
         listeningSessions.stop()
         wasPlayingBeforeOverlay = false
+        pausedAtMs = null
         val audioSettings = _state.value
         _state.update { it.copy(isLoading = true) }
         scope.launch {
@@ -223,6 +233,8 @@ class AudiobookPlayerController(
                     bookProvider = book?.sourceAddonId,
                     skipSilence = audioSettings.skipSilence,
                     volumeBoost = audioSettings.volumeBoost,
+                    skipBackSeconds = audioSettings.skipBackSeconds,
+                    skipForwardSeconds = audioSettings.skipForwardSeconds,
                 )
             bookmarks.observe(bookId, userId)
             highlights.observe(bookId, userId)
@@ -255,12 +267,36 @@ class AudiobookPlayerController(
         val current = _state.value
         if (current.bookId == null) return
         if (current.isPlaying) {
+            if (pausedAtMs == null) pausedAtMs = clock()
             engine.pause()
         } else {
             if (current.durationMs > 0L && current.positionMs >= current.durationMs) {
+                pausedAtMs = null
                 seekTo(current.currentTrackIndex, 0L)
+            } else {
+                applySmartRewindIfNeeded(current)
             }
             engine.play()
+        }
+    }
+
+    fun dismiss() {
+        val snapshot = _state.value
+        clearSleepTimer()
+        listeningSessions.stop()
+        pendingSeek = null
+        wasPlayingBeforeOverlay = false
+        pausedAtMs = null
+        engine.stop()
+        _state.value =
+            AudiobookPlaybackUiState(
+                skipSilence = snapshot.skipSilence,
+                volumeBoost = snapshot.volumeBoost,
+                skipBackSeconds = snapshot.skipBackSeconds,
+                skipForwardSeconds = snapshot.skipForwardSeconds,
+            )
+        if (snapshot.bookId != null) {
+            scope.launch { persistProgress(snapshot) }
         }
     }
 
@@ -270,12 +306,22 @@ class AudiobookPlayerController(
     ) {
         val current = _state.value
         if (current.bookId == null || current.tracks.isEmpty()) return
+        pausedAtMs = null
         val index = trackIndex.coerceIn(0, current.tracks.lastIndex)
         val trackDuration = current.tracks[index].durationMs.coerceAtLeast(0L)
         val target = positionMs.coerceIn(0L, trackDuration)
         _state.value = optimisticSeek(current, index, target, trackDuration)
         engine.seekTo(index, target)
         scope.launch { persistProgress() }
+    }
+
+    private fun applySmartRewindIfNeeded(current: AudiobookPlaybackUiState) {
+        val pausedSince = pausedAtMs ?: return
+        pausedAtMs = null
+        if (clock() - pausedSince < SMART_REWIND_THRESHOLD_MS) return
+        if (current.positionMs <= 0L) return
+        val target = (current.positionMs - SMART_REWIND_DELTA_MS).coerceAtLeast(0L)
+        seekTo(current.currentTrackIndex, target)
     }
 
     fun playFrom(
@@ -334,14 +380,28 @@ class AudiobookPlayerController(
     fun skipBack15s() {
         val current = _state.value
         if (current.bookId == null) return
-        seekTo(current.currentTrackIndex, (current.positionMs - SKIP_BACK_MS).coerceAtLeast(0L))
+        val deltaMs = current.skipBackSeconds * MILLIS_PER_SECOND
+        seekTo(current.currentTrackIndex, (current.positionMs - deltaMs).coerceAtLeast(0L))
     }
 
     fun skipForward30s() {
         val current = _state.value
         if (current.bookId == null) return
         val duration = effectiveDuration(current)
-        seekTo(current.currentTrackIndex, (current.positionMs + SKIP_FORWARD_MS).coerceAtMost(duration))
+        val deltaMs = current.skipForwardSeconds * MILLIS_PER_SECOND
+        seekTo(current.currentTrackIndex, (current.positionMs + deltaMs).coerceAtMost(duration))
+    }
+
+    fun setSkipBackSeconds(seconds: Int) {
+        if (seconds !in AUDIOBOOK_SKIP_INTERVAL_SECONDS) return
+        _state.update { it.copy(skipBackSeconds = seconds) }
+        persistAudioSettings()
+    }
+
+    fun setSkipForwardSeconds(seconds: Int) {
+        if (seconds !in AUDIOBOOK_SKIP_INTERVAL_SECONDS) return
+        _state.update { it.copy(skipForwardSeconds = seconds) }
+        persistAudioSettings()
     }
 
     fun nextChapter() {
@@ -385,6 +445,8 @@ class AudiobookPlayerController(
             AudiobookAudioSettings(
                 skipSilence = current.skipSilence,
                 volumeBoost = current.volumeBoost,
+                skipBackSeconds = current.skipBackSeconds,
+                skipForwardSeconds = current.skipForwardSeconds,
             ),
         )
     }
@@ -423,6 +485,7 @@ class AudiobookPlayerController(
     fun clearSleepTimer() {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
+        engine.setVolume(FULL_VOLUME)
         _state.update {
             it.copy(
                 sleepTimerRemainingMs = null,
@@ -440,6 +503,7 @@ class AudiobookPlayerController(
         presetMinutes: Int?,
     ) {
         sleepTimerJob?.cancel()
+        engine.setVolume(FULL_VOLUME)
         _state.update {
             it.copy(
                 sleepTimerRemainingMs = initialRemainingMs,
@@ -459,29 +523,35 @@ class AudiobookPlayerController(
                         val chapterChanged = snapshot.currentTrackIndex != startTrackIndex
                         val atChapterEnd = snapshot.durationMs > 0L && snapshot.positionMs >= snapshot.durationMs
                         if (chapterChanged || atChapterEnd) {
-                            expireSleepTimer()
+                            expireSleepTimer(faded = false)
                             break
                         }
                         val remaining = (effectiveDuration(snapshot) - snapshot.positionMs).coerceAtLeast(0L)
                         _state.update { it.copy(sleepTimerRemainingMs = remaining) }
                         if (remaining <= 0L) {
-                            expireSleepTimer()
+                            expireSleepTimer(faded = false)
                             break
                         }
+                        delay(SLEEP_TIMER_TICK_MS)
                     } else {
                         val remaining = ((deadlineMs ?: 0L) - clock()).coerceAtLeast(0L)
                         _state.update { it.copy(sleepTimerRemainingMs = remaining) }
                         if (remaining <= 0L) {
-                            expireSleepTimer()
+                            expireSleepTimer(faded = true)
                             break
                         }
+                        if (remaining <= SLEEP_TIMER_FADE_DURATION_MS) {
+                            val volume = (remaining.toFloat() / SLEEP_TIMER_FADE_DURATION_MS.toFloat()).coerceIn(0f, FULL_VOLUME)
+                            engine.setVolume(volume)
+                        }
+                        val stepDelay = if (remaining <= SLEEP_TIMER_FADE_DURATION_MS) SLEEP_TIMER_FADE_TICK_MS else SLEEP_TIMER_TICK_MS
+                        delay(minOf(stepDelay, remaining))
                     }
-                    delay(SLEEP_TIMER_TICK_MS)
                 }
             }
     }
 
-    private fun expireSleepTimer() {
+    private fun expireSleepTimer(faded: Boolean = false) {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         _state.update {
@@ -491,7 +561,12 @@ class AudiobookPlayerController(
                 sleepTimerPresetMinutes = null,
             )
         }
+        if (faded) {
+            engine.setVolume(0f)
+        }
+        if (pausedAtMs == null) pausedAtMs = clock()
         engine.pause()
+        engine.setVolume(FULL_VOLUME)
         scope.launch { persistProgress() }
     }
 
@@ -528,14 +603,18 @@ class AudiobookPlayerController(
         listeningSessions.onPlaybackChanged(before.bookId, isPlaying)
         val chapterChanged = index != before.currentTrackIndex
         val paused = before.isPlaying && !isPlaying
+        if (paused && pausedAtMs == null) {
+            pausedAtMs = clock()
+        } else if (isPlaying) {
+            pausedAtMs = null
+        }
         if (chapterChanged || paused) {
             persistProgress()
         }
     }
 
-    private suspend fun persistProgress() {
+    private suspend fun persistProgress(snapshot: AudiobookPlaybackUiState = _state.value) {
         persistMutex.withLock {
-            val snapshot = _state.value
             val bookId = snapshot.bookId ?: return
             val userId = activeUserProvider.currentUserId() ?: return
             if (snapshot.tracks.isEmpty()) return

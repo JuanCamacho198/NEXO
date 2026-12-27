@@ -154,9 +154,13 @@ internal fun SpeedPickerSheet(
     currentSpeed: Float,
     skipSilence: Boolean,
     volumeBoost: AudiobookVolumeBoost,
+    skipBackSeconds: Int = DEFAULT_SKIP_BACK_SECONDS,
+    skipForwardSeconds: Int = DEFAULT_SKIP_FORWARD_SECONDS,
     onSelectSpeed: (Float) -> Unit,
     onToggleSkipSilence: (Boolean) -> Unit,
     onSelectVolumeBoost: (AudiobookVolumeBoost) -> Unit,
+    onSelectSkipBackSeconds: (Int) -> Unit = {},
+    onSelectSkipForwardSeconds: (Int) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = nexoColors
@@ -287,6 +291,58 @@ internal fun SpeedPickerSheet(
                         color = if (selected) colors.accentOrange else colors.textPrimary,
                     )
                 }
+            }
+            SkipIntervalSelector(
+                title = stringResource(R.string.audiobook_player_skip_back_interval),
+                selectedSeconds = skipBackSeconds,
+                onSelect = onSelectSkipBackSeconds,
+            )
+            SkipIntervalSelector(
+                title = stringResource(R.string.audiobook_player_skip_forward_interval),
+                selectedSeconds = skipForwardSeconds,
+                onSelect = onSelectSkipForwardSeconds,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkipIntervalSelector(
+    title: String,
+    selectedSeconds: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val colors = nexoColors
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = colors.textSecondary,
+        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AUDIOBOOK_SKIP_INTERVAL_SECONDS.forEach { seconds ->
+            val selected = seconds == selectedSeconds
+            Surface(
+                color = if (selected) colors.accentOrange else colors.surfaceVariant,
+                shape = RoundedCornerShape(10.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelect(seconds) },
+            ) {
+                Text(
+                    text = stringResource(R.string.audiobook_player_skip_interval_seconds, seconds),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) colors.onAccentOrange else colors.textPrimary,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
             }
         }
     }

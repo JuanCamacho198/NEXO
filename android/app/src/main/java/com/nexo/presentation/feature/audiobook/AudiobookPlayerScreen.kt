@@ -53,10 +53,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.nexo.R
-import com.nexo.data.audiobook.ParakeetTranscriptionEngine
 import com.nexo.data.audiobook.TranscriptionModels
-import com.nexo.data.audiobook.TranscriptionRuntimeUnavailableException
-import com.nexo.data.audiobook.WhisperTranscriptionEngine
 import com.nexo.data.session.DefinitionPreferences
 import com.nexo.data.session.TranslationPreferences
 import com.nexo.domain.model.AudiobookHighlightRange
@@ -216,27 +213,25 @@ private fun AudiobookPlayerContent(
         }
     val currentTranscript = transcriptStore.transcriptFor(currentTrack)
     val transcriptPositionMs = state.positionMs
+    val canGenerateTranscript = remember(controller) { isLocalTranscriptionAvailable() && controller.transcriptionManager != null }
     val loadTranscript: () -> Unit = { transcriptPicker.launch("*/*") }
     val generateTranscript: () -> Unit = {
         val track = controller.state.value.currentTrack
         val manager = controller.transcriptionManager
-        if (track == null || manager == null) {
-            transcriptStore.statusMessage = TranscriptionRuntimeUnavailableException("whisper").message
+        if (track == null || manager == null || !canGenerateTranscript) {
+            transcriptStore.statusMessage = null
         } else {
             val model = TranscriptionModels.resolveOrDefault(TranscriptionPreferences(context).activeModelId())
-            val engine =
-                if (model.engine == "parakeet") {
-                    ParakeetTranscriptionEngine()
-                } else {
-                    WhisperTranscriptionEngine()
+            val engine = transcriptionEngineForModel(model.engine)
+            if (engine.isAvailable()) {
+                scope.launch {
+                    transcriptStore.generateTranscript(
+                        track = track,
+                        engine = engine,
+                        modelDir = manager.modelDir(model.id),
+                        language = null,
+                    )
                 }
-            scope.launch {
-                transcriptStore.generateTranscript(
-                    track = track,
-                    engine = engine,
-                    modelDir = manager.modelDir(model.id),
-                    language = null,
-                )
             }
         }
     }
@@ -341,6 +336,7 @@ private fun AudiobookPlayerContent(
                         transcriptPositionMs = transcriptPositionMs,
                         transcriptStatus = transcriptStore.statusMessage,
                         transcriptSyncing = transcriptStore.syncing,
+                        canGenerateTranscript = canGenerateTranscript,
                         onLoadTranscript = loadTranscript,
                         onGenerateTranscript = generateTranscript,
                         onSeekToCue = seekToCue,
@@ -375,6 +371,7 @@ private fun AudiobookPlayerContent(
                     transcriptPositionMs = transcriptPositionMs,
                     transcriptStatus = transcriptStore.statusMessage,
                     transcriptSyncing = transcriptStore.syncing,
+                    canGenerateTranscript = canGenerateTranscript,
                     onLoadTranscript = loadTranscript,
                     onGenerateTranscript = generateTranscript,
                     onSeekToCue = seekToCue,
@@ -446,12 +443,16 @@ private fun AudiobookPlayerContent(
             currentSpeed = state.playbackSpeed,
             skipSilence = state.skipSilence,
             volumeBoost = state.volumeBoost,
+            skipBackSeconds = state.skipBackSeconds,
+            skipForwardSeconds = state.skipForwardSeconds,
             onSelectSpeed = { speed ->
                 controller.setPlaybackSpeed(speed)
                 showSpeedSheet = false
             },
             onToggleSkipSilence = controller::setSkipSilence,
             onSelectVolumeBoost = controller::setVolumeBoost,
+            onSelectSkipBackSeconds = controller::setSkipBackSeconds,
+            onSelectSkipForwardSeconds = controller::setSkipForwardSeconds,
             onDismiss = { showSpeedSheet = false },
         )
     }

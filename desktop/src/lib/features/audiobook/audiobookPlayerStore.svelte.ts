@@ -30,7 +30,9 @@ import {
   SILENCE_BOOST_PLAYBACK_RATE,
   createWebAudioEffectGraph,
   readSkipSilencePreference,
+  readVolumeBoostPreference,
   writeSkipSilencePreference,
+  writeVolumeBoostPreference,
   type AudioEffectGraph,
   type AudioEffectGraphFactory,
   type AudiobookVolumeBoost,
@@ -40,6 +42,15 @@ export const AUDIOBOOK_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5] as co
 export type AudiobookPlaybackRate = (typeof AUDIOBOOK_PLAYBACK_RATES)[number];
 export const AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY = 'nexo.audiobook.playbackRateByBook';
 export const DEFAULT_AUDIOBOOK_PLAYBACK_RATE: AudiobookPlaybackRate = 1;
+export const AUDIOBOOK_SKIP_INTERVALS = [10, 15, 30, 45, 60] as const;
+export type AudiobookSkipIntervalSeconds = (typeof AUDIOBOOK_SKIP_INTERVALS)[number];
+export const DEFAULT_SKIP_BACK_SECONDS: AudiobookSkipIntervalSeconds = 15;
+export const DEFAULT_SKIP_FORWARD_SECONDS: AudiobookSkipIntervalSeconds = 30;
+export const AUDIOBOOK_SKIP_BACK_STORAGE_KEY = 'nexo.audiobook.skipBackSeconds';
+export const AUDIOBOOK_SKIP_FORWARD_STORAGE_KEY = 'nexo.audiobook.skipForwardSeconds';
+export const SMART_REWIND_THRESHOLD_MS = 60_000;
+export const SMART_REWIND_AMOUNT_MS = 4_000;
+export const SLEEP_TIMER_FADE_OUT_MS = 5_000;
 export type SleepTimerMode = 'off' | 'minutes' | 'end_of_chapter';
 export const AUDIOBOOK_SLEEP_TIMER_MINUTES = [15, 30, 45, 60] as const;
 export const PROGRESS_SYNC_INTERVAL_MS = 10_000;
@@ -83,6 +94,7 @@ export interface AudioEngine {
   duration: number;
   playbackRate: number;
   paused: boolean;
+  volume?: number;
   play(): Promise<void>;
   pause(): void;
   load(): void;
@@ -205,6 +217,50 @@ export function writePlaybackRateForBook(bookId: string, rate: AudiobookPlayback
   writePlaybackRateMap(map);
 }
 
+function isValidSkipInterval(value: unknown): value is AudiobookSkipIntervalSeconds {
+  return (
+    typeof value === 'number' && (AUDIOBOOK_SKIP_INTERVALS as readonly number[]).includes(value)
+  );
+}
+
+export function readSkipBackSeconds(): AudiobookSkipIntervalSeconds {
+  try {
+    const raw = globalThis.localStorage?.getItem(AUDIOBOOK_SKIP_BACK_STORAGE_KEY);
+    if (!raw) return DEFAULT_SKIP_BACK_SECONDS;
+    const parsed = Number(raw);
+    return isValidSkipInterval(parsed) ? parsed : DEFAULT_SKIP_BACK_SECONDS;
+  } catch {
+    return DEFAULT_SKIP_BACK_SECONDS;
+  }
+}
+
+export function writeSkipBackSeconds(seconds: AudiobookSkipIntervalSeconds): void {
+  try {
+    globalThis.localStorage?.setItem(AUDIOBOOK_SKIP_BACK_STORAGE_KEY, String(seconds));
+  } catch {
+    // Best-effort preference; the in-memory setting still works.
+  }
+}
+
+export function readSkipForwardSeconds(): AudiobookSkipIntervalSeconds {
+  try {
+    const raw = globalThis.localStorage?.getItem(AUDIOBOOK_SKIP_FORWARD_STORAGE_KEY);
+    if (!raw) return DEFAULT_SKIP_FORWARD_SECONDS;
+    const parsed = Number(raw);
+    return isValidSkipInterval(parsed) ? parsed : DEFAULT_SKIP_FORWARD_SECONDS;
+  } catch {
+    return DEFAULT_SKIP_FORWARD_SECONDS;
+  }
+}
+
+export function writeSkipForwardSeconds(seconds: AudiobookSkipIntervalSeconds): void {
+  try {
+    globalThis.localStorage?.setItem(AUDIOBOOK_SKIP_FORWARD_STORAGE_KEY, String(seconds));
+  } catch {
+    // Best-effort preference; the in-memory setting still works.
+  }
+}
+
 export class AudiobookPlayerStore {
   bookId = $state<string | null>(null);
   title = $state('');
@@ -223,13 +279,19 @@ export class AudiobookPlayerStore {
   isLoading = $state(false);
   isDownloadingOffline = $state(false);
   offlineDownloadError = $state<string | null>(null);
-  volumeBoost = $state<AudiobookVolumeBoost>(1);
+  volumeBoost = $state<AudiobookVolumeBoost>(readVolumeBoostPreference());
   skipSilence = $state<boolean>(readSkipSilencePreference());
+  skipBackSeconds = $state<AudiobookSkipIntervalSeconds>(readSkipBackSeconds());
+  skipForwardSeconds = $state<AudiobookSkipIntervalSeconds>(readSkipForwardSeconds());
 
   get isFullyOffline(): boolean {
     return (
       this.tracks.length > 0 && this.tracks.every((track) => track.localPath.trim().length > 0)
     );
+  }
+
+  get effectsRequireOffline(): boolean {
+    return this.tracks.length > 0 && !this.isFullyOffline;
   }
 
   get missingOfflineCount(): number {
@@ -279,6 +341,9 @@ export class AudiobookPlayerStore {
   private mediaSessionHandlersAttached = false;
   private audioGraph: AudioEffectGraph | null = null;
   private silenceBoostActive = false;
+  private pausedAtMs: number | null = null;
+  private manualSeekWhilePaused = false;
+  private sleepFadeOriginalVolume: number | null = null;
   private openToken = 0;
 
   constructor(deps: AudiobookPlayerDeps) {
@@ -483,6 +548,20 @@ export class AudiobookPlayerStore {
 
   async playPlayback(): Promise<void> {
     if (!this.bookId || !this.audio) return;
+    if (
+      !this.isPlaying &&
+      this.pausedAtMs !== null &&
+      !this.manualSeekWhilePaused &&
+      this.now() - this.pausedAtMs >= SMART_REWIND_THRESHOLD_MS
+    ) {
+      const rewoundMs = Math.max(0, this.positionMs - SMART_REWIND_AMOUNT_MS);
+      this.positionMs = rewoundMs;
+      try {
+        this.audio.currentTime = rewoundMs / 1000;
+      } catch {}
+    }
+    this.pausedAtMs = null;
+    this.manualSeekWhilePaused = false;
     try {
       this.audioGraph?.resume();
       await this.audio.play();
@@ -508,6 +587,9 @@ export class AudiobookPlayerStore {
 
   seekTo(trackIndex: number, positionMs: number): void {
     if (this.tracks.length === 0) return;
+    if (!this.isPlaying) {
+      this.manualSeekWhilePaused = true;
+    }
     const index = clamp(Math.trunc(trackIndex), 0, this.tracks.length - 1);
     const track = this.tracks[index]!;
     const maxPosition = toTrackDuration(track.durationMs) || Number.MAX_SAFE_INTEGER;
@@ -526,9 +608,22 @@ export class AudiobookPlayerStore {
     void this.startTrack(index, position, this.isPlaying, true);
   }
 
-  skipBack15s(): void {
+  setSkipBackSeconds(seconds: number): void {
+    if (!isValidSkipInterval(seconds)) return;
+    this.skipBackSeconds = seconds;
+    writeSkipBackSeconds(seconds);
+  }
+
+  setSkipForwardSeconds(seconds: number): void {
+    if (!isValidSkipInterval(seconds)) return;
+    this.skipForwardSeconds = seconds;
+    writeSkipForwardSeconds(seconds);
+  }
+
+  skipBack(seconds: number = this.skipBackSeconds): void {
     if (this.tracks.length === 0) return;
-    const target = this.positionMs - 15_000;
+    const deltaMs = Math.max(1, Math.round(seconds * 1000));
+    const target = this.positionMs - deltaMs;
     if (target >= 0) {
       this.seekTo(this.currentTrackIndex, target);
       return;
@@ -538,17 +633,21 @@ export class AudiobookPlayerStore {
       this.seekTo(0, 0);
       return;
     }
+    if (!this.isPlaying) {
+      this.manualSeekWhilePaused = true;
+    }
     const previous = this.tracks[previousIndex]!;
     const previousDuration = toTrackDuration(previous.durationMs);
     const previousPosition = Math.max(0, previousDuration + target);
     void this.startTrack(previousIndex, previousPosition, this.isPlaying, true);
   }
 
-  skipForward30s(): void {
+  skipForward(seconds: number = this.skipForwardSeconds): void {
     if (this.tracks.length === 0) return;
+    const deltaMs = Math.max(1, Math.round(seconds * 1000));
     const current = this.tracks[this.currentTrackIndex]!;
     const currentDuration = toTrackDuration(current.durationMs) || this.durationMs;
-    const target = this.positionMs + 30_000;
+    const target = this.positionMs + deltaMs;
     if (currentDuration <= 0 || target <= currentDuration) {
       this.seekTo(this.currentTrackIndex, target);
       return;
@@ -558,11 +657,22 @@ export class AudiobookPlayerStore {
       this.seekTo(this.currentTrackIndex, currentDuration);
       return;
     }
+    if (!this.isPlaying) {
+      this.manualSeekWhilePaused = true;
+    }
     const next = this.tracks[nextIndex]!;
     const overflow = target - currentDuration;
     const nextDuration = toTrackDuration(next.durationMs);
     const nextPosition = nextDuration > 0 ? Math.min(overflow, nextDuration) : overflow;
     void this.startTrack(nextIndex, nextPosition, this.isPlaying, true);
+  }
+
+  skipBack15s(): void {
+    this.skipBack();
+  }
+
+  skipForward30s(): void {
+    this.skipForward();
   }
 
   nextChapter(): void {
@@ -592,6 +702,7 @@ export class AudiobookPlayerStore {
   setVolumeBoost(level: number): void {
     if (!(AUDIOBOOK_VOLUME_BOOST_LEVELS as readonly number[]).includes(level)) return;
     this.volumeBoost = level as AudiobookVolumeBoost;
+    writeVolumeBoostPreference(this.volumeBoost);
     this.audioGraph?.setGain(this.volumeBoost);
   }
 
@@ -653,9 +764,13 @@ export class AudiobookPlayerStore {
     }
     const totalMinutes =
       minutes === undefined || !Number.isFinite(minutes) || minutes <= 0 ? 30 : minutes;
+    const totalMs = Math.round(totalMinutes * 60_000);
+    if (totalMs > SLEEP_TIMER_FADE_OUT_MS) {
+      this.restoreSleepFadeVolume();
+    }
     this.sleepTimerMode = 'minutes';
     this.sleepTimerMinutes = totalMinutes;
-    this.sleepTimerRemainingMs = Math.round(totalMinutes * 60_000);
+    this.sleepTimerRemainingMs = totalMs;
     this.stopSleepTick();
     if (this.isPlaying) this.startSleepTick();
   }
@@ -693,6 +808,9 @@ export class AudiobookPlayerStore {
     this.audioHandlers = [];
     this.audio = null;
     this.pendingSeekMs = null;
+    this.pausedAtMs = null;
+    this.manualSeekWhilePaused = false;
+    this.sleepFadeOriginalVolume = null;
     this.isPlaying = false;
     this.bookId = null;
     this.title = '';
@@ -803,7 +921,12 @@ export class AudiobookPlayerStore {
   }
 
   private applyPausedState(): void {
+    const wasPlaying = this.isPlaying;
     this.isPlaying = false;
+    if (wasPlaying) {
+      this.pausedAtMs = this.now();
+      this.manualSeekWhilePaused = false;
+    }
     this.restorePlaybackRate();
     this.audioGraph?.resetSilence();
     this.stopProgressTimer();
@@ -927,9 +1050,41 @@ export class AudiobookPlayerStore {
     const remaining = Math.max(0, this.sleepTimerRemainingMs - delta);
     this.sleepTimerRemainingMs = remaining;
     if (remaining <= 0) {
-      this.clearSleepTimer();
+      if (this.audio) {
+        try {
+          this.audio.volume = 0;
+        } catch {}
+      }
+      this.stopSleepTick();
+      this.sleepTimerMode = 'off';
+      this.sleepTimerRemainingMs = null;
+      this.sleepTimerMinutes = null;
       this.pausePlayback();
+      this.restoreSleepFadeVolume();
+      return;
     }
+    if (remaining <= SLEEP_TIMER_FADE_OUT_MS && this.audio) {
+      if (this.sleepFadeOriginalVolume === null) {
+        const currentVolume =
+          typeof this.audio.volume === 'number' && Number.isFinite(this.audio.volume)
+            ? clamp(this.audio.volume, 0, 1)
+            : 1;
+        this.sleepFadeOriginalVolume = currentVolume;
+      }
+      const factor = clamp(remaining / SLEEP_TIMER_FADE_OUT_MS, 0, 1);
+      try {
+        this.audio.volume = this.sleepFadeOriginalVolume * factor;
+      } catch {}
+    }
+  }
+
+  private restoreSleepFadeVolume(): void {
+    if (this.sleepFadeOriginalVolume !== null && this.audio) {
+      try {
+        this.audio.volume = this.sleepFadeOriginalVolume;
+      } catch {}
+    }
+    this.sleepFadeOriginalVolume = null;
   }
 
   private clearSleepTimer(): void {
@@ -937,6 +1092,7 @@ export class AudiobookPlayerStore {
     this.sleepTimerMode = 'off';
     this.sleepTimerRemainingMs = null;
     this.sleepTimerMinutes = null;
+    this.restoreSleepFadeVolume();
   }
 
   private progressTracks(): AudiobookTrack[] {

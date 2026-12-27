@@ -39,7 +39,20 @@ export const INTERNET_ARCHIVE_SEARCH_FIELDS = [
   'language',
   'description',
   'downloads',
+  'runtime',
+  'item_size',
 ] as const;
+
+/** Minimum duration (5 minutes) for featured/browse audiobook shelves. */
+export const MIN_FEATURED_AUDIOBOOK_SECONDS = 300;
+
+/** Minimum total item size (500 KB) for featured/browse audiobook shelves. */
+export const MIN_FEATURED_AUDIOBOOK_BYTES = 500_000;
+
+const OBVIOUS_NOISE_TITLE_RE =
+  /\b(test\s+(?:recording|audio|upload|file)|(?:audio|mic|sound)\s+test|prueba\s+de\s+(?:audio|sonido)|sound\s+effects?|ringtones?)\b|^untitled$/i;
+
+const PLACEHOLDER_AUTHOR_RE = /^(unknown|n\/?a|none|null|undefined|-+)$/i;
 
 export const INTERNET_ARCHIVE_LANGUAGES: Readonly<Record<CatalogLanguageCode, readonly string[]>> =
   {
@@ -90,6 +103,8 @@ export interface ArchiveSearchDoc {
   language?: unknown;
   description?: unknown;
   downloads?: unknown;
+  runtime?: unknown;
+  item_size?: unknown;
 }
 
 export interface ArchiveSearchResponse {
@@ -207,7 +222,11 @@ export function buildInternetArchiveQuery(
   query: string,
   filters?: CatalogFilterOptions | null,
 ): string {
-  const clauses = ['collection:(audio_bookspoetry)', 'NOT collection:(librivoxaudio)'];
+  const clauses = [
+    'collection:(audio_bookspoetry)',
+    'mediatype:(audio)',
+    'NOT collection:(librivoxaudio)',
+  ];
   if (filters?.language) {
     const names = INTERNET_ARCHIVE_LANGUAGES[filters.language];
     const languageClause = names.map((name) => `language:(${escapeLucene(name)})`).join(' OR ');
@@ -232,12 +251,7 @@ export function buildInternetArchiveSearchUrl(
   params.set('rows', String(clampPageSize(pageSize)));
   params.set('page', String(Math.max(1, page)));
   params.set('output', 'json');
-  if (filters?.sort) {
-    params.set('sort[]', archiveSortLiteral(filters.sort));
-  } else if (query.trim() === '') {
-    // Idle audiobook browse (no query) surfaces the most downloaded titles.
-    params.set('sort[]', archiveSortLiteral('popular'));
-  }
+  params.set('sort[]', archiveSortLiteral(filters?.sort ?? 'popular'));
   return `${INTERNET_ARCHIVE_ADVANCED_SEARCH_URL}?${params.toString()}`;
 }
 
@@ -278,7 +292,67 @@ export function mapArchiveSearchDoc(doc: ArchiveSearchDoc): CatalogBook | null {
   };
   const description = cleanArchiveText(doc.description);
   if (description !== '') book.description = description;
+  const runtimeMs = parseArchiveLengthMs(doc.runtime);
+  if (runtimeMs > 0) book.durationSeconds = Math.round(runtimeMs / 1000);
   return book;
+}
+
+function hasUsefulAuthor(authors: readonly string[]): boolean {
+  return authors.some((author) => {
+    const trimmed = author.trim();
+    return trimmed !== '' && !PLACEHOLDER_AUTHOR_RE.test(trimmed);
+  });
+}
+
+function isNoiseDoc(doc: ArchiveSearchDoc, book: CatalogBook): boolean {
+  if (OBVIOUS_NOISE_TITLE_RE.test(book.title)) return true;
+  const rawTitle = cleanArchiveText(doc.title);
+  if (rawTitle === '' && !hasUsefulAuthor(book.authors)) return true;
+  return false;
+}
+
+function isTooShortForFeatured(doc: ArchiveSearchDoc): boolean {
+  const runtimeMs = parseArchiveLengthMs(doc.runtime);
+  if (runtimeMs > 0 && runtimeMs / 1000 < MIN_FEATURED_AUDIOBOOK_SECONDS) return true;
+  const itemSize = toNonNegativeInt(doc.item_size);
+  if (itemSize > 0 && itemSize < MIN_FEATURED_AUDIOBOOK_BYTES) return true;
+  return false;
+}
+
+/**
+ * Post-response quality filter for Internet Archive audiobook listings.
+ * - Featured/browse (`isFeatured = true`): drops clips shorter than 5 minutes
+ *   or smaller than 500 KB, drops obvious noise titles, and prefers entries
+ *   with a useful author when at least one survives.
+ * - Direct search (`isFeatured = false`): stays flexible on duration/size,
+ *   drops obvious noise only when clean results exist, and stably ranks entries
+ *   with a useful author ahead of authorless uploads.
+ */
+export function filterArchiveSearchDocs(
+  docs: readonly ArchiveSearchDoc[],
+  isFeatured: boolean,
+): CatalogBook[] {
+  const candidates: Array<{ doc: ArchiveSearchDoc; book: CatalogBook }> = [];
+  for (const doc of docs) {
+    const book = mapArchiveSearchDoc(doc);
+    if (book !== null) candidates.push({ doc, book });
+  }
+  if (candidates.length === 0) return [];
+
+  if (isFeatured) {
+    const nonNoise = candidates.filter(
+      ({ doc, book }) => !isTooShortForFeatured(doc) && !isNoiseDoc(doc, book),
+    );
+    const withAuthor = nonNoise.filter(({ book }) => hasUsefulAuthor(book.authors));
+    const chosen = withAuthor.length > 0 ? withAuthor : nonNoise;
+    return chosen.map(({ book }) => book);
+  }
+
+  const nonNoise = candidates.filter(({ doc, book }) => !isNoiseDoc(doc, book));
+  const pool = nonNoise.length > 0 ? nonNoise : candidates;
+  const withAuthor = pool.filter(({ book }) => hasUsefulAuthor(book.authors));
+  const withoutAuthor = pool.filter(({ book }) => !hasUsefulAuthor(book.authors));
+  return [...withAuthor, ...withoutAuthor].map(({ book }) => book);
 }
 
 export function parseArchiveLengthMs(raw: unknown): number {
@@ -454,9 +528,7 @@ export class InternetArchiveDataSource {
     const url = buildInternetArchiveSearchUrl(query, page, limit, filters);
     const payload = await this.getJson<ArchiveSearchResponse>(url, SEARCH_DEADLINE_MS);
     const docs = payload.response?.docs ?? [];
-    const books = docs
-      .map((doc) => mapArchiveSearchDoc(doc))
-      .filter((book): book is CatalogBook => book !== null);
+    const books = filterArchiveSearchDocs(docs, query.trim() === '');
     const rawTotal = Number(payload.response?.numFound);
     const totalCount =
       Number.isFinite(rawTotal) && rawTotal >= 0 ? Math.round(rawTotal) : offset + books.length;

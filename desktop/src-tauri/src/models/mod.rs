@@ -737,6 +737,7 @@ pub struct AudiobookTrackDto {
     pub title: String,
     pub local_path: String,
     pub remote_url: Option<String>,
+    pub start_ms: i64,
     pub duration_ms: i64,
     pub byte_size: i64,
 }
@@ -754,6 +755,8 @@ pub struct AudiobookTrackInput {
     pub local_path: String,
     #[serde(default)]
     pub remote_url: Option<String>,
+    #[serde(default)]
+    pub start_ms: i64,
     #[serde(default)]
     pub duration_ms: i64,
     #[serde(default)]

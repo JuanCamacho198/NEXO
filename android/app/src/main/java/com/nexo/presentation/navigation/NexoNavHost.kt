@@ -594,6 +594,7 @@ fun NexoNavHost(
                                     },
                                     onTogglePlayPause = audiobookPlayerController::togglePlayPause,
                                     onSkipBack = audiobookPlayerController::skipBack15s,
+                                    onClose = audiobookPlayerController::dismiss,
                                 )
                             }
                             if (isAuthenticated && currentRoute != null && currentRoute in bottomNavRoutes) {

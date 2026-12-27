@@ -10,6 +10,7 @@
   import type { AudiobookTrackItem } from './audiobookPlayerStore.svelte';
   import type { AudiobookCue } from './audiobookCueParser';
   import AudiobookReadAlong from './AudiobookReadAlong.svelte';
+  import type { BatchTranscriptionProgress } from './audiobookTranscriptionStore.svelte';
   import type { DictionaryCaptureFeedback } from '$lib/shared/dictionary/captureFromSelection';
   import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
   import type { TranslationOutcome } from '$lib/shared/ports/TranslationPort';
@@ -48,6 +49,7 @@
     isDownloadingRuntime = false,
     runtimePercent = 0,
     isDownloadingModel = false,
+    batchProgress = null,
     linkedEpub = null,
     epubCandidates = [],
     epubChapterText = null,
@@ -57,6 +59,8 @@
     onSeekCue,
     onTranscriptFile,
     onGenerateTranscript = () => {},
+    onTranscribeWholeBook = undefined,
+    onCancelBatchTranscription = undefined,
     onRequestTranscriptionSettings = undefined,
     onLinkEpub = undefined,
     onUnlinkEpub = undefined,
@@ -99,6 +103,7 @@
     isDownloadingRuntime?: boolean;
     runtimePercent?: number;
     isDownloadingModel?: boolean;
+    batchProgress?: BatchTranscriptionProgress | null;
     linkedEpub?: { id: string; title: string } | null;
     epubCandidates?: ReadonlyArray<{ id: string; title: string; author?: string | null }>;
     epubChapterText?: string | null;
@@ -108,6 +113,8 @@
     onSeekCue: (startMs: number) => void;
     onTranscriptFile: (file: File) => void;
     onGenerateTranscript?: () => void;
+    onTranscribeWholeBook?: () => void;
+    onCancelBatchTranscription?: () => void;
     onRequestTranscriptionSettings?: () => void;
     onLinkEpub?: (epubBookId: string) => void;
     onUnlinkEpub?: () => void;
@@ -368,6 +375,7 @@
           {isDownloadingRuntime}
           {runtimePercent}
           {isDownloadingModel}
+          {batchProgress}
           {linkedEpub}
           {epubCandidates}
           {epubChapterText}
@@ -380,6 +388,8 @@
           {onSeekCue}
           {onTranscriptFile}
           {onGenerateTranscript}
+          {onTranscribeWholeBook}
+          {onCancelBatchTranscription}
           onRequestModelSetup={onRequestTranscriptionSettings}
           {onLinkEpub}
           {onUnlinkEpub}

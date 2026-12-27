@@ -129,14 +129,127 @@ describe('LibriVox normalization helpers', () => {
     }) as unknown as typeof fetch;
 
     await new LibriVoxDataSource(fetchFn).search('quijote', 2, 24, { language: 'es' });
-    const params = new URL(seen[0]!).searchParams;
-    expect(seen[0]!.startsWith(LIBRIVOX_API_BASE_URL)).toBe(true);
+    expect(seen).toHaveLength(2);
+    const titleUrl = seen.find((url) => new URL(url).searchParams.has('title'));
+    const authorUrl = seen.find((url) => new URL(url).searchParams.has('author'));
+    expect(titleUrl).toBeDefined();
+    expect(authorUrl).toBeDefined();
+    const params = new URL(titleUrl!).searchParams;
+    expect(titleUrl!.startsWith(LIBRIVOX_API_BASE_URL)).toBe(true);
     expect(params.get('format')).toBe('json');
     expect(params.get('extended')).toBe('1');
     expect(params.get('limit')).toBe('24');
     expect(params.get('offset')).toBe('24');
     expect(params.get('title')).toBe('quijote');
     expect(params.get('lang')).toBe('Spanish');
+    const authorParams = new URL(authorUrl!).searchParams;
+    expect(authorParams.get('author')).toBe('quijote');
+    expect(authorParams.get('lang')).toBe('Spanish');
+  });
+
+  it('search merges title and author results, deduplicating by id and prioritizing title matches', async () => {
+    const fetchFn = (async (url: string) => {
+      const params = new URL(url).searchParams;
+      if (params.has('title')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              books: [
+                { id: '10', title: 'Sobre Cervantes', authors: [{ last_name: 'Otro' }] },
+                { id: '20', title: 'Cervantes', authors: [{ last_name: 'Biografo' }] },
+              ],
+            }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            books: [
+              { id: '10', title: 'Sobre Cervantes', authors: [{ last_name: 'Otro' }] },
+              {
+                id: '30',
+                title: 'Don Quijote de la Mancha',
+                authors: [{ first_name: 'Miguel de', last_name: 'Cervantes' }],
+              },
+            ],
+          }),
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const result = await new LibriVoxDataSource(fetchFn).search('Cervantes', 1, 24, {
+      language: 'es',
+    });
+    expect(result.books.map((b) => b.id)).toEqual(['librivox:20', 'librivox:10', 'librivox:30']);
+  });
+
+  it('search tolerates one parallel query failing and still throws when both fail', async () => {
+    const partialFetch = (async (url: string) => {
+      const params = new URL(url).searchParams;
+      if (params.has('title')) {
+        return { ok: false, status: 404, text: async () => '' } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            books: [
+              {
+                id: '42',
+                title: 'Pride and Prejudice',
+                authors: [{ first_name: 'Jane', last_name: 'Austen' }],
+              },
+            ],
+          }),
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const result = await new LibriVoxDataSource(partialFetch).search('Jane Austen', 1, 24);
+    expect(result.books.map((b) => b.id)).toEqual(['librivox:42']);
+
+    const bothFailFetch = (async () =>
+      ({ ok: false, status: 502, text: async () => '' }) as unknown as Response) as unknown as typeof fetch;
+    await expect(
+      new LibriVoxDataSource(bothFailFetch).search('Jane Austen', 1, 24),
+    ).rejects.toBeInstanceOf(CatalogError);
+  });
+
+  it('featured respects sort order (newest by id desc, popular by duration desc)', async () => {
+    const payload = JSON.stringify({
+      books: [
+        { id: '100', title: 'Short Poem', totaltimesecs: 180 },
+        { id: '500', title: 'New Release', totaltimesecs: 3600 },
+        { id: '250', title: 'Epic Novel', totaltimesecs: 28800 },
+      ],
+    });
+    const fetchFn = (async () =>
+      ({ ok: true, status: 200, text: async () => payload }) as unknown as Response) as unknown as typeof fetch;
+    const ds = new LibriVoxDataSource(fetchFn);
+
+    const newest = await ds.featured(1, 24, { sort: 'newest', language: 'es' });
+    expect(newest.books.map((b) => b.id)).toEqual([
+      'librivox:500',
+      'librivox:250',
+      'librivox:100',
+    ]);
+
+    const popular = await ds.featured(1, 24, { sort: 'popular', language: 'es' });
+    expect(popular.books.map((b) => b.id)).toEqual([
+      'librivox:250',
+      'librivox:500',
+      'librivox:100',
+    ]);
+
+    const relevance = await ds.featured(1, 24, { sort: 'relevance', language: 'es' });
+    expect(relevance.books.map((b) => b.id)).toEqual([
+      'librivox:100',
+      'librivox:500',
+      'librivox:250',
+    ]);
   });
 });
 

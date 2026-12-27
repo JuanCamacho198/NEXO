@@ -2383,6 +2383,7 @@ mod tests {
                 title: "Chapter One".to_string(),
                 local_path: audio_path.to_string_lossy().to_string(),
                 remote_url: None,
+                start_ms: 0,
                 duration_ms: 60_000,
                 byte_size: 5,
             }],

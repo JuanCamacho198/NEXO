@@ -24,6 +24,7 @@ describe('Internet Archive datasource', () => {
     const parsed = new URL(url);
     const query = parsed.searchParams.get('q') ?? '';
     expect(query).toContain('collection:(audio_bookspoetry)');
+    expect(query).toContain('mediatype:(audio)');
     expect(query).toContain('NOT collection:(librivoxaudio)');
     expect(query).toContain('(language:(Spanish) OR language:(spa))');
     expect(query).toContain('title:(pride) OR creator:(pride) OR description:(pride)');
@@ -34,6 +35,8 @@ describe('Internet Archive datasource', () => {
       'language',
       'description',
       'downloads',
+      'runtime',
+      'item_size',
     ]);
     expect(parsed.searchParams.get('rows')).toBe('24');
     expect(parsed.searchParams.get('page')).toBe('2');
@@ -205,5 +208,93 @@ describe('Internet Archive datasource', () => {
   it('rejects metadata responses that do not identify an item', () => {
     expect(mapArchiveMetadata('missing', {})).toBeNull();
     expect(mapArchiveSearchDoc({ title: 'No id' })).toBeNull();
+  });
+
+  it('filters short clips, noise titles, and authorless noise in featured browse', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+      jsonResponse({
+        response: {
+          numFound: 6,
+          docs: [
+            {
+              identifier: 'short_poem_es',
+              title: 'Poema corto',
+              creator: 'Autor Real',
+              language: 'Spanish',
+              runtime: '00:45',
+            },
+            {
+              identifier: 'tiny_file_es',
+              title: 'Archivo diminuto',
+              creator: 'Autor Real',
+              language: 'Spanish',
+              item_size: 120000,
+            },
+            {
+              identifier: 'noise_test_es',
+              title: 'Prueba de audio 1',
+              creator: 'Tester',
+              language: 'Spanish',
+              runtime: '20:00',
+            },
+            {
+              identifier: 'no_author_es',
+              title: 'Grabacion amateur',
+              language: 'Spanish',
+              runtime: '15:00',
+            },
+            {
+              identifier: 'quijote_completo',
+              title: 'Don Quijote de la Mancha',
+              creator: 'Miguel de Cervantes',
+              language: 'Spanish',
+              runtime: '02:15:00',
+              item_size: 85000000,
+            },
+          ],
+        },
+      }),
+    );
+    const ds = new InternetArchiveDataSource(fetchMock as unknown as typeof fetch);
+    const page = await ds.search('', 1, 24, { language: 'es' });
+
+    expect(page.books.map((b) => b.id)).toEqual(['archive:quijote_completo']);
+    expect(page.books[0]?.durationSeconds).toBe(8100);
+  });
+
+  it('keeps direct keyword search flexible for short recordings while ranking authored items first', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+      jsonResponse({
+        response: {
+          numFound: 3,
+          docs: [
+            {
+              identifier: 'poema_sin_autor',
+              title: 'Poema breve',
+              language: 'Spanish',
+              runtime: '01:10',
+            },
+            {
+              identifier: 'poema_neruda',
+              title: 'Poema 20',
+              creator: 'Pablo Neruda',
+              language: 'Spanish',
+              runtime: '01:30',
+            },
+            {
+              identifier: 'audio_test_noise',
+              title: 'Audio Test',
+              creator: 'Tester',
+              language: 'Spanish',
+              runtime: '10:00',
+            },
+          ],
+        },
+      }),
+    );
+    const ds = new InternetArchiveDataSource(fetchMock as unknown as typeof fetch);
+    const page = await ds.search('poema', 1, 24, { language: 'es' });
+
+    expect(page.books.map((b) => b.id)).toEqual(['archive:poema_neruda', 'archive:poema_sin_autor']);
   });
 });

@@ -1,0 +1,1 @@
+ALTER TABLE audiobook_tracks ADD COLUMN start_ms INTEGER NOT NULL DEFAULT 0;

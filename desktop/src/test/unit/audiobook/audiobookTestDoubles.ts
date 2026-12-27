@@ -15,6 +15,7 @@ export class FakeAudio implements AudioEngine {
   duration = 0;
   playbackRate = 1;
   paused = true;
+  volume = 1;
 
   private readonly listeners = new Map<string, Set<() => void>>();
 

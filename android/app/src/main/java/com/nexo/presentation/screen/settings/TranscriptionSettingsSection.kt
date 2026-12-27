@@ -34,6 +34,8 @@ import com.nexo.data.audiobook.TranscriptionDownloadState
 import com.nexo.data.audiobook.TranscriptionModelManager
 import com.nexo.data.audiobook.TranscriptionModelStatus
 import com.nexo.presentation.feature.audiobook.TranscriptionPreferences
+import com.nexo.presentation.feature.audiobook.isLocalTranscriptionAvailable
+import com.nexo.presentation.feature.audiobook.transcriptionEngineForModel
 import com.nexo.ui.theme.nexoColors
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -62,6 +64,7 @@ fun SyncedTranscriptsSection() {
                 .transcriptionModelManager()
         }
     val preferences = remember(context) { TranscriptionPreferences(context) }
+    val localTranscriptionAvailable = remember { isLocalTranscriptionAvailable() }
     val scope = rememberCoroutineScope()
     var statuses by remember { mutableStateOf<List<TranscriptionModelStatus>>(emptyList()) }
     var activeModelId by remember { mutableStateOf(preferences.activeModelId()) }
@@ -89,152 +92,204 @@ fun SyncedTranscriptsSection() {
             fontWeight = FontWeight.Bold,
             color = colors.textPrimary,
         )
-        Text(
-            text = stringResource(R.string.settings_transcription_subtitle),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.textSecondary,
-        )
-        statuses.forEach { status ->
-            val model = status.model
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+        if (!localTranscriptionAvailable) {
+            Text(
+                text = stringResource(R.string.settings_transcription_android_notice),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            val installedStatuses = statuses.filter { it.installed || it.sizeBytes > 0L }
+            installedStatuses.forEach { status ->
+                val model = status.model
                 Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                preferences.setActiveModelId(model.id)
-                                activeModelId = model.id
-                            },
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceVariant.copy(alpha = 0.6f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(
-                        selected = model.id == activeModelId,
-                        onClick = {
-                            preferences.setActiveModelId(model.id)
-                            activeModelId = model.id
-                        },
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = model.label,
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (model.id == activeModelId) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             color = colors.textPrimary,
                         )
                         Text(
-                            text = model.languages.joinToString(" · "),
+                            text =
+                                stringResource(
+                                    R.string.settings_transcription_installed,
+                                    formatModelSize(status.sizeBytes),
+                                ),
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.textSecondary,
                         )
                     }
-                    Text(
-                        text =
-                            if (status.installed) {
-                                stringResource(
-                                    R.string.settings_transcription_installed,
-                                    formatModelSize(status.sizeBytes),
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.settings_transcription_size,
-                                    formatModelSize(model.approxSizeBytes),
-                                )
-                            },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (status.installed) colors.accentGreen else colors.textSecondary,
-                    )
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                manager.deleteModel(model.id)
+                                statuses = manager.statuses()
+                            }
+                        },
+                    ) {
+                        Text(stringResource(R.string.settings_transcription_delete))
+                    }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            }
+        } else {
+            Text(
+                text = stringResource(R.string.settings_transcription_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            statuses.forEach { status ->
+                val model = status.model
+                val engineAvailable = transcriptionEngineForModel(model.engine).isAvailable()
+                if (!engineAvailable && !status.installed) return@forEach
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    when {
-                        downloadingModelId == model.id -> {
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier.weight(1f),
-                                color = colors.accentOrange,
-                                trackColor = colors.borderSubtle,
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = engineAvailable) {
+                                    preferences.setActiveModelId(model.id)
+                                    activeModelId = model.id
+                                },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = model.id == activeModelId,
+                            enabled = engineAvailable,
+                            onClick = {
+                                preferences.setActiveModelId(model.id)
+                                activeModelId = model.id
+                            },
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = model.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (model.id == activeModelId) FontWeight.SemiBold else FontWeight.Normal,
+                                color = colors.textPrimary,
                             )
                             Text(
-                                text = stringResource(R.string.settings_transcription_downloading, (progress * 100).toInt()),
+                                text = model.languages.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.textSecondary,
                             )
-                            TextButton(
-                                onClick = {
-                                    downloadJob?.cancel()
-                                    downloadJob = null
-                                    downloadingModelId = null
-                                    scope.launch { statuses = manager.statuses() }
-                                },
-                            ) {
-                                Text(stringResource(R.string.settings_transcription_cancel))
-                            }
                         }
-
-                        status.installed -> {
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        manager.deleteModel(model.id)
-                                        statuses = manager.statuses()
-                                    }
+                        Text(
+                            text =
+                                if (status.installed) {
+                                    stringResource(
+                                        R.string.settings_transcription_installed,
+                                        formatModelSize(status.sizeBytes),
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.settings_transcription_size,
+                                        formatModelSize(model.approxSizeBytes),
+                                    )
                                 },
-                            ) {
-                                Text(stringResource(R.string.settings_transcription_delete))
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (status.installed) colors.accentGreen else colors.textSecondary,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        when {
+                            downloadingModelId == model.id -> {
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.weight(1f),
+                                    color = colors.accentOrange,
+                                    trackColor = colors.borderSubtle,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_transcription_downloading, (progress * 100).toInt()),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                )
+                                TextButton(
+                                    onClick = {
+                                        downloadJob?.cancel()
+                                        downloadJob = null
+                                        downloadingModelId = null
+                                        scope.launch { statuses = manager.statuses() }
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.settings_transcription_cancel))
+                                }
                             }
-                        }
 
-                        else -> {
-                            TextButton(
-                                onClick = {
-                                    failedModelId = null
-                                    progress = 0f
-                                    downloadingModelId = model.id
-                                    downloadJob =
+                            status.installed -> {
+                                TextButton(
+                                    onClick = {
                                         scope.launch {
-                                            try {
-                                                manager.download(model.id).collect { state ->
-                                                    when (state) {
-                                                        is TranscriptionDownloadState.Downloading -> {
-                                                            progress = state.fraction
-                                                        }
+                                            manager.deleteModel(model.id)
+                                            statuses = manager.statuses()
+                                        }
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.settings_transcription_delete))
+                                }
+                            }
 
-                                                        is TranscriptionDownloadState.Success -> {
-                                                            statuses = manager.statuses()
-                                                        }
+                            engineAvailable -> {
+                                TextButton(
+                                    onClick = {
+                                        failedModelId = null
+                                        progress = 0f
+                                        downloadingModelId = model.id
+                                        downloadJob =
+                                            scope.launch {
+                                                try {
+                                                    manager.download(model.id).collect { state ->
+                                                        when (state) {
+                                                            is TranscriptionDownloadState.Downloading -> {
+                                                                progress = state.fraction
+                                                            }
 
-                                                        is TranscriptionDownloadState.Failed -> {
-                                                            failedModelId = model.id
+                                                            is TranscriptionDownloadState.Success -> {
+                                                                statuses = manager.statuses()
+                                                            }
+
+                                                            is TranscriptionDownloadState.Failed -> {
+                                                                failedModelId = model.id
+                                                            }
                                                         }
                                                     }
+                                                } finally {
+                                                    downloadingModelId = null
+                                                    downloadJob = null
+                                                    statuses = manager.statuses()
                                                 }
-                                            } finally {
-                                                downloadingModelId = null
-                                                downloadJob = null
-                                                statuses = manager.statuses()
                                             }
-                                        }
-                                },
-                            ) {
-                                Text(stringResource(R.string.settings_transcription_download))
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.settings_transcription_download))
+                                }
                             }
                         }
                     }
-                }
-                if (failedModelId == model.id) {
-                    Text(
-                        text = stringResource(R.string.settings_transcription_failed),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.errorSoft,
-                        modifier = Modifier.padding(start = 48.dp),
-                    )
+                    if (failedModelId == model.id) {
+                        Text(
+                            text = stringResource(R.string.settings_transcription_failed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.errorSoft,
+                            modifier = Modifier.padding(start = 48.dp),
+                        )
+                    }
                 }
             }
         }

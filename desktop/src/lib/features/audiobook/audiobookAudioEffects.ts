@@ -3,6 +3,7 @@ import type { AudioEngine } from './audiobookPlayerStore.svelte';
 export const AUDIOBOOK_VOLUME_BOOST_LEVELS = [1, 1.5, 2] as const;
 export type AudiobookVolumeBoost = (typeof AUDIOBOOK_VOLUME_BOOST_LEVELS)[number];
 export const AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY = 'nexo.audiobook.skipSilence';
+export const AUDIOBOOK_VOLUME_BOOST_STORAGE_KEY = 'nexo.audiobook.volumeBoost';
 export const SILENCE_DETECTION_DURATION_MS = 400;
 export const SILENCE_DETECTION_RMS_THRESHOLD = 0.012;
 export const SILENCE_DETECTION_POLL_MS = 80;
@@ -46,6 +47,28 @@ export function writeSkipSilencePreference(enabled: boolean): void {
       AUDIOBOOK_SKIP_SILENCE_STORAGE_KEY,
       enabled ? 'true' : 'false',
     );
+  } catch {
+    // Best-effort preference; the in-memory toggle still works.
+  }
+}
+
+export function readVolumeBoostPreference(): AudiobookVolumeBoost {
+  try {
+    const raw = globalThis.localStorage?.getItem(AUDIOBOOK_VOLUME_BOOST_STORAGE_KEY);
+    if (!raw) return 1;
+    const parsed = Number(raw);
+    if ((AUDIOBOOK_VOLUME_BOOST_LEVELS as readonly number[]).includes(parsed)) {
+      return parsed as AudiobookVolumeBoost;
+    }
+    return 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function writeVolumeBoostPreference(level: AudiobookVolumeBoost): void {
+  try {
+    globalThis.localStorage?.setItem(AUDIOBOOK_VOLUME_BOOST_STORAGE_KEY, String(level));
   } catch {
     // Best-effort preference; the in-memory toggle still works.
   }

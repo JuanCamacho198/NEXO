@@ -67,12 +67,13 @@ pub fn save_audiobook_tracks(
         let id = format!("{}#{}", book_id, track.track_index);
         tx.execute(
             "INSERT INTO audiobook_tracks
-               (id, book_id, track_index, title, local_path, remote_url, duration_ms, byte_size)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+               (id, book_id, track_index, title, local_path, remote_url, start_ms, duration_ms, byte_size)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(book_id, track_index) DO UPDATE SET
                title = excluded.title,
                local_path = excluded.local_path,
                remote_url = excluded.remote_url,
+               start_ms = excluded.start_ms,
                duration_ms = excluded.duration_ms,
                byte_size = excluded.byte_size",
             params![
@@ -82,6 +83,7 @@ pub fn save_audiobook_tracks(
                 track.title,
                 track.local_path,
                 track.remote_url,
+                track.start_ms,
                 track.duration_ms,
                 track.byte_size,
             ],
@@ -99,7 +101,7 @@ pub fn get_audiobook_tracks(
 ) -> AppResult<Vec<AudiobookTrackDto>> {
     let book_id = require_book_id(book_id)?;
     let mut statement = repo.connection.prepare(
-        "SELECT id, book_id, track_index, title, local_path, remote_url, duration_ms, byte_size
+        "SELECT id, book_id, track_index, title, local_path, remote_url, start_ms, duration_ms, byte_size
          FROM audiobook_tracks
          WHERE book_id = ?1
          ORDER BY track_index ASC",
@@ -112,8 +114,9 @@ pub fn get_audiobook_tracks(
             title: row.get(3)?,
             local_path: row.get(4)?,
             remote_url: row.get(5)?,
-            duration_ms: row.get(6)?,
-            byte_size: row.get(7)?,
+            start_ms: row.get(6)?,
+            duration_ms: row.get(7)?,
+            byte_size: row.get(8)?,
         })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -146,6 +149,7 @@ mod tests {
             title: title.to_string(),
             local_path: format!("/audio/{}.mp3", title),
             remote_url: Some(format!("https://example.org/{}.mp3", title)),
+            start_ms: 0,
             duration_ms: 1_000 + index,
             byte_size: 2_000 + index,
         }
@@ -183,6 +187,7 @@ mod tests {
             title: "Intro".to_string(),
             local_path: String::new(),
             remote_url: None,
+            start_ms: 0,
             duration_ms: 0,
             byte_size: 0,
         };

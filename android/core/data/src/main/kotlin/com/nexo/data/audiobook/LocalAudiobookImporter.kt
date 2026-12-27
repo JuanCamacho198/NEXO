@@ -81,7 +81,8 @@ object AndroidAudiobookMetadataExtractor : AudiobookMetadataExtractor {
 /** Supported local audiobook extensions. */
 fun isSupportedAudiobookFile(file: File): Boolean = file.extension.lowercase() in SUPPORTED_AUDIOBOOK_EXTENSIONS
 
-private val SUPPORTED_AUDIOBOOK_EXTENSIONS = setOf("mp3", "m4b")
+private val SUPPORTED_AUDIOBOOK_EXTENSIONS = setOf("mp3", "m4b", "m4a", "opus", "ogg", "flac", "aac")
+private val MP4_CHAPTER_EXTENSIONS = setOf("m4b", "m4a")
 
 /** Natural filename order: `2.mp3` sorts before `10.mp3`. */
 fun orderAudiobookFiles(files: List<File>): List<File> =
@@ -165,7 +166,11 @@ class LocalAudiobookImporter(
             }
             val ordered = orderAudiobookFiles(sourceFiles.filter { it.exists() && isSupportedAudiobookFile(it) })
             if (ordered.isEmpty()) {
-                return@withContext Result.failure(IllegalArgumentException("No .mp3 or .m4b files were selected"))
+                return@withContext Result.failure(
+                    IllegalArgumentException(
+                        "No supported audiobook files (.mp3, .m4b, .m4a, .opus, .ogg, .flac, .aac) were selected",
+                    ),
+                )
             }
             val bookId = UUID.randomUUID().toString()
             val finalDir = File(audiobooksDir, bookId)
@@ -195,19 +200,50 @@ class LocalAudiobookImporter(
                     prepared
                         .mapNotNull { it.third.artist?.takeIf { value -> value.isNotBlank() } }
                         .firstOrNull()
-                val trackEntities =
-                    prepared.mapIndexed { index, (source, destination, metadata) ->
-                        AudiobookTrackEntity(
-                            id = "$bookId:$index",
-                            bookId = bookId,
-                            trackIndex = index,
-                            title = resolveLocalTrackTitle(metadata, source.name, index),
-                            localPath = destination.absolutePath,
-                            remoteUrl = "",
-                            durationMs = metadata.durationMs,
-                            byteSize = destination.length(),
+                val trackEntities = mutableListOf<AudiobookTrackEntity>()
+                var nextTrackIndex = 0
+                prepared.forEachIndexed { fileIndex, (source, destination, metadata) ->
+                    val ext = destination.extension.lowercase()
+                    val chapters =
+                        if (ext in MP4_CHAPTER_EXTENSIONS) {
+                            Mp4ChapterParser.parse(destination, fallbackTotalDurationMs = metadata.durationMs)
+                        } else {
+                            emptyList()
+                        }
+                    if (chapters.isNotEmpty()) {
+                        chapters.forEachIndexed { chapterIndex, chapter ->
+                            trackEntities.add(
+                                AudiobookTrackEntity(
+                                    id = "$bookId:$nextTrackIndex",
+                                    bookId = bookId,
+                                    trackIndex = nextTrackIndex,
+                                    title = chapter.title,
+                                    localPath = destination.absolutePath,
+                                    remoteUrl = "",
+                                    startMs = chapter.startMs,
+                                    durationMs = chapter.durationMs,
+                                    byteSize = if (chapterIndex == 0) destination.length() else 0L,
+                                ),
+                            )
+                            nextTrackIndex += 1
+                        }
+                    } else {
+                        trackEntities.add(
+                            AudiobookTrackEntity(
+                                id = "$bookId:$nextTrackIndex",
+                                bookId = bookId,
+                                trackIndex = nextTrackIndex,
+                                title = resolveLocalTrackTitle(metadata, source.name, fileIndex),
+                                localPath = destination.absolutePath,
+                                remoteUrl = "",
+                                startMs = 0L,
+                                durationMs = metadata.durationMs,
+                                byteSize = destination.length(),
+                            ),
                         )
+                        nextTrackIndex += 1
                     }
+                }
                 val bookEntity =
                     BookEntity(
                         id = bookId,

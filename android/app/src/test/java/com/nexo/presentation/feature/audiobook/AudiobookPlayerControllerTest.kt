@@ -84,6 +84,8 @@ class AudiobookPlayerControllerTest {
         val seekCalls = mutableListOf<Pair<Int, Long>>()
         val skipSilenceCalls = mutableListOf<Boolean>()
         val volumeBoostCalls = mutableListOf<Int>()
+        val volumeCalls = mutableListOf<Float>()
+        var stopCount: Int = 0
         private var durations: List<Long> = emptyList()
 
         override fun load(request: AudiobookPlaybackRequest) {
@@ -135,6 +137,15 @@ class AudiobookPlayerControllerTest {
 
         override fun setVolumeBoost(gainMillibels: Int) {
             volumeBoostCalls += gainMillibels
+        }
+
+        override fun setVolume(volume: Float) {
+            volumeCalls += volume
+        }
+
+        override fun stop() {
+            stopCount += 1
+            _state.update { it.copy(isPlaying = false, ended = false) }
         }
 
         fun simulateProgress(
@@ -933,6 +944,191 @@ class AudiobookPlayerControllerTest {
                     harness.controller.state.value.highlights
                         .map { it.id },
                 )
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `smart rewind rewinds 4 seconds when resuming after a 60 second pause`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 25_000L)
+
+                harness.controller.togglePlayPause()
+                assertFalse(harness.controller.state.value.isPlaying)
+
+                advanceTimeBy(SMART_REWIND_THRESHOLD_MS)
+                runCurrent()
+
+                harness.controller.togglePlayPause()
+                assertTrue(harness.controller.state.value.isPlaying)
+                assertEquals(21_000L, harness.controller.state.value.positionMs)
+                assertEquals(0 to 21_000L, harness.engine.seekCalls.last())
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `smart rewind clamps to zero when paused near the beginning of a chapter`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 2_000L)
+
+                harness.controller.togglePlayPause()
+                advanceTimeBy(SMART_REWIND_THRESHOLD_MS + 5_000L)
+                runCurrent()
+
+                harness.controller.togglePlayPause()
+                assertEquals(0L, harness.controller.state.value.positionMs)
+                assertEquals(0 to 0L, harness.engine.seekCalls.last())
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `smart rewind does not trigger after short pause or after manual seek`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 25_000L)
+
+                // Short pause (< 60s) -> no rewind
+                harness.controller.togglePlayPause()
+                advanceTimeBy(30_000L)
+                runCurrent()
+                harness.controller.togglePlayPause()
+                assertEquals(25_000L, harness.controller.state.value.positionMs)
+                assertTrue(harness.engine.seekCalls.isEmpty())
+
+                // Long pause with manual seek in between -> no rewind
+                harness.controller.togglePlayPause()
+                advanceTimeBy(SMART_REWIND_THRESHOLD_MS)
+                runCurrent()
+                harness.controller.seekTo(0, 40_000L)
+                val seeksBeforeResume = harness.engine.seekCalls.size
+                harness.controller.togglePlayPause()
+                assertEquals(40_000L, harness.controller.state.value.positionMs)
+                assertEquals(seeksBeforeResume, harness.engine.seekCalls.size)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `timed sleep timer fades volume in the last 5 seconds, pauses and restores full volume`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 15_000L)
+                harness.controller.setSleepTimer(1)
+
+                advanceTimeBy(60_000L)
+                runCurrent()
+
+                assertFalse(harness.controller.state.value.isPlaying)
+                assertTrue("expected intermediate fade volume steps", harness.engine.volumeCalls.any { it in 0.01f..0.99f })
+                assertTrue("expected volume to reach 0 before pause", harness.engine.volumeCalls.any { it == 0f })
+                assertEquals(1.0f, harness.engine.volumeCalls.last(), 0.0001f)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `cancelling sleep timer mid-fade restores full volume`() =
+        runTest {
+            val harness = createHarness(testScheduler)
+            try {
+                harness.controller.playBook(bookId)
+                harness.controller.setSleepTimer(1)
+
+                advanceTimeBy(57_000L)
+                runCurrent()
+                assertTrue(harness.engine.volumeCalls.last() < 1.0f)
+
+                harness.controller.clearSleepTimer()
+                assertEquals(1.0f, harness.engine.volumeCalls.last(), 0.0001f)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `configurable skip intervals load, persist and drive skip back and forward`() =
+        runTest {
+            val harness =
+                createHarness(
+                    testScheduler,
+                    audioSettings =
+                        AudiobookAudioSettings(
+                            skipBackSeconds = 10,
+                            skipForwardSeconds = 45,
+                        ),
+                )
+            try {
+                assertEquals(10, harness.controller.state.value.skipBackSeconds)
+                assertEquals(45, harness.controller.state.value.skipForwardSeconds)
+
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 1, positionMs = 50_000L)
+
+                harness.controller.skipBack15s()
+                assertEquals(40_000L, harness.controller.state.value.positionMs)
+
+                harness.controller.skipForward30s()
+                assertEquals(85_000L, harness.controller.state.value.positionMs)
+
+                harness.controller.setSkipBackSeconds(60)
+                harness.controller.setSkipForwardSeconds(10)
+                harness.controller.setSkipBackSeconds(99) // unsupported, ignored
+                harness.controller.setSkipForwardSeconds(0) // unsupported, ignored
+
+                assertEquals(60, harness.controller.state.value.skipBackSeconds)
+                assertEquals(10, harness.controller.state.value.skipForwardSeconds)
+                assertEquals(60, harness.audioSettingsStore.current.skipBackSeconds)
+                assertEquals(10, harness.audioSettingsStore.current.skipForwardSeconds)
+
+                harness.controller.skipForward30s()
+                assertEquals(95_000L, harness.controller.state.value.positionMs)
+                harness.controller.skipBack15s()
+                assertEquals(35_000L, harness.controller.state.value.positionMs)
+            } finally {
+                harness.scope.cancel()
+            }
+        }
+
+    @Test
+    fun `dismiss stops playback, persists progress and clears active book while keeping audio settings`() =
+        runTest {
+            val harness =
+                createHarness(
+                    testScheduler,
+                    audioSettings = AudiobookAudioSettings(skipSilence = true, skipBackSeconds = 30, skipForwardSeconds = 45),
+                )
+            try {
+                harness.controller.playBook(bookId)
+                harness.engine.simulateProgress(trackIndex = 0, positionMs = 18_000L)
+
+                harness.controller.dismiss()
+                runCurrent()
+
+                val state = harness.controller.state.value
+                assertNull(state.bookId)
+                assertFalse(state.isPlaying)
+                assertEquals(1, harness.engine.stopCount)
+                assertEquals("audio:0:18000", harness.persisted.last().cfiLocation)
+                assertTrue(state.skipSilence)
+                assertEquals(30, state.skipBackSeconds)
+                assertEquals(45, state.skipForwardSeconds)
             } finally {
                 harness.scope.cancel()
             }

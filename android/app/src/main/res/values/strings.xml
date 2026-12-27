@@ -1052,7 +1052,13 @@
     <string name="audiobook_player_pause">Pause</string>
     <string name="audiobook_player_skip_back">Skip back 15 seconds</string>
     <string name="audiobook_player_skip_back_seconds">15</string>
+    <string name="audiobook_player_skip_back_seconds_desc">Skip back %1$d seconds</string>
     <string name="audiobook_player_skip_forward">Skip forward 30 seconds</string>
+    <string name="audiobook_player_skip_forward_seconds_desc">Skip forward %1$d seconds</string>
+    <string name="audiobook_player_skip_back_interval">Skip back interval</string>
+    <string name="audiobook_player_skip_forward_interval">Skip forward interval</string>
+    <string name="audiobook_player_skip_interval_seconds">%1$ds</string>
+    <string name="audiobook_player_mini_close">Stop and close mini player</string>
     <string name="audiobook_player_previous_chapter">Previous chapter</string>
     <string name="audiobook_player_next_chapter">Next chapter</string>
     <string name="audiobook_player_speed_button">%1$sx</string>
@@ -1093,7 +1099,14 @@
     <string name="audiobook_player_follow_text_title">Follow along text</string>
     <string name="audiobook_player_follow_text_placeholder">Transcript and synchronized text will appear here in a future update.</string>
     <string name="audiobook_player_transcript_empty">No transcript loaded for this chapter yet.</string>
-    <string name="audiobook_player_transcript_load">Load transcript (.vtt / .txt)</string>
+    <string name="audiobook_player_transcript_load">Import transcript (.vtt / .srt)</string>
+    <string name="audiobook_player_transcript_desktop_hint">Automatic local transcription is available on NEXO Desktop and syncs here automatically. On Android you can import .vtt or .srt files manually.</string>
+    <string name="audiobook_player_transcript_search_placeholder">Search transcript…</string>
+    <string name="audiobook_player_transcript_search_no_matches">0 matches</string>
+    <string name="audiobook_player_transcript_search_count">%1$d/%2$d (%3$d)</string>
+    <string name="audiobook_player_transcript_search_prev">Previous match</string>
+    <string name="audiobook_player_transcript_search_next">Next match</string>
+    <string name="audiobook_player_transcript_search_clear">Clear search</string>
     <string name="audiobook_player_transcript_generate">Generate transcript</string>
     <string name="audiobook_player_transcript_syncing">Syncing transcript...</string>
     <string name="audiobook_player_audio_settings_title">Audio settings</string>
@@ -1137,4 +1150,5 @@
     <string name="settings_transcription_size">~%1$s</string>
     <string name="settings_transcription_active_badge">Active</string>
     <string name="settings_transcription_failed">Download failed</string>
+    <string name="settings_transcription_android_notice">Automatic local AI transcription is available on NEXO Desktop and syncs automatically to Android. On Android you can import .vtt or .srt transcript files manually from the player.</string>
 </resources>

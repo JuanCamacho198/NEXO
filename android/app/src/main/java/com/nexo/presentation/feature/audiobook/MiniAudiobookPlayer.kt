@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -51,6 +52,7 @@ fun MiniAudiobookPlayer(
     onOpen: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipBack: () -> Unit,
+    onClose: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
@@ -112,11 +114,11 @@ fun MiniAudiobookPlayer(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Replay,
-                            contentDescription = stringResource(R.string.audiobook_player_skip_back),
+                            contentDescription = stringResource(R.string.audiobook_player_skip_back_seconds_desc, state.skipBackSeconds),
                             tint = colors.textPrimary,
                         )
                         Text(
-                            text = stringResource(R.string.audiobook_player_skip_back_seconds),
+                            text = state.skipBackSeconds.toString(),
                             color = colors.textPrimary,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
@@ -139,6 +141,17 @@ fun MiniAudiobookPlayer(
                             stringResource(
                                 if (state.isPlaying) R.string.audiobook_player_pause else R.string.audiobook_player_play,
                             ),
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.audiobook_player_mini_close),
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }

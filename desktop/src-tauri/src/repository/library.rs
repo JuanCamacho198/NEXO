@@ -7,13 +7,14 @@ use super::LibraryRepository;
 use crate::error::{AppError, AppResult};
 use crate::filename::sanitize_title_for_filename;
 use crate::models::{
-    AudiobookTrackInput, BookDeleteInput, BookDto, BookFormat, BookImportInput, ImportableFormat,
-    LibraryBookDto, ScanFolderResultDto, ScannedBookFileDto,
+    BookDeleteInput, BookDto, BookFormat, BookImportInput, ImportableFormat, LibraryBookDto,
+    ScanFolderResultDto, ScannedBookFileDto,
 };
 use crate::services::audio_metadata::extract_audio_metadata;
 use crate::services::book_metadata::{
     extract_local_book_metadata, is_junk_title, normalize_author_name,
 };
+use crate::services::m4b_chapters::extract_mp4_chapter_info;
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use std::fs;
@@ -118,13 +119,13 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
                 .unwrap_or_else(|| entry_path.to_string_lossy().to_string());
 
             match importable {
-                ImportableFormat::Mp3 => {
-                    let parent = entry_path.parent().unwrap_or(&current_dir).to_path_buf();
-                    audio_groups.entry(parent).or_default().push((entry_path, file_name));
-                    continue;
-                }
                 ImportableFormat::M4b => {
                     m4b_files.push((entry_path, file_name));
+                    continue;
+                }
+                fmt if fmt.is_audio() => {
+                    let parent = entry_path.parent().unwrap_or(&current_dir).to_path_buf();
+                    audio_groups.entry(parent).or_default().push((entry_path, file_name));
                     continue;
                 }
                 _ => {}
@@ -283,9 +284,10 @@ fn import_audiobook_book(
         let second_name = second.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         natural_cmp(first_name, second_name).then_with(|| first.cmp(second))
     });
-    let all_mp3 = sorted
-        .iter()
-        .all(|path| matches!(ImportableFormat::from_path(path), Some(ImportableFormat::Mp3)));
+    let all_grouped_audio = sorted.iter().all(|path| {
+        ImportableFormat::from_path(path)
+            .is_some_and(|fmt| fmt.is_audio() && fmt != ImportableFormat::M4b)
+    });
     let book_id = Uuid::new_v4().to_string();
     let audio_dir = super::audiobook_tracks::audiobook_dir_for(app_data_dir, &book_id);
     fs::create_dir_all(&audio_dir).map_err(|err| {
@@ -294,7 +296,7 @@ fn import_audiobook_book(
 
     let result = (|| -> AppResult<BookDto> {
         let first_meta = extract_audio_metadata(&sorted[0]);
-        let fallback_title = audio_fallback_title(&sorted, all_mp3);
+        let fallback_title = audio_fallback_title(&sorted, all_grouped_audio);
         let input_title = input
             .title
             .as_deref()
@@ -348,36 +350,73 @@ fn import_audiobook_book(
             ],
         )?;
 
+        struct ImportedAudioTrack {
+            track_index: i64,
+            title: String,
+            local_path: String,
+            remote_url: Option<String>,
+            start_ms: i64,
+            duration_ms: i64,
+            byte_size: i64,
+        }
         let mut used_names = HashSet::new();
-        let mut tracks: Vec<AudiobookTrackInput> = Vec::with_capacity(sorted.len());
+        let mut tracks: Vec<ImportedAudioTrack> = Vec::with_capacity(sorted.len());
+        let mut next_track_index: i64 = 0;
         for (index, source) in sorted.iter().enumerate() {
             let destination = copy_audio_source(source, &audio_dir, index, &mut used_names)?;
-            let metadata =
-                if index == 0 { first_meta.clone() } else { extract_audio_metadata(source) };
-            let fallback_track = source
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .map(|stem| stem.trim().to_string())
-                .filter(|stem| !stem.is_empty())
-                .unwrap_or_else(|| format!("Chapter {}", index + 1));
-            let track_title =
-                metadata.title.filter(|value| !is_junk_title(value)).unwrap_or(fallback_track);
             let byte_size = fs::metadata(&destination).map(|meta| meta.len() as i64).unwrap_or(0);
-            tracks.push(AudiobookTrackInput {
-                track_index: index as i64,
-                title: track_title,
-                local_path: destination.to_string_lossy().to_string(),
-                remote_url: None,
-                duration_ms: 0,
-                byte_size,
-            });
+            let local_path = destination.to_string_lossy().to_string();
+            let supports_mp4_chapters = ImportableFormat::from_path(source)
+                .is_some_and(ImportableFormat::supports_mp4_chapters);
+            let mp4_info = if supports_mp4_chapters {
+                extract_mp4_chapter_info(&destination)
+            } else {
+                Default::default()
+            };
+
+            if !mp4_info.chapters.is_empty() {
+                for (chapter_idx, chapter) in mp4_info.chapters.into_iter().enumerate() {
+                    let duration_ms = chapter.duration_ms() as i64;
+                    tracks.push(ImportedAudioTrack {
+                        track_index: next_track_index,
+                        title: chapter.title,
+                        local_path: local_path.clone(),
+                        remote_url: None,
+                        start_ms: chapter.start_ms as i64,
+                        duration_ms,
+                        byte_size: if chapter_idx == 0 { byte_size } else { 0 },
+                    });
+                    next_track_index += 1;
+                }
+            } else {
+                let metadata =
+                    if index == 0 { first_meta.clone() } else { extract_audio_metadata(source) };
+                let fallback_track = source
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .map(|stem| stem.trim().to_string())
+                    .filter(|stem| !stem.is_empty())
+                    .unwrap_or_else(|| format!("Chapter {}", index + 1));
+                let track_title =
+                    metadata.title.filter(|value| !is_junk_title(value)).unwrap_or(fallback_track);
+                tracks.push(ImportedAudioTrack {
+                    track_index: next_track_index,
+                    title: track_title,
+                    local_path,
+                    remote_url: None,
+                    start_ms: 0,
+                    duration_ms: mp4_info.total_duration_ms.unwrap_or(0) as i64,
+                    byte_size,
+                });
+                next_track_index += 1;
+            }
         }
         for track in &tracks {
             let track_id = format!("{}#{}", book_id, track.track_index);
             repo.connection.execute(
                 "INSERT INTO audiobook_tracks
-                   (id, book_id, track_index, title, local_path, remote_url, duration_ms, byte_size)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                   (id, book_id, track_index, title, local_path, remote_url, start_ms, duration_ms, byte_size)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     track_id,
                     book_id,
@@ -385,6 +424,7 @@ fn import_audiobook_book(
                     track.title,
                     track.local_path,
                     track.remote_url,
+                    track.start_ms,
                     track.duration_ms,
                     track.byte_size,
                 ],
@@ -1301,5 +1341,97 @@ mod tests {
         assert!(tracks[0].local_path.ends_with(".m4b"));
         assert!(Path::new(&tracks[0].local_path).exists());
         assert_eq!(tracks[0].title, "Dune");
+        assert_eq!(tracks[0].start_ms, 0);
+    }
+
+    #[test]
+    fn imports_m4b_with_embedded_nero_chapters_as_ordered_tracks() {
+        fn mp4_box(fourcc: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+            let mut out = ((8 + payload.len()) as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(fourcc);
+            out.extend_from_slice(payload);
+            out
+        }
+
+        let mut mvhd = vec![0u8; 20];
+        mvhd[12..16].copy_from_slice(&1_000u32.to_be_bytes());
+        mvhd[16..20].copy_from_slice(&240_000u32.to_be_bytes());
+
+        let mut chpl = vec![1u8, 0, 0, 0, 0, 0, 0, 0, 2];
+        for (start_ms, title) in [(0u64, "Prologue"), (90_000u64, "Chapter 1")] {
+            chpl.extend_from_slice(&(start_ms * 10_000).to_be_bytes());
+            chpl.push(title.len() as u8);
+            chpl.extend_from_slice(title.as_bytes());
+        }
+        let mut moov_payload = mp4_box(b"mvhd", &mvhd);
+        moov_payload.extend_from_slice(&mp4_box(b"udta", &mp4_box(b"chpl", &chpl)));
+        let mut m4b_bytes = mp4_box(b"ftyp", b"M4B \x00\x00\x00\x00M4B isom");
+        m4b_bytes.extend_from_slice(&mp4_box(b"moov", &moov_payload));
+
+        let repository = new_repository();
+        let source = tempfile::tempdir().unwrap();
+        let m4b_path = source.path().join("Foundation.m4b");
+        std::fs::write(&m4b_path, &m4b_bytes).unwrap();
+        let app_data = tempfile::tempdir().unwrap();
+        let input = BookImportInput {
+            source_path: m4b_path.to_string_lossy().to_string(),
+            source_paths: vec![m4b_path.to_string_lossy().to_string()],
+            title: None,
+            author: None,
+            format: "audiobook".to_string(),
+            genre: None,
+        };
+        let now = Utc::now().to_rfc3339();
+        let book =
+            import_audiobook_book(&repository, app_data.path(), &input, &[m4b_path], &now).unwrap();
+        let tracks = repository.get_audiobook_tracks(&book.id).unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].title, "Prologue");
+        assert_eq!(tracks[0].start_ms, 0);
+        assert_eq!(tracks[0].duration_ms, 90_000);
+        assert!(tracks[0].byte_size > 0);
+        assert_eq!(tracks[1].title, "Chapter 1");
+        assert_eq!(tracks[1].start_ms, 90_000);
+        assert_eq!(tracks[1].duration_ms, 150_000);
+        assert_eq!(tracks[1].byte_size, 0);
+        assert_eq!(tracks[0].local_path, tracks[1].local_path);
+    }
+
+    #[test]
+    fn scan_folder_and_import_accept_extended_audio_formats() {
+        let repository = new_repository();
+        let source = tempfile::tempdir().unwrap();
+        let audio_dir = source.path().join("MultiFormat Book");
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        for name in ["01.m4a", "02.opus", "03.ogg", "04.flac", "05.aac"] {
+            std::fs::write(audio_dir.join(name), b"audio-bytes").unwrap();
+        }
+
+        let scan = scan_folder(&repository, source.path().to_str().unwrap()).unwrap();
+        assert_eq!(scan.files.len(), 1);
+        assert_eq!(scan.files[0].format, "audiobook");
+        assert_eq!(scan.files[0].source_paths.len(), 5);
+
+        let paths: Vec<PathBuf> = scan.files[0].source_paths.iter().map(PathBuf::from).collect();
+        let app_data = tempfile::tempdir().unwrap();
+        let input = BookImportInput {
+            source_path: audio_dir.to_string_lossy().to_string(),
+            source_paths: scan.files[0].source_paths.clone(),
+            title: None,
+            author: None,
+            format: "audiobook".to_string(),
+            genre: None,
+        };
+        let now = Utc::now().to_rfc3339();
+        let book =
+            import_audiobook_book(&repository, app_data.path(), &input, &paths, &now).unwrap();
+        assert_eq!(book.title, "MultiFormat Book");
+        let tracks = repository.get_audiobook_tracks(&book.id).unwrap();
+        assert_eq!(tracks.len(), 5);
+        assert!(tracks[0].local_path.ends_with(".m4a"));
+        assert!(tracks[1].local_path.ends_with(".opus"));
+        assert!(tracks[2].local_path.ends_with(".ogg"));
+        assert!(tracks[3].local_path.ends_with(".flac"));
+        assert!(tracks[4].local_path.ends_with(".aac"));
     }
 }

@@ -47,10 +47,14 @@ class InternetArchiveDataSourceTest {
                     Charsets.UTF_8.name(),
                 )
             assertTrue(query.contains("collection:(audio_bookspoetry)"))
+            assertTrue(query.contains("mediatype:(audio)"))
             assertTrue(query.contains("NOT collection:(librivoxaudio)"))
             assertTrue(query.contains("language:(spa OR Spanish)"))
             assertTrue(query.contains("title:(\"odyssey\")"))
             assertTrue(requestUrl.contains("fl[]=identifier"))
+            assertTrue(requestUrl.contains("fl[]=runtime"))
+            assertTrue(requestUrl.contains("fl[]=item_size"))
+            assertTrue(requestUrl.contains("sort%5B%5D=downloads%20desc"))
             assertTrue(requestUrl.contains("page=2"))
             assertTrue(requestUrl.contains("rows="))
             assertTrue(requestUrl.contains("output=json"))
@@ -149,5 +153,103 @@ class InternetArchiveDataSourceTest {
             assertEquals(90_000L, book.tracks[1].durationMs)
             assertEquals(2, book.chapterCount)
             assertEquals(210, book.durationSeconds)
+        }
+
+    @Test
+    fun `featured filters short clips, tiny files, noise titles, and authorless noise`() =
+        runTest {
+            val body =
+                """
+                {
+                  "response": {
+                    "numFound": 5,
+                    "docs": [
+                      {
+                        "identifier": "short_poem_es",
+                        "title": "Poema corto",
+                        "creator": "Autor Real",
+                        "language": "Spanish",
+                        "runtime": "00:45"
+                      },
+                      {
+                        "identifier": "tiny_file_es",
+                        "title": "Archivo diminuto",
+                        "creator": "Autor Real",
+                        "language": "Spanish",
+                        "item_size": 120000
+                      },
+                      {
+                        "identifier": "noise_test_es",
+                        "title": "Prueba de audio 1",
+                        "creator": "Tester",
+                        "language": "Spanish",
+                        "runtime": "20:00"
+                      },
+                      {
+                        "identifier": "no_author_es",
+                        "title": "Grabacion amateur",
+                        "language": "Spanish",
+                        "runtime": "15:00"
+                      },
+                      {
+                        "identifier": "quijote_completo",
+                        "title": "Don Quijote de la Mancha",
+                        "creator": "Miguel de Cervantes",
+                        "language": "Spanish",
+                        "runtime": "02:15:00",
+                        "item_size": 85000000
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            val transport = FakeCatalogHttpTransport(handler = { CatalogHttpResponse(200, body) })
+            val ds = InternetArchiveDataSource(transport)
+
+            val result = ds.featured(CatalogFeaturedSort.POPULAR, page = 1, language = "es")
+
+            assertEquals(listOf("archive:quijote_completo"), result.books.map { it.id })
+            assertEquals(8100, result.books.single().durationSeconds)
+        }
+
+    @Test
+    fun `direct keyword search stays flexible for short recordings and prioritizes authored items`() =
+        runTest {
+            val body =
+                """
+                {
+                  "response": {
+                    "numFound": 3,
+                    "docs": [
+                      {
+                        "identifier": "poema_sin_autor",
+                        "title": "Poema breve",
+                        "language": "Spanish",
+                        "runtime": "01:10"
+                      },
+                      {
+                        "identifier": "poema_neruda",
+                        "title": "Poema 20",
+                        "creator": "Pablo Neruda",
+                        "language": "Spanish",
+                        "runtime": "01:30"
+                      },
+                      {
+                        "identifier": "audio_test_noise",
+                        "title": "Audio Test",
+                        "creator": "Tester",
+                        "language": "Spanish",
+                        "runtime": "10:00"
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            val transport = FakeCatalogHttpTransport(handler = { CatalogHttpResponse(200, body) })
+            val ds = InternetArchiveDataSource(transport)
+
+            val result = ds.search("poema", page = 1, language = "es")
+
+            assertEquals(listOf("archive:poema_neruda", "archive:poema_sin_autor"), result.books.map { it.id })
         }
 }

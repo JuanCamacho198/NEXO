@@ -7,8 +7,12 @@
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import {
     AUDIOBOOK_PLAYBACK_RATES,
+    AUDIOBOOK_SKIP_INTERVALS,
     AUDIOBOOK_SLEEP_TIMER_MINUTES,
+    DEFAULT_SKIP_BACK_SECONDS,
+    DEFAULT_SKIP_FORWARD_SECONDS,
     type AudiobookPlaybackRate,
+    type AudiobookSkipIntervalSeconds,
     type SleepTimerMode,
   } from './audiobookPlayerStore.svelte';
 
@@ -23,11 +27,16 @@
     sleepTimerRemainingMs,
     skipSilence,
     volumeBoost,
+    effectsRequireOffline = false,
+    skipBackSeconds = DEFAULT_SKIP_BACK_SECONDS,
+    skipForwardSeconds = DEFAULT_SKIP_FORWARD_SECONDS,
     onOpenChapters,
     onSetSleepTimer,
     onSetPlaybackRate,
     onToggleSkipSilence,
     onCycleVolumeBoost,
+    onSetSkipBackSeconds = undefined,
+    onSetSkipForwardSeconds = undefined,
     onAddBookmark,
   }: {
     t: Translate;
@@ -37,11 +46,16 @@
     sleepTimerRemainingMs: number | null;
     skipSilence: boolean;
     volumeBoost: number;
+    effectsRequireOffline?: boolean;
+    skipBackSeconds?: AudiobookSkipIntervalSeconds;
+    skipForwardSeconds?: AudiobookSkipIntervalSeconds;
     onOpenChapters: () => void;
     onSetSleepTimer: (mode: SleepTimerMode, minutes?: number) => void;
     onSetPlaybackRate: (rate: AudiobookPlaybackRate) => void;
     onToggleSkipSilence: () => void;
     onCycleVolumeBoost: () => void;
+    onSetSkipBackSeconds?: (seconds: AudiobookSkipIntervalSeconds) => void;
+    onSetSkipForwardSeconds?: (seconds: AudiobookSkipIntervalSeconds) => void;
     onAddBookmark: () => void;
   } = $props();
 
@@ -236,7 +250,7 @@
         role="menu"
         aria-label={t('audiobook.player.speed')}
         data-testid="audiobook-player-speed-menu"
-        class="absolute bottom-full left-1/2 z-40 mb-2 grid w-44 -translate-x-1/2 grid-cols-2 gap-0.5 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-glass-strong) p-1.5 backdrop-blur-2xl"
+        class="absolute bottom-full left-1/2 z-40 mb-2 grid w-56 -translate-x-1/2 grid-cols-2 gap-0.5 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-glass-strong) p-1.5 backdrop-blur-2xl"
         style="box-shadow: var(--shadow-panel);"
       >
         {#each AUDIOBOOK_PLAYBACK_RATES as rate (rate)}
@@ -265,6 +279,7 @@
             type="button"
             role="menuitemcheckbox"
             aria-checked={skipSilence}
+            title={effectsRequireOffline ? t('audiobook.player.effectsRequireOffline') : undefined}
             data-testid="audiobook-player-skip-silence"
             onclick={onToggleSkipSilence}
             class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
@@ -282,6 +297,7 @@
             type="button"
             role="menuitemcheckbox"
             aria-checked={volumeBoost > 1}
+            title={effectsRequireOffline ? t('audiobook.player.effectsRequireOffline') : undefined}
             data-testid="audiobook-player-volume-boost"
             onclick={onCycleVolumeBoost}
             class="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
@@ -296,7 +312,72 @@
               {formatBoost(volumeBoost)}
             </span>
           </button>
+          {#if effectsRequireOffline}
+            <p
+              data-testid="audiobook-player-effects-offline-hint"
+              class="m-0 px-2.5 pt-0.5 pb-1 text-left text-[11px] leading-snug text-(--color-text-muted)"
+            >
+              {t('audiobook.player.effectsRequireOffline')}
+            </p>
+          {/if}
         </div>
+
+        {#if onSetSkipBackSeconds || onSetSkipForwardSeconds}
+          <div
+            class="col-span-2 mt-1 flex flex-col gap-1.5 border-t border-(--audiobook-glass-border) px-2 pt-2 pb-1 text-left"
+            data-testid="audiobook-player-skip-intervals"
+          >
+            <span class="text-micro font-semibold tracking-wider text-(--color-text-muted) uppercase">
+              {t('audiobook.player.skipIntervals')}
+            </span>
+            {#if onSetSkipBackSeconds}
+              <div class="flex items-center justify-between gap-1.5">
+                <span class="text-[11px] text-(--color-secondary)">
+                  {t('audiobook.player.skipBackLabel')}
+                </span>
+                <div class="flex items-center gap-0.5">
+                  {#each AUDIOBOOK_SKIP_INTERVALS as seconds (seconds)}
+                    <button
+                      type="button"
+                      data-testid={`audiobook-player-skip-back-option-${seconds}`}
+                      aria-pressed={skipBackSeconds === seconds}
+                      onclick={() => onSetSkipBackSeconds(seconds)}
+                      class="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-none {skipBackSeconds ===
+                      seconds
+                        ? 'bg-(--audiobook-accent) text-(--audiobook-accent-ink)'
+                        : 'text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
+                    >
+                      {seconds}s
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+            {#if onSetSkipForwardSeconds}
+              <div class="flex items-center justify-between gap-1.5">
+                <span class="text-[11px] text-(--color-secondary)">
+                  {t('audiobook.player.skipForwardLabel')}
+                </span>
+                <div class="flex items-center gap-0.5">
+                  {#each AUDIOBOOK_SKIP_INTERVALS as seconds (seconds)}
+                    <button
+                      type="button"
+                      data-testid={`audiobook-player-skip-forward-option-${seconds}`}
+                      aria-pressed={skipForwardSeconds === seconds}
+                      onclick={() => onSetSkipForwardSeconds(seconds)}
+                      class="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-none {skipForwardSeconds ===
+                      seconds
+                        ? 'bg-(--audiobook-accent) text-(--audiobook-accent-ink)'
+                        : 'text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
+                    >
+                      {seconds}s
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/if}
   </div>

@@ -912,6 +912,9 @@ pub(crate) mod tests {
         connection
             .execute_batch(include_str!("../../migrations/0044_audiobook_links.sql"))
             .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0045_audiobook_track_start_ms.sql"))
+            .unwrap();
     }
 
     /// Every migration before addon provenance, so a new migration can be applied

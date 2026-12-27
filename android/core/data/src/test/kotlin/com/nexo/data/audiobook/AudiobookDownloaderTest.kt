@@ -42,7 +42,9 @@ class AudiobookDownloaderTest {
 
         override suspend fun insertTracks(tracks: List<AudiobookTrackEntity>) {
             tracks.groupBy { it.bookId }.forEach { (bookId, rows) ->
-                byBook[bookId] = byBook[bookId].orEmpty() + rows
+                val merged = byBook[bookId].orEmpty().associateBy { it.id }.toMutableMap()
+                rows.forEach { merged[it.id] = it }
+                byBook[bookId] = merged.values.sortedBy { it.trackIndex }
             }
         }
 
@@ -67,28 +69,48 @@ class AudiobookDownloaderTest {
 
     private class FakeFileSource(
         private val payloads: Map<String, ByteArray>,
-        private val failOnUrl: String? = null,
+        var failOnUrl: String? = null,
+        private val failAfterBytes: Int = 0,
         private val blockOnUrl: String? = null,
     ) : CatalogFileSource {
+        val requestedUrls = mutableListOf<String>()
+
         override suspend fun download(
             url: String,
             destination: File,
             onProgress: (Long, Long?) -> Unit,
         ) {
-            if (url == failOnUrl) throw CatalogException(CatalogErrorCode.NETWORK_ERROR, "boom")
+            requestedUrls += url
             if (url == blockOnUrl) {
                 destination.parentFile?.mkdirs()
                 destination.writeBytes(byteArrayOf(1, 2, 3))
                 onProgress(3L, null)
                 awaitCancellation()
             }
-            val bytes = payloads[url] ?: throw CatalogException(CatalogErrorCode.NOT_FOUND, "missing $url")
+            val bytes = payloads[url]
+            if (url == failOnUrl) {
+                if (failAfterBytes > 0 && bytes != null) {
+                    destination.parentFile?.mkdirs()
+                    val partial = bytes.copyOfRange(0, failAfterBytes.coerceAtMost(bytes.size))
+                    destination.writeBytes(partial)
+                    onProgress(partial.size.toLong(), bytes.size.toLong())
+                }
+                throw CatalogException(CatalogErrorCode.NETWORK_ERROR, "boom")
+            }
+            if (bytes == null) throw CatalogException(CatalogErrorCode.NOT_FOUND, "missing $url")
             destination.parentFile?.mkdirs()
-            val half = bytes.size / 2
-            destination.writeBytes(bytes.copyOfRange(0, half))
-            onProgress(half.toLong(), bytes.size.toLong())
-            destination.appendBytes(bytes.copyOfRange(half, bytes.size))
-            onProgress(bytes.size.toLong(), bytes.size.toLong())
+            val existingLen = if (destination.exists()) destination.length().toInt() else 0
+            if (existingLen in 1 until bytes.size) {
+                // Simulate HTTP 206 Partial Content resume
+                destination.appendBytes(bytes.copyOfRange(existingLen, bytes.size))
+                onProgress(bytes.size.toLong(), bytes.size.toLong())
+            } else {
+                val half = bytes.size / 2
+                destination.writeBytes(bytes.copyOfRange(0, half))
+                onProgress(half.toLong(), bytes.size.toLong())
+                destination.appendBytes(bytes.copyOfRange(half, bytes.size))
+                onProgress(bytes.size.toLong(), bytes.size.toLong())
+            }
         }
     }
 
@@ -194,9 +216,9 @@ class AudiobookDownloaderTest {
         }
 
     @Test
-    fun cancellation_cleansUpPartialDirectory() =
+    fun cancellation_preservesPartFileForResume() =
         runTest {
-            val tracks = listOf(track(0, "https://cdn.test/slow.mp3", 3))
+            val tracks = listOf(track(0, "https://cdn.test/slow.mp3", 10))
             val base = setup(FakeFileSource(emptyMap(), blockOnUrl = tracks[0].remoteUrl), tracks)
             val bookDao = base.second
             val trackDao = base.third
@@ -223,28 +245,159 @@ class AudiobookDownloaderTest {
             job.cancelAndJoin()
 
             val audiobooksDir = File(tempFolder.root, "audiobooks")
-            assertFalse("staging dir must be removed on cancel", audiobooksDir.walkTopDown().any { it.isFile })
-            assertTrue(bookDao.books.isEmpty())
-            assertTrue(trackDao.byBook.isEmpty())
+            assertTrue(
+                "in-progress .part file should be preserved on cancel for resume",
+                audiobooksDir.walkTopDown().any { it.isFile && it.name == "001.mp3.part" && it.length() == 3L },
+            )
+            assertFalse(
+                "incomplete chapter must not be finalized as 001.mp3",
+                audiobooksDir.walkTopDown().any { it.isFile && it.name == "001.mp3" },
+            )
         }
 
     @Test
-    fun failure_mapsErrorAndCleansUpPartialFiles() =
+    fun failureOnChapter2_preservesChapter1AndResumesChapter2FromPart() =
         runTest {
-            val bytes1 = ByteArray(8) { 1 }
+            val bytes1 = ByteArray(12) { 1 }
+            val bytes2 = byteArrayOf(10, 11, 12, 13, 14, 15, 16, 17, 18, 19)
             val tracks =
                 listOf(
                     track(0, "https://cdn.test/001.mp3", bytes1.size),
-                    track(1, "https://cdn.test/fail.mp3", 8),
+                    track(1, "https://cdn.test/002.mp3", bytes2.size),
                 )
-            val base = setup(FakeFileSource(mapOf(tracks[0].remoteUrl to bytes1), failOnUrl = tracks[1].remoteUrl), tracks)
-            val states = base.first.download(TEST_USER_ID, catalogBook(tracks)).toList()
+            val source =
+                FakeFileSource(
+                    payloads = mapOf(tracks[0].remoteUrl to bytes1, tracks[1].remoteUrl to bytes2),
+                    failOnUrl = tracks[1].remoteUrl,
+                    failAfterBytes = 4,
+                )
+            val (downloader, bookDao, trackDao) = setup(source, tracks)
 
-            val failure = states.last() as AudiobookDownloadState.Failure
+            // First attempt: chapter 1 completes, chapter 2 writes 4 bytes to .part and fails.
+            val firstStates = downloader.download(TEST_USER_ID, catalogBook(tracks)).toList()
+            val failure = firstStates.last() as AudiobookDownloadState.Failure
             assertEquals(CatalogErrorCode.NETWORK_ERROR, failure.error)
-            val audiobooksDir = File(tempFolder.root, "audiobooks")
-            assertTrue("no partial files after failure", audiobooksDir.walkTopDown().none { it.isFile })
-            assertTrue(base.second.books.isEmpty())
-            assertTrue(base.third.byBook.isEmpty())
+
+            val savedBook = bookDao.getBySourceItemId("librivox:123")!!
+            val bookDir = File(tempFolder.root, "audiobooks/${savedBook.id}")
+            assertTrue("chapter 1 must survive failure", File(bookDir, "001.mp3").readBytes().contentEquals(bytes1))
+            assertEquals(4L, File(bookDir, "002.mp3.part").length())
+            assertFalse(File(bookDir, "002.mp3").exists())
+
+            // Second attempt: network recovers; chapter 1 must NOT be re-requested.
+            source.requestedUrls.clear()
+            source.failOnUrl = null
+            val retryStates = downloader.download(TEST_USER_ID, catalogBook(tracks)).toList()
+            val success = retryStates.last() as AudiobookDownloadState.Success
+            assertEquals(savedBook.id, success.book.id)
+            assertEquals(listOf(tracks[1].remoteUrl), source.requestedUrls)
+            assertTrue(File(bookDir, "001.mp3").readBytes().contentEquals(bytes1))
+            assertTrue(File(bookDir, "002.mp3").readBytes().contentEquals(bytes2))
+            assertFalse(File(bookDir, "002.mp3.part").exists())
+
+            val persistedTracks = trackDao.getTracksForBook(savedBook.id)
+            assertEquals(2, persistedTracks.size)
+            assertTrue(persistedTracks.all { !it.localPath.isNullOrBlank() })
+        }
+
+    @Test
+    fun downloadChapter_downloadsSingleTrackOnDemand_andResumesFromPart() =
+        runTest {
+            val bytes1 = ByteArray(10) { 1 }
+            val bytes2 = byteArrayOf(21, 22, 23, 24, 25, 26)
+            val tracks =
+                listOf(
+                    track(0, "https://cdn.test/001.mp3", bytes1.size),
+                    track(1, "https://cdn.test/002.mp3", bytes2.size),
+                )
+            val source =
+                FakeFileSource(
+                    payloads = mapOf(tracks[0].remoteUrl to bytes1, tracks[1].remoteUrl to bytes2),
+                )
+            val (downloader, _, trackDao) = setup(source, tracks)
+
+            val book = downloader.saveForStreaming(TEST_USER_ID, catalogBook(tracks))!!
+            val bookDir = File(tempFolder.root, "audiobooks/${book.id}")
+            bookDir.mkdirs()
+            // Pre-seed a 2-byte .part for chapter 2 to prove resume works on single-chapter download.
+            File(bookDir, "002.mp3.part").writeBytes(bytes2.copyOfRange(0, 2))
+
+            val result = downloader.downloadChapter(book.id, 1)
+            assertTrue(result.isSuccess)
+            assertEquals(listOf(tracks[1].remoteUrl), source.requestedUrls)
+            assertTrue(File(bookDir, "002.mp3").readBytes().contentEquals(bytes2))
+            assertFalse(File(bookDir, "001.mp3").exists())
+
+            val savedTracks = trackDao.getTracksForBook(book.id)
+            assertEquals("", savedTracks[0].localPath)
+            assertEquals(File(bookDir, "002.mp3").absolutePath, savedTracks[1].localPath)
+        }
+
+    @Test
+    fun removeOfflineAudio_deletesLocalFilesAndPreservesBookAndRemoteUrls() =
+        runTest {
+            val bytes1 = ByteArray(16) { 3 }
+            val bytes2 = ByteArray(16) { 4 }
+            val tracks =
+                listOf(
+                    track(0, "https://cdn.test/001.mp3", bytes1.size),
+                    track(1, "https://cdn.test/002.mp3", bytes2.size),
+                )
+            val source =
+                FakeFileSource(
+                    payloads = mapOf(tracks[0].remoteUrl to bytes1, tracks[1].remoteUrl to bytes2),
+                )
+            val (downloader, bookDao, trackDao) = setup(source, tracks)
+
+            val success = downloader.download(TEST_USER_ID, catalogBook(tracks)).toList().last() as AudiobookDownloadState.Success
+            val bookId = success.book.id
+            val bookDir = File(tempFolder.root, "audiobooks/$bookId")
+            assertTrue(File(bookDir, "001.mp3").exists())
+            assertTrue(File(bookDir, "002.mp3").exists())
+
+            val removed = downloader.removeOfflineAudio(bookId)
+            assertTrue(removed)
+            assertFalse(File(bookDir, "001.mp3").exists())
+            assertFalse(File(bookDir, "002.mp3").exists())
+
+            // Book remains in library and all tracks retain remoteUrl for streaming.
+            assertTrue(bookDao.getBySourceItemId("librivox:123") != null)
+            val streamingTracks = trackDao.getTracksForBook(bookId)
+            assertEquals(2, streamingTracks.size)
+            assertEquals("", streamingTracks[0].localPath)
+            assertEquals("", streamingTracks[1].localPath)
+            assertEquals("https://cdn.test/001.mp3", streamingTracks[0].remoteUrl)
+            assertEquals("https://cdn.test/002.mp3", streamingTracks[1].remoteUrl)
+        }
+
+    @Test
+    fun deleteChapterDownload_removesOnlyTargetChapterAndKeepsRemoteUrl() =
+        runTest {
+            val bytes1 = ByteArray(16) { 5 }
+            val bytes2 = ByteArray(16) { 6 }
+            val tracks =
+                listOf(
+                    track(0, "https://cdn.test/001.mp3", bytes1.size),
+                    track(1, "https://cdn.test/002.mp3", bytes2.size),
+                )
+            val source =
+                FakeFileSource(
+                    payloads = mapOf(tracks[0].remoteUrl to bytes1, tracks[1].remoteUrl to bytes2),
+                )
+            val (downloader, _, trackDao) = setup(source, tracks)
+
+            val success = downloader.download(TEST_USER_ID, catalogBook(tracks)).toList().last() as AudiobookDownloadState.Success
+            val bookId = success.book.id
+            val bookDir = File(tempFolder.root, "audiobooks/$bookId")
+
+            val deleted = downloader.deleteChapterDownload(bookId, 0)
+            assertTrue(deleted)
+            assertFalse(File(bookDir, "001.mp3").exists())
+            assertTrue(File(bookDir, "002.mp3").exists())
+
+            val updatedTracks = trackDao.getTracksForBook(bookId)
+            assertEquals("", updatedTracks[0].localPath)
+            assertEquals("https://cdn.test/001.mp3", updatedTracks[0].remoteUrl)
+            assertEquals(File(bookDir, "002.mp3").absolutePath, updatedTracks[1].localPath)
         }
 }

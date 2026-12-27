@@ -4,17 +4,74 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
 import com.nexo.data.audiobook.AudiobookCue
 import com.nexo.data.audiobook.AudiobookCueParser
+import com.nexo.data.audiobook.AudiobookTranscriptionEngine
 import com.nexo.data.audiobook.AudiobookWordTiming
+import com.nexo.data.audiobook.ParakeetTranscriptionEngine
+import com.nexo.data.audiobook.WhisperTranscriptionEngine
 import com.nexo.domain.model.AudiobookHighlightRange
 import com.nexo.domain.model.Highlight
 import com.nexo.ui.components.molecules.hexToColor
 
 internal const val HIGHLIGHT_BACKGROUND_ALPHA = 0.55f
 internal const val SELECTION_BACKGROUND_ALPHA = 0.34f
+internal const val SEARCH_MATCH_BACKGROUND_ALPHA = 0.42f
 internal const val KARAOKE_UPCOMING_ALPHA = 0.55f
 internal const val KARAOKE_ACTIVE_BACKGROUND_ALPHA = 0.24f
+
+/** Pure search match inside one transcript cue. */
+internal data class TranscriptSearchMatch(
+    val cueIndex: Int,
+    val cue: AudiobookCue,
+    val ranges: List<IntRange>,
+)
+
+internal fun findTranscriptMatches(
+    cues: List<AudiobookCue>,
+    query: String,
+): List<TranscriptSearchMatch> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return emptyList()
+    return buildList {
+        cues.forEachIndexed { index, cue ->
+            val ranges = findMatchRanges(cue.text, needle)
+            if (ranges.isNotEmpty()) {
+                add(TranscriptSearchMatch(cueIndex = index, cue = cue, ranges = ranges))
+            }
+        }
+    }
+}
+
+internal fun countTranscriptOccurrences(matches: List<TranscriptSearchMatch>): Int = matches.sumOf { it.ranges.size }
+
+internal fun findMatchRanges(
+    text: String,
+    query: String,
+): List<IntRange> {
+    val needle = query.trim()
+    if (needle.isEmpty() || text.isEmpty()) return emptyList()
+    val ranges = mutableListOf<IntRange>()
+    var startIndex = 0
+    while (startIndex <= text.length - needle.length) {
+        val found = text.indexOf(needle, startIndex = startIndex, ignoreCase = true)
+        if (found < 0) break
+        ranges += found until (found + needle.length)
+        startIndex = found + needle.length
+    }
+    return ranges
+}
+
+internal fun defaultTranscriptionEngines(): List<AudiobookTranscriptionEngine> =
+    listOf(WhisperTranscriptionEngine(), ParakeetTranscriptionEngine())
+
+internal fun transcriptionEngineForModel(engineId: String): AudiobookTranscriptionEngine =
+    if (engineId == "parakeet") ParakeetTranscriptionEngine() else WhisperTranscriptionEngine()
+
+internal fun isLocalTranscriptionAvailable(
+    engines: List<AudiobookTranscriptionEngine> = defaultTranscriptionEngines(),
+): Boolean = engines.any { it.isAvailable() }
 
 /** Character range currently selected inside one transcript cue. */
 internal data class CueSelection(
@@ -68,6 +125,8 @@ internal fun buildCueAnnotatedText(
     words: List<AudiobookWordTiming> = emptyList(),
     positionMs: Long = 0L,
     accentColor: Color = selectionColor,
+    searchQuery: String = "",
+    searchHighlightColor: Color = Color.Unspecified,
 ): AnnotatedString {
     val builder = AnnotatedString.Builder(cue.text)
     val textLength = cue.text.length
@@ -117,6 +176,23 @@ internal fun buildCueAnnotatedText(
                 start,
                 end,
             )
+        }
+    }
+    if (searchQuery.isNotBlank()) {
+        val resolvedSearchColor = if (searchHighlightColor.isSpecified) searchHighlightColor else accentColor
+        findMatchRanges(cue.text, searchQuery).forEach { range ->
+            val start = range.first.coerceIn(0, textLength)
+            val end = (range.last + 1).coerceIn(start, textLength)
+            if (end > start) {
+                builder.addStyle(
+                    SpanStyle(
+                        background = resolvedSearchColor.copy(alpha = SEARCH_MATCH_BACKGROUND_ALPHA),
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    start,
+                    end,
+                )
+            }
         }
     }
     if (selection != null) {
