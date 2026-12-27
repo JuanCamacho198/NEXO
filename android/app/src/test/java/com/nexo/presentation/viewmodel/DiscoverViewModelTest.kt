@@ -32,6 +32,7 @@ import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverSourceFilter
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.discover.entriesFor
+import com.nexo.domain.discover.rankRailBooksForUser
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.CatalogAudioTrack
 import com.nexo.domain.model.CatalogBook
@@ -2916,6 +2917,143 @@ class DiscoverViewModelTest {
             assertEquals(0, vm.uiState.value.activeFilterCount)
             assertFalse(vm.uiState.value.hasActiveFilters)
             assertEquals(3, vm.uiState.value.visibleBooks.size)
+        }
+
+    @Test
+    fun rotateTopics_advancesActiveTopicRailsAndReloadsShelves() =
+        runTest {
+            val today = LocalDate.now()
+            val initialTerms = entriesFor(today, rotationOffset = 0).map { it.term }
+            val nextTerms = entriesFor(today, rotationOffset = 1).map { it.term }
+            val provider =
+                FakeRailProvider(
+                    resultsFor = { term -> topicPage(term) },
+                    featuredResults = popularPage(),
+                    standardEbooksResults = standardEbooksPage(),
+                )
+            val vm = DiscoverViewModel(provider)
+            advanceUntilIdle()
+
+            val initialTopicRails =
+                vm.uiState.value.rails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+                    .mapNotNull { it.topicTerm }
+            assertEquals(initialTerms, initialTopicRails)
+            assertEquals(0, vm.uiState.value.topicRotationOffset)
+
+            vm.rotateTopics()
+            advanceUntilIdle()
+
+            val rotatedTopicRails =
+                vm.uiState.value.rails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+                    .mapNotNull { it.topicTerm }
+            assertEquals(1, vm.uiState.value.topicRotationOffset)
+            assertEquals(nextTerms, rotatedTopicRails)
+            assertFalse(initialTopicRails == rotatedTopicRails)
+        }
+
+    @Test
+    fun openTopicGenre_returnsScopedRailForCuratedGenreAndNullForUnknown() =
+        runTest {
+            val vm = DiscoverViewModel(FakeRailProvider())
+            assertTrue(vm.uiState.value.quickGenres.isNotEmpty())
+
+            val valid = vm.openTopicGenre("science fiction", FeatureR.string.discover_rail_topic_science_fiction)
+            assertEquals("science fiction", valid?.topicTerm)
+            assertEquals(FeatureR.string.discover_rail_topic_science_fiction, valid?.sectionTitleRes)
+            assertEquals(BUILTIN_GUTENDEX, valid?.sourceId)
+
+            val invalid = vm.openTopicGenre("not-a-real-genre", FeatureR.string.discover_rail_topic_science_fiction)
+            assertNull(invalid)
+        }
+
+    @Test
+    fun rankRailBooksForUser_prioritizesPreferredLanguageAndPushesOwnedBooksToEnd() {
+        val ownedEs =
+            railBook("gutendex:1", BUILTIN_GUTENDEX, "Owned ES", "https://covers.example/1.jpg")
+                .copy(languages = listOf("es"))
+        val unownedEn =
+            railBook("gutendex:2", BUILTIN_GUTENDEX, "Unowned EN", "https://covers.example/2.jpg")
+                .copy(languages = listOf("en"))
+        val unownedEs =
+            railBook("gutendex:3", BUILTIN_GUTENDEX, "Unowned ES", "https://covers.example/3.jpg")
+                .copy(languages = listOf("es"))
+        val ownedEn =
+            railBook("gutendex:4", BUILTIN_GUTENDEX, "Owned EN", "https://covers.example/4.jpg")
+                .copy(languages = listOf("en"))
+
+        val ranked =
+            rankRailBooksForUser(
+                books = listOf(ownedEs, unownedEn, unownedEs, ownedEn),
+                preferredLang = "es",
+                ownedSourceIds = setOf("gutendex:1", "gutendex:4"),
+            )
+
+        assertEquals(
+            listOf("gutendex:3", "gutendex:2", "gutendex:1", "gutendex:4"),
+            ranked.map { it.id },
+        )
+
+        // Never empties a shelf even when every book is already owned.
+        val allOwned =
+            rankRailBooksForUser(
+                books = listOf(ownedEn, ownedEs),
+                preferredLang = "es",
+                ownedSourceIds = setOf("gutendex:1", "gutendex:4"),
+            )
+        assertEquals(listOf("gutendex:1", "gutendex:4"), allOwned.map { it.id })
+    }
+
+    @Test
+    fun idleRails_pushOwnedLibraryBooksToEndAndPrioritizeActiveLanguage() =
+        runTest {
+            val ownedBook =
+                railBook("gutendex:10", BUILTIN_GUTENDEX, "Already Owned", "https://covers.example/10.jpg")
+                    .copy(languages = listOf("es"))
+            val otherLang =
+                railBook("gutendex:11", BUILTIN_GUTENDEX, "English Title", "https://covers.example/11.jpg")
+                    .copy(languages = listOf("en"))
+            val preferredLang =
+                railBook("gutendex:12", BUILTIN_GUTENDEX, "Spanish Title", "https://covers.example/12.jpg")
+                    .copy(languages = listOf("es"))
+            val libraryRepo = mockk<com.nexo.domain.repository.LibraryRepository>(relaxed = true)
+            every { libraryRepo.observeLibrary("user-1") } returns
+                flowOf(
+                    listOf(
+                        Book(
+                            id = "local-1",
+                            title = "Already Owned",
+                            author = "Author",
+                            coverPath = null,
+                            filePath = "/tmp/10.epub",
+                            format = "epub",
+                            updatedAtEpochMillis = 1L,
+                            sourceItemId = "gutendex:10",
+                        ),
+                    ),
+                )
+            val provider =
+                FakeRailProvider(
+                    featuredResults = PagedResult(listOf(ownedBook, otherLang, preferredLang), null, 3),
+                )
+            val vm =
+                DiscoverViewModel(
+                    catalogProvider = provider,
+                    activeUser = ActiveUserProvider().apply { set("user-1") },
+                    initialLanguage = DiscoverLanguageFilter.ES,
+                    libraryRepository = libraryRepo,
+                )
+            advanceUntilIdle()
+
+            val popularRail =
+                vm.uiState.value.rails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+                    .first { it.sectionTitleRes == FeatureR.string.discover_rail_gutendex_popular }
+            assertEquals(
+                listOf("gutendex:12", "gutendex:11", "gutendex:10"),
+                popularRail.books.map { it.id },
+            )
         }
 
     private companion object {

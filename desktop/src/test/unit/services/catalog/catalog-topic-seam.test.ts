@@ -18,6 +18,7 @@ import {
 } from '$lib/shared/services/catalog/DiscoverCache';
 import {
   BUILTIN_GUTENDEX,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
   BUILTIN_OPENLIBRARY,
   catalogError,
   type CatalogBook,
@@ -247,5 +248,112 @@ describe('CompositeCatalogProvider.topic — the ?topic= seam', () => {
   it('reports false when no provider opts in', () => {
     const quiet = new FakeTopicProvider({ sourceId: BUILTIN_GUTENDEX, topicCapable: false });
     expect(new CompositeCatalogProvider([quiet], { debounceMs: 0 }).supportsTopic()).toBe(false);
+  });
+
+  describe('Gutendex → Internet Archive eBooks automatic fallback', () => {
+    it('falls back to Internet Archive eBooks when Gutendex fails and caches under t:v2:', async () => {
+      const gutendex = new FakeTopicProvider({
+        sourceId: BUILTIN_GUTENDEX,
+        topicCapable: true,
+        topicPage: () => {
+          throw catalogError('UPSTREAM_TIMEOUT', 'gutendex timed out');
+        },
+      });
+      const iaEbooks = new FakeTopicProvider({
+        sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+        topicCapable: false,
+        topicPage: (term) => ({
+          results: [
+            {
+              ...book('archive-ebook:ia-1', `IA ${term}`),
+              provider: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+            },
+          ],
+          nexoPage: null,
+          totalCount: 42,
+        }),
+      });
+      const cache = new InMemoryDiscoverCache();
+      const composite = new CompositeCatalogProvider([gutendex, iaEbooks], {
+        debounceMs: 0,
+        cache,
+      });
+
+      const first = await composite.topic('science fiction', 1);
+      expect(first.results.map((b) => b.id)).toEqual(['archive-ebook:ia-1']);
+      expect(first.totalCount).toBe(42);
+      expect(iaEbooks.topicCalls).toEqual([{ term: 'science fiction', page: 1 }]);
+      expect(
+        cache.get(topicCacheKey(BUILTIN_INTERNET_ARCHIVE_EBOOKS, 'science fiction', 1), 0),
+      ).toContain('archive-ebook:ia-1');
+
+      // Second call while Gutendex still fails serves the cached IA eBooks topic page with zero IA I/O.
+      const second = await composite.topic('science fiction', 1);
+      expect(second.results.map((b) => b.id)).toEqual(['archive-ebook:ia-1']);
+      expect(iaEbooks.topicCalls).toHaveLength(1);
+    });
+
+    it('falls back to Internet Archive eBooks when Gutendex returns 0 results', async () => {
+      const gutendex = new FakeTopicProvider({
+        sourceId: BUILTIN_GUTENDEX,
+        topicCapable: true,
+        topicPage: () => paged([]),
+      });
+      const iaEbooks = new FakeTopicProvider({
+        sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+        topicCapable: false,
+        searchPage: paged([
+          {
+            ...book('archive-ebook:ia-2', 'IA Fallback'),
+            provider: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+          },
+        ]),
+      });
+      const composite = new CompositeCatalogProvider([gutendex, iaEbooks], { debounceMs: 0 });
+
+      const page = await composite.topic('philosophy', 1);
+      expect(page.results.map((b) => b.id)).toEqual(['archive-ebook:ia-2']);
+      expect(gutendex.topicCalls).toHaveLength(1);
+      expect(iaEbooks.searchCalls).toEqual([{ query: 'philosophy', page: 1 }]);
+    });
+
+    it('never calls Internet Archive eBooks when Gutendex returns results', async () => {
+      const gutendex = new FakeTopicProvider({
+        sourceId: BUILTIN_GUTENDEX,
+        topicCapable: true,
+        topicPage: () => paged([book('gutendex:1', 'Primary')]),
+      });
+      const iaEbooks = new FakeTopicProvider({
+        sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+        topicCapable: false,
+        topicPage: () => paged([book('archive-ebook:unused', 'Unused')]),
+      });
+      const composite = new CompositeCatalogProvider([gutendex, iaEbooks], { debounceMs: 0 });
+
+      const page = await composite.topic('adventure', 1);
+      expect(page.results.map((b) => b.id)).toEqual(['gutendex:1']);
+      expect(iaEbooks.topicCalls).toEqual([]);
+      expect(iaEbooks.searchCalls).toEqual([]);
+    });
+
+    it('rethrows the primary error if Internet Archive eBooks fallback also fails or returns empty', async () => {
+      const gutendex = new FakeTopicProvider({
+        sourceId: BUILTIN_GUTENDEX,
+        topicCapable: true,
+        topicPage: () => {
+          throw catalogError('NETWORK_ERROR', 'offline');
+        },
+      });
+      const iaEbooks = new FakeTopicProvider({
+        sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+        topicCapable: false,
+        topicPage: () => paged([]),
+      });
+      const composite = new CompositeCatalogProvider([gutendex, iaEbooks], { debounceMs: 0 });
+
+      await expect(composite.topic('adventure', 1)).rejects.toMatchObject({
+        code: 'NETWORK_ERROR',
+      });
+    });
   });
 });

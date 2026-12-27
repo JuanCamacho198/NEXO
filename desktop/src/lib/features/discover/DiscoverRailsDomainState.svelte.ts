@@ -167,6 +167,13 @@ export class DiscoverRailsDomainState {
    */
   dismissedGroups = $state<DiscoverRailSource[]>([]);
 
+  /**
+   * Manual topic-window offset controlled by `rotateTopics()` ("Otros géneros").
+   * Starts at 0 (today's deterministic window) and advances by 1 on each click
+   * so readers can explore the next pair of genres without waiting for midnight.
+   */
+  topicRotationOffset = $state(0);
+
   private readonly provider: CatalogProvider;
   private readonly now: () => Date;
   private readonly timeoutMs: number;
@@ -179,6 +186,8 @@ export class DiscoverRailsDomainState {
   private scopeLoading = false;
   /** Guards a stale refresh/retry from overwriting a newer publish. */
   private generation = 0;
+  /** Guards rapid `rotateTopics()` clicks from overwriting a newer topic pair. */
+  private topicGeneration = 0;
   /**
    * Automatic retries consumed per rail index. Bounded by
    * `AUTO_RETRY_DELAYS_MS.length`, reset on `Loaded` and on a manual retry.
@@ -203,7 +212,7 @@ export class DiscoverRailsDomainState {
     this.provider = deps.provider ?? liveCatalogProvider;
     this.now = deps.now ?? (() => new Date());
     this.timeoutMs = deps.timeoutMs ?? REQUEST_DEADLINE_MS;
-    this.specs = [...buildRailSpecs(this.now())];
+    this.specs = [...buildRailSpecs(this.now(), this.topicRotationOffset)];
     this.rails = this.specs.map(() => ({ kind: 'Hidden' }) as DiscoverRailState);
     this.retryAttempts = this.specs.map(() => 0);
     if (typeof window !== 'undefined') window.addEventListener('online', this.onOnline);
@@ -359,7 +368,7 @@ export class DiscoverRailsDomainState {
   }
 
   private async runRefresh(): Promise<void> {
-    this.specs = [...buildRailSpecs(this.now())];
+    this.specs = [...buildRailSpecs(this.now(), this.topicRotationOffset)];
     this.rails = this.specs.map(() => ({ kind: 'Loading' }) as DiscoverRailState);
     this.retryAttempts = this.specs.map(() => 0);
     this.clearAllAutoRetries();
@@ -369,6 +378,7 @@ export class DiscoverRailsDomainState {
     // are Loading, so the notice cannot survive a reload it no longer describes.
     this.failedGroups = [];
     const generation = (this.generation += 1);
+    this.topicGeneration += 1;
     // Every rail is in flight immediately; awaiting them one by one lets
     // `refreshRails` settle the whole set without gating any publish on the
     // slowest rail (no all-settled publish).
@@ -376,6 +386,46 @@ export class DiscoverRailsDomainState {
     for (const rail of pending) await rail;
     if (generation !== this.generation) return;
     this.settled = true;
+  }
+
+  /**
+   * Advance the curated topic window immediately and reload ONLY the `topic`
+   * rails, leaving every fixed-source rail (`popular`, `opds`, `source`)
+   * untouched in place with zero extra requests.
+   */
+  async rotateTopics(): Promise<void> {
+    this.topicRotationOffset += 1;
+    const nextSpecs = buildRailSpecs(this.now(), this.topicRotationOffset);
+    const topicIndexes: number[] = [];
+    for (let i = 0; i < this.specs.length; i += 1) {
+      if (this.specs[i]?.kind === 'topic' && nextSpecs[i]?.kind === 'topic') {
+        topicIndexes.push(i);
+        this.clearAutoRetry(i);
+        this.retryAttempts[i] = 0;
+        this.specs[i] = nextSpecs[i]!;
+        this.rails[i] = { kind: 'Loading' };
+      }
+    }
+    if (topicIndexes.length === 0) return;
+    this.publishFailedGroups();
+    const generation = this.generation;
+    const topicGen = (this.topicGeneration += 1);
+    const pending = topicIndexes.map((index) =>
+      this.loadTopicInto(index, this.specs[index]!, generation, topicGen),
+    );
+    for (const rail of pending) await rail;
+  }
+
+  private async loadTopicInto(
+    index: number,
+    spec: DiscoverRailSpec,
+    generation: number,
+    topicGen: number,
+  ): Promise<void> {
+    const settled = await this.loadOne(spec);
+    if (generation !== this.generation || topicGen !== this.topicGeneration) return;
+    this.rails[index] = settled;
+    this.afterSettle(index, settled);
   }
 
   /** Re-resolve ONLY the failing rail; every other rail keeps its books and state. */

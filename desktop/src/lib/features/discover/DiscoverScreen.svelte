@@ -1,9 +1,14 @@
 <script lang="ts">
+  import Shuffle from 'lucide-svelte/icons/shuffle';
   import Button from '$lib/shared/ui/forms/Button.svelte';
+  import FilterChip from '$lib/shared/ui/forms/FilterChip.svelte';
   import { coverGrid, railGrid } from '$lib/shared/ui/emberStyles';
+  import { i18n } from '$lib/shared/i18n';
   import { discoverState, filterBooksByChip } from './DiscoverDomainState.svelte';
   import { discoverErrorKey } from './discoverErrorCopy';
   import { DISCOVER_RAIL_LIMIT } from './railPlan';
+  import { TOPIC_ROTATION, type TopicRailEntry } from './railRotation';
+  import { collectOwnedCatalogIds, rankRailBooksForUser } from './discoverRailRanking';
   import type { DiscoverRailState } from './DiscoverRailsDomainState.svelte';
   import {
     BUILTIN_GUTENDEX,
@@ -150,6 +155,29 @@
       (discoverState.status === 'loaded' || discoverState.status === 'loadingMore'),
   );
 
+  const localeStore = i18n.locale;
+
+  /**
+   * App language preference for rail ranking: active only when the user has
+   * not chosen an explicit language filter (an explicit filter already narrows
+   * to that language).
+   */
+  const preferredRailLanguage = $derived(
+    discoverState.languageFilter === 'all' ? $localeStore : null,
+  );
+
+  /** Catalog ids already downloaded in the user's library (pushed to rail end). */
+  const ownedCatalogIds = $derived(collectOwnedCatalogIds(libraryState.books));
+
+  /** Active topic terms currently displayed on the rotating shelves. */
+  const activeTopicTerms = $derived(
+    new Set(
+      discoverState.railsState.specs
+        .filter((spec): spec is Extract<typeof spec, { kind: 'topic' }> => spec.kind === 'topic')
+        .map((spec) => spec.term),
+    ),
+  );
+
   /** i18n titles parallel to the index-stable rail plan (en + es resolve here). */
   const railTitles = $derived(discoverState.railsState.specs.map((spec) => t(spec.titleKey)));
 
@@ -157,8 +185,9 @@
    * Per-rail render is never gated on an all-rails-settled condition: each index
    * hands its own state to `DiscoverRailSection`, so a fast rail renders while a
    * slow one is still `Loading` and rail order never changes. Chip + source
-   * filtering is pure `$derived` work over already-loaded books — zero catalog
-   * calls.
+   * filtering and user-aware ranking (app language priority + owned books pushed
+   * to the end) are pure `$derived` work over already-loaded books — zero
+   * catalog calls.
    *
    * Android-parity source narrowing: each rail is mapped through
    * `filterBooksBySource`. A `Loaded` rail whose books all belong to other
@@ -172,7 +201,10 @@
       const chipFiltered = filterBooksByChip(rail.books, selectedChip);
       const filtered = discoverState.applyClientFilters(chipFiltered);
       if (filtered.length === 0) return { state: { kind: 'Hidden' }, books: [] };
-      return { state: rail, books: filtered };
+      return {
+        state: rail,
+        books: rankRailBooksForUser(filtered, preferredRailLanguage, ownedCatalogIds),
+      };
     }),
   );
 
@@ -203,6 +235,16 @@
       titleKey: spec.titleKey,
       sourceId: BUILTIN_GUTENDEX,
       // The shelf was built from `?topic=`; "Ver todo" must keep asking that.
+      topic: true,
+    });
+  }
+
+  function openTopicGenre(entry: TopicRailEntry): void {
+    void discoverState.openRailScope({
+      kind: 'term',
+      term: entry.term,
+      titleKey: entry.titleKey,
+      sourceId: BUILTIN_GUTENDEX,
       topic: true,
     });
   }
@@ -441,6 +483,37 @@
       </Button>
     </div>
   {:else}
+    <div
+      role="region"
+      aria-label={t('discover.genreBar.aria')}
+      data-testid="discover-genre-bar"
+      class="flex flex-wrap items-center justify-between gap-2"
+    >
+      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        {#each TOPIC_ROTATION as entry (entry.slug)}
+          <FilterChip
+            selected={activeTopicTerms.has(entry.term)}
+            onclick={() => openTopicGenre(entry)}
+            data-testid={`discover-genre-chip-${entry.slug}`}
+            class="px-3! text-xs!"
+          >
+            {t(entry.titleKey)}
+          </FilterChip>
+        {/each}
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        onclick={() => void discoverState.rotateTopics()}
+        data-testid="discover-genre-shuffle"
+        class="h-8 shrink-0 px-2.5! text-xs! text-(--color-text-muted) hover:text-(--color-primary)"
+      >
+        {#snippet leadingIcon()}
+          <Shuffle class="size-3.5 shrink-0" aria-hidden="true" />
+        {/snippet}
+        {t('discover.genreBar.shuffle')}
+      </Button>
+    </div>
     {#if allRailsHiddenByFilters}
       <div class="flex max-w-2xl flex-col items-start gap-3">
         <p class="m-0 text-sm text-(--color-text-muted)">

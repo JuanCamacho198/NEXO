@@ -149,14 +149,19 @@ export function deriveVisibleRailCount(containerWidth: number): number {
  * `railRotation.ts`. The fixed rails never move, so a refresh can only change
  * positions 0–1 and a settled rail is never renumbered by a neighbour's failure.
  */
-export function buildRailSpecs(now: Date = new Date()): readonly DiscoverRailSpec[] {
-  const topicRails: DiscoverRailSpec[] = topicEntriesFor(now, DISCOVER_TOPIC_RAIL_COUNT).map(
-    (entry) => ({
-      kind: 'topic',
-      term: entry.term,
-      titleKey: entry.titleKey,
-    }),
-  );
+export function buildRailSpecs(
+  now: Date = new Date(),
+  topicRotationOffset: number = 0,
+): readonly DiscoverRailSpec[] {
+  const topicRails: DiscoverRailSpec[] = topicEntriesFor(
+    now,
+    DISCOVER_TOPIC_RAIL_COUNT,
+    topicRotationOffset,
+  ).map((entry) => ({
+    kind: 'topic',
+    term: entry.term,
+    titleKey: entry.titleKey,
+  }));
   return [
     ...topicRails,
     { kind: 'popular', titleKey: 'discover.rail.gutendexPopular' },

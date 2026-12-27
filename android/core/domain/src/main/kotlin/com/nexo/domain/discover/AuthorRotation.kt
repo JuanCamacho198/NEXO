@@ -78,10 +78,12 @@ const val TOPIC_ROTATION_PERIOD_DAYS = 3
 fun startIndexFor(
     date: LocalDate,
     count: Int = DISCOVER_RAIL_COUNT,
+    rotationOffset: Int = 0,
 ): Int {
     val window = (date.dayOfYear - 1) / TOPIC_ROTATION_PERIOD_DAYS
     val length = TOPIC_ROTATION.size
-    return ((window * count) % length + length) % length
+    val shifted = (window + rotationOffset) * count
+    return ((shifted % length) + length) % length
 }
 
 /**
@@ -92,9 +94,10 @@ fun startIndexFor(
 fun entriesFor(
     date: LocalDate,
     count: Int = DISCOVER_RAIL_COUNT,
+    rotationOffset: Int = 0,
 ): List<TopicEntry> {
     val length = TOPIC_ROTATION.size
     require(count in 1..length) { "invalid topic rail count: $count for $length topics" }
-    val start = startIndexFor(date, count)
+    val start = startIndexFor(date, count, rotationOffset)
     return List(count) { offset -> TOPIC_ROTATION[(start + offset) % length] }
 }

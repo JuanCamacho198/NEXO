@@ -675,8 +675,13 @@ export class CompositeCatalogProvider implements CatalogProvider {
    * Topic rails fan out over the providers that opt in via `supportsTopic`,
    * exactly like `featured`. Pages are cached under their own `t:` namespace: a
    * topic page carries a different upstream total than the same words passed to
-   * `search`, so the two must never share a key. A provider failure PROPAGATES,
-   * so the rail settles `Error`; an empty successful page merges to `Hidden`.
+   * `search`, so the two must never share a key.
+   *
+   * When the primary topic providers fail or return 0 results AND the Internet
+   * Archive eBooks provider (`builtin:internet-archive-ebooks`) is registered,
+   * automatically falls back to it (with its own `t:v2:` SWR cache entry). If
+   * Internet Archive eBooks is not registered, or also fails/returns empty on a
+   * primary failure, the original failure propagates so the rail settles `Error`.
    * Mirrors Android.
    */
   async topic(term: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
@@ -684,10 +689,19 @@ export class CompositeCatalogProvider implements CatalogProvider {
       throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
     }
     const active = this.activeSourceIds();
-    const pages = await Promise.all(
-      this.searchableProviders()
-        .filter((provider) => provider.supportsTopic())
-        .map(async (provider) => {
+    const searchable = this.searchableProviders();
+    const primaryProviders = searchable.filter((provider) => provider.supportsTopic());
+    const fallbackProvider = searchable.find(
+      (provider) =>
+        !provider.supportsTopic() &&
+        provider.listSources().some((source) => source.sourceId === BUILTIN_INTERNET_ARCHIVE_EBOOKS),
+    );
+
+    let primaryError: unknown = null;
+    let merged: PagedResult = toPagedResult([], page, 0);
+    try {
+      const pages = await Promise.all(
+        primaryProviders.map(async (provider) => {
           const hit = this.readTopicHit(provider, term, page, active, filters);
           if (hit) {
             if (hit.stale) {
@@ -699,8 +713,85 @@ export class CompositeCatalogProvider implements CatalogProvider {
           this.cacheTopic(provider, term, page, result, active, filters);
           return result;
         }),
-    );
-    return this.mergePaged(pages, page);
+      );
+      merged = this.mergePaged(pages, page);
+      if (merged.results.length > 0) return merged;
+    } catch (err) {
+      primaryError = err;
+    }
+
+    if (!fallbackProvider) {
+      if (primaryError !== null) throw primaryError;
+      return merged;
+    }
+
+    try {
+      const fallbackPage = await this.fetchFallbackTopic(
+        fallbackProvider,
+        term,
+        page,
+        active,
+        filters,
+      );
+      if (fallbackPage.results.length > 0) return fallbackPage;
+    } catch {
+      // Fallback failed: preserve the primary outcome below.
+    }
+
+    if (primaryError !== null) throw primaryError;
+    return merged;
+  }
+
+  private async fetchFallbackTopic(
+    provider: CatalogProvider,
+    term: string,
+    page: number,
+    active: Set<string>,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    const hit = this.readTopicHit(provider, term, page, active, filters);
+    if (hit) {
+      if (hit.stale) {
+        this.startFallbackTopicRefresh(provider, term, page, active, hit.key, filters);
+      }
+      return hit.page;
+    }
+    const result = await this.invokeFallbackTopic(provider, term, page, filters);
+    this.cacheTopic(provider, term, page, result, active, filters);
+    return result;
+  }
+
+  private async invokeFallbackTopic(
+    provider: CatalogProvider,
+    term: string,
+    page: number,
+    filters?: CatalogFilterOptions,
+  ): Promise<PagedResult> {
+    const topicResult = await provider.topic(term, page, filters);
+    if (topicResult.results.length > 0) return topicResult;
+    return provider.searchSource(BUILTIN_INTERNET_ARCHIVE_EBOOKS, term, page, filters);
+  }
+
+  private startFallbackTopicRefresh(
+    provider: CatalogProvider,
+    term: string,
+    page: number,
+    active: Set<string>,
+    key: string,
+    filters?: CatalogFilterOptions,
+  ): void {
+    if (this.backgroundRefreshes.has(key)) return;
+    this.backgroundRefreshes.add(key);
+    void (async () => {
+      try {
+        const result = await this.invokeFallbackTopic(provider, term, page, filters);
+        this.cacheTopic(provider, term, page, result, active, filters);
+      } catch {
+        // Swallowed: the served stale page remains the best answer available.
+      } finally {
+        this.backgroundRefreshes.delete(key);
+      }
+    })();
   }
 
   supportsTopic(): boolean {

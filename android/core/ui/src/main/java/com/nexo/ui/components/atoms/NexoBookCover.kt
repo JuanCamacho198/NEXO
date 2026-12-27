@@ -169,9 +169,6 @@ private fun BookCoverDarkPreview() {
     }
 }
 
-/** Warm paper-white backdrop behind loaded covers so transparent PNG illustrations stay legible in dark mode. */
-private val COVER_PAPER_BACKGROUND = Color(0xFFF7F5F0)
-
 @Preview(showBackground = true)
 @Composable
 private fun BookCoverLightPreview() {

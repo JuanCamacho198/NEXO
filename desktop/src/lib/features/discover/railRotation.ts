@@ -96,18 +96,22 @@ export function topicStartIndex(
 
 /**
  * The current window's topic shelves: `count` consecutive entries starting at
- * `topicStartIndex(dayOfYear(date))`, wrapping at the list end. Consecutive
- * offsets are always distinct while `count <= length`, so the two topic rails
- * of a day never repeat a topic.
+ * `topicStartIndex(dayOfYear(date))` plus `windowOffset * count` (for manual
+ * genre shuffling), wrapping at the list end. Consecutive offsets are always
+ * distinct while `count <= length`, so the two topic rails of a day never
+ * repeat a topic.
  */
 export function topicEntriesFor(
   date: Date = new Date(),
   count: number = 2,
+  windowOffset: number = 0,
 ): readonly TopicRailEntry[] {
   const length = TOPIC_ROTATION.length;
   if (!Number.isInteger(count) || count < 1 || count > length) {
     throw new Error(`invalid topic rail count: ${count} for ${length} topics`);
   }
-  const start = topicStartIndex(dayOfYear(date), length, count);
+  const baseStart = topicStartIndex(dayOfYear(date), length, count);
+  const step = Math.trunc(windowOffset) * count;
+  const start = (((baseStart + step) % length) + length) % length;
   return Array.from({ length: count }, (_, offset) => TOPIC_ROTATION[(start + offset) % length]!);
 }

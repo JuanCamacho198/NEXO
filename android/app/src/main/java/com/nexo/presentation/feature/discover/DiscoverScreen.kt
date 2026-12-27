@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -28,11 +30,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.data.remote.catalog.CatalogSources
+import com.nexo.domain.discover.DiscoverMediaTypeFilter
 import com.nexo.domain.discover.DiscoverRailState
 import com.nexo.domain.discover.DiscoverSourceFilter
 import com.nexo.domain.discover.DiscoverStatus
+import com.nexo.presentation.viewmodel.DiscoverGenreChip
 import com.nexo.presentation.viewmodel.DiscoverUiState
 import com.nexo.presentation.viewmodel.DiscoverViewModel
+import com.nexo.ui.components.molecules.NexoChip
 import com.nexo.ui.components.molecules.TopBarIdentity
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.layout.withoutBottom
@@ -130,6 +135,20 @@ fun DiscoverScreen(
                         viewModel.searchFirstPage()
                     },
                 )
+                if (uiState.filters.mediaType != DiscoverMediaTypeFilter.AUDIOBOOKS &&
+                    uiState.quickGenres.isNotEmpty()
+                ) {
+                    DiscoverQuickGenreRow(
+                        genres = uiState.quickGenres,
+                        activeTopicTerms = uiState.activeTopicTerms,
+                        onGenreClick = { genre, title ->
+                            viewModel.openTopicGenre(genre.term, genre.titleRes)?.let { rail ->
+                                onOpenSection(rail, title)
+                            }
+                        },
+                        onShuffleClick = viewModel::rotateTopics,
+                    )
+                }
             }
 
             Box(
@@ -353,6 +372,37 @@ private fun headerSubtitle(uiState: DiscoverUiState): String? =
     } else {
         null
     }
+
+@Composable
+private fun DiscoverQuickGenreRow(
+    genres: List<DiscoverGenreChip>,
+    activeTopicTerms: Set<String>,
+    onGenreClick: (DiscoverGenreChip, String) -> Unit,
+    onShuffleClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "shuffle_genres") {
+            NexoChip(
+                label = stringResource(FeatureR.string.discover_shuffle_genres),
+                selected = false,
+                onClick = onShuffleClick,
+                icon = NexoIcons.Sync,
+            )
+        }
+        items(genres, key = { it.term }) { genre ->
+            val label = stringResource(genre.titleRes)
+            NexoChip(
+                label = label,
+                selected = genre.term in activeTopicTerms,
+                onClick = { onGenreClick(genre, label) },
+            )
+        }
+    }
+}
 
 @Composable
 private fun trendingChips(): List<DiscoverChip> =

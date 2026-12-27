@@ -1,5 +1,6 @@
 package com.nexo.presentation.viewmodel
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -40,6 +41,7 @@ import com.nexo.domain.discover.TOPIC_ROTATION
 import com.nexo.domain.discover.TopicEntry
 import com.nexo.domain.discover.applyClientFilters
 import com.nexo.domain.discover.entriesFor
+import com.nexo.domain.discover.rankRailBooksForUser
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogDownloadOption
@@ -66,10 +68,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
+import java.util.Locale
+
+/** One quick-access genre chip shown above the IDLE Discover rails. */
+data class DiscoverGenreChip(
+    val term: String,
+    @StringRes val titleRes: Int,
+)
 
 /** Immutable UI state exposed by [DiscoverViewModel]. */
 data class DiscoverUiState(
@@ -133,7 +143,18 @@ data class DiscoverUiState(
     val filters: DiscoverFilters = DiscoverFilters(),
     /** addonId → display name, resolved from [sources] via the injected lookup. */
     val attributionNames: Map<String, String> = emptyMap(),
+    /** Manual rotation offset applied on top of the daily topic window via [DiscoverViewModel.rotateTopics]. */
+    val topicRotationOffset: Int = 0,
+    /** Curated quick-access genre chips shown above the IDLE rails. */
+    val quickGenres: List<DiscoverGenreChip> = DiscoverViewModel.QUICK_TOPIC_GENRES,
 ) {
+    /** Topic terms currently loaded in the IDLE rails, used to highlight active genre chips. */
+    val activeTopicTerms: Set<String>
+        get() =
+            rails
+                .filterIsInstance<DiscoverRailState.Loaded>()
+                .mapNotNull { it.topicTerm }
+                .toSet()
     /** Total number of active filters including [sourceFilter]. */
     val activeFilterCount: Int
         get() = filters.activeCount + if (sourceFilter is DiscoverSourceFilter.Source) 1 else 0
@@ -316,6 +337,7 @@ class DiscoverViewModel(
     private var audiobookDownloadJob: Job? = null
     private var audiobookDownloadingBookId: String? = null
     private var pendingAddonDownloadAccess: LegalAccess? = null
+    private val ownedSourceIds = MutableStateFlow<Set<String>>(emptySet())
 
     /**
      * Monotonic token identifying the newest search. A cancelled job compares
@@ -336,12 +358,93 @@ class DiscoverViewModel(
             }
         }
         refreshSources()
+        observeOwnedLibraryIds()
         registerAddonChangeListener?.invoke {
             refreshSources()
             refreshRails()
         }
         refreshRails()
     }
+
+    /**
+     * Rotates the active pair of daily topic rails immediately and reloads the
+     * IDLE shelves so the reader can browse a fresh set of genres on demand.
+     */
+    fun rotateTopics() {
+        _uiState.update { it.copy(topicRotationOffset = it.topicRotationOffset + 1) }
+        if (_uiState.value.status == DiscoverStatus.IDLE) {
+            refreshRails()
+        }
+    }
+
+    /**
+     * Builds a topic rail scope for one quick genre chip so the screen can open
+     * the existing section flow (`onOpenSection`) without duplicating navigation
+     * or paging logic. Returns `null` for terms outside [TOPIC_ROTATION].
+     */
+    fun openTopicGenre(
+        term: String,
+        @StringRes titleRes: Int,
+    ): DiscoverRailState.Loaded? {
+        val normalized = term.trim().lowercase()
+        if (normalized !in TOPIC_ROTATION_TERMS) return null
+        return DiscoverRailState.Loaded(
+            sectionTitleRes = titleRes,
+            sort = null,
+            sourceId = BUILTIN_GUTENDEX,
+            books = emptyList(),
+            totalCount = 0,
+            topicTerm = normalized,
+        )
+    }
+
+    private fun observeOwnedLibraryIds() {
+        val repository = libraryRepository ?: return
+        viewModelScope.launch(mainDispatcher) {
+            activeUser.userId.collectLatest { userId ->
+                if (userId.isNullOrBlank()) {
+                    updateOwnedSourceIds(emptySet())
+                    return@collectLatest
+                }
+                try {
+                    repository.observeLibrary(userId).collect { books ->
+                        val ids =
+                            books
+                                .mapNotNull { it.sourceItemId?.takeIf(String::isNotBlank) }
+                                .toSet()
+                        updateOwnedSourceIds(ids)
+                    }
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (_: Throwable) {
+                    updateOwnedSourceIds(emptySet())
+                }
+            }
+        }
+    }
+
+    private fun updateOwnedSourceIds(ids: Set<String>) {
+        if (ownedSourceIds.value == ids) return
+        ownedSourceIds.value = ids
+        val preferredLang = effectivePreferredLanguage()
+        _uiState.update { state ->
+            if (state.rails.none { it is DiscoverRailState.Loaded }) return@update state
+            state.copy(
+                rails =
+                    state.rails.map { rail ->
+                        if (rail is DiscoverRailState.Loaded) {
+                            rail.copy(books = rankRailBooksForUser(rail.books, preferredLang, ids))
+                        } else {
+                            rail
+                        }
+                    },
+            )
+        }
+    }
+
+    private fun effectivePreferredLanguage(): String? =
+        _uiState.value.filters.language.iso639_1
+            ?: Locale.getDefault().language.takeIf { it.isNotBlank() }
 
     fun onQueryChange(query: String) {
         _uiState.update { it.copy(query = query) }
@@ -1224,6 +1327,7 @@ class DiscoverViewModel(
                 sourceFilter = current.sourceFilter,
                 filters = current.filters,
                 attributionNames = current.attributionNames,
+                topicRotationOffset = current.topicRotationOffset,
             )
         refreshRails()
     }
@@ -1456,7 +1560,7 @@ class DiscoverViewModel(
             return listOf(RailSpec.AudiobookPopular(R.string.discover_rail_audiobook_popular))
         }
         val topics =
-            entriesFor(date).mapNotNull { entry ->
+            entriesFor(date, rotationOffset = _uiState.value.topicRotationOffset).mapNotNull { entry ->
                 val term = entry.term.takeIf { it in TOPIC_ROTATION_TERMS } ?: return@mapNotNull null
                 val titleRes = TOPIC_TITLE_RES[entry.titleKey] ?: return@mapNotNull null
                 RailSpec.Topic(titleRes, term)
@@ -1558,12 +1662,18 @@ class DiscoverViewModel(
                 )
                 DiscoverRailState.Hidden
             } else {
-                CatalogRailLog.loaded(spec.railLogId, spec.railLogSource, spec.railLogTerm, books.size)
+                val rankedBooks =
+                    rankRailBooksForUser(
+                        books = books,
+                        preferredLang = effectivePreferredLanguage(),
+                        ownedSourceIds = ownedSourceIds.value,
+                    )
+                CatalogRailLog.loaded(spec.railLogId, spec.railLogSource, spec.railLogTerm, rankedBooks.size)
                 DiscoverRailState.Loaded(
                     sectionTitleRes = spec.sectionTitleRes,
                     sort = spec.sort?.name,
                     sourceId = spec.sourceId,
-                    books = books,
+                    books = rankedBooks,
                     totalCount = result.totalCount,
                     topicTerm = spec.topicTerm,
                 )
@@ -1624,13 +1734,19 @@ class DiscoverViewModel(
                 CatalogRailLog.hidden("addon:${source.sourceId}", source.sourceId, ADDON_RAIL_TERM, "empty page")
                 DiscoverRailState.Hidden
             } else {
-                CatalogRailLog.loaded("addon:${source.sourceId}", source.sourceId, ADDON_RAIL_TERM, result.results.size)
+                val rankedBooks =
+                    rankRailBooksForUser(
+                        books = result.results,
+                        preferredLang = effectivePreferredLanguage(),
+                        ownedSourceIds = ownedSourceIds.value,
+                    )
+                CatalogRailLog.loaded("addon:${source.sourceId}", source.sourceId, ADDON_RAIL_TERM, rankedBooks.size)
                 DiscoverRailState.Loaded(
                     sectionTitleRes = R.string.discover_rail_from,
                     sort = null,
                     sourceId = source.sourceId,
                     addonName = source.name,
-                    books = result.results,
+                    books = rankedBooks,
                     totalCount = result.totalCount,
                 )
             }
@@ -1810,6 +1926,13 @@ class DiscoverViewModel(
                 "discover_rail_topic_mystery" to R.string.discover_rail_topic_mystery,
                 "discover_rail_topic_horror" to R.string.discover_rail_topic_horror,
             )
+
+        /** Curated quick-access genre chips derived from [TOPIC_ROTATION]. */
+        val QUICK_TOPIC_GENRES: List<DiscoverGenreChip> =
+            TOPIC_ROTATION.mapNotNull { entry ->
+                val titleRes = TOPIC_TITLE_RES[entry.titleKey] ?: return@mapNotNull null
+                DiscoverGenreChip(term = entry.term, titleRes = titleRes)
+            }
     }
 }
 

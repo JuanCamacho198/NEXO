@@ -132,4 +132,146 @@ class CompositeCatalogProviderTest {
                 catalog.resolveDownloadUrl(mapOf("text/plain" to "https://example.com/b.txt"), true),
             )
         }
+
+    private class FakeTopicGutendex(
+        private val onTopic: suspend (String, Int, String?) -> PagedResult,
+    ) : CatalogProvider {
+        var topicCalls: Int = 0
+
+        override suspend fun search(
+            query: String,
+            page: Int,
+        ): PagedResult = PagedResult(emptyList(), null, 0)
+
+        override suspend fun topic(
+            term: String,
+            page: Int,
+        ): PagedResult = topic(term, page, null)
+
+        override suspend fun topic(
+            term: String,
+            page: Int,
+            language: String?,
+        ): PagedResult {
+            topicCalls += 1
+            return onTopic(term, page, language)
+        }
+
+        override fun supportsTopic(): Boolean = true
+
+        override suspend fun getDetails(id: String): CatalogBook =
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unused")
+
+        override fun resolveDownloadUrl(
+            formats: Map<String, String>,
+            preferEpub: Boolean,
+        ): String = "n/a"
+
+        override fun listSources(): List<CatalogSourceInfo> =
+            listOf(CatalogSourceInfo(BUILTIN_GUTENDEX, PROVIDER_LABEL_GUTENDEX, CatalogSourceKind.BUILTIN))
+    }
+
+    private class FakeInternetArchiveEbooks(
+        private val onSearch: suspend (String, Int, String?) -> PagedResult,
+    ) : CatalogProvider {
+        val searchCalls = mutableListOf<Triple<String, Int, String?>>()
+
+        override suspend fun search(
+            query: String,
+            page: Int,
+        ): PagedResult = search(query, page, null, com.nexo.domain.discover.DiscoverSortOrder.RELEVANCE)
+
+        override suspend fun search(
+            query: String,
+            page: Int,
+            language: String?,
+            sort: com.nexo.domain.discover.DiscoverSortOrder,
+        ): PagedResult {
+            searchCalls.add(Triple(query, page, language))
+            return onSearch(query, page, language)
+        }
+
+        override suspend fun getDetails(id: String): CatalogBook =
+            throw catalogError(CatalogErrorCode.NOT_FOUND, "unused")
+
+        override fun resolveDownloadUrl(
+            formats: Map<String, String>,
+            preferEpub: Boolean,
+        ): String = "n/a"
+
+        override fun listSources(): List<CatalogSourceInfo> =
+            listOf(
+                CatalogSourceInfo(
+                    BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+                    PROVIDER_LABEL_INTERNET_ARCHIVE_EBOOKS,
+                    CatalogSourceKind.BUILTIN,
+                ),
+            )
+    }
+
+    private fun sampleBook(
+        id: String,
+        provider: String,
+        title: String,
+    ) = CatalogBook(
+        id = id,
+        provider = provider,
+        title = title,
+        authors = listOf("Author"),
+        coverUrl = "https://covers.example/$id.jpg",
+        languages = listOf("es"),
+        subjects = listOf("science fiction"),
+        downloadUrl = "https://example.org/$id.epub",
+    )
+
+    @Test fun topic_fallsBackToInternetArchiveEbooksWhenGutendexFails() =
+        runTest {
+            val gutendex =
+                FakeTopicGutendex { _, _, _ ->
+                    throw catalogError(CatalogErrorCode.UPSTREAM_ERROR, "gutendex down")
+                }
+            val iaBook = sampleBook("internet-archive-ebooks:sf-1", BUILTIN_INTERNET_ARCHIVE_EBOOKS, "IA Sci-Fi")
+            val ia =
+                FakeInternetArchiveEbooks { _, _, _ ->
+                    PagedResult(listOf(iaBook), null, 1)
+                }
+            val composite = CompositeCatalogProvider(listOf(gutendex, ia), cache = InMemoryDiscoverCache())
+
+            val result = composite.topic("science fiction", 1, "es")
+
+            assertEquals(1, gutendex.topicCalls)
+            assertEquals(listOf(Triple("science fiction", 1, "es")), ia.searchCalls)
+            assertEquals(listOf(iaBook.id), result.results.map { it.id })
+        }
+
+    @Test fun topic_fallsBackToInternetArchiveEbooksWhenGutendexReturnsEmpty() =
+        runTest {
+            val gutendex = FakeTopicGutendex { _, _, _ -> PagedResult(emptyList(), null, 0) }
+            val iaBook = sampleBook("internet-archive-ebooks:hist-1", BUILTIN_INTERNET_ARCHIVE_EBOOKS, "IA History")
+            val ia = FakeInternetArchiveEbooks { _, _, _ -> PagedResult(listOf(iaBook), null, 1) }
+            val composite = CompositeCatalogProvider(listOf(gutendex, ia), cache = InMemoryDiscoverCache())
+
+            val result = composite.topic("history", 1, "es")
+
+            assertEquals(1, gutendex.topicCalls)
+            assertEquals(listOf(Triple("history", 1, "es")), ia.searchCalls)
+            assertEquals(listOf(iaBook.id), result.results.map { it.id })
+        }
+
+    @Test fun topic_doesNotFallbackWhenGutendexReturnsResultsAndUsesTopicCache() =
+        runTest {
+            val gutendexBook = sampleBook("gutendex:42", BUILTIN_GUTENDEX, "Gutendex Sci-Fi")
+            val gutendex = FakeTopicGutendex { _, _, _ -> PagedResult(listOf(gutendexBook), null, 1) }
+            val ia = FakeInternetArchiveEbooks { _, _, _ -> error("IA fallback must not run when Gutendex succeeds") }
+            val cache = InMemoryDiscoverCache()
+            val composite = CompositeCatalogProvider(listOf(gutendex, ia), cache = cache)
+
+            val first = composite.topic("science fiction", 1, "en")
+            val second = composite.topic("science fiction", 1, "en")
+
+            assertEquals(listOf("gutendex:42"), first.results.map { it.id })
+            assertEquals(listOf("gutendex:42"), second.results.map { it.id })
+            assertEquals(1, gutendex.topicCalls)
+            assertEquals(0, ia.searchCalls.size)
+        }
 }

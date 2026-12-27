@@ -622,11 +622,18 @@ export class InternetArchiveEbooksCatalogProvider implements CatalogProvider {
     return false;
   }
 
-  async topic(_term: string, page: number): Promise<PagedResult> {
+  /**
+   * Topic fallback: queries Internet Archive eBooks by subject (`ds.topic`).
+   * `supportsTopic()` stays `false` so it never joins the primary fan-out
+   * alongside Gutendex; `CompositeCatalogProvider.topic()` invokes it only as
+   * an automatic fallback when primary topic providers fail or return 0 results.
+   */
+  async topic(term: string, page: number, filters?: CatalogFilterOptions): Promise<PagedResult> {
     if (!Number.isInteger(page) || page < 1) {
       throw catalogError('INVALID_PAGE', `page must be >= 1, got ${page}`);
     }
-    return EMPTY_PAGE;
+    const { books, totalCount } = await this.ds.topic(term, page, undefined, filters);
+    return toPagedResult(books, page, totalCount);
   }
 
   supportsTopic(): boolean {

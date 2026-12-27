@@ -851,6 +851,11 @@ class DiscoverDomainState {
     await this.railsState.refreshRails();
   }
 
+  /** Advance the curated genre window and reload only the topic shelves. */
+  async rotateTopics(): Promise<void> {
+    await this.railsState.rotateTopics();
+  }
+
   /** Re-resolve only the rail at `index`; other rails keep their content. */
   async retryRail(index: number): Promise<void> {
     await this.railsState.retryRail(index);

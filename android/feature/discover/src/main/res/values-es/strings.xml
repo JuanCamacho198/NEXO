@@ -96,11 +96,12 @@
     <string name="discover_rail_group_doab_oapen">OAPEN / DOAB</string>
     <string name="discover_rail_audiobook_popular">Audiolibros populares</string>
     <string name="discover_rail_gutendex_popular">Clásicos más descargados</string>
-    <string name="discover_rail_standard_ebooks">Standard Ebooks: novedades</string>
-    <string name="discover_rail_internet_archive_ebooks">Archivo de Internet</string>
-    <string name="discover_rail_gutenberg_opds">Clásicos de Gutenberg</string>
-    <string name="discover_rail_wikisource">Biblioteca Wikisource</string>
-    <string name="discover_rail_doab_oapen">Acceso Abierto (OAPEN/DOAB)</string>
+    <string name="discover_rail_standard_ebooks">Ediciones cuidadas</string>
+    <string name="discover_rail_internet_archive_ebooks">Tesoros del dominio público</string>
+    <string name="discover_rail_gutenberg_opds">Imprescindibles clásicos</string>
+    <string name="discover_rail_wikisource">Clásicos en español y universales</string>
+    <string name="discover_rail_doab_oapen">No ficción y divulgación</string>
+    <string name="discover_shuffle_genres">Otros géneros</string>
     <string name="discover_rail_topic_adventure">Aventura</string>
     <string name="discover_rail_topic_drama">Teatro</string>
     <string name="discover_rail_topic_history">Historia</string>

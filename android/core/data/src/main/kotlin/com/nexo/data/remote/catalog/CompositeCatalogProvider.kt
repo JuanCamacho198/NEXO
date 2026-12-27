@@ -496,7 +496,47 @@ class CompositeCatalogProvider(
                             }
                         }
                     }
-            mergePaged(pages.map { it.await() }, page)
+            val merged = mergePaged(pages.map { it.await() }, page)
+            if (merged.results.isNotEmpty()) return@coroutineScope merged
+            fallbackTopicToInternetArchiveEbooks(term, page, language, active) ?: merged
+        }
+    }
+
+    /**
+     * Fallback for genre (`topic`) rails when primary topic providers (Gutendex)
+     * fail or return an empty page: delegates to [BUILTIN_INTERNET_ARCHIVE_EBOOKS]
+     * via [searchSource] when that provider is registered in the active set.
+     * Fails closed to `null` on error so U1 failure isolation stays intact.
+     */
+    private suspend fun fallbackTopicToInternetArchiveEbooks(
+        term: String,
+        page: Int,
+        language: String?,
+        active: Set<String>,
+    ): PagedResult? {
+        if (BUILTIN_INTERNET_ARCHIVE_EBOOKS !in active) return null
+        val startedMs = System.currentTimeMillis()
+        return try {
+            val fallback =
+                searchSource(
+                    sourceId = BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+                    query = term,
+                    page = page,
+                    language = language,
+                )
+            emitDiscoverRail(fallback, BUILTIN_INTERNET_ARCHIVE_EBOOKS, startedMs, false)
+            fallback.takeIf { it.results.isNotEmpty() }
+        } catch (err: Throwable) {
+            if (err is CancellationException) throw err
+            currentCoroutineContext().ensureActive()
+            val code =
+                (err as? CatalogException)?.code?.name
+                    ?: CatalogErrorCode.UPSTREAM_ERROR.name
+            SentryMetrics.count(
+                "discover_search_error",
+                mapOf("provider" to BUILTIN_INTERNET_ARCHIVE_EBOOKS, "code" to code),
+            )
+            null
         }
     }
 

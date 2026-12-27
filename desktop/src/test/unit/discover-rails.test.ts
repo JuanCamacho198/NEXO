@@ -25,6 +25,10 @@ import {
   topicStartIndex,
 } from '$lib/features/discover/railRotation';
 import {
+  collectOwnedCatalogIds,
+  rankRailBooksForUser,
+} from '$lib/features/discover/discoverRailRanking';
+import {
   BUILTIN_DOAB_OAPEN,
   BUILTIN_GUTENBERG_OPDS,
   BUILTIN_GUTENDEX,
@@ -903,11 +907,18 @@ describe('discover rails — retired rail paths in code', () => {
     }
     expect(messagesEn['discover.rail.gutendexPopular']).toBe('Most downloaded classics');
     expect(messagesEs['discover.rail.gutendexPopular']).toBe('Clásicos más descargados');
-    expect(messagesEn['discover.rail.standardEbooks']).toContain('Standard Ebooks');
-    expect(messagesEs['discover.rail.standardEbooks']).toContain('Standard Ebooks');
-    expect(messagesEs['discover.rail.standardEbooks']).not.toBe(
-      messagesEn['discover.rail.standardEbooks'],
-    );
+    expect(messagesEn['discover.rail.standardEbooks']).toBe('Crafted Editions');
+    expect(messagesEs['discover.rail.standardEbooks']).toBe('Ediciones cuidadas');
+    expect(messagesEn['discover.rail.internetArchiveEbooks']).toBe('Public Domain Treasures');
+    expect(messagesEs['discover.rail.internetArchiveEbooks']).toBe('Tesoros del dominio público');
+    expect(messagesEn['discover.rail.gutenbergOpds']).toBe('Essential Classics');
+    expect(messagesEs['discover.rail.gutenbergOpds']).toBe('Imprescindibles clásicos');
+    expect(messagesEn['discover.rail.wikisource']).toBe('Classic World Literature');
+    expect(messagesEs['discover.rail.wikisource']).toBe('Clásicos en español y universales');
+    expect(messagesEn['discover.rail.doabOapen']).toBe('Non-fiction & Essays');
+    expect(messagesEs['discover.rail.doabOapen']).toBe('No ficción y divulgación');
+    expect(messagesEn['discover.genreBar.shuffle']).toBe('Shuffle genres');
+    expect(messagesEs['discover.genreBar.shuffle']).toBe('Otros géneros');
     // The topic titles actually translate instead of being copies.
     expect(messagesEn['discover.rail.topic.science-fiction']).toBe('Science fiction');
     expect(messagesEs['discover.rail.topic.science-fiction']).toBe('Ciencia ficción');
@@ -1514,5 +1525,105 @@ describe('discover rails — silent degradation and allRailsFailed', () => {
     expect(source).toContain('discover.railScope.singlePage');
     expect(source).toContain('scopeAtDepthCap');
     expect(source).not.toContain('railViews');
+  });
+});
+
+describe('discover rails — manual topic rotation ("Otros géneros")', () => {
+  it('advances only the topic rails on rotateTopics() without refetching fixed shelves', async () => {
+    const { provider, requests } = recordingProvider({
+      topic: (term) => [book(`gutendex:${term}`)],
+      bySource: anyRailBook,
+    });
+    const state = new DiscoverRailsDomainState({ provider, now: pinnedNow });
+    await state.refreshRails();
+
+    expect(state.topicRotationOffset).toBe(0);
+    expect(
+      state.specs.slice(0, 2).map((spec) => (spec.kind === 'topic' ? spec.term : '')),
+    ).toEqual(['science fiction', 'adventure']);
+
+    const fixedRailsBefore = state.rails.slice(2);
+    const requestCountBefore = requests.length;
+
+    await state.rotateTopics();
+
+    expect(state.topicRotationOffset).toBe(1);
+    expect(
+      state.specs.slice(0, 2).map((spec) => (spec.kind === 'topic' ? spec.term : '')),
+    ).toEqual(['history', 'travel']);
+    // Only the two topic rails were refetched; fixed shelves keep exact references.
+    expect(requests.slice(requestCountBefore)).toEqual([
+      { kind: 'topic', term: 'history', page: 1 },
+      { kind: 'topic', term: 'travel', page: 1 },
+    ]);
+    expect(state.rails.slice(2)).toEqual(fixedRailsBefore);
+    expect(state.rails[0]).toMatchObject({ kind: 'Loaded' });
+    expect(state.rails[1]).toMatchObject({ kind: 'Loaded' });
+    state.dispose();
+  });
+
+  it('cycles cleanly through all curated topic windows and wraps back to the start', () => {
+    const pairs = Array.from({ length: 6 }, (_, offset) =>
+      topicEntriesFor(PINNED_DAY, 2, offset).map((entry) => entry.term),
+    );
+    expect(pairs[0]).toEqual(['science fiction', 'adventure']);
+    expect(pairs[1]).toEqual(['history', 'travel']);
+    expect(pairs[2]).toEqual(['poetry', 'philosophy']);
+    expect(pairs[3]).toEqual(['drama', 'romance']);
+    expect(pairs[4]).toEqual(['mystery', 'horror']);
+    expect(pairs[5]).toEqual(pairs[0]);
+  });
+});
+
+describe('discover rails — user-aware ranking (app language + library ownership)', () => {
+  it('prioritizes preferredLang among unowned books and pushes owned books to the end', () => {
+    const en1: CatalogBook = { ...book('gutendex:1'), languages: ['en'] };
+    const es1: CatalogBook = { ...book('gutendex:2'), languages: ['es'] };
+    const ownedEs: CatalogBook = { ...book('gutendex:3'), languages: ['es'] };
+    const en2: CatalogBook = { ...book('gutendex:4'), languages: ['en'] };
+    const es2: CatalogBook = { ...book('gutendex:5'), languages: ['es-ES'] };
+    const ownedEn: CatalogBook = { ...book('gutendex:6'), languages: ['en'] };
+
+    const owned = new Set(['gutendex:3', 'gutendex:6']);
+    const ranked = rankRailBooksForUser([en1, es1, ownedEs, en2, es2, ownedEn], 'es', owned);
+
+    // Unowned Spanish first (relative order preserved), then unowned other, then owned at the end.
+    expect(ranked.map((b) => b.id)).toEqual([
+      'gutendex:2',
+      'gutendex:5',
+      'gutendex:1',
+      'gutendex:4',
+      'gutendex:3',
+      'gutendex:6',
+    ]);
+  });
+
+  it('never empties a rail when every book is already in the library', () => {
+    const a: CatalogBook = { ...book('gutendex:1'), languages: ['en'] };
+    const b: CatalogBook = { ...book('gutendex:2'), languages: ['es'] };
+    const owned = new Set(['gutendex:1', 'gutendex:2']);
+
+    const ranked = rankRailBooksForUser([a, b], 'es', owned);
+    expect(ranked.map((item) => item.id)).toEqual(['gutendex:2', 'gutendex:1']);
+  });
+
+  it('preserves relative order when preferredLang is null (explicit filter active)', () => {
+    const en1: CatalogBook = { ...book('gutendex:1'), languages: ['en'] };
+    const es1: CatalogBook = { ...book('gutendex:2'), languages: ['es'] };
+    const owned: CatalogBook = { ...book('gutendex:3'), languages: ['es'] };
+
+    const ranked = rankRailBooksForUser([owned, en1, es1], null, new Set(['gutendex:3']));
+    expect(ranked.map((item) => item.id)).toEqual(['gutendex:1', 'gutendex:2', 'gutendex:3']);
+  });
+
+  it('collectOwnedCatalogIds includes sourceItemId and id only for rows with a usable filePath', () => {
+    const owned = collectOwnedCatalogIds([
+      { id: 'local-1', sourceItemId: 'gutendex:1342', filePath: '/books/pride.epub' },
+      { id: 'gutendex:84', sourceItemId: null, filePath: '/books/frankenstein.epub' },
+      { id: 'local-missing', sourceItemId: 'gutendex:999', filePath: '   ' },
+    ]);
+    expect(owned.has('gutendex:1342')).toBe(true);
+    expect(owned.has('gutendex:84')).toBe(true);
+    expect(owned.has('gutendex:999')).toBe(false);
   });
 });
