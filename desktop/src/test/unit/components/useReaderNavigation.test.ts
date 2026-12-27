@@ -356,4 +356,36 @@ describe('useReaderNavigation', () => {
     expect(nav.headerCurrentPage).toBe(2);
     expect(nav.headerTotalPages).toBe(2);
   });
+
+  it('resolves currentChapterTitle accurately when tocEntries.length > spineCount (multi-chapter spine files)', () => {
+    const nav = createReaderNavigation({
+      getRefs: () => ({ pdf: null, epub: null }),
+      getActiveBook: () => makeEpubBook(),
+    });
+    // 10 TOC entries packed into 3 spine files (Pride & Prejudice shape)
+    const entries = [
+      { id: 'cover', title: 'Cover', depth: 0, index: 0 },
+      { id: 'ch-1', title: 'Chapter I', depth: 0, index: 1 },
+      { id: 'ch-2', title: 'Chapter II', depth: 0, index: 1 },
+      { id: 'ch-3', title: 'Chapter III', depth: 0, index: 1 },
+      { id: 'ch-4', title: 'Chapter IV', depth: 0, index: 1 },
+      { id: 'ch-5', title: 'Chapter V', depth: 0, index: 2 },
+      { id: 'ch-6', title: 'Chapter VI', depth: 0, index: 2 },
+      { id: 'ch-7', title: 'Chapter VII', depth: 0, index: 2 },
+    ];
+    nav.handleTocReady(entries);
+
+    // Entering spine 1 without prior TOC click resolves to Chapter I (not Chapter IV)
+    nav.handleEpubLocationChange('epubcfi(/6/2!/4/2/1:0)', 15);
+    expect(nav.currentChapterTitle).toBe('Chapter I');
+
+    // Navigating via TOC to Chapter III (same spine 1) preserves Chapter III on location update
+    nav.handleTocNavigate(entries[3]!);
+    nav.handleEpubLocationChange('epubcfi(/6/2!/4/80/1:0)', 30);
+    expect(nav.currentChapterTitle).toBe('Chapter III');
+
+    // Moving to spine 2 clears the spine-1 TOC lock and resolves to Chapter V
+    nav.handleEpubLocationChange('epubcfi(/6/3!/4/2/1:0)', 55);
+    expect(nav.currentChapterTitle).toBe('Chapter V');
+  });
 });

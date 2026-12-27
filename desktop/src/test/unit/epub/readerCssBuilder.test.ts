@@ -599,4 +599,31 @@ describe('readerCssBuilder — EPUB 3 footnotes & ReadiumCSS editorial blocks', 
 
     expect(parseCssRules(css).length).toBeGreaterThan(0);
   });
+
+  it('neutralizes excessive page-break-before/after and clamps fixed-width containers in paginated mode only', () => {
+    const scrollCss = buildReaderOverrideCss(base);
+    expect(scrollCss).not.toContain('break-before: auto !important');
+    expect(scrollCss).not.toContain('page-break-after: auto !important');
+
+    const pagedCss = buildReaderOverrideCss({
+      ...base,
+      pagination: { width: 1100, height: 600 },
+    });
+    expect(pagedCss).toContain('break-before: auto !important;');
+    expect(pagedCss).toContain('page-break-before: auto !important;');
+    expect(pagedCss).toContain('break-after: auto !important;');
+    expect(pagedCss).toContain('page-break-after: auto !important;');
+    // Headings & captions retain break avoidance after the wildcard reset
+    expect(pagedCss.lastIndexOf('break-after: avoid !important')).toBeGreaterThan(
+      pagedCss.indexOf('break-after: auto !important'),
+    );
+    expect(pagedCss.lastIndexOf('break-before: avoid !important')).toBeGreaterThan(
+      pagedCss.indexOf('break-before: auto !important'),
+    );
+    // Inline fixed-width containers (e.g. <div class="figcenter" style="width: 550px">) stay within the column
+    expect(pagedCss).toMatch(
+      /body div, body section, body aside, body p, body blockquote, body figure\s*\{[^}]*max-width: 100% !important;[^}]*box-sizing: border-box !important;/,
+    );
+    expect(parseCssRules(pagedCss).length).toBeGreaterThan(0);
+  });
 });

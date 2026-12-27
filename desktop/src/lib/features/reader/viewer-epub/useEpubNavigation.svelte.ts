@@ -48,7 +48,7 @@ export function createEpubNavigation(deps: EpubNavigationDeps): {
   isChapterStart(position: number): boolean;
   goToPrev(): void;
   goToNext(): void;
-  goToChapter(index: number): void;
+  goToChapter(index: number, explicitFragment?: string | null): void;
   goToSpine(spineIndex: number): void;
   handleGoToPage(page: number): Promise<boolean>;
   handleExternalTocNavigate(targetId: string | null): boolean;
@@ -150,9 +150,9 @@ export function createEpubNavigation(deps: EpubNavigationDeps): {
     }
   }
 
-  function goToChapter(index: number): void {
+  function goToChapter(index: number, explicitFragment?: string | null): void {
     if (index >= 0 && index < readingOrder.length) {
-      pendingFragment = fragmentAt(index);
+      pendingFragment = explicitFragment !== undefined ? explicitFragment : fragmentAt(index);
       currentChapterIndex = index;
     }
   }
@@ -180,8 +180,8 @@ export function createEpubNavigation(deps: EpubNavigationDeps): {
     if (!entry) return false;
     const frag = extractFragment(entry.href);
     const position = orderForSpine(entry.index);
-    if (frag) pendingFragment = frag;
-    goToChapter(position);
+    if (position < 0) return false;
+    goToChapter(position, frag);
     return true;
   }
 
@@ -213,7 +213,7 @@ export function createEpubNavigation(deps: EpubNavigationDeps): {
     }
     if (chapterIdx !== options.currentChapterIndex) {
       pendingCfiScroll = target;
-      goToChapter(chapterIdx);
+      goToChapter(chapterIdx, null);
       return { navigated: true, needsScroll: false, chapterIdx };
     }
     // Already at chapter — caller should scroll

@@ -15,6 +15,7 @@ import {
   getThemeBgColor,
   buildReaderOverrideCss,
   buildChapterSrcdoc,
+  expandSelfClosingNonVoidTags,
 } from '$lib/features/reader/viewer-epub/useEpubRender.svelte';
 import { sanitizeEpubHtml } from '$lib/features/reader/viewer-epub/epubViewerHelpers';
 
@@ -641,6 +642,64 @@ describe('useEpubRender — pure helpers', () => {
       expect(paragraphs[2].getAttribute('data-nexo-spacer')).toBe('true');
       expect(paragraphs[3].getAttribute('data-nexo-spacer')).toBeNull();
       expect(paragraphs[4].getAttribute('data-nexo-spacer')).toBeNull();
+    });
+
+    it('expands XHTML self-closing non-void tags before HTML5 parsing so anchors and divs do not swallow siblings', () => {
+      const xhtml = `<!DOCTYPE html><html><head></head><body>
+        <a id="Chapter_I"/>
+        <h2>Chapter I</h2>
+        <div class="spacer"/>
+        <p>First paragraph.<br/>Second line.</p>
+        <hr class="chap"/>
+        <img src="images/plate.jpg" alt="a/b"/>
+        <a id="Chapter_II" title="a > b"/>
+        <p>Second chapter paragraph.</p>
+      </body></html>`;
+      const srcdoc = buildChapterSrcdoc(
+        { ...chapterData, html: xhtml } as any,
+        RESOURCES,
+        ['OEBPS/Text/chapter1.xhtml'],
+        'OEBPS/Text/chapter1.xhtml',
+        0,
+      );
+      const doc = new DOMParser().parseFromString(srcdoc, 'text/html');
+      const a1 = doc.getElementById('Chapter_I');
+      const a2 = doc.getElementById('Chapter_II');
+      expect(a1?.tagName).toBe('A');
+      expect(a1?.textContent).toBe('');
+      expect(a1?.children.length).toBe(0);
+      expect(a2?.tagName).toBe('A');
+      expect(a2?.textContent).toBe('');
+      expect(doc.querySelector('h2')?.parentElement).toBe(doc.body);
+      expect(doc.querySelector('div.spacer')?.children.length).toBe(0);
+      expect(doc.querySelectorAll('p').length).toBe(2);
+      expect(doc.querySelector('br')).not.toBeNull();
+      expect(doc.querySelector('hr.chap')).not.toBeNull();
+      expect(doc.querySelector('img')).not.toBeNull();
+    });
+  });
+
+  describe('expandSelfClosingNonVoidTags', () => {
+    it('expands non-void self-closing tags and preserves HTML5 void elements', () => {
+      const input =
+        '<div/><a id="ch2" class="anchor" /><span data-x="1/2"/><p/><br/><img src="a.png" alt="x"/><hr /><meta charset="utf-8"/>';
+      expect(expandSelfClosingNonVoidTags(input)).toBe(
+        '<div></div><a id="ch2" class="anchor"></a><span data-x="1/2"></span><p></p><br/><img src="a.png" alt="x"/><hr /><meta charset="utf-8"/>',
+      );
+    });
+
+    it('preserves self-closing tags inside svg, math, script, style, and comments', () => {
+      const input =
+        '<!-- <div/> --><svg viewBox="0 0 10 10"><path d="M0 0"/><rect width="5"/></svg><math><mspace width="1em"/></math><a id="ok"/>';
+      expect(expandSelfClosingNonVoidTags(input)).toBe(
+        '<!-- <div/> --><svg viewBox="0 0 10 10"><path d="M0 0"/><rect width="5"/></svg><math><mspace width="1em"/></math><a id="ok"></a>',
+      );
+    });
+
+    it('handles quoted > and / inside attributes', () => {
+      expect(expandSelfClosingNonVoidTags('<a id="x" title="a > b / c"/>')).toBe(
+        '<a id="x" title="a > b / c"></a>',
+      );
     });
   });
 });

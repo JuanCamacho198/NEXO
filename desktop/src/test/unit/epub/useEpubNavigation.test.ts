@@ -292,6 +292,61 @@ describe('useEpubNavigation — one index space (the reading order)', () => {
       expect(miss).toBe(false);
     });
 
+    it('handleExternalTocNavigate preserves exact #fragment across multi-chapter spine files', () => {
+      // Pride and Prejudice shape: 63 chapters packed into fewer spine files
+      const toc = [
+        { index: 0, id: 'cover', label: 'Cover', href: 'cover.xhtml', depth: 0 },
+        { index: 1, id: 'ch-1', label: 'Chapter I', href: 'part1.xhtml#Chapter_I', depth: 0 },
+        { index: 1, id: 'ch-2', label: 'Chapter II', href: 'part1.xhtml#Chapter_II', depth: 0 },
+        { index: 1, id: 'ch-3', label: 'Chapter III', href: 'part1.xhtml#Chapter_III', depth: 0 },
+        { index: 2, id: 'ch-11', label: 'Chapter XI', href: 'part2.xhtml#Chapter_XI', depth: 0 },
+        { index: 2, id: 'ch-12', label: 'Chapter XII', href: 'part2.xhtml#Chapter_XII', depth: 0 },
+      ];
+      const nav = makeNav(3, toc);
+
+      // Cross-spine jump to a non-first chapter in spine 1 must keep #Chapter_III (not #Chapter_I)
+      expect(nav.handleExternalTocNavigate('ch-3')).toBe(true);
+      expect(nav.currentSpineIndex).toBe(1);
+      expect(nav.pendingFragment).toBe('Chapter_III');
+
+      // Intra-spine jump to another chapter in the same spine must update pendingFragment
+      expect(nav.handleExternalTocNavigate('ch-2')).toBe(true);
+      expect(nav.currentSpineIndex).toBe(1);
+      expect(nav.pendingFragment).toBe('Chapter_II');
+
+      // Cross-spine jump to spine 2 non-first chapter must keep #Chapter_XII
+      expect(nav.handleExternalTocNavigate('ch-12')).toBe(true);
+      expect(nav.currentSpineIndex).toBe(2);
+      expect(nav.pendingFragment).toBe('Chapter_XII');
+    });
+
+    it('goToChapter accepts explicitFragment (including null) without falling back to fragmentAt', () => {
+      const toc = [
+        { index: 0, id: 'ch-1', label: 'Chapter I', href: 'part1.xhtml#Chapter_I', depth: 0 },
+        { index: 0, id: 'ch-2', label: 'Chapter II', href: 'part1.xhtml#Chapter_II', depth: 0 },
+      ];
+      const nav = makeNav(1, toc);
+      nav.goToChapter(0, 'Chapter_II');
+      expect(nav.pendingFragment).toBe('Chapter_II');
+      nav.goToChapter(0, null);
+      expect(nav.pendingFragment).toBeNull();
+    });
+
+    it('handleSearchTargetLocator clears pendingFragment so CFI restore is not clobbered', () => {
+      const toc = [
+        { index: 0, id: 'ch-0', label: 'Cover', href: 'cover.xhtml', depth: 0 },
+        { index: 1, id: 'ch-1', label: 'Chapter I', href: 'part1.xhtml#Chapter_I', depth: 0 },
+        { index: 1, id: 'ch-2', label: 'Chapter II', href: 'part1.xhtml#Chapter_II', depth: 0 },
+      ];
+      const nav = makeNav(2, toc);
+      nav.currentChapterIndex = 0;
+      const cfi = 'epubcfi(/6/2!/4/2/1:0)';
+      const res = nav.handleSearchTargetLocator(cfi, { currentChapterIndex: 0 });
+      expect(res?.navigated).toBe(true);
+      expect(nav.pendingCfiScroll).toBe(cfi);
+      expect(nav.pendingFragment).toBeNull();
+    });
+
     it('handleSearchTargetLocator converts a CFI spine index to a reading position', () => {
       const nav = makeNav(24, makeToc(20, 24));
       nav.currentChapterIndex = 0;

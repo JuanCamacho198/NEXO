@@ -449,6 +449,39 @@ function buildPaginatedCodeFallback(opts: ReaderCssOptions): string {
     `;
 }
 
+/**
+ * Neutralize excessive publisher forced breaks (`page-break-before/after: always`)
+ * and inline fixed-width containers (e.g. `<div class="figcenter" style="width: 550px">`)
+ * in paginated (CSS multicolumn) mode. Only emitted when `opts.pagination` is
+ * active so scroll-mode CSS stays byte-identical.
+ */
+function buildPaginatedFragmentationCss(opts: ReaderCssOptions): string {
+  if (!opts.pagination) return '';
+  return `
+      body * {
+        break-before: auto !important;
+        page-break-before: auto !important;
+        break-after: auto !important;
+        page-break-after: auto !important;
+      }
+      body h1, body h2, body h3, body h4, body h5, body h6 {
+        break-after: avoid !important;
+        page-break-after: avoid !important;
+      }
+      body dt, body hr, body caption {
+        break-after: avoid !important;
+      }
+      body figcaption {
+        break-before: avoid !important;
+        page-break-before: avoid !important;
+      }
+      body div, body section, body aside, body p, body blockquote, body figure {
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+      }
+    `;
+}
+
 // NOTE (U5.4): the hex literals below are intentional. They style HTML
 // injected into the EPUB iframe, where the app's CSS tokens do not exist,
 // so var(--color-*) references would resolve to nothing.
@@ -627,6 +660,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
   // plate grow taller than the page it is printed on. See the function.
   const paginatedMediaCss = buildPaginatedMediaCeiling(opts);
   const paginatedMeasureCss = buildPaginatedMeasureCss(opts, columnCount);
+  const paginatedFragmentationCss = buildPaginatedFragmentationCss(opts);
   // Last of the paginated blocks: it has to win over the generic `body table`
   // rule above (`overflow-x: auto` with no height bound), which is what left a
   // table taller than the page with its bottom unreachable.
@@ -963,7 +997,7 @@ export function buildReaderOverrideCss(opts: ReaderCssOptions): string {
       body :lang(ko) :is(em, i, cite, dfn) {
         font-style: normal;
       }
-${paginationCss}${paginatedMeasureCss}${imageOnlyCss}${paginatedMediaCss}${paginatedTableCss}${paginatedCodeCss}    `;
+${paginationCss}${paginatedMeasureCss}${paginatedFragmentationCss}${imageOnlyCss}${paginatedMediaCss}${paginatedTableCss}${paginatedCodeCss}    `;
 }
 
 /**

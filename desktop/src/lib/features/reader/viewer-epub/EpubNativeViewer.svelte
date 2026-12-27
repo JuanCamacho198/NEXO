@@ -17,6 +17,7 @@
   import { createEpubNavigation } from '$lib/features/reader/viewer-epub/useEpubNavigation.svelte';
   import {
     createEpubRender,
+    expandSelfClosingNonVoidTags,
     type EpubChapterContent,
   } from '$lib/features/reader/viewer-epub/useEpubRender.svelte';
   import { createEpubHighlights } from '$lib/features/reader/viewer-epub/useEpubHighlights.svelte';
@@ -214,7 +215,6 @@
   let error = $state<string | null>(null);
   let iframeEl = $state<HTMLIFrameElement | null>(null);
   let totalChapters = $state(0);
-  let zoomContainerEl = $state<HTMLDivElement | null>(null);
   /** The element that really scrolls the chapter (see `epubVisibleText.ts`). */
   let scrollContainerEl = $state<HTMLDivElement | null>(null);
   let iframeContentHeight = $state(0);
@@ -353,7 +353,7 @@
 
   const render = createEpubRender({
     getIframeEl: () => iframeEl,
-    getZoomContainerEl: () => zoomContainerEl,
+    getZoomContainerEl: () => scrollContainerEl,
     getMetadata: () => metadata,
     getSpineHrefs: () => spine.getSpineHrefs(),
     getToc: () => spine.getToc(),
@@ -395,6 +395,7 @@
     scrollToFragment: (f: string | null) => {
       if (paginated && pagination.isAnchored()) {
         navigation.clearPendingFragment();
+        bridge.emitPreciseLocation();
         return;
       }
       return bridge.scrollToFragment(f);
@@ -411,7 +412,7 @@
     getError: () => error,
     setError: (v) => (error = v),
     getIframeEl: () => iframeEl,
-    getZoomContainerEl: () => zoomContainerEl,
+    getZoomContainerEl: () => scrollContainerEl,
     getScrollContainerEl: () => scrollContainerEl,
     getSpineHrefs: () => spine.getSpineHrefs(),
     getToc: () => spine.getToc(),
@@ -446,6 +447,7 @@
     handleEpubHighlightFailed: (m) => highlights.handleEpubHighlightFailed(m),
     handleEpubHighlightPlaced: (m) => highlights.handleEpubHighlightPlaced(m),
     syncIframeHeight: () => render.syncIframeHeight(),
+    syncPaginationFromScroll: () => pagination.syncPageFromScroll(),
     handlePaginationKey: (direction) => {
       if (direction === 'next') goToNext();
       else goToPrev();
@@ -486,7 +488,7 @@
   // both; it writes `pageBox`, which `render.getPageBox` reads, so the
   // stylesheet and the pinned iframe height can never disagree.
   const pagination = createEpubPagination({
-    getContainerEl: () => zoomContainerEl,
+    getContainerEl: () => scrollContainerEl,
     getChapterRoot: () => iframeEl?.contentDocument?.documentElement ?? null,
     isPaginated: () => paginated,
     refreshReaderStyles: () => render.refreshReaderStyles(),
@@ -715,7 +717,7 @@
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     animate: (motion: PageTurnMotion) => {
-      const el = zoomContainerEl;
+      const el = scrollContainerEl;
       if (!el || typeof el.animate !== 'function') return;
       turnAnimation?.cancel();
       turnAnimation = el.animate(motion.keyframes, motion.options);
@@ -1004,7 +1006,7 @@
       mode: paginatedMeasured ? 'PAGINATED' : 'SCROLL',
       page: displayCurrentPage,
       totalPages: displayTotal,
-      scrollLeft: root?.scrollLeft ?? zoomContainerEl?.scrollLeft ?? 0,
+      scrollLeft: root?.scrollLeft ?? scrollContainerEl?.scrollLeft ?? 0,
       layoutSettled: paginated ? !pagination.isLayoutSettling() : true,
       restoring: navigation.pendingCfiScroll !== null || navigation.pendingFragment !== null,
     };
@@ -1352,8 +1354,8 @@
     linkPopoverRequestId += 1;
     const returnScroll = linkPopover?.returnScroll;
     linkPopover = null;
-    if (restoreScroll && returnScroll !== undefined && zoomContainerEl) {
-      zoomContainerEl.scrollTop = returnScroll;
+    if (restoreScroll && returnScroll !== undefined && scrollContainerEl) {
+      scrollContainerEl.scrollTop = returnScroll;
     }
   }
 
@@ -1390,8 +1392,7 @@
       return;
     }
     pushCurrentJumpPoint(reason, savedScroll);
-    navigation.goToChapter(orderPos);
-    navigation.pendingFragment = fragment;
+    navigation.goToChapter(orderPos, fragment);
   }
 
   function resolveJumpLabel(chapterIndex: number): string {
@@ -1417,7 +1418,7 @@
     const chapterIndex = lastRenderedChapter;
     const cfi = bookmarkProbe.cfiAtPageTop() ?? lastEmittedCfi;
     const page = paginatedMeasured ? pagination.currentPage : displayCurrentPage;
-    const scrollTop = scrollTopOverride ?? zoomContainerEl?.scrollTop ?? 0;
+    const scrollTop = scrollTopOverride ?? scrollContainerEl?.scrollTop ?? 0;
     const label = resolveJumpLabel(chapterIndex);
     return { chapterIndex, cfi, page, scrollTop, label, reason };
   }
@@ -1448,8 +1449,8 @@
         }
       } else if (target.cfi) {
         bridge.scrollToCfi(target.cfi, { align: 'top' });
-      } else if (zoomContainerEl) {
-        zoomContainerEl.scrollTop = target.scrollTop;
+      } else if (scrollContainerEl) {
+        scrollContainerEl.scrollTop = target.scrollTop;
       }
       bridge.emitPreciseLocation();
       return true;
@@ -1476,8 +1477,8 @@
     if (!pending || rendered !== pending.chapterIndex) return;
     pendingJumpScrollTop = null;
     requestAnimationFrame(() => {
-      if (zoomContainerEl && !paginated) {
-        zoomContainerEl.scrollTop = pending.scrollTop;
+      if (scrollContainerEl && !paginated) {
+        scrollContainerEl.scrollTop = pending.scrollTop;
         bridge.emitPreciseLocation();
       }
     });
@@ -1510,7 +1511,7 @@
     const rect = frame.getBoundingClientRect();
     const x = rect.left + e.clientX;
     const y = rect.top + e.clientY;
-    const returnScroll = zoomContainerEl?.scrollTop ?? 0;
+    const returnScroll = scrollContainerEl?.scrollTop ?? 0;
 
     if (resolved.kind === 'external') {
       linkPopoverRequestId += 1;
@@ -1584,7 +1585,10 @@
         .then((chapterData) => {
           if (reqId !== linkPopoverRequestId) return;
           const parser = new DOMParser();
-          const targetDoc = parser.parseFromString(sanitizeEpubHtml(chapterData.html), 'text/html');
+          const targetDoc = parser.parseFromString(
+            expandSelfClosingNonVoidTags(sanitizeEpubHtml(chapterData.html)),
+            'text/html',
+          );
           const note = resolveFootnoteNote(`#${fragmentToResolve}`, targetDoc);
           if (reqId !== linkPopoverRequestId || !linkPopover || linkPopover.kind !== 'internal') {
             return;
@@ -1796,7 +1800,6 @@
       class:overflow-x-auto={paginated}
       class:overflow-y-hidden={paginated}
       style="background: {getThemeBgColor()};"
-      bind:this={zoomContainerEl}
       onscroll={handleContainerScroll}
     >
       <iframe

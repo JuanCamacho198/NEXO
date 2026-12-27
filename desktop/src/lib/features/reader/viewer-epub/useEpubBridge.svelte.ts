@@ -111,6 +111,8 @@ export type EpubBridgeDeps = {
   }) => void;
   handleEpubHighlightPlaced: (msg: { id: string; pageNumber: number }) => void;
   syncIframeHeight: () => void;
+  /** Sync pagination state after a programmatic CFI or fragment scroll lands in paginated mode. */
+  syncPaginationFromScroll?: () => void;
   /** A page-turn intent forwarded from the chapter frame (paginated mode). */
   handlePaginationKey?: (direction: 'next' | 'prev') => void;
   /** Alt+Left jump-back shortcut forwarded from the chapter frame. */
@@ -223,6 +225,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
     if (!target) {
       logger.warn('epub-frag: fragment not found', { fragment }, 'reader');
       deps.setPendingFragment(null);
+      emitPreciseLocation();
       return;
     }
     requestAnimationFrame(() => {
@@ -253,6 +256,8 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
               scrollTarget.scrollIntoView({ block: 'start', behavior: 'auto' });
               snapToPageGrid();
             }
+            deps.syncPaginationFromScroll?.();
+            emitPreciseLocation();
             return;
           }
           scrollTarget.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -263,6 +268,7 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
               scrollTarget.scrollIntoView({ block: 'center', behavior: 'auto' });
             }
           }
+          emitPreciseLocation();
         });
       });
     });
@@ -322,8 +328,12 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
         const root = doc.documentElement;
         const pageWidth = root.clientWidth;
         if (pageWidth > 0) {
-          root.scrollLeft = Math.floor((rect.left + root.scrollLeft) / pageWidth) * pageWidth;
+          root.scrollLeft = Math.max(
+            0,
+            Math.floor((rect.left + root.scrollLeft) / pageWidth) * pageWidth,
+          );
         }
+        deps.syncPaginationFromScroll?.();
       } else if (container) {
         // Scrolling: the chapter frame is as tall as the chapter and the PARENT
         // container scrolls; `scrollIntoView` from inside the frame never moved
@@ -711,7 +721,28 @@ export function createEpubBridge(deps: EpubBridgeDeps): {
     const nav = deps.getExternalTocNavigate();
     if (nav?.id && deps.getMetadata()) {
       untrack(() => deps.onBeforeJump?.('toc'));
-      deps.handleExternalTocNavigate(nav.id);
+      const prevChapter = untrack(() => deps.getCurrentChapterIndex());
+      const handled = deps.handleExternalTocNavigate(nav.id);
+      if (handled) {
+        const nextChapter = untrack(() => deps.getCurrentChapterIndex());
+        const rendered = untrack(() => deps.getLastRenderedChapter());
+        const pendingFrag = untrack(() => deps.getPendingFragment());
+        if (nextChapter === prevChapter && nextChapter === rendered) {
+          if (pendingFrag) {
+            scrollToFragment(pendingFrag);
+          } else {
+            const doc = deps.getIframeEl()?.contentDocument;
+            if (doc && isInlineColumnLayout(doc)) {
+              doc.documentElement.scrollLeft = 0;
+              deps.syncPaginationFromScroll?.();
+            } else {
+              const scroller = deps.getScrollContainerEl() ?? deps.getZoomContainerEl();
+              if (scroller) scroller.scrollTop = 0;
+            }
+            emitPreciseLocation();
+          }
+        }
+      }
     }
   });
 

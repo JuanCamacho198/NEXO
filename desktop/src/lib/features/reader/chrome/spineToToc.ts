@@ -38,17 +38,29 @@ export function tocIndexForSpineIndex(
   fallback: number,
 ): number {
   if (!Number.isFinite(spineIndex) || spineIndex < 0) return fallback;
-  let found = -1;
+  let firstMatch = -1;
+  let lastMatch = -1;
+  let matchCount = 0;
   let foundSpine = -1;
   entries.forEach((entry, position) => {
     const at = entry.index;
     if (typeof at !== 'number' || at > spineIndex) return;
-    if (at >= foundSpine) {
-      found = position;
+    if (at > foundSpine) {
       foundSpine = at;
+      firstMatch = position;
+      lastMatch = position;
+      matchCount = 1;
+    } else if (at === foundSpine) {
+      lastMatch = position;
+      matchCount += 1;
     }
   });
-  return found === -1 ? fallback : found;
+  if (firstMatch === -1) return fallback;
+  // Two entries sharing one spine document is typically a "Part" heading plus
+  // its first chapter — prefer the more specific second entry. Three or more
+  // entries sharing one spine document is a multi-chapter XHTML file (e.g.
+  // Project Gutenberg EPUBs), where the first entry is the start of the file.
+  return matchCount === 2 ? lastMatch : firstMatch;
 }
 
 /** `epubcfi(/6/N!…)`, where N is the 1-based spine index. */

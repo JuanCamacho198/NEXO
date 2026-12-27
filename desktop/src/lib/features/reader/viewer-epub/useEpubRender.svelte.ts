@@ -175,6 +175,51 @@ export function stripMissingFontFaces(cssText: string, missingFonts: Set<string>
   });
 }
 
+const HTML_VOID_ELEMENTS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+const PROTECTED_OR_SELF_CLOSING_TAG =
+  /<!--[\s\S]*?-->|<(svg|math|script|style)\b(?:"[^"]*"|'[^']*'|[^'">/]|\/(?!>))*>[\s\S]*?<\/\1\s*>|<([a-zA-Z][a-zA-Z0-9:-]*)((?:\s(?:"[^"]*"|'[^']*'|[^'">/]|\/(?!>))*)?)\s*\/>/gi;
+
+/**
+ * Expand XHTML self-closing non-void tags (e.g. `<a id="ch1"/>`, `<div/>`) into
+ * explicit open/close pairs before parsing as `text/html`. HTML5 ignores the
+ * trailing `/` on non-void elements, which otherwise causes `<a id="..."/>` or
+ * `<div/>` to swallow the rest of the chapter and corrupt geometry and CFIs.
+ * Preserves HTML5 void elements, comments, and `<svg>`/`<math>`/`<script>`/`<style>` blocks.
+ */
+export function expandSelfClosingNonVoidTags(html: string): string {
+  if (!html.includes('/>')) return html;
+  return html.replace(
+    PROTECTED_OR_SELF_CLOSING_TAG,
+    (
+      match,
+      _protectedTag: string | undefined,
+      tag: string | undefined,
+      attrs: string | undefined,
+    ) => {
+      if (!tag) return match;
+      if (HTML_VOID_ELEMENTS.has(tag.toLowerCase())) return match;
+      const cleanedAttrs = attrs ? attrs.trimEnd() : '';
+      return `<${tag}${cleanedAttrs}></${tag}>`;
+    },
+  );
+}
+
 // Theme tables and the override builder moved to `readerCssBuilder.ts` (U2 of
 // `epub-css-followups`) — a pure move, hash-verified against
 // `scripts/u1-css-fixture.json`. They are re-exported below so existing
@@ -192,7 +237,7 @@ export function buildChapterSrcdoc(
   bookLanguage?: string | null,
 ): string {
   logger.debug('build srcdoc CHAPTER_INDEX', { chapterIndex, href: currentChapterHref }, 'reader');
-  const sanitizedHtml = sanitizeEpubHtml(chapterData.html);
+  const sanitizedHtml = expandSelfClosingNonVoidTags(sanitizeEpubHtml(chapterData.html));
   const parser = new DOMParser();
   const doc = parser.parseFromString(sanitizedHtml, 'text/html');
   // U1: hyphens:auto needs a language. Chapters usually carry their own
@@ -699,8 +744,7 @@ export function createEpubRender(deps: EpubRenderDeps): {
     const tocEntry = deps.getToc().find((candidate) => candidate.index === spineIndex);
     const tocHrefForLog = tocEntry?.href ?? '';
     const spineHrefForLog = deps.getSpineHrefs()[spineIndex] ?? `(spine ${spineIndex})`;
-    const frag = extractFragment(tocHrefForLog);
-    if (frag && !deps.getPendingFragment()) deps.setPendingFragment(frag);
+    const frag = deps.getPendingFragment() ?? extractFragment(tocHrefForLog);
     logger.debug(
       'epub-hl: renderChapter called',
       {
@@ -827,14 +871,23 @@ export function createEpubRender(deps: EpubRenderDeps): {
             // Restore BEFORE publishing the location. Publishing first saved the
             // top of the freshly loaded document as the reading position, so a
             // restore that then failed lost the reader's place for good.
+            // A CFI restore takes precedence over any queued fragment so
+            // `scrollToFragment`'s nested rAFs never pull `scrollLeft` back to
+            // the start of a multi-chapter spine file.
             const pendingCfi = deps.getPendingCfiScroll();
-            requestAnimationFrame(() => {
-              if (pendingCfi) deps.scrollToCfi(pendingCfi);
-              requestAnimationFrame(deps.emitPreciseLocation);
-            });
             const pendingFrag = deps.getPendingFragment();
-            if (pendingFrag) {
+            if (pendingCfi) {
+              if (pendingFrag) deps.setPendingFragment(null);
+              requestAnimationFrame(() => {
+                deps.scrollToCfi(pendingCfi);
+                requestAnimationFrame(deps.emitPreciseLocation);
+              });
+            } else if (pendingFrag) {
               requestAnimationFrame(() => deps.scrollToFragment(pendingFrag));
+            } else {
+              requestAnimationFrame(() => {
+                requestAnimationFrame(deps.emitPreciseLocation);
+              });
             }
             return;
           }
@@ -851,12 +904,20 @@ export function createEpubRender(deps: EpubRenderDeps): {
             } catch {}
             deps.setLastRenderedChapter(index);
             const pendingCfi2 = deps.getPendingCfiScroll();
-            requestAnimationFrame(() => {
-              if (pendingCfi2) deps.scrollToCfi(pendingCfi2);
-              requestAnimationFrame(deps.emitPreciseLocation);
-            });
             const pendingFrag2 = deps.getPendingFragment();
-            if (pendingFrag2) requestAnimationFrame(() => deps.scrollToFragment(pendingFrag2));
+            if (pendingCfi2) {
+              if (pendingFrag2) deps.setPendingFragment(null);
+              requestAnimationFrame(() => {
+                deps.scrollToCfi(pendingCfi2);
+                requestAnimationFrame(deps.emitPreciseLocation);
+              });
+            } else if (pendingFrag2) {
+              requestAnimationFrame(() => deps.scrollToFragment(pendingFrag2));
+            } else {
+              requestAnimationFrame(() => {
+                requestAnimationFrame(deps.emitPreciseLocation);
+              });
+            }
           }
         }
         markReady();

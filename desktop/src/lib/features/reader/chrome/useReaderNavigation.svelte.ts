@@ -1,5 +1,5 @@
 import type { TocEntry } from './ReaderTocPanel.svelte';
-import { chapterFromLocator } from './spineToToc';
+import { chapterFromLocator, spineChapterFromLocator } from './spineToToc';
 import type PdfViewer from '../viewer-pdf/PdfViewer.svelte';
 import type EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
 import type { LibraryBookDto } from '$lib/shared/types/library';
@@ -52,6 +52,7 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
   let currentEpubChapter = $state(0);
   let tocEntries = $state<TocEntry[]>([]);
   let tocNavigate = $state<TocEntry | null>(null);
+  let activeTocId = $state<string | null>(null);
   let showTocPanel = $state(false);
   let epubProgress = $state(0);
   let hasEpubProgress = $state(false);
@@ -68,7 +69,9 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
   const currentChapterTitle = $derived.by((): string | null => {
     if (!getFormatCapabilities(resolveViewer().kind)?.knowsCurrentChapter) return null;
     if (!hasEpubProgress) return null;
-    const title = tocEntries[currentEpubChapter]?.title?.trim() ?? '';
+    const direct = tocEntries[currentEpubChapter];
+    const resolved = direct ?? tocEntries.find((entry) => entry.index === currentEpubChapter);
+    const title = resolved?.title?.trim() ?? '';
     return title.length > 0 ? title : null;
   });
   const resolveViewer = (): ViewerHandle => {
@@ -204,7 +207,19 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
   }
 
   function handleEpubLocationChange(cfi: string, pct: number): void {
-    const chapter = chapterFromLocator(cfi, tocEntries, currentEpubChapter);
+    const spineOneBased = spineChapterFromLocator(cfi);
+    let chapter: number | null = null;
+    if (activeTocId && spineOneBased !== null) {
+      const activeIdx = tocEntries.findIndex((entry) => entry.id === activeTocId);
+      if (activeIdx >= 0 && tocEntries[activeIdx]?.index === spineOneBased - 1) {
+        chapter = activeIdx;
+      } else {
+        activeTocId = null;
+      }
+    }
+    if (chapter === null) {
+      chapter = chapterFromLocator(cfi, tocEntries, currentEpubChapter);
+    }
     if (chapter !== null) currentEpubChapter = chapter;
     epubProgress = Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0;
     hasEpubProgress = true;
@@ -221,6 +236,9 @@ export function createReaderNavigation(deps: ReaderNavigationDeps): {
 
   function handleTocNavigate(entry: TocEntry): void {
     tocNavigate = entry;
+    activeTocId = entry.id;
+    const idx = tocEntries.findIndex((candidate) => candidate.id === entry.id);
+    if (idx >= 0) currentEpubChapter = idx;
     showTocPanel = false;
   }
 
