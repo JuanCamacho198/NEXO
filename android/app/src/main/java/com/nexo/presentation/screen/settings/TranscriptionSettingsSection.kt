@@ -10,12 +10,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,12 +32,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nexo.R
+import com.nexo.data.audiobook.AsrPluginGateway
+import com.nexo.data.audiobook.AsrPluginInstallState
+import com.nexo.data.audiobook.AsrPluginInstaller
+import com.nexo.data.audiobook.ParakeetTranscriptionEngine
 import com.nexo.data.audiobook.TranscriptionDownloadState
 import com.nexo.data.audiobook.TranscriptionModelManager
 import com.nexo.data.audiobook.TranscriptionModelStatus
+import com.nexo.data.audiobook.TranscriptionModels
 import com.nexo.presentation.feature.audiobook.TranscriptionPreferences
-import com.nexo.presentation.feature.audiobook.isLocalTranscriptionAvailable
 import com.nexo.presentation.feature.audiobook.transcriptionEngineForModel
 import com.nexo.ui.theme.nexoColors
 import dagger.hilt.EntryPoint
@@ -49,6 +59,12 @@ import java.util.Locale
 @InstallIn(SingletonComponent::class)
 interface TranscriptionSettingsEntryPoint {
     fun transcriptionModelManager(): TranscriptionModelManager
+
+    fun asrPluginGateway(): AsrPluginGateway
+
+    fun asrPluginInstaller(): AsrPluginInstaller
+
+    fun parakeetTranscriptionEngine(): ParakeetTranscriptionEngine
 }
 
 private const val BYTES_PER_MEGABYTE = 1_048_576.0
@@ -57,15 +73,26 @@ private const val BYTES_PER_MEGABYTE = 1_048_576.0
 fun SyncedTranscriptsSection() {
     val colors = nexoColors
     val context = LocalContext.current
-    val manager =
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val entryPoint =
         remember(context) {
-            EntryPointAccessors
-                .fromApplication(context.applicationContext, TranscriptionSettingsEntryPoint::class.java)
-                .transcriptionModelManager()
+            EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                TranscriptionSettingsEntryPoint::class.java,
+            )
         }
+    val manager = remember(entryPoint) { entryPoint.transcriptionModelManager() }
+    val pluginGateway = remember(entryPoint) { entryPoint.asrPluginGateway() }
+    val pluginInstaller = remember(entryPoint) { entryPoint.asrPluginInstaller() }
+    val parakeetEngine = remember(entryPoint) { entryPoint.parakeetTranscriptionEngine() }
     val preferences = remember(context) { TranscriptionPreferences(context) }
-    val localTranscriptionAvailable = remember { isLocalTranscriptionAvailable() }
     val scope = rememberCoroutineScope()
+
+    var pluginInstalled by remember(pluginGateway) { mutableStateOf(pluginGateway.isPluginInstalled()) }
+    var pluginInstallState by remember { mutableStateOf<AsrPluginInstallState>(AsrPluginInstallState.Idle) }
+    var pendingPermissionInstall by remember { mutableStateOf(false) }
+    var pluginDownloadJob by remember { mutableStateOf<Job?>(null) }
+
     var statuses by remember { mutableStateOf<List<TranscriptionModelStatus>>(emptyList()) }
     var activeModelId by remember { mutableStateOf(preferences.activeModelId()) }
     var downloadingModelId by remember { mutableStateOf<String?>(null) }
@@ -73,8 +100,70 @@ fun SyncedTranscriptsSection() {
     var failedModelId by remember { mutableStateOf<String?>(null) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(manager) {
+    fun refreshState() {
+        val installedNow = pluginGateway.isPluginInstalled()
+        pluginInstalled = installedNow
+        if (installedNow) {
+            pluginInstallState = AsrPluginInstallState.Idle
+            pendingPermissionInstall = false
+            val currentModel = TranscriptionModels.resolveOrDefault(activeModelId)
+            if (!transcriptionEngineForModel(currentModel.engine, parakeetEngine).isAvailable()) {
+                preferences.setActiveModelId(TranscriptionModels.PARAKEET_MODEL_ID)
+                activeModelId = TranscriptionModels.PARAKEET_MODEL_ID
+            }
+        } else if (pendingPermissionInstall && pluginInstaller.canRequestPackageInstalls()) {
+            pendingPermissionInstall = false
+            val apk = pluginInstaller.apkFile()
+            if (apk.isFile) {
+                pluginInstallState = AsrPluginInstallState.ReadyToInstall(apk)
+                pluginInstaller.launchInstall(apk)
+            }
+        }
+        scope.launch {
+            statuses = manager.statuses()
+        }
+    }
+
+    LaunchedEffect(manager, pluginInstalled) {
+        if (pluginInstalled) {
+            val currentModel = TranscriptionModels.resolveOrDefault(activeModelId)
+            if (!transcriptionEngineForModel(currentModel.engine, parakeetEngine).isAvailable()) {
+                preferences.setActiveModelId(TranscriptionModels.PARAKEET_MODEL_ID)
+                activeModelId = TranscriptionModels.PARAKEET_MODEL_ID
+            }
+        }
         statuses = manager.statuses()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    refreshState()
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    fun startPluginDownload() {
+        pluginDownloadJob?.cancel()
+        pluginInstallState = AsrPluginInstallState.Downloading(0L, null, 0f)
+        pluginDownloadJob =
+            scope.launch {
+                try {
+                    pluginInstaller.downloadPlugin().collect { state ->
+                        pluginInstallState = state
+                        if (state is AsrPluginInstallState.ReadyToInstall) {
+                            pluginInstaller.launchInstall(state.apkFile)
+                        }
+                    }
+                } finally {
+                    pluginDownloadJob = null
+                }
+            }
     }
 
     Column(
@@ -86,17 +175,53 @@ fun SyncedTranscriptsSection() {
                 .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = stringResource(R.string.settings_transcription_title),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = colors.textPrimary,
-        )
-        if (!localTranscriptionAvailable) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Text(
-                text = stringResource(R.string.settings_transcription_android_notice),
+                text = stringResource(R.string.settings_transcription_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary,
+            )
+            if (pluginInstalled) {
+                Text(
+                    text = stringResource(R.string.settings_transcription_engine_active),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.accentGreen,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.accentGreen.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        if (!pluginInstalled) {
+            Text(
+                text = stringResource(R.string.settings_transcription_plugin_notice),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
+            )
+            PluginInstallCard(
+                state = pluginInstallState,
+                onInstallClick = { startPluginDownload() },
+                onCancelClick = {
+                    pluginDownloadJob?.cancel()
+                    pluginDownloadJob = null
+                    pluginInstallState = AsrPluginInstallState.Idle
+                },
+                onOpenPermissionClick = {
+                    pendingPermissionInstall = true
+                    pluginInstaller.openInstallPermissionSettings()
+                },
+                onLaunchDownloadedClick = {
+                    pluginInstaller.launchInstall()
+                },
             )
             val installedStatuses = statuses.filter { it.installed || it.sizeBytes > 0L }
             installedStatuses.forEach { status ->
@@ -147,7 +272,7 @@ fun SyncedTranscriptsSection() {
             )
             statuses.forEach { status ->
                 val model = status.model
-                val engineAvailable = transcriptionEngineForModel(model.engine).isAvailable()
+                val engineAvailable = transcriptionEngineForModel(model.engine, parakeetEngine).isAvailable()
                 if (!engineAvailable && !status.installed) return@forEach
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -180,7 +305,12 @@ fun SyncedTranscriptsSection() {
                                 color = colors.textPrimary,
                             )
                             Text(
-                                text = model.languages.joinToString(" · "),
+                                text =
+                                    if (engineAvailable) {
+                                        model.languages.joinToString(" · ")
+                                    } else {
+                                        stringResource(R.string.settings_transcription_desktop_only)
+                                    },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.textSecondary,
                             )
@@ -290,6 +420,97 @@ fun SyncedTranscriptsSection() {
                             modifier = Modifier.padding(start = 48.dp),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginInstallCard(
+    state: AsrPluginInstallState,
+    onInstallClick: () -> Unit,
+    onCancelClick: () -> Unit,
+    onOpenPermissionClick: () -> Unit,
+    onLaunchDownloadedClick: () -> Unit,
+) {
+    val colors = nexoColors
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.surfaceVariant.copy(alpha = 0.6f))
+                .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        when (state) {
+            AsrPluginInstallState.Idle -> {
+                Button(
+                    onClick = onInstallClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentOrange),
+                ) {
+                    Text(stringResource(R.string.settings_transcription_install_engine))
+                }
+            }
+
+            is AsrPluginInstallState.Downloading -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LinearProgressIndicator(
+                        progress = { state.fraction },
+                        modifier = Modifier.weight(1f),
+                        color = colors.accentOrange,
+                        trackColor = colors.borderSubtle,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_transcription_downloading, (state.fraction * 100).toInt()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                    )
+                    TextButton(onClick = onCancelClick) {
+                        Text(stringResource(R.string.settings_transcription_cancel))
+                    }
+                }
+            }
+
+            AsrPluginInstallState.PermissionRequired -> {
+                Text(
+                    text = stringResource(R.string.settings_transcription_permission_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textPrimary,
+                )
+                Button(
+                    onClick = onOpenPermissionClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentOrange),
+                ) {
+                    Text(stringResource(R.string.settings_transcription_open_permission))
+                }
+            }
+
+            is AsrPluginInstallState.ReadyToInstall -> {
+                Button(
+                    onClick = onLaunchDownloadedClick,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentOrange),
+                ) {
+                    Text(stringResource(R.string.settings_transcription_launch_install))
+                }
+            }
+
+            is AsrPluginInstallState.Failed -> {
+                Text(
+                    text = stringResource(R.string.settings_transcription_plugin_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.errorSoft,
+                )
+                TextButton(onClick = onInstallClick) {
+                    Text(stringResource(R.string.settings_transcription_retry))
                 }
             }
         }

@@ -1151,4 +1151,13 @@
     <string name="settings_transcription_active_badge">Active</string>
     <string name="settings_transcription_failed">Download failed</string>
     <string name="settings_transcription_android_notice">Automatic local AI transcription is available on NEXO Desktop and syncs automatically to Android. On Android you can import .vtt or .srt transcript files manually from the player.</string>
+    <string name="settings_transcription_plugin_notice">Install the optional on-device AI engine to generate chapter transcripts right on Android. Desktop .vtt transcripts also sync automatically, and you can import .vtt or .srt files manually from the player.</string>
+    <string name="settings_transcription_install_engine">Install transcription engine (~27 MB)</string>
+    <string name="settings_transcription_launch_install">Install downloaded engine</string>
+    <string name="settings_transcription_engine_active">Transcription engine active</string>
+    <string name="settings_transcription_permission_notice">Allow NEXO to install apps from unknown sources to finish installing the transcription engine.</string>
+    <string name="settings_transcription_open_permission">Allow app installs</string>
+    <string name="settings_transcription_plugin_failed">Could not download the transcription engine. Check your connection and try again.</string>
+    <string name="settings_transcription_retry">Retry</string>
+    <string name="settings_transcription_desktop_only">Desktop only</string>
 </resources>

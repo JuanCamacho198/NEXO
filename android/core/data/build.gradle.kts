@@ -96,6 +96,8 @@ dependencies {
     api(project(":core:model"))
     // Cross-cutting observability (DebugLog / DebugDual / SentryMetrics).
     implementation(project(":core:debug"))
+    // Out-of-process ASR plugin AIDL contract + signing certificate verifier.
+    implementation(project(":core:asr-contract"))
 
     // Room — entities, DAOs, AppDatabase and the KSP processor all live here now.
     implementation(libs.bundles.room)

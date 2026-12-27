@@ -33,6 +33,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
+    <!-- Android 11+ package visibility for the optional NEXO ASR plugin APK. -->
+    <queries>
+        <package android:name="com.nexo.asr.plugin" />
+    </queries>
+
     <application
         android:name=".NexoApplication"
         android:allowBackup="false"

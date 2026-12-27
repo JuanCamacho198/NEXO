@@ -1155,4 +1155,13 @@
     <string name="settings_transcription_active_badge">Activo</string>
     <string name="settings_transcription_failed">Error de descarga</string>
     <string name="settings_transcription_android_notice">La transcripción automática con IA local está disponible en NEXO Desktop y se sincroniza automáticamente a Android. En Android puedes importar archivos .vtt o .srt manualmente desde el reproductor.</string>
+    <string name="settings_transcription_plugin_notice">Instala el motor opcional de IA en el dispositivo para generar transcripciones por capítulo en Android. También se sincronizan las transcripciones .vtt de Desktop y puedes importar archivos .vtt o .srt desde el reproductor.</string>
+    <string name="settings_transcription_install_engine">Instalar motor de transcripción (~27 MB)</string>
+    <string name="settings_transcription_launch_install">Instalar motor descargado</string>
+    <string name="settings_transcription_engine_active">Motor de transcripción activo</string>
+    <string name="settings_transcription_permission_notice">Permite que NEXO instale apps de orígenes desconocidos para completar la instalación del motor de transcripción.</string>
+    <string name="settings_transcription_open_permission">Permitir instalación</string>
+    <string name="settings_transcription_plugin_failed">No se pudo descargar el motor de transcripción. Comprueba tu conexión e inténtalo de nuevo.</string>
+    <string name="settings_transcription_retry">Reintentar</string>
+    <string name="settings_transcription_desktop_only">Solo Desktop</string>
 </resources>

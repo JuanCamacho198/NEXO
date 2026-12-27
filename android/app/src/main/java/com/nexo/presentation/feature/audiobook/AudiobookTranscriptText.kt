@@ -63,11 +63,16 @@ internal fun findMatchRanges(
     return ranges
 }
 
-internal fun defaultTranscriptionEngines(): List<AudiobookTranscriptionEngine> =
-    listOf(WhisperTranscriptionEngine(), ParakeetTranscriptionEngine())
+internal fun defaultTranscriptionEngines(
+    parakeetEngine: AudiobookTranscriptionEngine = ParakeetTranscriptionEngine(),
+): List<AudiobookTranscriptionEngine> =
+    listOf(WhisperTranscriptionEngine(), parakeetEngine)
 
-internal fun transcriptionEngineForModel(engineId: String): AudiobookTranscriptionEngine =
-    if (engineId == "parakeet") ParakeetTranscriptionEngine() else WhisperTranscriptionEngine()
+internal fun transcriptionEngineForModel(
+    engineId: String,
+    parakeetEngine: AudiobookTranscriptionEngine = ParakeetTranscriptionEngine(),
+): AudiobookTranscriptionEngine =
+    if (engineId == "parakeet") parakeetEngine else WhisperTranscriptionEngine()
 
 internal fun isLocalTranscriptionAvailable(
     engines: List<AudiobookTranscriptionEngine> = defaultTranscriptionEngines(),

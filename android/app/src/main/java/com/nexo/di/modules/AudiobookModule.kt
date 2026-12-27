@@ -1,12 +1,18 @@
 package com.nexo.di.modules
 
 import android.content.Context
+import com.nexo.data.audiobook.AndroidAsrPluginClient
+import com.nexo.data.audiobook.AsrPluginGateway
+import com.nexo.data.audiobook.AsrPluginInstaller
 import com.nexo.data.audiobook.AudiobookDownloader
+import com.nexo.data.audiobook.ParakeetTranscriptionEngine
 import com.nexo.data.audiobook.TranscriptionModelManager
 import com.nexo.data.local.dao.AudiobookEpubLinkDao
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.remote.supabase.SupabaseAudiobookTranscriptSync
 import com.nexo.data.remote.supabase.SupabaseProgressSync
+import com.nexo.data.update.ApkDownloadEngine
+import com.nexo.data.update.UpdateFeedService
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.ReadingStatsRepository
@@ -24,14 +30,41 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import javax.inject.Named
 import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
 object AudiobookModule {
+    @Provides
+    @Singleton
+    fun provideAsrPluginGateway(
+        @ApplicationContext context: Context,
+    ): AsrPluginGateway = AndroidAsrPluginClient(context)
+
+    @Provides
+    @Singleton
+    fun provideParakeetTranscriptionEngine(
+        pluginGateway: AsrPluginGateway,
+    ): ParakeetTranscriptionEngine = ParakeetTranscriptionEngine(pluginGateway)
+
+    @Provides
+    @Singleton
+    fun provideAsrPluginInstaller(
+        @ApplicationContext context: Context,
+        @Named(NetworkModule.UPDATE_DOWNLOAD_HTTP_CLIENT) downloadClient: HttpClient,
+        updateFeedService: UpdateFeedService,
+    ): AsrPluginInstaller =
+        AsrPluginInstaller(
+            context = context,
+            downloadEngine = ApkDownloadEngine(downloadClient),
+            updateFeedService = updateFeedService,
+        )
+
     @Provides
     @Singleton
     fun provideAudiobookPlaybackEngine(
@@ -57,6 +90,7 @@ object AudiobookModule {
         engine: AudiobookPlaybackEngine,
         audiobookDownloader: AudiobookDownloader,
         transcriptionModelManager: TranscriptionModelManager,
+        parakeetEngine: ParakeetTranscriptionEngine,
         transcriptSync: SupabaseAudiobookTranscriptSync,
         epubLinkDao: AudiobookEpubLinkDao,
     ): AudiobookPlayerController =
@@ -72,6 +106,7 @@ object AudiobookModule {
             audioSettingsStore = SharedPreferencesAudiobookAudioSettingsStore(context),
             readingStatsRepository = readingStatsRepository,
             transcriptionModelManager = transcriptionModelManager,
+            parakeetEngine = parakeetEngine,
             transcriptSync = transcriptSync,
             playbackSpeedStore = SharedPreferencesAudiobookPlaybackSpeedStore(context),
             backgroundDownloads = WorkManagerAudiobookDownloadManager(context),

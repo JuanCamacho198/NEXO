@@ -1,8 +1,10 @@
 package com.nexo.presentation.feature.audiobook
 
 import androidx.compose.ui.graphics.Color
+import com.nexo.data.audiobook.AsrPluginGateway
 import com.nexo.data.audiobook.AudiobookCue
 import com.nexo.data.audiobook.AudiobookTranscriptionEngine
+import com.nexo.data.audiobook.ParakeetTranscriptionEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -87,5 +89,35 @@ class AudiobookTranscriptSearchAndAvailabilityTest {
             }
 
         assertTrue(isLocalTranscriptionAvailable(listOf(availableFake)))
+    }
+
+    @Test
+    fun `Parakeet engine backed by installed plugin enables local transcription`() {
+        val installedGateway =
+            object : AsrPluginGateway {
+                override fun isPluginInstalled(): Boolean = true
+
+                override suspend fun isModelInstalled(modelId: String): Boolean = true
+
+                override suspend fun getModelSizeBytes(modelId: String): Long = 0L
+
+                override suspend fun deleteModel(modelId: String): Boolean = true
+
+                override suspend fun installModel(
+                    modelId: String,
+                    archiveFile: File,
+                    onProgress: (Float) -> Unit,
+                ): Result<Unit> = Result.success(Unit)
+
+                override suspend fun transcribe(
+                    audioFile: File,
+                    modelId: String,
+                    language: String?,
+                    onProgress: (Float) -> Unit,
+                ): Result<String> = Result.success("WEBVTT")
+            }
+        val parakeet = ParakeetTranscriptionEngine(installedGateway)
+        assertTrue(isLocalTranscriptionAvailable(defaultTranscriptionEngines(parakeet)))
+        assertTrue(transcriptionEngineForModel("parakeet", parakeet).isAvailable())
     }
 }

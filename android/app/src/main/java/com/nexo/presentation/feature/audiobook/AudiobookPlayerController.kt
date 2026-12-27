@@ -1,6 +1,7 @@
 package com.nexo.presentation.feature.audiobook
 
 import com.nexo.data.audiobook.AudiobookDownloader
+import com.nexo.data.audiobook.ParakeetTranscriptionEngine
 import com.nexo.data.audiobook.TranscriptionModelManager
 import com.nexo.data.local.dao.AudiobookEpubLinkDao
 import com.nexo.data.local.dao.AudiobookTrackDao
@@ -67,6 +68,7 @@ class AudiobookPlayerController(
     private val audioSettingsStore: AudiobookAudioSettingsStore? = null,
     readingStatsRepository: ReadingStatsRepository? = null,
     transcriptionModelManager: TranscriptionModelManager? = null,
+    parakeetEngine: ParakeetTranscriptionEngine = ParakeetTranscriptionEngine(),
     transcriptSync: SupabaseAudiobookTranscriptSync? = null,
     private val playbackSpeedStore: AudiobookPlaybackSpeedStore? = null,
     private val backgroundDownloads: AudiobookBackgroundDownloadManager? = null,
@@ -87,6 +89,8 @@ class AudiobookPlayerController(
     val state: StateFlow<AudiobookPlaybackUiState> = _state.asStateFlow()
 
     internal val transcriptionManager: TranscriptionModelManager? = transcriptionModelManager
+
+    internal val parakeetEngine: ParakeetTranscriptionEngine = parakeetEngine
 
     internal val transcriptSync: SupabaseAudiobookTranscriptSync? = transcriptSync
 

@@ -215,11 +215,17 @@ function buildDesktopOffers(
   return { offers, checksumsUrl };
 }
 
+function isAsrPluginAsset(name: string): boolean {
+  return name.toLowerCase().includes('asr-plugin');
+}
+
 function buildAndroidOffer(release: GithubRelease, version: string): PlatformOffer | null {
   for (const raw of asAssets(release)) {
     const asset = toAsset(raw);
     // `.aab` is a Play Store upload bundle, not something a visitor can install.
-    if (!asset || !asset.name.endsWith('.apk')) continue;
+    // Optional plugin APKs (e.g. `nexo-asr-plugin-arm64.apk`) must never be
+    // offered as the main NEXO Android installer.
+    if (!asset || !asset.name.endsWith('.apk') || isAsrPluginAsset(asset.name)) continue;
     return {
       platform: 'android',
       version,
