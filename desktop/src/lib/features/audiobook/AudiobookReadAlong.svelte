@@ -26,10 +26,7 @@
   import AudiobookSelectionMenu from './AudiobookSelectionMenu.svelte';
   import { type AudiobookHighlightRange } from './audiobookHighlightRange';
   import { buildKaraokeGroups, type KaraokePart } from './audiobookKaraokeGroups';
-  import {
-    findMatchingCueIndices,
-    splitTextBySearchQuery,
-  } from './audiobookTranscriptSearch';
+  import { findMatchingCueIndices, splitTextBySearchQuery } from './audiobookTranscriptSearch';
   import type { BatchTranscriptionProgress } from './audiobookTranscriptionStore.svelte';
   import type {
     AudiobookHighlightCreateInput,
@@ -811,7 +808,12 @@
       data-testid="audiobook-transcript-search"
       class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-2.5 py-1.5"
     >
-      <Search size={14} strokeWidth={2} class="shrink-0 text-(--color-text-muted)" aria-hidden="true" />
+      <Search
+        size={14}
+        strokeWidth={2}
+        class="shrink-0 text-(--color-text-muted)"
+        aria-hidden="true"
+      />
       <input
         type="search"
         bind:value={searchQuery}
@@ -902,7 +904,11 @@
         {t('audiobook.player.searchNoMatches')}
       </p>
     {:else}
-      <div bind:this={cueContainer} class="flex flex-col gap-1.5" data-testid="audiobook-player-cues">
+      <div
+        bind:this={cueContainer}
+        class="flex flex-col gap-1.5"
+        data-testid="audiobook-player-cues"
+      >
         {#each visibleCues as { cue, index } (index)}
           {@const active = index === activeCueIndex}
           {@const isCurrentSearchMatch = isSearchActive && index === currentSearchCueIndex}

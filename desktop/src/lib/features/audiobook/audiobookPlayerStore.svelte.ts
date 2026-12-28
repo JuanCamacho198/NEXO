@@ -151,10 +151,7 @@ export type AudiobookPlayerDeps = {
   downloadTracks?: (input: DownloadAudiobookInput) => Promise<DownloadAudiobookResult>;
   downloadChapter?: (input: DownloadAudiobookChapterInput) => Promise<DownloadedAudiobookTrack>;
   removeOfflineAudio?: (bookId: string) => Promise<RemoveOfflineAudioResult>;
-  deleteChapterDownload?: (
-    bookId: string,
-    trackIndex: number,
-  ) => Promise<RemoveOfflineAudioResult>;
+  deleteChapterDownload?: (bookId: string, trackIndex: number) => Promise<RemoveOfflineAudioResult>;
   saveTracks?: (bookId: string, tracks: SaveAudiobookTrackInput[]) => Promise<void>;
   createAudioGraph?: AudioEffectGraphFactory;
   now?: () => number;

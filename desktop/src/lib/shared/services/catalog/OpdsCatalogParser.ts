@@ -74,7 +74,10 @@ export function opdsXmlParser(): DOMParser {
 }
 
 /** Resolve a possibly-relative OPDS href against `baseUrl`; non-https URLs return null. */
-export function resolveOpdsHref(rawHref: string | null | undefined, baseUrl?: string): string | null {
+export function resolveOpdsHref(
+  rawHref: string | null | undefined,
+  baseUrl?: string,
+): string | null {
   const trimmed = (rawHref ?? '').trim();
   if (trimmed === '') return null;
   try {
@@ -132,8 +135,7 @@ function isDcElement(el: Element, localName: string): boolean {
 function isOpenSearchElement(el: Element, localName: string): boolean {
   if (el.localName !== localName) return false;
   return (
-    el.namespaceURI === OPENSEARCH_NS ||
-    el.tagName.toLowerCase() === `opensearch:${localName}`
+    el.namespaceURI === OPENSEARCH_NS || el.tagName.toLowerCase() === `opensearch:${localName}`
   );
 }
 

@@ -194,12 +194,18 @@ describe('AudiobookTranscriptionStore batch transcription', () => {
     });
     const store = new AudiobookTranscriptionStore(port);
 
-    const result = await store.transcribeWholeBook('book-1', [0, 1, 2, 3], 'whisper-base-q5_0', 'es', {
-      hasTranscript: (trackIndex) => trackIndex === 1,
-      onChapterTranscribed: (trackIndex, vtt) => {
-        transcribed.push({ trackIndex, vtt });
+    const result = await store.transcribeWholeBook(
+      'book-1',
+      [0, 1, 2, 3],
+      'whisper-base-q5_0',
+      'es',
+      {
+        hasTranscript: (trackIndex) => trackIndex === 1,
+        onChapterTranscribed: (trackIndex, vtt) => {
+          transcribed.push({ trackIndex, vtt });
+        },
       },
-    });
+    );
 
     expect(result).toEqual({ completed: 2, failed: 1, skipped: 1, cancelled: false });
     expect(store.batchProgress).toBeNull();

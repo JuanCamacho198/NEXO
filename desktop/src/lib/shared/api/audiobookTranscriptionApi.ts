@@ -1,5 +1,6 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { invoke } from '$lib/shared/api/invokeWrapper';
+import { parseCommandError } from '$lib/shared/api/tauriClient';
 import type {
   TranscribeAudiobookChapterInput,
   TranscriptionDownloadProgress,
@@ -81,3 +82,5 @@ export async function listenTranscriptionRuntimeProgress(
     },
   );
 }
+
+export { parseCommandError };

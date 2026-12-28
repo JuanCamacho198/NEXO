@@ -40,7 +40,8 @@ const GUTENBERG_OPDS_FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
 
 function stubXmlFetch(xml: string): typeof fetch {
   return vi.fn(
-    async () => new Response(xml, { status: 200, headers: { 'content-type': 'application/atom+xml' } }),
+    async () =>
+      new Response(xml, { status: 200, headers: { 'content-type': 'application/atom+xml' } }),
   ) as unknown as typeof fetch;
 }
 

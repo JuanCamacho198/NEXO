@@ -338,8 +338,16 @@ describe('PersistentDiscoverCache durable port', () => {
     const topicKey = topicCacheKey('builtin:gutendex', 'science fiction', 1);
     const pageKey = pageCacheKey('builtin:standard-ebooks', '', 1);
     // Stored at t=1000, now=1000 + PAGE_TTL_S + 100 -> both rows are stale.
-    port.rows.set(topicKey, { payload: '{"results":[{"id":"t1"}]}', fetchedAt: 1_000, ttlS: FEATURED_TTL_S });
-    port.rows.set(pageKey, { payload: '{"results":[{"id":"p1"}]}', fetchedAt: 1_000, ttlS: PAGE_TTL_S });
+    port.rows.set(topicKey, {
+      payload: '{"results":[{"id":"t1"}]}',
+      fetchedAt: 1_000,
+      ttlS: FEATURED_TTL_S,
+    });
+    port.rows.set(pageKey, {
+      payload: '{"results":[{"id":"p1"}]}',
+      fetchedAt: 1_000,
+      ttlS: PAGE_TTL_S,
+    });
     const cache = new PersistentDiscoverCache(port);
 
     await cache.preload([], { topicKeys: [topicKey], pageKeys: [pageKey] });

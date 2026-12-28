@@ -212,7 +212,11 @@ describe('LibriVox normalization helpers', () => {
     expect(result.books.map((b) => b.id)).toEqual(['librivox:42']);
 
     const bothFailFetch = (async () =>
-      ({ ok: false, status: 502, text: async () => '' }) as unknown as Response) as unknown as typeof fetch;
+      ({
+        ok: false,
+        status: 502,
+        text: async () => '',
+      }) as unknown as Response) as unknown as typeof fetch;
     await expect(
       new LibriVoxDataSource(bothFailFetch).search('Jane Austen', 1, 24),
     ).rejects.toBeInstanceOf(CatalogError);
@@ -227,15 +231,15 @@ describe('LibriVox normalization helpers', () => {
       ],
     });
     const fetchFn = (async () =>
-      ({ ok: true, status: 200, text: async () => payload }) as unknown as Response) as unknown as typeof fetch;
+      ({
+        ok: true,
+        status: 200,
+        text: async () => payload,
+      }) as unknown as Response) as unknown as typeof fetch;
     const ds = new LibriVoxDataSource(fetchFn);
 
     const newest = await ds.featured(1, 24, { sort: 'newest', language: 'es' });
-    expect(newest.books.map((b) => b.id)).toEqual([
-      'librivox:500',
-      'librivox:250',
-      'librivox:100',
-    ]);
+    expect(newest.books.map((b) => b.id)).toEqual(['librivox:500', 'librivox:250', 'librivox:100']);
 
     const popular = await ds.featured(1, 24, { sort: 'popular', language: 'es' });
     expect(popular.books.map((b) => b.id)).toEqual([

@@ -9,9 +9,9 @@ import {
   listenTranscriptionProgress,
   listenTranscriptionRuntimeProgress,
   listTranscriptionModels,
+  parseCommandError,
   transcribeAudiobookChapter,
 } from '$lib/shared/api/audiobookTranscriptionApi';
-import { parseCommandError } from '$lib/shared/api/tauriClient';
 import type {
   TranscribeAudiobookChapterInput,
   TranscriptionDownloadProgress,

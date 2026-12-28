@@ -1377,9 +1377,7 @@ describe('discover rails — silent degradation and allRailsFailed', () => {
     let failAll = true;
     const base = recordingProvider({
       topic: () =>
-        failAll
-          ? catalogError('UPSTREAM_TIMEOUT', 'timed out')
-          : [book('gutendex:recovered')],
+        failAll ? catalogError('UPSTREAM_TIMEOUT', 'timed out') : [book('gutendex:recovered')],
       bySource: () =>
         failAll ? catalogError('UPSTREAM_TIMEOUT', 'timed out') : [book('se:recovered')],
     });
@@ -1539,9 +1537,9 @@ describe('discover rails — manual topic rotation ("Otros géneros")', () => {
     await state.refreshRails();
 
     expect(state.topicRotationOffset).toBe(0);
-    expect(
-      state.specs.slice(0, 2).map((spec) => (spec.kind === 'topic' ? spec.term : '')),
-    ).toEqual(['science fiction', 'adventure']);
+    expect(state.specs.slice(0, 2).map((spec) => (spec.kind === 'topic' ? spec.term : ''))).toEqual(
+      ['science fiction', 'adventure'],
+    );
 
     const fixedRailsBefore = state.rails.slice(2);
     const requestCountBefore = requests.length;
@@ -1549,9 +1547,9 @@ describe('discover rails — manual topic rotation ("Otros géneros")', () => {
     await state.rotateTopics();
 
     expect(state.topicRotationOffset).toBe(1);
-    expect(
-      state.specs.slice(0, 2).map((spec) => (spec.kind === 'topic' ? spec.term : '')),
-    ).toEqual(['history', 'travel']);
+    expect(state.specs.slice(0, 2).map((spec) => (spec.kind === 'topic' ? spec.term : ''))).toEqual(
+      ['history', 'travel'],
+    );
     // Only the two topic rails were refetched; fixed shelves keep exact references.
     expect(requests.slice(requestCountBefore)).toEqual([
       { kind: 'topic', term: 'history', page: 1 },

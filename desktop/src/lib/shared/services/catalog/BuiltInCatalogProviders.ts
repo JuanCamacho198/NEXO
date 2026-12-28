@@ -752,9 +752,7 @@ export class ProjectGutenbergOpdsCatalogProvider implements CatalogProvider {
   }
 
   listSources(): CatalogSourceInfo[] {
-    return [
-      { sourceId: BUILTIN_GUTENBERG_OPDS, name: 'Project Gutenberg OPDS', kind: 'builtin' },
-    ];
+    return [{ sourceId: BUILTIN_GUTENBERG_OPDS, name: 'Project Gutenberg OPDS', kind: 'builtin' }];
   }
 }
 

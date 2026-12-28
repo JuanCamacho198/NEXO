@@ -327,7 +327,9 @@
             class="col-span-2 mt-1 flex flex-col gap-1.5 border-t border-(--audiobook-glass-border) px-2 pt-2 pb-1 text-left"
             data-testid="audiobook-player-skip-intervals"
           >
-            <span class="text-micro font-semibold tracking-wider text-(--color-text-muted) uppercase">
+            <span
+              class="text-micro font-semibold tracking-wider text-(--color-text-muted) uppercase"
+            >
               {t('audiobook.player.skipIntervals')}
             </span>
             {#if onSetSkipBackSeconds}

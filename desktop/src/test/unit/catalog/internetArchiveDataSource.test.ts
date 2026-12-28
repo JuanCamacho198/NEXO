@@ -295,6 +295,9 @@ describe('Internet Archive datasource', () => {
     const ds = new InternetArchiveDataSource(fetchMock as unknown as typeof fetch);
     const page = await ds.search('poema', 1, 24, { language: 'es' });
 
-    expect(page.books.map((b) => b.id)).toEqual(['archive:poema_neruda', 'archive:poema_sin_autor']);
+    expect(page.books.map((b) => b.id)).toEqual([
+      'archive:poema_neruda',
+      'archive:poema_sin_autor',
+    ]);
   });
 });

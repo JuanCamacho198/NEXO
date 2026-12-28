@@ -55,7 +55,9 @@ const METADATA_FIXTURE = {
 };
 
 function stubJsonFetch(payload: unknown): typeof fetch {
-  return vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 })) as unknown as typeof fetch;
+  return vi.fn(
+    async () => new Response(JSON.stringify(payload), { status: 200 }),
+  ) as unknown as typeof fetch;
 }
 
 describe('InternetArchiveEbooksDataSource', () => {
@@ -88,7 +90,8 @@ describe('InternetArchiveEbooksDataSource', () => {
       languages: ['es'],
       subjects: ['Fiction', 'Spanish literature'],
       coverUrl: 'https://archive.org/services/img/donquijotedelama00cerv',
-      downloadUrl: 'https://archive.org/download/donquijotedelama00cerv/donquijotedelama00cerv.epub',
+      downloadUrl:
+        'https://archive.org/download/donquijotedelama00cerv/donquijotedelama00cerv.epub',
       isPublicDomain: true,
       internetArchiveId: 'donquijotedelama00cerv',
     });

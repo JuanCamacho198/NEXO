@@ -225,7 +225,12 @@ describe('CompositeCatalogProvider.topic — the ?topic= seam', () => {
       nowEpochSecs: () => now,
     });
     const key = topicCacheKey(BUILTIN_GUTENDEX, 'adventure', 1);
-    cache.put(key, JSON.stringify(paged([book('gutendex:stale', 'Stale Topic')])), now, FEATURED_TTL_S);
+    cache.put(
+      key,
+      JSON.stringify(paged([book('gutendex:stale', 'Stale Topic')])),
+      now,
+      FEATURED_TTL_S,
+    );
     now += FEATURED_TTL_S + 3_600;
 
     // Background refresh fails: stale topic page is returned immediately and preserved.

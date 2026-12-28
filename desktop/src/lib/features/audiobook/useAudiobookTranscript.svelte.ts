@@ -466,7 +466,9 @@ export function useAudiobookTranscript(params: {
     if (!book) return false;
     if (manualCues.has(`${book.id}:${trackIndex}`)) return true;
     const track =
-      player.tracks.find((item) => item.trackIndex === trackIndex) ?? player.tracks[trackIndex] ?? null;
+      player.tracks.find((item) => item.trackIndex === trackIndex) ??
+      player.tracks[trackIndex] ??
+      null;
     if (!track || book.filePath.trim() === '') return false;
     const local = await findLocalTranscript(book, track, resolvePort());
     return local !== null;
@@ -483,7 +485,9 @@ export function useAudiobookTranscript(params: {
     const model = transcriptionModelDef(modelId);
     if (!book || !model) return;
     const track =
-      player.tracks.find((item) => item.trackIndex === trackIndex) ?? player.tracks[trackIndex] ?? null;
+      player.tracks.find((item) => item.trackIndex === trackIndex) ??
+      player.tracks[trackIndex] ??
+      null;
     const durationMs = Math.max(0, track?.durationMs ?? 0);
     const vttContent = /^\s*WEBVTT/i.test(vtt)
       ? vtt
