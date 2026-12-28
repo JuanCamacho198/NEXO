@@ -40,6 +40,7 @@ import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.discover.TOPIC_ROTATION
 import com.nexo.domain.discover.TopicEntry
 import com.nexo.domain.discover.applyClientFilters
+import com.nexo.domain.discover.deduplicateCatalogBooksByTitle
 import com.nexo.domain.discover.entriesFor
 import com.nexo.domain.discover.rankRailBooksForUser
 import com.nexo.domain.model.Book
@@ -1252,11 +1253,7 @@ class DiscoverViewModel(
                         )
                     _uiState.update { state ->
                         if (append) {
-                            val merged = ArrayList(state.books)
-                            val seen = HashSet(merged.map { it.id })
-                            for (book in result.results) {
-                                if (seen.add(book.id)) merged.add(book)
-                            }
+                            val merged = deduplicateCatalogBooksByTitle(state.books + result.results)
                             state.copy(
                                 status = DiscoverStatus.LOADED,
                                 books = merged,
@@ -1265,14 +1262,15 @@ class DiscoverViewModel(
                                 activePage = page,
                             )
                         } else {
+                            val deduped = deduplicateCatalogBooksByTitle(result.results)
                             state.copy(
                                 status =
-                                    if (result.results.isEmpty()) {
+                                    if (deduped.isEmpty()) {
                                         DiscoverStatus.EMPTY
                                     } else {
                                         DiscoverStatus.LOADED
                                     },
-                                books = result.results,
+                                books = deduped,
                                 totalCount = result.totalCount,
                                 nextPage = result.nexoPage,
                                 activePage = page,
@@ -1898,11 +1896,15 @@ class DiscoverViewModel(
         /** A featured shelf with fewer loaded covers than this is hidden. */
         private const val MIN_RAIL_COVERS = 4
 
-        /** Covers checked per shelf; Gutendex pages hold 32, more than a shelf needs. */
-        private const val RAIL_COVER_PROBE_LIMIT = 20
+        /** Covers checked per shelf; enough for a full carousel without flooding cold startup. */
+        private const val RAIL_COVER_PROBE_LIMIT = 10
 
-        /** Longest a single cover may take before it counts as missing. */
-        private const val RAIL_COVER_PROBE_TIMEOUT_MS = 4_000L
+        /**
+         * Outer safety bound for a single cover probe (includes any semaphore wait
+         * across concurrent rails; [CoilRailCoverProbe] applies its own tighter
+         * per-request timeout once a permit is acquired).
+         */
+        private const val RAIL_COVER_PROBE_TIMEOUT_MS = 15_000L
 
         /** The closed rotation terms; only a member may ever reach `?topic=`. */
         private val TOPIC_ROTATION_TERMS: Set<String> = TOPIC_ROTATION.map { it.term }.toSet()

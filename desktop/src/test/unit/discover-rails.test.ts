@@ -26,6 +26,7 @@ import {
 } from '$lib/features/discover/railRotation';
 import {
   collectOwnedCatalogIds,
+  deduplicateCatalogBooksByTitle,
   rankRailBooksForUser,
 } from '$lib/features/discover/discoverRailRanking';
 import {
@@ -1659,5 +1660,90 @@ describe('discover rails — user-aware ranking (app language + library ownershi
     );
 
     expect(ranked.map((item) => item.id)).toEqual(['gutendex:43', 'gutendex:84']);
+  });
+
+  it('deduplicateCatalogBooksByTitle preserves relevance order and upgrades coverless duplicates in place', () => {
+    const frankenstein: CatalogBook = { ...book('gutendex:84'), title: 'Frankenstein' };
+    const jekyllCoverless: CatalogBook = {
+      ...book('gutendex:42'),
+      title: 'The Strange Case of Dr. Jekyll and Mr. Hyde',
+      coverUrl: null,
+    };
+    const timeMachine: CatalogBook = { ...book('gutendex:35'), title: 'The Time Machine' };
+    const jekyllCovered: CatalogBook = {
+      ...book('gutendex:43'),
+      title: 'the strange case of dr jekyll and mr hyde!',
+      coverUrl: 'https://covers.example.org/43.jpg',
+    };
+
+    const deduped = deduplicateCatalogBooksByTitle([
+      frankenstein,
+      jekyllCoverless,
+      timeMachine,
+      jekyllCovered,
+    ]);
+
+    expect(deduped.map((item) => item.id)).toEqual(['gutendex:84', 'gutendex:43', 'gutendex:35']);
+  });
+
+  it('deduplicates topic scope grid results by normalized title across pages', async () => {
+    const frankenstein: CatalogBook = { ...book('gutendex:84'), title: 'Frankenstein' };
+    const jekyllCoverless: CatalogBook = {
+      ...book('gutendex:42'),
+      title: 'The Strange Case of Dr. Jekyll and Mr. Hyde',
+      coverUrl: null,
+    };
+    const timeMachine: CatalogBook = { ...book('gutendex:35'), title: 'The Time Machine' };
+    const jekyllCovered: CatalogBook = {
+      ...book('gutendex:43'),
+      title: 'the strange case of dr jekyll and mr hyde!',
+      coverUrl: 'https://covers.example.org/43.jpg',
+    };
+    const jekyllPage2: CatalogBook = {
+      ...book('gutendex:44'),
+      title: 'The Strange Case of Dr. Jekyll and Mr. Hyde.',
+      coverUrl: 'https://covers.example.org/44.jpg',
+    };
+    const dune: CatalogBook = { ...book('gutendex:99'), title: 'Dune' };
+
+    const base = recordingProvider();
+    const provider: CatalogProvider = {
+      ...base.provider,
+      topic: async (_term, page): Promise<PagedResult> =>
+        page === 1
+          ? {
+              results: [frankenstein, jekyllCoverless, timeMachine, jekyllCovered],
+              nexoPage: 2,
+              totalCount: 6,
+            }
+          : {
+              results: [jekyllPage2, dune],
+              nexoPage: null,
+              totalCount: 6,
+            },
+    };
+    const state = new DiscoverRailsDomainState({ provider, now: pinnedNow });
+    await state.openScope({
+      kind: 'term',
+      term: 'science fiction',
+      titleKey: 'discover.rail.topic.science-fiction',
+      sourceId: BUILTIN_GUTENDEX,
+      topic: true,
+    });
+
+    expect(state.scopeBooks.map((item) => item.id)).toEqual([
+      'gutendex:84',
+      'gutendex:43',
+      'gutendex:35',
+    ]);
+
+    await state.loadScopeNextPage();
+    expect(state.scopeBooks.map((item) => item.id)).toEqual([
+      'gutendex:84',
+      'gutendex:43',
+      'gutendex:35',
+      'gutendex:99',
+    ]);
+    state.dispose();
   });
 });

@@ -1,4 +1,5 @@
-//! Lightweight pure-Rust MP4/M4B Nero chapter (`moov -> udta -> chpl`) parser.
+//! Lightweight pure-Rust MP4/M4B chapter parser supporting both Nero chapters
+//! (`moov -> udta -> chpl`) and QuickTime chapter tracks (`tref -> chap`).
 //!
 //! Uses `Seek` over top-level and nested ISO BMFF boxes so multi-GB `.m4b` files
 //! (even when `moov` sits after `mdat`) are parsed in O(boxes) without loading
@@ -11,6 +12,10 @@ use std::path::Path;
 
 const MAX_CHPL_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_MVHD_BYTES: u64 = 128;
+const MAX_STBL_BOX_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_CHAPTER_SAMPLE_BYTES: usize = 64 * 1024;
+const MAX_QT_CHAPTERS: usize = 10_000;
+const MAX_CHILD_BOXES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct M4bChapter {
@@ -100,6 +105,29 @@ fn find_child_box<R: Read + Seek>(
     None
 }
 
+fn find_all_child_boxes<R: Read + Seek>(
+    reader: &mut R,
+    start: u64,
+    end: u64,
+    target: &[u8; 4],
+) -> Vec<BoxHeader> {
+    let mut results = Vec::new();
+    let mut cursor = start;
+    while cursor < end && results.len() < MAX_CHILD_BOXES {
+        let Some(header) = read_box_header(reader, cursor, end) else {
+            break;
+        };
+        if &header.box_type == target {
+            results.push(header);
+        }
+        if header.box_end <= cursor {
+            break;
+        }
+        cursor = header.box_end;
+    }
+    results
+}
+
 fn read_box_payload<R: Read + Seek>(
     reader: &mut R,
     header: BoxHeader,
@@ -161,6 +189,370 @@ fn parse_mvhd_duration_ms(payload: &[u8]) -> Option<u64> {
     }
     let ms = (duration as u128).saturating_mul(1_000) / (timescale as u128);
     u64::try_from(ms).ok()
+}
+
+fn parse_tkhd_track_id(payload: &[u8]) -> Option<u32> {
+    if payload.len() < 4 {
+        return None;
+    }
+    match payload[0] {
+        0 if payload.len() >= 16 => {
+            Some(u32::from_be_bytes([payload[12], payload[13], payload[14], payload[15]]))
+        }
+        1 if payload.len() >= 24 => {
+            Some(u32::from_be_bytes([payload[20], payload[21], payload[22], payload[23]]))
+        }
+        _ => None,
+    }
+}
+
+fn parse_mdhd_timescale(payload: &[u8]) -> Option<u64> {
+    if payload.len() < 4 {
+        return None;
+    }
+    let timescale = match payload[0] {
+        0 if payload.len() >= 16 => {
+            u32::from_be_bytes([payload[12], payload[13], payload[14], payload[15]]) as u64
+        }
+        1 if payload.len() >= 24 => {
+            u32::from_be_bytes([payload[20], payload[21], payload[22], payload[23]]) as u64
+        }
+        _ => return None,
+    };
+    (timescale > 0).then_some(timescale)
+}
+
+fn parse_stts(payload: &[u8]) -> Vec<u64> {
+    if payload.len() < 8 {
+        return Vec::new();
+    }
+    let entry_count = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
+    let mut deltas = Vec::new();
+    let mut offset = 8usize;
+    for _ in 0..entry_count {
+        if offset + 8 > payload.len() || deltas.len() >= MAX_QT_CHAPTERS {
+            break;
+        }
+        let sample_count = u32::from_be_bytes([
+            payload[offset],
+            payload[offset + 1],
+            payload[offset + 2],
+            payload[offset + 3],
+        ]) as usize;
+        let sample_delta = u32::from_be_bytes([
+            payload[offset + 4],
+            payload[offset + 5],
+            payload[offset + 6],
+            payload[offset + 7],
+        ]) as u64;
+        offset += 8;
+        let to_push = sample_count.min(MAX_QT_CHAPTERS.saturating_sub(deltas.len()));
+        deltas.extend(std::iter::repeat(sample_delta).take(to_push));
+    }
+    deltas
+}
+
+fn parse_stsz(payload: &[u8]) -> Vec<u32> {
+    if payload.len() < 12 {
+        return Vec::new();
+    }
+    let default_size = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]);
+    let sample_count =
+        (u32::from_be_bytes([payload[8], payload[9], payload[10], payload[11]]) as usize)
+            .min(MAX_QT_CHAPTERS);
+    if default_size != 0 {
+        return vec![default_size; sample_count];
+    }
+    let mut sizes = Vec::with_capacity(sample_count);
+    let mut offset = 12usize;
+    for _ in 0..sample_count {
+        if offset + 4 > payload.len() {
+            break;
+        }
+        sizes.push(u32::from_be_bytes([
+            payload[offset],
+            payload[offset + 1],
+            payload[offset + 2],
+            payload[offset + 3],
+        ]));
+        offset += 4;
+    }
+    sizes
+}
+
+fn parse_stsc(payload: &[u8]) -> Vec<(u32, u32)> {
+    if payload.len() < 8 {
+        return Vec::new();
+    }
+    let entry_count = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
+    let mut entries = Vec::with_capacity(entry_count.min(MAX_QT_CHAPTERS));
+    let mut offset = 8usize;
+    for _ in 0..entry_count {
+        if offset + 12 > payload.len() || entries.len() >= MAX_QT_CHAPTERS {
+            break;
+        }
+        let first_chunk = u32::from_be_bytes([
+            payload[offset],
+            payload[offset + 1],
+            payload[offset + 2],
+            payload[offset + 3],
+        ]);
+        let samples_per_chunk = u32::from_be_bytes([
+            payload[offset + 4],
+            payload[offset + 5],
+            payload[offset + 6],
+            payload[offset + 7],
+        ]);
+        offset += 12;
+        if first_chunk > 0 && samples_per_chunk > 0 {
+            entries.push((first_chunk, samples_per_chunk));
+        }
+    }
+    entries
+}
+
+fn parse_stco(payload: &[u8]) -> Vec<u64> {
+    if payload.len() < 8 {
+        return Vec::new();
+    }
+    let entry_count = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
+    let mut offsets = Vec::with_capacity(entry_count.min(MAX_QT_CHAPTERS));
+    let mut offset = 8usize;
+    for _ in 0..entry_count {
+        if offset + 4 > payload.len() || offsets.len() >= MAX_QT_CHAPTERS {
+            break;
+        }
+        offsets.push(u32::from_be_bytes([
+            payload[offset],
+            payload[offset + 1],
+            payload[offset + 2],
+            payload[offset + 3],
+        ]) as u64);
+        offset += 4;
+    }
+    offsets
+}
+
+fn parse_co64(payload: &[u8]) -> Vec<u64> {
+    if payload.len() < 8 {
+        return Vec::new();
+    }
+    let entry_count = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
+    let mut offsets = Vec::with_capacity(entry_count.min(MAX_QT_CHAPTERS));
+    let mut offset = 8usize;
+    for _ in 0..entry_count {
+        if offset + 8 > payload.len() || offsets.len() >= MAX_QT_CHAPTERS {
+            break;
+        }
+        offsets.push(u64::from_be_bytes([
+            payload[offset],
+            payload[offset + 1],
+            payload[offset + 2],
+            payload[offset + 3],
+            payload[offset + 4],
+            payload[offset + 5],
+            payload[offset + 6],
+            payload[offset + 7],
+        ]));
+        offset += 8;
+    }
+    offsets
+}
+
+fn decode_quicktime_text_sample(sample: &[u8]) -> String {
+    if sample.len() < 2 {
+        return String::new();
+    }
+    let text_len = u16::from_be_bytes([sample[0], sample[1]]) as usize;
+    if text_len == 0 {
+        return String::new();
+    }
+    let end = (2 + text_len).min(sample.len());
+    let text_bytes = &sample[2..end];
+    let decoded = if text_bytes.len() >= 2 && text_bytes[0] == 0xFE && text_bytes[1] == 0xFF {
+        let units: Vec<u16> = text_bytes[2..]
+            .chunks_exact(2)
+            .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if text_bytes.len() >= 2 && text_bytes[0] == 0xFF && text_bytes[1] == 0xFE {
+        let units: Vec<u16> = text_bytes[2..]
+            .chunks_exact(2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(text_bytes).into_owned()
+    };
+    decoded.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string()
+}
+
+fn parse_quicktime_chapters<R: Read + Seek>(
+    reader: &mut R,
+    moov: BoxHeader,
+    total_len: u64,
+    total_duration_ms: Option<u64>,
+) -> Vec<M4bChapter> {
+    let traks = find_all_child_boxes(reader, moov.payload_start, moov.box_end, b"trak");
+    if traks.is_empty() {
+        return Vec::new();
+    }
+
+    let Some(chapter_track_id) = traks.iter().find_map(|trak| {
+        let tref = find_child_box(reader, trak.payload_start, trak.box_end, b"tref")?;
+        let chap = find_child_box(reader, tref.payload_start, tref.box_end, b"chap")?;
+        let payload = read_box_payload(reader, chap, 64)?;
+        if payload.len() < 4 {
+            return None;
+        }
+        Some(u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]))
+    }) else {
+        return Vec::new();
+    };
+
+    let Some(chap_trak) = traks.into_iter().find(|trak| {
+        find_child_box(reader, trak.payload_start, trak.box_end, b"tkhd")
+            .and_then(|tkhd| read_box_payload(reader, tkhd, MAX_MVHD_BYTES))
+            .and_then(|payload| parse_tkhd_track_id(&payload))
+            == Some(chapter_track_id)
+    }) else {
+        return Vec::new();
+    };
+
+    let Some(mdia) = find_child_box(reader, chap_trak.payload_start, chap_trak.box_end, b"mdia")
+    else {
+        return Vec::new();
+    };
+    let Some(timescale) = find_child_box(reader, mdia.payload_start, mdia.box_end, b"mdhd")
+        .and_then(|mdhd| read_box_payload(reader, mdhd, MAX_MVHD_BYTES))
+        .and_then(|payload| parse_mdhd_timescale(&payload))
+    else {
+        return Vec::new();
+    };
+
+    let Some(minf) = find_child_box(reader, mdia.payload_start, mdia.box_end, b"minf") else {
+        return Vec::new();
+    };
+    let Some(stbl) = find_child_box(reader, minf.payload_start, minf.box_end, b"stbl") else {
+        return Vec::new();
+    };
+
+    let deltas = find_child_box(reader, stbl.payload_start, stbl.box_end, b"stts")
+        .and_then(|box_hdr| read_box_payload(reader, box_hdr, MAX_STBL_BOX_BYTES))
+        .map(|payload| parse_stts(&payload))
+        .unwrap_or_default();
+    let sample_sizes = find_child_box(reader, stbl.payload_start, stbl.box_end, b"stsz")
+        .and_then(|box_hdr| read_box_payload(reader, box_hdr, MAX_STBL_BOX_BYTES))
+        .map(|payload| parse_stsz(&payload))
+        .unwrap_or_default();
+    let stsc_entries = find_child_box(reader, stbl.payload_start, stbl.box_end, b"stsc")
+        .and_then(|box_hdr| read_box_payload(reader, box_hdr, MAX_STBL_BOX_BYTES))
+        .map(|payload| parse_stsc(&payload))
+        .unwrap_or_default();
+    let chunk_offsets = find_child_box(reader, stbl.payload_start, stbl.box_end, b"stco")
+        .and_then(|box_hdr| read_box_payload(reader, box_hdr, MAX_STBL_BOX_BYTES))
+        .map(|payload| parse_stco(&payload))
+        .or_else(|| {
+            find_child_box(reader, stbl.payload_start, stbl.box_end, b"co64")
+                .and_then(|box_hdr| read_box_payload(reader, box_hdr, MAX_STBL_BOX_BYTES))
+                .map(|payload| parse_co64(&payload))
+        })
+        .unwrap_or_default();
+
+    if deltas.is_empty()
+        || sample_sizes.is_empty()
+        || stsc_entries.is_empty()
+        || chunk_offsets.is_empty()
+    {
+        return Vec::new();
+    }
+
+    let sample_count = sample_sizes.len().min(deltas.len());
+    let mut sample_locations: Vec<(u64, u32)> = Vec::with_capacity(sample_count);
+    let mut sample_idx = 0usize;
+
+    for (chunk_zero_idx, &chunk_offset) in chunk_offsets.iter().enumerate() {
+        if sample_idx >= sample_count {
+            break;
+        }
+        let chunk_one_based = (chunk_zero_idx + 1) as u32;
+        let samples_per_chunk = stsc_entries
+            .iter()
+            .rev()
+            .find(|(first_chunk, _)| *first_chunk <= chunk_one_based)
+            .map(|(_, count)| *count)
+            .unwrap_or(0);
+        if samples_per_chunk == 0 {
+            continue;
+        }
+        let mut cursor = chunk_offset;
+        for _ in 0..samples_per_chunk {
+            if sample_idx >= sample_count {
+                break;
+            }
+            let size = sample_sizes[sample_idx];
+            sample_locations.push((cursor, size));
+            cursor = cursor.saturating_add(size as u64);
+            sample_idx += 1;
+        }
+    }
+
+    if sample_locations.is_empty() {
+        return Vec::new();
+    }
+
+    let mut raw: Vec<(u64, u64, String)> = Vec::with_capacity(sample_locations.len());
+    let mut current_ticks = 0u64;
+
+    for (idx, &(file_offset, sample_size)) in sample_locations.iter().enumerate() {
+        let delta = deltas[idx];
+        let start_ms = ((current_ticks as u128).saturating_mul(1_000) / timescale as u128) as u64;
+        let next_ticks = current_ticks.saturating_add(delta);
+        let end_ms = ((next_ticks as u128).saturating_mul(1_000) / timescale as u128) as u64;
+        current_ticks = next_ticks;
+
+        let title = if sample_size >= 2 && file_offset < total_len {
+            let to_read = (sample_size as u64)
+                .min(total_len.saturating_sub(file_offset))
+                .min(MAX_CHAPTER_SAMPLE_BYTES as u64) as usize;
+            let mut buf = vec![0u8; to_read];
+            if reader.seek(SeekFrom::Start(file_offset)).is_ok()
+                && reader.read_exact(&mut buf).is_ok()
+            {
+                decode_quicktime_text_sample(&buf)
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        raw.push((start_ms, end_ms.max(start_ms), title));
+    }
+
+    raw.sort_by_key(|(start_ms, _, _)| *start_ms);
+
+    let len = raw.len();
+    let mut chapters = Vec::with_capacity(len);
+    for (index, (start_ms, sample_end_ms, title)) in raw.iter().enumerate() {
+        let end_ms = if index + 1 < len {
+            let next_start = raw[index + 1].0;
+            if *sample_end_ms > *start_ms {
+                (*sample_end_ms).min(next_start.max(*start_ms))
+            } else {
+                next_start.max(*start_ms)
+            }
+        } else if *sample_end_ms > *start_ms {
+            *sample_end_ms
+        } else {
+            total_duration_ms.unwrap_or(*start_ms).max(*start_ms)
+        };
+        let resolved_title =
+            if title.is_empty() { format!("Chapter {}", index + 1) } else { title.clone() };
+        chapters.push(M4bChapter { title: resolved_title, start_ms: *start_ms, end_ms });
+    }
+
+    chapters
 }
 
 fn parse_chpl_payload(payload: &[u8], total_duration_ms: Option<u64>) -> Vec<M4bChapter> {
@@ -236,8 +628,9 @@ fn parse_chpl_payload(payload: &[u8], total_duration_ms: Option<u64>) -> Vec<M4b
     chapters
 }
 
-/// Extract embedded Nero chapters (`moov -> udta -> chpl`) and optional movie
-/// duration (`moov -> mvhd`) from any seekable MP4/M4B stream.
+/// Extract embedded Nero (`moov -> udta -> chpl`) or QuickTime (`tref -> chap`)
+/// chapters and optional movie duration (`moov -> mvhd`) from any seekable
+/// MP4/M4B stream.
 pub fn parse_mp4_chapter_info_from_reader<R: Read + Seek>(
     reader: &mut R,
     total_len: u64,
@@ -251,27 +644,33 @@ pub fn parse_mp4_chapter_info_from_reader<R: Read + Seek>(
             .and_then(|mvhd| read_box_payload(reader, mvhd, MAX_MVHD_BYTES))
             .and_then(|bytes| parse_mvhd_duration_ms(&bytes));
 
-    let chapters = find_child_box(reader, moov.payload_start, moov.box_end, b"udta")
+    let nero_chapters = find_child_box(reader, moov.payload_start, moov.box_end, b"udta")
         .and_then(|udta| find_child_box(reader, udta.payload_start, udta.box_end, b"chpl"))
         .and_then(|chpl| read_box_payload(reader, chpl, MAX_CHPL_BYTES))
         .map(|bytes| parse_chpl_payload(&bytes, total_duration_ms))
         .unwrap_or_default();
 
+    let chapters = if !nero_chapters.is_empty() {
+        nero_chapters
+    } else {
+        parse_quicktime_chapters(reader, moov, total_len, total_duration_ms)
+    };
+
     Mp4ChapterInfo { chapters, total_duration_ms }
 }
 
-/// Extract embedded Nero chapters and optional movie duration from an in-memory buffer.
+/// Extract embedded chapters and optional movie duration from an in-memory buffer.
 pub fn parse_mp4_chapter_info_from_bytes(bytes: &[u8]) -> Mp4ChapterInfo {
     let mut cursor = Cursor::new(bytes);
     parse_mp4_chapter_info_from_reader(&mut cursor, bytes.len() as u64)
 }
 
-/// Extract embedded Nero chapters from an in-memory MP4/M4B buffer.
+/// Extract embedded chapters from an in-memory MP4/M4B buffer.
 pub fn parse_m4b_chapters_from_bytes(bytes: &[u8]) -> Vec<M4bChapter> {
     parse_mp4_chapter_info_from_bytes(bytes).chapters
 }
 
-/// Extract embedded Nero chapters and optional movie duration from a file on disk.
+/// Extract embedded chapters and optional movie duration from a file on disk.
 pub fn extract_mp4_chapter_info(path: &Path) -> Mp4ChapterInfo {
     let Ok(file) = File::open(path) else {
         return Mp4ChapterInfo::default();
@@ -283,7 +682,7 @@ pub fn extract_mp4_chapter_info(path: &Path) -> Mp4ChapterInfo {
     parse_mp4_chapter_info_from_reader(&mut reader, metadata.len())
 }
 
-/// Extract embedded Nero chapters (`moov -> udta -> chpl`) from a file on disk.
+/// Extract embedded chapters from a file on disk.
 pub fn extract_m4b_chapters(path: &Path) -> Vec<M4bChapter> {
     extract_mp4_chapter_info(path).chapters
 }
@@ -345,6 +744,100 @@ mod tests {
         file
     }
 
+    fn tkhd_v0(track_id: u32) -> Vec<u8> {
+        let mut payload = vec![0u8; 24];
+        payload[0] = 0; // version 0
+        payload[12..16].copy_from_slice(&track_id.to_be_bytes());
+        mp4_box(b"tkhd", &payload)
+    }
+
+    fn mdhd_v0(timescale: u32, duration: u32) -> Vec<u8> {
+        let mut payload = vec![0u8; 20];
+        payload[0] = 0;
+        payload[12..16].copy_from_slice(&timescale.to_be_bytes());
+        payload[16..20].copy_from_slice(&duration.to_be_bytes());
+        mp4_box(b"mdhd", &payload)
+    }
+
+    fn synthetic_quicktime_m4b(chapters: &[(u32, &str)], timescale: u32) -> Vec<u8> {
+        let ftyp = mp4_box(b"ftyp", b"M4B \x00\x00\x00\x00M4B mp42isom");
+
+        // Build mdat containing the QuickTime text samples (2-byte BE length + UTF-8).
+        let mut mdat_payload = Vec::new();
+        let mut sample_sizes: Vec<u32> = Vec::new();
+        let mut sample_rel_offsets: Vec<u32> = Vec::new();
+        for &(_, title) in chapters {
+            sample_rel_offsets.push(mdat_payload.len() as u32);
+            let title_bytes = title.as_bytes();
+            let mut sample = Vec::with_capacity(2 + title_bytes.len());
+            sample.extend_from_slice(&(title_bytes.len() as u16).to_be_bytes());
+            sample.extend_from_slice(title_bytes);
+            sample_sizes.push(sample.len() as u32);
+            mdat_payload.extend_from_slice(&sample);
+        }
+        let mdat_payload_file_offset = (ftyp.len() + 8) as u32;
+        let mdat = mp4_box(b"mdat", &mdat_payload);
+
+        // Audio track (id=1) referencing chapter track (id=2) via tref/chap.
+        let mut audio_trak_payload = tkhd_v0(1);
+        audio_trak_payload.extend_from_slice(&mp4_box(b"tref", &mp4_box(b"chap", &2u32.to_be_bytes())));
+        let audio_trak = mp4_box(b"trak", &audio_trak_payload);
+
+        // Chapter text track (id=2).
+        let total_ticks: u32 = chapters.iter().map(|(dur, _)| *dur).sum();
+        let mut stts_payload = vec![0u8; 4]; // version + flags
+        stts_payload.extend_from_slice(&(chapters.len() as u32).to_be_bytes());
+        for &(dur, _) in chapters {
+            stts_payload.extend_from_slice(&1u32.to_be_bytes()); // sample_count
+            stts_payload.extend_from_slice(&dur.to_be_bytes()); // sample_delta
+        }
+
+        let mut stsc_payload = vec![0u8; 4];
+        stsc_payload.extend_from_slice(&1u32.to_be_bytes()); // 1 entry
+        stsc_payload.extend_from_slice(&1u32.to_be_bytes()); // first_chunk = 1
+        stsc_payload.extend_from_slice(&1u32.to_be_bytes()); // 1 sample per chunk
+        stsc_payload.extend_from_slice(&1u32.to_be_bytes()); // sample_desc_index
+
+        let mut stsz_payload = vec![0u8; 4];
+        stsz_payload.extend_from_slice(&0u32.to_be_bytes()); // variable sizes
+        stsz_payload.extend_from_slice(&(sample_sizes.len() as u32).to_be_bytes());
+        for size in &sample_sizes {
+            stsz_payload.extend_from_slice(&size.to_be_bytes());
+        }
+
+        let mut stco_payload = vec![0u8; 4];
+        stco_payload.extend_from_slice(&(sample_rel_offsets.len() as u32).to_be_bytes());
+        for rel in &sample_rel_offsets {
+            stco_payload.extend_from_slice(&(mdat_payload_file_offset + rel).to_be_bytes());
+        }
+
+        let mut stbl_payload = Vec::new();
+        stbl_payload.extend_from_slice(&mp4_box(b"stts", &stts_payload));
+        stbl_payload.extend_from_slice(&mp4_box(b"stsc", &stsc_payload));
+        stbl_payload.extend_from_slice(&mp4_box(b"stsz", &stsz_payload));
+        stbl_payload.extend_from_slice(&mp4_box(b"stco", &stco_payload));
+
+        let minf = mp4_box(b"minf", &mp4_box(b"stbl", &stbl_payload));
+        let mut mdia_payload = mdhd_v0(timescale, total_ticks);
+        mdia_payload.extend_from_slice(&minf);
+        let mdia = mp4_box(b"mdia", &mdia_payload);
+
+        let mut chap_trak_payload = tkhd_v0(2);
+        chap_trak_payload.extend_from_slice(&mdia);
+        let chap_trak = mp4_box(b"trak", &chap_trak_payload);
+
+        let mut moov_payload = mvhd_v0(timescale, total_ticks);
+        moov_payload.extend_from_slice(&audio_trak);
+        moov_payload.extend_from_slice(&chap_trak);
+        let moov = mp4_box(b"moov", &moov_payload);
+
+        let mut file = Vec::new();
+        file.extend_from_slice(&ftyp);
+        file.extend_from_slice(&mdat);
+        file.extend_from_slice(&moov);
+        file
+    }
+
     #[test]
     fn extracts_ordered_nero_chapters_with_mvhd_duration() {
         let bytes = synthetic_m4b(
@@ -371,6 +864,29 @@ mod tests {
         assert_eq!(chapters[0].duration_ms(), 60_000);
         assert_eq!(chapters[1].duration_ms(), 120_000);
         assert_eq!(chapters[2].duration_ms(), 120_000);
+    }
+
+    #[test]
+    fn extracts_quicktime_tref_chap_chapters_without_nero_chpl() {
+        // timescale = 1000 -> durations are directly in milliseconds
+        let bytes = synthetic_quicktime_m4b(
+            &[(45_000, "Introducción"), (120_000, "Capítulo 1: El Viaje"), (95_000, "Epílogo")],
+            1_000,
+        );
+        let info = parse_mp4_chapter_info_from_bytes(&bytes);
+        assert_eq!(info.total_duration_ms, Some(260_000));
+        assert_eq!(
+            info.chapters,
+            vec![
+                M4bChapter { title: "Introducción".to_string(), start_ms: 0, end_ms: 45_000 },
+                M4bChapter {
+                    title: "Capítulo 1: El Viaje".to_string(),
+                    start_ms: 45_000,
+                    end_ms: 165_000,
+                },
+                M4bChapter { title: "Epílogo".to_string(), start_ms: 165_000, end_ms: 260_000 },
+            ]
+        );
     }
 
     #[test]

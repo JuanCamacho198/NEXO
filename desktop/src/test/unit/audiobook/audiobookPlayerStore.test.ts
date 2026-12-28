@@ -1119,4 +1119,47 @@ describe('AudiobookPlayerStore', () => {
     expect(store.hasRemovableOfflineAudio).toBe(false);
     expect(store.isRemovingOfflineAudio).toBe(false);
   });
+
+  it('disposes audioGraph when deleting offline audio transitions to streaming', async () => {
+    const dispose = vi.fn();
+    const createAudioGraph = vi.fn(() => ({
+      setGain: vi.fn(),
+      setSkipSilenceEnabled: vi.fn(),
+      resetSilence: vi.fn(),
+      resume: vi.fn(),
+      dispose,
+    }));
+
+    const chapterHarness = createPlayerHarness({
+      createAudioGraph,
+      deleteChapterDownload: async (bookId) => ({
+        bookId,
+        removedFiles: 1,
+        bytesFreed: 1024,
+      }),
+    });
+    await chapterHarness.store.openAndPlay(BOOK_ID);
+    expect(chapterHarness.store.hasAudioEffectGraph).toBe(true);
+
+    await chapterHarness.store.deleteChapterDownload(0);
+    expect(chapterHarness.store.isFullyOffline).toBe(false);
+    expect(chapterHarness.store.hasAudioEffectGraph).toBe(false);
+    expect(dispose).toHaveBeenCalledTimes(1);
+
+    const bookHarness = createPlayerHarness({
+      createAudioGraph,
+      removeOfflineAudio: async (bookId) => ({
+        bookId,
+        removedFiles: 2,
+        bytesFreed: 2048,
+      }),
+    });
+    await bookHarness.store.openAndPlay(BOOK_ID);
+    expect(bookHarness.store.hasAudioEffectGraph).toBe(true);
+
+    await bookHarness.store.removeOfflineAudio();
+    expect(bookHarness.store.isFullyOffline).toBe(false);
+    expect(bookHarness.store.hasAudioEffectGraph).toBe(false);
+    expect(dispose).toHaveBeenCalledTimes(2);
+  });
 });

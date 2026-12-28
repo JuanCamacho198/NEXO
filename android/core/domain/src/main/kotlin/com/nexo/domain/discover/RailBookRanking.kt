@@ -3,6 +3,41 @@ package com.nexo.domain.discover
 import com.nexo.domain.model.CatalogBook
 
 /**
+ * Collapses duplicate catalog editions sharing the same normalized title while
+ * preserving relevance order. If an earlier duplicate has no cover and a later
+ * duplicate has one (and ownership matches when [ownedSourceIds] is supplied),
+ * the covered edition replaces it in place.
+ */
+fun deduplicateCatalogBooksByTitle(
+    books: List<CatalogBook>,
+    ownedSourceIds: Set<String> = emptySet(),
+): List<CatalogBook> {
+    if (books.size <= 1) return books
+    val deduped = ArrayList<CatalogBook>(books.size)
+    val indexByTitle = HashMap<String, Int>(books.size)
+    for (book in books) {
+        val key = normalizeTitle(book.title).ifEmpty { book.id }
+        val existingIdx = indexByTitle[key]
+        if (existingIdx == null) {
+            indexByTitle[key] = deduped.size
+            deduped += book
+        } else {
+            val existing = deduped[existingIdx]
+            val existingHasCover = !existing.coverUrl.isNullOrBlank()
+            val candidateHasCover = !book.coverUrl.isNullOrBlank()
+            if (
+                !existingHasCover &&
+                candidateHasCover &&
+                (existing.id in ownedSourceIds) == (book.id in ownedSourceIds)
+            ) {
+                deduped[existingIdx] = book
+            }
+        }
+    }
+    return deduped
+}
+
+/**
  * Reorders a rail's books for the active reader without ever dropping all books:
  * 1. Books NOT yet in the local library ([ownedSourceIds]) come before already-owned books.
  * 2. Within each group, books matching [preferredLang] (ISO 639-1, e.g. `"es"`, `"en"`)
@@ -36,28 +71,7 @@ fun rankRailBooksForUser(
             }
         }
 
-    val deduped = mutableListOf<CatalogBook>()
-    val indexByTitle = HashMap<String, Int>(ranked.size)
-    for (book in ranked) {
-        val key = normalizeTitle(book.title).ifEmpty { book.id }
-        val existingIdx = indexByTitle[key]
-        if (existingIdx == null) {
-            indexByTitle[key] = deduped.size
-            deduped += book
-        } else {
-            val existing = deduped[existingIdx]
-            val existingHasCover = !existing.coverUrl.isNullOrBlank()
-            val candidateHasCover = !book.coverUrl.isNullOrBlank()
-            if (
-                !existingHasCover &&
-                candidateHasCover &&
-                (existing.id in ownedSourceIds) == (book.id in ownedSourceIds)
-            ) {
-                deduped[existingIdx] = book
-            }
-        }
-    }
-    return deduped
+    return deduplicateCatalogBooksByTitle(ranked, ownedSourceIds)
 }
 
 private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}\\s]+")

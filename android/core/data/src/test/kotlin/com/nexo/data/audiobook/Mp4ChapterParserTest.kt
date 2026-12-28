@@ -91,6 +91,71 @@ class Mp4ChapterParserTest {
         assertTrue(Mp4ChapterParser.parse(truncated).size <= 1)
     }
 
+    @Test
+    fun `parses QuickTime tref chap chapters without chpl from bytes and file`() {
+        val bytes =
+            syntheticQuickTimeChapterM4b(
+                chapters =
+                    listOf(
+                        60_000L to "Prologue",
+                        120_000L to "Chapter 1: Arrakis",
+                        120_000L to "Chapter 2: Caladan",
+                    ),
+                timescale = 1_000,
+                useCo64 = false,
+            )
+
+        val expected =
+            listOf(
+                Mp4Chapter(title = "Prologue", startMs = 0L, endMs = 60_000L),
+                Mp4Chapter(title = "Chapter 1: Arrakis", startMs = 60_000L, endMs = 180_000L),
+                Mp4Chapter(title = "Chapter 2: Caladan", startMs = 180_000L, endMs = 300_000L),
+            )
+
+        assertEquals(expected, Mp4ChapterParser.parse(bytes))
+
+        val file = File(tempFolder.root, "quicktime_chapters.m4b").apply { writeBytes(bytes) }
+        val fromFile = Mp4ChapterParser.parse(file)
+        assertEquals(expected, fromFile)
+        assertEquals(listOf(60_000L, 120_000L, 120_000L), fromFile.map { it.durationMs })
+    }
+
+    @Test
+    fun `parses QuickTime tref chap chapters with co64 offsets and prefers chpl when both exist`() {
+        val qtCo64 =
+            syntheticQuickTimeChapterM4b(
+                chapters = listOf(45_000L to "Part I", 55_000L to "Part II"),
+                timescale = 1_000,
+                useCo64 = true,
+            )
+        assertEquals(
+            listOf(
+                Mp4Chapter(title = "Part I", startMs = 0L, endMs = 45_000L),
+                Mp4Chapter(title = "Part II", startMs = 45_000L, endMs = 100_000L),
+            ),
+            Mp4ChapterParser.parse(qtCo64),
+        )
+
+        val both =
+            syntheticQuickTimeChapterM4b(
+                chapters = listOf(45_000L to "QT Chapter 1", 55_000L to "QT Chapter 2"),
+                timescale = 1_000,
+                useCo64 = false,
+                neroChplEntries = listOf(0L to "Nero First", 30_000L to "Nero Second"),
+            )
+        assertEquals(
+            listOf(
+                Mp4Chapter(title = "Nero First", startMs = 0L, endMs = 30_000L),
+                Mp4Chapter(title = "Nero Second", startMs = 30_000L, endMs = 100_000L),
+            ),
+            Mp4ChapterParser.parse(both),
+        )
+
+        // Truncated QuickTime chapter file degrades safely to empty list
+        val truncatedQt = qtCo64.copyOf(qtCo64.size / 2)
+        assertTrue(Mp4ChapterParser.parse(truncatedQt).isEmpty())
+    }
+
     companion object {
         fun syntheticM4b(
             entries: List<Pair<Long, String>>,
@@ -157,5 +222,179 @@ class Mp4ChapterParserTest {
 
         private fun int64Be(value: Long): ByteArray =
             ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(value).array()
+
+        private fun int16Be(value: Int): ByteArray =
+            byteArrayOf(((value ushr 8) and 0xFF).toByte(), (value and 0xFF).toByte())
+
+        fun syntheticQuickTimeChapterM4b(
+            chapters: List<Pair<Long, String>>,
+            timescale: Int = 1_000,
+            useCo64: Boolean = false,
+            neroChplEntries: List<Pair<Long, String>> = emptyList(),
+        ): ByteArray {
+            val ftyp = mp4Box("ftyp", "M4B \u0000\u0000\u0000\u0000M4B mp42isom".toByteArray(StandardCharsets.ISO_8859_1))
+
+            // Build text samples in mdat: each sample is 2-byte BE length + UTF-8 title bytes
+            val samplePayloads =
+                chapters.map { (_, title) ->
+                    val utf8 = title.toByteArray(StandardCharsets.UTF_8)
+                    ByteArrayOutputStream()
+                        .apply {
+                            write(int16Be(utf8.size))
+                            write(utf8)
+                        }.toByteArray()
+                }
+            val mdatBody = ByteArrayOutputStream()
+            // Leading audio filler bytes to verify offset calculation into mdat
+            val audioFiller = ByteArray(16) { 0x55.toByte() }
+            mdatBody.write(audioFiller)
+
+            val mdatPayloadStartOffset = ftyp.size.toLong() + 8L
+            val chunkOffsets = mutableListOf<Long>()
+            var cursor = mdatPayloadStartOffset + audioFiller.size
+            for (sample in samplePayloads) {
+                chunkOffsets.add(cursor)
+                mdatBody.write(sample)
+                cursor += sample.size
+            }
+            val mdat = mp4Box("mdat", mdatBody.toByteArray())
+
+            val totalTicks = chapters.sumOf { it.first }
+            val totalDurationMs = (totalTicks * 1_000L) / timescale
+
+            val audioTrack =
+                mp4Box(
+                    "trak",
+                    ByteArrayOutputStream()
+                        .apply {
+                            write(tkhdV0(trackId = 1))
+                            write(mp4Box("tref", mp4Box("chap", int32Be(2))))
+                        }.toByteArray(),
+                )
+
+            val sttsPayload =
+                ByteArrayOutputStream()
+                    .apply {
+                        write(ByteArray(4)) // version + flags
+                        write(int32Be(chapters.size))
+                        for ((durationTicks, _) in chapters) {
+                            write(int32Be(1))
+                            write(int32Be(durationTicks.toInt()))
+                        }
+                    }.toByteArray()
+
+            val stscPayload =
+                ByteArrayOutputStream()
+                    .apply {
+                        write(ByteArray(4)) // version + flags
+                        write(int32Be(1)) // 1 entry: 1 sample per chunk starting at chunk 1
+                        write(int32Be(1)) // first_chunk
+                        write(int32Be(1)) // samples_per_chunk
+                        write(int32Be(1)) // sample_description_index
+                    }.toByteArray()
+
+            val stszPayload =
+                ByteArrayOutputStream()
+                    .apply {
+                        write(ByteArray(4)) // version + flags
+                        write(int32Be(0)) // variable sample sizes
+                        write(int32Be(samplePayloads.size))
+                        for (sample in samplePayloads) {
+                            write(int32Be(sample.size))
+                        }
+                    }.toByteArray()
+
+            val chunkOffsetBox =
+                if (useCo64) {
+                    val co64Payload =
+                        ByteArrayOutputStream()
+                            .apply {
+                                write(ByteArray(4))
+                                write(int32Be(chunkOffsets.size))
+                                for (off in chunkOffsets) {
+                                    write(int64Be(off))
+                                }
+                            }.toByteArray()
+                    mp4Box("co64", co64Payload)
+                } else {
+                    val stcoPayload =
+                        ByteArrayOutputStream()
+                            .apply {
+                                write(ByteArray(4))
+                                write(int32Be(chunkOffsets.size))
+                                for (off in chunkOffsets) {
+                                    write(int32Be(off.toInt()))
+                                }
+                            }.toByteArray()
+                    mp4Box("stco", stcoPayload)
+                }
+
+            val stbl =
+                mp4Box(
+                    "stbl",
+                    ByteArrayOutputStream()
+                        .apply {
+                            write(mp4Box("stts", sttsPayload))
+                            write(mp4Box("stsc", stscPayload))
+                            write(mp4Box("stsz", stszPayload))
+                            write(chunkOffsetBox)
+                        }.toByteArray(),
+                )
+            val mdia =
+                mp4Box(
+                    "mdia",
+                    ByteArrayOutputStream()
+                        .apply {
+                            write(mdhdV0(timescale = timescale, duration = totalTicks.toInt()))
+                            write(mp4Box("minf", stbl))
+                        }.toByteArray(),
+                )
+            val textTrack =
+                mp4Box(
+                    "trak",
+                    ByteArrayOutputStream()
+                        .apply {
+                            write(tkhdV0(trackId = 2))
+                            write(mdia)
+                        }.toByteArray(),
+                )
+
+            val moovPayload =
+                ByteArrayOutputStream()
+                    .apply {
+                        write(mvhdV0(timescale = 1_000, duration = totalDurationMs.toInt()))
+                        write(audioTrack)
+                        write(textTrack)
+                        if (neroChplEntries.isNotEmpty()) {
+                            write(mp4Box("udta", chplV1(neroChplEntries)))
+                        }
+                    }.toByteArray()
+            val moov = mp4Box("moov", moovPayload)
+
+            return ByteArrayOutputStream()
+                .apply {
+                    write(ftyp)
+                    write(mdat)
+                    write(moov)
+                }.toByteArray()
+        }
+
+        private fun tkhdV0(trackId: Int): ByteArray {
+            val payload = ByteArray(20)
+            payload[0] = 0 // version 0
+            System.arraycopy(int32Be(trackId), 0, payload, 12, 4)
+            return mp4Box("tkhd", payload)
+        }
+
+        private fun mdhdV0(
+            timescale: Int,
+            duration: Int,
+        ): ByteArray {
+            val payload = ByteArray(20)
+            payload[0] = 0 // version 0
+            System.arraycopy(int32Be(timescale), 0, payload, 12, 4)
+            System.arraycopy(int32Be(duration), 0, payload, 16, 4)
+            return mp4Box("mdhd", payload)
+        }
     }
 }

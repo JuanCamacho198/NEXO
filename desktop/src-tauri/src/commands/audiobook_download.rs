@@ -50,7 +50,7 @@ const MAX_ID_CHARS: usize = 64;
 const FALLBACK_ID: &str = "audiobook";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct AudiobookDownloadError {
+pub(crate) struct AudiobookDownloadError {
     code: String,
     detail: String,
 }

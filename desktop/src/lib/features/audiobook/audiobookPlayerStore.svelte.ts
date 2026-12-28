@@ -642,6 +642,11 @@ export class AudiobookPlayerStore {
         track.localPath = '';
         track.url = track.remoteUrl!;
       }
+      if (!this.isFullyOffline) {
+        this.audioGraph?.dispose();
+        this.audioGraph = null;
+        this.restorePlaybackRate();
+      }
     } catch (err) {
       if (this.bookId === bookId) {
         this.offlineDownloadError = err instanceof Error ? err.message : String(err);
@@ -666,6 +671,11 @@ export class AudiobookPlayerStore {
           track.localPath = '';
           track.url = remoteUrl;
         }
+      }
+      if (!this.isFullyOffline) {
+        this.audioGraph?.dispose();
+        this.audioGraph = null;
+        this.restorePlaybackRate();
       }
     } catch (err) {
       if (this.bookId === bookId) {

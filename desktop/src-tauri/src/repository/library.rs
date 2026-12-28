@@ -12,7 +12,7 @@ use crate::models::{
 };
 use crate::services::audio_metadata::extract_audio_metadata;
 use crate::services::book_metadata::{
-    extract_local_book_metadata, is_junk_title, normalize_author_name,
+    extract_local_book_metadata, is_junk_title, normalize_author_name, DescriptiveMetadata,
 };
 use crate::services::m4b_chapters::extract_mp4_chapter_info;
 use chrono::Utc;
@@ -303,17 +303,30 @@ fn import_audiobook_book(
             .map(str::trim)
             .filter(|title| !title.is_empty() && !is_junk_title(title) && *title != fallback_title)
             .map(str::to_string);
-        let title = input_title
-            .or_else(|| first_meta.title.clone().filter(|value| !is_junk_title(value)))
-            .unwrap_or(fallback_title);
+        let is_multi_file = sorted.len() > 1;
+        let meta_book_title = if is_multi_file {
+            first_meta.album.clone().filter(|value| !is_junk_title(value))
+        } else {
+            first_meta
+                .title
+                .clone()
+                .filter(|value| !is_junk_title(value))
+                .or_else(|| first_meta.album.clone().filter(|value| !is_junk_title(value)))
+        };
+        let title = input_title.or(meta_book_title).unwrap_or(fallback_title);
         let input_author = input.author.as_deref().and_then(normalize_author_name);
-        let author = input_author.or(first_meta.author.clone()).unwrap_or_default();
+        let author = input_author
+            .or_else(|| first_meta.author.as_deref().and_then(normalize_author_name))
+            .or_else(|| first_meta.author.clone())
+            .unwrap_or_default();
         let genre = input
             .genre
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
+        let language = first_meta.language.clone();
+        let publication_date = first_meta.year.map(|year| year.to_string());
         let book = BookDto {
             id: book_id.clone(),
             title,
@@ -326,15 +339,15 @@ fn import_audiobook_book(
             created_at: now.to_string(),
             updated_at: now.to_string(),
             genre: genre.clone(),
-            language: None,
-            publication_date: None,
+            language: language.clone(),
+            publication_date: publication_date.clone(),
             source_addon_id: None,
             source_item_id: None,
             isbn13: None,
         };
         repo.connection.execute(
             "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, genre, language, publication_date, source_addon_id, source_item_id, isbn13)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, NULL, NULL, NULL, NULL, NULL)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?12, ?13, NULL, NULL, NULL)",
             params![
                 book.id,
                 book.title,
@@ -347,6 +360,8 @@ fn import_audiobook_book(
                 book.created_at,
                 book.updated_at,
                 genre,
+                language,
+                publication_date,
             ],
         )?;
 
@@ -399,13 +414,18 @@ fn import_audiobook_book(
                     .unwrap_or_else(|| format!("Chapter {}", index + 1));
                 let track_title =
                     metadata.title.filter(|value| !is_junk_title(value)).unwrap_or(fallback_track);
+                let duration_ms = metadata
+                    .duration_ms
+                    .filter(|&d| d > 0)
+                    .or(mp4_info.total_duration_ms)
+                    .unwrap_or(0) as i64;
                 tracks.push(ImportedAudioTrack {
                     track_index: next_track_index,
                     title: track_title,
                     local_path,
                     remote_url: None,
                     start_ms: 0,
-                    duration_ms: mp4_info.total_duration_ms.unwrap_or(0) as i64,
+                    duration_ms,
                     byte_size,
                 });
                 next_track_index += 1;
@@ -430,6 +450,42 @@ fn import_audiobook_book(
                 ],
             )?;
         }
+
+        let descriptive = DescriptiveMetadata {
+            description: first_meta.description.clone(),
+            publisher: None,
+            tags: Vec::new(),
+            chapter_count: tracks.len() as i64,
+            series: None,
+            series_index: None,
+        };
+        if descriptive.description.is_some() || descriptive.chapter_count > 0 {
+            let _ = super::book_descriptive::store_scanned_metadata(repo, &book_id, &descriptive);
+        }
+
+        // Cover extraction: embedded cover first, then parent folder cover (cover.jpg, folder.jpg, etc.).
+        let embedded_saved = match first_meta.cover_bytes.as_deref() {
+            Some(bytes) if !bytes.is_empty() => super::covers::upsert_book_cover_from_bytes_in_dir(
+                repo,
+                app_data_dir,
+                &book_id,
+                bytes,
+                first_meta.cover_mime.as_deref(),
+            )
+            .is_ok(),
+            _ => false,
+        };
+        if !embedded_saved {
+            if let Some(folder_cover) = super::covers::find_audiobook_folder_cover(&sorted) {
+                let _ = super::covers::upsert_book_cover_from_file_in_dir(
+                    repo,
+                    app_data_dir,
+                    &book_id,
+                    &folder_cover,
+                );
+            }
+        }
+
         Ok(book)
     })();
 
@@ -468,9 +524,6 @@ pub fn import_book(
         };
         let now = Utc::now().to_rfc3339();
         let book = import_audiobook_book(repo, &app_data_dir, &input, &audio_paths, &now)?;
-        if let Some(cover_source_path) = LibraryRepository::find_cover_source_path(&source_path) {
-            let _ = repo.upsert_book_cover_from_file(&app, &book.id, &cover_source_path);
-        }
         let _ = repo.run_deferred_cover_cleanup(&app);
         return Ok(book);
     }
@@ -1433,5 +1486,115 @@ mod tests {
         assert!(tracks[2].local_path.ends_with(".ogg"));
         assert!(tracks[3].local_path.ends_with(".flac"));
         assert!(tracks[4].local_path.ends_with(".aac"));
+    }
+
+    #[test]
+    fn imports_multi_mp3_using_album_track_titles_duration_metadata_and_embedded_or_folder_cover() {
+        use lofty::config::WriteOptions;
+        use lofty::picture::{MimeType, Picture, PictureType};
+        use lofty::prelude::{Accessor, ItemKey};
+        use lofty::tag::{Tag, TagExt, TagType};
+
+        let mp3_frame = {
+            let mut frame = vec![0u8; 417];
+            frame[0] = 0xFF;
+            frame[1] = 0xFB;
+            frame[2] = 0x90;
+            frame[3] = 0x00;
+            frame
+        };
+        let mut raw_audio = Vec::new();
+        for _ in 0..4 {
+            raw_audio.extend_from_slice(&mp3_frame);
+        }
+
+        // Case 1: Embedded cover + full ID3v2 metadata across 2 MP3 files
+        let source = tempfile::tempdir().unwrap();
+        let book_dir = source.path().join("Folder Name Fallback");
+        std::fs::create_dir_all(&book_dir).unwrap();
+        let p1 = book_dir.join("01.mp3");
+        let p2 = book_dir.join("02.mp3");
+        std::fs::write(&p1, &raw_audio).unwrap();
+        std::fs::write(&p2, &raw_audio).unwrap();
+
+        let png_cover = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 9, 8, 7, 6];
+        let mut tag1 = Tag::new(TagType::Id3v2);
+        tag1.set_album("El Hobbit".to_string());
+        tag1.set_title("Una Tertulia Inesperada".to_string());
+        tag1.set_artist("J. R. R. Tolkien".to_string());
+        tag1.set_comment("Viaje a la Montaña Solitaria".to_string());
+        tag1.set_year(1937);
+        tag1.insert_text(ItemKey::Language, "es".to_string());
+        tag1.push_picture(Picture::new_unchecked(
+            PictureType::CoverFront,
+            Some(MimeType::Png),
+            None,
+            png_cover.clone(),
+        ));
+        tag1.save_to_path(&p1, WriteOptions::default()).unwrap();
+
+        let mut tag2 = Tag::new(TagType::Id3v2);
+        tag2.set_album("El Hobbit".to_string());
+        tag2.set_title("Carnero Asado".to_string());
+        tag2.save_to_path(&p2, WriteOptions::default()).unwrap();
+
+        let repository = new_repository();
+        let app_data = tempfile::tempdir().unwrap();
+        let paths = vec![p1.clone(), p2.clone()];
+        let input = BookImportInput {
+            source_path: book_dir.to_string_lossy().to_string(),
+            source_paths: paths.iter().map(|p| p.to_string_lossy().to_string()).collect(),
+            title: None,
+            author: None,
+            format: "audiobook".to_string(),
+            genre: None,
+        };
+        let now = Utc::now().to_rfc3339();
+        let book =
+            import_audiobook_book(&repository, app_data.path(), &input, &paths, &now).unwrap();
+
+        assert_eq!(book.title, "El Hobbit");
+        assert_eq!(book.author, "J. R. R. Tolkien");
+        assert_eq!(book.language.as_deref(), Some("es"));
+        assert_eq!(book.publication_date.as_deref(), Some("1937"));
+
+        let shelf = list_library_books(&repository).unwrap();
+        let shelf_book = shelf.iter().find(|b| b.id == book.id).unwrap();
+        assert_eq!(shelf_book.description.as_deref(), Some("Viaje a la Montaña Solitaria"));
+        let cover_path = shelf_book.cover_path.as_deref().expect("embedded cover must be saved");
+        assert!(Path::new(cover_path).exists());
+        assert_eq!(std::fs::read(cover_path).unwrap(), png_cover);
+
+        let tracks = repository.get_audiobook_tracks(&book.id).unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].title, "Una Tertulia Inesperada");
+        assert_eq!(tracks[1].title, "Carnero Asado");
+        assert!(tracks[0].duration_ms > 0);
+        assert!(tracks[1].duration_ms > 0);
+
+        // Case 2: No embedded cover -> picks up parent folder cover (case-insensitive Cover.JPG)
+        let folder2 = source.path().join("Sin Portada Embebida");
+        std::fs::create_dir_all(&folder2).unwrap();
+        let f2_p1 = folder2.join("01.mp3");
+        std::fs::write(&f2_p1, &raw_audio).unwrap();
+        let folder_cover_bytes = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+        std::fs::write(folder2.join("Cover.JPG"), &folder_cover_bytes).unwrap();
+
+        let input2 = BookImportInput {
+            source_path: f2_p1.to_string_lossy().to_string(),
+            source_paths: vec![f2_p1.to_string_lossy().to_string()],
+            title: None,
+            author: None,
+            format: "audiobook".to_string(),
+            genre: None,
+        };
+        let book2 =
+            import_audiobook_book(&repository, app_data.path(), &input2, &[f2_p1], &now).unwrap();
+        let shelf2 = list_library_books(&repository).unwrap();
+        let shelf_book2 = shelf2.iter().find(|b| b.id == book2.id).unwrap();
+        let folder_cover_saved =
+            shelf_book2.cover_path.as_deref().expect("folder cover must be saved");
+        assert!(Path::new(folder_cover_saved).exists());
+        assert_eq!(std::fs::read(folder_cover_saved).unwrap(), folder_cover_bytes);
     }
 }

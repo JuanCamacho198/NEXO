@@ -40,6 +40,7 @@ flate2 = "1"
 tar = "0.4"
 libloading = "0.8"
 epub = "2.1"
+lofty = "0.22"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 ammonia = "4"
 lopdf = "0.44.0"

@@ -423,4 +423,50 @@ class DiscoverSectionViewModelTest {
             assertEquals(DiscoverSortOrder.RELEVANCE, vm.uiState.value.filters.sort)
             assertEquals(3, vm.uiState.value.visibleBooks.size)
         }
+
+    @Test
+    fun topicSection_deduplicatesNormalizedTitlesWithinAndAcrossPagesPreferringCover() =
+        runTest {
+            val frankenstein = book("gutendex:84", "Frankenstein").copy(coverUrl = "https://covers.example/84.jpg")
+            val jekyllNoCover = book("gutendex:42", "The Strange Case of Dr. Jekyll and Mr. Hyde").copy(coverUrl = null)
+            val timeMachine = book("gutendex:35", "The Time Machine").copy(coverUrl = "https://covers.example/35.jpg")
+            val jekyllCovered =
+                book("gutendex:43", "the strange case of dr jekyll and mr hyde!")
+                    .copy(coverUrl = "https://covers.example/43.jpg")
+            val jekyllPage2 =
+                book("gutendex:44", "The Strange Case of Dr. Jekyll and Mr. Hyde.")
+                    .copy(coverUrl = "https://covers.example/44.jpg")
+            val dune = book("gutendex:99", "Dune").copy(coverUrl = "https://covers.example/99.jpg")
+            val provider =
+                FakeSectionProvider(
+                    firstPage =
+                        PagedResult(
+                            listOf(frankenstein, jekyllNoCover, timeMachine, jekyllCovered),
+                            nexoPage = 2,
+                            totalCount = 6,
+                        ),
+                    secondPage = PagedResult(listOf(jekyllPage2, dune), nexoPage = null, totalCount = 6),
+                )
+            val vm =
+                DiscoverSectionViewModel(
+                    catalogProvider = provider,
+                    sectionTitle = "Ciencia ficción",
+                    sort = null,
+                    sourceId = null,
+                    topicTerm = "science fiction",
+                )
+
+            assertEquals(
+                listOf("gutendex:84", "gutendex:43", "gutendex:35"),
+                vm.uiState.value.books
+                    .map { it.id },
+            )
+
+            vm.loadNextPage()
+            assertEquals(
+                listOf("gutendex:84", "gutendex:43", "gutendex:35", "gutendex:99"),
+                vm.uiState.value.books
+                    .map { it.id },
+            )
+        }
 }

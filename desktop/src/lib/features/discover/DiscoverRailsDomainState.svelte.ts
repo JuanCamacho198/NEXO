@@ -24,6 +24,7 @@ import {
   type DiscoverRailSpec,
 } from './railPlan';
 import { logRailHidden, logRailLoaded, type RailLogContext } from './railLog';
+import { deduplicateCatalogBooksByTitle } from './discoverRailRanking';
 
 /** Rail diagnostics identity: the kind, the upstream, and the selector term. */
 function railLogContext(spec: DiscoverRailSpec): RailLogContext {
@@ -499,13 +500,7 @@ export class DiscoverRailsDomainState {
           : this.provider.searchSource(scope.sourceId, scope.term, this.scopePage + 1);
       const page = await withDeadline(request, this.timeoutMs);
       if (this.scope !== scope) return;
-      const seen = new Set(this.scopeBooks.map((book) => book.id));
-      for (const book of page.results) {
-        if (!seen.has(book.id)) {
-          seen.add(book.id);
-          this.scopeBooks.push(book);
-        }
-      }
+      this.scopeBooks = deduplicateCatalogBooksByTitle([...this.scopeBooks, ...page.results]);
       this.scopePage += 1;
       if (page.nexoPage === null) {
         this.scopeExhausted = true;

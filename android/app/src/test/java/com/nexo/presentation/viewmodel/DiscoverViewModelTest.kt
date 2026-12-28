@@ -3097,6 +3097,48 @@ class DiscoverViewModelTest {
             )
         }
 
+    @Test
+    fun searchResults_deduplicateByNormalizedTitlePreservingRelevanceAndPreferringCover() =
+        runTest {
+            val frankenstein =
+                railBook("gutendex:84", BUILTIN_GUTENDEX, "Frankenstein", "https://covers.example/84.jpg")
+            val jekyllNoCover =
+                railBook(
+                    "gutendex:42",
+                    BUILTIN_GUTENDEX,
+                    "The Strange Case of Dr. Jekyll and Mr. Hyde",
+                    coverUrl = null,
+                )
+            val timeMachine =
+                railBook("gutendex:35", BUILTIN_GUTENDEX, "The Time Machine", "https://covers.example/35.jpg")
+            val jekyllCovered =
+                railBook(
+                    "gutendex:43",
+                    BUILTIN_GUTENDEX,
+                    "the strange case of dr jekyll and mr hyde!",
+                    coverUrl = "https://covers.example/43.jpg",
+                )
+            val provider =
+                FakeRailProvider(
+                    searchResults =
+                        PagedResult(
+                            results = listOf(frankenstein, jekyllNoCover, timeMachine, jekyllCovered),
+                            nexoPage = null,
+                            totalCount = 4,
+                        ),
+                )
+            val vm = DiscoverViewModel(provider)
+            vm.onQueryChange("science fiction")
+            vm.searchFirstPage()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("gutendex:84", "gutendex:43", "gutendex:35"),
+                vm.uiState.value.books
+                    .map { it.id },
+            )
+        }
+
     private companion object {
         const val ADDON_DOWNLOAD_URL = "https://archive.org/download/x/x.epub"
     }
