@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 
-const MIGRATIONS: [(&str, &str); 45] = [
+const MIGRATIONS: [(&str, &str); 46] = [
     ("0001_init", include_str!("../migrations/0001_init.sql")),
     ("0002_books", include_str!("../migrations/0002_books.sql")),
     ("0003_highlights", include_str!("../migrations/0003_highlights.sql")),
@@ -81,6 +81,10 @@ const MIGRATIONS: [(&str, &str); 45] = [
     ("0042_dictionary_images", include_str!("../migrations/0042_dictionary_images.sql")),
     ("0043_audiobook_tracks", include_str!("../migrations/0043_audiobook_tracks.sql")),
     ("0044_audiobook_links", include_str!("../migrations/0044_audiobook_links.sql")),
+    (
+        "0045_audiobook_track_start_ms",
+        include_str!("../migrations/0045_audiobook_track_start_ms.sql"),
+    ),
 ];
 
 pub fn resolve_db_path(app: &AppHandle) -> AppResult<PathBuf> {
@@ -166,6 +170,8 @@ pub fn open_and_migrate(db_path: &Path) -> AppResult<Connection> {
                         && has_column(&tx, "dictionary_words", "last_reviewed_at")?)
                     || (name == "0042_dictionary_images"
                         && has_column(&tx, "dictionary_words", "image_attribution")?)
+                    || (name == "0045_audiobook_track_start_ms"
+                        && has_column(&tx, "audiobook_tracks", "start_ms")?)
                     // 0020 DROPS a column, so its guard is inverted: already-applied means
                     // is_favorite is ABSENT. A positive has_column probe here would be exactly
                     // backwards and would mask the real "no such column" failure.
@@ -653,12 +659,15 @@ mod tests {
                 "remote_url",
                 "duration_ms",
                 "byte_size",
+                "start_ms",
             ]
         );
         let types: Vec<&str> = columns.iter().map(|(_, t)| t.as_str()).collect();
         assert_eq!(
             types,
-            vec!["TEXT", "TEXT", "INTEGER", "TEXT", "TEXT", "TEXT", "INTEGER", "INTEGER"]
+            vec![
+                "TEXT", "TEXT", "INTEGER", "TEXT", "TEXT", "TEXT", "INTEGER", "INTEGER", "INTEGER"
+            ]
         );
 
         let sql: String = connection

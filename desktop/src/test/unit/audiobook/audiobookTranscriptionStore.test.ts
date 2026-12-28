@@ -176,3 +176,100 @@ describe('AudiobookTranscriptionStore runtime status', () => {
     );
   });
 });
+
+describe('AudiobookTranscriptionStore batch transcription', () => {
+  beforeEach(() => {
+    globalThis.localStorage?.clear();
+  });
+
+  it('transcribes pending chapters sequentially, skips existing ones, and continues on chapter failure', async () => {
+    const transcribed: Array<{ trackIndex: number; vtt: string }> = [];
+    const port = fakePort({
+      transcribeChapter: vi.fn(async (input) => {
+        if (input.trackIndex === 2) {
+          throw new Error('CHAPTER_2_FAILED');
+        }
+        return `WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nChapter ${input.trackIndex}\n`;
+      }),
+    });
+    const store = new AudiobookTranscriptionStore(port);
+
+    const result = await store.transcribeWholeBook(
+      'book-1',
+      [0, 1, 2, 3],
+      'whisper-base-q5_0',
+      'es',
+      {
+        hasTranscript: (trackIndex) => trackIndex === 1,
+        onChapterTranscribed: (trackIndex, vtt) => {
+          transcribed.push({ trackIndex, vtt });
+        },
+      },
+    );
+
+    expect(result).toEqual({ completed: 2, failed: 1, skipped: 1, cancelled: false });
+    expect(store.batchProgress).toBeNull();
+    expect(port.transcribeChapter).toHaveBeenCalledTimes(3);
+    expect(port.transcribeChapter).toHaveBeenNthCalledWith(1, {
+      bookId: 'book-1',
+      trackIndex: 0,
+      modelId: 'whisper-base-q5_0',
+      language: 'es',
+    });
+    expect(port.transcribeChapter).toHaveBeenNthCalledWith(2, {
+      bookId: 'book-1',
+      trackIndex: 2,
+      modelId: 'whisper-base-q5_0',
+      language: 'es',
+    });
+    expect(port.transcribeChapter).toHaveBeenNthCalledWith(3, {
+      bookId: 'book-1',
+      trackIndex: 3,
+      modelId: 'whisper-base-q5_0',
+      language: 'es',
+    });
+    expect(transcribed.map((item) => item.trackIndex)).toEqual([0, 3]);
+  });
+
+  it('stops cleanly when cancelBatchTranscription is called mid-run', async () => {
+    let resolveFirst!: (vtt: string) => void;
+    const port = fakePort({
+      transcribeChapter: vi.fn(
+        (input) =>
+          new Promise<string>((resolve) => {
+            if (input.trackIndex === 0) {
+              resolveFirst = resolve;
+            } else {
+              resolve('WEBVTT\n');
+            }
+          }),
+      ),
+    });
+    const store = new AudiobookTranscriptionStore(port);
+    const onChapterTranscribed = vi.fn();
+
+    const promise = store.transcribeWholeBook('book-1', [0, 1, 2], 'whisper-base-q5_0', 'en', {
+      onChapterTranscribed,
+    });
+
+    await Promise.resolve();
+    expect(store.batchProgress).toEqual({
+      bookId: 'book-1',
+      current: 0,
+      total: 3,
+      currentTrackIndex: 0,
+      cancelled: false,
+    });
+
+    store.cancelBatchTranscription();
+    expect(store.batchProgress?.cancelled).toBe(true);
+
+    resolveFirst('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nDone\n');
+    const result = await promise;
+
+    expect(result).toEqual({ completed: 0, failed: 0, skipped: 0, cancelled: true });
+    expect(store.batchProgress).toBeNull();
+    expect(port.transcribeChapter).toHaveBeenCalledTimes(1);
+    expect(onChapterTranscribed).not.toHaveBeenCalled();
+  });
+});

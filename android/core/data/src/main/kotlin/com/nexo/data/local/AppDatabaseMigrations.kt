@@ -1443,6 +1443,16 @@ object AppDatabaseMigrations {
             }
         }
 
+    /** Embedded chapter start offset (ms) for multi-chapter `.m4b`/`.m4a` tracks. */
+    val MIGRATION_48_49 =
+        object : Migration(48, 49) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "ALTER TABLE `audiobook_tracks` ADD COLUMN `start_ms` INTEGER NOT NULL DEFAULT 0",
+                )
+            }
+        }
+
     val ALL =
         arrayOf(
             MIGRATION_1_2,
@@ -1492,5 +1502,6 @@ object AppDatabaseMigrations {
             MIGRATION_45_46,
             MIGRATION_46_47,
             MIGRATION_47_48,
+            MIGRATION_48_49,
         )
 }

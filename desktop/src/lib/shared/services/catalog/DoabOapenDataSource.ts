@@ -294,9 +294,7 @@ export class DoabOapenDataSource {
       .filter((book): book is CatalogBook => book !== null);
     if (filters?.language) {
       const lang = filters.language;
-      books = books.filter(
-        (book) => book.languages.length === 0 || book.languages.includes(lang),
-      );
+      books = books.filter((book) => book.languages.length === 0 || book.languages.includes(lang));
     }
     const sliced = books.slice(0, limit);
     const offset = (Math.max(1, page) - 1) * Math.max(sliced.length, 1);

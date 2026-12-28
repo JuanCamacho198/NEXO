@@ -146,6 +146,144 @@ class KtorCatalogFileDownloaderTest {
             assertFalse(logged, logged.contains("secret-title"))
         }
 
+    @Test
+    fun resume_206PartialContent_appendsToExistingPartAndReportsTotalFromContentRange() =
+        runTest {
+            val part1 = byteArrayOf(1, 2, 3, 4)
+            val part2 = byteArrayOf(5, 6, 7, 8, 9, 10)
+            val destination = tempFolder.newFile("001.mp3.part")
+            destination.writeBytes(part1)
+
+            var receivedRange: String? = null
+            val engine =
+                MockEngine { request ->
+                    receivedRange = request.headers[HttpHeaders.Range]
+                    respond(
+                        content = part2,
+                        status = HttpStatusCode.PartialContent,
+                        headers =
+                            headersOf(
+                                HttpHeaders.ContentLength to listOf(part2.size.toString()),
+                                HttpHeaders.ContentRange to listOf("bytes 4-9/10"),
+                            ),
+                    )
+                }
+            var lastBytes = 0L
+            var lastTotal: Long? = null
+
+            KtorCatalogFileDownloader(HttpClient(engine), UnconfinedTestDispatcher(testScheduler))
+                .download("https://example.com/001.mp3", destination) { bytes, total ->
+                    lastBytes = bytes
+                    lastTotal = total
+                }
+
+            assertEquals("bytes=4-", receivedRange)
+            assertTrue(destination.readBytes().contentEquals(part1 + part2))
+            assertEquals(10L, lastBytes)
+            assertEquals(10L, lastTotal)
+        }
+
+    @Test
+    fun resume_206PartialContent_withoutContentRange_usesExistingPlusContentLength() =
+        runTest {
+            val part1 = byteArrayOf(10, 20, 30)
+            val part2 = byteArrayOf(40, 50)
+            val destination = tempFolder.newFile("002.mp3.part")
+            destination.writeBytes(part1)
+
+            val engine =
+                MockEngine {
+                    respond(
+                        content = part2,
+                        status = HttpStatusCode.PartialContent,
+                        headers = headersOf(HttpHeaders.ContentLength, part2.size.toString()),
+                    )
+                }
+            var lastBytes = 0L
+            var lastTotal: Long? = null
+
+            KtorCatalogFileDownloader(HttpClient(engine), UnconfinedTestDispatcher(testScheduler))
+                .download("https://example.com/002.mp3", destination) { bytes, total ->
+                    lastBytes = bytes
+                    lastTotal = total
+                }
+
+            assertTrue(destination.readBytes().contentEquals(part1 + part2))
+            assertEquals(5L, lastBytes)
+            assertEquals(5L, lastTotal)
+        }
+
+    @Test
+    fun resume_200OkFallback_overwritesFromZero() =
+        runTest {
+            val stalePart = byteArrayOf(99, 98, 97, 96)
+            val fullPayload = byteArrayOf(1, 2, 3, 4, 5, 6)
+            val destination = tempFolder.newFile("003.mp3.part")
+            destination.writeBytes(stalePart)
+
+            var receivedRange: String? = null
+            val engine =
+                MockEngine { request ->
+                    receivedRange = request.headers[HttpHeaders.Range]
+                    respond(
+                        content = fullPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentLength, fullPayload.size.toString()),
+                    )
+                }
+            var lastBytes = 0L
+            var lastTotal: Long? = null
+
+            KtorCatalogFileDownloader(HttpClient(engine), UnconfinedTestDispatcher(testScheduler))
+                .download("https://example.com/003.mp3", destination) { bytes, total ->
+                    lastBytes = bytes
+                    lastTotal = total
+                }
+
+            assertEquals("bytes=4-", receivedRange)
+            assertTrue(destination.readBytes().contentEquals(fullPayload))
+            assertEquals(fullPayload.size.toLong(), lastBytes)
+            assertEquals(fullPayload.size.toLong(), lastTotal)
+        }
+
+    @Test
+    fun resume_416RangeNotSatisfiable_deletesPartAndRetriesFromZeroOnce() =
+        runTest {
+            val corruptPart = ByteArray(20) { 9 }
+            val fullPayload = byteArrayOf(11, 22, 33, 44, 55)
+            val destination = tempFolder.newFile("004.mp3.part")
+            destination.writeBytes(corruptPart)
+
+            val seenRanges = mutableListOf<String?>()
+            val engine =
+                MockEngine { request ->
+                    val range = request.headers[HttpHeaders.Range]
+                    seenRanges += range
+                    if (seenRanges.size == 1) {
+                        respondError(HttpStatusCode.RequestedRangeNotSatisfiable)
+                    } else {
+                        respond(
+                            content = fullPayload,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentLength, fullPayload.size.toString()),
+                        )
+                    }
+                }
+            var lastBytes = 0L
+            var lastTotal: Long? = null
+
+            KtorCatalogFileDownloader(HttpClient(engine), UnconfinedTestDispatcher(testScheduler))
+                .download("https://example.com/004.mp3", destination) { bytes, total ->
+                    lastBytes = bytes
+                    lastTotal = total
+                }
+
+            assertEquals(listOf("bytes=20-", null), seenRanges)
+            assertTrue(destination.readBytes().contentEquals(fullPayload))
+            assertEquals(fullPayload.size.toLong(), lastBytes)
+            assertEquals(fullPayload.size.toLong(), lastTotal)
+        }
+
     private companion object {
         const val CLIENT_REQUEST_TIMEOUT_MS = 200L
         const val CHUNK_BYTES = 1024

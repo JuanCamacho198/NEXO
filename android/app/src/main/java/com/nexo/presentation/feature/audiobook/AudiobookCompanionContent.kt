@@ -20,15 +20,23 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -38,6 +46,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +59,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.stringResource
@@ -103,10 +113,15 @@ internal fun CompanionSectionTitle(
 internal fun CompanionChaptersSection(
     state: AudiobookPlaybackUiState,
     onSelectTrack: (Int) -> Unit,
+    onDownloadChapter: (Int) -> Unit = {},
+    onDeleteChapterDownload: (Int) -> Unit = {},
 ) {
     val colors = nexoColors
     state.tracks.forEachIndexed { index, track ->
         val current = index == state.currentTrackIndex
+        val hasRemote = !track.remoteUrl.isNullOrBlank()
+        val isLocal = !track.localPath.isNullOrBlank()
+        val isDownloading = track.trackIndex in state.downloadingChapterIndices
         Row(
             modifier =
                 Modifier
@@ -133,6 +148,44 @@ internal fun CompanionChaptersSection(
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
             )
+            if (hasRemote) {
+                Spacer(modifier = Modifier.width(4.dp))
+                when {
+                    isDownloading -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(6.dp).size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accentOrange,
+                        )
+                    }
+                    !isLocal -> {
+                        IconButton(
+                            onClick = { onDownloadChapter(track.trackIndex) },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = stringResource(R.string.audiobook_player_download_chapter),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    else -> {
+                        IconButton(
+                            onClick = { onDeleteChapterDownload(track.trackIndex) },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.audiobook_player_delete_chapter_download),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -440,6 +493,7 @@ internal fun ReadAlongTranscriptSection(
     expanded: Boolean,
     statusMessage: String?,
     syncing: Boolean,
+    canGenerateTranscript: Boolean = false,
     trackIndex: Int,
     highlights: List<Highlight>,
     onLoadTranscript: () -> Unit,
@@ -460,6 +514,8 @@ internal fun ReadAlongTranscriptSection(
     val scope = rememberCoroutineScope()
     var selection by remember(transcript?.name) { mutableStateOf<CueSelection?>(null) }
     var autoScrollEnabled by remember(transcript?.name) { mutableStateOf(true) }
+    var searchQuery by remember(transcript?.name) { mutableStateOf("") }
+    var activeMatchCursor by remember(transcript?.name, searchQuery) { mutableIntStateOf(0) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -521,16 +577,36 @@ internal fun ReadAlongTranscriptSection(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                FilledTonalButton(
-                    onClick = onGenerateTranscript,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = stringResource(R.string.audiobook_player_transcript_generate),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                if (canGenerateTranscript) {
+                    FilledTonalButton(
+                        onClick = onGenerateTranscript,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.audiobook_player_transcript_generate),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surface.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.audiobook_player_transcript_desktop_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
                 }
             } else {
+                val searchMatches = remember(cues, searchQuery) { findTranscriptMatches(cues, searchQuery) }
+                val totalOccurrences = remember(searchMatches) { countTranscriptOccurrences(searchMatches) }
+                val safeMatchCursor =
+                    if (searchMatches.isEmpty()) 0 else activeMatchCursor.coerceIn(0, searchMatches.lastIndex)
+                val focusedSearchCueIndex = searchMatches.getOrNull(safeMatchCursor)?.cueIndex ?: -1
                 val activeCue = AudiobookCueParser.activeCue(cues, positionMs)
                 val activeIndex = if (activeCue != null) cues.indexOfFirst { it === activeCue || it == activeCue } else -1
                 val activeWords = remember(activeCue) { activeCue?.let { AudiobookCueParser.resolveCueWords(it) }.orEmpty() }
@@ -544,11 +620,43 @@ internal fun ReadAlongTranscriptSection(
                     with(androidx.compose.ui.platform.LocalDensity.current) {
                         -(listHeight.toPx() * FOLLOW_VOICE_OFFSET_FRACTION).toInt()
                     }
+                LaunchedEffect(searchQuery, safeMatchCursor, searchMatches.size) {
+                    if (searchQuery.isNotBlank() && focusedSearchCueIndex >= 0) {
+                        autoScrollEnabled = false
+                        listState.animateScrollToItem(focusedSearchCueIndex)
+                    }
+                }
                 LaunchedEffect(activeIndex, transcript?.name, autoScrollEnabled) {
                     if (autoScrollEnabled && activeIndex >= 0) {
                         listState.animateScrollToItem(activeIndex, followOffsetPx)
                     }
                 }
+                TranscriptSearchBar(
+                    query = searchQuery,
+                    onQueryChange = {
+                        searchQuery = it
+                        activeMatchCursor = 0
+                    },
+                    matchCount = searchMatches.size,
+                    occurrenceCount = totalOccurrences,
+                    currentMatchIndex = safeMatchCursor,
+                    onPreviousMatch = {
+                        if (searchMatches.isNotEmpty()) {
+                            activeMatchCursor =
+                                if (safeMatchCursor == 0) searchMatches.lastIndex else safeMatchCursor - 1
+                        }
+                    },
+                    onNextMatch = {
+                        if (searchMatches.isNotEmpty()) {
+                            activeMatchCursor = (safeMatchCursor + 1) % searchMatches.size
+                        }
+                    },
+                    onClear = {
+                        searchQuery = ""
+                        activeMatchCursor = 0
+                    },
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 Box(
                     modifier =
                         Modifier
@@ -566,6 +674,7 @@ internal fun ReadAlongTranscriptSection(
                     ) {
                         itemsIndexed(cues) { index, cue ->
                             val active = index == activeIndex
+                            val isFocusedSearchHit = index == focusedSearchCueIndex
                             var layoutResult by remember(cue) { mutableStateOf<TextLayoutResult?>(null) }
                             val annotated =
                                 buildCueAnnotatedText(
@@ -580,6 +689,8 @@ internal fun ReadAlongTranscriptSection(
                                     words = if (active) activeWords else emptyList(),
                                     positionMs = positionMs,
                                     accentColor = colors.accentOrange,
+                                    searchQuery = searchQuery,
+                                    searchHighlightColor = colors.accentOrange,
                                 )
                             Box(
                                 modifier =
@@ -587,8 +698,13 @@ internal fun ReadAlongTranscriptSection(
                                         .fillMaxWidth()
                                         .padding(vertical = 2.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (active) colors.accentOrange.copy(alpha = 0.14f) else Color.Transparent)
-                                        .drawBehind {
+                                        .background(
+                                            when {
+                                                active -> colors.accentOrange.copy(alpha = 0.14f)
+                                                isFocusedSearchHit -> colors.accentOrange.copy(alpha = 0.09f)
+                                                else -> Color.Transparent
+                                            },
+                                        ).drawBehind {
                                             if (active) {
                                                 drawRect(
                                                     color = colors.accentOrange.copy(alpha = 0.85f),
@@ -747,3 +863,107 @@ internal fun ReadAlongTranscriptSection(
 private val ACTIVE_CUE_BAR_WIDTH = 3.dp
 
 private const val FOLLOW_VOICE_OFFSET_FRACTION = 0.30f
+
+@Composable
+private fun TranscriptSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    matchCount: Int,
+    occurrenceCount: Int,
+    currentMatchIndex: Int,
+    onPreviousMatch: () -> Unit,
+    onNextMatch: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val colors = nexoColors
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.surface.copy(alpha = 0.85f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.audiobook_player_transcript_search_placeholder),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
+                cursorBrush = SolidColor(colors.accentOrange),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotBlank()) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text =
+                    if (matchCount == 0) {
+                        stringResource(R.string.audiobook_player_transcript_search_no_matches)
+                    } else {
+                        stringResource(
+                            R.string.audiobook_player_transcript_search_count,
+                            currentMatchIndex + 1,
+                            matchCount,
+                            occurrenceCount,
+                        )
+                    },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (matchCount == 0) colors.errorSoft else colors.accentOrange,
+                maxLines = 1,
+            )
+            if (matchCount > 1) {
+                IconButton(
+                    onClick = onPreviousMatch,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = stringResource(R.string.audiobook_player_transcript_search_prev),
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onNextMatch,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.audiobook_player_transcript_search_next),
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.audiobook_player_transcript_search_clear),
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}

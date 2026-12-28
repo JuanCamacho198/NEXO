@@ -55,7 +55,9 @@ const METADATA_FIXTURE = {
 };
 
 function stubJsonFetch(payload: unknown): typeof fetch {
-  return vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 })) as unknown as typeof fetch;
+  return vi.fn(
+    async () => new Response(JSON.stringify(payload), { status: 200 }),
+  ) as unknown as typeof fetch;
 }
 
 describe('InternetArchiveEbooksDataSource', () => {
@@ -88,7 +90,8 @@ describe('InternetArchiveEbooksDataSource', () => {
       languages: ['es'],
       subjects: ['Fiction', 'Spanish literature'],
       coverUrl: 'https://archive.org/services/img/donquijotedelama00cerv',
-      downloadUrl: 'https://archive.org/download/donquijotedelama00cerv/donquijotedelama00cerv.epub',
+      downloadUrl:
+        'https://archive.org/download/donquijotedelama00cerv/donquijotedelama00cerv.epub',
       isPublicDomain: true,
       internetArchiveId: 'donquijotedelama00cerv',
     });
@@ -135,5 +138,36 @@ describe('InternetArchiveEbooksDataSource', () => {
     });
     expect(page.results).toHaveLength(2);
     expect(page.nexoPage).toBe(2);
+  });
+
+  it('filters out pdfdrive titles case-insensitively from search results', async () => {
+    const fixtureWithPdfDrive = {
+      response: {
+        numFound: 4,
+        docs: [
+          ...SEARCH_FIXTURE.response.docs,
+          {
+            identifier: 'atomic_habits_pdfdrive',
+            title: 'Atomic Habits ( PDFDrive )',
+            creator: 'James Clear',
+            language: 'eng',
+            format: ['Text PDF'],
+          },
+          {
+            identifier: 'junk_lower_pdfdrive',
+            title: 'Clean Code - pdfdrive.com',
+            creator: 'Unknown',
+            language: 'eng',
+            format: ['EPUB'],
+          },
+        ],
+      },
+    };
+    const ds = new InternetArchiveEbooksDataSource(stubJsonFetch(fixtureWithPdfDrive));
+    const { books } = await ds.search('', 1, 24);
+    expect(books.map((b) => b.id)).toEqual([
+      'archive-ebook:donquijotedelama00cerv',
+      'archive-ebook:prideprejudice00aust',
+    ]);
   });
 });

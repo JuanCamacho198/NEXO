@@ -26,6 +26,9 @@ data class ExtractedAudiobookMetadata(
     val artist: String? = null,
     val durationMs: Long = 0L,
     val coverBytes: ByteArray? = null,
+    val narrator: String? = null,
+    val year: Int? = null,
+    val genre: String? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -34,7 +37,10 @@ data class ExtractedAudiobookMetadata(
             album == other.album &&
             artist == other.artist &&
             durationMs == other.durationMs &&
-            coverBytes.contentEquals(other.coverBytes)
+            coverBytes.contentEquals(other.coverBytes) &&
+            narrator == other.narrator &&
+            year == other.year &&
+            genre == other.genre
     }
 
     override fun hashCode(): Int {
@@ -43,6 +49,9 @@ data class ExtractedAudiobookMetadata(
         result = 31 * result + (artist?.hashCode() ?: 0)
         result = 31 * result + durationMs.hashCode()
         result = 31 * result + (coverBytes?.contentHashCode() ?: 0)
+        result = 31 * result + (narrator?.hashCode() ?: 0)
+        result = 31 * result + (year?.hashCode() ?: 0)
+        result = 31 * result + (genre?.hashCode() ?: 0)
         return result
     }
 }
@@ -63,12 +72,16 @@ object AndroidAudiobookMetadataExtractor : AudiobookMetadataExtractor {
                 meta(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                     ?: meta(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
                     ?: meta(MediaMetadataRetriever.METADATA_KEY_AUTHOR)
+            val year = meta(MediaMetadataRetriever.METADATA_KEY_YEAR)?.let(::parseAudiobookYear)
             ExtractedAudiobookMetadata(
                 title = meta(MediaMetadataRetriever.METADATA_KEY_TITLE),
                 album = meta(MediaMetadataRetriever.METADATA_KEY_ALBUM),
                 artist = artist,
                 durationMs = durationMs,
                 coverBytes = retriever.embeddedPicture,
+                narrator = meta(MediaMetadataRetriever.METADATA_KEY_COMPOSER),
+                year = year,
+                genre = meta(MediaMetadataRetriever.METADATA_KEY_GENRE),
             )
         } catch (_: Throwable) {
             ExtractedAudiobookMetadata()
@@ -78,10 +91,60 @@ object AndroidAudiobookMetadataExtractor : AudiobookMetadataExtractor {
     }
 }
 
+internal fun parseAudiobookYear(raw: String): Int? =
+    raw.trim().toIntOrNull()?.takeIf { it in 1000..9999 }
+        ?: Regex("\\b(\\d{4})\\b")
+            .find(raw)
+            ?.groupValues
+            ?.get(1)
+            ?.toIntOrNull()
+
 /** Supported local audiobook extensions. */
 fun isSupportedAudiobookFile(file: File): Boolean = file.extension.lowercase() in SUPPORTED_AUDIOBOOK_EXTENSIONS
 
-private val SUPPORTED_AUDIOBOOK_EXTENSIONS = setOf("mp3", "m4b")
+private val SUPPORTED_AUDIOBOOK_EXTENSIONS = setOf("mp3", "m4b", "m4a", "opus", "ogg", "flac", "aac")
+private val MP4_CHAPTER_EXTENSIONS = setOf("m4b", "m4a")
+private val FOLDER_COVER_CANDIDATES =
+    listOf(
+        "cover.jpg",
+        "cover.jpeg",
+        "cover.png",
+        "cover.webp",
+        "folder.jpg",
+        "folder.png",
+        "front.jpg",
+    )
+private const val MAX_FOLDER_COVER_BYTES = 10L * 1024L * 1024L
+
+/**
+ * Searches the parent directory of [sourceFiles] for a local folder cover image
+ * (`cover.jpg`, `cover.jpeg`, `cover.png`, `cover.webp`, `folder.jpg`, `folder.png`,
+ * `front.jpg`, case-insensitive) up to [MAX_FOLDER_COVER_BYTES].
+ */
+fun findFolderCoverBytes(sourceFiles: List<File>): ByteArray? {
+    val parentDirs =
+        sourceFiles
+            .mapNotNull { it.parentFile }
+            .distinctBy { it.absolutePath }
+    for (dir in parentDirs) {
+        if (!dir.isDirectory) continue
+        val filesByLowerName =
+            dir
+                .listFiles()
+                .orEmpty()
+                .filter { it.isFile && it.canRead() }
+                .associateBy { it.name.lowercase() }
+        for (candidate in FOLDER_COVER_CANDIDATES) {
+            val match = filesByLowerName[candidate] ?: continue
+            val size = match.length()
+            if (size in 1L..MAX_FOLDER_COVER_BYTES) {
+                val bytes = runCatching { match.readBytes() }.getOrNull()
+                if (bytes != null && bytes.isNotEmpty()) return bytes
+            }
+        }
+    }
+    return null
+}
 
 /** Natural filename order: `2.mp3` sorts before `10.mp3`. */
 fun orderAudiobookFiles(files: List<File>): List<File> =
@@ -134,10 +197,25 @@ fun resolveLocalTrackTitle(
     metadata: ExtractedAudiobookMetadata,
     fileName: String,
     index: Int,
-): String =
-    metadata.title?.takeIf { it.isNotBlank() }
-        ?: fallbackAudiobookTitle(fileName).takeIf { it.isNotBlank() && it != "audiobook" }
+    bookTitle: String? = null,
+): String {
+    val metaTitle = metadata.title?.trim()?.takeIf { it.isNotEmpty() }
+    val matchesBookOrAlbum =
+        metaTitle != null &&
+            (
+                bookTitle?.trim()?.takeIf { it.isNotEmpty() }?.equals(metaTitle, ignoreCase = true) == true ||
+                    metadata.album
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.equals(metaTitle, ignoreCase = true) == true
+            )
+    if (metaTitle != null && !matchesBookOrAlbum) {
+        return metaTitle
+    }
+    return fallbackAudiobookTitle(fileName).takeIf { it.isNotBlank() && it != "audiobook" }
+        ?: metaTitle
         ?: "Chapter ${index + 1}"
+}
 
 /**
  * Copies user-picked local `.mp3` / `.m4b` files into
@@ -165,7 +243,11 @@ class LocalAudiobookImporter(
             }
             val ordered = orderAudiobookFiles(sourceFiles.filter { it.exists() && isSupportedAudiobookFile(it) })
             if (ordered.isEmpty()) {
-                return@withContext Result.failure(IllegalArgumentException("No .mp3 or .m4b files were selected"))
+                return@withContext Result.failure(
+                    IllegalArgumentException(
+                        "No supported audiobook files (.mp3, .m4b, .m4a, .opus, .ogg, .flac, .aac) were selected",
+                    ),
+                )
             }
             val bookId = UUID.randomUUID().toString()
             val finalDir = File(audiobooksDir, bookId)
@@ -181,10 +263,11 @@ class LocalAudiobookImporter(
                         Triple(source, destination, metadata)
                     }
                 val now = clock()
+                val coverBytes =
+                    prepared.firstNotNullOfOrNull { it.third.coverBytes }
+                        ?: findFolderCoverBytes(ordered)
                 val coverPath =
-                    prepared
-                        .firstNotNullOfOrNull { it.third.coverBytes }
-                        ?.let { bytes -> coverStorage?.saveCover(bookId, bytes)?.getOrNull() }
+                    coverBytes?.let { bytes -> coverStorage?.saveCover(bookId, bytes)?.getOrNull() }
                 val bookTitle =
                     resolveLocalAudiobookTitle(
                         extracted = prepared.map { it.third },
@@ -195,19 +278,58 @@ class LocalAudiobookImporter(
                     prepared
                         .mapNotNull { it.third.artist?.takeIf { value -> value.isNotBlank() } }
                         .firstOrNull()
-                val trackEntities =
-                    prepared.mapIndexed { index, (source, destination, metadata) ->
-                        AudiobookTrackEntity(
-                            id = "$bookId:$index",
-                            bookId = bookId,
-                            trackIndex = index,
-                            title = resolveLocalTrackTitle(metadata, source.name, index),
-                            localPath = destination.absolutePath,
-                            remoteUrl = "",
-                            durationMs = metadata.durationMs,
-                            byteSize = destination.length(),
+                val genre =
+                    prepared
+                        .mapNotNull { it.third.genre?.takeIf { value -> value.isNotBlank() } }
+                        .firstOrNull()
+                val publishedDate =
+                    prepared
+                        .firstNotNullOfOrNull { it.third.year }
+                        ?.toString()
+                val trackEntities = mutableListOf<AudiobookTrackEntity>()
+                var nextTrackIndex = 0
+                prepared.forEachIndexed { fileIndex, (source, destination, metadata) ->
+                    val ext = destination.extension.lowercase()
+                    val chapters =
+                        if (ext in MP4_CHAPTER_EXTENSIONS) {
+                            Mp4ChapterParser.parse(destination, fallbackTotalDurationMs = metadata.durationMs)
+                        } else {
+                            emptyList()
+                        }
+                    if (chapters.isNotEmpty()) {
+                        chapters.forEachIndexed { chapterIndex, chapter ->
+                            trackEntities.add(
+                                AudiobookTrackEntity(
+                                    id = "$bookId:$nextTrackIndex",
+                                    bookId = bookId,
+                                    trackIndex = nextTrackIndex,
+                                    title = chapter.title,
+                                    localPath = destination.absolutePath,
+                                    remoteUrl = "",
+                                    startMs = chapter.startMs,
+                                    durationMs = chapter.durationMs,
+                                    byteSize = if (chapterIndex == 0) destination.length() else 0L,
+                                ),
+                            )
+                            nextTrackIndex += 1
+                        }
+                    } else {
+                        trackEntities.add(
+                            AudiobookTrackEntity(
+                                id = "$bookId:$nextTrackIndex",
+                                bookId = bookId,
+                                trackIndex = nextTrackIndex,
+                                title = resolveLocalTrackTitle(metadata, source.name, fileIndex, bookTitle = bookTitle),
+                                localPath = destination.absolutePath,
+                                remoteUrl = "",
+                                startMs = 0L,
+                                durationMs = metadata.durationMs,
+                                byteSize = destination.length(),
+                            ),
                         )
+                        nextTrackIndex += 1
                     }
+                }
                 val bookEntity =
                     BookEntity(
                         id = bookId,
@@ -220,6 +342,8 @@ class LocalAudiobookImporter(
                         chapterCount = trackEntities.size,
                         updatedAtEpochMillis = now,
                         readingState = ReadingState.TO_READ,
+                        genre = genre,
+                        publishedDate = publishedDate,
                         userId = userId,
                     )
                 bookDao.upsert(bookEntity)

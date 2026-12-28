@@ -53,13 +53,15 @@ sealed interface AudiobookDownloadState {
 }
 
 /**
- * Downloads every chapter of a LibriVox audiobook into
+ * Downloads chapters of a catalog audiobook into
  * `<app_files>/audiobooks/<bookId>/<001>.mp3` and persists the unified library
  * row, the ordered track manifest, and the catalog sync outbox entry.
  *
- * Cancellation and failure both remove the staging directory, so a broken run
- * never leaves orphan audio behind. Files are streamed through [CatalogFileSource]
- * (the same Ktor stack used by catalog EPUB/PDF downloads).
+ * Each chapter streams into `<001>.mp3.part` and renames atomically on
+ * completion. Completed chapters and in-progress `.part` files are preserved
+ * across failures so retries skip finished chapters and resume partial ones
+ * via HTTP Range. Supports single-chapter downloads and freeing offline audio
+ * while keeping `remoteUrl` for streaming playback.
  */
 class AudiobookDownloader(
     private val fileSource: CatalogFileSource,
@@ -91,33 +93,107 @@ class AudiobookDownloader(
             val existing = withContext(ioDispatcher) { bookDao.getBySourceItemId(catalogBook.id) }
             val bookId = existing?.id ?: UUID.randomUUID().toString()
             val finalDir = File(audiobooksDir, bookId)
-            val stagingDir = File(audiobooksDir, "$bookId.part")
             val totalChapters = tracks.size
-            val declaredTotalBytes = tracks.sumOf { it.byteSize.coerceAtLeast(0L) }
-            var completedChapters = 0
-            var completedBytes = 0L
-            var renamed = false
-            var committed = false
 
             try {
                 withContext(ioDispatcher) {
-                    if (stagingDir.exists()) stagingDir.deleteRecursively()
-                    if (!stagingDir.mkdirs()) {
+                    if (!finalDir.exists() && !finalDir.mkdirs()) {
                         throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "audiobook dir unavailable")
                     }
                 }
+
+                // Persist the book & track manifest up-front so retries always
+                // resolve the same bookId and preserve already-downloaded chapters.
+                val nowStart = clock()
+                val existingTracksByIndex =
+                    withContext(ioDispatcher) {
+                        trackDao.getTracksForBook(bookId).associateBy { it.trackIndex }
+                    }
+                val initialTrackEntities =
+                    tracks
+                        .mapIndexed { index, track ->
+                            val localFile = File(finalDir, trackFileName(index))
+                            val hasCompleteFile = localFile.exists() && localFile.length() > 0L
+                            val existingTrack = existingTracksByIndex[index]
+                            AudiobookTrackEntity(
+                                id = "$bookId:$index",
+                                bookId = bookId,
+                                trackIndex = index,
+                                title = track.title.ifBlank { existingTrack?.title ?: "Chapter ${index + 1}" },
+                                localPath = if (hasCompleteFile) localFile.absolutePath else "",
+                                remoteUrl = track.remoteUrl,
+                                durationMs = track.durationMs,
+                                byteSize =
+                                    when {
+                                        track.byteSize > 0L -> track.byteSize
+                                        hasCompleteFile -> localFile.length()
+                                        else -> existingTrack?.byteSize ?: 0L
+                                    },
+                            )
+                        }.toMutableList()
+
+                val baseBookEntity =
+                    BookEntity(
+                        id = bookId,
+                        title = catalogBook.title,
+                        author = catalogBook.authors.joinToString(", ").takeIf { it.isNotBlank() },
+                        coverPath = existing?.coverPath ?: catalogBook.coverUrl,
+                        filePath = finalDir.absolutePath,
+                        format = BookFormat.AUDIOBOOK.id,
+                        totalPages = totalChapters,
+                        chapterCount = totalChapters,
+                        description = catalogBook.description,
+                        updatedAtEpochMillis = nowStart,
+                        readingState = existing?.readingState ?: ReadingState.TO_READ,
+                        readingStatus = existing?.readingStatus,
+                        language = catalogBook.languages.firstOrNull(),
+                        userId = userId,
+                        sourceAddonId = addonSourceIdOf(catalogBook.provider),
+                        sourceItemId = catalogBook.id,
+                    )
+
+                withContext(ioDispatcher) {
+                    bookDao.upsert(baseBookEntity)
+                    trackDao.replaceTracksForBook(bookId, initialTrackEntities)
+                }
+
+                val alreadyCompleted =
+                    tracks.indices
+                        .filter { index ->
+                            val f = File(finalDir, trackFileName(index))
+                            f.exists() && f.length() > 0L
+                        }.toSet()
+                val declaredTotalBytes =
+                    tracks
+                        .mapIndexed { index, track ->
+                            val declared = track.byteSize.coerceAtLeast(0L)
+                            if (declared > 0L) {
+                                declared
+                            } else if (index in alreadyCompleted) {
+                                File(finalDir, trackFileName(index)).length()
+                            } else {
+                                0L
+                            }
+                        }.sum()
+
+                var completedChapters = alreadyCompleted.size
+                var completedBytes =
+                    alreadyCompleted.sumOf { index -> File(finalDir, trackFileName(index)).length() }
+
                 send(
                     AudiobookDownloadState.Downloading(
-                        progressOf(0, totalChapters, 0L, declaredTotalBytes),
+                        progressOf(completedChapters, totalChapters, completedBytes, declaredTotalBytes),
                     ),
                 )
 
-                var currentBytes = 0L
                 for ((index, track) in tracks.withIndex()) {
-                    val destination = File(stagingDir, trackFileName(index))
+                    if (index in alreadyCompleted) continue
+
+                    val finalFile = File(finalDir, trackFileName(index))
+                    val partFile = File(finalDir, trackPartFileName(index))
                     var chapterBytes = 0L
                     withContext(ioDispatcher) {
-                        fileSource.download(track.remoteUrl, destination) { bytesSoFar, _ ->
+                        fileSource.download(track.remoteUrl, partFile) { bytesSoFar, _ ->
                             chapterBytes = bytesSoFar
                             val progress =
                                 progressOf(
@@ -128,10 +204,24 @@ class AudiobookDownloader(
                                 )
                             trySend(AudiobookDownloadState.Downloading(progress))
                         }
+                        if (finalFile.exists()) finalFile.delete()
+                        if (!partFile.renameTo(finalFile)) {
+                            throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "audiobook move failed")
+                        }
                     }
-                    currentBytes = if (chapterBytes > 0L) chapterBytes else destination.length()
-                    completedBytes += currentBytes
-                    completedChapters = index + 1
+                    val actualBytes = finalFile.length().takeIf { it > 0L } ?: chapterBytes
+                    completedBytes += actualBytes
+                    completedChapters += 1
+
+                    initialTrackEntities[index] =
+                        initialTrackEntities[index].copy(
+                            localPath = finalFile.absolutePath,
+                            byteSize = if (track.byteSize > 0L) track.byteSize else actualBytes,
+                        )
+                    withContext(ioDispatcher) {
+                        trackDao.replaceTracksForBook(bookId, initialTrackEntities.toList())
+                    }
+
                     send(
                         AudiobookDownloadState.Downloading(
                             progressOf(
@@ -144,54 +234,20 @@ class AudiobookDownloader(
                     )
                 }
 
-                val coverPath = downloadCoverIfAvailable(bookId, stagingDir, catalogBook.coverUrl)
-
-                withContext(ioDispatcher) {
-                    if (finalDir.exists()) finalDir.deleteRecursively()
-                    if (!stagingDir.renameTo(finalDir)) {
-                        throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "audiobook move failed")
-                    }
-                }
-                renamed = true
+                val coverPath =
+                    downloadCoverIfAvailable(bookId, finalDir, catalogBook.coverUrl)
+                        ?: baseBookEntity.coverPath
 
                 val now = clock()
-                val bookEntity =
-                    BookEntity(
-                        id = bookId,
-                        title = catalogBook.title,
-                        author = catalogBook.authors.joinToString(", ").takeIf { it.isNotBlank() },
+                val finalBookEntity =
+                    baseBookEntity.copy(
                         coverPath = coverPath,
-                        filePath = finalDir.absolutePath,
-                        format = BookFormat.AUDIOBOOK.id,
-                        totalPages = totalChapters,
-                        chapterCount = totalChapters,
-                        description = catalogBook.description,
                         updatedAtEpochMillis = now,
-                        readingState = existing?.readingState ?: ReadingState.TO_READ,
-                        readingStatus = existing?.readingStatus,
-                        language = catalogBook.languages.firstOrNull(),
-                        userId = userId,
-                        sourceAddonId = addonSourceIdOf(catalogBook.provider),
-                        sourceItemId = catalogBook.id,
                     )
-                val trackEntities =
-                    tracks.mapIndexed { index, track ->
-                        val localFile = File(finalDir, trackFileName(index))
-                        AudiobookTrackEntity(
-                            id = "$bookId:$index",
-                            bookId = bookId,
-                            trackIndex = index,
-                            title = track.title.ifBlank { "Chapter ${index + 1}" },
-                            localPath = localFile.absolutePath,
-                            remoteUrl = track.remoteUrl,
-                            durationMs = track.durationMs,
-                            byteSize = if (track.byteSize > 0L) track.byteSize else localFile.length(),
-                        )
-                    }
 
                 withContext(ioDispatcher) {
-                    bookDao.upsert(bookEntity)
-                    trackDao.replaceTracksForBook(bookId, trackEntities)
+                    bookDao.upsert(finalBookEntity)
+                    trackDao.replaceTracksForBook(bookId, initialTrackEntities.toList())
                     outboxDao.insert(
                         SyncOutboxEntity(
                             id = UUID.randomUUID().toString(),
@@ -204,21 +260,184 @@ class AudiobookDownloader(
                         ),
                     )
                 }
-                committed = true
-                send(AudiobookDownloadState.Success(bookEntity.toDomain()))
+                send(AudiobookDownloadState.Success(finalBookEntity.toDomain()))
             } catch (err: CancellationException) {
                 throw err
             } catch (err: CatalogException) {
                 send(AudiobookDownloadState.Failure(err.code))
             } catch (_: Throwable) {
                 send(AudiobookDownloadState.Failure(CatalogErrorCode.UPSTREAM_ERROR))
-            } finally {
-                if (!committed) {
-                    stagingDir.deleteRecursively()
-                    if (renamed) finalDir.deleteRecursively()
-                }
             }
         }
+
+    /**
+     * Downloads a single chapter on demand for an existing audiobook in the
+     * library. Skips the network if the chapter is already on disk with size > 0,
+     * and resumes from `.part` via HTTP Range if a prior attempt was interrupted.
+     */
+    suspend fun downloadChapter(
+        bookId: String,
+        trackIndex: Int,
+        onProgress: (Long, Long?) -> Unit = { _, _ -> },
+    ): Result<AudiobookTrackEntity> =
+        withContext(ioDispatcher) {
+            try {
+                if (bookId.isBlank() || trackIndex < 0) {
+                    return@withContext Result.failure(
+                        CatalogException(CatalogErrorCode.UNAVAILABLE_DOWNLOAD, "invalid chapter request"),
+                    )
+                }
+                val tracks = trackDao.getTracksForBook(bookId)
+                val targetIndex = tracks.indexOfFirst { it.trackIndex == trackIndex }
+                if (targetIndex == -1) {
+                    return@withContext Result.failure(
+                        CatalogException(CatalogErrorCode.NOT_FOUND, "chapter $trackIndex not found"),
+                    )
+                }
+                val target = tracks[targetIndex]
+                val remoteUrl =
+                    target.remoteUrl?.takeIf { it.isNotBlank() }
+                        ?: return@withContext Result.failure(
+                            CatalogException(CatalogErrorCode.UNAVAILABLE_DOWNLOAD, "chapter has no remoteUrl"),
+                        )
+
+                val finalDir = File(audiobooksDir, bookId)
+                if (!finalDir.exists() && !finalDir.mkdirs()) {
+                    return@withContext Result.failure(
+                        CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "audiobook dir unavailable"),
+                    )
+                }
+                val finalFile = File(finalDir, trackFileName(trackIndex))
+                val partFile = File(finalDir, trackPartFileName(trackIndex))
+
+                if (!finalFile.exists() || finalFile.length() == 0L) {
+                    fileSource.download(remoteUrl, partFile, onProgress)
+                    if (finalFile.exists()) finalFile.delete()
+                    if (!partFile.renameTo(finalFile)) {
+                        return@withContext Result.failure(
+                            CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "audiobook move failed"),
+                        )
+                    }
+                } else {
+                    val existingSize = finalFile.length()
+                    onProgress(existingSize, existingSize)
+                }
+
+                val updatedTrack =
+                    target.copy(
+                        localPath = finalFile.absolutePath,
+                        byteSize = if (target.byteSize > 0L) target.byteSize else finalFile.length(),
+                    )
+                val updatedTracks =
+                    tracks.map { if (it.trackIndex == trackIndex) updatedTrack else it }
+                trackDao.replaceTracksForBook(bookId, updatedTracks)
+                Result.success(updatedTrack)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: CatalogException) {
+                Result.failure(err)
+            } catch (err: Throwable) {
+                Result.failure(CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "chapter download failed"))
+            }
+        }
+
+    /**
+     * Deletes all local audio files (and `.part` files) for [bookId] while
+     * keeping the book in the library and preserving `remoteUrl` on every track
+     * so playback can continue via streaming.
+     *
+     * Local-only tracks (with no `remoteUrl`) are left untouched.
+     */
+    suspend fun removeOfflineAudio(bookId: String): Boolean =
+        withContext(ioDispatcher) {
+            if (bookId.isBlank()) return@withContext false
+            val tracks = trackDao.getTracksForBook(bookId)
+            val finalDir = File(audiobooksDir, bookId)
+            var changed = false
+
+            val updatedTracks =
+                tracks.map { track ->
+                    if (track.remoteUrl.isNullOrBlank()) {
+                        track
+                    } else {
+                        if (deleteTrackFiles(finalDir, track.trackIndex, track.localPath)) {
+                            changed = true
+                        }
+                        if (!track.localPath.isNullOrBlank()) {
+                            changed = true
+                            track.copy(localPath = "")
+                        } else {
+                            track
+                        }
+                    }
+                }
+
+            if (tracks.isEmpty() && finalDir.exists()) {
+                finalDir.listFiles()?.forEach { file ->
+                    if (file.isFile && (file.name.endsWith(".mp3") || file.name.endsWith(".mp3.part"))) {
+                        if (file.delete()) changed = true
+                    }
+                }
+            }
+
+            if (finalDir.exists() && finalDir.listFiles().isNullOrEmpty()) {
+                finalDir.delete()
+            }
+
+            if (tracks.isNotEmpty() && changed) {
+                trackDao.replaceTracksForBook(bookId, updatedTracks)
+            }
+            changed
+        }
+
+    /**
+     * Deletes the local audio file (and any `.part` file) for a single chapter
+     * while keeping its `remoteUrl` intact so it can still be streamed.
+     */
+    suspend fun deleteChapterDownload(
+        bookId: String,
+        trackIndex: Int,
+    ): Boolean =
+        withContext(ioDispatcher) {
+            if (bookId.isBlank() || trackIndex < 0) return@withContext false
+            val tracks = trackDao.getTracksForBook(bookId)
+            val target = tracks.firstOrNull { it.trackIndex == trackIndex } ?: return@withContext false
+            if (target.remoteUrl.isNullOrBlank()) return@withContext false
+
+            val finalDir = File(audiobooksDir, bookId)
+            var changed = deleteTrackFiles(finalDir, trackIndex, target.localPath)
+            if (!target.localPath.isNullOrBlank()) {
+                changed = true
+            }
+            if (finalDir.exists() && finalDir.listFiles().isNullOrEmpty()) {
+                finalDir.delete()
+            }
+            if (changed) {
+                val updatedTracks =
+                    tracks.map { if (it.trackIndex == trackIndex) it.copy(localPath = "") else it }
+                trackDao.replaceTracksForBook(bookId, updatedTracks)
+            }
+            changed
+        }
+
+    private fun deleteTrackFiles(
+        finalDir: File,
+        trackIndex: Int,
+        localPath: String?,
+    ): Boolean {
+        var deleted = false
+        if (!localPath.isNullOrBlank()) {
+            val storedFile = File(localPath)
+            if (storedFile.exists() && storedFile.delete()) deleted = true
+            val storedPart = File("$localPath.part")
+            if (storedPart.exists() && storedPart.delete()) deleted = true
+        }
+        val expectedFile = File(finalDir, trackFileName(trackIndex))
+        if (expectedFile.exists() && expectedFile.delete()) deleted = true
+        val expectedPart = File(finalDir, trackPartFileName(trackIndex))
+        if (expectedPart.exists() && expectedPart.delete()) deleted = true
+        return deleted
+    }
 
     /**
      * Saves an audiobook and its track manifest for instant streaming without
@@ -331,6 +550,8 @@ class AudiobookDownloader(
     }
 
     private fun trackFileName(index: Int): String = "${(index + 1).toString().padStart(3, '0')}.mp3"
+
+    private fun trackPartFileName(index: Int): String = "${trackFileName(index)}.part"
 
     private fun BookEntity.toDomain(): Book =
         Book(

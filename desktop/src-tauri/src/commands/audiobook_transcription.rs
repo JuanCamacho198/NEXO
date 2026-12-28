@@ -2383,6 +2383,7 @@ mod tests {
                 title: "Chapter One".to_string(),
                 local_path: audio_path.to_string_lossy().to_string(),
                 remote_url: None,
+                start_ms: 0,
                 duration_ms: 60_000,
                 byte_size: 5,
             }],
@@ -2710,7 +2711,9 @@ mod tests {
                     .unwrap_or("/");
                 let matched = routes.iter().find(|(route, _, _, _)| route == path);
                 let (status, content_type, body) = match matched {
-                    Some((_, status, content_type, body)) => (*status, *content_type, body.as_slice()),
+                    Some((_, status, content_type, body)) => {
+                        (*status, *content_type, body.as_slice())
+                    }
                     None => (404, "text/plain", b"Not Found".as_slice()),
                 };
                 let reason = match status {
@@ -2738,7 +2741,8 @@ mod tests {
             ("/fallback.bin".to_string(), 200, "application/octet-stream", payload.clone()),
         ])
         .await;
-        let primary_url: &'static str = Box::leak(format!("{base_url}/primary.bin").into_boxed_str());
+        let primary_url: &'static str =
+            Box::leak(format!("{base_url}/primary.bin").into_boxed_str());
         let fallback_url: &'static str =
             Box::leak(format!("{base_url}/fallback.bin").into_boxed_str());
         let fallback_slice: &'static [&'static str] = Box::leak(Box::new([fallback_url]));
@@ -2836,7 +2840,9 @@ mod tests {
                     .unwrap_or("/");
                 let matched = routes.iter().find(|(route, _, _, _)| route == path);
                 let (status, content_type, body) = match matched {
-                    Some((_, status, content_type, body)) => (*status, *content_type, body.as_slice()),
+                    Some((_, status, content_type, body)) => {
+                        (*status, *content_type, body.as_slice())
+                    }
                     None => (404, "text/plain", b"Not Found".as_slice()),
                 };
                 let reason = if status == 200 { "OK" } else { "Not Found" };

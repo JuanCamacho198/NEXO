@@ -208,7 +208,11 @@ fun mapDoabItem(
     var coverUrl: String? = null
     for (bitstream in item.bitstreams) {
         val url = resolveHttpsUrl(doabBaseUrl, bitstream.retrieveLink.trim()) ?: continue
-        val mime = bitstream.mimeType.substringBefore(';').trim().lowercase()
+        val mime =
+            bitstream.mimeType
+                .substringBefore(';')
+                .trim()
+                .lowercase()
         val lowerName = bitstream.name.lowercase()
         when {
             bitstream.bundleName.equals("THUMBNAIL", ignoreCase = true) || mime.startsWith("image/") -> {

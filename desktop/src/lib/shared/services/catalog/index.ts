@@ -164,11 +164,7 @@ export {
   mapDoabItem,
   mapOapenOpdsEntry,
 } from './DoabOapenDataSource';
-export type {
-  DoabBitstream,
-  DoabItemRecord,
-  DoabMetadataEntry,
-} from './DoabOapenDataSource';
+export type { DoabBitstream, DoabItemRecord, DoabMetadataEntry } from './DoabOapenDataSource';
 export {
   DoabOapenCatalogProvider,
   GoogleBooksCatalogProvider,

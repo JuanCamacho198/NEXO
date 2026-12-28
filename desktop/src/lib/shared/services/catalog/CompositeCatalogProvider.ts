@@ -694,7 +694,9 @@ export class CompositeCatalogProvider implements CatalogProvider {
     const fallbackProvider = searchable.find(
       (provider) =>
         !provider.supportsTopic() &&
-        provider.listSources().some((source) => source.sourceId === BUILTIN_INTERNET_ARCHIVE_EBOOKS),
+        provider
+          .listSources()
+          .some((source) => source.sourceId === BUILTIN_INTERNET_ARCHIVE_EBOOKS),
     );
 
     let primaryError: unknown = null;

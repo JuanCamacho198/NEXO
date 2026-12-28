@@ -14,6 +14,18 @@ export interface DownloadAudiobookInput {
   preserveExisting?: boolean;
 }
 
+export interface DownloadAudiobookChapterInput {
+  transferId: string;
+  bookId: string;
+  track: AudiobookTrackDownloadInput;
+}
+
+export interface RemoveOfflineAudioResult {
+  bookId: string;
+  removedFiles: number;
+  bytesFreed: number;
+}
+
 export interface DownloadedAudiobookTrack {
   index: number;
   localPath: string;
@@ -66,6 +78,23 @@ export async function downloadAudiobook(
   input: DownloadAudiobookInput,
 ): Promise<DownloadAudiobookResult> {
   return invoke<DownloadAudiobookResult>('downloadAudiobook', { payload: input });
+}
+
+export async function downloadAudiobookChapter(
+  input: DownloadAudiobookChapterInput,
+): Promise<DownloadedAudiobookTrack> {
+  return invoke<DownloadedAudiobookTrack>('downloadAudiobookChapter', { payload: input });
+}
+
+export async function removeOfflineAudio(bookId: string): Promise<RemoveOfflineAudioResult> {
+  return invoke<RemoveOfflineAudioResult>('removeOfflineAudio', { bookId });
+}
+
+export async function deleteChapterDownload(
+  bookId: string,
+  trackIndex: number,
+): Promise<RemoveOfflineAudioResult> {
+  return invoke<RemoveOfflineAudioResult>('deleteChapterDownload', { bookId, trackIndex });
 }
 
 export async function cancelAudiobookDownload(transferId: string): Promise<boolean> {

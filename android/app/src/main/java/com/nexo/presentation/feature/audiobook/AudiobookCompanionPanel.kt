@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CloseFullscreen
-import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInFull
@@ -44,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.nexo.R
 import com.nexo.data.audiobook.AudiobookCue
 import com.nexo.data.epub.EpubTextChapter
@@ -194,6 +195,7 @@ internal fun CompanionPanel(
     transcriptPositionMs: Long,
     transcriptStatus: String?,
     transcriptSyncing: Boolean,
+    canGenerateTranscript: Boolean = false,
     onLoadTranscript: () -> Unit,
     onGenerateTranscript: () -> Unit,
     onSeekToCue: (AudiobookCue) -> Unit,
@@ -299,6 +301,8 @@ internal fun CompanionPanel(
                             CompanionChaptersSection(
                                 state = state,
                                 onSelectTrack = { index -> controller.seekTo(index, 0L) },
+                                onDownloadChapter = controller::downloadChapter,
+                                onDeleteChapterDownload = controller::deleteChapterDownload,
                             )
                             Spacer(modifier = Modifier.height(18.dp))
                             CompanionSectionTitle(
@@ -316,6 +320,7 @@ internal fun CompanionPanel(
                                 expanded = false,
                                 statusMessage = transcriptStatus,
                                 syncing = transcriptSyncing,
+                                canGenerateTranscript = canGenerateTranscript,
                                 trackIndex = state.currentTrackIndex,
                                 highlights = highlights,
                                 onLoadTranscript = onLoadTranscript,
@@ -357,6 +362,7 @@ internal fun CompanionPanel(
                                 expanded = true,
                                 statusMessage = transcriptStatus,
                                 syncing = transcriptSyncing,
+                                canGenerateTranscript = canGenerateTranscript,
                                 trackIndex = state.currentTrackIndex,
                                 highlights = highlights,
                                 onLoadTranscript = onLoadTranscript,
@@ -433,11 +439,19 @@ internal fun FloatingAudioBar(
                 )
             }
             IconButton(onClick = controller::skipBack15s) {
-                Icon(
-                    imageVector = Icons.Rounded.Replay,
-                    contentDescription = stringResource(R.string.audiobook_player_skip_back),
-                    tint = colors.textPrimary,
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Replay,
+                        contentDescription = stringResource(R.string.audiobook_player_skip_back_seconds_desc, state.skipBackSeconds),
+                        tint = colors.textPrimary,
+                    )
+                    Text(
+                        text = state.skipBackSeconds.toString(),
+                        color = colors.textPrimary,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
             FilledIconButton(
                 onClick = controller::togglePlayPause,
@@ -458,11 +472,20 @@ internal fun FloatingAudioBar(
                 )
             }
             IconButton(onClick = controller::skipForward30s) {
-                Icon(
-                    imageVector = Icons.Rounded.Forward30,
-                    contentDescription = stringResource(R.string.audiobook_player_skip_forward),
-                    tint = colors.textPrimary,
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Replay,
+                        contentDescription = stringResource(R.string.audiobook_player_skip_forward_seconds_desc, state.skipForwardSeconds),
+                        tint = colors.textPrimary,
+                        modifier = Modifier.scale(scaleX = -1f, scaleY = 1f),
+                    )
+                    Text(
+                        text = state.skipForwardSeconds.toString(),
+                        color = colors.textPrimary,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
             IconButton(onClick = onCollapse) {
                 Icon(

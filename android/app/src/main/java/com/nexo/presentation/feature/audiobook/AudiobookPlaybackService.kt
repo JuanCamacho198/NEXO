@@ -48,13 +48,14 @@ class AudiobookPlaybackService : MediaSessionService() {
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                 .build()
+        val audioSettings = SharedPreferencesAudiobookAudioSettingsStore(this).load()
         val player =
             ExoPlayer
                 .Builder(this)
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
-                .setSeekBackIncrementMs(SEEK_BACK_INCREMENT_MS)
-                .setSeekForwardIncrementMs(SEEK_FORWARD_INCREMENT_MS)
+                .setSeekBackIncrementMs(audioSettings.skipBackSeconds * MILLIS_PER_SECOND)
+                .setSeekForwardIncrementMs(audioSettings.skipForwardSeconds * MILLIS_PER_SECOND)
                 .build()
         player.addListener(playerListener)
         bindPlayer(player)
@@ -92,8 +93,7 @@ class AudiobookPlaybackService : MediaSessionService() {
     }
 
     companion object {
-        private const val SEEK_BACK_INCREMENT_MS = 15_000L
-        private const val SEEK_FORWARD_INCREMENT_MS = 30_000L
+        private const val MILLIS_PER_SECOND = 1_000L
         private const val PLAYER_OPEN_REQUEST_CODE = 7412
 
         /**

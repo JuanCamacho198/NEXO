@@ -395,8 +395,7 @@ class DiscoverCacheTest {
                         preferEpub: Boolean,
                     ): String = throw catalogError(CatalogErrorCode.UNAVAILABLE_DOWNLOAD, "n/a")
 
-                    override fun listSources(): List<CatalogSourceInfo> =
-                        listOf(CatalogSourceInfo(BUILTIN_GUTENDEX, "Gutendex", CatalogSourceKind.BUILTIN))
+                    override fun listSources(): List<CatalogSourceInfo> = listOf(CatalogSourceInfo(BUILTIN_GUTENDEX, "Gutendex", CatalogSourceKind.BUILTIN))
                 }
 
             val store = InMemoryDiscoverCache()

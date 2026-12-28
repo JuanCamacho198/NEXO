@@ -5,6 +5,9 @@ import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogMediaType
 import com.nexo.domain.model.catalogError
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -103,25 +106,39 @@ open class LibriVoxDataSource(
     ): CatalogSearchResult {
         val size = clampPageSize(pageSize)
         val offset = ((page - 1).coerceAtLeast(0)) * size
-        val params =
-            buildString {
-                append("format=json&extended=1&limit=$size&offset=$offset")
-                val trimmedQuery = query.trim()
-                if (trimmedQuery.isNotEmpty()) append("&title=${trimmedQuery.encode()}")
-                librivoxLanguageName(language)?.let { append("&language=${it.encode()}") }
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) {
+            val params = buildFeedParams(size, offset, language)
+            val res = transport.getWithRetry("$baseUrl/api/feed/audiobooks/?$params")
+            val records = json.decodeFromString<LibriVoxFeedResponse>(res.body).books
+            val books = records.mapNotNull { mapLibriVoxBook(it) }
+            val totalCount = offset + books.size + if (books.size >= size) 1 else 0
+            return CatalogSearchResult(books, totalCount)
+        }
+
+        val titleParams = buildFeedParams(size, offset, language, extra = "&title=${trimmedQuery.encode()}")
+        val authorParams = buildFeedParams(size, offset, language, extra = "&author=${trimmedQuery.encode()}")
+        val (titleResult, authorResult) =
+            coroutineScope {
+                val titleDeferred = async { fetchFeedBooks(titleParams) }
+                val authorDeferred = async { fetchFeedBooks(authorParams) }
+                titleDeferred.await() to authorDeferred.await()
             }
-        val res = transport.getWithRetry("$baseUrl/api/feed/audiobooks/?$params")
-        val records = json.decodeFromString<LibriVoxFeedResponse>(res.body).books
-        val books = records.mapNotNull { mapLibriVoxBook(it) }
-        val totalCount = offset + books.size + if (books.size >= size) 1 else 0
+        if (titleResult.isFailure && authorResult.isFailure) {
+            throw titleResult.exceptionOrNull()!!
+        }
+        val titleBooks = titleResult.getOrDefault(emptyList())
+        val authorBooks = authorResult.getOrDefault(emptyList())
+        val books = mergeLibriVoxSearchResults(trimmedQuery, titleBooks, authorBooks, size)
+        val hasMore = titleBooks.size >= size || authorBooks.size >= size
+        val totalCount = offset + books.size + if (hasMore) 1 else 0
         return CatalogSearchResult(books, totalCount)
     }
 
     /**
-     * Featured/popular audiobooks rail. LibriVox publishes a single default-order
-     * feed; the page forwards the active language filter so Discover respects it.
+     * Featured/popular audiobooks rail. Forwards the active language filter and
+     * orders the page according to [sort].
      */
-    @Suppress("UNUSED_PARAMETER")
     open suspend fun featured(
         sort: CatalogFeaturedSort,
         page: Int,
@@ -131,17 +148,36 @@ open class LibriVoxDataSource(
         val size = clampPageSize(pageSize)
         val safePage = page.coerceAtLeast(1)
         val offset = (safePage - 1) * size
-        val params =
-            buildString {
-                append("format=json&extended=1&limit=$size&offset=$offset")
-                librivoxLanguageName(language)?.let { append("&language=${it.encode()}") }
-            }
+        val params = buildFeedParams(size, offset, language)
         val res = transport.getWithRetry("$baseUrl/api/feed/audiobooks/?$params")
         val records = json.decodeFromString<LibriVoxFeedResponse>(res.body).books
-        val books = records.mapNotNull { mapLibriVoxBook(it) }
+        val books = sortLibriVoxFeatured(records.mapNotNull { mapLibriVoxBook(it) }, sort)
         val totalCount = offset + books.size + if (books.size >= size) 1 else 0
         return CatalogSearchResult(books, totalCount)
     }
+
+    private fun buildFeedParams(
+        size: Int,
+        offset: Int,
+        language: String?,
+        extra: String = "",
+    ): String =
+        buildString {
+            append("format=json&extended=1&limit=$size&offset=$offset")
+            append(extra)
+            librivoxLanguageName(language)?.let { append("&language=${it.encode()}") }
+        }
+
+    private suspend fun fetchFeedBooks(params: String): Result<List<CatalogBook>> =
+        try {
+            val res = transport.getWithRetry("$baseUrl/api/feed/audiobooks/?$params")
+            val records = json.decodeFromString<LibriVoxFeedResponse>(res.body).books
+            Result.success(records.mapNotNull { mapLibriVoxBook(it) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        }
 
     open suspend fun getBookDetail(id: String): CatalogBook {
         val numericId = id.removePrefix(LIBRIVOX_ID_PREFIX).trim()
@@ -161,6 +197,66 @@ open class LibriVoxDataSource(
     open suspend fun getById(id: String): CatalogBook = getBookDetail(id)
 
     private fun String.encode(): String = URLEncoder.encode(this, Charsets.UTF_8.name())
+}
+
+/**
+ * Merges parallel title and author search results, deduplicating by book id
+ * while prioritizing exact/prefix title matches first and capping to [limit].
+ */
+fun mergeLibriVoxSearchResults(
+    query: String,
+    titleBooks: List<CatalogBook>,
+    authorBooks: List<CatalogBook>,
+    limit: Int,
+): List<CatalogBook> {
+    val queryLower = query.trim().lowercase()
+    val rankedTitle = titleBooks.sortedBy { titleMatchRank(it.title, queryLower) }
+    val seen = HashSet<String>()
+    val merged = ArrayList<CatalogBook>(limit.coerceAtLeast(0))
+    for (book in rankedTitle + authorBooks) {
+        if (!seen.add(book.id)) continue
+        merged.add(book)
+        if (merged.size >= limit) break
+    }
+    return merged
+}
+
+/**
+ * Orders a LibriVox featured page according to [sort]:
+ * - [CatalogFeaturedSort.NEWEST]: descending numeric LibriVox id.
+ * - [CatalogFeaturedSort.POPULAR]: descending duration (`totaltimesecs`) so
+ *   full-length audiobooks surface ahead of short clips, tie-breaking by newer id.
+ */
+fun sortLibriVoxFeatured(
+    books: List<CatalogBook>,
+    sort: CatalogFeaturedSort,
+): List<CatalogBook> =
+    when (sort) {
+        CatalogFeaturedSort.NEWEST ->
+            books.sortedByDescending { numericLibriVoxId(it) }
+        CatalogFeaturedSort.POPULAR ->
+            books.sortedWith(
+                compareByDescending<CatalogBook> { it.durationSeconds ?: 0 }
+                    .thenByDescending { numericLibriVoxId(it) },
+            )
+    }
+
+private fun numericLibriVoxId(book: CatalogBook): Long =
+    book.id
+        .removePrefix(LIBRIVOX_ID_PREFIX)
+        .trim()
+        .toLongOrNull() ?: 0L
+
+private fun titleMatchRank(
+    title: String,
+    queryLower: String,
+): Int {
+    val normalized = title.trim().lowercase()
+    return when {
+        normalized == queryLower -> 0
+        normalized.startsWith(queryLower) -> 1
+        else -> 2
+    }
 }
 
 /** Normalize one LibriVox feed record, optionally enriched by its RSS track list. */

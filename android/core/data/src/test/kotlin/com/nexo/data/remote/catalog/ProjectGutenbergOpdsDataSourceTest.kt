@@ -67,7 +67,12 @@ class ProjectGutenbergOpdsDataSourceTest {
                 "https://www.gutenberg.org/ebooks/search.opds/?query=quijote%20l.es",
                 transport.urls.first(),
             )
-            assertTrue(transport.headers.first()["Accept"].orEmpty().contains("application/atom+xml"))
+            assertTrue(
+                transport.headers
+                    .first()["Accept"]
+                    .orEmpty()
+                    .contains("application/atom+xml"),
+            )
             assertEquals(1, result.books.size)
 
             val book = result.books.first()

@@ -39,13 +39,28 @@ class UpdateFeedService(
         }
     }
 
+    suspend fun fetchAsrPluginRelease(): AsrPluginRelease? {
+        val url = feedUrl.trim()
+        if (url.isEmpty()) return null
+        return runCatching {
+            val response =
+                client.get(url) {
+                    header(HttpHeaders.Accept, "application/json")
+                }
+            if (!response.status.isSuccess()) return null
+            parseFeed(response.bodyAsText()).asrPlugin?.takeIf { it.url.isNotBlank() }
+        }.getOrNull()
+    }
+
+    internal fun parseFeed(body: String): AndroidUpdateFeed =
+        try {
+            json.decodeFromString<AndroidUpdateFeed>(body)
+        } catch (err: IllegalArgumentException) {
+            throw UpdateFeedParseException(err)
+        }
+
     private fun parse(body: String): UpdateFeedFetch {
-        val feed =
-            try {
-                json.decodeFromString<AndroidUpdateFeed>(body)
-            } catch (err: IllegalArgumentException) {
-                throw UpdateFeedParseException(err)
-            }
+        val feed = parseFeed(body)
         val asset = feed.assets.firstOrNull()
         val assetUrl = asset?.url.orEmpty()
         if (feed.version.isBlank() || assetUrl.isBlank()) {

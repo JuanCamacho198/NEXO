@@ -30,6 +30,7 @@
         <domain includeSubdomains="true">openlibrary.org</domain>
         <domain includeSubdomains="true">archive.org</domain>
         <domain includeSubdomains="true">wikisource.org</domain>
+        <domain includeSubdomains="true">wikimedia.org</domain>
         <domain includeSubdomains="true">ws-export.wmcloud.org</domain>
         <domain includeSubdomains="true">doabooks.org</domain>
         <domain includeSubdomains="true">oapen.org</domain>

@@ -15,9 +15,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -154,9 +157,13 @@ internal fun SpeedPickerSheet(
     currentSpeed: Float,
     skipSilence: Boolean,
     volumeBoost: AudiobookVolumeBoost,
+    skipBackSeconds: Int = DEFAULT_SKIP_BACK_SECONDS,
+    skipForwardSeconds: Int = DEFAULT_SKIP_FORWARD_SECONDS,
     onSelectSpeed: (Float) -> Unit,
     onToggleSkipSilence: (Boolean) -> Unit,
     onSelectVolumeBoost: (AudiobookVolumeBoost) -> Unit,
+    onSelectSkipBackSeconds: (Int) -> Unit = {},
+    onSelectSkipForwardSeconds: (Int) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = nexoColors
@@ -288,6 +295,58 @@ internal fun SpeedPickerSheet(
                     )
                 }
             }
+            SkipIntervalSelector(
+                title = stringResource(R.string.audiobook_player_skip_back_interval),
+                selectedSeconds = skipBackSeconds,
+                onSelect = onSelectSkipBackSeconds,
+            )
+            SkipIntervalSelector(
+                title = stringResource(R.string.audiobook_player_skip_forward_interval),
+                selectedSeconds = skipForwardSeconds,
+                onSelect = onSelectSkipForwardSeconds,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkipIntervalSelector(
+    title: String,
+    selectedSeconds: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val colors = nexoColors
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = colors.textSecondary,
+        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AUDIOBOOK_SKIP_INTERVAL_SECONDS.forEach { seconds ->
+            val selected = seconds == selectedSeconds
+            Surface(
+                color = if (selected) colors.accentOrange else colors.surfaceVariant,
+                shape = RoundedCornerShape(10.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelect(seconds) },
+            ) {
+                Text(
+                    text = stringResource(R.string.audiobook_player_skip_interval_seconds, seconds),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) colors.onAccentOrange else colors.textPrimary,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -297,6 +356,8 @@ internal fun SpeedPickerSheet(
 internal fun ChapterListSheet(
     state: AudiobookPlaybackUiState,
     onSelectTrack: (Int) -> Unit,
+    onDownloadChapter: (Int) -> Unit = {},
+    onDeleteChapterDownload: (Int) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = nexoColors
@@ -340,7 +401,10 @@ internal fun ChapterListSheet(
                         track = track,
                         index = index,
                         current = index == state.currentTrackIndex,
+                        isDownloading = track.trackIndex in state.downloadingChapterIndices,
                         onClick = { onSelectTrack(index) },
+                        onDownloadChapter = { onDownloadChapter(track.trackIndex) },
+                        onDeleteChapterDownload = { onDeleteChapterDownload(track.trackIndex) },
                     )
                 }
             }
@@ -353,9 +417,14 @@ private fun ChapterRow(
     track: AudiobookTrack,
     index: Int,
     current: Boolean,
+    isDownloading: Boolean = false,
     onClick: () -> Unit,
+    onDownloadChapter: () -> Unit = {},
+    onDeleteChapterDownload: () -> Unit = {},
 ) {
     val colors = nexoColors
+    val hasRemote = !track.remoteUrl.isNullOrBlank()
+    val isLocal = !track.localPath.isNullOrBlank()
     Surface(
         color = if (current) colors.surfaceVariant else Color.Transparent,
         shape = RoundedCornerShape(10.dp),
@@ -388,6 +457,44 @@ private fun ChapterRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
             )
+            if (hasRemote) {
+                Spacer(modifier = Modifier.width(4.dp))
+                when {
+                    isDownloading -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(8.dp).size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.accentOrange,
+                        )
+                    }
+                    !isLocal -> {
+                        IconButton(
+                            onClick = onDownloadChapter,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = stringResource(R.string.audiobook_player_download_chapter),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    else -> {
+                        IconButton(
+                            onClick = onDeleteChapterDownload,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.audiobook_player_delete_chapter_download),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -43,7 +43,10 @@ impl BookFormat {
 
     pub fn from_extension(extension: &str) -> Option<Self> {
         let trimmed = extension.trim().trim_start_matches('.');
-        if trimmed.eq_ignore_ascii_case("mp3") {
+        if matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "mp3" | "m4b" | "m4a" | "opus" | "ogg" | "flac" | "aac"
+        ) {
             return Some(BookFormat::Audiobook);
         }
         Self::ALL.into_iter().find(|format| format.extension().eq_ignore_ascii_case(trimmed))
@@ -91,6 +94,11 @@ pub enum ImportableFormat {
     Html,
     M4b,
     Mp3,
+    M4a,
+    Opus,
+    Ogg,
+    Flac,
+    Aac,
 }
 
 impl ImportableFormat {
@@ -110,6 +118,16 @@ impl ImportableFormat {
             Some(Self::M4b)
         } else if trimmed.eq_ignore_ascii_case("mp3") {
             Some(Self::Mp3)
+        } else if trimmed.eq_ignore_ascii_case("m4a") {
+            Some(Self::M4a)
+        } else if trimmed.eq_ignore_ascii_case("opus") {
+            Some(Self::Opus)
+        } else if trimmed.eq_ignore_ascii_case("ogg") {
+            Some(Self::Ogg)
+        } else if trimmed.eq_ignore_ascii_case("flac") {
+            Some(Self::Flac)
+        } else if trimmed.eq_ignore_ascii_case("aac") {
+            Some(Self::Aac)
         } else {
             None
         }
@@ -119,11 +137,24 @@ impl ImportableFormat {
         path.extension().and_then(|value| value.to_str()).and_then(Self::from_extension)
     }
 
+    pub fn is_audio(self) -> bool {
+        matches!(
+            self,
+            Self::M4b | Self::Mp3 | Self::M4a | Self::Opus | Self::Ogg | Self::Flac | Self::Aac
+        )
+    }
+
+    pub fn supports_mp4_chapters(self) -> bool {
+        matches!(self, Self::M4b | Self::M4a)
+    }
+
     pub fn stored_format(self) -> BookFormat {
         match self {
             Self::Pdf => BookFormat::Pdf,
             Self::Epub | Self::Txt | Self::Markdown | Self::Html => BookFormat::Epub,
-            Self::M4b | Self::Mp3 => BookFormat::Audiobook,
+            Self::M4b | Self::Mp3 | Self::M4a | Self::Opus | Self::Ogg | Self::Flac | Self::Aac => {
+                BookFormat::Audiobook
+            }
         }
     }
 
@@ -167,6 +198,11 @@ mod tests {
         assert_eq!(BookFormat::from_extension("EPUB"), Some(BookFormat::Epub));
         assert_eq!(BookFormat::from_extension("m4b"), Some(BookFormat::Audiobook));
         assert_eq!(BookFormat::from_extension("MP3"), Some(BookFormat::Audiobook));
+        assert_eq!(BookFormat::from_extension("m4a"), Some(BookFormat::Audiobook));
+        assert_eq!(BookFormat::from_extension("opus"), Some(BookFormat::Audiobook));
+        assert_eq!(BookFormat::from_extension("OGG"), Some(BookFormat::Audiobook));
+        assert_eq!(BookFormat::from_extension("flac"), Some(BookFormat::Audiobook));
+        assert_eq!(BookFormat::from_extension("AAC"), Some(BookFormat::Audiobook));
         assert_eq!(BookFormat::from_extension("txt"), None);
     }
 
@@ -179,6 +215,11 @@ mod tests {
         assert_eq!(ImportableFormat::from_extension("HTM"), Some(ImportableFormat::Html));
         assert_eq!(ImportableFormat::from_extension("M4B"), Some(ImportableFormat::M4b));
         assert_eq!(ImportableFormat::from_extension("mp3"), Some(ImportableFormat::Mp3));
+        assert_eq!(ImportableFormat::from_extension("m4a"), Some(ImportableFormat::M4a));
+        assert_eq!(ImportableFormat::from_extension("OPUS"), Some(ImportableFormat::Opus));
+        assert_eq!(ImportableFormat::from_extension("ogg"), Some(ImportableFormat::Ogg));
+        assert_eq!(ImportableFormat::from_extension("FLAC"), Some(ImportableFormat::Flac));
+        assert_eq!(ImportableFormat::from_extension("aac"), Some(ImportableFormat::Aac));
         assert_eq!(ImportableFormat::from_extension("docx"), None);
 
         assert_eq!(ImportableFormat::Txt.stored_format(), BookFormat::Epub);
@@ -187,6 +228,11 @@ mod tests {
         assert_eq!(ImportableFormat::Pdf.stored_format(), BookFormat::Pdf);
         assert_eq!(ImportableFormat::M4b.stored_format(), BookFormat::Audiobook);
         assert_eq!(ImportableFormat::Mp3.stored_format(), BookFormat::Audiobook);
+        assert_eq!(ImportableFormat::M4a.stored_format(), BookFormat::Audiobook);
+        assert_eq!(ImportableFormat::Opus.stored_format(), BookFormat::Audiobook);
+        assert_eq!(ImportableFormat::Ogg.stored_format(), BookFormat::Audiobook);
+        assert_eq!(ImportableFormat::Flac.stored_format(), BookFormat::Audiobook);
+        assert_eq!(ImportableFormat::Aac.stored_format(), BookFormat::Audiobook);
 
         assert!(ImportableFormat::Txt.needs_epub_packaging());
         assert!(ImportableFormat::Markdown.needs_epub_packaging());

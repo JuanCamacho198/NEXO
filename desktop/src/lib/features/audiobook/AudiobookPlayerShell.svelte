@@ -207,6 +207,30 @@
     })();
   }
 
+  function handleTranscribeWholeBook(): void {
+    const targetBook = book;
+    if (!targetBook || player.tracks.length === 0) return;
+    const model = audiobookTranscriptionStore.activeModel;
+    const rawLang = (targetBook.language ?? '').trim().toLowerCase();
+    const language = rawLang === 'es' || rawLang === 'en' ? rawLang : null;
+    const trackIndices = player.tracks.map((track) => track.trackIndex);
+    void (async () => {
+      const ready = await audiobookTranscriptionStore.ensureTranscriptionReady(model.id);
+      if (!ready) return;
+      await audiobookTranscriptionStore.transcribeWholeBook(
+        targetBook.id,
+        trackIndices,
+        model.id,
+        language,
+        {
+          hasTranscript: (trackIndex) => transcript.hasTranscriptForTrack(trackIndex),
+          onChapterTranscribed: (trackIndex, vtt) =>
+            transcript.saveGeneratedTranscript(trackIndex, vtt, model.id, language),
+        },
+      );
+    })();
+  }
+
   async function handleAddToDictionary(text: string): Promise<DictionaryCaptureFeedback> {
     const trimmed = text.trim();
     const target = book;
@@ -342,6 +366,7 @@
     onSetPlaybackRate={handleSetPlaybackRate}
     onAddBookmark={() => void bookmarkUi.addBookmark()}
     onDownloadOffline={() => void player.downloadMissingTracks()}
+    onRemoveOfflineAudio={() => void player.removeOfflineAudio()}
   />
 {/snippet}
 
@@ -360,6 +385,9 @@
       activeTab={companionTab}
       onTabChange={(tab) => (companionTab = tab)}
       onSelectChapter={handleSelectChapter}
+      downloadingChapterIndices={player.downloadingChapterIndices}
+      onDownloadChapter={(trackIndex) => void player.downloadChapter(trackIndex)}
+      onDeleteChapterDownload={(trackIndex) => void player.deleteChapterDownload(trackIndex)}
       onSelectBookmark={handleSelectBookmark}
       onDeleteBookmark={bookmarkUi.removeBookmark}
       cues={transcript.cues}
@@ -375,6 +403,9 @@
       isDownloadingRuntime={audiobookTranscriptionStore.isDownloadingRuntime}
       runtimePercent={audiobookTranscriptionStore.runtimePercent}
       isDownloadingModel={activeModelDownloading}
+      batchProgress={audiobookTranscriptionStore.batchProgress?.bookId === bookId
+        ? audiobookTranscriptionStore.batchProgress
+        : null}
       linkedEpub={linkedEpub.linkedEpub}
       epubCandidates={linkedEpub.epubCandidates}
       epubChapterText={linkedEpub.epubChapterText}
@@ -401,6 +432,8 @@
       onAddToDictionary={handleAddToDictionary}
       onTranscriptFile={(file) => void transcript.loadTranscriptFile(file)}
       onGenerateTranscript={handleGenerateTranscript}
+      onTranscribeWholeBook={player.tracks.length > 0 ? handleTranscribeWholeBook : undefined}
+      onCancelBatchTranscription={() => audiobookTranscriptionStore.cancelBatchTranscription()}
       onRequestTranscriptionSettings={onOpenTranscriptionSettings}
       onLinkEpub={(epubBookId) => void linkedEpub.linkEpub(epubBookId)}
       onUnlinkEpub={() => void linkedEpub.unlinkEpub()}

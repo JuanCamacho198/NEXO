@@ -138,6 +138,13 @@ export function useAudiobookTranscript(params: {
   readonly generationError: string | null;
   loadTranscriptFile(file: File): Promise<void>;
   generateTranscript(modelId: string, language?: string | null): Promise<void>;
+  hasTranscriptForTrack(trackIndex: number): Promise<boolean>;
+  saveGeneratedTranscript(
+    trackIndex: number,
+    vtt: string,
+    modelId: string,
+    language?: string | null,
+  ): Promise<void>;
 } {
   function resolvePort(): AudiobookTranscriptPort {
     return params.getPort?.() ?? defaultPort;
@@ -453,6 +460,66 @@ export function useAudiobookTranscript(params: {
     }
   }
 
+  async function hasTranscriptForTrack(trackIndex: number): Promise<boolean> {
+    const book = params.getBook();
+    const player = params.getPlayer();
+    if (!book) return false;
+    if (manualCues.has(`${book.id}:${trackIndex}`)) return true;
+    const track =
+      player.tracks.find((item) => item.trackIndex === trackIndex) ??
+      player.tracks[trackIndex] ??
+      null;
+    if (!track || book.filePath.trim() === '') return false;
+    const local = await findLocalTranscript(book, track, resolvePort());
+    return local !== null;
+  }
+
+  async function saveGeneratedTranscript(
+    trackIndex: number,
+    vtt: string,
+    modelId: string,
+    language?: string | null,
+  ): Promise<void> {
+    const book = params.getBook();
+    const player = params.getPlayer();
+    const model = transcriptionModelDef(modelId);
+    if (!book || !model) return;
+    const track =
+      player.tracks.find((item) => item.trackIndex === trackIndex) ??
+      player.tracks[trackIndex] ??
+      null;
+    const durationMs = Math.max(0, track?.durationMs ?? 0);
+    const vttContent = /^\s*WEBVTT/i.test(vtt)
+      ? vtt
+      : parseAudiobookCuesAsWebVtt(vtt, { durationMs });
+    const parsed = parseAudiobookCues(vttContent, { durationMs });
+    if (parsed.length === 0) return;
+    const port = resolvePort();
+    const savedPath = await persistLocalTranscript(book.id, trackIndex, vttContent, port);
+    const updatedAt = new Date().toISOString();
+    const source = savedPath ?? model.label;
+    manualCues.set(`${book.id}:${trackIndex}`, {
+      vttContent,
+      cues: parsed,
+      source,
+      updatedAt,
+    });
+    if (player.currentTrackIndex === trackIndex) {
+      cues = parsed;
+      transcriptSource = source;
+      transcriptError = null;
+    }
+    await pushTranscript(
+      book.id,
+      trackIndex,
+      vttContent,
+      model.engine,
+      model.id,
+      language ?? null,
+      updatedAt,
+    );
+  }
+
   return {
     get cues() {
       return cues;
@@ -471,5 +538,7 @@ export function useAudiobookTranscript(params: {
     },
     loadTranscriptFile,
     generateTranscript,
+    hasTranscriptForTrack,
+    saveGeneratedTranscript,
   };
 }

@@ -9,9 +9,9 @@ import {
   listenTranscriptionProgress,
   listenTranscriptionRuntimeProgress,
   listTranscriptionModels,
+  parseCommandError,
   transcribeAudiobookChapter,
 } from '$lib/shared/api/audiobookTranscriptionApi';
-import { parseCommandError } from '$lib/shared/api/tauriClient';
 import type {
   TranscribeAudiobookChapterInput,
   TranscriptionDownloadProgress,
@@ -46,12 +46,33 @@ export interface AudiobookTranscriptionManagerPort {
   cancelDownload(modelId: string): Promise<boolean>;
   deleteModel(modelId: string): Promise<TranscriptionModelInfo>;
   transcribeChapter(input: TranscribeAudiobookChapterInput): Promise<string>;
+  hasChapterTranscript?(bookId: string, trackIndex: number): Promise<boolean> | boolean;
   getRuntimeStatus?(): Promise<TranscriptionRuntimeStatus>;
   downloadRuntime?(
     onProgress: (progress: TranscriptionRuntimeProgress) => void,
   ): Promise<TranscriptionRuntimeStatus>;
   cancelRuntimeDownload?(): Promise<boolean>;
 }
+
+export type BatchTranscriptionProgress = {
+  bookId: string;
+  current: number;
+  total: number;
+  currentTrackIndex: number;
+  cancelled: boolean;
+};
+
+export type TranscribeWholeBookOptions = {
+  hasTranscript?: (trackIndex: number) => Promise<boolean> | boolean;
+  onChapterTranscribed?: (trackIndex: number, vttContent: string) => Promise<void> | void;
+};
+
+export type BatchTranscriptionResult = {
+  completed: number;
+  failed: number;
+  skipped: number;
+  cancelled: boolean;
+};
 
 export function createTauriTranscriptionManagerPort(): AudiobookTranscriptionManagerPort {
   return {
@@ -107,9 +128,11 @@ export class AudiobookTranscriptionStore {
   runtimeProgress = $state<TranscriptionRuntimeProgress | null>(null);
   runtimeError = $state<string | null>(null);
   isDownloadingRuntime = $state(false);
+  batchProgress = $state<BatchTranscriptionProgress | null>(null);
   private readonly port: AudiobookTranscriptionManagerPort;
   private loadPromise: Promise<void> | null = null;
   private runtimePromise: Promise<boolean> | null = null;
+  private batchCancelRequested = false;
 
   constructor(port: AudiobookTranscriptionManagerPort = createTauriTranscriptionManagerPort()) {
     this.port = port;
@@ -355,6 +378,116 @@ export class AudiobookTranscriptionStore {
 
   transcribeChapter(input: TranscribeAudiobookChapterInput): Promise<string> {
     return this.port.transcribeChapter(input);
+  }
+
+  cancelBatchTranscription(): void {
+    this.batchCancelRequested = true;
+    if (this.batchProgress) {
+      this.batchProgress = { ...this.batchProgress, cancelled: true };
+    }
+  }
+
+  async transcribeWholeBook(
+    bookId: string,
+    trackIndices: ReadonlyArray<number>,
+    modelId: string,
+    language: string | null = null,
+    options?: TranscribeWholeBookOptions,
+  ): Promise<BatchTranscriptionResult> {
+    if (this.batchProgress !== null) {
+      return { completed: 0, failed: 0, skipped: 0, cancelled: false };
+    }
+    const uniqueIndices = [...new Set(trackIndices)];
+    const checkHasTranscript =
+      options?.hasTranscript ??
+      (this.port.hasChapterTranscript
+        ? (trackIndex: number) => this.port.hasChapterTranscript!(bookId, trackIndex)
+        : null);
+
+    const pending: number[] = [];
+    let skipped = 0;
+    for (const trackIndex of uniqueIndices) {
+      let alreadyExists = false;
+      if (checkHasTranscript) {
+        try {
+          alreadyExists = Boolean(await checkHasTranscript(trackIndex));
+        } catch {
+          alreadyExists = false;
+        }
+      }
+      if (alreadyExists) {
+        skipped += 1;
+      } else {
+        pending.push(trackIndex);
+      }
+    }
+
+    if (pending.length === 0) {
+      return { completed: 0, failed: 0, skipped, cancelled: false };
+    }
+
+    this.batchCancelRequested = false;
+    let completed = 0;
+    let failed = 0;
+    let cancelled = false;
+    this.batchProgress = {
+      bookId,
+      current: 0,
+      total: pending.length,
+      currentTrackIndex: pending[0]!,
+      cancelled: false,
+    };
+
+    try {
+      for (let i = 0; i < pending.length; i += 1) {
+        if (this.batchCancelRequested || this.batchProgress?.cancelled) {
+          cancelled = true;
+          break;
+        }
+        const trackIndex = pending[i]!;
+        this.batchProgress = {
+          bookId,
+          current: i,
+          total: pending.length,
+          currentTrackIndex: trackIndex,
+          cancelled: false,
+        };
+        try {
+          const vtt = await this.port.transcribeChapter({
+            bookId,
+            trackIndex,
+            modelId,
+            language,
+          });
+          if (this.batchCancelRequested || this.batchProgress?.cancelled) {
+            cancelled = true;
+            break;
+          }
+          await options?.onChapterTranscribed?.(trackIndex, vtt);
+          completed += 1;
+        } catch {
+          if (this.batchCancelRequested || this.batchProgress?.cancelled) {
+            cancelled = true;
+            break;
+          }
+          failed += 1;
+        }
+        if (!this.batchCancelRequested && !this.batchProgress?.cancelled) {
+          this.batchProgress = {
+            bookId,
+            current: i + 1,
+            total: pending.length,
+            currentTrackIndex: trackIndex,
+            cancelled: false,
+          };
+        }
+      }
+    } finally {
+      this.batchProgress = null;
+      this.batchCancelRequested = false;
+    }
+
+    return { completed, failed, skipped, cancelled };
   }
 
   private replaceModel(info: TranscriptionModelInfo): void {

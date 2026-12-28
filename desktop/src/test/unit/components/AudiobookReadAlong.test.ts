@@ -423,3 +423,79 @@ describe('AudiobookReadAlong smart auto-pause', () => {
     });
   });
 });
+
+describe('AudiobookReadAlong transcript search and batch transcription', () => {
+  it('filters and highlights matching cues, steps prev/next, and seeks to startMs on click', async () => {
+    const onSeekCue = vi.fn();
+    const searchCues: AudiobookCue[] = [
+      { startMs: 0, endMs: 5_000, text: 'Call me Ishmael.' },
+      { startMs: 5_000, endMs: 10_000, text: 'Some years ago.' },
+      { startMs: 10_000, endMs: 15_000, text: 'Ishmael sailed again.' },
+    ];
+    const searchT = (key: string, params?: Record<string, string | number>): string => {
+      if (key === 'audiobook.player.searchResultsCount') return `${params?.count ?? 0} results`;
+      if (key === 'audiobook.player.searchResultOne') return '1 result';
+      return t(key, params);
+    };
+
+    render(AudiobookReadAlong, {
+      props: baseProps({ t: searchT, cues: searchCues, onSeekCue }),
+    });
+
+    await fireEvent.input(screen.getByTestId('audiobook-transcript-search-input'), {
+      target: { value: 'ishmael' },
+    });
+
+    expect(screen.getByTestId('audiobook-transcript-search-count')).toHaveTextContent(
+      '1/2 · 2 results',
+    );
+    expect(screen.getByTestId('audiobook-player-cue-0')).toHaveAttribute(
+      'data-search-current',
+      'true',
+    );
+    expect(screen.queryByTestId('audiobook-player-cue-1')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('audiobook-transcript-search-mark')).toHaveLength(2);
+
+    await fireEvent.click(screen.getByTestId('audiobook-transcript-search-next'));
+    expect(screen.getByTestId('audiobook-transcript-search-count')).toHaveTextContent(
+      '2/2 · 2 results',
+    );
+    expect(screen.getByTestId('audiobook-player-cue-2')).toHaveAttribute(
+      'data-search-current',
+      'true',
+    );
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-cue-2'));
+    expect(onSeekCue).toHaveBeenCalledWith(10_000);
+  });
+
+  it('shows batch transcription progress and triggers cancel callback', async () => {
+    const onCancelBatchTranscription = vi.fn();
+    const batchT = (key: string, params?: Record<string, string | number>): string => {
+      if (key === 'audiobook.player.transcribingBookProgress') {
+        return `Transcribing ${params?.current ?? 0} / ${params?.total ?? 0}`;
+      }
+      return t(key, params);
+    };
+
+    render(AudiobookReadAlong, {
+      props: baseProps({
+        t: batchT,
+        batchProgress: {
+          bookId: 'book-1',
+          current: 1,
+          total: 5,
+          currentTrackIndex: 1,
+          cancelled: false,
+        },
+        onCancelBatchTranscription,
+      }),
+    });
+
+    expect(screen.getByTestId('audiobook-player-batch-progress')).toHaveTextContent(
+      'Transcribing 2 / 5',
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-batch-cancel'));
+    expect(onCancelBatchTranscription).toHaveBeenCalledTimes(1);
+  });
+});

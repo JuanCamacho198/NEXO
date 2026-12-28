@@ -47,6 +47,52 @@ export function collectOwnedCatalogIds(
   return owned;
 }
 
+function normalizeTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Collapse duplicate catalog editions sharing the same normalized title while
+ * preserving relevance order. If an earlier duplicate has no cover and a later
+ * duplicate has one (with matching ownership when `ownedSourceIds` is provided),
+ * the covered edition replaces it in place.
+ */
+export function deduplicateCatalogBooksByTitle(
+  books: readonly CatalogBook[],
+  ownedSourceIds: ReadonlySet<string> = new Set(),
+): CatalogBook[] {
+  if (books.length <= 1) return [...books];
+  const deduped: CatalogBook[] = [];
+  const indexByTitle = new Map<string, number>();
+
+  for (const book of books) {
+    const key = normalizeTitle(book.title) || book.id;
+    const existingIdx = indexByTitle.get(key);
+    if (existingIdx === undefined) {
+      indexByTitle.set(key, deduped.length);
+      deduped.push(book);
+    } else {
+      const existing = deduped[existingIdx];
+      const existingHasCover = Boolean(existing?.coverUrl?.trim());
+      const candidateHasCover = Boolean(book.coverUrl?.trim());
+      if (
+        existing &&
+        !existingHasCover &&
+        candidateHasCover &&
+        ownedSourceIds.has(existing.id) === ownedSourceIds.has(book.id)
+      ) {
+        deduped[existingIdx] = book;
+      }
+    }
+  }
+
+  return deduped;
+}
+
 /**
  * Rank books on a Discover rail for the current reader:
  * 1. Books NOT already in the user's library come first; within them, books
@@ -54,6 +100,8 @@ export function collectOwnedCatalogIds(
  *    language filter is set) are prioritized while preserving relative order.
  * 2. Books already in the user's library are pushed to the end (never dropped
  *    so a rail is never emptied even if the user owns all titles on it).
+ * 3. Duplicate editions of the same normalized title within a rail are
+ *    collapsed, keeping the highest-ranked (and covered) edition.
  */
 export function rankRailBooksForUser(
   books: readonly CatalogBook[],
@@ -81,5 +129,6 @@ export function rankRailBooksForUser(
     }
   }
 
-  return [...unownedPreferred, ...unownedOther, ...ownedPreferred, ...ownedOther];
+  const ranked = [...unownedPreferred, ...unownedOther, ...ownedPreferred, ...ownedOther];
+  return deduplicateCatalogBooksByTitle(ranked, ownedSourceIds);
 }

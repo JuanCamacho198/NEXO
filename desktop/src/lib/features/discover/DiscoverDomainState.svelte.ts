@@ -36,6 +36,7 @@ import {
 } from './downloadTransfer';
 import { discardRemoteDownload } from '$lib/shared/api/downloadApi';
 import { TRENDING_CHIPS } from './discoverChips';
+import { deduplicateCatalogBooksByTitle } from './discoverRailRanking';
 import {
   ALL_SOURCES,
   filterBooksBySource,
@@ -295,11 +296,12 @@ class DiscoverDomainState {
     this.lastAttemptedPage = 1;
     try {
       const page = await this.fetchSearchPage(1);
-      this.books = page.results;
+      const deduped = deduplicateCatalogBooksByTitle(page.results);
+      this.books = deduped;
       this.totalCount = page.totalCount;
       this.nextPage = page.nexoPage;
       this.activePage = 1;
-      this.status = page.results.length === 0 ? 'empty' : 'loaded';
+      this.status = deduped.length === 0 ? 'empty' : 'loaded';
     } catch (err) {
       const code = catalogCodeOf(err);
       this.errorCode = code;
@@ -316,13 +318,7 @@ class DiscoverDomainState {
     this.lastAttemptedPage = page;
     try {
       const result = await this.fetchSearchPage(page);
-      const seen = new Set(this.books.map((b) => b.id));
-      for (const book of result.results) {
-        if (!seen.has(book.id)) {
-          seen.add(book.id);
-          this.books.push(book);
-        }
-      }
+      this.books = deduplicateCatalogBooksByTitle([...this.books, ...result.results]);
       this.totalCount = result.totalCount;
       this.nextPage = result.nexoPage;
       this.activePage = page;

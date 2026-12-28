@@ -87,3 +87,8 @@ include(":feature:reader")
 // `editmetadata` and `library` were evaluated and deliberately left in :app.
 // See feature/bookdetail/build.gradle.kts for the measurement.
 include(":feature:bookdetail")
+
+// NEXO ASR Plugin APK (Phase 1): AIDL IPC contract shared between :app and
+// :asr-plugin, plus the standalone arm64-v8a ASR plugin APK backed by sherpa-onnx.
+include(":core:asr-contract")
+include(":asr-plugin")

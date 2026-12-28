@@ -1001,10 +1001,12 @@ object NetworkModule {
     fun provideTranscriptionModelManager(
         @ApplicationContext context: Context,
         @Named(CATALOG_HTTP_CLIENT) client: HttpClient,
+        pluginGateway: com.nexo.data.audiobook.AsrPluginGateway,
     ): com.nexo.data.audiobook.TranscriptionModelManager =
         com.nexo.data.audiobook.TranscriptionModelManager(
             fileSource = KtorCatalogFileDownloader(client),
             modelsDir = java.io.File(context.filesDir, "models/transcription"),
+            pluginGateway = pluginGateway,
         )
 
     @Provides

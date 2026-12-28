@@ -1,7 +1,9 @@
 <script lang="ts">
   import Bookmark from 'lucide-svelte/icons/bookmark';
+  import Download from 'lucide-svelte/icons/download';
   import Headphones from 'lucide-svelte/icons/headphones';
   import ListMusic from 'lucide-svelte/icons/list-music';
+  import Loader2 from 'lucide-svelte/icons/loader-2';
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import { formatTrackDuration } from '$lib/shared/books/audiobookFormat';
@@ -10,6 +12,7 @@
   import type { AudiobookTrackItem } from './audiobookPlayerStore.svelte';
   import type { AudiobookCue } from './audiobookCueParser';
   import AudiobookReadAlong from './AudiobookReadAlong.svelte';
+  import type { BatchTranscriptionProgress } from './audiobookTranscriptionStore.svelte';
   import type { DictionaryCaptureFeedback } from '$lib/shared/dictionary/captureFromSelection';
   import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
   import type { TranslationOutcome } from '$lib/shared/ports/TranslationPort';
@@ -33,6 +36,9 @@
     activeTab,
     onTabChange,
     onSelectChapter,
+    downloadingChapterIndices = [],
+    onDownloadChapter = undefined,
+    onDeleteChapterDownload = undefined,
     onSelectBookmark,
     onDeleteBookmark,
     cues,
@@ -48,6 +54,7 @@
     isDownloadingRuntime = false,
     runtimePercent = 0,
     isDownloadingModel = false,
+    batchProgress = null,
     linkedEpub = null,
     epubCandidates = [],
     epubChapterText = null,
@@ -57,6 +64,8 @@
     onSeekCue,
     onTranscriptFile,
     onGenerateTranscript = () => {},
+    onTranscribeWholeBook = undefined,
+    onCancelBatchTranscription = undefined,
     onRequestTranscriptionSettings = undefined,
     onLinkEpub = undefined,
     onUnlinkEpub = undefined,
@@ -84,6 +93,9 @@
     activeTab: CompanionTab;
     onTabChange: (tab: CompanionTab) => void;
     onSelectChapter: (index: number) => void;
+    downloadingChapterIndices?: ReadonlyArray<number>;
+    onDownloadChapter?: (trackIndex: number) => void;
+    onDeleteChapterDownload?: (trackIndex: number) => void;
     onSelectBookmark: (position: AudioPosition) => void;
     onDeleteBookmark: (id: string) => void;
     cues: AudiobookCue[];
@@ -99,6 +111,7 @@
     isDownloadingRuntime?: boolean;
     runtimePercent?: number;
     isDownloadingModel?: boolean;
+    batchProgress?: BatchTranscriptionProgress | null;
     linkedEpub?: { id: string; title: string } | null;
     epubCandidates?: ReadonlyArray<{ id: string; title: string; author?: string | null }>;
     epubChapterText?: string | null;
@@ -108,6 +121,8 @@
     onSeekCue: (startMs: number) => void;
     onTranscriptFile: (file: File) => void;
     onGenerateTranscript?: () => void;
+    onTranscribeWholeBook?: () => void;
+    onCancelBatchTranscription?: () => void;
     onRequestTranscriptionSettings?: () => void;
     onLinkEpub?: (epubBookId: string) => void;
     onUnlinkEpub?: () => void;
@@ -225,18 +240,25 @@
             >
               {#each tracks as track, index (track.id)}
                 {@const active = index === currentTrackIndex}
-                <li>
+                {@const hasRemote = (track.remoteUrl ?? '').trim() !== ''}
+                {@const isLocal = track.localPath.trim() !== ''}
+                {@const isChapterDownloading = downloadingChapterIndices.includes(track.trackIndex)}
+                <li
+                  class="flex items-center gap-1 rounded-2xl transition-colors {active
+                    ? ''
+                    : 'hover:bg-(--audiobook-tile-hover)'}"
+                  style={active
+                    ? 'background: color-mix(in srgb, var(--audiobook-accent) 16%, transparent);'
+                    : undefined}
+                >
                   <button
                     type="button"
                     data-testid={`audiobook-player-chapter-${index}`}
                     aria-current={active ? 'true' : undefined}
                     onclick={() => onSelectChapter(index)}
-                    style={active
-                      ? 'background: color-mix(in srgb, var(--audiobook-accent) 16%, transparent);'
-                      : undefined}
-                    class="flex w-full cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-none {active
+                    class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-none {active
                       ? 'text-(--color-primary)'
-                      : 'text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
+                      : 'text-(--color-secondary) hover:text-(--color-primary)'}"
                   >
                     <span
                       class="flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums {active
@@ -260,6 +282,45 @@
                       />
                     {/if}
                   </button>
+                  {#if hasRemote && (onDownloadChapter || onDeleteChapterDownload)}
+                    {#if isChapterDownloading}
+                      <span
+                        data-testid={`audiobook-player-chapter-downloading-${index}`}
+                        aria-label={t('audiobook.player.downloadingChapter')}
+                        title={t('audiobook.player.downloadingChapter')}
+                        class="mr-1 inline-flex size-8 shrink-0 items-center justify-center rounded-full text-(--color-text-muted)"
+                      >
+                        <Loader2
+                          size={14}
+                          strokeWidth={2}
+                          class="animate-spin"
+                          aria-hidden="true"
+                        />
+                      </span>
+                    {:else if !isLocal && onDownloadChapter}
+                      <button
+                        type="button"
+                        onclick={() => onDownloadChapter(track.trackIndex)}
+                        data-testid={`audiobook-player-chapter-download-${index}`}
+                        aria-label={t('audiobook.player.downloadChapter')}
+                        title={t('audiobook.player.downloadChapter')}
+                        class="mr-1 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none"
+                      >
+                        <Download size={14} strokeWidth={1.9} aria-hidden="true" />
+                      </button>
+                    {:else if isLocal && onDeleteChapterDownload}
+                      <button
+                        type="button"
+                        onclick={() => onDeleteChapterDownload(track.trackIndex)}
+                        data-testid={`audiobook-player-chapter-delete-download-${index}`}
+                        aria-label={t('audiobook.player.deleteChapterDownload')}
+                        title={t('audiobook.player.deleteChapterDownload')}
+                        class="mr-1 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none"
+                      >
+                        <Trash2 size={14} strokeWidth={1.9} aria-hidden="true" />
+                      </button>
+                    {/if}
+                  {/if}
                 </li>
               {/each}
             </ol>
@@ -368,6 +429,7 @@
           {isDownloadingRuntime}
           {runtimePercent}
           {isDownloadingModel}
+          {batchProgress}
           {linkedEpub}
           {epubCandidates}
           {epubChapterText}
@@ -380,6 +442,8 @@
           {onSeekCue}
           {onTranscriptFile}
           {onGenerateTranscript}
+          {onTranscribeWholeBook}
+          {onCancelBatchTranscription}
           onRequestModelSetup={onRequestTranscriptionSettings}
           {onLinkEpub}
           {onUnlinkEpub}

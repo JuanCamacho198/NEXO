@@ -15,6 +15,7 @@ import com.nexo.domain.discover.DiscoverLanguageFilter
 import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.discover.applyClientFilters
+import com.nexo.domain.discover.deduplicateCatalogBooksByTitle
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
@@ -297,11 +298,7 @@ class DiscoverSectionViewModel(
                     val result = fetchPage(page)
                     _uiState.update { state ->
                         if (append) {
-                            val merged = ArrayList(state.books)
-                            val seen = HashSet(merged.map { it.id })
-                            for (book in result.results) {
-                                if (seen.add(book.id)) merged.add(book)
-                            }
+                            val merged = deduplicateCatalogBooksByTitle(state.books + result.results)
                             state.copy(
                                 status = DiscoverStatus.LOADED,
                                 books = merged,
@@ -310,14 +307,15 @@ class DiscoverSectionViewModel(
                                 activePage = page,
                             )
                         } else {
+                            val deduped = deduplicateCatalogBooksByTitle(result.results)
                             state.copy(
                                 status =
-                                    if (result.results.isEmpty()) {
+                                    if (deduped.isEmpty()) {
                                         DiscoverStatus.EMPTY
                                     } else {
                                         DiscoverStatus.LOADED
                                     },
-                                books = result.results,
+                                books = deduped,
                                 totalCount = result.totalCount,
                                 nextPage = result.nexoPage,
                                 activePage = page,

@@ -28,6 +28,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,15 +49,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.nexo.R
-import com.nexo.data.audiobook.ParakeetTranscriptionEngine
 import com.nexo.data.audiobook.TranscriptionModels
-import com.nexo.data.audiobook.TranscriptionRuntimeUnavailableException
-import com.nexo.data.audiobook.WhisperTranscriptionEngine
 import com.nexo.data.session.DefinitionPreferences
 import com.nexo.data.session.TranslationPreferences
 import com.nexo.domain.model.AudiobookHighlightRange
@@ -216,27 +217,54 @@ private fun AudiobookPlayerContent(
         }
     val currentTranscript = transcriptStore.transcriptFor(currentTrack)
     val transcriptPositionMs = state.positionMs
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var canGenerateTranscript by remember(controller) {
+        mutableStateOf(
+            isLocalTranscriptionAvailable(defaultTranscriptionEngines(controller.parakeetEngine)) &&
+                controller.transcriptionManager != null,
+        )
+    }
+    DisposableEffect(lifecycleOwner, controller) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    canGenerateTranscript =
+                        isLocalTranscriptionAvailable(defaultTranscriptionEngines(controller.parakeetEngine)) &&
+                        controller.transcriptionManager != null
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     val loadTranscript: () -> Unit = { transcriptPicker.launch("*/*") }
     val generateTranscript: () -> Unit = {
         val track = controller.state.value.currentTrack
         val manager = controller.transcriptionManager
-        if (track == null || manager == null) {
-            transcriptStore.statusMessage = TranscriptionRuntimeUnavailableException("whisper").message
+        if (track == null || manager == null || !canGenerateTranscript) {
+            transcriptStore.statusMessage = null
         } else {
-            val model = TranscriptionModels.resolveOrDefault(TranscriptionPreferences(context).activeModelId())
-            val engine =
-                if (model.engine == "parakeet") {
-                    ParakeetTranscriptionEngine()
+            val preferredModel = TranscriptionModels.resolveOrDefault(TranscriptionPreferences(context).activeModelId())
+            val preferredEngine = transcriptionEngineForModel(preferredModel.engine, controller.parakeetEngine)
+            val resolvedModel =
+                if (preferredEngine.isAvailable()) {
+                    preferredModel
                 } else {
-                    WhisperTranscriptionEngine()
+                    TranscriptionModels.all.firstOrNull {
+                        transcriptionEngineForModel(it.engine, controller.parakeetEngine).isAvailable()
+                    } ?: preferredModel
                 }
-            scope.launch {
-                transcriptStore.generateTranscript(
-                    track = track,
-                    engine = engine,
-                    modelDir = manager.modelDir(model.id),
-                    language = null,
-                )
+            val engine = transcriptionEngineForModel(resolvedModel.engine, controller.parakeetEngine)
+            if (engine.isAvailable()) {
+                scope.launch {
+                    transcriptStore.generateTranscript(
+                        track = track,
+                        engine = engine,
+                        modelDir = manager.modelDir(resolvedModel.id),
+                        language = null,
+                    )
+                }
             }
         }
     }
@@ -305,6 +333,7 @@ private fun AudiobookPlayerContent(
                         onOpenSpeed = { showSpeedSheet = true },
                         onDownloadOffline = controller.offlineDownload::download,
                         onCancelOfflineDownload = controller.offlineDownload::cancel,
+                        onRemoveOfflineAudio = controller::removeOfflineAudio,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                     FollowAlongPeekCard(
@@ -341,6 +370,7 @@ private fun AudiobookPlayerContent(
                         transcriptPositionMs = transcriptPositionMs,
                         transcriptStatus = transcriptStore.statusMessage,
                         transcriptSyncing = transcriptStore.syncing,
+                        canGenerateTranscript = canGenerateTranscript,
                         onLoadTranscript = loadTranscript,
                         onGenerateTranscript = generateTranscript,
                         onSeekToCue = seekToCue,
@@ -375,6 +405,7 @@ private fun AudiobookPlayerContent(
                     transcriptPositionMs = transcriptPositionMs,
                     transcriptStatus = transcriptStore.statusMessage,
                     transcriptSyncing = transcriptStore.syncing,
+                    canGenerateTranscript = canGenerateTranscript,
                     onLoadTranscript = loadTranscript,
                     onGenerateTranscript = generateTranscript,
                     onSeekToCue = seekToCue,
@@ -437,6 +468,8 @@ private fun AudiobookPlayerContent(
                 controller.seekTo(index, 0L)
                 showChaptersSheet = false
             },
+            onDownloadChapter = controller::downloadChapter,
+            onDeleteChapterDownload = controller::deleteChapterDownload,
             onDismiss = { showChaptersSheet = false },
         )
     }
@@ -446,12 +479,16 @@ private fun AudiobookPlayerContent(
             currentSpeed = state.playbackSpeed,
             skipSilence = state.skipSilence,
             volumeBoost = state.volumeBoost,
+            skipBackSeconds = state.skipBackSeconds,
+            skipForwardSeconds = state.skipForwardSeconds,
             onSelectSpeed = { speed ->
                 controller.setPlaybackSpeed(speed)
                 showSpeedSheet = false
             },
             onToggleSkipSilence = controller::setSkipSilence,
             onSelectVolumeBoost = controller::setVolumeBoost,
+            onSelectSkipBackSeconds = controller::setSkipBackSeconds,
+            onSelectSkipForwardSeconds = controller::setSkipForwardSeconds,
             onDismiss = { showSpeedSheet = false },
         )
     }

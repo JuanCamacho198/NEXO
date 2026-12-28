@@ -8,6 +8,7 @@
   import RotateCw from 'lucide-svelte/icons/rotate-cw';
   import SkipBack from 'lucide-svelte/icons/skip-back';
   import SkipForward from 'lucide-svelte/icons/skip-forward';
+  import Trash2 from 'lucide-svelte/icons/trash-2';
   import Wifi from 'lucide-svelte/icons/wifi';
   import SafeCover from '$lib/features/library/components/SafeCover.svelte';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
@@ -38,6 +39,7 @@
     onSetPlaybackRate,
     onAddBookmark,
     onDownloadOffline,
+    onRemoveOfflineAudio = undefined,
   }: {
     book: ReaderBook;
     t: Translate;
@@ -53,6 +55,7 @@
     onSetPlaybackRate: (rate: AudiobookPlaybackRate) => void;
     onAddBookmark: () => void;
     onDownloadOffline: () => void;
+    onRemoveOfflineAudio?: () => void;
   } = $props();
 
   const currentTrack = $derived(player.currentTrack);
@@ -175,13 +178,13 @@
       </button>
       <button
         type="button"
-        onclick={() => player.skipBack15s()}
-        aria-label={t('audiobook.player.skipBack15')}
+        onclick={() => player.skipBack()}
+        aria-label={t('audiobook.player.skipBackSeconds', { seconds: player.skipBackSeconds })}
         data-testid="audiobook-player-skip-back"
         class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 text-xs font-medium text-(--color-primary) transition-all hover:scale-[1.03] hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
       >
         <RotateCcw size={16} strokeWidth={2} aria-hidden="true" />
-        <span class="tabular-nums">-15s</span>
+        <span class="tabular-nums">-{player.skipBackSeconds}s</span>
       </button>
       <button
         type="button"
@@ -199,13 +202,15 @@
       </button>
       <button
         type="button"
-        onclick={() => player.skipForward30s()}
-        aria-label={t('audiobook.player.skipForward30')}
+        onclick={() => player.skipForward()}
+        aria-label={t('audiobook.player.skipForwardSeconds', {
+          seconds: player.skipForwardSeconds,
+        })}
         data-testid="audiobook-player-skip-forward"
         class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 text-xs font-medium text-(--color-primary) transition-all hover:scale-[1.03] hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
       >
         <RotateCw size={16} strokeWidth={2} aria-hidden="true" />
-        <span class="tabular-nums">+30s</span>
+        <span class="tabular-nums">+{player.skipForwardSeconds}s</span>
       </button>
       <button
         type="button"
@@ -227,11 +232,16 @@
         sleepTimerRemainingMs={player.sleepTimerRemainingMs}
         skipSilence={player.skipSilence}
         volumeBoost={player.volumeBoost}
+        effectsRequireOffline={player.effectsRequireOffline}
+        skipBackSeconds={player.skipBackSeconds}
+        skipForwardSeconds={player.skipForwardSeconds}
         {onOpenChapters}
         {onSetSleepTimer}
         {onSetPlaybackRate}
         onToggleSkipSilence={() => player.toggleSkipSilence()}
         onCycleVolumeBoost={() => player.cycleVolumeBoost()}
+        onSetSkipBackSeconds={(seconds) => player.setSkipBackSeconds(seconds)}
+        onSetSkipForwardSeconds={(seconds) => player.setSkipForwardSeconds(seconds)}
         {onAddBookmark}
       />
     </div>
@@ -272,6 +282,18 @@
         >
           <Download size={13} strokeWidth={2.2} aria-hidden="true" />
           {t('audiobook.player.downloadOffline')}
+        </button>
+      {/if}
+      {#if !player.isDownloadingOffline && player.hasRemovableOfflineAudio && onRemoveOfflineAudio}
+        <button
+          type="button"
+          onclick={onRemoveOfflineAudio}
+          disabled={player.isRemovingOfflineAudio}
+          data-testid="audiobook-player-remove-offline"
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-2.5 py-1 text-xs font-medium text-(--color-secondary) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <Trash2 size={12} strokeWidth={2} aria-hidden="true" />
+          {t('audiobook.player.removeOfflineKeepStreaming')}
         </button>
       {/if}
       {#if player.offlineDownloadError}

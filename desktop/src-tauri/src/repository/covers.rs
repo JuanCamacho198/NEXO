@@ -13,9 +13,9 @@ use crate::error::{AppError, AppResult};
 use crate::filename::book_path_segment;
 use crate::models::BookCoverDto;
 
-pub(super) fn upsert_book_cover_from_file(
+pub(super) fn upsert_book_cover_from_file_in_dir(
     repo: &LibraryRepository,
-    app: &tauri::AppHandle,
+    app_data_dir: &Path,
     book_id: &str,
     source_cover_path: &Path,
 ) -> AppResult<BookCoverDto> {
@@ -29,7 +29,7 @@ pub(super) fn upsert_book_cover_from_file(
         )));
     }
 
-    let covers_dir = resolve_covers_dir(repo, app)?;
+    let covers_dir = crate::layout::resolved_covers_dir(app_data_dir);
     fs::create_dir_all(&covers_dir)?;
     let extension = source_cover_path
         .extension()
@@ -103,9 +103,20 @@ pub(super) fn upsert_book_cover_from_file(
     })
 }
 
-pub(super) fn upsert_book_cover_from_bytes(
+pub(super) fn upsert_book_cover_from_file(
     repo: &LibraryRepository,
     app: &tauri::AppHandle,
+    book_id: &str,
+    source_cover_path: &Path,
+) -> AppResult<BookCoverDto> {
+    let app_data_dir =
+        app.path().app_data_dir().map_err(|err| AppError::InvalidInput(err.to_string()))?;
+    upsert_book_cover_from_file_in_dir(repo, &app_data_dir, book_id, source_cover_path)
+}
+
+pub(super) fn upsert_book_cover_from_bytes_in_dir(
+    repo: &LibraryRepository,
+    app_data_dir: &Path,
     book_id: &str,
     data: &[u8],
     mime_type: Option<&str>,
@@ -126,7 +137,7 @@ pub(super) fn upsert_book_cover_from_bytes(
         AppError::InvalidInput(format!("Unsupported cover mime type: {}", normalized_mime))
     })?;
 
-    let covers_dir = resolve_covers_dir(repo, app)?;
+    let covers_dir = crate::layout::resolved_covers_dir(app_data_dir);
     fs::create_dir_all(&covers_dir)?;
     // Same safe segment as the book file: `:` cannot reach the filesystem.
     let stem = book_path_segment(book_id.trim());
@@ -193,10 +204,16 @@ pub(super) fn upsert_book_cover_from_bytes(
     })
 }
 
-fn resolve_covers_dir(_repo: &LibraryRepository, app: &tauri::AppHandle) -> AppResult<PathBuf> {
+pub(super) fn upsert_book_cover_from_bytes(
+    repo: &LibraryRepository,
+    app: &tauri::AppHandle,
+    book_id: &str,
+    data: &[u8],
+    mime_type: Option<&str>,
+) -> AppResult<BookCoverDto> {
     let app_data_dir =
         app.path().app_data_dir().map_err(|err| AppError::InvalidInput(err.to_string()))?;
-    Ok(crate::layout::resolved_covers_dir(&app_data_dir))
+    upsert_book_cover_from_bytes_in_dir(repo, &app_data_dir, book_id, data, mime_type)
 }
 
 fn deferred_cleanup_queue_path(
@@ -316,6 +333,41 @@ pub(super) fn find_cover_source_path(book_source_path: &Path) -> Option<PathBuf>
     }
 
     None
+}
+
+pub(super) fn find_audiobook_folder_cover(source_paths: &[PathBuf]) -> Option<PathBuf> {
+    const FOLDER_COVER_NAMES: [&str; 7] = [
+        "cover.jpg",
+        "cover.jpeg",
+        "cover.png",
+        "cover.webp",
+        "folder.jpg",
+        "folder.png",
+        "front.jpg",
+    ];
+
+    let first = source_paths.first()?;
+    if let Some(parent) = first.parent() {
+        if let Ok(entries) = fs::read_dir(parent) {
+            let mut file_map: Vec<(String, PathBuf)> = Vec::new();
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    file_map.push((name.to_ascii_lowercase(), path));
+                }
+            }
+            for wanted in FOLDER_COVER_NAMES {
+                if let Some((_, matched)) = file_map.iter().find(|(lower, _)| lower == wanted) {
+                    return Some(matched.clone());
+                }
+            }
+        }
+    }
+
+    find_cover_source_path(first)
 }
 
 fn mime_type_from_extension(ext: &str) -> &'static str {

@@ -20,6 +20,8 @@ enum class AudiobookVolumeBoost(
 data class AudiobookAudioSettings(
     val skipSilence: Boolean = false,
     val volumeBoost: AudiobookVolumeBoost = AudiobookVolumeBoost.OFF,
+    val skipBackSeconds: Int = DEFAULT_SKIP_BACK_SECONDS,
+    val skipForwardSeconds: Int = DEFAULT_SKIP_FORWARD_SECONDS,
 )
 
 interface AudiobookAudioSettingsStore {
@@ -37,6 +39,16 @@ class SharedPreferencesAudiobookAudioSettingsStore(
         AudiobookAudioSettings(
             skipSilence = prefs.getBoolean(KEY_SKIP_SILENCE, false),
             volumeBoost = AudiobookVolumeBoost.fromName(prefs.getString(KEY_VOLUME_BOOST, null)),
+            skipBackSeconds =
+                prefs
+                    .getInt(KEY_SKIP_BACK_SECONDS, DEFAULT_SKIP_BACK_SECONDS)
+                    .takeIf { it in AUDIOBOOK_SKIP_INTERVAL_SECONDS }
+                    ?: DEFAULT_SKIP_BACK_SECONDS,
+            skipForwardSeconds =
+                prefs
+                    .getInt(KEY_SKIP_FORWARD_SECONDS, DEFAULT_SKIP_FORWARD_SECONDS)
+                    .takeIf { it in AUDIOBOOK_SKIP_INTERVAL_SECONDS }
+                    ?: DEFAULT_SKIP_FORWARD_SECONDS,
         )
 
     override fun save(settings: AudiobookAudioSettings) {
@@ -44,6 +56,8 @@ class SharedPreferencesAudiobookAudioSettingsStore(
             .edit()
             .putBoolean(KEY_SKIP_SILENCE, settings.skipSilence)
             .putString(KEY_VOLUME_BOOST, settings.volumeBoost.name)
+            .putInt(KEY_SKIP_BACK_SECONDS, settings.skipBackSeconds)
+            .putInt(KEY_SKIP_FORWARD_SECONDS, settings.skipForwardSeconds)
             .apply()
     }
 
@@ -51,6 +65,8 @@ class SharedPreferencesAudiobookAudioSettingsStore(
         const val PREFS_NAME = "audiobook_audio_settings"
         const val KEY_SKIP_SILENCE = "skip_silence"
         const val KEY_VOLUME_BOOST = "volume_boost"
+        const val KEY_SKIP_BACK_SECONDS = "skip_back_seconds"
+        const val KEY_SKIP_FORWARD_SECONDS = "skip_forward_seconds"
     }
 }
 

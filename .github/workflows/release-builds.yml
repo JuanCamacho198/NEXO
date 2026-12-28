@@ -776,7 +776,7 @@ jobs:
             fi
           done
 
-      - name: Build release APK + AAB
+      - name: Build release APK + AAB + ASR plugin
         # --no-daemon and the explicit VFS flag mirror the anti-hang settings
         # documented in android/AGENTS.md. Configuration cache stays on
         # (org.gradle.configuration-cache=true in gradle.properties); the
@@ -789,7 +789,8 @@ jobs:
             -Dorg.gradle.vfs.watch=false \
             -PupdateFeedUrl="https://github.com/JuanCamacho198/NEXO/releases/download/android-latest/latest-android.json" \
             :app:assembleRelease \
-            :app:bundleRelease
+            :app:bundleRelease \
+            :asr-plugin:assembleRelease
 
       - name: Verify release mapping
         # Separate invocation ON PURPOSE: mapping.txt is an output of
@@ -803,17 +804,19 @@ jobs:
             -Dorg.gradle.vfs.watch=false \
             :app:verifyReleaseMapping
 
-      - name: Upload APK + AAB to the release
+      - name: Upload APK + AAB + ASR plugin to the release
         # The release record was created by release-please seconds after the
         # tag ref existed — minutes before this step — so no retry loop is
-        # needed. Names carry the tag so three releases' assets never collide.
+        # needed. Main app names carry the tag so releases' assets never collide;
+        # the optional ASR plugin uses the fixed asset name expected by the app.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           APK=android/app/build/outputs/apk/release/app-release.apk
           AAB=android/app/build/outputs/bundle/release/app-release.aab
-          for f in "${APK}" "${AAB}"; do
+          ASR_APK=android/asr-plugin/build/outputs/apk/release/asr-plugin-release.apk
+          for f in "${APK}" "${AAB}" "${ASR_APK}"; do
             if [ ! -f "${f}" ]; then
               echo "::error::Expected build output missing: ${f}"
               exit 1
@@ -821,14 +824,17 @@ jobs:
           done
           cp "${APK}" "nexo-${GITHUB_REF_NAME}.apk"
           cp "${AAB}" "nexo-${GITHUB_REF_NAME}.aab"
+          cp "${ASR_APK}" "nexo-asr-plugin-arm64.apk"
           gh release upload "${GITHUB_REF_NAME}" \
             "nexo-${GITHUB_REF_NAME}.apk" \
             "nexo-${GITHUB_REF_NAME}.aab" \
+            "nexo-asr-plugin-arm64.apk" \
             --clobber
 
       - name: Publish Android update feed (latest-android.json)
         # Producer for the Android feed contracted in docs/release-update-feed.md
-        # (section 3 shape). The APK URL is deterministic (uploaded above), so
+        # (section 3 shape), plus optional `asrPlugin` metadata for the on-device
+        # ASR plugin APK. The APK URLs are deterministic (uploaded above), so
         # this runs after a successful upload. versionCode mirrors the
         # major*10000 + minor*100 + patch formula in app/build.gradle.kts.
         env:
@@ -840,17 +846,26 @@ jobs:
           IFS=. read -r MAJOR MINOR PATCH <<< "${VERSION}"
           VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
           APK_OUT=android/app/build/outputs/apk/release/app-release.apk
+          ASR_APK=nexo-asr-plugin-arm64.apk
+          ASR_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/nexo-asr-plugin-arm64.apk"
+          ASR_SIZE="$(stat -c%s "${ASR_APK}")"
+          ASR_SHA256="$(sha256sum "${ASR_APK}" | awk '{print $1}')"
           NOTES="$(gh release view "${TAG}" --json body --jq '.body')"
           jq -n \
             --arg version "${VERSION}" \
             --argjson versionCode "${VERSION_CODE}" \
             --arg notes "${NOTES}" \
             --arg pubDate "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --arg url "https://github.com/JuanCamacho198/NEXO/releases/download/${TAG}/nexo-${TAG}.apk" \
+            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/nexo-${TAG}.apk" \
             --argjson size "$(stat -c%s "${APK_OUT}")" \
+            --arg asrUrl "${ASR_URL}" \
+            --argjson asrVersionCode "${VERSION_CODE}" \
+            --argjson asrSize "${ASR_SIZE}" \
+            --arg asrSha256 "${ASR_SHA256}" \
             '{version: $version, versionCode: $versionCode, notes: $notes,
               pubDate: $pubDate, channel: "stable",
-              assets: [{url: $url, abi: "universal", size: $size}]}' \
+              assets: [{url: $url, abi: "universal", size: $size}],
+              asrPlugin: {url: $asrUrl, versionCode: $asrVersionCode, size: $asrSize, sha256: $asrSha256}}' \
             > latest-android.json
           gh release upload "${TAG}" latest-android.json --clobber
 
@@ -861,10 +876,23 @@ jobs:
         # version, so the build would say "up to date" forever. Builds released
         # before this change did bake their own tag's URL, so the script also
         # overwrites the feed file of every OLDER android-v* release and those
-        # installs learn about this one. It verifies the stable URL afterwards.
+        # installs learn about this one. It also publishes the optional ASR
+        # plugin APK to android-latest and verifies the stable URL afterwards.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/release/publish-android-updater-feed.sh "${GITHUB_REF_NAME}" latest-android.json
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#android-v}"
+          IFS=. read -r MAJOR MINOR PATCH <<< "${VERSION}"
+          VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          ASR_APK=nexo-asr-plugin-arm64.apk
+          ASR_PLUGIN_PATH="${ASR_APK}" \
+          ASR_PLUGIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/nexo-asr-plugin-arm64.apk" \
+          ASR_PLUGIN_VERSION_CODE="${VERSION_CODE}" \
+          ASR_PLUGIN_SIZE="$(stat -c%s "${ASR_APK}")" \
+          ASR_PLUGIN_SHA256="$(sha256sum "${ASR_APK}" | awk '{print $1}')" \
+            bash scripts/release/publish-android-updater-feed.sh "${GITHUB_REF_NAME}" latest-android.json
 
       - name: Build and publish SHA256SUMS.txt
         # Same contract as the desktop job's checksums step, without the fan-in

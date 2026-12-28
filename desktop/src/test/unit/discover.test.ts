@@ -740,6 +740,81 @@ describe('desktop-descubrir Phase 3.3 — skeleton, offline retry, discover rout
     expect(state.rails[0]?.kind).toBe('Loaded');
   });
 
+  it('deduplicates search results by normalized title across pages, keeping relevance order and preferring covered editions', async () => {
+    const mkBook = (id: string, title: string, coverUrl: string | null): CatalogBook => ({
+      id,
+      provider: BUILTIN_GUTENDEX,
+      title,
+      authors: ['Author'],
+      coverUrl,
+      languages: ['en'],
+      subjects: ['Science fiction'],
+      downloadUrl: null,
+    });
+    const page1: CatalogBook[] = [
+      mkBook('gutendex:84', 'Frankenstein', 'https://covers.example.org/84.jpg'),
+      mkBook('gutendex:42', 'The Strange Case of Dr. Jekyll and Mr. Hyde', null),
+      mkBook('gutendex:35', 'The Time Machine', 'https://covers.example.org/35.jpg'),
+      mkBook(
+        'gutendex:43',
+        'the strange case of dr jekyll and mr hyde!',
+        'https://covers.example.org/43.jpg',
+      ),
+    ];
+    const page2: CatalogBook[] = [
+      mkBook(
+        'gutendex:44',
+        'The Strange Case of Dr. Jekyll and Mr. Hyde.',
+        'https://covers.example.org/44.jpg',
+      ),
+      mkBook('gutendex:99', 'Dune', 'https://covers.example.org/99.jpg'),
+    ];
+    const provider: CatalogProvider = {
+      async search(_query, page): Promise<PagedResult> {
+        return page === 1
+          ? { results: page1, nexoPage: 2, totalCount: 6 }
+          : { results: page2, nexoPage: null, totalCount: 6 };
+      },
+      async getDetails(id): Promise<CatalogBook> {
+        throw catalogError('NOT_FOUND', id);
+      },
+      async featured(): Promise<PagedResult> {
+        return { results: [], nexoPage: null, totalCount: 0 };
+      },
+      supportsFeatured(): boolean {
+        return false;
+      },
+      async topic(): Promise<PagedResult> {
+        return { results: [], nexoPage: null, totalCount: 0 };
+      },
+      supportsTopic(): boolean {
+        return false;
+      },
+      async searchSource(): Promise<PagedResult> {
+        return { results: [], nexoPage: null, totalCount: 0 };
+      },
+      resolveDownloadUrl(): string {
+        throw catalogError('UNAVAILABLE_DOWNLOAD', 'unused');
+      },
+      listSources(): CatalogSourceInfo[] {
+        return [{ sourceId: BUILTIN_GUTENDEX, name: 'Gutendex', kind: 'builtin' }];
+      },
+    };
+    const state = new DiscoverDomainState(provider);
+
+    state.setQuery('science fiction');
+    await state.searchFirstPage();
+    expect(state.books.map((b) => b.id)).toEqual(['gutendex:84', 'gutendex:43', 'gutendex:35']);
+
+    await state.loadNextPage();
+    expect(state.books.map((b) => b.id)).toEqual([
+      'gutendex:84',
+      'gutendex:43',
+      'gutendex:35',
+      'gutendex:99',
+    ]);
+  });
+
   it('discover route literal typechecks and AppRouter renders DiscoverScreen', () => {
     homeState.setRoute('discover');
     expect(homeState.route).toBe('discover');

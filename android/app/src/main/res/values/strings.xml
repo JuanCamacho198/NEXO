@@ -1052,7 +1052,13 @@
     <string name="audiobook_player_pause">Pause</string>
     <string name="audiobook_player_skip_back">Skip back 15 seconds</string>
     <string name="audiobook_player_skip_back_seconds">15</string>
+    <string name="audiobook_player_skip_back_seconds_desc">Skip back %1$d seconds</string>
     <string name="audiobook_player_skip_forward">Skip forward 30 seconds</string>
+    <string name="audiobook_player_skip_forward_seconds_desc">Skip forward %1$d seconds</string>
+    <string name="audiobook_player_skip_back_interval">Skip back interval</string>
+    <string name="audiobook_player_skip_forward_interval">Skip forward interval</string>
+    <string name="audiobook_player_skip_interval_seconds">%1$ds</string>
+    <string name="audiobook_player_mini_close">Stop and close mini player</string>
     <string name="audiobook_player_previous_chapter">Previous chapter</string>
     <string name="audiobook_player_next_chapter">Next chapter</string>
     <string name="audiobook_player_speed_button">%1$sx</string>
@@ -1082,6 +1088,9 @@
     <string name="audiobook_player_downloading_offline">Downloading for offline...</string>
     <string name="audiobook_player_download_failed">Download failed. Tap to retry.</string>
     <string name="audiobook_player_available_offline">Available offline</string>
+    <string name="audiobook_player_download_chapter">Download chapter</string>
+    <string name="audiobook_player_delete_chapter_download">Remove chapter download</string>
+    <string name="audiobook_player_remove_offline_keep_streaming">Remove offline download (keep streaming)</string>
     <string name="audiobook_player_follow_along">Follow along</string>
     <string name="audiobook_player_follow_tab_audio">Audio</string>
     <string name="audiobook_player_follow_tab_text">Text</string>
@@ -1093,7 +1102,14 @@
     <string name="audiobook_player_follow_text_title">Follow along text</string>
     <string name="audiobook_player_follow_text_placeholder">Transcript and synchronized text will appear here in a future update.</string>
     <string name="audiobook_player_transcript_empty">No transcript loaded for this chapter yet.</string>
-    <string name="audiobook_player_transcript_load">Load transcript (.vtt / .txt)</string>
+    <string name="audiobook_player_transcript_load">Import transcript (.vtt / .srt)</string>
+    <string name="audiobook_player_transcript_desktop_hint">Automatic local transcription is available on NEXO Desktop and syncs here automatically. On Android you can import .vtt or .srt files manually.</string>
+    <string name="audiobook_player_transcript_search_placeholder">Search transcript…</string>
+    <string name="audiobook_player_transcript_search_no_matches">0 matches</string>
+    <string name="audiobook_player_transcript_search_count">%1$d/%2$d (%3$d)</string>
+    <string name="audiobook_player_transcript_search_prev">Previous match</string>
+    <string name="audiobook_player_transcript_search_next">Next match</string>
+    <string name="audiobook_player_transcript_search_clear">Clear search</string>
     <string name="audiobook_player_transcript_generate">Generate transcript</string>
     <string name="audiobook_player_transcript_syncing">Syncing transcript...</string>
     <string name="audiobook_player_audio_settings_title">Audio settings</string>
@@ -1137,4 +1153,14 @@
     <string name="settings_transcription_size">~%1$s</string>
     <string name="settings_transcription_active_badge">Active</string>
     <string name="settings_transcription_failed">Download failed</string>
+    <string name="settings_transcription_android_notice">Automatic local AI transcription is available on NEXO Desktop and syncs automatically to Android. On Android you can import .vtt or .srt transcript files manually from the player.</string>
+    <string name="settings_transcription_plugin_notice">Install the optional on-device AI engine to generate chapter transcripts right on Android. Desktop .vtt transcripts also sync automatically, and you can import .vtt or .srt files manually from the player.</string>
+    <string name="settings_transcription_install_engine">Install transcription engine (~27 MB)</string>
+    <string name="settings_transcription_launch_install">Install downloaded engine</string>
+    <string name="settings_transcription_engine_active">Transcription engine active</string>
+    <string name="settings_transcription_permission_notice">Allow NEXO to install apps from unknown sources to finish installing the transcription engine.</string>
+    <string name="settings_transcription_open_permission">Allow app installs</string>
+    <string name="settings_transcription_plugin_failed">Could not download the transcription engine. Check your connection and try again.</string>
+    <string name="settings_transcription_retry">Retry</string>
+    <string name="settings_transcription_desktop_only">Desktop only</string>
 </resources>

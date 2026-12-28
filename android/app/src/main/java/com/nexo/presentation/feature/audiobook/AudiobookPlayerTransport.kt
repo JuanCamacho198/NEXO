@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -38,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -73,12 +73,12 @@ internal fun PrimaryTransportRow(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.Replay,
-                    contentDescription = stringResource(R.string.audiobook_player_skip_back),
+                    contentDescription = stringResource(R.string.audiobook_player_skip_back_seconds_desc, state.skipBackSeconds),
                     tint = colors.textPrimary,
                     modifier = Modifier.size(if (compact) 26.dp else 30.dp),
                 )
                 Text(
-                    text = stringResource(R.string.audiobook_player_skip_back_seconds),
+                    text = state.skipBackSeconds.toString(),
                     color = colors.textPrimary,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
@@ -105,12 +105,23 @@ internal fun PrimaryTransportRow(
             )
         }
         IconButton(onClick = controller::skipForward30s) {
-            Icon(
-                imageVector = Icons.Rounded.Forward30,
-                contentDescription = stringResource(R.string.audiobook_player_skip_forward),
-                tint = colors.textPrimary,
-                modifier = Modifier.size(if (compact) 26.dp else 30.dp),
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Replay,
+                    contentDescription = stringResource(R.string.audiobook_player_skip_forward_seconds_desc, state.skipForwardSeconds),
+                    tint = colors.textPrimary,
+                    modifier =
+                        Modifier
+                            .size(if (compact) 26.dp else 30.dp)
+                            .scale(scaleX = -1f, scaleY = 1f),
+                )
+                Text(
+                    text = state.skipForwardSeconds.toString(),
+                    color = colors.textPrimary,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
         IconButton(onClick = controller::nextChapter) {
             Icon(

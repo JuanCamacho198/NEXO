@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <queries>
+        <package android:name="com.nexo" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name">
+
+        <service
+            android:name=".NexoAsrService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.nexo.asr.ACTION_TRANSCRIBE" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

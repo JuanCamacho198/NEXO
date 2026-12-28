@@ -1,8 +1,12 @@
 <script lang="ts">
+  import ChevronDown from 'lucide-svelte/icons/chevron-down';
+  import ChevronUp from 'lucide-svelte/icons/chevron-up';
   import Headphones from 'lucide-svelte/icons/headphones';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
+  import Search from 'lucide-svelte/icons/search';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import Upload from 'lucide-svelte/icons/upload';
+  import X from 'lucide-svelte/icons/x';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import type { DictionaryCaptureFeedback } from '$lib/shared/dictionary/captureFromSelection';
   import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
@@ -22,6 +26,8 @@
   import AudiobookSelectionMenu from './AudiobookSelectionMenu.svelte';
   import { type AudiobookHighlightRange } from './audiobookHighlightRange';
   import { buildKaraokeGroups, type KaraokePart } from './audiobookKaraokeGroups';
+  import { findMatchingCueIndices, splitTextBySearchQuery } from './audiobookTranscriptSearch';
+  import type { BatchTranscriptionProgress } from './audiobookTranscriptionStore.svelte';
   import type {
     AudiobookHighlightCreateInput,
     AudiobookHighlightPatch,
@@ -66,6 +72,7 @@
     isDownloadingRuntime = false,
     runtimePercent = 0,
     isDownloadingModel = false,
+    batchProgress = null,
     linkedEpub = null,
     epubCandidates = [],
     epubChapterText = null,
@@ -78,6 +85,8 @@
     onSeekCue,
     onTranscriptFile,
     onGenerateTranscript = () => {},
+    onTranscribeWholeBook = undefined,
+    onCancelBatchTranscription = undefined,
     onRequestModelSetup = undefined,
     onLinkEpub = undefined,
     onUnlinkEpub = undefined,
@@ -107,6 +116,7 @@
     isDownloadingRuntime?: boolean;
     runtimePercent?: number;
     isDownloadingModel?: boolean;
+    batchProgress?: BatchTranscriptionProgress | null;
     linkedEpub?: { id: string; title: string } | null;
     epubCandidates?: ReadonlyArray<{ id: string; title: string; author?: string | null }>;
     epubChapterText?: string | null;
@@ -119,6 +129,8 @@
     onSeekCue: (startMs: number) => void;
     onTranscriptFile: (file: File) => void;
     onGenerateTranscript?: () => void;
+    onTranscribeWholeBook?: () => void;
+    onCancelBatchTranscription?: () => void;
     onRequestModelSetup?: () => void;
     onLinkEpub?: (epubBookId: string) => void;
     onUnlinkEpub?: () => void;
@@ -148,10 +160,78 @@
   let showModelGuide = $state(false);
   let showEpubPicker = $state(false);
   let autoScrollPaused = $state(false);
+  let searchQuery = $state('');
+  let searchMatchCursor = $state(0);
   let selectionMenu = $state<SelectionMenuState | null>(null);
   let editingNote = $state<NoteEditorState | null>(null);
   let wasPlayingBeforeOverlay = false;
   let overlayPauseActive = false;
+
+  const trimmedSearchQuery = $derived(searchQuery.trim());
+  const isSearchActive = $derived(trimmedSearchQuery.length > 0);
+  const matchingCueIndices = $derived(
+    isSearchActive ? findMatchingCueIndices(cues, trimmedSearchQuery) : [],
+  );
+  const visibleCues = $derived.by((): Array<{ cue: AudiobookCue; index: number }> => {
+    if (!isSearchActive) {
+      return cues.map((cue, index) => ({ cue, index }));
+    }
+    return matchingCueIndices.map((index) => ({ cue: cues[index]!, index }));
+  });
+  const currentSearchCueIndex = $derived(
+    matchingCueIndices.length > 0
+      ? (matchingCueIndices[searchMatchCursor % matchingCueIndices.length] ?? -1)
+      : -1,
+  );
+  const searchCountLabel = $derived(
+    matchingCueIndices.length === 1
+      ? t('audiobook.player.searchResultOne')
+      : t('audiobook.player.searchResultsCount', { count: matchingCueIndices.length }),
+  );
+
+  $effect(() => {
+    void trimmedSearchQuery;
+    void trackIndex;
+    searchMatchCursor = 0;
+  });
+
+  function scrollCueIndexIntoView(index: number): void {
+    if (index < 0 || !cueContainer) return;
+    const item = cueContainer.querySelector<HTMLElement>(
+      `[data-testid="audiobook-player-cue-${index}"]`,
+    );
+    item?.scrollIntoView?.({
+      behavior: reducedMotion ? 'auto' : 'smooth',
+      block: 'center',
+    });
+  }
+
+  function stepSearchMatch(delta: 1 | -1): void {
+    const total = matchingCueIndices.length;
+    if (total === 0) return;
+    autoScrollPaused = true;
+    searchMatchCursor = (searchMatchCursor + delta + total) % total;
+    const targetCueIndex = matchingCueIndices[searchMatchCursor];
+    if (targetCueIndex !== undefined) {
+      scrollCueIndexIntoView(targetCueIndex);
+    }
+  }
+
+  function handleSearchKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter') {
+      if (matchingCueIndices.length === 0) return;
+      event.preventDefault();
+      if (event.shiftKey) {
+        stepSearchMatch(-1);
+      } else {
+        const cue = cues[currentSearchCueIndex];
+        if (cue) onSeekCue(cue.startMs);
+      }
+    } else if (event.key === 'Escape' && searchQuery !== '') {
+      event.preventDefault();
+      searchQuery = '';
+    }
+  }
 
   $effect(() => {
     if (activeModelInstalled) showModelGuide = false;
@@ -583,19 +663,56 @@
         </p>
       {/if}
     </div>
-    <label
-      class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover)"
-    >
-      <input
-        type="file"
-        accept=".vtt,.txt,text/vtt,text/plain"
-        class="sr-only"
-        data-testid="audiobook-player-transcript-input"
-        onchange={handleTranscriptInput}
-      />
-      <Upload size={14} strokeWidth={2} aria-hidden="true" />
-      <span>{t('audiobook.player.loadTranscript')}</span>
-    </label>
+    <div class="flex flex-wrap items-center gap-1.5">
+      {#if batchProgress}
+        <div
+          data-testid="audiobook-player-batch-progress"
+          class="inline-flex items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary)"
+        >
+          <LoaderCircle size={13} strokeWidth={2.2} class="animate-spin" aria-hidden="true" />
+          <span class="tabular-nums">
+            {t('audiobook.player.transcribingBookProgress', {
+              current: Math.min(batchProgress.total, batchProgress.current + 1),
+              total: batchProgress.total,
+            })}
+          </span>
+          {#if onCancelBatchTranscription}
+            <button
+              type="button"
+              data-testid="audiobook-player-batch-cancel"
+              onclick={onCancelBatchTranscription}
+              class="ml-1 cursor-pointer rounded-full border border-(--audiobook-glass-border) px-2 py-0.5 text-[11px] font-medium text-(--color-secondary) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none"
+            >
+              {t('audiobook.player.cancelBatchTranscription')}
+            </button>
+          {/if}
+        </div>
+      {:else if onTranscribeWholeBook && cues.length > 0}
+        <button
+          type="button"
+          data-testid="audiobook-player-transcribe-whole-book"
+          disabled={isGeneratingTranscript}
+          onclick={onTranscribeWholeBook}
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
+        >
+          <Sparkles size={13} strokeWidth={2} aria-hidden="true" />
+          <span>{t('audiobook.player.transcribeWholeBook')}</span>
+        </button>
+      {/if}
+      <label
+        class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover)"
+      >
+        <input
+          type="file"
+          accept=".vtt,.txt,text/vtt,text/plain"
+          class="sr-only"
+          data-testid="audiobook-player-transcript-input"
+          onchange={handleTranscriptInput}
+        />
+        <Upload size={14} strokeWidth={2} aria-hidden="true" />
+        <span>{t('audiobook.player.loadTranscript')}</span>
+      </label>
+    </div>
   </div>
 
   {#if transcriptError}
@@ -687,6 +804,84 @@
   {/if}
 
   {#if cues.length > 0}
+    <div
+      data-testid="audiobook-transcript-search"
+      class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-2.5 py-1.5"
+    >
+      <Search
+        size={14}
+        strokeWidth={2}
+        class="shrink-0 text-(--color-text-muted)"
+        aria-hidden="true"
+      />
+      <input
+        type="search"
+        bind:value={searchQuery}
+        onkeydown={handleSearchKeydown}
+        placeholder={t('audiobook.player.searchTranscriptPlaceholder')}
+        aria-label={t('audiobook.player.searchTranscriptPlaceholder')}
+        data-testid="audiobook-transcript-search-input"
+        class="min-w-0 flex-1 bg-transparent text-xs text-(--color-primary) placeholder:text-(--color-text-muted) focus:outline-none"
+      />
+      {#if isSearchActive}
+        <span
+          data-testid="audiobook-transcript-search-count"
+          class="shrink-0 text-[11px] font-medium tabular-nums text-(--color-text-muted)"
+        >
+          {#if matchingCueIndices.length > 0}
+            {searchMatchCursor + 1}/{matchingCueIndices.length} · {searchCountLabel}
+          {:else}
+            {searchCountLabel}
+          {/if}
+        </span>
+        <div class="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            data-testid="audiobook-transcript-search-prev"
+            disabled={matchingCueIndices.length === 0}
+            onclick={() => stepSearchMatch(-1)}
+            aria-label={t('audiobook.player.searchPrevMatch')}
+            title={t('audiobook.player.searchPrevMatch')}
+            class="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
+          >
+            <ChevronUp size={14} strokeWidth={2} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            data-testid="audiobook-transcript-search-next"
+            disabled={matchingCueIndices.length === 0}
+            onclick={() => stepSearchMatch(1)}
+            aria-label={t('audiobook.player.searchNextMatch')}
+            title={t('audiobook.player.searchNextMatch')}
+            class="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none disabled:cursor-default disabled:opacity-40"
+          >
+            <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            data-testid="audiobook-transcript-search-clear"
+            onclick={() => (searchQuery = '')}
+            aria-label={t('audiobook.player.searchTranscriptClear')}
+            title={t('audiobook.player.searchTranscriptClear')}
+            class="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none"
+          >
+            <X size={13} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
+      {/if}
+    </div>
+
+    {#snippet searchMarkedText(text: string)}
+      {#if isSearchActive}
+        {#each splitTextBySearchQuery(text, trimmedSearchQuery) as segment, segIndex (segIndex)}
+          {#if segment.match}<mark
+              data-testid="audiobook-transcript-search-mark"
+              class="rounded-xs bg-amber-300/45 px-0.5 text-inherit">{segment.text}</mark
+            >{:else}{segment.text}{/if}
+        {/each}
+      {:else}{text}{/if}
+    {/snippet}
+
     {#snippet wordPart(part: KaraokePart, activeCue: boolean, activeWord: number)}
       {#if activeCue && part.wordIndex !== null}
         {@const state = karaokeState(part.wordIndex, activeWord)}
@@ -695,55 +890,77 @@
           data-karaoke-state={state}
           data-testid={part.isWholeWord ? `audiobook-karaoke-word-${part.wordIndex}` : undefined}
           style={karaokeWordStyle(state)}
-          class="transition-[opacity,background-color,box-shadow] duration-150">{part.text}</span
+          class="transition-[opacity,background-color,box-shadow] duration-150"
+          >{@render searchMarkedText(part.text)}</span
         >
-      {:else}{part.text}{/if}
+      {:else}{@render searchMarkedText(part.text)}{/if}
     {/snippet}
-    <div bind:this={cueContainer} class="flex flex-col gap-1.5" data-testid="audiobook-player-cues">
-      {#each cues as cue, index (index)}
-        {@const active = index === activeCueIndex}
-        {@const words = active ? (resolvedCueWords[index] ?? []) : []}
-        {@const groups = buildKaraokeGroups(cue.text, highlights, trackIndex, cue.startMs, words)}
-        <div
-          role="button"
-          tabindex="0"
-          data-testid={`audiobook-player-cue-${index}`}
-          data-cue-index={index}
-          data-active={active ? 'true' : 'false'}
-          data-karaoke-active={active ? 'true' : 'false'}
-          aria-current={active ? 'true' : undefined}
-          onclick={() => handleCueClick(cue)}
-          onkeydown={(event) => handleCueKeydown(event, cue)}
-          onmouseup={(event) => handleCueMouseUp(event, index)}
-          style={active
-            ? 'background: color-mix(in srgb, var(--audiobook-accent) 20%, transparent); border-color: color-mix(in srgb, var(--audiobook-accent) 45%, transparent); box-shadow: inset 3px 0 0 0 var(--audiobook-accent);'
-            : undefined}
-          class="cursor-pointer rounded-2xl border px-3.5 py-3 text-left text-sm leading-relaxed transition-colors focus-visible:outline-none {active
-            ? 'text-(--color-primary)'
-            : 'border-transparent text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
-        >
-          {#each groups as group (group.key)}{#if group.highlight}<button
-                type="button"
-                data-testid={`audiobook-saved-highlight-${group.highlight.id}`}
-                data-highlight-id={group.highlight.id}
-                data-saved-highlight="true"
-                onclick={(event) => handleHighlightClick(event, group.highlight!.id)}
-                style="background-color: color-mix(in srgb, {group.highlight
-                  .color} 48%, transparent); color: inherit; font: inherit;"
-                class="inline cursor-pointer rounded-sm border-none px-0.5 transition-shadow hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
-                >{#each group.parts as part (part.key)}{@render wordPart(
+
+    {#if isSearchActive && visibleCues.length === 0}
+      <p
+        data-testid="audiobook-transcript-search-empty"
+        class="m-0 rounded-2xl border border-dashed border-(--audiobook-glass-border) bg-(--audiobook-tile) px-4 py-5 text-center text-xs text-(--color-text-muted)"
+      >
+        {t('audiobook.player.searchNoMatches')}
+      </p>
+    {:else}
+      <div
+        bind:this={cueContainer}
+        class="flex flex-col gap-1.5"
+        data-testid="audiobook-player-cues"
+      >
+        {#each visibleCues as { cue, index } (index)}
+          {@const active = index === activeCueIndex}
+          {@const isCurrentSearchMatch = isSearchActive && index === currentSearchCueIndex}
+          {@const words = active ? (resolvedCueWords[index] ?? []) : []}
+          {@const groups = buildKaraokeGroups(cue.text, highlights, trackIndex, cue.startMs, words)}
+          <div
+            role="button"
+            tabindex="0"
+            data-testid={`audiobook-player-cue-${index}`}
+            data-cue-index={index}
+            data-active={active ? 'true' : 'false'}
+            data-karaoke-active={active ? 'true' : 'false'}
+            data-search-match={isSearchActive ? 'true' : undefined}
+            data-search-current={isCurrentSearchMatch ? 'true' : undefined}
+            aria-current={active ? 'true' : undefined}
+            onclick={() => handleCueClick(cue)}
+            onkeydown={(event) => handleCueKeydown(event, cue)}
+            onmouseup={(event) => handleCueMouseUp(event, index)}
+            style={active
+              ? 'background: color-mix(in srgb, var(--audiobook-accent) 20%, transparent); border-color: color-mix(in srgb, var(--audiobook-accent) 45%, transparent); box-shadow: inset 3px 0 0 0 var(--audiobook-accent);'
+              : isCurrentSearchMatch
+                ? 'background: color-mix(in srgb, var(--audiobook-accent) 10%, transparent); border-color: color-mix(in srgb, var(--audiobook-accent) 40%, transparent);'
+                : undefined}
+            class="cursor-pointer rounded-2xl border px-3.5 py-3 text-left text-sm leading-relaxed transition-colors focus-visible:outline-none {active
+              ? 'text-(--color-primary)'
+              : isCurrentSearchMatch
+                ? 'text-(--color-primary)'
+                : 'border-transparent text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
+          >
+            {#each groups as group (group.key)}{#if group.highlight}<button
+                  type="button"
+                  data-testid={`audiobook-saved-highlight-${group.highlight.id}`}
+                  data-highlight-id={group.highlight.id}
+                  data-saved-highlight="true"
+                  onclick={(event) => handleHighlightClick(event, group.highlight!.id)}
+                  style="background-color: color-mix(in srgb, {group.highlight
+                    .color} 48%, transparent); color: inherit; font: inherit;"
+                  class="inline cursor-pointer rounded-sm border-none px-0.5 transition-shadow hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
+                  >{#each group.parts as part (part.key)}{@render wordPart(
+                      part,
+                      active,
+                      activeWordIndex,
+                    )}{/each}</button
+                >{:else}{#each group.parts as part (part.key)}{@render wordPart(
                     part,
                     active,
                     activeWordIndex,
-                  )}{/each}</button
-              >{:else}{#each group.parts as part (part.key)}{@render wordPart(
-                  part,
-                  active,
-                  activeWordIndex,
-                )}{/each}{/if}{/each}
-        </div>
-      {/each}
-    </div>
+                  )}{/each}{/if}{/each}
+          </div>
+        {/each}
+      </div>
+    {/if}
     {#if autoScrollPaused}
       <div class="pointer-events-none sticky bottom-2 z-20 flex justify-center">
         <button
@@ -824,7 +1041,7 @@
           <button
             type="button"
             data-testid="audiobook-player-generate-transcript"
-            disabled={isGeneratingTranscript}
+            disabled={isGeneratingTranscript || batchProgress !== null}
             onclick={handleGenerateClick}
             class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-(--audiobook-accent) px-3.5 py-2 text-xs font-semibold text-(--audiobook-accent-ink) transition-transform hover:scale-[1.03] focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
           >
@@ -836,6 +1053,18 @@
               {t('audiobook.player.generateTranscript')}
             {/if}
           </button>
+          {#if onTranscribeWholeBook && !batchProgress}
+            <button
+              type="button"
+              data-testid="audiobook-player-transcribe-whole-book"
+              disabled={isGeneratingTranscript}
+              onclick={onTranscribeWholeBook}
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-3.5 py-2 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
+            >
+              <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
+              {t('audiobook.player.transcribeWholeBook')}
+            </button>
+          {/if}
           {#if activeModelLabel}
             <span class="text-micro text-(--color-text-muted)">
               {t('audiobook.player.activeTranscriptionModel', { model: activeModelLabel })}

@@ -33,6 +33,7 @@ import {
   type CatalogBook,
   type CatalogFilterOptions,
   type CatalogLanguageCode,
+  type CatalogSortOrder,
 } from './CatalogProvider';
 
 export const LIBRIVOX_API_BASE_URL = 'https://librivox.org/api/feed/audiobooks/';
@@ -221,6 +222,70 @@ export function mapLibriVoxBook(
   return book;
 }
 
+function numericLibriVoxId(book: CatalogBook): number {
+  const raw = book.id.startsWith(LIBRIVOX_ID_PREFIX)
+    ? book.id.slice(LIBRIVOX_ID_PREFIX.length)
+    : book.id;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function titleMatchRank(title: string, queryLower: string): number {
+  const normalized = title.trim().toLowerCase();
+  if (normalized === queryLower) return 0;
+  if (normalized.startsWith(queryLower)) return 1;
+  return 2;
+}
+
+/**
+ * Merges parallel title and author search results, deduplicating by book id
+ * while prioritizing exact/prefix title matches first and capping to `limit`.
+ */
+export function mergeLibriVoxSearchResults(
+  query: string,
+  titleBooks: readonly CatalogBook[],
+  authorBooks: readonly CatalogBook[],
+  limit: number,
+): CatalogBook[] {
+  const queryLower = query.trim().toLowerCase();
+  const rankedTitle = [...titleBooks].sort(
+    (a, b) => titleMatchRank(a.title, queryLower) - titleMatchRank(b.title, queryLower),
+  );
+  const seen = new Set<string>();
+  const merged: CatalogBook[] = [];
+  for (const book of [...rankedTitle, ...authorBooks]) {
+    if (seen.has(book.id)) continue;
+    seen.add(book.id);
+    merged.push(book);
+    if (merged.length >= limit) break;
+  }
+  return merged;
+}
+
+/**
+ * Orders a LibriVox featured page according to `sort`:
+ * - `newest`: descending numeric LibriVox id (most recently catalogued first).
+ * - `popular`: descending total duration (`totaltimesecs`) so full audiobooks
+ *   surface ahead of short clips, with newer id as tie-breaker.
+ * - `relevance` / omitted: preserves feed order.
+ */
+export function sortLibriVoxFeatured(
+  books: readonly CatalogBook[],
+  sort?: CatalogSortOrder,
+): CatalogBook[] {
+  if (sort === 'newest') {
+    return [...books].sort((a, b) => numericLibriVoxId(b) - numericLibriVoxId(a));
+  }
+  if (sort === 'popular') {
+    return [...books].sort((a, b) => {
+      const durationDiff = (b.durationSeconds ?? 0) - (a.durationSeconds ?? 0);
+      if (durationDiff !== 0) return durationDiff;
+      return numericLibriVoxId(b) - numericLibriVoxId(a);
+    });
+  }
+  return [...books];
+}
+
 export class LibriVoxDataSource {
   constructor(
     // Rust-backed by default: the default transport is `fetchCatalogFeed`, the
@@ -260,10 +325,31 @@ export class LibriVoxDataSource {
     }
   }
 
+  private buildBaseParams(
+    limit: number,
+    offset: number,
+    filters?: CatalogFilterOptions,
+  ): URLSearchParams {
+    const params = new URLSearchParams({
+      format: 'json',
+      extended: '1',
+      limit: String(limit),
+      offset: String(offset),
+    });
+    if (filters?.language) params.set('lang', LIBRIVOX_LANGUAGES[filters.language]);
+    return params;
+  }
+
+  private mapFeedBooks(feed: LibriVoxFeedResponse): CatalogBook[] {
+    return (feed.books ?? [])
+      .map((record) => mapLibriVoxBook(record, ''))
+      .filter((book): book is CatalogBook => book !== null);
+  }
+
   /**
-   * Search (by title) or browse the catalog. `page` is 1-based; the API's
-   * `offset`/`limit` pair carry it. `totalCount` is what the page proved
-   * exists, since the API reports no grand total.
+   * Search (by title and author in parallel) or browse the catalog. `page` is
+   * 1-based; the API's `offset`/`limit` pair carry it. `totalCount` is what the
+   * page proved exists, since the API reports no grand total.
    */
   async search(
     query: string,
@@ -273,33 +359,51 @@ export class LibriVoxDataSource {
   ): Promise<{ books: CatalogBook[]; totalCount: number }> {
     const limit = clampPageSize(pageSize);
     const offset = (Math.max(1, page) - 1) * limit;
-    const params = new URLSearchParams({
-      format: 'json',
-      extended: '1',
-      limit: String(limit),
-      offset: String(offset),
-    });
     const trimmed = query.trim();
-    if (trimmed !== '') params.set('title', trimmed);
-    if (filters?.language) params.set('lang', LIBRIVOX_LANGUAGES[filters.language]);
-    const feed = await this.getFeed(params, SEARCH_DEADLINE_MS);
-    const books = (feed.books ?? [])
-      .map((record) => mapLibriVoxBook(record, ''))
-      .filter((book): book is CatalogBook => book !== null);
+    if (trimmed === '') {
+      const params = this.buildBaseParams(limit, offset, filters);
+      const feed = await this.getFeed(params, SEARCH_DEADLINE_MS);
+      const books = this.mapFeedBooks(feed);
+      return { books, totalCount: offset + books.length };
+    }
+
+    const titleParams = this.buildBaseParams(limit, offset, filters);
+    titleParams.set('title', trimmed);
+    const authorParams = this.buildBaseParams(limit, offset, filters);
+    authorParams.set('author', trimmed);
+
+    const [titleResult, authorResult] = await Promise.allSettled([
+      this.getFeed(titleParams, SEARCH_DEADLINE_MS),
+      this.getFeed(authorParams, SEARCH_DEADLINE_MS),
+    ]);
+
+    if (titleResult.status === 'rejected' && authorResult.status === 'rejected') {
+      throw titleResult.reason;
+    }
+
+    const titleBooks =
+      titleResult.status === 'fulfilled' ? this.mapFeedBooks(titleResult.value) : [];
+    const authorBooks =
+      authorResult.status === 'fulfilled' ? this.mapFeedBooks(authorResult.value) : [];
+    const books = mergeLibriVoxSearchResults(trimmed, titleBooks, authorBooks, limit);
     return { books, totalCount: offset + books.length };
   }
 
   /**
    * Idle Discover browse (empty query): the LibriVox feed is already a curated
-   * public-domain catalog with no keyword filter, so the first page is the
-   * featured list, optionally narrowed by the active language filter.
+   * public-domain catalog with no keyword filter, optionally narrowed by the
+   * active language filter and ordered by `filters.sort`.
    */
   async featured(
     page = 1,
     pageSize = 24,
     filters?: CatalogFilterOptions,
   ): Promise<{ books: CatalogBook[]; totalCount: number }> {
-    return this.search('', page, pageSize, filters);
+    const result = await this.search('', page, pageSize, filters);
+    return {
+      books: sortLibriVoxFeatured(result.books, filters?.sort),
+      totalCount: result.totalCount,
+    };
   }
 
   /**

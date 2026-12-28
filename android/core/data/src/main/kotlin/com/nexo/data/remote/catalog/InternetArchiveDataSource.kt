@@ -21,7 +21,21 @@ const val INTERNET_ARCHIVE_BASE_URL = "https://archive.org"
 const val INTERNET_ARCHIVE_ID_PREFIX = "archive:"
 
 private const val IA_COLLECTION_QUERY = "collection:(audio_bookspoetry)"
+private const val IA_MEDIATYPE_AUDIO_QUERY = "mediatype:(audio)"
 private const val IA_EXCLUDE_LIBRIVOX_QUERY = "NOT collection:(librivoxaudio)"
+
+/** Minimum duration (5 minutes) for featured/browse audiobook shelves. */
+const val MIN_FEATURED_AUDIOBOOK_SECONDS = 300
+
+/** Minimum total item size (500 KB) for featured/browse audiobook shelves. */
+const val MIN_FEATURED_AUDIOBOOK_BYTES = 500_000L
+
+private val OBVIOUS_NOISE_TITLE_RE =
+    Regex(
+        "(?i)\\b(test\\s+(?:recording|audio|upload|file)|(?:audio|mic|sound)\\s+test|prueba\\s+de\\s+(?:audio|sonido)|sound\\s+effects?|ringtones?)\\b|^untitled$",
+    )
+
+private val PLACEHOLDER_AUTHOR_RE = Regex("(?i)^(unknown|n/?a|none|null|undefined|-+)$")
 
 private val IA_LANGUAGE_CLAUSES =
     mapOf(
@@ -87,6 +101,8 @@ data class InternetArchiveDocDto(
     val language: JsonElement? = null,
     val description: JsonElement? = null,
     val downloads: JsonElement? = null,
+    val runtime: JsonElement? = null,
+    @SerialName("item_size") val itemSize: JsonElement? = null,
 )
 
 @Serializable
@@ -122,7 +138,7 @@ fun buildInternetArchiveQuery(
     query: String,
     language: String?,
 ): String {
-    val clauses = mutableListOf(IA_COLLECTION_QUERY, IA_EXCLUDE_LIBRIVOX_QUERY)
+    val clauses = mutableListOf(IA_COLLECTION_QUERY, IA_MEDIATYPE_AUDIO_QUERY, IA_EXCLUDE_LIBRIVOX_QUERY)
     val trimmedQuery = query.trim()
     if (trimmedQuery.isNotEmpty()) {
         val escaped = trimmedQuery.replace("\"", "\\\"")
@@ -151,11 +167,11 @@ fun buildInternetArchiveSearchUrl(
     baseUrl: String = INTERNET_ARCHIVE_BASE_URL,
     featuredSort: CatalogFeaturedSort? = null,
 ): String {
-    val fields = listOf("identifier", "title", "creator", "language", "description", "downloads")
+    val fields = listOf("identifier", "title", "creator", "language", "description", "downloads", "runtime", "item_size")
     val fieldParams = fields.joinToString("&") { "fl[]=$it" }
     val encodedQuery = buildInternetArchiveQuery(query, language).encodeParam()
-    val sortParam =
-        featuredSort?.let { "&sort%5B%5D=${internetArchiveFeaturedSortClause(it).encodeParam()}" }.orEmpty()
+    val effectiveSort = featuredSort ?: CatalogFeaturedSort.POPULAR
+    val sortParam = "&sort%5B%5D=${internetArchiveFeaturedSortClause(effectiveSort).encodeParam()}"
     return "$baseUrl/advancedsearch.php?q=$encodedQuery&$fieldParams$sortParam&page=$page&rows=$pageSize&output=json"
 }
 
@@ -198,11 +214,8 @@ open class InternetArchiveDataSource(
         val url = buildInternetArchiveSearchUrl(query, safePage, size, language, baseUrl, featuredSort)
         val res = transport.getWithRetry(url)
         val parsed = json.decodeFromString<InternetArchiveSearchResponse>(res.body)
-        val books =
-            parsed.response
-                ?.docs
-                .orEmpty()
-                .mapNotNull { mapInternetArchiveSearchDoc(it, baseUrl) }
+        val isFeatured = featuredSort != null || query.trim().isEmpty()
+        val books = filterInternetArchiveSearchDocs(parsed.response?.docs.orEmpty(), isFeatured, baseUrl)
         val total = parsed.response?.numFound?.takeIf { it > 0 } ?: books.size
         return CatalogSearchResult(books, total)
     }
@@ -234,6 +247,10 @@ fun mapInternetArchiveSearchDoc(
             ?.trim()
             .orEmpty()
     if (identifier.isEmpty() || title.isEmpty()) return null
+    val runtimeSeconds =
+        (parseInternetArchiveLengthMs(doc.runtime.firstString()) / 1000L)
+            .toInt()
+            .takeIf { it > 0 }
     return CatalogBook(
         id = INTERNET_ARCHIVE_ID_PREFIX + identifier,
         provider = BUILTIN_INTERNET_ARCHIVE,
@@ -249,7 +266,65 @@ fun mapInternetArchiveSearchDoc(
         downloadUrl = null,
         description = doc.description.firstString()?.takeIf { it.isNotBlank() },
         mediaType = CatalogMediaType.AUDIOBOOK,
+        durationSeconds = runtimeSeconds,
     )
+}
+
+/**
+ * Post-response quality filter for Internet Archive audiobook listings.
+ * - Featured/browse (`isFeatured = true`): drops clips shorter than 5 minutes
+ *   or smaller than 500 KB, drops obvious noise titles, and prefers entries
+ *   with a useful author when at least one survives.
+ * - Direct search (`isFeatured = false`): stays flexible on duration/size,
+ *   drops obvious noise only when clean results exist, and stably ranks entries
+ *   with a useful author ahead of authorless uploads.
+ */
+fun filterInternetArchiveSearchDocs(
+    docs: List<InternetArchiveDocDto>,
+    isFeatured: Boolean,
+    baseUrl: String = INTERNET_ARCHIVE_BASE_URL,
+): List<CatalogBook> {
+    val candidates =
+        docs.mapNotNull { doc ->
+            mapInternetArchiveSearchDoc(doc, baseUrl)?.let { doc to it }
+        }
+    if (candidates.isEmpty()) return emptyList()
+
+    if (isFeatured) {
+        val nonNoise =
+            candidates.filter { (doc, book) ->
+                !isTooShortForFeatured(doc) && !isNoiseDoc(book)
+            }
+        val withAuthor = nonNoise.filter { (_, book) -> hasUsefulAuthor(book.authors) }
+        val chosen = if (withAuthor.isNotEmpty()) withAuthor else nonNoise
+        return chosen.map { it.second }
+    }
+
+    val nonNoise = candidates.filter { (_, book) -> !isNoiseDoc(book) }
+    val pool = if (nonNoise.isNotEmpty()) nonNoise else candidates
+    val withAuthor = pool.filter { (_, book) -> hasUsefulAuthor(book.authors) }
+    val withoutAuthor = pool.filter { (_, book) -> !hasUsefulAuthor(book.authors) }
+    return (withAuthor + withoutAuthor).map { it.second }
+}
+
+private fun hasUsefulAuthor(authors: List<String>): Boolean =
+    authors.any { author ->
+        val trimmed = author.trim()
+        trimmed.isNotEmpty() && !PLACEHOLDER_AUTHOR_RE.matches(trimmed)
+    }
+
+private fun isNoiseDoc(book: CatalogBook): Boolean = OBVIOUS_NOISE_TITLE_RE.containsMatchIn(book.title)
+
+private fun isTooShortForFeatured(doc: InternetArchiveDocDto): Boolean {
+    val runtimeMs = parseInternetArchiveLengthMs(doc.runtime.firstString())
+    if (runtimeMs > 0L && runtimeMs / 1000L < MIN_FEATURED_AUDIOBOOK_SECONDS) return true
+    val itemSize =
+        doc.itemSize
+            .firstString()
+            ?.trim()
+            ?.toLongOrNull() ?: 0L
+    if (itemSize > 0L && itemSize < MIN_FEATURED_AUDIOBOOK_BYTES) return true
+    return false
 }
 
 fun mapInternetArchiveBook(

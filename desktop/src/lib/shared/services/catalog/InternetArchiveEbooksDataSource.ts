@@ -165,7 +165,10 @@ export function buildInternetArchiveEbooksSearchUrl(
   return `${INTERNET_ARCHIVE_ADVANCED_SEARCH_URL}?${params.toString()}`;
 }
 
-function inferSearchFormats(identifier: string, rawFormats: unknown): {
+function inferSearchFormats(
+  identifier: string,
+  rawFormats: unknown,
+): {
   formats: Record<string, string>;
   downloadUrl: string | null;
 } {
@@ -214,7 +217,11 @@ export function resolveArchiveEbookFiles(
     const format = firstText(file.format).toLowerCase();
 
     // Never select DRM / encrypted derivatives.
-    if (lowerName.includes('encrypted') || lowerName.includes('_lcp') || format.includes('encrypted')) {
+    if (
+      lowerName.includes('encrypted') ||
+      lowerName.includes('_lcp') ||
+      format.includes('encrypted')
+    ) {
       continue;
     }
 
@@ -258,10 +265,15 @@ export function resolveArchiveEbookFiles(
   return { formats, downloadUrl };
 }
 
+function isPdfDriveTitle(title: string): boolean {
+  return title.toLowerCase().includes('pdfdrive');
+}
+
 export function mapArchiveEbookSearchDoc(doc: ArchiveEbookSearchDoc): CatalogBook | null {
   const identifier = firstText(doc.identifier);
   if (identifier === '') return null;
   const title = cleanArchiveText(doc.title) || identifier;
+  if (isPdfDriveTitle(title)) return null;
   const { formats, downloadUrl } = inferSearchFormats(identifier, doc.format);
   const book: CatalogBook = {
     id: `${INTERNET_ARCHIVE_EBOOKS_ID_PREFIX}${identifier}`,
@@ -336,7 +348,10 @@ export class InternetArchiveEbooksDataSource {
     try {
       return JSON.parse(body) as T;
     } catch {
-      throw catalogError('UPSTREAM_ERROR', 'internet archive ebooks answered a body that is not JSON');
+      throw catalogError(
+        'UPSTREAM_ERROR',
+        'internet archive ebooks answered a body that is not JSON',
+      );
     }
   }
 
@@ -398,7 +413,8 @@ export class InternetArchiveEbooksDataSource {
     const trimmed = raw.startsWith(INTERNET_ARCHIVE_EBOOKS_ID_PREFIX)
       ? raw.slice(INTERNET_ARCHIVE_EBOOKS_ID_PREFIX.length).trim()
       : raw;
-    if (trimmed === '') throw catalogError('NOT_FOUND', 'internet archive ebook identifier is empty');
+    if (trimmed === '')
+      throw catalogError('NOT_FOUND', 'internet archive ebook identifier is empty');
     const url = `${INTERNET_ARCHIVE_METADATA_BASE_URL}${encodeURIComponent(trimmed)}`;
     const payload = await this.getJson<ArchiveEbookMetadataResponse>(url, DETAIL_DEADLINE_MS);
     if (!payload.metadata && !payload.files) {
