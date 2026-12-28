@@ -356,10 +356,9 @@ async fn download_single_track(
             request = request.header(reqwest::header::RANGE, format!("bytes={existing_len}-"));
         }
 
-        let response = request
-            .send()
-            .await
-            .map_err(|err| AudiobookDownloadError::network(format!("chapter request failed: {err}")))?;
+        let response = request.send().await.map_err(|err| {
+            AudiobookDownloadError::network(format!("chapter request failed: {err}"))
+        })?;
 
         let status = response.status();
         if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE
@@ -384,9 +383,7 @@ async fn download_single_track(
                 .get(reqwest::header::CONTENT_RANGE)
                 .and_then(|val| val.to_str().ok())
                 .and_then(parse_content_range_total)
-                .or_else(|| {
-                    response.content_length().map(|len| start_offset.saturating_add(len))
-                })
+                .or_else(|| response.content_length().map(|len| start_offset.saturating_add(len)))
         } else {
             response.content_length()
         };
@@ -409,7 +406,9 @@ async fn download_single_track(
     } else {
         std::fs::File::create(part_path)
     }
-    .map_err(|err| AudiobookDownloadError::bad_path(format!("failed to open chapter file: {err}")))?;
+    .map_err(|err| {
+        AudiobookDownloadError::bad_path(format!("failed to open chapter file: {err}"))
+    })?;
 
     let mut stream = response.bytes_stream();
     let mut chapter_bytes: u64 = start_offset;
@@ -426,9 +425,8 @@ async fn download_single_track(
         let chunk = match chunk {
             Ok(chunk) => chunk,
             Err(err) => {
-                failed = Some(AudiobookDownloadError::network(format!(
-                    "chapter stream failed: {err}"
-                )));
+                failed =
+                    Some(AudiobookDownloadError::network(format!("chapter stream failed: {err}")));
                 break;
             }
         };
@@ -484,8 +482,9 @@ async fn download_single_track(
     if final_path.exists() {
         let _ = std::fs::remove_file(final_path);
     }
-    std::fs::rename(part_path, final_path)
-        .map_err(|err| AudiobookDownloadError::bad_path(format!("failed to finalize chapter: {err}")))?;
+    std::fs::rename(part_path, final_path).map_err(|err| {
+        AudiobookDownloadError::bad_path(format!("failed to finalize chapter: {err}"))
+    })?;
 
     Ok(chapter_bytes)
 }
@@ -632,8 +631,7 @@ async fn perform_audiobook_transfer(
                 );
             }
             Err(err) => {
-                let phase =
-                    if err.code == ERR_CANCELLED { PHASE_CANCELLED } else { PHASE_FAILED };
+                let phase = if err.code == ERR_CANCELLED { PHASE_CANCELLED } else { PHASE_FAILED };
                 emit_progress(
                     progress,
                     &transfer_id,
@@ -730,7 +728,16 @@ async fn perform_chapter_transfer(
         if meta.is_file() && meta.len() > 0 {
             let bytes = meta.len();
             let final_total = total_bytes.max(bytes);
-            emit_progress(progress, &transfer_id, &book_id, 1, 1, bytes, final_total, PHASE_COMPLETED);
+            emit_progress(
+                progress,
+                &transfer_id,
+                &book_id,
+                1,
+                1,
+                bytes,
+                final_total,
+                PHASE_COMPLETED,
+            );
             return Ok(DownloadedAudiobookTrack {
                 index: input.track.index,
                 local_path: final_path.to_string_lossy().to_string(),
@@ -863,13 +870,11 @@ pub(crate) fn remove_offline_audio_internal(
     let mut any_track_cleared = false;
 
     for track in tracks {
-        let has_remote = track
-            .remote_url
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|url| !url.is_empty());
+        let has_remote =
+            track.remote_url.as_deref().map(str::trim).is_some_and(|url| !url.is_empty());
         if has_remote {
-            let (r, f) = remove_track_files(&dir, track.track_index.max(0) as usize, &track.local_path);
+            let (r, f) =
+                remove_track_files(&dir, track.track_index.max(0) as usize, &track.local_path);
             removed_files += r;
             bytes_freed = bytes_freed.saturating_add(f);
             if !track.local_path.is_empty() {
@@ -898,9 +903,9 @@ pub(crate) fn remove_offline_audio_internal(
     }
 
     if any_track_cleared {
-        repository
-            .save_audiobook_tracks(book_id, updated_tracks)
-            .map_err(|err| AudiobookDownloadError::bad_path(format!("failed to update tracks: {err}")))?;
+        repository.save_audiobook_tracks(book_id, updated_tracks).map_err(|err| {
+            AudiobookDownloadError::bad_path(format!("failed to update tracks: {err}"))
+        })?;
     }
 
     if dir.exists() {
@@ -911,11 +916,7 @@ pub(crate) fn remove_offline_audio_internal(
         }
     }
 
-    Ok(RemoveOfflineAudioResult {
-        book_id: book_id.to_string(),
-        removed_files,
-        bytes_freed,
-    })
+    Ok(RemoveOfflineAudioResult { book_id: book_id.to_string(), removed_files, bytes_freed })
 }
 
 /// Removes the local audio file (and any `.part` file) for a single chapter
@@ -942,11 +943,8 @@ pub(crate) fn delete_chapter_download_internal(
 
     for track in tracks {
         let is_target = track.track_index == track_index as i64;
-        let has_remote = track
-            .remote_url
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|url| !url.is_empty());
+        let has_remote =
+            track.remote_url.as_deref().map(str::trim).is_some_and(|url| !url.is_empty());
         if is_target && has_remote {
             let (r, f) = remove_track_files(&dir, track_index as usize, &track.local_path);
             removed_files += r;
@@ -977,9 +975,9 @@ pub(crate) fn delete_chapter_download_internal(
     }
 
     if any_track_cleared {
-        repository
-            .save_audiobook_tracks(book_id, updated_tracks)
-            .map_err(|err| AudiobookDownloadError::bad_path(format!("failed to update tracks: {err}")))?;
+        repository.save_audiobook_tracks(book_id, updated_tracks).map_err(|err| {
+            AudiobookDownloadError::bad_path(format!("failed to update tracks: {err}"))
+        })?;
     }
 
     if dir.exists() {
@@ -990,11 +988,7 @@ pub(crate) fn delete_chapter_download_internal(
         }
     }
 
-    Ok(RemoveOfflineAudioResult {
-        book_id: book_id.to_string(),
-        removed_files,
-        bytes_freed,
-    })
+    Ok(RemoveOfflineAudioResult { book_id: book_id.to_string(), removed_files, bytes_freed })
 }
 
 #[allow(non_snake_case)]
@@ -1187,8 +1181,7 @@ mod tests {
                                     break;
                                 }
                                 head.extend_from_slice(&buf[..n]);
-                                if head.windows(4).any(|w| w == b"\r\n\r\n") || head.len() >= 8192
-                                {
+                                if head.windows(4).any(|w| w == b"\r\n\r\n") || head.len() >= 8192 {
                                     break;
                                 }
                             }
@@ -1266,7 +1259,10 @@ mod tests {
             "206 Partial Content",
             &[
                 ("Content-Length", part2.len().to_string()),
-                ("Content-Range", format!("bytes {}-{}/{}", part1.len(), full.len() - 1, full.len())),
+                (
+                    "Content-Range",
+                    format!("bytes {}-{}/{}", part1.len(), full.len() - 1, full.len()),
+                ),
             ],
             part2,
         )]);
@@ -1348,7 +1344,8 @@ mod tests {
         let book_id = "book-retry-416";
         let dir = audiobook_download_dir(temp.path(), book_id);
         std::fs::create_dir_all(&dir).expect("mkdir");
-        std::fs::write(dir.join("001.mp3.part"), b"CORRUPT_OVERSIZED_PART_DATA").expect("seed part");
+        std::fs::write(dir.join("001.mp3.part"), b"CORRUPT_OVERSIZED_PART_DATA")
+            .expect("seed part");
 
         let full = b"CLEAN_BODY";
         let server = LoopbackServer::start(vec![
@@ -1392,11 +1389,8 @@ mod tests {
         let ch2_full: Vec<u8> = [ch2_part1.as_slice(), ch2_part2.as_slice()].concat();
 
         // Attempt 1: chapter 1 succeeds (200 OK), chapter 2 sends partial bytes then drops socket.
-        let mut ch2_truncated = http_response(
-            "200 OK",
-            &[("Content-Length", ch2_full.len().to_string())],
-            ch2_part1,
-        );
+        let mut ch2_truncated =
+            http_response("200 OK", &[("Content-Length", ch2_full.len().to_string())], ch2_part1);
         ch2_truncated.truncate = true;
 
         let server1 = LoopbackServer::start(vec![
@@ -1444,12 +1438,7 @@ mod tests {
                 ("Content-Length", ch2_part2.len().to_string()),
                 (
                     "Content-Range",
-                    format!(
-                        "bytes {}-{}/{}",
-                        ch2_part1.len(),
-                        ch2_full.len() - 1,
-                        ch2_full.len()
-                    ),
+                    format!("bytes {}-{}/{}", ch2_part1.len(), ch2_full.len() - 1, ch2_full.len()),
                 ),
             ],
             ch2_part2,

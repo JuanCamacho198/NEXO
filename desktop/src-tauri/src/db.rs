@@ -665,7 +665,9 @@ mod tests {
         let types: Vec<&str> = columns.iter().map(|(_, t)| t.as_str()).collect();
         assert_eq!(
             types,
-            vec!["TEXT", "TEXT", "INTEGER", "TEXT", "TEXT", "TEXT", "INTEGER", "INTEGER", "INTEGER"]
+            vec![
+                "TEXT", "TEXT", "INTEGER", "TEXT", "TEXT", "TEXT", "INTEGER", "INTEGER", "INTEGER"
+            ]
         );
 
         let sql: String = connection

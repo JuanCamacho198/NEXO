@@ -153,8 +153,7 @@ fn parse_mvhd_duration_ms(payload: &[u8]) -> Option<u64> {
             }
             let timescale =
                 u32::from_be_bytes([payload[12], payload[13], payload[14], payload[15]]) as u64;
-            let duration =
-                u32::from_be_bytes([payload[16], payload[17], payload[18], payload[19]]);
+            let duration = u32::from_be_bytes([payload[16], payload[17], payload[18], payload[19]]);
             if duration == u32::MAX {
                 return None;
             }
@@ -247,7 +246,7 @@ fn parse_stts(payload: &[u8]) -> Vec<u64> {
         ]) as u64;
         offset += 8;
         let to_push = sample_count.min(MAX_QT_CHAPTERS.saturating_sub(deltas.len()));
-        deltas.extend(std::iter::repeat(sample_delta).take(to_push));
+        deltas.extend(std::iter::repeat_n(sample_delta, to_push));
     }
     deltas
 }
@@ -257,9 +256,9 @@ fn parse_stsz(payload: &[u8]) -> Vec<u32> {
         return Vec::new();
     }
     let default_size = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]);
-    let sample_count =
-        (u32::from_be_bytes([payload[8], payload[9], payload[10], payload[11]]) as usize)
-            .min(MAX_QT_CHAPTERS);
+    let sample_count = (u32::from_be_bytes([payload[8], payload[9], payload[10], payload[11]])
+        as usize)
+        .min(MAX_QT_CHAPTERS);
     if default_size != 0 {
         return vec![default_size; sample_count];
     }
@@ -639,10 +638,9 @@ pub fn parse_mp4_chapter_info_from_reader<R: Read + Seek>(
         return Mp4ChapterInfo::default();
     };
 
-    let total_duration_ms =
-        find_child_box(reader, moov.payload_start, moov.box_end, b"mvhd")
-            .and_then(|mvhd| read_box_payload(reader, mvhd, MAX_MVHD_BYTES))
-            .and_then(|bytes| parse_mvhd_duration_ms(&bytes));
+    let total_duration_ms = find_child_box(reader, moov.payload_start, moov.box_end, b"mvhd")
+        .and_then(|mvhd| read_box_payload(reader, mvhd, MAX_MVHD_BYTES))
+        .and_then(|bytes| parse_mvhd_duration_ms(&bytes));
 
     let nero_chapters = find_child_box(reader, moov.payload_start, moov.box_end, b"udta")
         .and_then(|udta| find_child_box(reader, udta.payload_start, udta.box_end, b"chpl"))
@@ -780,7 +778,8 @@ mod tests {
 
         // Audio track (id=1) referencing chapter track (id=2) via tref/chap.
         let mut audio_trak_payload = tkhd_v0(1);
-        audio_trak_payload.extend_from_slice(&mp4_box(b"tref", &mp4_box(b"chap", &2u32.to_be_bytes())));
+        audio_trak_payload
+            .extend_from_slice(&mp4_box(b"tref", &mp4_box(b"chap", &2u32.to_be_bytes())));
         let audio_trak = mp4_box(b"trak", &audio_trak_payload);
 
         // Chapter text track (id=2).
