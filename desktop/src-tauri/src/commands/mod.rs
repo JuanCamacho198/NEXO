@@ -254,6 +254,7 @@ fn map_command_error(error: AppError) -> String {
         AppError::DbConstraint(message) => CommandErrorDto::db_constraint(message),
         AppError::SyncConflict(message) => CommandErrorDto::sync_conflict(message),
         AppError::ImportError(message) => CommandErrorDto::import_error(message),
+        AppError::DrmProtected(message) => CommandErrorDto::coded("DRM_PROTECTED", message),
         AppError::ThumbnailFail(message) => CommandErrorDto::thumbnail_error(message),
         AppError::MigrationFail(message) => CommandErrorDto::migration_fail(message),
         AppError::NotFound(message) => CommandErrorDto::not_found(message),

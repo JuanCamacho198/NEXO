@@ -464,9 +464,22 @@ pub fn parse_filename_metadata(filename: &str) -> FilenameMetadata {
     // Extract basename if a path was passed.
     let base = Path::new(filename).file_name().and_then(|n| n.to_str()).unwrap_or(filename).trim();
 
-    // Strip known book extensions (case-insensitive).
+    // Strip known book extensions (case-insensitive, compound `.fb2.zip` first).
     let mut stem = base.to_string();
-    for ext in [".markdown", ".epub", ".html", ".htm", ".pdf", ".txt", ".md"] {
+    for ext in [
+        ".markdown",
+        ".fb2.zip",
+        ".epub",
+        ".html",
+        ".azw3",
+        ".mobi",
+        ".htm",
+        ".pdf",
+        ".txt",
+        ".fb2",
+        ".prc",
+        ".md",
+    ] {
         if stem.len() > ext.len() && stem[stem.len() - ext.len()..].eq_ignore_ascii_case(ext) {
             stem.truncate(stem.len() - ext.len());
             break;

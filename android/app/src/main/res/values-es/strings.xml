@@ -462,6 +462,7 @@
     <string name="home_today_summary_title">Resumen de hoy</string>
     <string name="home_ver_todo">Ver todo</string>
     <string name="home_version_format">v%1$s \u2022 %2$s \u2022 %3$s</string>
+    <string name="import_drm_protected">Este archivo está protegido con DRM y no se puede importar.</string>
     <string name="import_failed">La importación falló: %1$s</string>
     <!-- Import Overlay -->
     <string name="import_overlay_icon_desc">Importando libro</string>
@@ -496,7 +497,7 @@
     <string name="library_filter_label">Filtrar</string>
     <string name="library_import_book">Importar libro</string>
     <string name="library_import_failure">Error al importar: %1$s</string>
-    <string name="library_import_formats">Formatos soportados: EPUB, PDF, TXT, MD, HTML, MP3, M4B</string>
+    <string name="library_import_formats">Formatos soportados: EPUB, PDF, TXT, MD, HTML, FB2, MOBI, AZW3, MP3, M4B</string>
     <string name="library_import_success">Se importó "%1$s"</string>
     <!-- Library -->
     <string name="library_menu_edit_metadata">Editar metadatos</string>

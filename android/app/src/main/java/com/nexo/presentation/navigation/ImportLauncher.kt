@@ -13,6 +13,7 @@ import com.nexo.data.epub.SimpleBookFormat
 import com.nexo.data.epub.SimpleFormatEpubPackager
 import com.nexo.data.storage.AccountStorageLayout
 import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.DrmProtectedBookException
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.util.getContentDisplayName
 import com.nexo.presentation.viewmodel.LibraryViewModel
@@ -47,6 +48,7 @@ fun rememberImportLauncher(
     val layout = AccountStorageLayout(context.filesDir)
     val refusedMessage = stringResource(R.string.import_requires_account)
     val failedMessageTemplate = stringResource(R.string.import_failed)
+    val drmProtectedMessage = stringResource(R.string.import_drm_protected)
     val unsupportedMessage = stringResource(R.string.import_unsupported_format, supportedImportFormatsLabel())
 
     return rememberLauncherForActivityResult(
@@ -112,14 +114,19 @@ fun rememberImportLauncher(
                             is ImportPlan.PackageToEpub -> {
                                 val bookFile = plan.target
                                 bookFile.parentFile?.mkdirs()
-                                withContext(Dispatchers.IO) {
-                                    packageIntoEpub(
-                                        context = context,
-                                        uri = item.uri,
-                                        sourceFormat = plan.sourceFormat,
-                                        fallbackTitle = plan.fallbackTitle,
-                                        target = bookFile,
-                                    )
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        packageIntoEpub(
+                                            context = context,
+                                            uri = item.uri,
+                                            sourceFormat = plan.sourceFormat,
+                                            fallbackTitle = plan.fallbackTitle,
+                                            target = bookFile,
+                                        )
+                                    }
+                                } catch (err: Throwable) {
+                                    bookFile.delete()
+                                    throw err
                                 }
                                 libraryViewModel.importBookFromEpub(
                                     sourcePath = bookFile.absolutePath,
@@ -130,16 +137,20 @@ fun rememberImportLauncher(
                         }
                     }
                 }.onFailure { error ->
-                    android.widget.Toast
-                        .makeText(
-                            context,
-                            String.format(
-                                java.util.Locale.getDefault(),
-                                failedMessageTemplate,
-                                error.message.orEmpty(),
-                            ),
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
+                    if (error is DrmProtectedBookException || error.cause is DrmProtectedBookException) {
+                        showToast(context, drmProtectedMessage)
+                    } else {
+                        android.widget.Toast
+                            .makeText(
+                                context,
+                                String.format(
+                                    java.util.Locale.getDefault(),
+                                    failedMessageTemplate,
+                                    error.message.orEmpty(),
+                                ),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                    }
                 }
             }
         },
@@ -240,7 +251,7 @@ internal fun planImport(
         )
     }
 
-    val simpleFormat = sourceFormat.toSimpleBookFormat() ?: return ImportPlan.Unsupported
+    val simpleFormat = sourceFormat.toSimpleBookFormat(fileName) ?: return ImportPlan.Unsupported
     return ImportPlan.PackageToEpub(
         sourceFormat = simpleFormat,
         target = layout.namedFile(AccountStorageLayout.EPUBS_DIR, userId, "$fallbackTitle.epub"),
@@ -248,10 +259,24 @@ internal fun planImport(
     )
 }
 
-/** The picker's mime list: every MIME type accepted by [ImportSourceFormat]. */
+/**
+ * Fallback MIME types passed to Android's SAF document picker so `.fb2`,
+ * `.fb2.zip`, `.mobi`, `.azw3`, and `.prc` files remain selectable when a
+ * storage provider classifies them generically; [importFormatOf] still rejects
+ * generic `.zip` and `.xml` files after selection.
+ */
+private val PICKER_FALLBACK_MIME_TYPES =
+    listOf(
+        "application/octet-stream",
+        "application/zip",
+        "application/x-zip-compressed",
+        "text/xml",
+        "application/xml",
+    )
+
+/** The picker's mime list: every MIME type accepted by [ImportSourceFormat] plus SAF fallbacks. */
 fun importMimeTypes(): Array<String> =
-    ImportSourceFormat.entries
-        .flatMap { it.mimeTypes }
+    (ImportSourceFormat.entries.flatMap { it.mimeTypes } + PICKER_FALLBACK_MIME_TYPES)
         .distinct()
         .toTypedArray()
 

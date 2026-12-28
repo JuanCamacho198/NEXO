@@ -103,11 +103,7 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
                 continue;
             }
 
-            let Some(importable) = entry_path
-                .extension()
-                .and_then(|value| value.to_str())
-                .and_then(ImportableFormat::from_extension)
-            else {
+            let Some(importable) = ImportableFormat::from_path(&entry_path) else {
                 skipped_unsupported_count += 1;
                 continue;
             };
@@ -133,10 +129,9 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
 
             let file_name_lower = file_name.to_ascii_lowercase();
             let packaged_epub_name_lower = if importable.needs_epub_packaging() {
-                entry_path
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .map(|stem| format!("{}.epub", stem).to_ascii_lowercase())
+                let clean_stem = ImportableFormat::strip_extension(&file_name);
+                (!clean_stem.is_empty())
+                    .then(|| format!("{}.epub", clean_stem).to_ascii_lowercase())
             } else {
                 None
             };
@@ -532,11 +527,21 @@ pub fn import_book(
         AppError::InvalidInput(format!("Failed to create books directory: {}", err))
     })?;
 
-    let stem = source_path
-        .file_stem()
+    let raw_file_name = source_path
+        .file_name()
         .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
         .to_string_lossy()
         .to_string();
+    let stripped_stem = ImportableFormat::strip_extension(&raw_file_name);
+    let stem = if stripped_stem.is_empty() {
+        source_path
+            .file_stem()
+            .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
+            .to_string_lossy()
+            .to_string()
+    } else {
+        stripped_stem.to_string()
+    };
 
     let importable = ImportableFormat::from_path(&source_path);
     let (dest_path, format, packaged_meta) =

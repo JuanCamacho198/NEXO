@@ -59,6 +59,46 @@ class ImportPlanTest {
             ),
             planImport(layout, "user-1", "Article.htm", "text/html"),
         )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.FB2,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Cossacks.epub"),
+                fallbackTitle = "Cossacks",
+            ),
+            planImport(layout, "user-1", "Cossacks.fb2", "application/octet-stream"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.FB2_ZIP,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Crime.epub"),
+                fallbackTitle = "Crime",
+            ),
+            planImport(layout, "user-1", "Crime.fb2.zip", "application/zip"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.MOBI,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Verne.epub"),
+                fallbackTitle = "Verne",
+            ),
+            planImport(layout, "user-1", "Verne.mobi", "application/x-mobipocket-ebook"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.PRC,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Legacy.epub"),
+                fallbackTitle = "Legacy",
+            ),
+            planImport(layout, "user-1", "Legacy.prc", "application/octet-stream"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.AZW3,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Kindle.epub"),
+                fallbackTitle = "Kindle",
+            ),
+            planImport(layout, "user-1", "Kindle.azw3", "application/vnd.amazon.mobi8-ebook"),
+        )
     }
 
     @Test

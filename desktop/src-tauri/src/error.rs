@@ -33,6 +33,9 @@ pub enum AppError {
     #[error("import error: {0}")]
     ImportError(String),
 
+    #[error("drm protected: {0}")]
+    DrmProtected(String),
+
     #[error("thumbnail generation failed: {0}")]
     ThumbnailFail(String),
 
@@ -90,6 +93,7 @@ impl AppError {
             AppError::MigrationFail(_) => false,
             AppError::SyncConflict(_) => true,
             AppError::ImportError(_) => true,
+            AppError::DrmProtected(_) => false,
             AppError::ThumbnailFail(_) => true,
             AppError::InvalidInput(_) => true,
             AppError::Compatibility(_) => true,
@@ -118,6 +122,7 @@ pub enum ErrorCode {
     MigrationFail,
     SyncConflict,
     ImportError,
+    DrmProtected,
     ThumbnailFail,
     NotFound,
     Internal,

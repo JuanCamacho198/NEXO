@@ -31,12 +31,18 @@ enum class SimpleBookFormat(
     TXT(sourceTag = "txt", badgeLabel = "TXT"),
     MARKDOWN(sourceTag = "md", badgeLabel = "MD"),
     HTML(sourceTag = "html", badgeLabel = "HTML"),
+    FB2(sourceTag = "fb2", badgeLabel = "FB2"),
+    FB2_ZIP(sourceTag = "fb2", badgeLabel = "FB2"),
+    MOBI(sourceTag = "mobi", badgeLabel = "MOBI"),
+    AZW3(sourceTag = "azw3", badgeLabel = "AZW3"),
+    PRC(sourceTag = "prc", badgeLabel = "PRC"),
 }
 
 /**
- * Packages `.txt`, `.md`/`.markdown`, and `.html`/`.htm` files into a valid
- * EPUB 3.0 ZIP archive with an uncompressed first `mimetype` entry (as strictly
- * required by Readium and the EPUB 3 specification).
+ * Packages `.txt`, `.md`/`.markdown`, `.html`/`.htm`, `.fb2`/`.fb2.zip`, and
+ * DRM-free `.mobi`/`.azw3`/`.prc` files into a valid EPUB 3.0 ZIP archive with
+ * an uncompressed first `mimetype` entry (as strictly required by Readium and
+ * the EPUB 3 specification).
  */
 object SimpleFormatEpubPackager {
     private const val MIMETYPE_ENTRY = "mimetype"
@@ -62,14 +68,19 @@ object SimpleFormatEpubPackager {
         fallbackTitle: String,
         baseDir: File? = null,
     ): ByteArray {
-        val text = decodeTextWithFallback(input)
         val parsedFallback = FilenameMetadataParser.parse(fallbackTitle)
         val safeFallback = parsedFallback.title.ifBlank { fallbackTitle.trim().ifEmpty { DEFAULT_TITLE } }
         val rawDocument =
             when (format) {
-                SimpleBookFormat.TXT -> TxtConverter.convert(text, safeFallback)
-                SimpleBookFormat.MARKDOWN -> MarkdownConverter.convert(text, safeFallback, baseDir)
-                SimpleBookFormat.HTML -> HtmlConverter.convert(text, safeFallback, baseDir)
+                SimpleBookFormat.TXT -> TxtConverter.convert(decodeTextWithFallback(input), safeFallback)
+                SimpleBookFormat.MARKDOWN -> MarkdownConverter.convert(decodeTextWithFallback(input), safeFallback, baseDir)
+                SimpleBookFormat.HTML -> HtmlConverter.convert(decodeTextWithFallback(input), safeFallback, baseDir)
+                SimpleBookFormat.FB2 -> Fb2Converter.convert(input, isZip = false, fallbackTitle = safeFallback)
+                SimpleBookFormat.FB2_ZIP -> Fb2Converter.convert(input, isZip = true, fallbackTitle = safeFallback)
+                SimpleBookFormat.MOBI,
+                SimpleBookFormat.AZW3,
+                SimpleBookFormat.PRC,
+                -> MobiConverter.convert(input, fallbackTitle = safeFallback)
             }
         val document =
             rawDocument.copy(
@@ -344,7 +355,7 @@ object SimpleFormatEpubPackager {
         buildString {
             appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
             appendLine("""<!DOCTYPE html>""")
-            appendLine("""<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${escapeXmlAttr(language)}">""")
+            appendLine("""<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXmlAttr(language)}">""")
             appendLine("""<head>""")
             appendLine("""  <meta charset="UTF-8"/>""")
             appendLine("""  <title>${escapeXml(title)}</title>""")
@@ -410,6 +421,20 @@ object SimpleFormatEpubPackager {
         img {
           max-width: 100%;
           height: auto;
+        }
+        figure.fb2-image {
+          margin: 1em 0;
+          text-align: center;
+        }
+        .fb2-epigraph {
+          font-style: italic;
+          margin: 1em 0 1em 2em;
+        }
+        .fb2-poem {
+          margin: 1em 0 1em 1.5em;
+        }
+        .fb2-text-author {
+          text-align: right;
         }
         """.trimIndent()
 }

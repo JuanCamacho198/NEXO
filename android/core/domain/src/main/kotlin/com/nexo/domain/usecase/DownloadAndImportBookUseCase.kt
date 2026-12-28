@@ -140,7 +140,16 @@ class DownloadAndImportBookUseCase(
                     trySend(DownloadImportState.Downloading(bytesSoFar, totalBytes))
                 }
 
-                val magicFormat = withContext(ioDispatcher) { formatOf(partFile) }
+                val hintedSimpleFormat = resolveSimpleFormat(selectedOption, url)
+                val rawMagicFormat = withContext(ioDispatcher) { formatOf(partFile) }
+                // .fb2.zip (and zipped .fb2) starts with ZIP magic "PK", so do not
+                // misclassify it as a native EPUB when the source hints FB2.
+                val magicFormat =
+                    if (rawMagicFormat == BookFormat.EPUB && (hintedSimpleFormat == "fb2.zip" || hintedSimpleFormat == "fb2")) {
+                        null
+                    } else {
+                        rawMagicFormat
+                    }
                 val targetFormat: BookFormat
                 val staged: File
                 val libraryFile: File
@@ -163,7 +172,7 @@ class DownloadAndImportBookUseCase(
                     }
                     send(DownloadImportState.Importing)
                 } else {
-                    val simpleFormat = resolveSimpleFormat(selectedOption, url)
+                    val simpleFormat = hintedSimpleFormat
                     val packager = simpleFormatPackager
                     if (simpleFormat == null || packager == null) {
                         send(DownloadImportState.Failure(error = null, unsupportedFormat = true))
@@ -254,11 +263,21 @@ class DownloadAndImportBookUseCase(
                     "txt" -> "txt"
                     "html", "htm", "xhtml" -> "html"
                     "md", "markdown" -> "md"
+                    "fb2.zip", "fb2+zip" -> "fb2.zip"
+                    "fb2" -> "fb2"
+                    "mobi" -> "mobi"
+                    "azw3", "kf8" -> "azw3"
+                    "prc" -> "prc"
                     else -> null
                 }
             }
             val path = url.substringBefore('?').substringBefore('#').lowercase()
             return when {
+                path.endsWith(".fb2.zip") -> "fb2.zip"
+                path.endsWith(".fb2") -> "fb2"
+                path.endsWith(".mobi") -> "mobi"
+                path.endsWith(".azw3") || path.endsWith(".kf8") -> "azw3"
+                path.endsWith(".prc") -> "prc"
                 path.endsWith(".txt") || path.endsWith(".txt.utf-8") || path.endsWith(".txt.utf8") -> "txt"
                 path.endsWith(".html") ||
                     path.endsWith(".htm") ||

@@ -1464,7 +1464,12 @@ export const messagesEs: Record<MessageKey, string> = {
   'import.complete': 'Importacion completa',
   'import.failed': 'Fallo la importacion',
   'import.unsupportedFormat':
-    'Este tipo de archivo no es compatible. Elige un archivo EPUB, PDF, TXT, Markdown o HTML.',
+    'Este tipo de archivo no es compatible. Elige un archivo EPUB, PDF, FB2, MOBI, AZW3, TXT, Markdown o HTML.',
+  'import.drmProtected':
+    'Este libro esta protegido con DRM y no se puede importar. Solo se admiten archivos sin DRM.',
+  'import.dropOverlayTitle': 'Suelta para importar a tu biblioteca',
+  'import.dropOverlaySubtitle': 'EPUB, PDF, FB2, MOBI, AZW3, TXT, Markdown, HTML y audiolibros',
+  'import.dropOverlayUnsupported': 'Formato de archivo no compatible',
   'import.emptyPath': 'Fallo el comando de importacion. La ruta seleccionada esta vacia.',
   'import.bannerImporting': 'Importando «{{name}}»...',
   'import.bannerSuccess': '«{{name}}» se agrego a tu biblioteca',

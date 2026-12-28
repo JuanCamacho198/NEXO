@@ -1,7 +1,8 @@
 import { importBook, type ImportProgress } from '$lib/shared/services/BookImportService';
 import { enrichLibraryBookAfterImport } from '$lib/shared/services/addons/libraryMetadata';
 import { BulkImportService, type BulkImportProgress } from '$lib/shared/services/BulkImportService';
-import { pickFiles, pickFolder } from '$lib/shared/services/FilePicker';
+import { pickFiles, pickFolder, type FilePickerResult } from '$lib/shared/services/FilePicker';
+import { classifyDroppedPaths } from '$lib/shared/services/fileDropImport';
 import { extractPdfMetadata } from '$lib/shared/services/pdfThumbnail';
 import { extractEpubImportMetadata } from '$lib/shared/services/epubImportMetadata';
 import { inferGenreFromText } from '$lib/shared/services/genreHeuristic';
@@ -143,6 +144,49 @@ class BulkImportDomainState {
     if (files.length === 0) {
       return;
     }
+    await this.importSelectedFiles(files);
+  }
+
+  /**
+   * Imports files dropped onto the desktop window via Tauri's `onDragDropEvent`.
+   * Multi-book drops import sequentially so every valid book is added even if
+   * one fails (for example, a DRM-protected MOBI).
+   */
+  async handleDroppedPaths(paths: readonly string[]): Promise<void> {
+    if (paths.length === 0) {
+      return;
+    }
+    const classified = classifyDroppedPaths(paths);
+    if (!classified.hasSupportedFiles) {
+      const firstUnsupported = classified.unsupportedFiles[0];
+      if (firstUnsupported) {
+        this.reportImportError(
+          firstUnsupported.path,
+          i18n.t(get(i18n.locale), 'import.unsupportedFormat'),
+          firstUnsupported.name,
+        );
+      }
+      return;
+    }
+
+    for (const bookFile of classified.bookFiles) {
+      try {
+        await this.importSelectedFiles([bookFile]);
+      } catch {
+        // Error banner & notification were already recorded inside importSelectedFiles.
+      }
+    }
+
+    if (classified.groupedAudioFiles.length > 0) {
+      try {
+        await this.importSelectedFiles(classified.groupedAudioFiles);
+      } catch {
+        // Error banner & notification were already recorded inside importSelectedFiles.
+      }
+    }
+  }
+
+  private async importSelectedFiles(files: FilePickerResult[]): Promise<void> {
     const file = files[0]!;
     const formats = files.map((candidate) => importSourceFormatFromFileName(candidate.name));
     const invalidIndex = formats.findIndex((candidate) => candidate === null);

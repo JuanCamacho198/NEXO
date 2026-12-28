@@ -1435,7 +1435,12 @@ export const messagesEn = {
   'import.complete': 'Import complete',
   'import.failed': 'Import failed',
   'import.unsupportedFormat':
-    'This file type is not supported. Choose an EPUB, PDF, TXT, Markdown, or HTML file.',
+    'This file type is not supported. Choose an EPUB, PDF, FB2, MOBI, AZW3, TXT, Markdown, or HTML file.',
+  'import.drmProtected':
+    'This book is protected by DRM and cannot be imported. Only DRM-free files are supported.',
+  'import.dropOverlayTitle': 'Drop to import into your library',
+  'import.dropOverlaySubtitle': 'EPUB, PDF, FB2, MOBI, AZW3, TXT, Markdown, HTML, and audiobooks',
+  'import.dropOverlayUnsupported': 'Unsupported file format',
   'import.emptyPath': 'Import command failed. Selected file path is empty.',
   'import.bannerImporting': 'Importing «{{name}}»...',
   'import.bannerSuccess': '«{{name}}» added to your library',

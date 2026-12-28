@@ -541,4 +541,76 @@ class DownloadAndImportBookUseCaseTest {
             assertTrue(tempDir.listFiles().orEmpty().isEmpty())
             coVerify(exactly = 0) { importUseCase.invoke(any(), any(), any()) }
         }
+
+    @Test
+    fun fb2ZipDownloadWithPkMagic_packagesViaSimpleFormatInsteadOfNativeEpub() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+            coEvery { importUseCase.invoke(TEST_USER_ID, any(), any()) } returns Result.success(importedBook())
+            var packagedFormat: String? = null
+            val packager =
+                SimpleFormatPackager { _, format, _, outputFile ->
+                    packagedFormat = format
+                    outputFile.writeBytes("PK\u0003\u0004packaged-fb2-epub".toByteArray())
+                }
+            val fb2ZipBook =
+                catalogBook().copy(
+                    downloadUrl = "https://example.org/books/cossacks.fb2.zip",
+                )
+
+            val states =
+                useCase(
+                    downloader = FakeDownloader("PK\u0003\u0004fake-fb2-zip-bytes".toByteArray()),
+                    importUseCase = importUseCase,
+                    repo = repo,
+                    tempDir = tempDir,
+                    dispatcher = dispatcher,
+                    simpleFormatPackager = packager,
+                )(TEST_USER_ID, fb2ZipBook).toList()
+
+            assertTrue(states.last() is DownloadImportState.Success)
+            assertEquals("fb2.zip", packagedFormat)
+            assertEquals(listOf("gutendex1342.epub"), libraryFiles(tempDir))
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+        }
+
+    @Test
+    fun selectedMobiOption_packagesToEpubAndImports() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+            coEvery { importUseCase.invoke(TEST_USER_ID, any(), any()) } returns Result.success(importedBook())
+            var packagedFormat: String? = null
+            val packager =
+                SimpleFormatPackager { _, format, _, outputFile ->
+                    packagedFormat = format
+                    outputFile.writeBytes("PK\u0003\u0004packaged-mobi-epub".toByteArray())
+                }
+            val mobiOption =
+                CatalogDownloadOption(
+                    format = "mobi",
+                    url = "https://example.org/books/1342.mobi",
+                    label = "MOBI",
+                )
+
+            val states =
+                useCase(
+                    downloader = FakeDownloader("MOBI-binary-payload".toByteArray()),
+                    importUseCase = importUseCase,
+                    repo = repo,
+                    tempDir = tempDir,
+                    dispatcher = dispatcher,
+                    simpleFormatPackager = packager,
+                )(TEST_USER_ID, catalogBook(), mobiOption).toList()
+
+            assertTrue(states.last() is DownloadImportState.Success)
+            assertEquals("mobi", packagedFormat)
+            assertEquals(listOf("gutendex1342.epub"), libraryFiles(tempDir))
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+        }
 }

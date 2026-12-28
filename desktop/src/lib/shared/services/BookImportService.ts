@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { toBytes } from '$lib/shared/utils/bytes';
 import { i18n } from '$lib/shared/i18n';
+import type { UiLocale } from '$lib/shared/types';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { ValidationError, validateBookImportInput } from '$lib/shared/validation/importSchemas';
@@ -54,34 +55,45 @@ const normalizeSourcePath = (value: string): string => {
   return trimmed;
 };
 
-const readImportErrorMessage = (error: unknown): string => {
-  if (error instanceof Error && error.message) {
+export const readImportErrorMessage = (error: unknown, locale: UiLocale = 'en'): string => {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : typeof error === 'object' && error !== null
+          ? (() => {
+              const obj = error as { code?: unknown; message?: unknown };
+              if (obj.code === 'DRM_PROTECTED') {
+                return JSON.stringify({ code: 'DRM_PROTECTED' });
+              }
+              return typeof obj.message === 'string' ? obj.message : '';
+            })()
+          : '';
+
+  if (raw.length > 0) {
     try {
-      const parsed = JSON.parse(error.message) as {
+      const parsed = JSON.parse(raw) as {
+        code?: unknown;
         message?: unknown;
       };
+      if (parsed.code === 'DRM_PROTECTED') {
+        return i18n.t(locale, 'import.drmProtected');
+      }
       if (typeof parsed.message === 'string' && parsed.message.length > 0) {
         return parsed.message;
       }
     } catch {
-      return error.message;
+      if (raw.includes('DRM_PROTECTED')) {
+        return i18n.t(locale, 'import.drmProtected');
+      }
+      return raw;
     }
 
-    return error.message;
+    return raw;
   }
 
-  if (typeof error === 'string' && error.length > 0) {
-    return error;
-  }
-
-  if (typeof error === 'object' && error !== null) {
-    const candidate = (error as { message?: unknown }).message;
-    if (typeof candidate === 'string' && candidate.length > 0) {
-      return candidate;
-    }
-  }
-
-  return i18n.t('en', 'errors.importCommandFailed');
+  return i18n.t(locale, 'errors.importCommandFailed');
 };
 
 export async function importBook(
@@ -187,12 +199,13 @@ export async function importBook(
       });
       throw error;
     }
+    const resolvedError = readImportErrorMessage(error, locale);
     onProgress?.({
       status: 'error',
-      message: readImportErrorMessage(error),
+      message: resolvedError,
     });
 
-    throw new Error(readImportErrorMessage(error));
+    throw new Error(resolvedError);
   }
 }
 
