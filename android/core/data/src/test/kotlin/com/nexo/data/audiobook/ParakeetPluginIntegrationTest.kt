@@ -26,8 +26,7 @@ private class FakeAsrPluginGateway(
 
     override suspend fun isModelInstalled(modelId: String): Boolean = modelId in installedModels
 
-    override suspend fun getModelSizeBytes(modelId: String): Long =
-        if (modelId in installedModels) installedModelSizeBytes else 0L
+    override suspend fun getModelSizeBytes(modelId: String): Long = if (modelId in installedModels) installedModelSizeBytes else 0L
 
     override suspend fun deleteModel(modelId: String): Boolean {
         deletedModels += modelId

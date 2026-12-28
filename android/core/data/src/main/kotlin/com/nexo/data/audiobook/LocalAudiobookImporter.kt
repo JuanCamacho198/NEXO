@@ -93,7 +93,11 @@ object AndroidAudiobookMetadataExtractor : AudiobookMetadataExtractor {
 
 internal fun parseAudiobookYear(raw: String): Int? =
     raw.trim().toIntOrNull()?.takeIf { it in 1000..9999 }
-        ?: Regex("\\b(\\d{4})\\b").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+        ?: Regex("\\b(\\d{4})\\b")
+            .find(raw)
+            ?.groupValues
+            ?.get(1)
+            ?.toIntOrNull()
 
 /** Supported local audiobook extensions. */
 fun isSupportedAudiobookFile(file: File): Boolean = file.extension.lowercase() in SUPPORTED_AUDIOBOOK_EXTENSIONS
@@ -200,7 +204,10 @@ fun resolveLocalTrackTitle(
         metaTitle != null &&
             (
                 bookTitle?.trim()?.takeIf { it.isNotEmpty() }?.equals(metaTitle, ignoreCase = true) == true ||
-                    metadata.album?.trim()?.takeIf { it.isNotEmpty() }?.equals(metaTitle, ignoreCase = true) == true
+                    metadata.album
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.equals(metaTitle, ignoreCase = true) == true
             )
     if (metaTitle != null && !matchesBookOrAlbum) {
         return metaTitle

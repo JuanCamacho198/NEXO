@@ -159,16 +159,14 @@ class CompositeCatalogProviderTest {
 
         override fun supportsTopic(): Boolean = true
 
-        override suspend fun getDetails(id: String): CatalogBook =
-            throw catalogError(CatalogErrorCode.NOT_FOUND, "unused")
+        override suspend fun getDetails(id: String): CatalogBook = throw catalogError(CatalogErrorCode.NOT_FOUND, "unused")
 
         override fun resolveDownloadUrl(
             formats: Map<String, String>,
             preferEpub: Boolean,
         ): String = "n/a"
 
-        override fun listSources(): List<CatalogSourceInfo> =
-            listOf(CatalogSourceInfo(BUILTIN_GUTENDEX, PROVIDER_LABEL_GUTENDEX, CatalogSourceKind.BUILTIN))
+        override fun listSources(): List<CatalogSourceInfo> = listOf(CatalogSourceInfo(BUILTIN_GUTENDEX, PROVIDER_LABEL_GUTENDEX, CatalogSourceKind.BUILTIN))
     }
 
     private class FakeInternetArchiveEbooks(
@@ -191,8 +189,7 @@ class CompositeCatalogProviderTest {
             return onSearch(query, page, language)
         }
 
-        override suspend fun getDetails(id: String): CatalogBook =
-            throw catalogError(CatalogErrorCode.NOT_FOUND, "unused")
+        override suspend fun getDetails(id: String): CatalogBook = throw catalogError(CatalogErrorCode.NOT_FOUND, "unused")
 
         override fun resolveDownloadUrl(
             formats: Map<String, String>,

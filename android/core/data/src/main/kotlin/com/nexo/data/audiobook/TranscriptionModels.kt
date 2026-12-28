@@ -147,8 +147,7 @@ class TranscriptionModelManager(
     private val registry: List<TranscriptionModel> = TranscriptionModels.all,
     private val pluginGateway: AsrPluginGateway? = null,
 ) {
-    private fun usesPlugin(modelId: String): Boolean =
-        modelId == TranscriptionModels.PARAKEET_MODEL_ID && pluginGateway?.isPluginInstalled() == true
+    private fun usesPlugin(modelId: String): Boolean = modelId == TranscriptionModels.PARAKEET_MODEL_ID && pluginGateway?.isPluginInstalled() == true
 
     fun models(): List<TranscriptionModel> = registry
 

@@ -198,7 +198,10 @@ open class WikisourceDataSource(
         val res = transport.getWithRetry(url)
         val parsed = json.decodeFromString<MediaWikiPageDetailResponse>(res.body)
         val page =
-            parsed.query?.pages?.values?.firstOrNull { it.missing == null && (it.pageId ?: -1) > 0 }
+            parsed.query
+                ?.pages
+                ?.values
+                ?.firstOrNull { it.missing == null && (it.pageId ?: -1) > 0 }
                 ?: throw catalogError(CatalogErrorCode.NOT_FOUND, "wikisource page unavailable: $rawId")
         return mapWikisourcePageDetail(lang, page, exportBaseUrl, requireCover = false)
             ?: throw catalogError(CatalogErrorCode.NOT_FOUND, "wikisource page unavailable: $rawId")
@@ -315,7 +318,11 @@ fun mapWikisourcePageDetail(
     val title = page.title.trim()
     if (title.isEmpty() || title.contains('/')) return null
 
-    val cover = page.thumbnail?.source?.trim()?.takeIf { it.startsWith("https://") }
+    val cover =
+        page.thumbnail
+            ?.source
+            ?.trim()
+            ?.takeIf { it.startsWith("https://") }
     if (requireCover && cover == null) return null
 
     val cleanLang = normalizeWikisourceLang(lang)
@@ -348,7 +355,6 @@ fun mapWikisourcePageDetail(
     )
 }
 
-private fun normalizeWikisourceLang(raw: String): String =
-    normalizeOpdsLanguage(raw) ?: "en"
+private fun normalizeWikisourceLang(raw: String): String = normalizeOpdsLanguage(raw) ?: "en"
 
 private fun String.encodeWsParam(): String = URLEncoder.encode(this, Charsets.UTF_8.name()).replace("+", "%20")

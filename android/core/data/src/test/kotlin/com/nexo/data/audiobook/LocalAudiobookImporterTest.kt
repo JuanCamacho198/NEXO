@@ -298,7 +298,13 @@ class LocalAudiobookImporterTest {
 
             val result = importer.importAudiobook(TEST_USER_ID, listOf(mp3))
             assertTrue(result.isSuccess)
-            assertTrue(result.getOrThrow().coverPath.orEmpty().startsWith("/covers/"))
+            assertTrue(
+                result
+                    .getOrThrow()
+                    .coverPath
+                    .orEmpty()
+                    .startsWith("/covers/"),
+            )
             assertArrayEquals(coverBytes, coverStorage.savedBytes)
 
             // Also verify folder.png detection when cover.jpg is absent

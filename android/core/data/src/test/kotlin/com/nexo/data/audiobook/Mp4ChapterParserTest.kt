@@ -218,13 +218,20 @@ class Mp4ChapterParserTest {
         }
 
         private fun int32Be(value: Int): ByteArray =
-            ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(value).array()
+            ByteBuffer
+                .allocate(4)
+                .order(ByteOrder.BIG_ENDIAN)
+                .putInt(value)
+                .array()
 
         private fun int64Be(value: Long): ByteArray =
-            ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(value).array()
+            ByteBuffer
+                .allocate(8)
+                .order(ByteOrder.BIG_ENDIAN)
+                .putLong(value)
+                .array()
 
-        private fun int16Be(value: Int): ByteArray =
-            byteArrayOf(((value ushr 8) and 0xFF).toByte(), (value and 0xFF).toByte())
+        private fun int16Be(value: Int): ByteArray = byteArrayOf(((value ushr 8) and 0xFF).toByte(), (value and 0xFF).toByte())
 
         fun syntheticQuickTimeChapterM4b(
             chapters: List<Pair<Long, String>>,

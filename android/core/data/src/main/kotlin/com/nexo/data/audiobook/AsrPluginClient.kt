@@ -193,9 +193,10 @@ class AndroidAsrPluginClient(
                     ) {
                         unlinkDeath()
                         if (cont.isActive) {
-                            val detail = listOfNotNull(code?.takeIf { it.isNotBlank() }, message?.takeIf { it.isNotBlank() })
-                                .joinToString(": ")
-                                .ifBlank { "ASR plugin error" }
+                            val detail =
+                                listOfNotNull(code?.takeIf { it.isNotBlank() }, message?.takeIf { it.isNotBlank() })
+                                    .joinToString(": ")
+                                    .ifBlank { "ASR plugin error" }
                             cont.resume(Result.failure(IllegalStateException(detail)))
                         }
                     }

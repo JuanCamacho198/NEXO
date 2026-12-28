@@ -110,26 +110,27 @@ class AudiobookDownloader(
                         trackDao.getTracksForBook(bookId).associateBy { it.trackIndex }
                     }
                 val initialTrackEntities =
-                    tracks.mapIndexed { index, track ->
-                        val localFile = File(finalDir, trackFileName(index))
-                        val hasCompleteFile = localFile.exists() && localFile.length() > 0L
-                        val existingTrack = existingTracksByIndex[index]
-                        AudiobookTrackEntity(
-                            id = "$bookId:$index",
-                            bookId = bookId,
-                            trackIndex = index,
-                            title = track.title.ifBlank { existingTrack?.title ?: "Chapter ${index + 1}" },
-                            localPath = if (hasCompleteFile) localFile.absolutePath else "",
-                            remoteUrl = track.remoteUrl,
-                            durationMs = track.durationMs,
-                            byteSize =
-                                when {
-                                    track.byteSize > 0L -> track.byteSize
-                                    hasCompleteFile -> localFile.length()
-                                    else -> existingTrack?.byteSize ?: 0L
-                                },
-                        )
-                    }.toMutableList()
+                    tracks
+                        .mapIndexed { index, track ->
+                            val localFile = File(finalDir, trackFileName(index))
+                            val hasCompleteFile = localFile.exists() && localFile.length() > 0L
+                            val existingTrack = existingTracksByIndex[index]
+                            AudiobookTrackEntity(
+                                id = "$bookId:$index",
+                                bookId = bookId,
+                                trackIndex = index,
+                                title = track.title.ifBlank { existingTrack?.title ?: "Chapter ${index + 1}" },
+                                localPath = if (hasCompleteFile) localFile.absolutePath else "",
+                                remoteUrl = track.remoteUrl,
+                                durationMs = track.durationMs,
+                                byteSize =
+                                    when {
+                                        track.byteSize > 0L -> track.byteSize
+                                        hasCompleteFile -> localFile.length()
+                                        else -> existingTrack?.byteSize ?: 0L
+                                    },
+                            )
+                        }.toMutableList()
 
                 val baseBookEntity =
                     BookEntity(
@@ -163,16 +164,17 @@ class AudiobookDownloader(
                             f.exists() && f.length() > 0L
                         }.toSet()
                 val declaredTotalBytes =
-                    tracks.mapIndexed { index, track ->
-                        val declared = track.byteSize.coerceAtLeast(0L)
-                        if (declared > 0L) {
-                            declared
-                        } else if (index in alreadyCompleted) {
-                            File(finalDir, trackFileName(index)).length()
-                        } else {
-                            0L
-                        }
-                    }.sum()
+                    tracks
+                        .mapIndexed { index, track ->
+                            val declared = track.byteSize.coerceAtLeast(0L)
+                            if (declared > 0L) {
+                                declared
+                            } else if (index in alreadyCompleted) {
+                                File(finalDir, trackFileName(index)).length()
+                            } else {
+                                0L
+                            }
+                        }.sum()
 
                 var completedChapters = alreadyCompleted.size
                 var completedBytes =
@@ -293,10 +295,11 @@ class AudiobookDownloader(
                     )
                 }
                 val target = tracks[targetIndex]
-                val remoteUrl = target.remoteUrl?.takeIf { it.isNotBlank() }
-                    ?: return@withContext Result.failure(
-                        CatalogException(CatalogErrorCode.UNAVAILABLE_DOWNLOAD, "chapter has no remoteUrl"),
-                    )
+                val remoteUrl =
+                    target.remoteUrl?.takeIf { it.isNotBlank() }
+                        ?: return@withContext Result.failure(
+                            CatalogException(CatalogErrorCode.UNAVAILABLE_DOWNLOAD, "chapter has no remoteUrl"),
+                        )
 
                 val finalDir = File(audiobooksDir, bookId)
                 if (!finalDir.exists() && !finalDir.mkdirs()) {

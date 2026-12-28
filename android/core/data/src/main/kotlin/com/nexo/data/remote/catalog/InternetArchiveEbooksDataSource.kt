@@ -152,8 +152,16 @@ fun mapInternetArchiveEbookSearchDoc(
     doc: InternetArchiveEbookDocDto,
     baseUrl: String = INTERNET_ARCHIVE_BASE_URL,
 ): CatalogBook? {
-    val identifier = doc.identifier.iaFirstString()?.trim().orEmpty()
-    val title = doc.title.iaFirstString()?.trim().orEmpty()
+    val identifier =
+        doc.identifier
+            .iaFirstString()
+            ?.trim()
+            .orEmpty()
+    val title =
+        doc.title
+            .iaFirstString()
+            ?.trim()
+            .orEmpty()
     if (identifier.isEmpty() || title.isEmpty()) return null
     if (title.contains("pdfdrive", ignoreCase = true)) return null
 
@@ -173,7 +181,11 @@ fun mapInternetArchiveEbookSearchDoc(
         title = title,
         authors = doc.creator.iaStringList(),
         coverUrl = "$baseUrl/services/img/${identifier.encodeIaParam()}",
-        languages = doc.language.iaStringList().mapNotNull(::internetArchiveLanguageCode).distinct(),
+        languages =
+            doc.language
+                .iaStringList()
+                .mapNotNull(::internetArchiveLanguageCode)
+                .distinct(),
         subjects = doc.subject.iaStringList().take(8),
         downloadUrl = options.firstOrNull()?.url,
         description = doc.description.iaFirstString()?.takeIf { it.isNotBlank() },
@@ -192,7 +204,13 @@ fun mapInternetArchiveEbookDetail(
     baseUrl: String = INTERNET_ARCHIVE_BASE_URL,
 ): CatalogBook? {
     val rawId = metadata?.identifier?.takeIf { it.isNotBlank() } ?: identifier
-    val title = metadata?.title.iaFirstString()?.trim().orEmpty().ifEmpty { rawId }
+    val title =
+        metadata
+            ?.title
+            .iaFirstString()
+            ?.trim()
+            .orEmpty()
+            .ifEmpty { rawId }
     val formats = resolveInternetArchiveEbookFormats(rawId, files, baseUrl)
     val options = extractCatalogDownloadOptions(formats)
     if (options.isEmpty()) return null
@@ -210,7 +228,12 @@ fun mapInternetArchiveEbookDetail(
                 .orEmpty()
                 .mapNotNull(::internetArchiveLanguageCode)
                 .distinct(),
-        subjects = metadata?.subject.iaStringList().orEmpty().take(8),
+        subjects =
+            metadata
+                ?.subject
+                .iaStringList()
+                .orEmpty()
+                .take(8),
         downloadUrl = options.firstOrNull()?.url,
         description = metadata?.description.iaFirstString()?.takeIf { it.isNotBlank() },
         isPublicDomain = true,
