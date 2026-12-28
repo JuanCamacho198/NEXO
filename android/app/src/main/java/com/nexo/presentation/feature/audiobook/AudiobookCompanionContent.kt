@@ -704,8 +704,7 @@ internal fun ReadAlongTranscriptSection(
                                                 isFocusedSearchHit -> colors.accentOrange.copy(alpha = 0.09f)
                                                 else -> Color.Transparent
                                             },
-                                        )
-                                        .drawBehind {
+                                        ).drawBehind {
                                             if (active) {
                                                 drawRect(
                                                     color = colors.accentOrange.copy(alpha = 0.85f),

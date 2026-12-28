@@ -2957,7 +2957,10 @@ class DiscoverViewModelTest {
     fun openTopicGenre_returnsScopedRailForCuratedGenreAndNullForUnknown() =
         runTest {
             val vm = DiscoverViewModel(FakeRailProvider())
-            assertTrue(vm.uiState.value.quickGenres.isNotEmpty())
+            assertTrue(
+                vm.uiState.value.quickGenres
+                    .isNotEmpty(),
+            )
 
             val valid = vm.openTopicGenre("science fiction", FeatureR.string.discover_rail_topic_science_fiction)
             assertEquals("science fiction", valid?.topicTerm)

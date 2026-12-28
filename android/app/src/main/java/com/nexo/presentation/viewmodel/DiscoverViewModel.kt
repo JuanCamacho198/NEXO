@@ -156,6 +156,7 @@ data class DiscoverUiState(
                 .filterIsInstance<DiscoverRailState.Loaded>()
                 .mapNotNull { it.topicTerm }
                 .toSet()
+
     /** Total number of active filters including [sourceFilter]. */
     val activeFilterCount: Int
         get() = filters.activeCount + if (sourceFilter is DiscoverSourceFilter.Source) 1 else 0
