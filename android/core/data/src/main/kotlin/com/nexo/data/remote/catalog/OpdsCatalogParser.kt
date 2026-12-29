@@ -8,6 +8,7 @@ import org.xmlpull.v1.XmlPullParserFactory
 import java.io.IOException
 import java.io.StringReader
 import java.net.URI
+import java.net.URISyntaxException
 
 /**
  * Reusable OPDS 1.2 Atom XML parser built on the Android platform
@@ -33,6 +34,7 @@ data class OpdsEntry(
     val coverUrl: String?,
     val acquisitionLinks: List<OpdsAcquisitionLink>,
     val alternateUrl: String? = null,
+    val navigationHref: String? = null,
 )
 
 data class OpdsFeed(
@@ -40,9 +42,11 @@ data class OpdsFeed(
     val nextPageUrl: String? = null,
     val totalResults: Int? = null,
     val entries: List<OpdsEntry> = emptyList(),
+    val searchUrl: String? = null,
 )
 
 private const val OPDS_HTTPS_PREFIX = "https://"
+private const val OPDS_HTTP_PREFIX = "http://"
 private const val OPDS_MAX_SUBJECTS = 8
 private const val OPDS_FEED_CHILD_DEPTH = 2
 private const val OPDS_ENTRY_CHILD_DEPTH = 3
@@ -95,10 +99,11 @@ object OpdsCatalogParser {
     fun parse(
         xml: String,
         baseUrl: String,
+        allowHttp: Boolean = false,
     ): OpdsFeed {
         if (xml.isBlank()) return OpdsFeed()
         return try {
-            parseInternal(xml, baseUrl)
+            parseInternal(xml, baseUrl, allowHttp)
         } catch (_: XmlPullParserException) {
             OpdsFeed()
         } catch (_: IOException) {
@@ -109,12 +114,14 @@ object OpdsCatalogParser {
     private fun parseInternal(
         xml: String,
         baseUrl: String,
+        allowHttp: Boolean,
     ): OpdsFeed {
         val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
         parser.setInput(StringReader(xml))
 
         var feedTitle: String? = null
         var nextPageUrl: String? = null
+        var searchUrl: String? = null
         var totalResults: Int? = null
         val entries = mutableListOf<OpdsEntry>()
 
@@ -135,7 +142,7 @@ object OpdsCatalogParser {
                     val current = builder
                     when {
                         depth == OPDS_FEED_CHILD_DEPTH && localName == "entry" -> {
-                            builder = OpdsEntryBuilder(baseUrl)
+                            builder = OpdsEntryBuilder(baseUrl, allowHttp)
                         }
                         depth == OPDS_FEED_CHILD_DEPTH -> {
                             when (localName) {
@@ -148,9 +155,12 @@ object OpdsCatalogParser {
                                     feedText.setLength(0)
                                 }
                                 "link" -> {
-                                    if (nextPageUrl == null && attr(parser, "rel") == "next") {
-                                        val href = attr(parser, "href")?.trim().orEmpty()
-                                        nextPageUrl = resolveHttpsUrl(baseUrl, href)
+                                    val rel = attr(parser, "rel")?.trim().orEmpty()
+                                    val href = attr(parser, "href")?.trim().orEmpty()
+                                    if (nextPageUrl == null && rel == "next") {
+                                        nextPageUrl = resolveOpdsUrl(baseUrl, href, allowHttp)
+                                    } else if (searchUrl == null && rel == "search") {
+                                        searchUrl = resolveOpdsUrl(baseUrl, href, allowHttp)
                                     }
                                 }
                             }
@@ -211,6 +221,7 @@ object OpdsCatalogParser {
             nextPageUrl = nextPageUrl,
             totalResults = totalResults,
             entries = entries,
+            searchUrl = searchUrl,
         )
     }
 
@@ -227,6 +238,7 @@ object OpdsCatalogParser {
 
 private class OpdsEntryBuilder(
     private val baseUrl: String,
+    private val allowHttp: Boolean,
 ) {
     private var id: String = ""
     private var title: String = ""
@@ -235,6 +247,7 @@ private class OpdsEntryBuilder(
     private var fullCoverUrl: String? = null
     private var thumbnailCoverUrl: String? = null
     private var alternateUrl: String? = null
+    private var navigationHref: String? = null
     private val authors = mutableListOf<String>()
     private val languages = mutableListOf<String>()
     private val subjects = mutableListOf<String>()
@@ -280,7 +293,7 @@ private class OpdsEntryBuilder(
                 }
             }
             "thumbnail" -> {
-                val url = resolveHttpsUrl(baseUrl, attr(parser, "url")?.trim().orEmpty())
+                val url = resolveOpdsUrl(baseUrl, attr(parser, "url")?.trim().orEmpty(), allowHttp)
                 if (url != null && thumbnailCoverUrl == null) thumbnailCoverUrl = url
             }
             "link" -> {
@@ -288,7 +301,7 @@ private class OpdsEntryBuilder(
                 val type = attr(parser, "type")?.trim().orEmpty()
                 val href = attr(parser, "href")?.trim().orEmpty()
                 val linkTitle = attr(parser, "title")?.trim()?.takeIf { it.isNotEmpty() }
-                val resolved = resolveHttpsUrl(baseUrl, href) ?: return
+                val resolved = resolveOpdsUrl(baseUrl, href, allowHttp) ?: return
 
                 when {
                     rel == OPDS_REL_IMAGE || rel == OPDS_REL_STANZA_COVER -> {
@@ -301,16 +314,22 @@ private class OpdsEntryBuilder(
                         if (alternateUrl == null) alternateUrl = resolved
                     }
                     rel.startsWith(OPDS_REL_ACQUISITION_PREFIX) || rel == "enclosure" -> {
-                        if (type.isNotEmpty()) {
+                        val effectiveType = type.ifEmpty { inferMimeFromUrl(resolved) }
+                        if (effectiveType.isNotEmpty()) {
                             acquisitionLinks.add(
                                 OpdsAcquisitionLink(
                                     href = resolved,
-                                    type = type,
+                                    type = effectiveType,
                                     rel = rel,
                                     title = linkTitle,
                                 ),
                             )
                         }
+                    }
+                    rel == "subsection" ||
+                        type.contains("application/atom+xml", ignoreCase = true) ||
+                        type.contains("profile=opds-catalog", ignoreCase = true) -> {
+                        if (navigationHref == null) navigationHref = resolved
                     }
                 }
             }
@@ -329,6 +348,7 @@ private class OpdsEntryBuilder(
             coverUrl = fullCoverUrl ?: thumbnailCoverUrl,
             acquisitionLinks = acquisitionLinks.toList(),
             alternateUrl = alternateUrl,
+            navigationHref = navigationHref,
         )
     }
 }
@@ -347,21 +367,22 @@ fun OpdsEntry.toCatalogBook(
     coverFallback: String? = null,
     extraFormats: Map<String, String> = emptyMap(),
     requireDownload: Boolean = true,
+    allowHttp: Boolean = false,
 ): CatalogBook? {
     val cleanId = rawId.trim()
     if (cleanId.isEmpty() || title.isBlank()) return null
     val formats = linkedMapOf<String, String>()
     for (link in acquisitionLinks) {
-        if (link.href.startsWith(OPDS_HTTPS_PREFIX) && !formats.containsKey(link.type)) {
+        if (isAllowedScheme(link.href, allowHttp) && !formats.containsKey(link.type)) {
             formats[link.type] = link.href
         }
     }
     for ((mime, url) in extraFormats) {
-        if (url.startsWith(OPDS_HTTPS_PREFIX) && !formats.containsKey(mime)) {
+        if (isAllowedScheme(url, allowHttp) && !formats.containsKey(mime)) {
             formats[mime] = url
         }
     }
-    val options = extractCatalogDownloadOptions(formats)
+    val options = extractCatalogDownloadOptions(formats, allowHttp = allowHttp)
     val downloadUrl = options.firstOrNull()?.url
     if (requireDownload && downloadUrl == null) return null
     return CatalogBook(
@@ -392,15 +413,42 @@ internal fun normalizeOpdsLanguage(raw: String?): String? {
 internal fun resolveHttpsUrl(
     baseUrl: String,
     href: String,
+): String? = resolveOpdsUrl(baseUrl, href, allowHttp = false)
+
+internal fun resolveOpdsUrl(
+    baseUrl: String,
+    href: String,
+    allowHttp: Boolean,
 ): String? {
     if (href.isBlank()) return null
     val resolved =
         try {
             URI(baseUrl).resolve(href).toString()
+        } catch (_: URISyntaxException) {
+            href
         } catch (_: IllegalArgumentException) {
             href
         }
-    return resolved.takeIf { it.startsWith(OPDS_HTTPS_PREFIX) }
+    return resolved.takeIf { isAllowedScheme(it, allowHttp) }
+}
+
+private fun isAllowedScheme(
+    url: String,
+    allowHttp: Boolean,
+): Boolean =
+    url.startsWith(OPDS_HTTPS_PREFIX, ignoreCase = true) ||
+        (allowHttp && url.startsWith(OPDS_HTTP_PREFIX, ignoreCase = true))
+
+private fun inferMimeFromUrl(url: String): String {
+    val path = url.substringBefore('?').substringBefore('#').lowercase()
+    return when {
+        path.endsWith(".cbz") -> "application/vnd.comicbook+zip"
+        path.endsWith(".cb7") -> "application/x-cb7"
+        path.endsWith(".cbr") -> "application/vnd.comicbook-rar"
+        path.endsWith(".epub") -> "application/epub+zip"
+        path.endsWith(".pdf") -> "application/pdf"
+        else -> ""
+    }
 }
 
 private fun attr(

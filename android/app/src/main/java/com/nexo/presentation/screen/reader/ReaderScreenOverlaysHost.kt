@@ -24,12 +24,15 @@ import com.nexo.domain.model.Bookmark
 import com.nexo.presentation.feature.highlights.HighlightsSheet
 import com.nexo.presentation.feature.highlights.utils.ChapterLocation
 import com.nexo.presentation.screen.PageBookmarkRibbon
+import com.nexo.presentation.screen.cbz.CbzSettingsSheet
 import com.nexo.presentation.viewmodel.ReaderViewModel
 import com.nexo.presentation.viewmodel.reader.AnnotationUiState
+import com.nexo.presentation.viewmodel.reader.ReaderEngine
 import com.nexo.presentation.viewmodel.reader.SearchUiState
 import com.nexo.presentation.viewmodel.reader.SessionUiState
 import com.nexo.presentation.viewmodel.reader.SettingsUiState
 import com.nexo.presentation.viewmodel.reader.SleepTimerUiState
+import com.nexo.presentation.viewmodel.reader.readerEngine
 import com.nexo.ui.components.molecules.BookmarksSheet
 import com.nexo.ui.components.molecules.ChaptersSheet
 import com.nexo.ui.components.molecules.HighlightAnnotationModal
@@ -136,7 +139,10 @@ fun ReaderScreenOverlaysHost(
     }
 
     AnimatedVisibility(
-        visible = settingsUiState.showSplitSettings && sessionUiState.chapters.isNotEmpty(),
+        visible =
+            settingsUiState.showSplitSettings &&
+                sessionUiState.chapters.isNotEmpty() &&
+                sessionUiState.bookFormat?.readerEngine != ReaderEngine.CBZ,
         enter = slideInVertically(tween(280)) { it } + fadeIn(tween(180)),
         exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
     ) {
@@ -145,6 +151,14 @@ fun ReaderScreenOverlaysHost(
             onSettingsChanged = { viewModel.settingsManager.updateReaderSettings(it) },
             onDismiss = { viewModel.settingsManager.onDismissSplitSettings() },
             supportsTextSettings = sessionUiState.bookFormat?.capabilities?.supportsTextSettings ?: true,
+        )
+    }
+
+    if (sessionUiState.showCbzSettingsSheet && sessionUiState.bookFormat?.readerEngine == ReaderEngine.CBZ) {
+        CbzSettingsSheet(
+            prefs = sessionUiState.cbzPrefs,
+            onPrefsChanged = { viewModel.lifecycleHolder.onUpdateCbzPrefs(it) },
+            onDismiss = { viewModel.lifecycleHolder.onDismissCbzSettingsSheet() },
         )
     }
 

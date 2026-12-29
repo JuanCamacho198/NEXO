@@ -94,17 +94,28 @@ internal class ReadingNavigator(
      */
     private fun navigateToPdfChapter(listPosition: Int): Boolean {
         when (state.value.bookFormat?.readerEngine) {
-            ReaderEngine.PDF_JS -> Unit
+            ReaderEngine.PDF_JS -> {
+                val pageIndex = PdfChapters.pageIndexFrom(state.value.chapters[listPosition].href) ?: return false
+                val totalPages = state.value.totalPdfPages
+                if (totalPages > 0 && pageIndex >= totalPages) return true
+                onReaderMoved()
+                state.update { it.copy(currentChapterIndex = listPosition) }
+                onChapterChanged()
+                goToPdfPage(pageIndex)
+                return true
+            }
+            ReaderEngine.CBZ -> {
+                val position = ReadingPosition.decode(state.value.chapters[listPosition].href) as? ReadingPosition.CbzPage ?: return false
+                val totalPages = state.value.totalCbzPages
+                if (totalPages > 0 && position.pageIndex >= totalPages) return true
+                onReaderMoved()
+                state.update { it.copy(currentChapterIndex = listPosition) }
+                onChapterChanged()
+                goToCbzPage(position.pageIndex)
+                return true
+            }
             ReaderEngine.READIUM, null -> return false
         }
-        val pageIndex = PdfChapters.pageIndexFrom(state.value.chapters[listPosition].href) ?: return false
-        val totalPages = state.value.totalPdfPages
-        if (totalPages > 0 && pageIndex >= totalPages) return true
-        onReaderMoved()
-        state.update { it.copy(currentChapterIndex = listPosition) }
-        onChapterChanged()
-        goToPdfPage(pageIndex)
-        return true
     }
 
     fun spineIndexToListPosition(
@@ -177,6 +188,11 @@ internal class ReadingNavigator(
     }
 
     fun goToPage(pageNumber: Int) {
+        val totalCbzPages = state.value.totalCbzPages
+        if (totalCbzPages > 0 && pageNumber in 1..totalCbzPages) {
+            goToCbzPage(pageNumber - 1)
+            return
+        }
         val totalPages = state.value.totalPdfPages
         if (pageNumber in 1..totalPages) {
             val newPage = pageNumber - 1
@@ -188,10 +204,41 @@ internal class ReadingNavigator(
         }
     }
 
+    fun goToNextCbzPage() {
+        val currentPage = state.value.currentCbzPage
+        val totalPages = state.value.totalCbzPages
+        if (currentPage < totalPages - 1) {
+            goToCbzPage(currentPage + 1)
+        }
+    }
+
+    fun goToPreviousCbzPage() {
+        val currentPage = state.value.currentCbzPage
+        if (currentPage > 0) {
+            goToCbzPage(currentPage - 1)
+        }
+    }
+
+    fun goToCbzPage(pageIndex: Int) {
+        val totalPages = state.value.totalCbzPages
+        if (pageIndex in 0 until totalPages) {
+            onReaderMoved()
+            val chapterIndex = pageIndex.coerceIn(0, (state.value.chapters.size - 1).coerceAtLeast(0))
+            state.update { it.copy(currentCbzPage = pageIndex, currentChapterIndex = chapterIndex) }
+            updateCbzProgress(pageIndex, totalPages)
+            onProgressDisplay()
+        }
+    }
+
     fun onTapZone(isLeftZone: Boolean) {
         onSelectionCleared()
         when (state.value.bookFormat?.readerEngine) {
             ReaderEngine.PDF_JS -> if (isLeftZone) goToPreviousPdfPage() else goToNextPdfPage()
+            ReaderEngine.CBZ -> {
+                val isRtl = state.value.cbzPrefs.isRtl
+                val goNext = if (isRtl) isLeftZone else !isLeftZone
+                if (goNext) goToNextCbzPage() else goToPreviousCbzPage()
+            }
             ReaderEngine.READIUM, null -> if (isLeftZone) goToPreviousChapter() else goToNextChapter()
         }
         emitLocatorForCurrentState()
@@ -203,6 +250,7 @@ internal class ReadingNavigator(
             ReaderEngine.PDF_JS -> {
                 emitPdfNavigateLocator(currentState.currentPdfPage)
             }
+            ReaderEngine.CBZ -> Unit
             ReaderEngine.READIUM, null -> {
                 val publication = currentState.readiumPublication ?: return
                 val chapters = currentState.chapters
@@ -263,6 +311,27 @@ internal class ReadingNavigator(
         scope.launch(mainDispatcher) { onNavigateToLocator(locator) }
     }
 
+    private fun updateCbzProgress(
+        currentPage: Int,
+        totalPages: Int,
+    ) {
+        val bookId = state.value.selectedBookId ?: return
+        if (totalPages > 0) {
+            val percentage = (((currentPage + 1).toFloat() / totalPages) * 100f).coerceIn(0f, 100f)
+            val cfiLocation = ReadingPosition.CbzPage(currentPage).encode()
+            val useCase = updateReadingProgressUseCase ?: return
+            scope.launch(mainDispatcher) {
+                useCase(
+                    bookId = bookId,
+                    userId = activeUser.requireUserId(),
+                    cfiLocation = cfiLocation,
+                    percentage = percentage,
+                    currentPage = currentPage + 1,
+                )
+            }
+        }
+    }
+
     private fun updatePdfProgress(
         currentPage: Int,
         totalPages: Int,
@@ -320,6 +389,7 @@ internal class ReadingNavigator(
         val bookOpened =
             when (state.bookFormat?.readerEngine) {
                 ReaderEngine.PDF_JS -> true
+                ReaderEngine.CBZ -> state.totalCbzPages > 0
                 ReaderEngine.READIUM, null -> state.readiumPublication != null
             }
         if (!state.isLoading && bookOpened) {
@@ -343,6 +413,7 @@ internal class ReadingNavigator(
 
         when (val position = ReadingPosition.decode(cfiRange)) {
             is ReadingPosition.PdfPage -> goToPdfPage(position.pageIndex)
+            is ReadingPosition.CbzPage -> goToCbzPage(position.pageIndex)
             is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> {
                 val chapterMatch = Regex("/6/(\\d+)").find(cfiRange)
                 val spineIndex =

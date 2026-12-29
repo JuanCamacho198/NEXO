@@ -36,6 +36,7 @@ fun ReaderScreenEffects(
     onLoadRequested: () -> Unit,
     currentChapterIndex: Int,
     currentPdfPage: Int,
+    currentCbzPage: Int = 0,
     viewModel: ReaderViewModel,
     view: View,
     controlsVisible: Boolean,
@@ -97,7 +98,7 @@ fun ReaderScreenEffects(
         }
     }
 
-    LaunchedEffect(currentChapterIndex, currentPdfPage) {
+    LaunchedEffect(currentChapterIndex, currentPdfPage, currentCbzPage) {
         if (isFullscreen) {
             onLastInteractionChange(SystemClock.elapsedRealtime())
         }

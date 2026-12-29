@@ -10,6 +10,7 @@ import type { BookmarksPanel } from './useBookmarksPanel.svelte';
 import type { BookmarkItem } from './bookmarksState.svelte';
 import {
   bookmarkLocator,
+  bookmarkOnCbzPage,
   bookmarkOnPdfPage,
   inBookOrder,
   type ReaderFormat,
@@ -54,6 +55,7 @@ export type BookmarkHereDeps = {
   getEpubFallbackCfi: () => string;
   getReaderLocatorJson: () => string | null;
   navigatePdf: (page: number) => void;
+  navigateCbz?: (page: number) => void;
   navigateEpub: (cfi: string) => void;
   navigateChapter: (index: number) => void;
   /** Where the audiobook player is, once it exists (WU4A); absent otherwise. */
@@ -94,6 +96,7 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
 
   const findHere: Record<ReaderFormat, (list: BookmarkItem[]) => BookmarkItem | null> = {
     pdf: (list) => bookmarkOnPdfPage(list, deps.getPdfPage()),
+    cbz: (list) => bookmarkOnCbzPage(list, deps.getPdfPage()),
     epub: (list) => list.find((b) => b.id === epubHitId) ?? null,
     // Audiobooks open in their own player (WU4A), which owns "here" for them.
     audiobook: () => null,
@@ -119,6 +122,7 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
 
   const captureHere: CaptureHere = {
     pdf: () => ({ position: { format: 'pdf', page: deps.getPdfPage() } }),
+    cbz: () => ({ position: { format: 'cbz', page: deps.getPdfPage() } }),
     epub: (percent) => {
       const cfi = deps.getEpub()?.getBookmarkCfi() ?? deps.getEpubFallbackCfi();
       return {
@@ -163,6 +167,10 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
     switch (position.format) {
       case 'pdf':
         deps.navigatePdf(position.page);
+        return;
+      case 'cbz':
+        if (deps.navigateCbz) deps.navigateCbz(position.page);
+        else deps.navigatePdf(position.page);
         return;
       case 'epub':
         if (position.cfi?.startsWith('epubcfi(')) deps.navigateEpub(position.cfi);

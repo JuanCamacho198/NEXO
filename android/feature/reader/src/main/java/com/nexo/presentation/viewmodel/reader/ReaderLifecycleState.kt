@@ -2,6 +2,8 @@ package com.nexo.presentation.viewmodel.reader
 
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.ReadingProgress
+import com.nexo.presentation.viewmodel.reader.cbz.CbzBookPrefs
+import com.nexo.presentation.viewmodel.reader.cbz.CbzPageDimensions
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Publication
 
@@ -17,6 +19,12 @@ data class ReaderLifecycleState(
     val currentChapterIndex: Int = 0,
     val currentPdfPage: Int = 0,
     val totalPdfPages: Int = 0,
+    val currentCbzPage: Int = 0,
+    val totalCbzPages: Int = 0,
+    val cbzFileModifiedMs: Long = 0L,
+    val cbzPrefs: CbzBookPrefs = CbzBookPrefs(),
+    val cbzPageDimensions: Map<Int, CbzPageDimensions> = emptyMap(),
+    val showCbzSettingsSheet: Boolean = false,
     val readingProgress: ReadingProgress? = null,
     val readiumPublication: Publication? = null,
     val readiumLocator: Locator? = null,

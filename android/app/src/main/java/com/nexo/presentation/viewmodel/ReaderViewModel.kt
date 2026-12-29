@@ -47,6 +47,7 @@ import com.nexo.presentation.viewmodel.reader.SessionUiState
 import com.nexo.presentation.viewmodel.reader.SettingsUiState
 import com.nexo.presentation.viewmodel.reader.SleepTimerManager
 import com.nexo.presentation.viewmodel.reader.SleepTimerUiState
+import com.nexo.presentation.viewmodel.reader.cbz.findNextComicVolume
 import com.nexo.presentation.viewmodel.reader.tts.AndroidDeviceTtsEngine
 import com.nexo.presentation.viewmodel.reader.tts.ReadAloudAudioFocusHandler
 import com.nexo.presentation.viewmodel.reader.tts.ReadAloudManager
@@ -419,6 +420,25 @@ class ReaderViewModel(
      * for book identity, loading state, chapter/position, and progress.
      */
     val sessionUiState: StateFlow<SessionUiState> = lifecycleHolder.state
+
+    /**
+     * Next comic volume in the same series present in the active user's library, or `null`
+     * when the current book is not a CBZ comic or is the final volume of its series.
+     */
+    val nextComicVolume: StateFlow<Book?> =
+        run {
+            val libraryFlow =
+                activeUser.userId.flatMapLatest { userId ->
+                    val repo = libraryRepository
+                    if (userId == null || repo == null) flowOf(emptyList()) else repo.observeLibrary(userId)
+                }
+            combine(sessionUiState, libraryFlow) { session, books ->
+                if (session.bookFormat != BookFormat.CBZ) return@combine null
+                val currentId = session.selectedBookId ?: return@combine null
+                val currentBook = books.firstOrNull { it.id == currentId } ?: return@combine null
+                findNextComicVolume(currentBook, books)
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+        }
 
     /**
      * Annotation slice re-export (SDD reader-facade-split, slice 5).
@@ -949,6 +969,7 @@ class ReaderViewModel(
         val cfi = highlight.cfiRange
         when (val position = ReadingPosition.decode(cfi)) {
             is ReadingPosition.PdfPage -> lifecycleHolder.goToPdfPage(position.pageIndex)
+            is ReadingPosition.CbzPage -> lifecycleHolder.goToCbzPage(position.pageIndex)
             is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> {
                 // EPUB path: prefer the persisted Readium Locator (precise CFI/position)
                 // over the legacy chapter-only CFI fallback.
@@ -1009,10 +1030,16 @@ class ReaderViewModel(
      */
     fun createBookmarkFromCurrentPosition() {
         val session = lifecycleHolder.state.value
+        val activePage =
+            if (session.bookFormat == BookFormat.CBZ) {
+                session.currentCbzPage
+            } else {
+                session.currentPdfPage
+            }
         interactionHolder.createBookmarkFromCurrentPosition(
             selectedBookId = session.selectedBookId,
             bookFormat = session.bookFormat,
-            currentPdfPage = session.currentPdfPage,
+            currentPdfPage = activePage,
             chapters = session.chapters,
             currentChapterIndex = session.currentChapterIndex,
             readiumLocator = session.readiumLocator,
@@ -1022,7 +1049,7 @@ class ReaderViewModel(
     fun deleteBookmark(bookmarkId: String) = interactionHolder.deleteBookmark(bookmarkId)
 
     /**
-     * Jumps to [bookmark]: PDF page, else its stored Readium locator, else (legacy
+     * Jumps to [bookmark]: PDF or CBZ page, else its stored Readium locator, else (legacy
      * bookmarks with only a chapter CFI) the chapter whose spine index matches.
      */
     fun onBookmarkSelected(bookmark: Bookmark) {
@@ -1032,6 +1059,11 @@ class ReaderViewModel(
             return
         }
         if (location.startsWith("pdfpage:")) return
+        BookmarkSpots.cbzPageIndexOf(location)?.let {
+            lifecycleHolder.goToCbzPage(it)
+            return
+        }
+        if (location.startsWith("cbzpage:")) return
         val locator = bookmark.locatorJson?.let { CfiMigrator.jsonToLocator(it) }
         if (locator != null) {
             viewModelScope.launch(mainDispatcher) { _navigateToLocator.emit(locator) }

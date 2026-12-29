@@ -50,6 +50,12 @@ interface BatchImportExecutor {
         fallbackTitle: String?,
         pdfFile: File,
     ): Result<Book>
+
+    suspend fun importCbz(
+        sourcePath: String,
+        fallbackTitle: String?,
+        cbzFile: File,
+    ): Result<Book>
 }
 
 /** Classifies a per-file import exception into its batch counter bucket. */

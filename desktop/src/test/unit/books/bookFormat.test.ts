@@ -65,7 +65,7 @@ describe('bookFormatFromMimeType', () => {
 
 describe('helpers', () => {
   it('lists one extension per format', () => {
-    expect(BOOK_FILE_EXTENSIONS).toEqual(['epub', 'pdf', 'm4b']);
+    expect(BOOK_FILE_EXTENSIONS).toEqual(['epub', 'pdf', 'm4b', 'cbz']);
     expect(BOOK_FORMATS.every(isBookFormat)).toBe(true);
     expect(isBookFormat('EPUB')).toBe(false);
   });
@@ -116,11 +116,14 @@ describe('getFormatCapabilities', () => {
   });
 });
 
-describe('importable book formats (Wave 1 simple + FB2/MOBI/AZW3 formats)', () => {
-  it('lists epub, pdf, audiobook audio files, simple and packaged ebook extensions', () => {
+describe('importable book formats (Wave 1 simple + CBZ + FB2/MOBI/AZW3 formats)', () => {
+  it('lists epub, pdf, cbz/cb7/cbr, audiobook audio files, simple and packaged ebook extensions', () => {
     expect(IMPORTABLE_BOOK_EXTENSIONS).toEqual([
       'epub',
       'pdf',
+      'cbz',
+      'cb7',
+      'cbr',
       'm4b',
       'mp3',
       'txt',

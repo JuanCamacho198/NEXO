@@ -480,6 +480,11 @@
                   onBackToHome={() => navigationState.backToHome()}
                   linkedAudiobook={linkedAudiobookForReader}
                   onSwitchToAudiobook={handleSwitchToAudiobook}
+                  libraryBooks={libraryState.books}
+                  onOpenBook={(book) => {
+                    const target = libraryState.getBookById(book.id);
+                    if (target) void appState.startReading(target);
+                  }}
                   onPdfPageChange={appState.handlePdfPageChange}
                   onPdfSessionProgress={appState.handlePdfSessionProgress}
                   onEpubLocationChange={appState.handleEpubLocationChange}
@@ -515,6 +520,11 @@
         onBackToHome={() => navigationState.backToHome()}
         linkedAudiobook={linkedAudiobookForReader}
         onSwitchToAudiobook={handleSwitchToAudiobook}
+        libraryBooks={libraryState.books}
+        onOpenBook={(book) => {
+          const target = libraryState.getBookById(book.id);
+          if (target) void appState.startReading(target);
+        }}
         onPdfPageChange={appState.handlePdfPageChange}
         onPdfSessionProgress={appState.handlePdfSessionProgress}
         onEpubLocationChange={appState.handleEpubLocationChange}

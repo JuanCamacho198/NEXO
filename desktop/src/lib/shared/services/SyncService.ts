@@ -26,6 +26,7 @@ import {
   buildRemoteRefs,
   reportCoverFailure,
 } from '../sync/SupabaseBookCatalogSync';
+import { isAudiobookFormat } from '$lib/shared/books/audiobookFormat';
 import {
   canonicalBookName,
   parseCanonicalBookName,
@@ -367,7 +368,7 @@ export class SyncService {
           const localSource = sourceBooks.find((b) => b.id === entityId);
           const format = String(metadata.format ?? localSource?.format ?? 'epub');
           const expectedName = canonicalBookName(entityId, format);
-          if (localSource?.filePath && (await isDriveAuthorized())) {
+          if (localSource?.filePath && !isAudiobookFormat(format) && (await isDriveAuthorized())) {
             const fileBytes = await this.libraryPort.getFileBytes(localSource.filePath);
             const guarded = await guardedUploadWithRetry(
               this.gdrive,
@@ -677,10 +678,13 @@ export class SyncService {
       // present in the catalog but without a Drive remote ref (the outbox
       // BOOK/UPSERT may have been lost silently, leaving metadata-only rows).
       for (const book of localBooks) {
+        const isAudiobook = isAudiobookFormat(book.format);
         const remoteBook = remoteBooks.find((rb) => rb.id === book.id);
         const missingFromCatalog = !remoteIds.has(book.id);
+        // Audiobooks are multi-track directories or large audio bundles, not
+        // flat Drive files, so they never carry a Drive remoteProvider.
         const missingRemoteRef =
-          driveConnected && Boolean(remoteBook && !remoteBook.remoteProvider);
+          driveConnected && !isAudiobook && Boolean(remoteBook && !remoteBook.remoteProvider);
         if (!missingFromCatalog && !missingRemoteRef) continue;
         try {
           // Cover upload: try to read the cover file and upload to Storage
@@ -704,7 +708,7 @@ export class SyncService {
           // is non-blocking for metadata but no partial refs are persisted.
           let remoteRefs: ReturnType<typeof buildRemoteRefs> | null = null;
           let contentHash: string | undefined;
-          if (book.filePath && missingRemoteRef) {
+          if (book.filePath && missingRemoteRef && !isAudiobook) {
             try {
               const fileBytes = await this.libraryPort.getFileBytes(book.filePath);
               contentHash = await computeContentHash(fileBytes);
@@ -1051,11 +1055,14 @@ export class SyncService {
 
     // 2. Get local books from SQLite
     const localBooks = await this.libraryPort.listBooks();
+    // Audiobooks are multi-track directories or large audio bundles, not single
+    // flat document files (`.epub`/`.pdf`), so Drive flat-file sync skips them.
+    const driveSyncableBooks = localBooks.filter((book) => !isAudiobookFormat(book.format));
 
     // 2b. FR-07 Phase A reconciliation: adopt an already-canonical remote
     // object, or copy a legacy-named one to the canonical name without ever
     // deleting the source. Reuses the listing above (no extra Drive round-trip).
-    await this.reconcileDriveNames(localBooks, remoteBookFiles);
+    await this.reconcileDriveNames(driveSyncableBooks, remoteBookFiles);
 
     // 3. Download book files that are on Drive but missing locally.
     // Match on parsed identity, not the exact name, so BOTH an id-only file
@@ -1064,7 +1071,7 @@ export class SyncService {
     for (const remoteFile of remoteBookFiles) {
       const parsedRemote = parseCanonicalBookName(remoteFile);
       const localBook = parsedRemote
-        ? localBooks.find((b) => b.id === parsedRemote.bookId)
+        ? driveSyncableBooks.find((b) => b.id === parsedRemote.bookId)
         : undefined;
 
       if (localBook) {
@@ -1106,7 +1113,7 @@ export class SyncService {
         .map((name) => parseCanonicalBookName(name)?.bookId)
         .filter((id): id is string => id != null),
     );
-    for (const localBook of localBooks) {
+    for (const localBook of driveSyncableBooks) {
       const expectedName = canonicalBookName(localBook.id, localBook.format || 'epub');
       if (!remoteBookIds.has(localBook.id)) {
         try {

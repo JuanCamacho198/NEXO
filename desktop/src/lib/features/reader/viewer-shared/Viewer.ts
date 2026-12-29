@@ -1,9 +1,11 @@
 import type PdfViewer from '../viewer-pdf/PdfViewer.svelte';
 import type EpubNativeViewer from '../viewer-epub/EpubNativeViewer.svelte';
+import type CbzViewer from '../viewer-cbz/CbzViewer.svelte';
 import type { LibraryBookDto } from '$lib/shared/types/library';
 import { parseBookFormat, type BookFormat } from '$lib/shared/books/bookFormat';
 import { createPdfViewerHandle } from '../viewer-pdf/pdfViewerHandle';
 import { createEpubViewerHandle } from '../viewer-epub/epubViewerHandle';
+import { createCbzViewerHandle } from '../viewer-cbz/cbzViewerHandle';
 
 type ActiveBook = LibraryBookDto & { filePath: string };
 
@@ -60,7 +62,11 @@ export type ViewerHandle = {
 /** One engine's viewer: it answers every optional question for its own format. */
 export type FormatViewerHandle = Required<ViewerHandle>;
 
-type ViewerRefs = { pdf: PdfViewer | null; epub: EpubNativeViewer | null };
+type ViewerRefs = {
+  pdf: PdfViewer | null;
+  epub: EpubNativeViewer | null;
+  cbz?: CbzViewer | null;
+};
 
 /**
  * The answers when a format has no mounted engine. For an audiobook the kind
@@ -89,6 +95,7 @@ export const VIEWER_FACTORIES: Readonly<
 > = {
   pdf: (getRefs) => createPdfViewerHandle(() => getRefs().pdf),
   epub: (getRefs) => createEpubViewerHandle(() => getRefs().epub),
+  cbz: (getRefs) => createCbzViewerHandle(() => getRefs().cbz ?? null),
   // Audiobooks play in their own player (WU4A), not the paged reader. Until
   // that player exists the reader's format branch already falls through to
   // "unsupported format", so this inert handle is never rendered.
@@ -116,12 +123,13 @@ const UNSUPPORTED_VIEWER: FormatViewerHandle = {
  */
 export function resolveViewerKind(
   format: unknown,
-  refs: { pdf: unknown; epub: unknown },
+  refs: { pdf: unknown; epub: unknown; cbz?: unknown },
 ): ViewerKind | null {
   const parsed = parseBookFormat(typeof format === 'string' ? format : null);
   if (parsed) return parsed;
   if (refs.pdf) return 'pdf';
   if (refs.epub) return 'epub';
+  if (refs.cbz) return 'cbz';
   return null;
 }
 

@@ -25,6 +25,21 @@ internal enum class ImportSourceFormat(
         extensions = setOf("pdf"),
         mimeTypes = setOf("application/pdf"),
     ),
+    CBZ(
+        displayLabel = "CBZ",
+        extensions = setOf("cbz"),
+        mimeTypes = setOf("application/vnd.comicbook+zip", "application/x-cbz"),
+    ),
+    CB7(
+        displayLabel = "CB7",
+        extensions = setOf("cb7"),
+        mimeTypes = setOf("application/x-cb7", "application/vnd.comicbook+7z", "application/x-7z-compressed"),
+    ),
+    CBR(
+        displayLabel = "CBR",
+        extensions = setOf("cbr"),
+        mimeTypes = setOf("application/vnd.comicbook-rar", "application/x-cbr"),
+    ),
     TXT(
         displayLabel = "TXT",
         extensions = setOf("txt"),
@@ -77,6 +92,7 @@ internal enum class ImportSourceFormat(
         when (this) {
             EPUB -> BookFormat.EPUB
             PDF -> BookFormat.PDF
+            CBZ, CB7, CBR -> BookFormat.CBZ
             MP3, M4B -> BookFormat.AUDIOBOOK
             TXT, MARKDOWN, HTML, FB2, MOBI, AZW3 -> null
         }
@@ -100,7 +116,7 @@ internal enum class ImportSourceFormat(
                     SimpleBookFormat.MOBI
                 }
             AZW3 -> SimpleBookFormat.AZW3
-            EPUB, PDF, MP3, M4B -> null
+            EPUB, PDF, CBZ, CB7, CBR, MP3, M4B -> null
         }
     }
 

@@ -43,6 +43,8 @@ import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
+import com.nexo.data.remote.catalog.CustomOpdsDataSource
+import com.nexo.data.remote.catalog.CustomOpdsStore
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.data.remote.sync.DriveColdBackupService
@@ -209,6 +211,8 @@ fun NexoNavHost(
     updateDownloader: UpdateDownloader,
     updateDownloadCoordinator: UpdateDownloadCoordinator,
     updateSettings: UpdateSettingsStore,
+    customOpdsStore: CustomOpdsStore? = null,
+    customOpdsDataSource: CustomOpdsDataSource? = null,
     appThemeMode: com.nexo.domain.model.ThemeMode = com.nexo.domain.model.ThemeMode.SYSTEM,
     onAppThemeModeChanged: (com.nexo.domain.model.ThemeMode) -> Unit = {},
     tourRepository: TourRepository? = null,
@@ -767,6 +771,7 @@ fun NexoNavHost(
                                 selectedBookFormat = selectedBookFormat,
                                 contentPadding = innerPadding,
                                 connectivityObserver = connectivityObserver,
+                                onOpenBook = openBookInReader,
                             )
 
                             composable(
@@ -834,6 +839,8 @@ fun NexoNavHost(
                                 onAppThemeModeChanged = onAppThemeModeChanged,
                                 contentPadding = innerPadding,
                                 updateViewModel = updateViewModel,
+                                customOpdsStore = customOpdsStore,
+                                customOpdsDataSource = customOpdsDataSource,
                                 onSubPageOpenChange = { settingsSubPageOpen = it },
                             )
                         }

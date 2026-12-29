@@ -92,6 +92,7 @@ internal class AnnotationManager(
                         val cfiRange =
                             when (bookFormat?.readerEngine) {
                                 ReaderEngine.PDF_JS -> ReadingPosition.PdfPage(currentPdfPage)
+                                ReaderEngine.CBZ -> ReadingPosition.CbzPage(currentPdfPage)
                                 ReaderEngine.READIUM, null ->
                                     ReadingPosition.ReadiumHref(
                                         selection.locator?.href?.toString()

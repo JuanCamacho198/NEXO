@@ -48,6 +48,7 @@ import com.nexo.data.session.FinishPromptPreferences
 import com.nexo.debug.DebugLog
 import com.nexo.debug.DebugPanel
 import com.nexo.debug.DebugPrefs
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.shouldShowFinishPrompt
 import com.nexo.presentation.screen.reader.BookmarkSpots
@@ -91,6 +92,7 @@ fun ReaderScreen(
     bookIdentitySource: String = "snapshot",
     viewModel: ReaderViewModel,
     onNavigateBack: () -> Unit = {},
+    onOpenBook: (Book) -> Unit = {},
     isOffline: Boolean = false,
 ) {
     // SDD reader-uiState-cleanup S6: every read below uses slices; the
@@ -100,6 +102,7 @@ fun ReaderScreen(
     val settingsUiState by viewModel.settingsUiState.collectAsStateWithLifecycle()
     val sleepTimerUiState by viewModel.sleepTimerUiState.collectAsStateWithLifecycle()
     val sessionUiState by viewModel.sessionUiState.collectAsStateWithLifecycle()
+    val nextComicVolume by viewModel.nextComicVolume.collectAsStateWithLifecycle()
     val annotationUiState by viewModel.annotationUiState.collectAsStateWithLifecycle()
     val readAloudUiState by viewModel.readAloudUiState.collectAsStateWithLifecycle()
     val voicePackStatuses by viewModel.voicePackManager.statuses.collectAsStateWithLifecycle()
@@ -128,9 +131,11 @@ fun ReaderScreen(
             annotationUiState.showTranslationPanel ||
             annotationUiState.showColorPickerPopover
 
+    val isComicMode = (sessionUiState.bookFormat ?: BookFormat.fromId(bookFormat))?.readerEngine == ReaderEngine.CBZ
+
     // While the appearance panel is open the page above it is the live preview:
     // a tap on the page closes the panel instead of bringing the chrome back.
-    val appearancePanelOpen = settingsUiState.showSplitSettings
+    val appearancePanelOpen = settingsUiState.showSplitSettings || sessionUiState.showCbzSettingsSheet
 
     val currentAppearancePanelOpen by rememberUpdatedState(appearancePanelOpen)
     val currentIsLoading by rememberUpdatedState(sessionUiState.isLoading)
@@ -141,6 +146,7 @@ fun ReaderScreen(
             {
                 if (currentAppearancePanelOpen) {
                     viewModel.settingsManager.onDismissSplitSettings()
+                    viewModel.lifecycleHolder.onDismissCbzSettingsSheet()
                 } else if (!currentIsLoading && !currentIsSelectionActive) {
                     controlsVisible = true
                     autoHideArmed = false
@@ -154,6 +160,7 @@ fun ReaderScreen(
             {
                 if (currentAppearancePanelOpen) {
                     viewModel.settingsManager.onDismissSplitSettings()
+                    viewModel.lifecycleHolder.onDismissCbzSettingsSheet()
                 } else if (!currentIsLoading && !currentIsSelectionActive) {
                     controlsVisible = !controlsVisible
                     autoHideArmed = false
@@ -171,6 +178,7 @@ fun ReaderScreen(
     val readingSpot =
         when ((sessionUiState.bookFormat ?: BookFormat.fromId(bookFormat))?.readerEngine) {
             ReaderEngine.PDF_JS -> ReadingSpot(pdfPage = sessionUiState.currentPdfPage)
+            ReaderEngine.CBZ -> ReadingSpot(cbzPage = sessionUiState.currentCbzPage)
             ReaderEngine.READIUM, null ->
                 sessionUiState.readiumLocator?.let { locator ->
                     ReadingSpot(
@@ -284,6 +292,7 @@ fun ReaderScreen(
         onLoadRequested = { loadRequested = true },
         currentChapterIndex = sessionUiState.currentChapterIndex,
         currentPdfPage = sessionUiState.currentPdfPage,
+        currentCbzPage = sessionUiState.currentCbzPage,
         viewModel = viewModel,
         view = view,
         controlsVisible = controlsVisible,
@@ -304,7 +313,13 @@ fun ReaderScreen(
                     onToggleHighlights = { viewModel.interactionHolder.onToggleHighlightsPanel() },
                     onOpenBookmarks = { showBookmarksSheet = true },
                     isPageBookmarked = pageBookmark != null,
-                    onToggleSplitSettings = { viewModel.settingsManager.onToggleSplitSettings() },
+                    onToggleSplitSettings = {
+                        if (isComicMode) {
+                            viewModel.lifecycleHolder.onToggleCbzSettingsSheet()
+                        } else {
+                            viewModel.settingsManager.onToggleSplitSettings()
+                        }
+                    },
                     onToggleToc = { viewModel.lifecycleHolder.onToggleTocSheet() },
                     onToggleReadAloud = {
                         viewModel.readAloudManager.toggleReadAloud(
@@ -318,6 +333,7 @@ fun ReaderScreen(
                     isReadAloudActive = readAloudUiState.isBarVisible,
                     onToggleDebugPanel = { debugPanelVisible = !debugPanelVisible },
                     isOffline = isOffline,
+                    isComicMode = isComicMode,
                 )
             },
             footer = {
@@ -360,6 +376,8 @@ fun ReaderScreen(
                     inspectHighlightsHtmlTrigger = inspectHighlightsHtmlTrigger,
                     logWebViewTreeTrigger = logWebViewTreeTrigger,
                     onRetry = onRetryLoadBook,
+                    nextComicVolume = nextComicVolume,
+                    onOpenNextVolume = { nextBook -> onOpenBook(nextBook) },
                 )
             },
             overlays = {

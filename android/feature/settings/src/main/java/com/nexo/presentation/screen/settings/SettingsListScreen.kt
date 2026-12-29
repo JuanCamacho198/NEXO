@@ -94,6 +94,7 @@ fun SettingsListScreen(
     onNavigateToStorage: () -> Unit = onNavigateToDataStorage,
     onNavigateToSync: () -> Unit = {},
     onNavigateToAddons: () -> Unit = {},
+    onNavigateToOpds: () -> Unit = {},
     onShowToursAgain: (() -> Unit)? = null,
     bottomInset: Dp = 0.dp,
     extraContent: (@Composable () -> Unit)? = null,
@@ -221,6 +222,11 @@ fun SettingsListScreen(
                             labelRes = R.string.settings_manage_addons,
                             icon = NexoIcons.GridView,
                             onClick = onNavigateToAddons,
+                        ),
+                        SettingsRow(
+                            labelRes = R.string.settings_opds_title,
+                            icon = NexoIcons.CloudDownload,
+                            onClick = onNavigateToOpds,
                         ),
                     ) +
                         if (BuildConfig.DEBUG) {

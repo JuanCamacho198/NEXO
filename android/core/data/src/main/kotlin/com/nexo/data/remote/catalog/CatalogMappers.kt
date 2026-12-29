@@ -145,12 +145,13 @@ fun mapOpenLibraryAnyDoc(doc: OpenLibraryDoc): CatalogBook =
     )
 
 private const val FORMAT_EPUB = "epub"
+private const val FORMAT_CBZ = "cbz"
 private const val FORMAT_PDF = "pdf"
 private const val FORMAT_HTML = "html"
 private const val FORMAT_TXT = "txt"
 private const val FORMAT_MD = "md"
 
-private val CANONICAL_FORMAT_ORDER = listOf(FORMAT_EPUB, FORMAT_PDF, FORMAT_HTML, FORMAT_TXT, FORMAT_MD)
+private val CANONICAL_FORMAT_ORDER = listOf(FORMAT_EPUB, FORMAT_CBZ, FORMAT_PDF, FORMAT_HTML, FORMAT_TXT, FORMAT_MD)
 
 private const val SCORE_NON_ZIP = 4
 private const val SCORE_UTF8 = 2
@@ -159,6 +160,13 @@ private const val SCORE_PRIMARY_MIME = 1
 private fun canonicalFormatForMime(rawMime: String): String? =
     when (rawMime.substringBefore(';').trim().lowercase()) {
         "application/epub+zip" -> FORMAT_EPUB
+        "application/vnd.comicbook+zip",
+        "application/x-cbz",
+        "application/x-cb7",
+        "application/vnd.comicbook+7z",
+        "application/vnd.comicbook-rar",
+        "application/x-cbr",
+        -> FORMAT_CBZ
         "application/pdf" -> FORMAT_PDF
         "text/html", "application/xhtml+xml" -> FORMAT_HTML
         "text/plain" -> FORMAT_TXT
@@ -190,10 +198,14 @@ private fun formatCandidateScore(
  *   `pdf`, `html`, `txt`, `md`.
  * - Excludes unsupported formats (e.g. MOBI, RDF, images) and non-HTTPS URLs.
  */
-fun extractCatalogDownloadOptions(formats: Map<String, String>): List<CatalogDownloadOption> {
+fun extractCatalogDownloadOptions(
+    formats: Map<String, String>,
+    allowHttp: Boolean = false,
+): List<CatalogDownloadOption> {
     val bestByFormat = mutableMapOf<String, Pair<Int, String>>()
     for ((rawMime, url) in formats) {
-        if (!url.startsWith(HTTPS_PREFIX)) continue
+        val allowed = url.startsWith(HTTPS_PREFIX) || (allowHttp && url.startsWith(HTTP_PREFIX))
+        if (!allowed) continue
         val format = canonicalFormatForMime(rawMime) ?: continue
         val score = formatCandidateScore(rawMime, url)
         val existing = bestByFormat[format]
@@ -207,7 +219,7 @@ fun extractCatalogDownloadOptions(formats: Map<String, String>): List<CatalogDow
             format = format,
             url = url,
             label = format.uppercase(),
-            isRecommended = format == FORMAT_EPUB,
+            isRecommended = format == FORMAT_EPUB || format == FORMAT_CBZ,
         )
     }
 }
@@ -439,6 +451,7 @@ private const val SE_RECOMMENDED_EPUB = "Recommended compatible epub"
 /** The acquisition MIME the rail's EPUB link must carry. */
 private const val SE_EPUB_MIME = "application/epub+zip"
 private const val HTTPS_PREFIX = "https://"
+private const val HTTP_PREFIX = "http://"
 
 /** At most this many subject terms are kept per book (same bound as Open Library). */
 private const val SE_MAX_SUBJECTS = 8

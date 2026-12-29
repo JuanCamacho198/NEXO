@@ -1,10 +1,10 @@
 /**
  * The book formats NEXO can open, and the one place a stored or picked string
  * becomes one of them. Persisted and synced values stay the lowercase names
- * ("epub", "pdf", "audiobook"); an unknown value parses to null instead of
+ * ("epub", "pdf", "audiobook", "cbz"); an unknown value parses to null instead of
  * falling into a default viewer.
  */
-export const BOOK_FORMATS = ['epub', 'pdf', 'audiobook'] as const;
+export const BOOK_FORMATS = ['epub', 'pdf', 'audiobook', 'cbz'] as const;
 
 export type BookFormat = (typeof BOOK_FORMATS)[number];
 
@@ -17,6 +17,7 @@ export const BOOK_FORMAT_INFO: Readonly<
   // type is the audio essence the tracks are encoded with, matching the
   // `audio/mpeg` the progress locator carries for every track.
   audiobook: { extension: 'm4b', mimeType: 'audio/mpeg' },
+  cbz: { extension: 'cbz', mimeType: 'application/vnd.comicbook+zip' },
 };
 
 /**
@@ -40,6 +41,7 @@ export const BOOK_FORMAT_CAPABILITIES: Readonly<Record<BookFormat, FormatCapabil
   epub: { zoomKind: 'fontSize', positionScheme: 'cfi', knowsCurrentChapter: true },
   pdf: { zoomKind: 'scale', positionScheme: 'page', knowsCurrentChapter: false },
   audiobook: { zoomKind: 'none', positionScheme: 'audio', knowsCurrentChapter: true },
+  cbz: { zoomKind: 'scale', positionScheme: 'page', knowsCurrentChapter: false },
 };
 
 export function getFormatCapabilities(format: BookFormat): FormatCapabilities;
@@ -67,6 +69,7 @@ export function parseBookFormat(value: string | null | undefined): BookFormat | 
 }
 
 export const AUDIOBOOK_EXTENSIONS = ['m4b', 'mp3'] as const;
+export const COMIC_ARCHIVE_EXTENSIONS = ['cbz', 'cb7', 'cbr'] as const;
 
 export function isAudiobookFileName(name: string | null | undefined): boolean {
   if (typeof name !== 'string') return false;
@@ -76,9 +79,18 @@ export function isAudiobookFileName(name: string | null | undefined): boolean {
   return (AUDIOBOOK_EXTENSIONS as readonly string[]).includes(extension);
 }
 
+export function isComicArchiveFileName(name: string | null | undefined): boolean {
+  if (typeof name !== 'string') return false;
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  const extension = name.slice(dot + 1).toLowerCase();
+  return (COMIC_ARCHIVE_EXTENSIONS as readonly string[]).includes(extension);
+}
+
 export function bookFormatFromFileName(name: string | null | undefined): BookFormat | null {
   if (typeof name !== 'string') return null;
   if (isAudiobookFileName(name)) return 'audiobook';
+  if (isComicArchiveFileName(name)) return 'cbz';
   const dot = name.lastIndexOf('.');
   if (dot < 0) return null;
   const extension = name.slice(dot + 1).toLowerCase();
@@ -88,6 +100,16 @@ export function bookFormatFromFileName(name: string | null | undefined): BookFor
 export function bookFormatFromMimeType(mime: string | null | undefined): BookFormat | null {
   if (typeof mime !== 'string') return null;
   const essence = mime.split(';')[0].trim().toLowerCase();
+  if (
+    essence === 'application/x-cbz' ||
+    essence === 'application/vnd.comicbook+zip' ||
+    essence === 'application/x-cb7' ||
+    essence === 'application/x-7z-compressed' ||
+    essence === 'application/vnd.comicbook-rar' ||
+    essence === 'application/x-cbr'
+  ) {
+    return 'cbz';
+  }
   return BOOK_FORMATS.find((format) => BOOK_FORMAT_INFO[format].mimeType === essence) ?? null;
 }
 
@@ -95,7 +117,8 @@ export function bookFormatFromMimeType(mime: string | null | undefined): BookFor
 export function stripBookExtension(name: string): string {
   const format = bookFormatFromFileName(name);
   if (!format) return name;
-  return name.slice(0, name.length - BOOK_FORMAT_INFO[format].extension.length - 1);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
 }
 
 /**
@@ -123,6 +146,7 @@ const PACKAGED_IMPORT_EXTENSIONS: readonly string[] = [
 export const IMPORTABLE_BOOK_EXTENSIONS: readonly string[] = [
   BOOK_FORMAT_INFO.epub.extension,
   BOOK_FORMAT_INFO.pdf.extension,
+  ...COMIC_ARCHIVE_EXTENSIONS,
   ...AUDIOBOOK_EXTENSIONS,
   ...SIMPLE_IMPORT_EXTENSIONS,
   ...PACKAGED_EBOOK_EXTENSIONS,

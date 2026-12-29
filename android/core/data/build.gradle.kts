@@ -146,6 +146,9 @@ dependencies {
     implementation(libs.readium.streamer)
     // Simple book format (.md / .html) -> canonical EPUB 3 packaging.
     implementation(libs.bundles.simple.format.parsing)
+    // Pure-JVM 7-Zip (.cb7) comic archive decoding (LZMA/LZMA2 via org.tukaani:xz).
+    implementation(libs.commons.compress)
+    implementation(libs.tukaani.xz)
 
     // Encrypted preferences (data/session).
     implementation(libs.androidx.security.crypto)

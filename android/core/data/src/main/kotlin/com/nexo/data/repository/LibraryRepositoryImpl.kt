@@ -3,6 +3,7 @@ package com.nexo.data.repository
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import com.nexo.data.cbz.CbzArchive
 import com.nexo.data.epub.EpubMetadata
 import com.nexo.data.epub.EpubParserService
 import com.nexo.data.local.dao.AudiobookTrackDao
@@ -278,6 +279,73 @@ class LibraryRepositoryImpl(
             queueBookOutboxEntry(bookId, userId)
             enriched
         }.onFailure { logImportFailure(BookFormat.PDF, it) }
+
+    override suspend fun importBookFromCbz(
+        userId: String,
+        request: BookImportRequest,
+        file: File,
+    ): Result<Book> =
+        runCatching {
+            val (pageCount, comicInfo, coverBytes) =
+                withContext(Dispatchers.IO) {
+                    CbzArchive.open(file).use { archive ->
+                        if (archive.pageCount == 0) {
+                            throw IllegalArgumentException("CBZ archive contains no supported images")
+                        }
+                        Triple(archive.pageCount, archive.comicInfo, archive.extractCoverBytes())
+                    }
+                }
+            val now = System.currentTimeMillis()
+            val bookId = UUID.randomUUID().toString()
+
+            val coverPath = coverBytes?.let { persistCoverNonBlocking(bookId, it) }
+            val parsedFallback = request.fallbackTitle?.let(FilenameMetadataParser::parse)
+            val resolvedTitle =
+                comicInfo
+                    ?.displayTitle
+                    ?.trim()
+                    ?.takeIf { !MetadataSanitizer.isJunkTitle(it) }
+                    ?: parsedFallback?.title?.takeIf { it.isNotBlank() }
+                    ?: request.fallbackTitle?.takeIf { it.isNotBlank() }
+                    ?: "Untitled"
+            val resolvedAuthor =
+                MetadataSanitizer.normalizeAuthor(comicInfo?.displayAuthor)
+                    ?: parsedFallback?.author
+            val resolvedIsbn13 =
+                request.isbn13
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { IsbnExtractor.normalize(it) ?: it }
+
+            val book =
+                Book(
+                    id = bookId,
+                    title = resolvedTitle,
+                    author = resolvedAuthor,
+                    description = comicInfo?.summary?.takeIf { it.isNotBlank() },
+                    coverPath = coverPath,
+                    filePath = request.sourcePath,
+                    format = BookFormat.CBZ.id,
+                    totalPages = pageCount,
+                    genre = comicInfo?.genre?.takeIf { it.isNotBlank() },
+                    language = comicInfo?.languageIso?.takeIf { it.isNotBlank() },
+                    publisher = comicInfo?.publisher?.takeIf { it.isNotBlank() },
+                    publishedDate = comicInfo?.year?.toString() ?: parsedFallback?.year,
+                    sourceAddonId = request.sourceAddonId,
+                    sourceItemId = request.sourceItemId,
+                    isbn13 = resolvedIsbn13,
+                    series = comicInfo?.series?.trim()?.takeIf { it.isNotEmpty() },
+                    seriesIndex = comicInfo?.number?.trim()?.toFloatOrNull(),
+                    updatedAtEpochMillis = now,
+                )
+
+            val contentHash = withContext(Dispatchers.IO) { computeSha256(file.absolutePath) }
+            throwIfAlreadyImported(contentHash, userId)
+            bookDao.upsert(book.toEntity(userId).copy(contentHash = contentHash))
+            val enriched = enrichFromMetadataAddons(book, userId)
+            queueBookOutboxEntry(bookId, userId)
+            enriched
+        }.onFailure { logImportFailure(BookFormat.CBZ, it) }
 
     /**
      * Duplicate rule: identical bytes already imported are not imported

@@ -1,5 +1,6 @@
 pub mod audio_metadata;
 pub mod book_metadata;
+pub mod cbz_reader;
 pub mod diagnostics;
 pub mod epub_extractor;
 pub mod epub_packager;

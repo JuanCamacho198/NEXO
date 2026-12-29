@@ -12,6 +12,7 @@ vi.mock('$lib/shared/books/bookFormat', async (importOriginal) => {
     epub: real.BOOK_FORMAT_CAPABILITIES.pdf,
     pdf: real.BOOK_FORMAT_CAPABILITIES.epub,
     audiobook: real.BOOK_FORMAT_CAPABILITIES.audiobook,
+    cbz: real.BOOK_FORMAT_CAPABILITIES.cbz,
   };
   return {
     ...real,

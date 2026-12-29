@@ -475,6 +475,9 @@ pub fn parse_filename_metadata(filename: &str) -> FilenameMetadata {
         ".mobi",
         ".htm",
         ".pdf",
+        ".cbz",
+        ".cb7",
+        ".cbr",
         ".txt",
         ".fb2",
         ".prc",
@@ -1380,34 +1383,83 @@ pub fn extract_pdf_metadata_from_bytes(bytes: &[u8]) -> Option<LocalBookMetadata
     })
 }
 
+/// Extracts metadata from a CBZ archive's embedded `ComicInfo.xml` if present.
+pub fn extract_cbz_metadata_from_bytes(bytes: &[u8]) -> Option<LocalBookMetadata> {
+    let index = crate::services::cbz_reader::inspect_cbz_reader(
+        Cursor::new(bytes),
+        std::path::PathBuf::new(),
+    )
+    .ok()?;
+    let info = index.comic_info?;
+
+    let title = info
+        .title
+        .filter(|t| !is_junk_title(t))
+        .or_else(|| {
+            info.series.as_deref().map(|series| match info.number.as_deref() {
+                Some(num) => format!("{series} #{num}"),
+                None => series.to_string(),
+            })
+        })
+        .filter(|t| !is_junk_title(t));
+
+    let raw_authors: Vec<&str> =
+        [info.writer.as_deref(), info.penciller.as_deref()].into_iter().flatten().collect();
+    let author = normalize_authors_list(raw_authors);
+
+    let series = info.series;
+    let series_index = info.number.map(|n| normalize_series_index(&n));
+    let mut tags = normalize_tags(info.genre.as_deref());
+    append_series_tag(&mut tags, series.as_deref(), series_index.as_deref());
+    let genre = tags.first().cloned();
+
+    Some(LocalBookMetadata {
+        title,
+        author,
+        genre,
+        language: info.language,
+        publication_date: info.year,
+        isbn13: None,
+        description: info.summary,
+        publisher: info.publisher,
+        tags,
+        series,
+        series_index,
+        chapter_count: 0,
+    })
+}
+
 // ─── Unified Local Book Metadata Extractor ───────────────────────────────────
 
-/// Extracts local metadata from in-memory bytes for EPUB or PDF (used by
+/// Extracts local metadata from in-memory bytes for EPUB, PDF, or CBZ (used by
 /// `repository/files.rs` where bytes are already in memory).
 pub fn extract_metadata_from_bytes(format: &str, bytes: &[u8]) -> Option<LocalBookMetadata> {
     match BookFormat::parse(format) {
         Some(BookFormat::Epub) => extract_epub_metadata_from_bytes(bytes),
         Some(BookFormat::Pdf) => extract_pdf_metadata_from_bytes(bytes),
+        Some(BookFormat::Cbz) => extract_cbz_metadata_from_bytes(bytes),
         Some(BookFormat::Audiobook) | None => None,
     }
 }
 
 /// Authoritative unified local metadata extractor for Desktop (`import_book`).
 ///
-/// Extracts embedded metadata (EPUB 2/3 OPF + first-pages ISBN scan, or PDF
-/// XMP + `/Info` + anti-junk + first-pages ISBN scan), then fills any missing
-/// `title`, `author`, or `publication_date` using the Smart Filename Parser.
+/// Extracts embedded metadata (EPUB 2/3 OPF + first-pages ISBN scan, PDF
+/// XMP + `/Info` + anti-junk + first-pages ISBN scan, or CBZ `ComicInfo.xml`),
+/// then fills any missing `title`, `author`, or `publication_date` using the
+/// Smart Filename Parser.
 pub fn extract_local_book_metadata(
     path: &Path,
     original_filename: Option<&str>,
 ) -> LocalBookMetadata {
-    let format = path.extension().and_then(|e| e.to_str()).and_then(BookFormat::parse);
+    let format = path.extension().and_then(|e| e.to_str()).and_then(BookFormat::from_extension);
 
     let mut meta = std::fs::read(path)
         .ok()
         .and_then(|bytes| match format {
             Some(BookFormat::Epub) => extract_epub_metadata_from_bytes(&bytes),
             Some(BookFormat::Pdf) => extract_pdf_metadata_from_bytes(&bytes),
+            Some(BookFormat::Cbz) => extract_cbz_metadata_from_bytes(&bytes),
             Some(BookFormat::Audiobook) | None => None,
         })
         .unwrap_or_default();

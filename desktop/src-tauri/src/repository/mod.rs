@@ -837,6 +837,15 @@ impl LibraryRepository {
         covers::extract_epub_cover(self, app, epub_path, book_id)
     }
 
+    pub fn extract_cbz_cover(
+        &self,
+        app: &tauri::AppHandle,
+        cbz_path: &Path,
+        book_id: &str,
+    ) -> AppResult<Option<BookCoverDto>> {
+        covers::extract_cbz_cover(self, app, cbz_path, book_id)
+    }
+
     pub fn delete_book_cover(&self, app: &tauri::AppHandle, book_id: &str) -> AppResult<()> {
         covers::delete_book_cover(self, app, book_id)
     }

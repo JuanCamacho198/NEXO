@@ -6,6 +6,14 @@
   import type { ReaderSettings, ReaderTextAlign } from '$lib/shared/types';
   import type { BookFormat } from '$lib/shared/books/bookFormat';
   import {
+    CBZ_CONTRAST_MAX,
+    CBZ_CONTRAST_MIN,
+    DEFAULT_CBZ_PREFS,
+    type CbzBookPrefs,
+    type CbzColorFilter,
+  } from '../viewer-cbz/cbzPrefs';
+  import type { CbzReadingDirection, CbzViewMode } from '../viewer-cbz/cbzLayout';
+  import {
     READER_PROGRESS_INDICATOR_BOOK_PAGES,
     READER_PROGRESS_INDICATOR_DEFAULT,
   } from '$lib/shared/types/settings';
@@ -38,11 +46,22 @@
     format: BookFormat | null;
     readerSettings: ReaderSettings;
     onSettingsChange: (settings: ReaderSettings) => void;
+    cbzPrefs?: CbzBookPrefs;
+    onCbzPrefsChange?: (prefs: CbzBookPrefs) => void;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onClose: () => void;
   };
 
-  let { open, format, readerSettings, onSettingsChange, t, onClose }: Props = $props();
+  let {
+    open,
+    format,
+    readerSettings,
+    onSettingsChange,
+    cbzPrefs = DEFAULT_CBZ_PREFS,
+    onCbzPrefsChange = undefined,
+    t,
+    onClose,
+  }: Props = $props();
 
   let sidebarEl: HTMLElement | undefined = $state();
   const textSettings = useReaderTextSettings({
@@ -347,14 +366,103 @@
       </ReaderDrawerHeader>
       <section class="flex flex-col p-5 [&>*+*]:mt-5 [&>*+*]:border-t [&>*+*]:border-(--color-edge) [&>*+*]:pt-5">
         <ThemeSwatches {readerSettings} {onSettingsChange} {t} />
-        {#if format === 'pdf'}
-          <!-- U1: brightness/contrast only render in PDF, the one format whose
-            pipeline applies them. In EPUB they persisted + toasted with zero
-            visual effect. -->
+        {#if format === 'pdf' || format === 'cbz'}
+          <!-- U1: brightness/contrast render in PDF and CBZ (fixed-page viewers). -->
           <div class="flex flex-col gap-4">
             {@render sectionTitle(t('reader.section_page'))}
             {@render sliderRow(t('settings.reader.brightness'), readerSettings.brightness, textSettings.setBrightness)}
             {@render sliderRow(t('settings.reader.contrast'), readerSettings.contrast, textSettings.setContrast)}
+          </div>
+        {/if}
+        {#if format === 'cbz'}
+          <div class="flex flex-col gap-4" data-testid="cbz-settings-section">
+            {@render sectionTitle(t('reader.cbz.section'))}
+            {@render selectRow(
+              t('reader.cbz.mode'),
+              cbzPrefs.mode,
+              [
+                { value: 'single', label: t('reader.cbz.modeSingle') },
+                { value: 'double', label: t('reader.cbz.modeDouble') },
+                { value: 'webtoon', label: t('reader.cbz.modeWebtoon') },
+              ],
+              (v) => onCbzPrefsChange?.({ ...cbzPrefs, mode: v as CbzViewMode }),
+              'cbz-mode-select',
+            )}
+            {#if cbzPrefs.mode !== 'webtoon'}
+              {@render selectRow(
+                t('reader.cbz.direction'),
+                cbzPrefs.direction,
+                [
+                  { value: 'ltr', label: t('reader.cbz.directionLtr') },
+                  { value: 'rtl', label: t('reader.cbz.directionRtl') },
+                ],
+                (v) => onCbzPrefsChange?.({ ...cbzPrefs, direction: v as CbzReadingDirection }),
+                'cbz-direction-select',
+              )}
+            {/if}
+            {#if cbzPrefs.mode === 'double'}
+              {@render toggleRow(
+                t('reader.cbz.coverAlone'),
+                cbzPrefs.coverAlone,
+                () => onCbzPrefsChange?.({ ...cbzPrefs, coverAlone: !cbzPrefs.coverAlone }),
+                t('reader.cbz.coverAlone'),
+              )}
+            {/if}
+            {#if cbzPrefs.mode === 'single'}
+              {@render toggleRow(
+                t('reader.cbz.autoSplitSpreads'),
+                cbzPrefs.autoSplitSpreads,
+                () =>
+                  onCbzPrefsChange?.({
+                    ...cbzPrefs,
+                    autoSplitSpreads: !cbzPrefs.autoSplitSpreads,
+                  }),
+                t('reader.cbz.autoSplitSpreads'),
+              )}
+            {/if}
+            {@render toggleRow(
+              t('reader.cbz.autoCrop'),
+              cbzPrefs.autoCrop,
+              () => onCbzPrefsChange?.({ ...cbzPrefs, autoCrop: !cbzPrefs.autoCrop }),
+              t('reader.cbz.autoCrop'),
+            )}
+            {@render selectRow(
+              t('reader.cbz.colorFilter'),
+              cbzPrefs.colorFilter,
+              [
+                { value: 'none', label: t('reader.cbz.filterNone') },
+                { value: 'soft-ink', label: t('reader.cbz.filterSoftInk') },
+                { value: 'night-dim', label: t('reader.cbz.filterNightDim') },
+                { value: 'invert-bw', label: t('reader.cbz.filterInvertBw') },
+              ],
+              (v) => onCbzPrefsChange?.({ ...cbzPrefs, colorFilter: v as CbzColorFilter }),
+              'cbz-color-filter-select',
+            )}
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between">
+                <span class="text-sm text-(--color-text-muted)"
+                  >{t('reader.cbz.contrastBoost')}</span
+                >
+                <span class="text-xs font-semibold tabular-nums text-(--color-brand-text)"
+                  >{cbzPrefs.contrastBoost}%</span
+                >
+              </div>
+              <input
+                type="range"
+                min={CBZ_CONTRAST_MIN}
+                max={CBZ_CONTRAST_MAX}
+                step="5"
+                value={cbzPrefs.contrastBoost}
+                data-testid="cbz-contrast-boost-slider"
+                oninput={(e) =>
+                  onCbzPrefsChange?.({
+                    ...cbzPrefs,
+                    contrastBoost: Number((e.currentTarget as HTMLInputElement).value),
+                  })}
+                class="slider-thumb w-full cursor-pointer accent-(--color-brand)"
+                aria-label={t('reader.cbz.contrastBoost')}
+              />
+            </div>
           </div>
         {/if}
         {#if format === 'epub'}

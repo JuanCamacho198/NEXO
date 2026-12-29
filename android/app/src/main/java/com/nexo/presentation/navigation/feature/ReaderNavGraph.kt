@@ -12,6 +12,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.model.Book
 import com.nexo.presentation.navigation.ReaderRoute
 import com.nexo.presentation.screen.ReaderScreen
 import com.nexo.presentation.viewmodel.ReaderViewModel
@@ -34,6 +35,7 @@ fun NavGraphBuilder.readerGraph(
     selectedBookFormat: String,
     contentPadding: PaddingValues,
     connectivityObserver: ConnectivityObserver,
+    onOpenBook: (Book) -> Unit = {},
 ) {
     composable<ReaderRoute>(
         enterTransition = { slideInHorizontally { it } + fadeIn() },
@@ -57,6 +59,7 @@ fun NavGraphBuilder.readerGraph(
             bookIdentitySource = identity.source,
             viewModel = readerViewModel,
             onNavigateBack = { navController.popBackStack() },
+            onOpenBook = onOpenBook,
             isOffline = !isOnline,
         )
     }

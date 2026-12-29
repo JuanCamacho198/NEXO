@@ -251,13 +251,13 @@ beforeEach(() => {
   mockAddonPush.mockResolvedValue(true);
 });
 
-function makeLocalBook(id: string, title: string, filePath: string) {
+function makeLocalBook(id: string, title: string, filePath: string, format = 'epub') {
   return {
     id,
     title,
     author: 'Test Author',
     filePath,
-    format: 'epub',
+    format,
     syncStatus: 'local',
     currentPage: 0,
     totalPages: 0,
@@ -536,6 +536,136 @@ describe('SyncService — book file sync', () => {
     // No book file should be downloaded since it exists locally
     expect(downloadBookCallCount).toBe(0);
     expect(mockSaveBookFile).not.toHaveBeenCalled();
+  });
+
+  it('skips audiobook books during Drive upload sync and never reads their directory', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+
+    const audiobookLower = makeLocalBook(
+      'ab-1',
+      'Audio Story',
+      '/data/audiobooks/ab-1',
+      'audiobook',
+    );
+    const audiobookUpper = makeLocalBook(
+      'ab-2',
+      'Audio Essay',
+      '/data/audiobooks/ab-2',
+      'AUDIOBOOK',
+    );
+    const epubBook = makeLocalBook('book-epub', 'Regular Book', '/data/books/book-epub.epub');
+    mockListBooks.mockResolvedValue([audiobookLower, audiobookUpper, epubBook]);
+    mockListLibraryBooks.mockResolvedValue([
+      { ...audiobookLower, coverPath: null },
+      { ...audiobookUpper, coverPath: null },
+      { ...epubBook, coverPath: null },
+    ]);
+    mockGDriveList.mockResolvedValue([]);
+    mockFileExists.mockResolvedValue(true);
+    mockGetFileBytes.mockResolvedValue([1, 2, 3]);
+
+    await SyncService.syncMetadata();
+
+    expect(mockFileExists).not.toHaveBeenCalledWith('/data/audiobooks/ab-1');
+    expect(mockFileExists).not.toHaveBeenCalledWith('/data/audiobooks/ab-2');
+    expect(mockGetFileBytes).not.toHaveBeenCalledWith('/data/audiobooks/ab-1');
+    expect(mockGetFileBytes).not.toHaveBeenCalledWith('/data/audiobooks/ab-2');
+    expect(mockGDriveUpload).toHaveBeenCalledTimes(1);
+    expect(mockGDriveUpload).toHaveBeenCalledWith(
+      'Regular Book -- book-epub.epub',
+      new Uint8Array([1, 2, 3]),
+      'Regular Book -- book-epub.epub',
+    );
+  });
+
+  it('skips audiobook books during Drive download sync even if a remote file matches', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+
+    const audiobook = makeLocalBook('ab-dl', 'Remote Audio', '/data/audiobooks/ab-dl', 'audiobook');
+    mockListBooks.mockResolvedValue([audiobook]);
+    mockGDriveList.mockResolvedValue(['ab-dl.audiobook', 'ab-dl.m4b']);
+    mockFileExists.mockResolvedValue(false);
+
+    await SyncService.syncMetadata();
+
+    expect(mockFileExists).not.toHaveBeenCalled();
+    expect(mockGDriveDownload).not.toHaveBeenCalled();
+    expect(mockSaveBookFile).not.toHaveBeenCalled();
+  });
+
+  it('skips Drive binary upload for audiobooks in syncBookCatalog even without remoteProvider', async () => {
+    mockIsSignedIn.mockReturnValue(true);
+
+    const audiobook = makeLocalBook(
+      'ab-cat',
+      'Catalog Audiobook',
+      '/data/audiobooks/ab-cat',
+      'audiobook',
+    );
+    mockListBooks.mockResolvedValue([audiobook]);
+    mockListLibraryBooks.mockResolvedValue([{ ...audiobook, coverPath: null }]);
+    mockCatalogFetchCatalog.mockResolvedValue([
+      {
+        id: 'ab-cat',
+        userId: 'user-1',
+        title: 'Catalog Audiobook',
+        format: 'audiobook',
+        filePath: null,
+        coverUrl: null,
+        lifecycle: 'imported',
+        remoteProvider: null,
+        remoteFileId: null,
+        remotePath: null,
+        remoteName: null,
+        protocolVersion: null,
+        catalogVersion: 1,
+        recoveryProtocol: 'legacy',
+      },
+    ]);
+
+    await SyncService.syncBookCatalog();
+
+    expect(mockGetFileBytes).not.toHaveBeenCalled();
+    expect(mockGDriveUpload).not.toHaveBeenCalled();
+    expect(mockCatalogUpsertBook).not.toHaveBeenCalled();
+  });
+
+  it('skips Drive binary upload for audiobooks in the outbox BOOK handler while keeping catalog upsert', async () => {
+    mockUserId.mockReturnValue('user-1');
+    SyncService.setupOutboxProcessor();
+
+    const audiobook = makeLocalBook(
+      'ab-outbox',
+      'Imported Audiobook',
+      '/data/audiobooks/ab-outbox',
+      'audiobook',
+    );
+    mockListBooks.mockResolvedValue([audiobook]);
+    mockListLibraryBooks.mockResolvedValue([{ ...audiobook, coverPath: null }]);
+
+    await capturedOutboxHandler.value!(
+      'BOOK',
+      'ab-outbox',
+      'UPSERT',
+      JSON.stringify({
+        title: 'Imported Audiobook',
+        author: 'Narrator',
+        format: 'audiobook',
+        content_hash: null,
+        importedAt: '2025-01-01T00:00:00Z',
+        updatedAt: '2025-06-01T00:00:00Z',
+      }),
+    );
+
+    expect(mockGetFileBytes).not.toHaveBeenCalled();
+    expect(mockGDriveUpload).not.toHaveBeenCalled();
+    const row = mockCatalogUpsertBook.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(row).toMatchObject({
+      id: 'ab-outbox',
+      title: 'Imported Audiobook',
+      format: 'audiobook',
+    });
+    expect(row).not.toHaveProperty('remoteProvider');
   });
 });
 

@@ -15,8 +15,10 @@
 
 pub const CATALOG_FETCH_USER_AGENT: &str = "Nexo/Desktop (contact: TBD)";
 
+use std::net::IpAddr;
+
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::CommandError;
 use crate::services::epub_packager::detect_image_media_type;
@@ -58,6 +60,63 @@ const ERR_COVER_INVALID: &str = "REMOTE_COVER_INVALID_IMAGE";
 pub struct RemoteCoverImage {
     pub data: Vec<u8>,
     pub mime_type: String,
+}
+
+/// Payload for custom OPDS server fetches (Komga / Kavita / Calibre-Web).
+/// Allows HTTPS anywhere and plain HTTP on loopback/LAN hosts, plus optional
+/// HTTP Basic Auth.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchCustomOpdsInput {
+    pub url: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+}
+
+/// True when `host` is a loopback, RFC-1918 private LAN, `.local`/`.lan`, or
+/// single-label hostname (e.g. `komga`, `nas`). Used by custom OPDS fetch &
+/// download commands so local Komga/Kavita/Calibre-Web servers work over HTTP
+/// while public remote endpoints still require HTTPS.
+pub(crate) fn is_local_or_lan_host(host: &str) -> bool {
+    let trimmed = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed == "localhost" || trimmed.ends_with(".local") || trimmed.ends_with(".lan") {
+        return true;
+    }
+    if !trimmed.contains('.') && !trimmed.contains(':') {
+        return true;
+    }
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+            IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        };
+    }
+    false
+}
+
+/// Validates a user-configured OPDS URL: HTTPS is always allowed; plain HTTP is
+/// allowed only for loopback/LAN hosts.
+pub(crate) fn check_custom_opds_url(url: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(url).map_err(|_| format!("invalid OPDS URL: {url}"))?;
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" => {
+            let host = parsed.host_str().unwrap_or("");
+            if is_local_or_lan_host(host) {
+                Ok(())
+            } else {
+                Err(format!("plain HTTP OPDS is only allowed for local/LAN hosts: {url}"))
+            }
+        }
+        _ => Err(format!("unsupported OPDS scheme: {url}")),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +247,32 @@ async fn fetch_cover_bytes(
     Ok(RemoteCoverImage { data: bytes, mime_type: mime_type.to_string() })
 }
 
+async fn fetch_custom_opds_body(
+    client: &reqwest::Client,
+    input: &FetchCustomOpdsInput,
+) -> Result<String, CatalogFetchError> {
+    check_custom_opds_url(&input.url).map_err(|detail| error(ERR_HTTPS_REQUIRED, detail))?;
+    let mut req = client
+        .get(&input.url)
+        .header(reqwest::header::USER_AGENT, CATALOG_FETCH_USER_AGENT)
+        .header(reqwest::header::ACCEPT, CATALOG_FETCH_ACCEPT);
+    if let Some(username) = input.username.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        req = req.basic_auth(username, input.password.as_deref());
+    }
+    let response = req
+        .send()
+        .await
+        .map_err(|e| error(ERR_NETWORK, format!("custom OPDS request failed: {e}")))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(error(
+            &format!("{ERR_HTTP_PREFIX}{}", status.as_u16()),
+            format!("custom OPDS feed responded {status}"),
+        ));
+    }
+    response.text().await.map_err(|e| error(ERR_NETWORK, format!("custom OPDS read failed: {e}")))
+}
+
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
 pub async fn fetchCatalogFeed(url: String) -> Result<String, CommandError> {
@@ -200,6 +285,14 @@ pub async fn fetchCatalogFeed(url: String) -> Result<String, CommandError> {
 #[tauri::command(rename_all = "camelCase")]
 pub async fn fetchRemoteCover(url: String) -> Result<RemoteCoverImage, CommandError> {
     fetch_cover_bytes(&catalog_fetch_client(), &url)
+        .await
+        .map_err(|e| CommandError::coded(&e.code, e.to_string()))
+}
+
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub async fn fetchCustomOpdsFeed(payload: FetchCustomOpdsInput) -> Result<String, CommandError> {
+    fetch_custom_opds_body(&catalog_fetch_client(), &payload)
         .await
         .map_err(|e| CommandError::coded(&e.code, e.to_string()))
 }
@@ -258,5 +351,21 @@ mod catalog_fetch_tests {
             check_cover_url("https://evil.example.com/cover.jpg").unwrap_err().code,
             ERR_COVER_HOST
         );
+    }
+
+    #[test]
+    fn custom_opds_allows_https_and_lan_http_only() {
+        assert!(check_custom_opds_url("https://komga.example.com/opds/v1.2/catalog").is_ok());
+        assert!(check_custom_opds_url("http://localhost:25600/opds/v1.2/catalog").is_ok());
+        assert!(check_custom_opds_url("http://127.0.0.1:5000/api/opds/key").is_ok());
+        assert!(check_custom_opds_url("http://192.168.1.50:25600/opds/v1.2/catalog").is_ok());
+        assert!(check_custom_opds_url("http://10.0.0.12:8083/opds").is_ok());
+        assert!(check_custom_opds_url("http://172.16.4.8:25600/opds").is_ok());
+        assert!(check_custom_opds_url("http://komga.local:25600/opds").is_ok());
+        assert!(check_custom_opds_url("http://nas:8080/opds").is_ok());
+
+        assert!(check_custom_opds_url("http://example.com/opds").is_err());
+        assert!(check_custom_opds_url("http://8.8.8.8/opds").is_err());
+        assert!(check_custom_opds_url("file:///etc/passwd").is_err());
     }
 }

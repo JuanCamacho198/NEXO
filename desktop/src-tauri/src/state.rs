@@ -8,6 +8,7 @@ use crate::queue::repository::QueueRepository;
 use crate::queue::types::WorkerConfig;
 use crate::queue::worker::QueueWorkerRuntime;
 use crate::repository::LibraryRepository;
+use crate::services::cbz_reader::CbzIndexCache;
 use crate::services::job_service::JobService;
 use crate::services::tts_models::TtsModelManager;
 use crate::services::tts_runtime::TtsRuntimeManager;
@@ -28,6 +29,8 @@ pub struct AppState {
     pub tts_models: Arc<TtsModelManager>,
     /// Native `sherpa-onnx` neural TTS runtime & cached engine manager.
     pub tts_runtime: Arc<TtsRuntimeManager>,
+    /// Bounded LRU cache of open CBZ archive indices.
+    pub cbz_cache: Arc<CbzIndexCache>,
 }
 
 /// Single source of truth for which account is active on the desktop.
@@ -114,6 +117,7 @@ impl AppState {
             torrent_engine: EmbeddedEngineManager::new(),
             tts_models: Arc::new(TtsModelManager::new()),
             tts_runtime: Arc::new(TtsRuntimeManager::new()),
+            cbz_cache: Arc::new(CbzIndexCache::default()),
         }
     }
 

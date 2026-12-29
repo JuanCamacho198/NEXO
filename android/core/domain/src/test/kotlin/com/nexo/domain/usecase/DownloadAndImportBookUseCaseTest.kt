@@ -105,6 +105,7 @@ class DownloadAndImportBookUseCaseTest {
         tempDir: File,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         simpleFormatPackager: SimpleFormatPackager? = null,
+        zipFormatDetector: ((File) -> com.nexo.domain.model.BookFormat?)? = null,
     ) = DownloadAndImportBookUseCase(
         downloader = downloader,
         importEpubBookUseCase = importUseCase,
@@ -113,6 +114,7 @@ class DownloadAndImportBookUseCaseTest {
         booksDir = File(tempDir.parentFile, "books"),
         ioDispatcher = dispatcher,
         simpleFormatPackager = simpleFormatPackager,
+        zipFormatDetector = zipFormatDetector,
     )
 
     @Test
@@ -348,6 +350,35 @@ class DownloadAndImportBookUseCaseTest {
             assertEquals(DownloadImportState.Failure(error = null, unsupportedFormat = true), states.last())
             assertTrue(libraryFiles(tempDir).isEmpty())
             assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+            coVerify(exactly = 0) { importUseCase.invoke(any(), any(), any()) }
+            coVerify(exactly = 0) { repo.importBookFromPdf(any(), any(), any()) }
+        }
+
+    @Test
+    fun cbzZipBytes_areDisambiguatedAndImportedAsCbz() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val tempDir = tempFolder.newFolder("catalog")
+            val repo = repoWithoutTheBook()
+            val request = slot<BookImportRequest>()
+            val file = slot<File>()
+            val cbzBook = importedBook().copy(format = "cbz", filePath = "/data/books/comic.cbz")
+            coEvery { repo.importBookFromCbz(TEST_USER_ID, capture(request), capture(file)) } returns Result.success(cbzBook)
+            val importUseCase = mockk<ImportEpubBookUseCase>()
+
+            val states =
+                useCase(
+                    downloader = FakeDownloader("PK\u0003\u0004cbz-bytes".toByteArray()),
+                    importUseCase = importUseCase,
+                    repo = repo,
+                    tempDir = tempDir,
+                    dispatcher = dispatcher,
+                    zipFormatDetector = { com.nexo.domain.model.BookFormat.CBZ },
+                )(TEST_USER_ID, catalogBook()).toList()
+
+            assertTrue(states.last() is DownloadImportState.Success)
+            assertEquals(listOf("gutendex1342.cbz"), libraryFiles(tempDir))
+            assertEquals(file.captured.path, request.captured.sourcePath)
             coVerify(exactly = 0) { importUseCase.invoke(any(), any(), any()) }
             coVerify(exactly = 0) { repo.importBookFromPdf(any(), any(), any()) }
         }
