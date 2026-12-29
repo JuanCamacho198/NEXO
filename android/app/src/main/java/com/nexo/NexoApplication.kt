@@ -277,7 +277,17 @@ class NexoApplication :
             .install(supabaseWarmupScope)
     }
 
-    override fun newImageLoader(context: Context): ImageLoader = CoilModule.imageLoader(context)
+    override fun newImageLoader(context: Context): ImageLoader =
+        CoilModule.imageLoader(context) {
+            add(
+                com.nexo.data.cbz
+                    .CbzPageKeyer(),
+            )
+            add(
+                com.nexo.data.cbz.CbzPageFetcher
+                    .Factory(),
+            )
+        }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)

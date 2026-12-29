@@ -52,6 +52,7 @@ pub mod book_descriptive;
 pub mod book_user_state;
 pub mod bookmarks;
 pub mod catalog_fetch;
+pub mod cbz_reader;
 pub mod collections;
 pub mod confine;
 pub mod define;
@@ -109,6 +110,8 @@ pub use book_user_state::*;
 pub use bookmarks::*;
 #[allow(unused_imports)]
 pub use catalog_fetch::*;
+#[allow(unused_imports)]
+pub use cbz_reader::*;
 #[allow(unused_imports)]
 pub use collections::*;
 #[allow(unused_imports)]

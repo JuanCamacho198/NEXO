@@ -9,7 +9,18 @@ class BookFormatTest {
     fun `persisted ids stay the exact lowercase strings`() {
         assertEquals("epub", BookFormat.EPUB.id)
         assertEquals("pdf", BookFormat.PDF.id)
+        assertEquals("cbz", BookFormat.CBZ.id)
         assertEquals("audiobook", BookFormat.AUDIOBOOK.id)
+    }
+
+    @Test
+    fun `cbz declares extension mime and fixed-layout capabilities`() {
+        assertEquals("cbz", BookFormat.CBZ.extension)
+        assertEquals("application/vnd.comicbook+zip", BookFormat.CBZ.mimeType)
+        assertEquals(
+            BookFormatCapabilities(layout = BookLayout.FIXED, pageCountIsExact = true, supportsTextSettings = false),
+            BookFormat.CBZ.capabilities,
+        )
     }
 
     @Test
@@ -28,13 +39,15 @@ class BookFormatTest {
         assertEquals(BookFormat.EPUB, BookFormat.fromId("EPUB"))
         assertEquals(BookFormat.PDF, BookFormat.fromId("pdf"))
         assertEquals(BookFormat.PDF, BookFormat.fromId("Pdf"))
+        assertEquals(BookFormat.CBZ, BookFormat.fromId("cbz"))
+        assertEquals(BookFormat.CBZ, BookFormat.fromId("CBZ"))
     }
 
     @Test
     fun `fromId returns null for null, blank and unknown ids`() {
         assertNull(BookFormat.fromId(null))
         assertNull(BookFormat.fromId(""))
-        assertNull(BookFormat.fromId("cbz"))
+        assertNull(BookFormat.fromId("cbr"))
         assertNull(BookFormat.fromId("zip"))
     }
 
@@ -57,13 +70,15 @@ class BookFormatTest {
         assertEquals(BookFormat.EPUB, BookFormat.fromExtension("book.epub"))
         assertEquals(BookFormat.EPUB, BookFormat.fromExtension("My.Book.EPUB"))
         assertEquals(BookFormat.PDF, BookFormat.fromExtension("/storage/scan.PDF"))
+        assertEquals(BookFormat.CBZ, BookFormat.fromExtension("manga_vol1.cbz"))
+        assertEquals(BookFormat.CBZ, BookFormat.fromExtension("/storage/comic.CBZ"))
     }
 
     @Test
     fun `fromExtension returns null without a supported extension`() {
         assertNull(BookFormat.fromExtension(null))
         assertNull(BookFormat.fromExtension("book"))
-        assertNull(BookFormat.fromExtension("book.cbz"))
+        assertNull(BookFormat.fromExtension("book.cbr"))
         assertNull(BookFormat.fromExtension("book.pdf.tmp"))
     }
 
@@ -72,6 +87,8 @@ class BookFormatTest {
         assertEquals(BookFormat.EPUB, BookFormat.fromMimeType("application/epub+zip"))
         assertEquals(BookFormat.PDF, BookFormat.fromMimeType("application/pdf"))
         assertEquals(BookFormat.PDF, BookFormat.fromMimeType("Application/PDF"))
+        assertEquals(BookFormat.CBZ, BookFormat.fromMimeType("application/vnd.comicbook+zip"))
+        assertEquals(BookFormat.CBZ, BookFormat.fromMimeType("application/x-cbz"))
     }
 
     @Test

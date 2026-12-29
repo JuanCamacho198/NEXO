@@ -130,6 +130,11 @@ class SearchStateHolder(
                 startPdfSearchWatchdog()
                 return
             }
+            ReaderEngine.CBZ -> {
+                cancelSearches()
+                _state.update { it.copy(searchResults = emptyList(), isSearching = false, isSearchUnavailable = true) }
+                return
+            }
             ReaderEngine.READIUM, null -> Unit
         }
 
@@ -202,9 +207,10 @@ class SearchStateHolder(
             ReaderEngine.PDF_JS -> {
                 when (val position = ReadingPosition.decode(result.cfi)) {
                     is ReadingPosition.PdfPage -> onGoToPdfPage(position.pageIndex)
-                    is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> return
+                    is ReadingPosition.CbzPage, is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> return
                 }
             }
+            ReaderEngine.CBZ -> return
             ReaderEngine.READIUM, null -> {
                 if (publication != null) {
                     val locator =
@@ -293,7 +299,7 @@ class SearchStateHolder(
         if (publication == null) return emptyList()
         when (bookFormat?.readerEngine) {
             ReaderEngine.READIUM -> Unit
-            ReaderEngine.PDF_JS, null -> return emptyList()
+            ReaderEngine.PDF_JS, ReaderEngine.CBZ, null -> return emptyList()
         }
 
         return withContext(Dispatchers.IO) {

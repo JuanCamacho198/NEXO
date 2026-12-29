@@ -957,6 +957,10 @@ object NetworkModule {
             libraryRepository = libraryRepository,
             tempDir = java.io.File(context.cacheDir, "catalog"),
             booksDir = java.io.File(context.filesDir, "books"),
+            zipFormatDetector = { file ->
+                com.nexo.data.cbz.ZipBookFormatDetector
+                    .detect(file)
+            },
             simpleFormatPackager =
                 com.nexo.domain.usecase.SimpleFormatPackager { sourceFile, format, fallbackTitle, outputFile ->
                     val simpleFormat =

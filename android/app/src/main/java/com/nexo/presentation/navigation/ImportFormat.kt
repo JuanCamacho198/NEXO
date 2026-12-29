@@ -25,6 +25,11 @@ internal enum class ImportSourceFormat(
         extensions = setOf("pdf"),
         mimeTypes = setOf("application/pdf"),
     ),
+    CBZ(
+        displayLabel = "CBZ",
+        extensions = setOf("cbz"),
+        mimeTypes = setOf("application/vnd.comicbook+zip", "application/x-cbz"),
+    ),
     TXT(
         displayLabel = "TXT",
         extensions = setOf("txt"),
@@ -56,6 +61,7 @@ internal enum class ImportSourceFormat(
         when (this) {
             EPUB -> BookFormat.EPUB
             PDF -> BookFormat.PDF
+            CBZ -> BookFormat.CBZ
             MP3, M4B -> BookFormat.AUDIOBOOK
             TXT, MARKDOWN, HTML -> null
         }
@@ -65,7 +71,7 @@ internal enum class ImportSourceFormat(
             TXT -> SimpleBookFormat.TXT
             MARKDOWN -> SimpleBookFormat.MARKDOWN
             HTML -> SimpleBookFormat.HTML
-            EPUB, PDF, MP3, M4B -> null
+            EPUB, PDF, CBZ, MP3, M4B -> null
         }
 
     companion object {

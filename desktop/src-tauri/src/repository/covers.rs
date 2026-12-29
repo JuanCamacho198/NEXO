@@ -375,6 +375,7 @@ fn mime_type_from_extension(ext: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "png" => "image/png",
         "webp" => "image/webp",
+        "avif" => "image/avif",
         "gif" => "image/gif",
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
@@ -386,6 +387,7 @@ fn extension_from_mime_type(mime_type: &str) -> Option<&'static str> {
         "image/jpeg" | "image/jpg" => Some("jpg"),
         "image/png" => Some("png"),
         "image/webp" => Some("webp"),
+        "image/avif" => Some("avif"),
         "image/gif" => Some("gif"),
         "image/svg+xml" => Some("svg"),
         _ => None,
@@ -518,6 +520,21 @@ pub(super) fn extract_epub_cover(
     book_id: &str,
 ) -> AppResult<Option<BookCoverDto>> {
     let Some((data, mime_type)) = extract_epub_cover_bytes(epub_path) else {
+        return Ok(None);
+    };
+    let cover = upsert_book_cover_from_bytes(repo, app, book_id, &data, Some(mime_type))?;
+    Ok(Some(cover))
+}
+
+/// Extract page 0 from a CBZ archive and save it to the covers directory.
+pub(super) fn extract_cbz_cover(
+    repo: &LibraryRepository,
+    app: &tauri::AppHandle,
+    cbz_path: &Path,
+    book_id: &str,
+) -> AppResult<Option<BookCoverDto>> {
+    let Some((data, mime_type)) = crate::services::cbz_reader::extract_cbz_cover_bytes(cbz_path)
+    else {
         return Ok(None);
     };
     let cover = upsert_book_cover_from_bytes(repo, app, book_id, &data, Some(mime_type))?;

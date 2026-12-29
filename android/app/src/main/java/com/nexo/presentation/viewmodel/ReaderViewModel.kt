@@ -949,6 +949,7 @@ class ReaderViewModel(
         val cfi = highlight.cfiRange
         when (val position = ReadingPosition.decode(cfi)) {
             is ReadingPosition.PdfPage -> lifecycleHolder.goToPdfPage(position.pageIndex)
+            is ReadingPosition.CbzPage -> lifecycleHolder.goToCbzPage(position.pageIndex)
             is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> {
                 // EPUB path: prefer the persisted Readium Locator (precise CFI/position)
                 // over the legacy chapter-only CFI fallback.
@@ -1009,10 +1010,16 @@ class ReaderViewModel(
      */
     fun createBookmarkFromCurrentPosition() {
         val session = lifecycleHolder.state.value
+        val activePage =
+            if (session.bookFormat == BookFormat.CBZ) {
+                session.currentCbzPage
+            } else {
+                session.currentPdfPage
+            }
         interactionHolder.createBookmarkFromCurrentPosition(
             selectedBookId = session.selectedBookId,
             bookFormat = session.bookFormat,
-            currentPdfPage = session.currentPdfPage,
+            currentPdfPage = activePage,
             chapters = session.chapters,
             currentChapterIndex = session.currentChapterIndex,
             readiumLocator = session.readiumLocator,
@@ -1022,7 +1029,7 @@ class ReaderViewModel(
     fun deleteBookmark(bookmarkId: String) = interactionHolder.deleteBookmark(bookmarkId)
 
     /**
-     * Jumps to [bookmark]: PDF page, else its stored Readium locator, else (legacy
+     * Jumps to [bookmark]: PDF or CBZ page, else its stored Readium locator, else (legacy
      * bookmarks with only a chapter CFI) the chapter whose spine index matches.
      */
     fun onBookmarkSelected(bookmark: Bookmark) {
@@ -1032,6 +1039,11 @@ class ReaderViewModel(
             return
         }
         if (location.startsWith("pdfpage:")) return
+        BookmarkSpots.cbzPageIndexOf(location)?.let {
+            lifecycleHolder.goToCbzPage(it)
+            return
+        }
+        if (location.startsWith("cbzpage:")) return
         val locator = bookmark.locatorJson?.let { CfiMigrator.jsonToLocator(it) }
         if (locator != null) {
             viewModelScope.launch(mainDispatcher) { _navigateToLocator.emit(locator) }

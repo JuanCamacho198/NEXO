@@ -71,4 +71,18 @@
     <string name="read_aloud_notification_channel_description">Playback controls while NEXO reads your book aloud.</string>
     <string name="read_aloud_notification_stop">Stop</string>
     <string name="read_aloud_notification_page">Page %1$d of %2$d</string>
+
+    <!-- Native CBZ Comic / Manga Reader -->
+    <string name="cbz_page_content_description">Page %1$d</string>
+    <string name="cbz_page_load_error">Could not load page</string>
+    <string name="cbz_settings_title">Comic display</string>
+    <string name="cbz_settings_mode_label">Reading mode</string>
+    <string name="cbz_mode_single">Single page</string>
+    <string name="cbz_mode_spreads">Double page</string>
+    <string name="cbz_mode_webtoon">Webtoon</string>
+    <string name="cbz_settings_direction_label">Reading direction</string>
+    <string name="cbz_direction_ltr">Left to right (LTR)</string>
+    <string name="cbz_direction_rtl">Manga (RTL)</string>
+    <string name="cbz_settings_separate_cover_title">Separate cover page</string>
+    <string name="cbz_settings_separate_cover_subtitle">Display page 1 alone in double-page spreads</string>
 </resources>

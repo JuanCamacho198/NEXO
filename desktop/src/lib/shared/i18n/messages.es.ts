@@ -2509,4 +2509,18 @@ export const messagesEs: Record<MessageKey, string> = {
   'highlightsExport.settingsCardDescription':
     'Guarda o copia tus subrayados en Markdown o texto plano con notas, colores y etiquetas.',
   'highlightsExport.settingsCardButton': 'Exportar',
+
+  // Lector nativo de Cómics / Manga (CBZ)
+  'reader.cbz.section': 'Cómic y Manga',
+  'reader.cbz.mode': 'Modo de lectura',
+  'reader.cbz.modeSingle': 'Página simple',
+  'reader.cbz.modeDouble': 'Doble página',
+  'reader.cbz.modeWebtoon': 'Webtoon (vertical)',
+  'reader.cbz.direction': 'Dirección de lectura',
+  'reader.cbz.directionLtr': 'Izquierda a derecha (LTR)',
+  'reader.cbz.directionRtl': 'Derecha a izquierda (Manga)',
+  'reader.cbz.coverAlone': 'Portada sola',
+  'reader.cbz.loading': 'Abriendo cómic…',
+  'reader.cbz.loadError': 'No se pudo abrir este archivo de cómic.',
+  'reader.cbz.pageAlt': 'Página {{page}} de {{total}}',
 };

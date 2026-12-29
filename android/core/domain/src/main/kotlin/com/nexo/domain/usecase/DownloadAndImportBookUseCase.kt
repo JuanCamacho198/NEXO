@@ -79,6 +79,7 @@ class DownloadAndImportBookUseCase(
     private val booksDir: File,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val simpleFormatPackager: SimpleFormatPackager? = null,
+    private val zipFormatDetector: ((File) -> BookFormat?)? = null,
 ) {
     suspend operator fun invoke(
         userId: String,
@@ -140,7 +141,7 @@ class DownloadAndImportBookUseCase(
                     trySend(DownloadImportState.Downloading(bytesSoFar, totalBytes))
                 }
 
-                val magicFormat = withContext(ioDispatcher) { formatOf(partFile) }
+                val magicFormat = withContext(ioDispatcher) { formatOf(partFile, zipFormatDetector) }
                 val targetFormat: BookFormat
                 val staged: File
                 val libraryFile: File
@@ -203,6 +204,7 @@ class DownloadAndImportBookUseCase(
                     when (targetFormat) {
                         BookFormat.EPUB -> importEpubBookUseCase(userId, request) { libraryFile.inputStream() }
                         BookFormat.PDF -> libraryRepository.importBookFromPdf(userId, request, libraryFile)
+                        BookFormat.CBZ -> libraryRepository.importBookFromCbz(userId, request, libraryFile)
                         BookFormat.AUDIOBOOK ->
                             throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "audiobook import is not supported yet")
                     }
@@ -239,10 +241,17 @@ class DownloadAndImportBookUseCase(
     private companion object {
         const val DUPLICATE_MESSAGE = "Book already in the library"
 
-        fun formatOf(file: File): BookFormat? {
+        fun formatOf(
+            file: File,
+            zipFormatDetector: ((File) -> BookFormat?)? = null,
+        ): BookFormat? {
             val header = ByteArray(BookFormat.HEADER_BYTES)
             val read = file.inputStream().use { it.read(header) }.coerceAtLeast(0)
-            return BookFormat.fromHeader(header.copyOf(read))
+            val headerFormat = BookFormat.fromHeader(header.copyOf(read))
+            if (headerFormat == BookFormat.EPUB && zipFormatDetector != null) {
+                return zipFormatDetector(file)
+            }
+            return headerFormat
         }
 
         fun resolveSimpleFormat(

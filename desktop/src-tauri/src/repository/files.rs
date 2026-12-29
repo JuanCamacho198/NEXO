@@ -98,12 +98,13 @@ pub fn save_book_file(
         source_item_id,
     )?;
 
-    // If a simple format was packaged into an EPUB and no cover exists yet,
-    // extract its embedded or generated typographic cover into book_covers.
+    // If a simple format was packaged into an EPUB (or a CBZ arrived without a cover)
+    // and no cover exists yet, extract its embedded/page-0 cover into book_covers.
     let raw_fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
     let was_packaged = crate::models::ImportableFormat::from_extension(raw_fmt)
         .is_some_and(|f| f.needs_epub_packaging());
-    if was_packaged {
+    let is_cbz = BookFormat::parse(raw_fmt) == Some(BookFormat::Cbz);
+    if was_packaged || is_cbz {
         let has_cover: bool = repo
             .connection
             .query_row(
@@ -123,7 +124,11 @@ pub fn save_book_file(
                 )
                 .optional()
             {
-                let _ = repo.extract_epub_cover(app, Path::new(&file_path), book_id);
+                if is_cbz {
+                    let _ = repo.extract_cbz_cover(app, Path::new(&file_path), book_id);
+                } else {
+                    let _ = repo.extract_epub_cover(app, Path::new(&file_path), book_id);
+                }
             }
         }
     }

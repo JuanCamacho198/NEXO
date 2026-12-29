@@ -11,6 +11,7 @@ class ImportFormatTest {
     fun `a supported extension picks its format`() {
         assertEquals(ImportSourceFormat.EPUB, importFormatOf("Dune.epub", null))
         assertEquals(ImportSourceFormat.PDF, importFormatOf("Scan.PDF", "application/octet-stream"))
+        assertEquals(ImportSourceFormat.CBZ, importFormatOf("OnePiece_01.cbz", "application/octet-stream"))
         assertEquals(ImportSourceFormat.TXT, importFormatOf("notes.txt", null))
         assertEquals(ImportSourceFormat.MARKDOWN, importFormatOf("README.md", "application/octet-stream"))
         assertEquals(ImportSourceFormat.MARKDOWN, importFormatOf("guide.MARKDOWN", "text/plain"))
@@ -22,6 +23,8 @@ class ImportFormatTest {
     fun `the mime type names the format when the name has no supported extension`() {
         assertEquals(ImportSourceFormat.EPUB, importFormatOf("imported_book", "application/epub+zip"))
         assertEquals(ImportSourceFormat.PDF, importFormatOf("document", "application/pdf"))
+        assertEquals(ImportSourceFormat.CBZ, importFormatOf("comic", "application/vnd.comicbook+zip"))
+        assertEquals(ImportSourceFormat.CBZ, importFormatOf("comic", "application/x-cbz"))
         assertEquals(ImportSourceFormat.TXT, importFormatOf("notes", "text/plain"))
         assertEquals(ImportSourceFormat.TXT, importFormatOf("notes", "text/plain; charset=utf-8"))
         assertEquals(ImportSourceFormat.MARKDOWN, importFormatOf("doc", "text/markdown"))
@@ -38,14 +41,14 @@ class ImportFormatTest {
 
     @Test
     fun `an unsupported file is rejected instead of imported as epub`() {
-        assertNull(importFormatOf("comic.cbz", "application/vnd.comicbook+zip"))
+        assertNull(importFormatOf("comic.cbr", "application/vnd.comicbook-rar"))
         assertNull(importFormatOf("archive.zip", "application/zip"))
         assertNull(importFormatOf("imported_book", null))
     }
 
     @Test
     fun `the supported formats label lists every format`() {
-        assertEquals("EPUB, PDF, TXT, MD, HTML, MP3, M4B", supportedImportFormatsLabel())
+        assertEquals("EPUB, PDF, CBZ, TXT, MD, HTML, MP3, M4B", supportedImportFormatsLabel())
     }
 
     @Test
@@ -62,6 +65,8 @@ class ImportFormatTest {
         val mimes = importMimeTypes().toSet()
         assertTrue("application/epub+zip" in mimes)
         assertTrue("application/pdf" in mimes)
+        assertTrue("application/vnd.comicbook+zip" in mimes)
+        assertTrue("application/x-cbz" in mimes)
         assertTrue("text/plain" in mimes)
         assertTrue("text/markdown" in mimes)
         assertTrue("text/x-markdown" in mimes)

@@ -6,7 +6,12 @@
  * handled. The stored values are the ones both clients already write.
  */
 import type { BookFormat } from '$lib/shared/books/bookFormat';
-import { pdfBookmarkLocation, pdfPageOfBookmark } from '$lib/shared/sync/bookmarkLocation';
+import {
+  cbzBookmarkLocation,
+  cbzPageOfBookmark,
+  pdfBookmarkLocation,
+  pdfPageOfBookmark,
+} from '$lib/shared/sync/bookmarkLocation';
 import { audioBookmarkLocation, parseAudioPosition } from '$lib/shared/sync/audiobookProgress';
 import {
   decodeRectJson,
@@ -34,7 +39,10 @@ export type AudiobookPosition = {
   readonly positionMs: number;
 };
 
-export type ReadingPosition = PdfPosition | EpubPosition | AudiobookPosition;
+/** A one-based CBZ page. */
+export type CbzPosition = { readonly format: 'cbz'; readonly page: number };
+
+export type ReadingPosition = PdfPosition | EpubPosition | AudiobookPosition | CbzPosition;
 
 export type PositionOf<F extends BookFormat> = Extract<ReadingPosition, { format: F }>;
 
@@ -94,6 +102,16 @@ export const POSITION_CODECS: { readonly [F in BookFormat]: PositionCodec<F> } =
     encodeHighlightRects: () => null,
     decodeHighlightRects: () => [],
   },
+  cbz: {
+    encodeBookmark: ({ page }) => ({ pageNumber: page, cfiLocation: cbzBookmarkLocation(page) }),
+    decodeBookmark: ({ pageNumber, cfiLocation }) => ({
+      format: 'cbz',
+      page: cbzPageOfBookmark(cfiLocation) ?? pageNumber,
+    }),
+    firstHighlightPage: 1,
+    encodeHighlightRects: () => null,
+    decodeHighlightRects: () => [],
+  },
 };
 
 export type AnyPositionCodec = (typeof POSITION_CODECS)[BookFormat];
@@ -110,6 +128,8 @@ export function encodeBookmarkPlace(position: ReadingPosition): StoredBookmarkPl
       return POSITION_CODECS.epub.encodeBookmark(position);
     case 'audiobook':
       return POSITION_CODECS.audiobook.encodeBookmark(position);
+    case 'cbz':
+      return POSITION_CODECS.cbz.encodeBookmark(position);
     default:
       return unreachable(position);
   }

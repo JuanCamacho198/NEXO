@@ -555,6 +555,12 @@ class LibraryViewModel
             pdfFile: File,
         ) = bookImportStateHolder.importPdfBook(sourcePath, fallbackTitle, pdfFile)
 
+        fun importCbzBook(
+            sourcePath: String,
+            fallbackTitle: String?,
+            cbzFile: File,
+        ) = bookImportStateHolder.importCbzBook(sourcePath, fallbackTitle, cbzFile)
+
         fun importLocalAudiobook(
             files: List<File>,
             fallbackTitle: String?,

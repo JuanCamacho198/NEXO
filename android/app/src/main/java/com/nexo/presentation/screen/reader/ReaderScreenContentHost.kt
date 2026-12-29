@@ -27,6 +27,7 @@ import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ScrollMode
 import com.nexo.presentation.screen.ReadiumPdfReaderContent
 import com.nexo.presentation.screen.ReadiumReaderContent
+import com.nexo.presentation.screen.cbz.CbzReaderContent
 import com.nexo.presentation.screen.pdfjs.PdfJsReaderContent
 import com.nexo.presentation.screen.pdfjs.PdfJsSpike
 import com.nexo.presentation.screen.readium.buildNavigatorConfig
@@ -156,6 +157,22 @@ fun ReaderScreenContentHost(
                             }
                         }
                         else -> UnknownErrorContent(error = error, onRetry = onRetry, modifier = modifier)
+                    }
+                ReaderEngine.CBZ ->
+                    if (!sessionUiState.bookFilePath.isNullOrBlank() && sessionUiState.totalCbzPages > 0) {
+                        CbzReaderContent(
+                            filePath = sessionUiState.bookFilePath.orEmpty(),
+                            fileModifiedMs = sessionUiState.cbzFileModifiedMs,
+                            totalPages = sessionUiState.totalCbzPages,
+                            currentPage = sessionUiState.currentCbzPage,
+                            prefs = sessionUiState.cbzPrefs,
+                            pageDimensions = sessionUiState.cbzPageDimensions,
+                            onPageChanged = { page -> viewModel.lifecycleHolder.onCbzPageChanged(page) },
+                            onToggleChrome = stableOnToggleChrome,
+                            modifier = modifier.fillMaxSize(),
+                        )
+                    } else {
+                        UnknownErrorContent(error = error, onRetry = onRetry, modifier = modifier)
                     }
                 ReaderEngine.READIUM, null ->
                     if (sessionUiState.chapters.isNotEmpty() && readiumPublication != null) {

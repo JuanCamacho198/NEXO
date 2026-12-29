@@ -13,6 +13,8 @@ class ReadingPositionTest {
             "pdfpage:3",
             "pdfpage:4",
             "pdfpage:7",
+            "cbzpage:0",
+            "cbzpage:12",
             "epubcfi(/6/2)",
             "epubcfi(/6/4)",
             "epubcfi(/6/10)",
@@ -40,6 +42,8 @@ class ReadingPositionTest {
             listOf(
                 ReadingPosition.PdfPage(0),
                 ReadingPosition.PdfPage(41),
+                ReadingPosition.CbzPage(0),
+                ReadingPosition.CbzPage(183),
                 ReadingPosition.EpubCfi("epubcfi(/6/4!/4/2,/1:10,/1:30)"),
                 ReadingPosition.EpubCfi.ofChapter(0),
                 ReadingPosition.ReadiumHref("OEBPS/Text/Section0001.xhtml"),
@@ -52,6 +56,7 @@ class ReadingPositionTest {
     @Test
     fun `each kind decodes to its typed fields`() {
         assertEquals(ReadingPosition.PdfPage(4), ReadingPosition.decode("pdfpage:4"))
+        assertEquals(ReadingPosition.CbzPage(12), ReadingPosition.decode("cbzpage:12"))
         assertEquals(ReadingPosition.EpubCfi("epubcfi(/6/4)"), ReadingPosition.decode("epubcfi(/6/4)"))
         assertEquals(ReadingPosition.ReadiumHref("ch1.xhtml"), ReadingPosition.decode("readium:ch1.xhtml"))
     }
@@ -79,6 +84,8 @@ class ReadingPositionTest {
     @Test
     fun `unknown or malformed values decode to null`() {
         assertNull(ReadingPosition.decode("pdfpage:x"))
+        assertNull(ReadingPosition.decode("cbzpage:x"))
+        assertNull(ReadingPosition.decode("cbzpage:-1"))
         assertNull(ReadingPosition.decode("no-pdfpage-prefix"))
         assertNull(ReadingPosition.decode(""))
     }

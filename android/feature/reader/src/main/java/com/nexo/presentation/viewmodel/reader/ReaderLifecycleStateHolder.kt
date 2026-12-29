@@ -14,11 +14,15 @@ import com.nexo.domain.usecase.UpdateReadingProgressUseCase
 import com.nexo.feature.reader.R
 import com.nexo.presentation.viewmodel.CfiMigrator
 import com.nexo.presentation.viewmodel.reader.PdfOutlineEntry
+import com.nexo.presentation.viewmodel.reader.cbz.CbzBookLoader
+import com.nexo.presentation.viewmodel.reader.cbz.CbzBookPrefs
+import com.nexo.presentation.viewmodel.reader.cbz.CbzPrefsStore
 import com.nexo.presentation.viewmodel.reader.lifecycle.EpubBookLoader
 import com.nexo.presentation.viewmodel.reader.lifecycle.PdfBookLoader
 import com.nexo.presentation.viewmodel.reader.lifecycle.ReadingNavigator
 import com.nexo.presentation.viewmodel.reader.lifecycle.ReadingProgressTracker
 import com.nexo.presentation.viewmodel.reader.lifecycle.ReadingSessionRecorder
+import com.nexo.presentation.viewmodel.reader.lifecycle.cbzStartPageIndex
 import com.nexo.presentation.viewmodel.reader.lifecycle.pdfStartPageIndex
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -128,6 +132,22 @@ class ReaderLifecycleStateHolder(
             needsReadiumPublication = pdfNeedsReadiumPublication,
         )
 
+    private val cbzPrefsStore = CbzPrefsStore(application, activeUser)
+
+    private val cbzLoader =
+        CbzBookLoader(
+            state = _state,
+            scope = scope,
+            mainDispatcher = mainDispatcher,
+            prefsStore = cbzPrefsStore,
+            onErrorEvent = onErrorEvent,
+            onBookLoaded = onBookLoaded,
+            onProgressDisplay = { progressTracker.updateProgressDisplay() },
+            savedCbzPage = { id ->
+                cbzStartPageIndex(readerRepository.getProgressForBook(id, activeUser.requireUserId())?.cfiLocation)
+            },
+        )
+
     private val navigator =
         ReadingNavigator(
             state = _state,
@@ -214,7 +234,7 @@ class ReaderLifecycleStateHolder(
         if (publication == null) return null
         when (bookFormat?.readerEngine) {
             ReaderEngine.READIUM -> Unit
-            ReaderEngine.PDF_JS, null -> return null
+            ReaderEngine.PDF_JS, ReaderEngine.CBZ, null -> return null
         }
         return withContext(Dispatchers.IO) {
             try {
@@ -285,6 +305,11 @@ class ReaderLifecycleStateHolder(
                 currentChapterIndex = 0,
                 currentPdfPage = 0,
                 totalPdfPages = 0,
+                currentCbzPage = 0,
+                totalCbzPages = 0,
+                cbzFileModifiedMs = 0L,
+                cbzPageDimensions = emptyMap(),
+                showCbzSettingsSheet = false,
                 progressPercent = 0f,
                 progressLabel = "",
                 readiumPublication = null,
@@ -294,6 +319,7 @@ class ReaderLifecycleStateHolder(
         when (bookFormat?.readerEngine) {
             ReaderEngine.PDF_JS -> pdfLoader.loadPdfBook(bookId, filePath, startTime)
             ReaderEngine.READIUM -> epubLoader.loadEpubBook(bookId, filePath)
+            ReaderEngine.CBZ -> cbzLoader.loadCbzBook(bookId, filePath, startTime)
             null -> reportUnsupportedFormat(bookId, format)
         }
     }
@@ -405,7 +431,12 @@ class ReaderLifecycleStateHolder(
         _state.update { it.copy(progressPercent = clamped) }
         if (_state.value.selectedBookId == null) return
         val s = _state.value
-        if (s.totalPdfPages > 0) {
+        if (s.totalCbzPages > 0) {
+            val pageIndex = ((clamped / 100f) * s.totalCbzPages).toInt().coerceIn(0, s.totalCbzPages - 1)
+            if (pageIndex != s.currentCbzPage) {
+                navigator.goToCbzPage(pageIndex)
+            }
+        } else if (s.totalPdfPages > 0) {
             val pageIndex = ((clamped / 100f) * s.totalPdfPages).toInt().coerceIn(0, s.totalPdfPages - 1)
             if (pageIndex != s.currentPdfPage) {
                 _state.update { it.copy(currentPdfPage = pageIndex) }
@@ -450,7 +481,7 @@ class ReaderLifecycleStateHolder(
     @Suppress("DEPRECATION")
     fun onScrubCommitted(percent: Float) {
         val snapshot = _state.value
-        if (snapshot.totalPdfPages > 0 || snapshot.readiumPublication == null) {
+        if (snapshot.totalCbzPages > 0 || snapshot.totalPdfPages > 0 || snapshot.readiumPublication == null) {
             onProgressChange(percent)
             return
         }
@@ -495,6 +526,7 @@ class ReaderLifecycleStateHolder(
         val cfi = highlight.cfiRange
         when (val position = ReadingPosition.decode(cfi)) {
             is ReadingPosition.PdfPage -> navigator.goToPdfPage(position.pageIndex)
+            is ReadingPosition.CbzPage -> navigator.goToCbzPage(position.pageIndex)
             is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> {
                 val locatorJson = highlight.locatorJson
                 val locator = locatorJson?.let { CfiMigrator.jsonToLocator(it) }
@@ -535,6 +567,26 @@ class ReaderLifecycleStateHolder(
         pageIndex: Int,
         totalPages: Int,
     ) = progressTracker.onPdfPageReported(pageIndex, totalPages)
+
+    fun onCbzPageChanged(pageIndex: Int) = progressTracker.onCbzPageChanged(pageIndex)
+
+    fun goToCbzPage(pageIndex: Int) = navigator.goToCbzPage(pageIndex)
+
+    fun onUpdateCbzPrefs(prefs: CbzBookPrefs) {
+        val bookId = _state.value.selectedBookId
+        _state.update { it.copy(cbzPrefs = prefs) }
+        if (!bookId.isNullOrBlank()) {
+            cbzPrefsStore.save(bookId, prefs)
+        }
+    }
+
+    fun onToggleCbzSettingsSheet() {
+        _state.update { it.copy(showCbzSettingsSheet = !it.showCbzSettingsSheet) }
+    }
+
+    fun onDismissCbzSettingsSheet() {
+        _state.update { it.copy(showCbzSettingsSheet = false) }
+    }
 
     @Deprecated("Delegate to ReadingNavigator — to be removed in PR #2")
     fun goToNextPdfPage() = navigator.goToNextPdfPage()
@@ -589,6 +641,7 @@ class ReaderLifecycleStateHolder(
         progressTracker.onCleared()
         epubLoader.onCleared()
         pdfLoader.onCleared()
+        cbzLoader.onCleared()
         navigator.onCleared()
     }
 

@@ -2471,6 +2471,20 @@ export const messagesEn = {
   'highlightsExport.settingsCardDescription':
     'Save or copy highlights in Markdown or plain text with notes, colors, and tags.',
   'highlightsExport.settingsCardButton': 'Export',
+
+  // Comic / Manga (CBZ) native reader
+  'reader.cbz.section': 'Comic & Manga',
+  'reader.cbz.mode': 'Reading mode',
+  'reader.cbz.modeSingle': 'Single page',
+  'reader.cbz.modeDouble': 'Double page',
+  'reader.cbz.modeWebtoon': 'Webtoon (vertical)',
+  'reader.cbz.direction': 'Reading direction',
+  'reader.cbz.directionLtr': 'Left to right (LTR)',
+  'reader.cbz.directionRtl': 'Right to left (Manga)',
+  'reader.cbz.coverAlone': 'Separate cover page',
+  'reader.cbz.loading': 'Opening comic…',
+  'reader.cbz.loadError': 'Could not open this comic archive.',
+  'reader.cbz.pageAlt': 'Page {{page}} of {{total}}',
 } as const;
 
 export type MessageKey = keyof typeof messagesEn;

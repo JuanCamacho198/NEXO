@@ -5,6 +5,8 @@
   import type { MessageKey } from '$lib/shared/i18n';
   import type { ReaderSettings, ReaderTextAlign } from '$lib/shared/types';
   import type { BookFormat } from '$lib/shared/books/bookFormat';
+  import { DEFAULT_CBZ_PREFS, type CbzBookPrefs } from '../viewer-cbz/cbzPrefs';
+  import type { CbzReadingDirection, CbzViewMode } from '../viewer-cbz/cbzLayout';
   import {
     READER_PROGRESS_INDICATOR_BOOK_PAGES,
     READER_PROGRESS_INDICATOR_DEFAULT,
@@ -38,11 +40,22 @@
     format: BookFormat | null;
     readerSettings: ReaderSettings;
     onSettingsChange: (settings: ReaderSettings) => void;
+    cbzPrefs?: CbzBookPrefs;
+    onCbzPrefsChange?: (prefs: CbzBookPrefs) => void;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onClose: () => void;
   };
 
-  let { open, format, readerSettings, onSettingsChange, t, onClose }: Props = $props();
+  let {
+    open,
+    format,
+    readerSettings,
+    onSettingsChange,
+    cbzPrefs = DEFAULT_CBZ_PREFS,
+    onCbzPrefsChange = undefined,
+    t,
+    onClose,
+  }: Props = $props();
 
   let sidebarEl: HTMLElement | undefined = $state();
   const textSettings = useReaderTextSettings({
@@ -347,14 +360,48 @@
       </ReaderDrawerHeader>
       <section class="flex flex-col p-5 [&>*+*]:mt-5 [&>*+*]:border-t [&>*+*]:border-(--color-edge) [&>*+*]:pt-5">
         <ThemeSwatches {readerSettings} {onSettingsChange} {t} />
-        {#if format === 'pdf'}
-          <!-- U1: brightness/contrast only render in PDF, the one format whose
-            pipeline applies them. In EPUB they persisted + toasted with zero
-            visual effect. -->
+        {#if format === 'pdf' || format === 'cbz'}
+          <!-- U1: brightness/contrast render in PDF and CBZ (fixed-page viewers). -->
           <div class="flex flex-col gap-4">
             {@render sectionTitle(t('reader.section_page'))}
             {@render sliderRow(t('settings.reader.brightness'), readerSettings.brightness, textSettings.setBrightness)}
             {@render sliderRow(t('settings.reader.contrast'), readerSettings.contrast, textSettings.setContrast)}
+          </div>
+        {/if}
+        {#if format === 'cbz'}
+          <div class="flex flex-col gap-4" data-testid="cbz-settings-section">
+            {@render sectionTitle(t('reader.cbz.section'))}
+            {@render selectRow(
+              t('reader.cbz.mode'),
+              cbzPrefs.mode,
+              [
+                { value: 'single', label: t('reader.cbz.modeSingle') },
+                { value: 'double', label: t('reader.cbz.modeDouble') },
+                { value: 'webtoon', label: t('reader.cbz.modeWebtoon') },
+              ],
+              (v) => onCbzPrefsChange?.({ ...cbzPrefs, mode: v as CbzViewMode }),
+              'cbz-mode-select',
+            )}
+            {#if cbzPrefs.mode !== 'webtoon'}
+              {@render selectRow(
+                t('reader.cbz.direction'),
+                cbzPrefs.direction,
+                [
+                  { value: 'ltr', label: t('reader.cbz.directionLtr') },
+                  { value: 'rtl', label: t('reader.cbz.directionRtl') },
+                ],
+                (v) => onCbzPrefsChange?.({ ...cbzPrefs, direction: v as CbzReadingDirection }),
+                'cbz-direction-select',
+              )}
+            {/if}
+            {#if cbzPrefs.mode === 'double'}
+              {@render toggleRow(
+                t('reader.cbz.coverAlone'),
+                cbzPrefs.coverAlone,
+                () => onCbzPrefsChange?.({ ...cbzPrefs, coverAlone: !cbzPrefs.coverAlone }),
+                t('reader.cbz.coverAlone'),
+              )}
+            {/if}
           </div>
         {/if}
         {#if format === 'epub'}

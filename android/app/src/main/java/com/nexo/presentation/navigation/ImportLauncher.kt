@@ -106,6 +106,12 @@ fun rememberImportLauncher(
                                             fallbackTitle = plan.fallbackTitle,
                                             inputStreamProvider = { bookFile.inputStream() },
                                         )
+                                    BookFormat.CBZ ->
+                                        libraryViewModel.importCbzBook(
+                                            sourcePath = bookFile.absolutePath,
+                                            fallbackTitle = plan.fallbackTitle,
+                                            cbzFile = bookFile,
+                                        )
                                     BookFormat.AUDIOBOOK -> showToast(context, unsupportedMessage)
                                 }
                             }
@@ -231,6 +237,7 @@ internal fun planImport(
             when (nativeFormat) {
                 BookFormat.PDF -> AccountStorageLayout.PDFS_DIR
                 BookFormat.EPUB -> AccountStorageLayout.EPUBS_DIR
+                BookFormat.CBZ -> AccountStorageLayout.COMICS_DIR
                 BookFormat.AUDIOBOOK -> return ImportPlan.LocalAudiobook(fallbackTitle)
             }
         return ImportPlan.Copy(

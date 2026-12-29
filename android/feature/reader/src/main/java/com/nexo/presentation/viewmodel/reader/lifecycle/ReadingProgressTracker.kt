@@ -224,7 +224,12 @@ internal class ReadingProgressTracker(
         val savedHref =
             when (val position = ReadingPosition.decode(saved.cfiLocation)) {
                 is ReadingPosition.ReadiumHref -> position.href
-                is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, is ReadingPosition.AudioPosition, null -> saved.cfiLocation
+                is ReadingPosition.PdfPage,
+                is ReadingPosition.CbzPage,
+                is ReadingPosition.EpubCfi,
+                is ReadingPosition.AudioPosition,
+                null,
+                -> saved.cfiLocation
             }
         val locatorHref = locator.href.toString()
         if (savedHref.isBlank() || locatorHref.isBlank()) return saved.cfiLocation.isBlank()
@@ -312,6 +317,9 @@ internal class ReadingProgressTracker(
                                 is ReadingPosition.PdfPage -> {
                                     newState = newState.copy(currentPdfPage = position.pageIndex)
                                 }
+                                is ReadingPosition.CbzPage -> {
+                                    newState = newState.copy(currentCbzPage = position.pageIndex)
+                                }
                                 is ReadingPosition.EpubCfi -> {
                                     val chapterMatch = Regex("/6/(\\d+)").find(position.cfi)
                                     val spineIdx =
@@ -386,7 +394,12 @@ internal class ReadingProgressTracker(
         var pagesLeft: Int? = null
         var resolvedChapterIndex = snapshot.currentChapterIndex
 
-        if (snapshot.totalPdfPages > 0) {
+        if (snapshot.totalCbzPages > 0) {
+            val current = snapshot.currentCbzPage + 1
+            val total = snapshot.totalCbzPages
+            percent = ((current.toFloat() / total) * 100f).coerceIn(0f, 100f)
+            label = "$current / $total"
+        } else if (snapshot.totalPdfPages > 0) {
             val current = snapshot.currentPdfPage + 1
             val total = snapshot.totalPdfPages
             percent = ((current.toFloat() / total) * 100f).coerceIn(0f, 100f)
@@ -709,6 +722,37 @@ internal class ReadingProgressTracker(
         updatePdfProgress(pageIndex, totalPages, pdfLocatorJson(pageIndex, totalPages))
     }
 
+    /**
+     * Reports the currently viewed 0-based page from the native CBZ reader,
+     * updates the shared bottom bar (`current / total`), and persists `cbzpage:<index>`.
+     */
+    fun onCbzPageChanged(pageIndex: Int) {
+        val current = state.value
+        val totalPages = current.totalCbzPages
+        if (totalPages <= 0 || pageIndex !in 0 until totalPages) return
+        if (current.currentCbzPage == pageIndex && current.progressLabel.isNotBlank()) return
+        val chapterIndex = pageIndex.coerceIn(0, (current.chapters.size - 1).coerceAtLeast(0))
+        state.update {
+            it.copy(
+                currentCbzPage = pageIndex,
+                currentChapterIndex = chapterIndex,
+            )
+        }
+        updateProgressDisplay()
+        val bookId = current.selectedBookId ?: return
+        val percentage = (((pageIndex + 1).toFloat() / totalPages) * 100f).coerceIn(0f, 100f)
+        val cfiLocation = ReadingPosition.CbzPage(pageIndex).encode()
+        scope.launch(mainDispatcher) {
+            updateReadingProgressUseCase(
+                bookId = bookId,
+                userId = activeUser.requireUserId(),
+                cfiLocation = cfiLocation,
+                percentage = percentage,
+                currentPage = pageIndex + 1,
+            )
+        }
+    }
+
     private fun pdfLocatorJson(
         pageIndex: Int,
         totalPages: Int,
@@ -754,5 +798,11 @@ internal class ReadingProgressTracker(
 fun pdfStartPageIndex(cfiLocation: String?): Int =
     when (val position = cfiLocation?.let(ReadingPosition::decode)) {
         is ReadingPosition.PdfPage -> position.pageIndex.coerceAtLeast(0)
-        is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> 0
+        is ReadingPosition.CbzPage, is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> 0
+    }
+
+fun cbzStartPageIndex(cfiLocation: String?): Int =
+    when (val position = cfiLocation?.let(ReadingPosition::decode)) {
+        is ReadingPosition.CbzPage -> position.pageIndex.coerceAtLeast(0)
+        is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, is ReadingPosition.ReadiumHref, is ReadingPosition.AudioPosition, null -> 0
     }

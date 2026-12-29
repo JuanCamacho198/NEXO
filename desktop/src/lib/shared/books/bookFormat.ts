@@ -1,10 +1,10 @@
 /**
  * The book formats NEXO can open, and the one place a stored or picked string
  * becomes one of them. Persisted and synced values stay the lowercase names
- * ("epub", "pdf", "audiobook"); an unknown value parses to null instead of
+ * ("epub", "pdf", "audiobook", "cbz"); an unknown value parses to null instead of
  * falling into a default viewer.
  */
-export const BOOK_FORMATS = ['epub', 'pdf', 'audiobook'] as const;
+export const BOOK_FORMATS = ['epub', 'pdf', 'audiobook', 'cbz'] as const;
 
 export type BookFormat = (typeof BOOK_FORMATS)[number];
 
@@ -17,6 +17,7 @@ export const BOOK_FORMAT_INFO: Readonly<
   // type is the audio essence the tracks are encoded with, matching the
   // `audio/mpeg` the progress locator carries for every track.
   audiobook: { extension: 'm4b', mimeType: 'audio/mpeg' },
+  cbz: { extension: 'cbz', mimeType: 'application/vnd.comicbook+zip' },
 };
 
 /**
@@ -40,6 +41,7 @@ export const BOOK_FORMAT_CAPABILITIES: Readonly<Record<BookFormat, FormatCapabil
   epub: { zoomKind: 'fontSize', positionScheme: 'cfi', knowsCurrentChapter: true },
   pdf: { zoomKind: 'scale', positionScheme: 'page', knowsCurrentChapter: false },
   audiobook: { zoomKind: 'none', positionScheme: 'audio', knowsCurrentChapter: true },
+  cbz: { zoomKind: 'scale', positionScheme: 'page', knowsCurrentChapter: false },
 };
 
 export function getFormatCapabilities(format: BookFormat): FormatCapabilities;
@@ -88,6 +90,7 @@ export function bookFormatFromFileName(name: string | null | undefined): BookFor
 export function bookFormatFromMimeType(mime: string | null | undefined): BookFormat | null {
   if (typeof mime !== 'string') return null;
   const essence = mime.split(';')[0].trim().toLowerCase();
+  if (essence === 'application/x-cbz') return 'cbz';
   return BOOK_FORMATS.find((format) => BOOK_FORMAT_INFO[format].mimeType === essence) ?? null;
 }
 
@@ -110,6 +113,7 @@ export type SimpleImportExtension = (typeof SIMPLE_IMPORT_EXTENSIONS)[number];
 export const IMPORTABLE_BOOK_EXTENSIONS: readonly string[] = [
   BOOK_FORMAT_INFO.epub.extension,
   BOOK_FORMAT_INFO.pdf.extension,
+  BOOK_FORMAT_INFO.cbz.extension,
   ...AUDIOBOOK_EXTENSIONS,
   ...SIMPLE_IMPORT_EXTENSIONS,
 ];

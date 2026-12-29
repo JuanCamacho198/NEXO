@@ -187,6 +187,7 @@ internal class HighlightManager(
             val cfiRange =
                 when (bookFormat?.readerEngine) {
                     ReaderEngine.PDF_JS -> ReadingPosition.PdfPage(currentPdfPage)
+                    ReaderEngine.CBZ -> ReadingPosition.CbzPage(currentPdfPage)
                     ReaderEngine.READIUM, null -> ReadingPosition.EpubCfi.ofChapter(currentChapterIndex)
                 }.encode()
             createHighlight(bookId = bookId, cfiRange = cfiRange, textContent = text, color = color)

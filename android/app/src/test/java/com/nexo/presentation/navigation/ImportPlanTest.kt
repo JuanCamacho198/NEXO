@@ -76,8 +76,18 @@ class ImportPlanTest {
     }
 
     @Test
+    fun `a picked cbz is copied into the account's own comics folder`() {
+        val plan = planImport(layout, "user-1", "Manga.cbz", "application/vnd.comicbook+zip")
+
+        assertEquals(
+            ImportPlan.Copy(BookFormat.CBZ, File(File(File(filesDir, "comics"), "user-1"), "Manga.cbz"), "Manga"),
+            plan,
+        )
+    }
+
+    @Test
     fun `an unsupported file is reported instead of dropped`() {
-        assertEquals(ImportPlan.Unsupported, planImport(layout, "user-1", "comic.cbz", "application/vnd.comicbook+zip"))
+        assertEquals(ImportPlan.Unsupported, planImport(layout, "user-1", "comic.cbr", "application/vnd.comicbook-rar"))
     }
 
     @Test

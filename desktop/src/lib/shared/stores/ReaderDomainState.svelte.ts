@@ -19,12 +19,13 @@ import { logger } from '$lib/shared/logger/Logger';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
 import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
 import { finishPrompt } from '$lib/shared/stores/FinishPromptState.svelte';
+import { fileNameOf } from '$lib/shared/sync/pdfProgress';
 import {
-  fileNameOf,
-  pdfLocalProgress,
-  pdfOpenPage,
-  pdfProgressOf,
-} from '$lib/shared/sync/pdfProgress';
+  fixedPageLocalProgress,
+  fixedPageOpenPage,
+  fixedPageProgressOf,
+  type FixedPageFormat,
+} from '$lib/shared/sync/fixedPageProgress';
 
 const outboxDao = new SyncOutboxDao();
 
@@ -50,9 +51,10 @@ class ReaderDomainState {
 
   onStatsRefreshNeeded: ((bookId: string) => Promise<void>) | null = null;
   onPageChangeCallback: ((bookId: string, page: number, total: number) => void) | null = null;
-  /** A PDF opened at a page other than the one its book row held. */
+  /** A PDF or CBZ opened at a page other than the one its book row held. */
   onPdfPageRestored: ((bookId: string, page: number) => void) | null = null;
   private readonly pdfFileNames = new Map<string, string>();
+  private readonly fixedPageFormats = new Map<string, FixedPageFormat>();
 
   // Expose sync appliedRemote for dedupe checks (read-only proxy)
   get appliedRemote(): Map<string, string> {
@@ -89,10 +91,13 @@ class ReaderDomainState {
     const epoch = ++this.openEpoch;
     this.activeReadingBookId = book.id;
     const format = parseBookFormat(book.format);
-    if (format === 'pdf') {
-      void createPdfDocument(book.filePath).catch(() => {});
+    if (format === 'pdf' || format === 'cbz') {
+      if (format === 'pdf') {
+        void createPdfDocument(book.filePath).catch(() => {});
+      }
       this.pdfFileNames.set(book.id, fileNameOf(book.filePath));
-      void this.restorePdfPage(book, epoch);
+      this.fixedPageFormats.set(book.id, format);
+      void this.restoreFixedPage(book, format, epoch);
     }
     if (format === 'epub') {
       try {
@@ -129,10 +134,14 @@ class ReaderDomainState {
   }
 
   /**
-   * Opens a PDF at the newer of the local and remote page. Only at open: a remote
-   * page that arrives later is stored for the next open, never jumped to.
+   * Opens a PDF or CBZ at the newer of the local and remote page. Only at open:
+   * a remote page that arrives later is stored for the next open, never jumped to.
    */
-  private async restorePdfPage(book: ReaderBook, epoch: number): Promise<void> {
+  private async restoreFixedPage(
+    book: ReaderBook,
+    format: FixedPageFormat,
+    epoch: number,
+  ): Promise<void> {
     const isStale = (): boolean => epoch !== this.openEpoch || this.activeReadingBookId !== book.id;
     const local = await this.viewerPort.getProgress(book.id).catch(() => null);
     let remote: SupabaseProgressRow | null = null;
@@ -146,7 +155,7 @@ class ReaderDomainState {
       }
     }
     if (isStale()) return;
-    const open = pdfOpenPage(pdfLocalProgress(local, book), remote);
+    const open = fixedPageOpenPage(format, fixedPageLocalProgress(format, local, book), remote);
     if (!open) return;
     if (open.from === 'remote' && remote) this.storeRemoteProgress(remote);
     if (open.page === book.currentPage) return;
@@ -243,7 +252,14 @@ class ReaderDomainState {
 
   /** Same path as EPUB: local row, then one coalesced outbox row per book. */
   private async savePdfProgress(bookId: string, page: number, total: number): Promise<void> {
-    const progress = pdfProgressOf(page, total, this.pdfFileNames.get(bookId) ?? `${bookId}.pdf`);
+    const format: FixedPageFormat = this.fixedPageFormats.get(bookId) ?? 'pdf';
+    const fallbackExt = format === 'cbz' ? 'cbz' : 'pdf';
+    const progress = fixedPageProgressOf(
+      format,
+      page,
+      total,
+      this.pdfFileNames.get(bookId) ?? `${bookId}.${fallbackExt}`,
+    );
     if (!progress) return;
     try {
       await this.viewerPort.saveProgress({
